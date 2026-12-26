@@ -983,6 +983,7 @@ let inline_modal_for kind =
     Model.skill_preview_id = None;
     Model.note_prefill_id = None;
     Model.goal_standing = None;
+    Model.prompt_as_read = None;
     Model.error = None;
   }
 

@@ -199,6 +199,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "confirmGoal", Holds Masc_domain.CanAdmin)
+  (* An override replaces a prompt for every Keeper this server runs. *)
+  ; ("Mutation", "savePromptOverride", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deletePromptOverride", Holds Masc_domain.CanAdmin)
   ]
 
 let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
@@ -283,6 +286,9 @@ let node_root_field = function
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
   | Graphql_node_ref.Keeper_node -> "keepers"
   | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
+  | Graphql_node_ref.Prompt_item_node
+  | Graphql_node_ref.Prompt_override_node ->
+      "prompts"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)

@@ -1017,9 +1017,8 @@ type http_reply =
   | Reply_prompts of (Wire_prompts.prompts_catalog, http_error) result
   | Reply_prompt_override of {
       modal_submission_id : int option;
-      key : string;
-      cleared : bool;
-      result : (unit, http_error) result;
+      write : Wire_prompts.write;
+      result : (Wire_prompts.write_outcome, http_error) result;
     }
   | Reply_presets of (Wire_presets.presets_listing, http_error) result
   | Reply_preset_detail of {

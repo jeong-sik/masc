@@ -487,9 +487,9 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_skill_editor_outcome { modal_submission_id; action = `Save; reference; result })
   | Post_skills_refresh ->
       say (Reply_skills_refreshed (read Wire_skills.decode_skill_refresh_receipt))
-  | Post_prompt_override { key; value; modal_submission_id } ->
-      let cleared = Option.is_none value in
-      say (Reply_prompt_override { modal_submission_id; key; cleared; result = ack () })
+  | Post_prompt_override { write; modal_submission_id } ->
+      let result = read (Wire_prompts.decode_write_outcome write) in
+      say (Reply_prompt_override { modal_submission_id; write; result })
   | Post_preset_save { name; _ } -> preset_changed name ~ko:"프리셋 저장" ~en:"Preset saved"
   | Post_preset_create { name; _ } -> preset_changed name ~ko:"프리셋 생성" ~en:"Preset created"
   | Post_preset_restore { name } ->

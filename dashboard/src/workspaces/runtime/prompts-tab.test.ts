@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { graphqlOperation } from '../../test-support/graphql-request'
+import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, render, within } from '@testing-library/react'
 import { setUiLang } from '../../lib/copy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
@@ -10,6 +10,8 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { sayYes } from '../../test-support/confirm'
+import { renderInShell } from '../../test-support/relay-shell'
+import { stillClock } from '../../test-support/still-clock'
 import { PromptsTab } from './prompts-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -20,61 +22,86 @@ async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-function prompt(key: string, overrides: Record<string, unknown> = {}) {
+const DEFAULT_TEXT = '<world>\n</world>'
+
+/** A prompt that runs on its default. */
+function prompt(key: string, fields: Record<string, unknown> = {}) {
   return {
+    id: `prompt:${key}`,
     key,
-    overrideDefaultMoved: false,
     category: 'keeper',
     operatorSurface: 'PRIMARY',
     authoringIssues: [],
     description: `${key} 설명`,
-    effective: '<world>\n</world>',
-    fileValue: '<world>\n</world>',
-    overrideValue: null,
-    filePath: '/workspace/.masc/config/prompts/keeper.md',
-    fileExists: true,
+    effective: DEFAULT_TEXT,
     source: 'FILE',
-    hasOverride: false,
-    charCount: 16,
-    requiredFile: false,
+    fileValue: DEFAULT_TEXT,
+    filePath: '/workspace/.masc/config/prompts/keeper.md',
+    override: null,
+    revision: 'the default',
     templateVariables: [],
-    ...overrides,
+    ...fields,
   }
 }
 
-interface Post { readonly url: string; readonly body: unknown }
-
-function serve(
-  prompts: readonly unknown[],
-  answer: (body: unknown) => Response | Promise<Response>,
-  heldBack: readonly unknown[] = [],
-) {
-  const posts: Post[] = []
-  let catalogReads = 0
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    if (init?.method === 'POST') {
-      const body: unknown = JSON.parse(String(init.body))
-      posts.push({ url, body })
-      return answer(body)
-    }
-    if (graphqlOperation(url, init) === 'PromptsTabCatalogQuery') {
-      catalogReads += 1
-      return jsonResponse({ data: { prompts: { prompts, heldBack } } })
-    }
-    return jsonResponse({})
-  }) as typeof fetch
-  return { posts, catalogReads: () => catalogReads }
+/** What an operator saved for a key. */
+function savedText(key: string, value: string, fields: Record<string, unknown> = {}) {
+  return { id: `text:${key}`, key, value, heldBackReason: null, defaultMoved: false, revision: `over ${value}`, ...fields }
 }
 
-const applied = (key: string, source: string) => jsonResponse({
-  ok: true,
-  message: `Override saved for ${key}`,
-  key,
-  source,
-  effective: 'x',
-  curator_refresh: null,
-})
+/** A prompt that runs on a saved text. */
+function savedPrompt(key: string, value: string, fields: Record<string, unknown> = {}) {
+  const override = savedText(key, value, fields)
+  return prompt(key, { effective: value, source: 'OVERRIDE', override, revision: override.revision })
+}
+
+type WriteField = 'savePromptOverride' | 'deletePromptOverride'
+
+const answerSaved = (row: unknown) => ({ savePromptOverride: { __typename: 'PromptOverrideSaved', prompt: row, curatorRefresh: null } })
+const answerDeleted = (key: string, row: unknown) =>
+  ({ deletePromptOverride: { __typename: 'PromptOverrideDeleted', deletedId: `text:${key}`, prompt: row, curatorRefresh: null } })
+const answerMoved = (field: WriteField, row: unknown) => ({ [field]: { __typename: 'PromptOverrideMoved', prompt: row } })
+const answerRefused = (field: WriteField, reason: string) => ({ [field]: { __typename: 'PromptOverrideRefused', reason } })
+
+interface WriteInput {
+  readonly expectedRevision: string
+  readonly promptId?: string
+  readonly overrideId?: string
+  readonly value?: string
+}
+
+/** Serves the list as `rows` has it at each read, and answers each write with what `answer` gives: the data, or a whole response. */
+function serve(
+  rows: readonly unknown[] | (() => readonly unknown[] | Promise<readonly unknown[]>),
+  answer: (input: WriteInput) => unknown,
+  heldBack: readonly unknown[] = [],
+) {
+  const writes: WriteInput[] = []
+  let listReads = 0
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
+      listReads += 1
+      const prompts = typeof rows === 'function' ? await rows() : rows
+      return jsonResponse({ data: { prompts: { prompts, heldBack } } })
+    }
+    if (init?.method !== 'POST') return jsonResponse({})
+    const write = graphqlVariables(input, init)?.input as WriteInput
+    writes.push(write)
+    const answered = await answer(write)
+    return answered instanceof Response ? answered : jsonResponse({ data: answered })
+  }) as typeof fetch
+  return { writes, listReads: () => listReads }
+}
+
+/** An answer that comes when the test says so. */
+function held<T>() {
+  let release: (value: T) => void = () => {}
+  const answer = new Promise<T>(resolve => { release = resolve })
+  return { answer, release }
+}
+
+/** How long something new has to stand before a press on it is taken. */
+const SETTLED = 500
 
 describe('Runtime → Prompts', () => {
   let container: HTMLDivElement
@@ -103,7 +130,11 @@ describe('Runtime → Prompts', () => {
     vi.restoreAllMocks()
   })
 
-  const mount = () => render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+  let clock: ReturnType<typeof stillClock>
+  const mount = () => {
+    clock = stillClock()
+    renderInShell(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+  }
   const lastToast = () => shellToasts.value.at(-1)
   const listKeys = () => Array.from(container.querySelectorAll<HTMLElement>('[data-prompt-key]')).map(n => n.dataset.promptKey)
   const pick = async (key: string) => {
@@ -120,6 +151,12 @@ describe('Runtime → Prompts', () => {
     expect(el).not.toBeNull()
     el!.click()
   }
+  /** Presses what has stood there for a while. */
+  const press = (selector: string) => {
+    clock.pass(SETTLED)
+    click(selector)
+  }
+  const editor = () => container.querySelector<HTMLTextAreaElement>('textarea')
   const type = async (text: string) => {
     const area = container.querySelector<HTMLTextAreaElement>('textarea')!
     area.value = text
@@ -169,37 +206,34 @@ describe('Runtime → Prompts', () => {
     act(() => setUiLang(null))
   })
 
-  it.each([['operatorSurface', 'PLUGIN'], ['source', 'REMOTE']])('refuses a catalog whose %s it does not know', async (field, word) => {
-    serve([prompt('keeper.worldview', { [field]: word })], () => jsonResponse({}))
+  it('lists a prompt whose source or kind it does not know, and says the source as it came', async () => {
+    serve([prompt('keeper.worldview'), prompt('keeper.elsewhere', { operatorSurface: 'PLUGIN', source: 'REMOTE' })], () => jsonResponse({}))
     mount()
-    await vi.waitFor(() => expect(container.textContent).toContain(`알 수 없는 ${field}: ${word}`))
-    expect(listKeys()).toEqual([])
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.worldview', 'keeper.elsewhere']))
+    expect(container.querySelector('[data-prompt-key="keeper.elsewhere"]')?.textContent).toContain('REMOTE')
   })
 
-  it('saves the edited text as the override and reads the catalog again', async () => {
-    const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
+  it('saves the edited text over the one on the screen, and shows the answer without reading the list again', async () => {
+    const text = '<world>\n증거를 남긴 일을 잘한 일로 친다\n</world>'
+    const server = serve([prompt('keeper.worldview')], () => answerSaved(savedPrompt('keeper.worldview', text)))
     mount()
     await pick('keeper.worldview')
-    await type('<world>\n증거를 남긴 일을 잘한 일로 친다\n</world>')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
-    expect(server.posts).toEqual([{
-      url: '/api/v1/prompts',
-      body: { action: 'set', key: 'keeper.worldview', value: '<world>\n증거를 남긴 일을 잘한 일로 친다\n</world>' },
-    }])
+    await type(text)
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-clear"]')).not.toBeNull())
+    expect(server.writes).toEqual([{ promptId: 'prompt:keeper.worldview', expectedRevision: 'the default', value: text }])
     // The editor stays, with nothing left to save in it.
-    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
+    await vi.waitFor(() => expect(editor()?.readOnly).toBe(false))
+    expect(editor()?.value).toBe(text)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
+    expect(server.listReads()).toBe(1)
   })
 
   it('opens on the editor, and offers the shipped text to compare once there is an override', async () => {
-    serve([
-      prompt('keeper.worldview', { effective: 'as shipped' }),
-      prompt('keeper.identity', { source: 'OVERRIDE', overrideValue: 'mine', hasOverride: true, effective: 'mine' }),
-    ], () => jsonResponse({}))
+    serve([prompt('keeper.worldview', { effective: 'as shipped' }), savedPrompt('keeper.identity', 'mine')], () => jsonResponse({}))
     mount()
     await pick('keeper.worldview')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('as shipped')
+    expect(editor()?.value).toBe('as shipped')
     expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
     expect(container.querySelector('[data-view]')).toBeNull()
     await pick('keeper.identity')
@@ -208,176 +242,258 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector('[data-testid="prompt-override-diff"]')).not.toBeNull()
     click('[data-view="text"]')
     await flushUi()
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('mine')
+    expect(editor()?.value).toBe('mine')
   })
 
-  it('sends clear for an override and keeps a draft the operator has not saved', async () => {
+  it('does not save over a text somebody else saved meanwhile, shows it beside the draft, and saves over it next', async () => {
+    let now = prompt('keeper.worldview')
+    const server = serve(() => [now], ({ expectedRevision, value = '' }) => {
+      if (expectedRevision !== now.revision) return answerMoved('savePromptOverride', now)
+      now = savedPrompt('keeper.worldview', value)
+      return answerSaved(now)
+    })
+    mount()
+    await pick('keeper.worldview')
+    await type('mine')
+    now = savedPrompt('keeper.worldview', 'theirs')
+    press('[data-testid="prompt-save"]')
+    const changes = () => container.querySelector('[data-testid="prompt-changed-diff"]')
+    await vi.waitFor(() => expect(changes()?.textContent).toContain('theirs'))
+    await vi.waitFor(() => expect(editor()?.readOnly).toBe(false))
+    expect(editor()?.value).toBe('mine')
+    expect(lastToast()?.message).toContain('그사이 글이 바뀌어 저장하지 않았습니다')
+
+    // The other text has only just come: a press now was aimed at the one before.
+    click('[data-testid="prompt-save"]')
+    await flushUi()
+    expect(server.writes).toHaveLength(1)
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(changes()).toBeNull())
+    expect(server.writes.at(-1)).toEqual({ promptId: 'prompt:keeper.worldview', expectedRevision: 'over theirs', value: 'mine' })
+    expect(editor()?.value).toBe('mine')
+  })
+
+  it('shows what changed when the list is read again under a draft', async () => {
+    let now = prompt('keeper.worldview')
+    serve(() => [now], () => jsonResponse({}))
+    mount()
+    await pick('keeper.worldview')
+    await type('mine')
+    expect(container.querySelector('[data-testid="prompt-changed"]')).toBeNull()
+    now = savedPrompt('keeper.worldview', 'theirs')
+    click('.refresh-btn')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-changed-diff"]')?.textContent).toContain('theirs'))
+    expect(editor()?.value).toBe('mine')
+  })
+
+  it('drops the saved text it shows and keeps a draft the operator has not saved', async () => {
     const server = serve(
-      [prompt('judge.board', { category: 'judge', source: 'OVERRIDE', overrideValue: 'mine', hasOverride: true, effective: 'mine' })],
-      () => applied('judge.board', 'file'),
+      [savedPrompt('judge.board', 'mine')],
+      () => answerDeleted('judge.board', prompt('judge.board')),
     )
     mount()
     await pick('judge.board')
     await type('my unsaved draft')
     click('[data-testid="prompt-clear"]')
     await flushUi()
-    expect(server.posts).toEqual([])
+    expect(server.writes).toEqual([])
     await sayYes(container, '기본 글로 되돌리기')
-    await vi.waitFor(() => expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'clear', key: 'judge.board' } }]))
-    await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('my unsaved draft')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-clear"]')).toBeNull())
+    expect(server.writes).toEqual([{ overrideId: 'text:judge.board', expectedRevision: 'over mine' }])
+    expect(editor()?.value).toBe('my unsaved draft')
+  })
+
+  it('drops no text that was saved meanwhile, and shows it', async () => {
+    const theirs = savedPrompt('judge.board', 'theirs')
+    let now = savedPrompt('judge.board', 'mine')
+    serve(() => [now], () => {
+      now = theirs
+      return answerMoved('deletePromptOverride', theirs)
+    })
+    mount()
+    await pick('judge.board')
+    click('[data-testid="prompt-clear"]')
+    await sayYes(container, '기본 글로 되돌리기')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('그사이 글이 바뀌었습니다'))
+    expect(editor()?.value).toBe('theirs')
+  })
+
+  it('takes the question back when the saved text it asks about is another', async () => {
+    let now = savedPrompt('judge.board', 'mine')
+    serve(() => [now], () => jsonResponse({}))
+    mount()
+    await pick('judge.board')
+    click('[data-testid="prompt-clear"]')
+    await within(container).findByRole('dialog')
+    now = savedPrompt('judge.board', 'theirs')
+    click('.refresh-btn')
+    await vi.waitFor(() => expect(editor()?.value).toBe('theirs'))
+    expect(within(container).queryByRole('dialog')).toBeNull()
   })
 
   it('holds the editor read-only while a save is in flight', async () => {
-    let release: (r: Response) => void = () => {}
-    const server = serve([prompt('keeper.worldview')], () => new Promise<Response>(resolve => { release = resolve }))
+    const save = held<unknown>()
+    const server = serve([prompt('keeper.worldview')], () => save.answer)
     mount()
     await pick('keeper.worldview')
     await type('first')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(server.posts).toHaveLength(1))
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
-    release(applied('keeper.worldview', 'override'))
-    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(server.writes).toHaveLength(1))
+    expect(editor()?.readOnly).toBe(true)
+    save.release(answerSaved(savedPrompt('keeper.worldview', 'first')))
+    await vi.waitFor(() => expect(editor()?.readOnly).toBe(false))
   })
 
   it('keeps a prompt read-only while its save is in flight, after another prompt is picked and back', async () => {
-    let release: (r: Response) => void = () => {}
-    const server = serve(
-      [prompt('keeper.worldview'), prompt('keeper.identity')],
-      () => new Promise<Response>(resolve => { release = resolve }),
-    )
+    const save = held<unknown>()
+    const server = serve([prompt('keeper.worldview'), prompt('keeper.identity')], () => save.answer)
     mount()
     await pick('keeper.worldview')
     await type('first')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(server.posts).toHaveLength(1))
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(server.writes).toHaveLength(1))
     await pick('keeper.identity')
     await pick('keeper.worldview')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
+    expect(editor()?.readOnly).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
-    release(applied('keeper.worldview', 'override'))
-    await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false)
+    save.release(answerSaved(savedPrompt('keeper.worldview', 'first')))
+    await vi.waitFor(() => expect(editor()?.readOnly).toBe(false))
     expect(Array.from(container.querySelectorAll('[role="listitem"]')).some(n => n.textContent?.includes('저장 안 함'))).toBe(false)
-    expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'set', key: 'keeper.worldview', value: 'first' } }])
+    expect(server.writes).toHaveLength(1)
   })
 
   it('tells a refusal that arrives while another prompt is open, and shows it again on return', async () => {
-    let release: (r: Response) => void = () => {}
-    serve(
-      [prompt('keeper.worldview'), prompt('keeper.identity')],
-      () => new Promise<Response>(resolve => { release = resolve }),
-    )
+    const save = held<unknown>()
+    serve([prompt('keeper.worldview'), prompt('keeper.identity')], () => save.answer)
     mount()
     await pick('keeper.worldview')
     await type('<world>{{goal}}</world>')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     await pick('keeper.identity')
-    release(jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400))
+    save.release(answerRefused('savePromptOverride', 'SERVER-REASON'))
     await vi.waitFor(() =>
       expect(shellToasts.value.some(t => t.tone === 'error' && t.message.includes('이 세계의 가치관') && t.message.includes('SERVER-REASON'))).toBe(true))
     await pick('keeper.worldview')
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
+    expect(editor()?.value).toBe('<world>{{goal}}</world>')
   })
 
   it('tells a refusal that arrives after leaving the screen, and shows it with the draft on return', async () => {
-    let release: (r: Response) => void = () => {}
-    serve([prompt('keeper.worldview')], () => new Promise<Response>(resolve => { release = resolve }))
+    const save = held<unknown>()
+    serve([prompt('keeper.worldview')], () => save.answer)
     mount()
     await pick('keeper.worldview')
     await type('<world>{{goal}}</world>')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     await flushUi()
     render(null, { container })
     await flushUi()
     expect(container.querySelector('[data-testid="settings-prompts"]')).toBeNull()
-    release(jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400))
+    save.release(answerRefused('savePromptOverride', 'SERVER-REASON'))
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')
     expect(lastToast()?.message).toContain('이 세계의 가치관')
     mount()
     await pick('keeper.worldview')
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
+    expect(editor()?.value).toBe('<world>{{goal}}</world>')
   })
 
   it('sends one request per prompt, from the editor or the held-back banner', async () => {
-    let release: (r: Response) => void = () => {}
-    const server = serve(
-      [prompt('keeper.worldview')],
-      () => new Promise<Response>(resolve => { release = resolve }),
-      [{ key: 'keeper.worldview', bytes: 12, reason: 'template variable {{post}} is no longer declared' }],
-    )
+    const save = held<unknown>()
+    const override = savedText('keeper.worldview', 'old', { heldBackReason: 'template variable {{post}} is no longer declared' })
+    const server = serve([prompt('keeper.worldview', { override, revision: override.revision })], () => save.answer, [override])
     mount()
     await pick('keeper.worldview')
     await type('second')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(server.posts).toHaveLength(1))
-    const clear = container.querySelector<HTMLButtonElement>('[data-testid="prompts-held-back-clear"]')!
-    clear.click()
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(server.writes).toHaveLength(1))
+    click('[data-testid="prompts-held-back-clear"]')
     await flushUi()
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(server.posts).toHaveLength(1)
-    release(applied('keeper.worldview', 'override'))
-    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
+    expect(within(container).queryByRole('dialog')).toBeNull()
+    expect(server.writes).toHaveLength(1)
+    // The text that was held back is the one that was saved anew, and it is in force.
+    save.release(answerSaved(savedPrompt('keeper.worldview', 'second')))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompts-held-back"]')).toBeNull())
   })
 
-  it('says the outcome is unknown, keeps the draft and reads the catalog again when no answer came back', async () => {
-    const server = serve([prompt('keeper.worldview')], () => { throw new TypeError('Failed to fetch') })
+  it.each([
+    ['no answer came back', () => { throw new TypeError('Failed to fetch') }],
+    ['the answer cannot be read', () => jsonResponse('saved')],
+  ] as const)('says the outcome is unknown, keeps the draft and reads the list again when %s', async (_case, answer) => {
+    const server = serve([prompt('keeper.worldview')], answer)
     mount()
     await pick('keeper.worldview')
     await type('<world>maybe</world>')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('결과를 알 수 없습니다'))
-    expect(server.catalogReads()).toBe(2)
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>maybe</world>')
+    expect(server.listReads()).toBe(2)
+    expect(editor()?.value).toBe('<world>maybe</world>')
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(false)
   })
 
-  it('keeps the editor read-only until the catalog read after a save answers', async () => {
-    let releaseRead: (r: Response) => void = () => {}
-    let wrote = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        wrote = true
-        return applied('keeper.worldview', 'override')
-      }
-      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
-        const catalog = { data: { prompts: { prompts: [prompt('keeper.worldview', wrote ? { effective: 'NEW TEXT', source: 'OVERRIDE' } : {})], heldBack: [] } } }
-        return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(catalog)) }) : jsonResponse(catalog)
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+  it('leaves nothing to save when the list says that a save without an answer was made', async () => {
+    let now = prompt('keeper.worldview')
+    const list = held<void>()
+    let isWritten = false
+    const server = serve(async () => {
+      if (isWritten) await list.answer
+      return [now]
+    }, ({ value = '' }) => {
+      now = savedPrompt('keeper.worldview', value)
+      isWritten = true
+      throw new TypeError('Failed to fetch')
+    })
+    mount()
+    await pick('keeper.worldview')
+    await type('<world>maybe</world>')
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(server.listReads()).toBe(2))
+    expect(editor()?.readOnly).toBe(true)
+    list.release()
+    await vi.waitFor(() => expect(editor()?.readOnly).toBe(false))
+    expect(editor()?.value).toBe('<world>maybe</world>')
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="prompt-changed"]')).toBeNull()
+  })
+
+  it('does not put the old text back when a list read that was out at the save answers after it', async () => {
+    const older = held<readonly unknown[]>()
+    const save = held<unknown>()
+    const lists = [[prompt('keeper.worldview')], older.answer, [savedPrompt('keeper.worldview', 'NEW TEXT')]]
+    const server = serve(() => lists.shift() ?? [], () => save.answer)
     mount()
     await pick('keeper.worldview')
     await type('NEW TEXT')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
+    click('.refresh-btn')
+    await vi.waitFor(() => expect(server.listReads()).toBe(2))
+    save.release(answerSaved(savedPrompt('keeper.worldview', 'NEW TEXT')))
+    await vi.waitFor(() => expect(server.listReads()).toBe(3))
+    older.release([prompt('keeper.worldview')])
     await flushUi(50)
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
-    releaseRead(jsonResponse({}))
-    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('NEW TEXT')
+    expect(editor()?.value).toBe('NEW TEXT')
   })
 
   it('tells the operator, without naming the prompt, that a session change lost the answer of a request in flight', async () => {
-    serve([prompt('keeper.worldview')], () => new Promise<Response>(() => {}))
+    serve([prompt('keeper.worldview')], () => new Promise(() => {}))
     mount()
     await pick('keeper.worldview')
     await type('lost')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     await flushUi()
-    bumpSessionEpoch()
+    act(() => bumpSessionEpoch())
     await vi.waitFor(() => expect(lastToast()?.message).toContain('세션이 바뀌어서'))
     expect(lastToast()?.tone).toBe('warning')
     expect(lastToast()?.message).not.toContain('이 세계의 가치관')
   })
 
   it('tells a refusal in a toast even while that prompt is open', async () => {
+    const override = savedText('keeper.worldview', 'old', { heldBackReason: 'template variable {{post}} is no longer declared' })
     serve(
-      [prompt('keeper.worldview')],
-      () => jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400),
-      [{ key: 'keeper.worldview', bytes: 12, reason: 'template variable {{post}} is no longer declared' }],
+      [prompt('keeper.worldview', { override, revision: override.revision })],
+      () => answerRefused('deletePromptOverride', 'SERVER-REASON'),
+      [override],
     )
     mount()
     await pick('keeper.worldview')
@@ -389,91 +505,40 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
   })
 
-  it('tells an unknown outcome in a toast when the catalog cannot be read again either', async () => {
+  it('tells an unknown outcome in a toast when the list cannot be read again either, and keeps the list it has', async () => {
     let wrote = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        wrote = true
-        throw new TypeError('Failed to fetch')
-      }
-      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
-        if (wrote) throw new TypeError('Failed to fetch')
-        return jsonResponse({ data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    serve(() => {
+      if (wrote) throw new TypeError('Failed to fetch')
+      return [prompt('keeper.worldview')]
+    }, () => {
+      wrote = true
+      throw new TypeError('Failed to fetch')
+    })
     mount()
     await pick('keeper.worldview')
     await type('<world>maybe</world>')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(lastToast()?.message).toContain('결과를 알 수 없습니다'))
     expect(lastToast()?.tone).toBe('warning')
     expect(lastToast()?.message).toContain('목록도 다시 읽지 못했습니다')
+    await vi.waitFor(() => expect(container.querySelector('.pr-pane--list [role="alert"]')?.textContent).toContain('다시 읽지 못했습니다'))
+    expect(listKeys()).toEqual(['keeper.worldview'])
   })
 
-  it('keeps an earlier save going until a later save replaces its catalog read and that read answers', async () => {
-    const held: Array<() => void> = []
-    let posts = 0
-    const catalog = () => ({
-      data: {
-        prompts: {
-          prompts: [
-            prompt('keeper.worldview', posts > 0 ? { effective: 'WORLD NEW', source: 'OVERRIDE' } : {}),
-            prompt('keeper.identity', posts > 1 ? { effective: 'IDENTITY NEW', source: 'OVERRIDE' } : {}),
-          ],
-          heldBack: [],
-        },
-      },
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        posts += 1
-        const body = JSON.parse(String(init.body)) as { key: string }
-        return applied(body.key, 'override')
-      }
-      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
-        if (posts === 0) return jsonResponse(catalog())
-        return new Promise<Response>(resolve => { held.push(() => resolve(jsonResponse(catalog()))) })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-    mount()
-    await pick('keeper.worldview')
-    await type('WORLD NEW')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(held).toHaveLength(1))
-    await pick('keeper.identity')
-    await type('IDENTITY NEW')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(held).toHaveLength(2))
-    await pick('keeper.worldview')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
-    held[1]!()
-    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('WORLD NEW')
-  })
-
-  it('names no prompt of the old session when the session changes while the catalog is read again', async () => {
-    let releaseRead: () => void = () => {}
+  it('names no prompt of the old session when the session changes while the list is read again', async () => {
+    const list = held<readonly unknown[]>()
     let wrote = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        wrote = true
-        return applied('keeper.worldview', 'override')
-      }
-      if (graphqlOperation(input, init) === 'PromptsTabCatalogQuery') {
-        const body = { data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } }
-        return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(body)) }) : jsonResponse(body)
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    const server = serve(() => (wrote ? list.answer : [prompt('keeper.worldview')]), () => {
+      wrote = true
+      throw new TypeError('Failed to fetch')
+    })
     mount()
     await pick('keeper.worldview')
     await type('x')
-    click('[data-testid="prompt-save"]')
-    await flushUi(50)
-    bumpSessionEpoch()
-    releaseRead()
+    press('[data-testid="prompt-save"]')
+    await vi.waitFor(() => expect(server.listReads()).toBe(2))
+    act(() => bumpSessionEpoch())
+    list.release([prompt('keeper.worldview')])
     await flushUi(100)
     expect(shellToasts.value.some(t => t.message.includes('세션이 바뀌어서'))).toBe(true)
     expect(shellToasts.value.some(t => t.message.includes('이 세계의 가치관'))).toBe(false)
@@ -495,62 +560,61 @@ describe('Runtime → Prompts', () => {
     await vi.waitFor(() => expect(asksBeforeReload()).toBe(false))
   })
 
-  it('clears an override the server holds back from the banner', async () => {
+  it('drops the text the server holds back that the question is about, without reading the list again', async () => {
+    const heldBackReason = 'template variable {{post}} is no longer declared'
     const server = serve(
       [prompt('keeper.worldview')],
-      () => applied('judge.board', 'file'),
-      [{ key: 'judge.board', bytes: 812, reason: 'template variable {{post}} is no longer declared' }],
+      ({ overrideId = '' }) => answerDeleted(overrideId.replace('text:', ''), null),
+      [savedText('judge.board', 'first', { heldBackReason }), savedText('judge.effect', 'second', { heldBackReason })],
     )
+    const rows = () => container.querySelectorAll('[data-testid="prompts-held-back-clear"]')
     mount()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="prompts-held-back-clear"]')).not.toBeNull())
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
     click('[data-testid="prompts-held-back-clear"]')
     await flushUi()
-    expect(server.posts).toEqual([])
+    expect(server.writes).toEqual([])
     await sayYes(container, '지우기')
-    await vi.waitFor(() => expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'clear', key: 'judge.board' } }]))
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+    expect(container.querySelector('[data-testid="prompts-held-back"]')?.textContent).toContain('judge.effect')
+    expect(server.writes).toEqual([{ overrideId: 'text:judge.board', expectedRevision: 'over first' }])
+    expect(server.listReads()).toBe(1)
   })
 
-  it('reads the catalog again when the server applied the change but its answer does not decode', async () => {
-    const server = serve([prompt('keeper.worldview')], () => jsonResponse({ ok: true, message: 'saved' }))
-    mount()
-    await pick('keeper.worldview')
-    await type('<world>x</world>')
-    click('[data-testid="prompt-save"]')
-    await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
-    expect(container.querySelector('[data-testid="prompt-refusal"]')).toBeNull()
-  })
-
-  it('keeps the draft and the server reason when the override is refused', async () => {
-    serve([prompt('keeper.worldview')], () => jsonResponse({ ok: false, error: 'unexpected template variable {{goal}}' }, 400))
+  it.each([
+    ['the text', () => answerRefused('savePromptOverride', 'unexpected template variable {{goal}}')],
+    ['the request', () => jsonResponse({ error: 'unexpected template variable {{goal}}' }, 400)],
+  ] as const)('keeps the draft and says why when the server refuses %s', async (_case, answer) => {
+    const server = serve([prompt('keeper.worldview')], answer)
     mount()
     await pick('keeper.worldview')
     await type('<world>{{goal}}</world>')
-    click('[data-testid="prompt-save"]')
+    press('[data-testid="prompt-save"]')
     const refusal = await vi.waitFor(() => {
       const el = container.querySelector('[data-testid="prompt-refusal"]')
       expect(el).not.toBeNull()
       return el!
     })
+    expect(refusal.textContent).toContain('저장하지 못했습니다')
     expect(refusal.textContent).toContain('unexpected template variable {{goal}}')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
+    expect(editor()?.value).toBe('<world>{{goal}}</world>')
+    expect(server.listReads()).toBe(1)
   })
 
   it('offers no editor to a worker session that lacks admin permission', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
-    const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
+    serve([prompt('keeper.worldview')], () => jsonResponse({}))
     mount()
     await pick('keeper.worldview')
     expect(container.querySelector('textarea')).toBeNull()
     expect(container.querySelector('[data-testid="prompt-effective"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="prompts-admin-locked"]')).not.toBeNull()
-    expect(server.posts).toEqual([])
   })
 
   it.each([
     ['player', () => makePlayerSession()],
     ['signed_out', () => makeSignedOutSession()],
   ] as const)(
-    'gates /api/v1/prompts and /api/v1/presets for %s sessions with zero fetches',
+    'reads neither prompts nor presets for a %s session',
     async (_label, makeSession) => {
       authSession.value = makeSession()
       const fetchSpy = vi.fn(async () => jsonResponse({ error: 'not found' }, 404))
@@ -566,7 +630,7 @@ describe('Runtime → Prompts', () => {
   )
 
   it('wires data-shortcut-search and IME-safe KeyJ/KeyK/Enter selection on the prompt list', async () => {
-    serve([prompt('keeper.first'), prompt('keeper.second')], () => applied('keeper.first', 'override'))
+    serve([prompt('keeper.first'), prompt('keeper.second')], () => jsonResponse({}))
     mount()
     await vi.waitFor(() => {
       expect(listKeys()).toEqual(['keeper.first', 'keeper.second'])
@@ -645,13 +709,13 @@ describe('Runtime → Prompts', () => {
   it('surfaces issue, moved, missing, and drafted fragment prompts via prompts-attention-only', async () => {
     serve([
       prompt('keeper.clean'),
-      prompt('keeper.moved', { overrideDefaultMoved: true, source: 'OVERRIDE', overrideValue: 'v', hasOverride: true }),
+      savedPrompt('keeper.moved', 'v', { defaultMoved: true }),
       prompt('keeper.world.issue_fragment', {
         operatorSurface: 'FRAGMENT',
-        authoringIssues: [{ code: 'INVALID_OPERATOR_SURFACE', field: 'operator_surface', value: 'bad', sourceFile: 'keeper.md' }],
+        authoringIssues: [{ field: 'operator_surface', value: 'bad', sourceFile: 'keeper.md' }],
       }),
       prompt('keeper.world.draft_fragment', { operatorSurface: 'FRAGMENT' }),
-      prompt('keeper.world.missing_fragment', { operatorSurface: 'FRAGMENT', source: 'MISSING', fileExists: false }),
+      prompt('keeper.world.missing_fragment', { operatorSurface: 'FRAGMENT', source: 'MISSING', effective: '', fileValue: null }),
       prompt('keeper.world.clean_fragment', { operatorSurface: 'FRAGMENT' }),
     ], () => jsonResponse({}))
     mount()

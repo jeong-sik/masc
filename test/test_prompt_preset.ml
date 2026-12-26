@@ -185,8 +185,13 @@ let restored_or_fail result = or_fail (Result.map_error Preset.restore_error_to_
 let restore_or_fail ~base_path name = restored_or_fail (Preset.restore ~base_path name)
 
 let set_override ~base_path value =
-  match Prompt_registry.set_override_persisted ~base_path prompt_key value with
-  | Ok () -> ()
+  let prompt = Option.get (Prompt_registry.find_prompt prompt_key) in
+  match
+    Prompt_registry.write_override ~base_path ~revision:prompt.revision prompt_key
+      (Some value)
+  with
+  | Ok Prompt_registry.Written -> ()
+  | Ok Prompt_registry.Moved -> Alcotest.fail "nobody else wrote this prompt"
   | Error (Prompt_registry.Validation_error m) | Error (Prompt_registry.Persistence_error m) ->
     Alcotest.fail m
 ;;

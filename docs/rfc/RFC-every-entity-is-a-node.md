@@ -210,7 +210,8 @@ val decode : string -> node_ref option
 | ProviderAccount | 영구 id (설치) | `find` (`authz_provider_account_state.mli:48`) | `Owns_provider`. resolver 가 주인을 확인한다 | |
 | GateConnector | `connectorId` (설치) | `Channel_gate_connector.find` (`channel_gate_connector.mli:357`) | `gateConnectors` | |
 | WebPushSubscription | 서버가 만든 id | 목록을 훑는다 (`web_push_subscription_store.mli:21`) | 그 목록의 루트(`CanAdmin`) | §3.6 |
-| PromptItem | `key` (프로세스 registry) | `resolve_prompt` (`prompt_registry.mli:133`) | `prompts` | |
+| PromptItem | `key` (프로세스 registry) | `find_prompt` (`prompt_registry.mli:370`) | `prompts` | |
+| PromptOverride | `key` (작업공간) | `find_saved_override` (`prompt_registry.mli:373`) | `prompts` | 운영자가 저장한 글. 그 key 의 프롬프트가 없어져도 남는다 |
 | Runtime | `runtimeId` | id 로 `Runtime_instance.t` 를 찾은 뒤 `Runtime_resolved_view.runtime_of` (`runtime_resolved_view.mli:105`) | 층 5 가 투영마다 루트를 모아 §3.1 의 2 대로 하나를 고른다. 좁은 루트의 필드는 필드 검사 | 투영 타입 6개 이상. ProviderRuntime 과 같은 실체인지가 §6 의 3번 |
 | RuntimeAccount | `scopeId` (설치). 자격 증명 범위의 digest 다. Setup 그룹, Runtime, 사용량 이력이 같은 값을 쓴다 | `Runtime_accounts_view.load` 에서 `scope_id` 로 찾는다 (`runtime_accounts_view.mli:22-23`, `runtime_quota_window.mli:194`) | `runtimeAccounts` (`CanAdmin`) | `label`(`account:N`)은 읽을 때마다 새로 매긴다. id 로 쓰지 않는다. ProviderAccount 와의 관계는 §6 의 11번 |
 

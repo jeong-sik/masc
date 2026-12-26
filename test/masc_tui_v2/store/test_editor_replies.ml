@@ -4,7 +4,19 @@ open Masc_tui_protocol
 open Masc_tui_store
 
 let now = Clock.Mono.zero
-let initial () = Model.initial ~cols:120 ~rows:40 ~auth_session:Rbac.admin_session ()
+let prompt ?(revision = "as opened") key : Wire_prompts.prompt_item =
+  { node_id = "prompt-" ^ key; key; category = "keeper";
+    operator_surface = "primary"; description = ""; effective = "text of " ^ key;
+    source = Prompts_graphql_t.FILE; saved = None; revision; template_variables = [] }
+
+let initial () =
+  let m = Model.initial ~cols:120 ~rows:40 ~auth_session:Rbac.admin_session () in
+  let runtime =
+    Runtime_prompts_store.apply_prompts_catalog ~observed_at:now
+      { prompts = [ prompt "alpha"; prompt "beta" ]; held_back = [] }
+      m.runtime
+  in
+  { m with runtime }
 let error = Msg.Decode_error "write failed"
 
 let receive (m : Model.t) reply =
@@ -47,7 +59,7 @@ let submit m kind =
        | _ -> fail "missing editor submission")
   | _ -> fail "no pending write"
 
-let check_reopened kind reply () =
+let check_reopened kind reply ~written () =
   let first, old_id = submit (initial ()) (kind "alpha") in
   let closed, _ =
     Update.execute_action ~now first Masc_tui_keymap.Keymap.Pop_back_or_close
@@ -57,9 +69,70 @@ let check_reopened kind reply () =
     check_preserved reopened (reply (Some old_id) "alpha" result);
     check_preserved reopened (reply (Some current_id) "beta" result);
     check_preserved reopened (reply None "alpha" result))
-    [ Ok (); Error error ];
+    [ Ok written; Error error ];
   check_failure reopened (reply (Some current_id) "alpha" (Error error));
-  check_success reopened (reply (Some current_id) "alpha" (Ok ()))
+  check_success reopened (reply (Some current_id) "alpha" (Ok written))
+
+(* Somebody else saved this prompt while the form was open. *)
+let test_prompt_changed_meanwhile () =
+  let pending, id =
+    submit (initial ()) (Nav.Prompt_override_form { key = "alpha" })
+  in
+  let answered now_there =
+    receive pending
+      (Msg.Reply_prompt_override
+         { modal_submission_id = Some id;
+           write = Wire_prompts.Save { prompt = prompt "alpha"; value = "42" };
+           result = Ok (Wire_prompts.Moved now_there) })
+  in
+  let sent m =
+    Update_nav_submit.submit_inline_modal ~now m
+    |> snd
+    |> List.filter_map (function
+         | Cmd.Http_post
+             { req = Cmd.Post_prompt_override { write = Wire_prompts.Save { prompt; value }; _ }; _ } ->
+             Some (prompt.revision, value)
+         | _ -> None)
+  in
+  let theirs = prompt ~revision:"as saved by another" "alpha" in
+  let still_open, cmds = answered (Some theirs) in
+  (match still_open.inline_modal with
+   | Some modal ->
+       check (pair string bool) "the form keeps the text and says why" ("42", true)
+         (Modal_form.modal_active_field_value modal, Option.is_some modal.error)
+   | None -> fail "lost the text");
+  check bool "the list is read again" true
+    (List.exists (function
+       | Cmd.Http_get { req = Cmd.Get_prompts; _ } -> true
+       | _ -> false) cmds);
+  check (list (pair string string)) "the next save is over what is there now"
+    [ ("as saved by another", "42") ] (sent still_open);
+  check (list (pair string string)) "nothing is sent over a prompt that is gone" []
+    (sent (fst (answered None)))
+
+let test_prompt_refused () =
+  let pending, id =
+    submit (initial ()) (Nav.Prompt_override_form { key = "alpha" })
+  in
+  let reason = "the text names a variable the prompt does not have" in
+  let next, _ =
+    receive pending
+      (Msg.Reply_prompt_override
+         { modal_submission_id = Some id;
+           write = Wire_prompts.Save { prompt = prompt "alpha"; value = "42" };
+           result = Ok (Wire_prompts.Refused reason) })
+  in
+  let says_why = Text_util.contains_ci ~needle:reason in
+  (match next.inline_modal with
+   | Some modal ->
+       check (pair string bool) "the text stays and can be sent again" ("42", false)
+         (Modal_form.modal_active_field_value modal, modal.submitting);
+       check bool "the form says why" true (Option.exists says_why modal.error)
+   | None -> fail "lost the text");
+  check bool "and so does the toast" true
+    (Option.exists
+       (fun (toast : Model.toast) -> says_why (Say.resolve Say.Lang_ko toast.message))
+       next.toast)
 
 let before_save name : Wire_skills.skill_history =
   { previous = { identity = { source_id = "workspace"; package_id = name; name };
@@ -586,7 +659,13 @@ let () =
     test_case "prompt" `Quick
       (check_reopened (fun key -> Nav.Prompt_override_form { key })
         (fun modal_submission_id key result ->
-          Msg.Reply_prompt_override { modal_submission_id; key; cleared = false; result }));
+          Msg.Reply_prompt_override
+            { modal_submission_id;
+              write = Wire_prompts.Save { prompt = prompt key; value = "42" };
+              result })
+        ~written:Wire_prompts.Written);
+    test_case "prompt changed meanwhile" `Quick test_prompt_changed_meanwhile;
+    test_case "prompt refused" `Quick test_prompt_refused;
     test_case "unrelated skill write" `Quick test_unrelated_skill_write;
     test_case "saved after closing the editor" `Quick test_saved_after_escape;
     test_case "failed read of a different skill" `Quick test_failed_other_source;

@@ -68,6 +68,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
       skill_preview_id = None;
       note_prefill_id = None;
       goal_standing = None;
+      prompt_as_read = None;
       error = None;
     }
   in

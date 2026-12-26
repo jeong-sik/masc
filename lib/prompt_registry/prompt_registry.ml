@@ -118,18 +118,23 @@ let quarantine_tbl
 
 let with_mutex f = Prompt_registry_store.with_lock store f
 
-(* What the operator saved for a key this process will not apply, with the
-   reason it will not. Read by the catalog so an operator can see that the
-   file holds a prompt the server is not using. *)
-let held_back_overrides () =
+(* What is saved for a key: an override in force, or one held back with the
+   reason. Caller holds the mutex. *)
+let saved_entry key =
+  match Hashtbl.find_opt override_tbl key with
+  | Some entry -> Some (entry, None)
+  | None ->
+      Option.map
+        (fun (entry, reason) -> (entry, Some reason))
+        (Hashtbl.find_opt quarantine_tbl key)
+
+let quarantined_entries () =
   with_mutex (fun () ->
       Hashtbl.fold
-        (fun key held acc ->
-          if Hashtbl.mem override_tbl key then acc else held :: acc)
+        (fun key (entry, (_ : string)) acc ->
+          if Hashtbl.mem override_tbl key then acc else entry :: acc)
         quarantine_tbl
         [])
-
-let quarantined_entries () = List.map fst (held_back_overrides ())
 
 let with_override_mutation_lock f =
   Prompt_registry_store.with_override_mutation_lock store f
@@ -518,7 +523,7 @@ let load_prompts_from_directory dir =
 
    The commit takes the registry mutex only. [validated_override] reaches
    here through [file_value_of_key] while [set_override],
-   [set_override_persisted] and [restore_overrides] hold the mutation
+   [write_override] and [restore_overrides] hold the mutation
    lock, and [Eio.Mutex] does not re-enter, so taking the mutation lock
    here would stop the first override written in an unpinned process.
    The pin is re-read under the mutex: a pin that landed between the scan
@@ -660,9 +665,9 @@ let clear () : unit =
    Invariant: [file_value] must already be read by the caller, and the
    caller must not hold the registry mutex — [prompt_source_path] resolves
    the markdown dir, and in an unpinned process that resolution pins and
-   loads the dune fallback under the mutex. Both callers run through
-   [resolved_of_snapshot] after the batch listing paths release the lock,
-   which also keeps disk I/O out of the mutex (#3335). *)
+   loads the dune fallback under the mutex. Its caller, [listed_prompt_of],
+   runs after the listing releases the lock, which also keeps disk I/O out of
+   the mutex (#3335). *)
 let build_resolved_from_snapshot ~key ~override_value ~file_value =
   let file_path = prompt_source_path key in
   let source, effective =
@@ -677,26 +682,6 @@ let build_resolved_from_snapshot ~key ~override_value ~file_value =
     file_exists = Option.is_some file_value;
     has_override = Option.is_some override_value;
   }
-
-(* What [validate_prompt_templates] gathers for each prompt under
-   [with_mutex]; it resolves them (with disk reads) outside the lock. *)
-type prompt_snapshot = {
-  snap_key : string;
-  snap_meta : prompt_meta;
-  snap_override : Prompt_override_persistence.entry option;
-}
-
-(* Resolves a gathered prompt. It reads the prompt's file, so it runs outside
-   the mutex. *)
-let resolved_of_snapshot (s : prompt_snapshot) =
-  let file_value = file_value_of_key s.snap_key in
-  build_resolved_from_snapshot
-    ~key:s.snap_key
-    ~override_value:
-      (Option.map
-         (fun (entry : Prompt_override_persistence.entry) -> entry.value)
-         s.snap_override)
-    ~file_value
 
 let sorted_variables variables = List.sort_uniq String.compare variables
 
@@ -727,15 +712,62 @@ let unexpected_template_variables meta template =
   extract_variables template
   |> List.filter (fun variable -> not (List.mem variable expected))
 
-(* One registered prompt as a listing shows it: the registration, the text it
-   resolves to, and whether an override in force has been left behind by a
-   moved default. The JSON a listing sends is this record and nothing else. *)
+type saved_override = {
+  entry : Prompt_override_persistence.entry;
+  held_back : string option;
+  default_moved : bool;
+  revision : string;
+}
+
 type listed_prompt = {
   key : string;
-  override_default_moved : bool;
   meta : prompt_meta;
   resolution : prompt_resolution;
+  saved : saved_override option;
+  revision : string;
 }
+
+(* Names the two texts a write to a key replaces: the one saved for it and the
+   default under that one. *)
+let revision_of ~saved ~file_value =
+  let text = function
+    | None -> `Null
+    | Some text -> `String text
+  in
+  Agent_core_sha256.hex
+    (Yojson.Safe.to_string (`List [ text saved; text file_value ]))
+
+let saved_text saved =
+  Option.map
+    (fun ((entry : Prompt_override_persistence.entry), (_ : string option)) ->
+      entry.value)
+    saved
+
+let saved_override_of ~meta ~file_value (entry, held_back) =
+  { entry
+  ; held_back
+  ; default_moved =
+      (match meta with
+      | None -> true
+      | Some meta -> override_default_moved meta ~file_value entry)
+  ; revision = revision_of ~saved:(saved_text (Some (entry, held_back))) ~file_value
+  }
+
+(* Reads the prompt's file, so it runs outside the mutex. *)
+let listed_prompt_of (key, meta, saved) =
+  let file_value = file_value_of_key key in
+  let override_value =
+    match saved with
+    | Some ((entry : Prompt_override_persistence.entry), None) ->
+        Some entry.value
+    | Some (_, Some (_ : string)) | None -> None
+  in
+  { key
+  ; meta
+  ; resolution = build_resolved_from_snapshot ~key ~override_value ~file_value
+  ; saved = Option.map (saved_override_of ~meta:(Some meta) ~file_value) saved
+  ; revision = revision_of ~saved:(saved_text saved) ~file_value
+  }
 
 (* Template metadata is a live registry observation. Diagnose it while resolving
    the snapshot, so later rendering/replay never takes the registry mutex. *)
@@ -902,88 +934,90 @@ let clear_prompt_override key =
 (** Get source of current value *)
 let prompt_source key = (resolve_prompt key).source
 
+type catalog = {
+  prompts : listed_prompt list;
+  held_back : saved_override list;
+}
+
 (* Two steps, so that no Markdown file is read while the registry mutex is
    held: gather under the mutex, then read the files and resolve. *)
-let validate_prompt_templates () =
+let catalog () =
   (* Resolving the dir first is what pins and loads the dune fallback in
      an unpinned process, so the listing covers that directory too. *)
   let (_ : string option) = effective_markdown_dir () in
-  let snapshots =
+  let registered, without_prompt =
     with_mutex (fun () ->
-      Hashtbl.fold
-        (fun key meta acc ->
-          { snap_key = key;
-            snap_meta = meta;
-            snap_override = Hashtbl.find_opt override_tbl key;
-          } :: acc)
-        meta_tbl [])
+        ( Hashtbl.fold
+            (fun key meta acc -> (key, meta, saved_entry key) :: acc)
+            meta_tbl []
+        , Hashtbl.fold
+            (fun key (entry, reason) acc ->
+              if Hashtbl.mem meta_tbl key then acc
+              else (entry, Some reason) :: acc)
+            quarantine_tbl [] ))
   in
+  let prompts =
+    List.map listed_prompt_of registered
+    |> List.sort (fun a b -> String.compare a.key b.key)
+  in
+  let held_back =
+    List.filter_map
+      (fun prompt ->
+        match prompt.saved with
+        | Some { held_back = Some (_ : string); _ } as saved -> saved
+        | Some { held_back = None; _ } | None -> None)
+      prompts
+    @ List.map
+        (fun (((entry : Prompt_override_persistence.entry), _) as saved) ->
+          saved_override_of ~meta:None ~file_value:(file_value_of_key entry.key)
+            saved)
+        without_prompt
+    |> List.sort (fun a b -> String.compare a.entry.key b.entry.key)
+  in
+  { prompts; held_back }
+
+let list_prompt_items () = (catalog ()).prompts
+
+let find_prompt key =
+  let (_ : string option) = effective_markdown_dir () in
+  with_mutex (fun () ->
+      Option.map
+        (fun meta -> (key, meta, saved_entry key))
+        (Hashtbl.find_opt meta_tbl key))
+  |> Option.map listed_prompt_of
+
+let find_saved_override key =
+  let (_ : string option) = effective_markdown_dir () in
+  let meta, saved =
+    with_mutex (fun () -> (Hashtbl.find_opt meta_tbl key, saved_entry key))
+  in
+  Option.map
+    (fun saved ->
+      saved_override_of ~meta ~file_value:(file_value_of_key key) saved)
+    saved
+
+let validate_prompt_templates () =
   List.fold_left
-    (fun acc s ->
-      let resolved = resolved_of_snapshot s in
+    (fun acc { key; meta; resolution; _ } ->
       let issues =
         (* A key nothing resolves and that carries no text has no template
            to check. Every source is named rather than caught by a wildcard:
            this arm decides what a new one would mean, and the compiler
            should ask rather than fold it in with the rest. *)
-        match resolved.source, resolved.effective with
+        match resolution.source, resolution.effective with
         | Prompt_registry_types.Missing, "" -> []
         | ( Prompt_registry_types.Missing
           | Prompt_registry_types.Override
           | Prompt_registry_types.File ),
           _ ->
-            unexpected_template_variables s.snap_meta resolved.effective
-            |> List.map (fun variable -> (s.snap_key, variable))
+            unexpected_template_variables meta resolution.effective
+            |> List.map (fun variable -> (key, variable))
       in
       issues @ acc)
-    [] snapshots
+    [] (list_prompt_items ())
   |> List.sort (fun (k1, v1) (k2, v2) ->
        let c = String.compare k1 k2 in
        if c <> 0 then c else String.compare v1 v2)
-
-(** List all registered prompts with metadata, for API/dashboard.
-
-    Previously held [with_mutex] across every [read_file_if_exists]
-    call (once per registered prompt), blocking all other prompt
-    registry operations for the full disk scan.  Now:
-
-    1. Snapshot (key, meta, override) under [with_mutex].
-    2. Release the lock.
-    3. For each snapshot, read the markdown file and build the
-       [resolved] record outside the lock.
-    4. Sort and return.
-
-    Concurrent callers no longer serialize on disk I/O; the only lock
-    hold is the in-memory Hashtbl fold. *)
-let list_prompt_items () =
-  (* Same first step as [validate_prompt_templates]: the listing covers
-     the dune fallback directory in an unpinned process. *)
-  let (_ : string option) = effective_markdown_dir () in
-  let snapshots =
-    with_mutex (fun () ->
-      Hashtbl.fold
-        (fun key meta acc ->
-          { snap_key = key;
-            snap_meta = meta;
-            snap_override = Hashtbl.find_opt override_tbl key;
-          } :: acc)
-        meta_tbl [])
-  in
-  snapshots
-  |> List.map (fun s ->
-    let resolved = resolved_of_snapshot s in
-    let override_default_moved =
-      match s.snap_override with
-      | None -> false
-      | Some entry ->
-          override_default_moved s.snap_meta ~file_value:resolved.file_value entry
-    in
-    { key = s.snap_key
-    ; override_default_moved
-    ; meta = s.snap_meta
-    ; resolution = resolved
-    })
-  |> List.sort (fun a b -> String.compare a.key b.key)
 
 let default_revisions () =
   let (_ : string option) = effective_markdown_dir () in
@@ -1092,13 +1126,6 @@ let commit_persisted_entry ~base_path ~persisted
           Hashtbl.replace override_tbl entry.key entry);
       Ok ()
 
-let set_override_persisted ~base_path key value =
-  with_override_mutation_lock (fun () ->
-      match validated_override key value, persisted_entries ~base_path with
-      | Error message, _ -> Error (Validation_error message)
-      | Ok _, Error message -> Error (Persistence_error message)
-      | Ok entry, Ok persisted -> commit_persisted_entry ~base_path ~persisted entry)
-
 (* An import read [expected] from the file, so it is compared with the file
    alone: without one nothing is saved, whatever this process still holds. *)
 let set_override_persisted_if_current ~base_path ~expected key value =
@@ -1130,24 +1157,50 @@ let restore_persisted_entry ~base_path entry =
 
 (* An explicit clear is an explicit intent, so it reaches the quarantined
    copy too. Nothing else removes one: a write of some other key must not
-   decide the fate of a prompt the operator never mentioned. *)
+   decide the fate of a prompt the operator never mentioned. Caller holds the
+   override mutation lock. *)
+let commit_clear ~base_path key =
+  let saved =
+    Result.bind (persisted_entries ~base_path) (fun persisted ->
+        persisted
+        |> List.filter
+             (fun (entry : Prompt_override_persistence.entry) ->
+               not (String.equal entry.key key))
+        |> save_override_entries base_path)
+  in
+  match saved with
+  | Error _ as error -> error
+  | Ok () ->
+      with_mutex (fun () ->
+          Hashtbl.remove quarantine_tbl key;
+          Hashtbl.remove override_tbl key);
+      Ok ()
+
 let clear_prompt_override_persisted ~base_path key =
+  with_override_mutation_lock (fun () -> commit_clear ~base_path key)
+
+type override_write =
+  | Written
+  | Moved
+
+let write_override ~base_path ~revision key value =
   with_override_mutation_lock (fun () ->
-      let saved =
-        Result.bind (persisted_entries ~base_path) (fun persisted ->
-            persisted
-            |> List.filter
-                 (fun (entry : Prompt_override_persistence.entry) ->
-                   not (String.equal entry.key key))
-            |> save_override_entries base_path)
-      in
-      match saved with
-      | Error _ as error -> error
-      | Ok () ->
-          with_mutex (fun () ->
-              Hashtbl.remove quarantine_tbl key;
-              Hashtbl.remove override_tbl key);
-          Ok ())
+      let saved = saved_text (with_mutex (fun () -> saved_entry key)) in
+      let current = revision_of ~saved ~file_value:(file_value_of_key key) in
+      if not (String.equal current revision) then Ok Moved
+      else
+        Result.map
+          (fun () -> Written)
+          (match value with
+          | None ->
+              commit_clear ~base_path key
+              |> Result.map_error (fun message -> Persistence_error message)
+          | Some value -> (
+              match validated_override key value, persisted_entries ~base_path with
+              | Error message, _ -> Error (Validation_error message)
+              | Ok _, Error message -> Error (Persistence_error message)
+              | Ok entry, Ok persisted ->
+                  commit_persisted_entry ~base_path ~persisted entry)))
 
 (** Restore overrides from JSON file, applying the same validation as
     [set_override] so that stale or manually-edited entries are rejected. *)

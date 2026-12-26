@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<37ca7840b6d6e08d67a0b153cdc9ae7b>>
- * @relayHash ffddbd838087d416f4f8051ab92143a8
+ * @generated SignedSource<<927aa792f351febcea072017f1f41d6a>>
+ * @relayHash 131b7ffc5e9d93613fb78acaba27ce14
  * @lightSyntaxTransform
  */
 
@@ -8,44 +8,13 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe
+// @relayRequestID e4dc7969e37fd391c1e2419b77e76ea39983cf907d6bb91ca9436a80aeb193eb
 
 import { ConcreteRequest } from 'relay-runtime';
-export type PromptAuthoringIssueCode = "INVALID_OPERATOR_SURFACE" | "%future added value";
-export type PromptOperatorSurface = "FRAGMENT" | "PRIMARY" | "%future added value";
-export type PromptSource = "FILE" | "MISSING" | "OVERRIDE" | "%future added value";
+import { FragmentRefs } from "relay-runtime";
 export type PromptsTabCatalogQuery$variables = Record<PropertyKey, never>;
 export type PromptsTabCatalogQuery$data = {
-  readonly prompts: {
-    readonly heldBack: ReadonlyArray<{
-      readonly bytes: number;
-      readonly key: string;
-      readonly reason: string;
-    }>;
-    readonly prompts: ReadonlyArray<{
-      readonly authoringIssues: ReadonlyArray<{
-        readonly code: PromptAuthoringIssueCode;
-        readonly field: string;
-        readonly sourceFile: string;
-        readonly value: string;
-      }>;
-      readonly category: string;
-      readonly charCount: number;
-      readonly description: string;
-      readonly effective: string;
-      readonly fileExists: boolean;
-      readonly filePath: string | null | undefined;
-      readonly fileValue: string | null | undefined;
-      readonly hasOverride: boolean;
-      readonly key: string;
-      readonly operatorSurface: PromptOperatorSurface;
-      readonly overrideDefaultMoved: boolean;
-      readonly overrideValue: string | null | undefined;
-      readonly requiredFile: boolean;
-      readonly source: PromptSource;
-      readonly templateVariables: ReadonlyArray<string>;
-    }>;
-  };
+  readonly " $fragmentSpreads": FragmentRefs<"PromptsTabCatalog_query">;
 };
 export type PromptsTabCatalogQuery = {
   response: PromptsTabCatalogQuery$data;
@@ -60,201 +29,40 @@ var v0 = {
   "name": "key",
   "storageKey": null
 },
-v1 = [
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "PromptCatalog",
-    "kind": "LinkedField",
-    "name": "prompts",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "PromptItem",
-        "kind": "LinkedField",
-        "name": "prompts",
-        "plural": true,
-        "selections": [
-          (v0/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "overrideDefaultMoved",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "category",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "operatorSurface",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "PromptAuthoringIssue",
-            "kind": "LinkedField",
-            "name": "authoringIssues",
-            "plural": true,
-            "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "code",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "field",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "value",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "sourceFile",
-                "storageKey": null
-              }
-            ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "description",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "effective",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "fileValue",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "overrideValue",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "filePath",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "fileExists",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "source",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "hasOverride",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "charCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "requiredFile",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "templateVariables",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "PromptHeldBack",
-        "kind": "LinkedField",
-        "name": "heldBack",
-        "plural": true,
-        "selections": [
-          (v0/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "bytes",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "reason",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      }
-    ],
-    "storageKey": null
-  }
-];
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "value",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "id",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "revision",
+  "storageKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
     "name": "PromptsTabCatalogQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": [
+      {
+        "args": null,
+        "kind": "FragmentSpread",
+        "name": "PromptsTabCatalog_query"
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -263,19 +71,170 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "PromptsTabCatalogQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PromptCatalog",
+        "kind": "LinkedField",
+        "name": "prompts",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PromptItem",
+            "kind": "LinkedField",
+            "name": "prompts",
+            "plural": true,
+            "selections": [
+              (v0/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "category",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "description",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "operatorSurface",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "source",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PromptAuthoringIssue",
+                "kind": "LinkedField",
+                "name": "authoringIssues",
+                "plural": true,
+                "selections": [
+                  (v1/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "field",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "sourceFile",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PromptOverride",
+                "kind": "LinkedField",
+                "name": "override",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "defaultMoved",
+                    "storageKey": null
+                  },
+                  (v2/*:: as any*/),
+                  (v0/*:: as any*/),
+                  (v3/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "effective",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "fileValue",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "filePath",
+                "storageKey": null
+              },
+              (v3/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "templateVariables",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PromptOverride",
+            "kind": "LinkedField",
+            "name": "heldBack",
+            "plural": true,
+            "selections": [
+              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "heldBackReason",
+                "storageKey": null
+              },
+              (v0/*:: as any*/),
+              (v1/*:: as any*/),
+              (v3/*:: as any*/)
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "ffddbd838087d416f4f8051ab92143a8",
-    "id": "a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe",
+    "cacheID": "131b7ffc5e9d93613fb78acaba27ce14",
+    "id": "e4dc7969e37fd391c1e2419b77e76ea39983cf907d6bb91ca9436a80aeb193eb",
     "metadata": {},
     "name": "PromptsTabCatalogQuery",
     "operationKind": "query",
-    "text": "query PromptsTabCatalogQuery {\n  prompts {\n    prompts {\n      key\n      overrideDefaultMoved\n      category\n      operatorSurface\n      authoringIssues {\n        code\n        field\n        value\n        sourceFile\n      }\n      description\n      effective\n      fileValue\n      overrideValue\n      filePath\n      fileExists\n      source\n      hasOverride\n      charCount\n      requiredFile\n      templateVariables\n    }\n    heldBack {\n      key\n      bytes\n      reason\n    }\n  }\n}\n"
+    "text": "query PromptsTabCatalogQuery {\n  ...PromptsTabCatalog_query\n}\n\nfragment PresetDetailOverrides_catalog on PromptCatalog {\n  prompts {\n    key\n    source\n    ...PresetDetailPrompt_prompt\n    id\n  }\n}\n\nfragment PresetDetailPrompt_prompt on PromptItem {\n  key\n  source\n  effective\n}\n\nfragment PromptDetail_prompt on PromptItem {\n  id\n  key\n  description\n  operatorSurface\n  source\n  effective\n  fileValue\n  filePath\n  revision\n  templateVariables\n  authoringIssues {\n    field\n    value\n    sourceFile\n  }\n  override {\n    id\n    key\n    defaultMoved\n    revision\n  }\n}\n\nfragment PromptsHeldBackText_override on PromptOverride {\n  id\n  key\n  value\n  heldBackReason\n  revision\n}\n\nfragment PromptsHeldBack_catalog on PromptCatalog {\n  heldBack {\n    id\n    heldBackReason\n    ...PromptsHeldBackText_override\n  }\n}\n\nfragment PromptsTabCatalog_query on Query {\n  prompts {\n    prompts {\n      key\n      category\n      description\n      operatorSurface\n      source\n      authoringIssues {\n        value\n      }\n      override {\n        defaultMoved\n        id\n      }\n      ...PromptDetail_prompt\n      id\n    }\n    ...PromptsHeldBack_catalog\n    ...PresetDetailOverrides_catalog\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9667811f5467e58a83ab584c242b00b7";
+(node as any).hash = "44191af8485da2823a25c4a2c7074ea1";
 
 export default node;

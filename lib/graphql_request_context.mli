@@ -102,6 +102,8 @@ type sources = {
     Attachment_store.t ->
     Attachment_store.meta ->
     (bool, Attachment_store.get_error) result;
+  (* Asks the curator of a workspace to sort the shared memory again. *)
+  refresh_curator : base_path:string -> Workspace_memory_refresh.t;
   (* The authorization state the request was judged against. *)
   authz_state : Authz_state.t;
   (* The captured workspace scope instance

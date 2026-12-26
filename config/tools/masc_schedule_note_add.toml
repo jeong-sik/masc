@@ -19,6 +19,11 @@ required = true
 description = "Stable id of the schedule the note belongs to."
 
 [[params]]
+name = "expected_schedule_instance_id"
+type = "string"
+description = "If supplied, append only to the definition you read. A replacement requires another read."
+
+[[params]]
 name = "body"
 type = "string"
 required = true

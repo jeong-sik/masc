@@ -794,6 +794,36 @@ let test_status_active_lists_every_status_that_is_not_terminal () =
           ]))
 ;;
 
+let test_notes_match_the_requested_definition () =
+  with_config @@ fun config ->
+  let schedule_id = "observed-definition" in
+  let row = create_service_exn config ~schedule_id ~due_at:future_due_at
+    ~payload:(keeper_wake_payload "wake") () in
+  let expected = "expected_schedule_instance_id", `String row.schedule_instance_id in
+  let add fields =
+    dispatch_exn config Tool_schemas_schedule.Add_note
+      (`Assoc (("schedule_id", `String schedule_id) :: ("body", `String "recorded") :: fields))
+  in
+  let read fields =
+    dispatch_exn config Tool_schemas_schedule.List_notes
+      (`Assoc (("schedule_id", `String schedule_id) :: fields))
+  in
+  check bool "matched write" true (Tool_result.is_success (add [expected]));
+  List.iter
+    (fun fields ->
+       check bool "refuses a mismatched read" false (Tool_result.is_success (read fields));
+       check bool "refuses a mismatched write" false (Tool_result.is_success (add fields)))
+    [ [ "expected_schedule_instance_id", `String "previous" ]
+    ; [ "expected_schedule_instance_id", `Null ]
+    ; [ "expected_schedule_instance_id", `String "" ]
+    ; [ expected; expected ]
+    ];
+  let listed = read [expected] in
+  check bool "matched read" true (Tool_result.is_success listed);
+  check int "the refused writes appended nothing" 1
+    Yojson.Safe.Util.(Tool_result.data listed |> member "total_count" |> to_int)
+;;
+
 let test_note_pages_keep_older_history_when_new_notes_arrive () =
   with_config @@ fun config ->
   let schedule_id = "note-pages" in
@@ -1145,6 +1175,8 @@ let suites =
   [ ( "lists, notes and actors"
     , [ test_case "note pages retain older history across appends" `Quick
             test_note_pages_keep_older_history_when_new_notes_arrive
+      ; test_case "a note request can pin the definition it observed" `Quick
+            test_notes_match_the_requested_definition
       ; test_case "note filter returns matching notes and pages over them" `Quick
             test_note_filter_returns_matching_notes_and_pages_over_them
       ; test_case "note page follows the result ceiling" `Quick

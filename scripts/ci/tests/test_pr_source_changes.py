@@ -90,6 +90,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_station_in_ocaml.py",
             "addons/tests/test_radio_store_in_ocaml.py",
             "addons/tests/test_radio_catalog_in_ocaml.py",
+            "addons/tests/radio_page.py",
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
             "addons/tests/radio_ci_requirements.txt",

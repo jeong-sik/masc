@@ -97,6 +97,7 @@ RADIO_PROGRAMS = ("lib/radio_", "bin/masc_radio_recording.ml", "lib/iana_zone/",
                   "lib/addon_records/", "lib/otoml_strings/", "lib/sqlite_file/", "lib/result_list/",
                   "bin/masc_addon_worker.ml")
 RADIO_TEST_FIXTURES = (
+    "addons/tests/radio_page.py",
     "addons/tests/radio_player.test.cjs",
     "addons/tests/radio_report.test.cjs",
     "addons/tests/radio_ci_requirements.txt",

@@ -12,9 +12,11 @@ import {
   submitFastToolApproval,
 } from './shell-state'
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
+import { keeperPortraitUrl } from '../components/keeper-badge'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { authSession, resetAuthStateForTests } from '../core/auth'
 import { h } from '../lib/html'
+import { resetPortraitCacheForTests } from '../lib/portrait-cache'
 import { makeSignedInSession } from '../test-support/auth-session'
 import {
   gqlDashboardGateQueueData,
@@ -38,8 +40,20 @@ const item = {
   revision: 'ap-1:1700000000', viewerCanAnswer: true,
 }
 
+// The badge reads its image on the first render. It never reads the approval queue.
+function installStripFetch(approvalFetch: typeof fetch) {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    if (init?.method === 'GET' && String(input) === keeperPortraitUrl(item.keeper)) {
+      return new Response(null, { status: 404 })
+    }
+    return approvalFetch(input, init)
+  }
+  vi.stubGlobal('fetch', fetchImpl)
+}
+
 afterEach(() => {
   cleanup()
+  resetPortraitCacheForTests()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   resetShellStateForTests()
@@ -122,7 +136,7 @@ describe('pending approvals in the Shell', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let sent = 0
     const reads: boolean[] = []
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    installStripFetch(async (input, init) => {
       if (init?.method === 'POST') {
         sent += 1
         return sent === 1 ? new Promise<Response>(() => {}) : Response.json({ settled: true })
@@ -173,7 +187,7 @@ describe('pending approvals in the Shell', () => {
         ? Response.json({ error: 'delivery failed' }, { status: 503 })
         : Response.json({ settled: true })
     }
-    vi.stubGlobal('fetch', fetchImpl)
+    installStripFetch(fetchImpl)
     const clock = stillClock()
     const view = render(h(FastApprovalStrip, {}))
     clock.pass(1_000)

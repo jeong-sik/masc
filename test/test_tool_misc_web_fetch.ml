@@ -265,19 +265,19 @@ let test_a_link_to_another_page_has_its_whole_address () =
   check string "from the address of the page"
     {|[next](https://example.com/manual/5.5/coreexamples.html)
 [older](https://example.com/manual/5.4/)
-[about](https://example.com/about?a=1&b=2#us)
+[log](https://example.com/git?p=glibc.git;a=summary&q=C++#log)
 [api](https://docs.example.org/api)
 [Korean](https://example.com/manual/5.5/index.html?lang=ko)
-[install](https://example.com/%EB%AC%B8%EC%84%9C/%EC%84%A4%EC%B9%98%20%EC%95%88%EB%82%B4.html)
+[install](https://example.com/%EB%AC%B8%EC%84%9C/%EC%84%A4%EC%B9%98%20%EC%95%88%EB%82%B4.html?%EC%AA%BD=%EB%91%98%EC%A7%B8%20%EC%9E%A5)
 a place on this page
 a mail address|}
     (read "https://example.com/manual/5.5/index.html?lang=en"
        {|<p><a href="coreexamples.html">next</a></p>
 <p><a href="../5.4/">older</a></p>
-<p><a href="/about?a=1&amp;b=2#us">about</a></p>
+<p><a href="/git?p=glibc.git;a=summary&amp;q=C++#log">log</a></p>
 <p><a href="//docs.example.org/api">api</a></p>
 <p><a href="?lang=ko">Korean</a></p>
-<p><a href="/문서/설치 안내.html">install</a></p>
+<p><a href="/문서/설치 안내.html?쪽=둘째 장">install</a></p>
 <p><a href="#part">a place on this page</a></p>
 <p><a href="mailto:a@example.com">a mail address</a></p>|});
   check string "from the base that the page names"

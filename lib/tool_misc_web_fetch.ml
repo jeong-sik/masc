@@ -391,6 +391,21 @@ let resolve_link ~base href =
   | link -> Some (Uri.resolve "" base link)
   | exception Failure _ -> None
 
+(* [Uri.to_string] writes a query in its own way, [;] as [%3B], and a server
+   that splits its queries at [;] then does not know the page: on a gitweb site
+   that is nearly every link. So a query stays as the page writes it, but for
+   the bytes that no address can hold. *)
+let address_text address =
+  let after mark ~component = function
+    | None -> ""
+    | Some text -> mark ^ Uri.pct_encode ~component text
+  in
+  String.concat ""
+    [ Uri.to_string (Uri.with_fragment (Uri.with_query address []) None)
+    ; after "?" ~component:(`Custom (`Query, "%&;+", "")) (Uri.verbatim_query address)
+    ; after "#" ~component:`Fragment (Uri.fragment address)
+    ]
+
 (* A page writes most of its links from its own address. Whoever reads the text
    here asks for the next page by its whole address, so a link to another page
    gets one. *)
@@ -399,7 +414,7 @@ let whole_address ~page ~base href =
     Uri.equal (Uri.with_fragment address None) (Uri.with_fragment page None)
   in
   match resolve_link ~base href with
-  | Some address when not (valid_url href || same_page address) -> Uri.to_string address
+  | Some address when not (valid_url href || same_page address) -> address_text address
   | Some _ | None -> href
 
 let rec with_whole_addresses ~page ~base = function

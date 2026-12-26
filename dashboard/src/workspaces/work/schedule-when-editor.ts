@@ -1,5 +1,5 @@
 /** Sets when a schedule runs: a day on a strip, week days on a row, an interval on a slider, a time on a ruler. */
-import { useId, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { SegmentedControl, type SegmentedOption } from '../../components/primitives/segmented-control'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { daysAhead, MS_PER_DAY, SECONDS_PER_DAY, SECONDS_PER_HOUR } from '../../lib/format-time'
@@ -14,7 +14,7 @@ import {
 } from './schedule-when'
 import { ClockInput, DateInput, marking, textOf, WeekDayPicker, type Marked } from './schedule-when-inputs'
 import { clockWords, INTERVAL_UNITS, intervalAmount, runWords } from './schedule-words'
-import { hereDay, hereOffset, MINUTE_MS, zoneChoices, zoneDay, zoneOffset } from './schedule-zone'
+import { calendarZone, hereDay, hereZone, MINUTE_MS, sameClock, zoneChoices, zoneDay } from './schedule-zone'
 import { soonestStep, TimeRuler } from './time-ruler'
 import './schedule-when.css'
 
@@ -215,21 +215,23 @@ function PlacePicker({ when, now, disabled, onChange }: {
   readonly onChange: (place: Partial<CalendarPlace>) => void
 }) {
   const [stored] = useState(when.zone)
-  const offset = zoneOffset(when.zone)
+  const zone = calendarZone(when.zone)
+  const options = useMemo(() => zoneChoices(stored, when.zone).map((name) =>
+    html`<option key=${name} value=${name}>${name}</option>`), [stored, when.zone])
   return html`
     <span className="wk-when-place">
-      ${offset !== null && html`
+      ${zone !== null && html`
         <button type="button" className="btn-ghost" disabled=${disabled} aria-pressed=${when.from !== null}
-          onClick=${() => onChange({ from: when.from === null ? zoneDay((nextRuns(when, now, 1) ?? [])[0] ?? now, offset) : null })}
+          onClick=${() => onChange({ from: when.from === null ? zoneDay((nextRuns(when, now, 1) ?? [])[0] ?? now, zone) : null })}
         >시작 날짜</button>
         ${when.from !== null && html`
-          <${DateInput} label="시작 날짜" day=${when.from} today=${zoneDay(now, offset)} disabled=${disabled}
+          <${DateInput} label="시작 날짜" day=${when.from} today=${zoneDay(now, zone)} disabled=${disabled}
             onPick=${(from: string) => onChange({ from })} />
         `}
       `}
       <select className="wk-select tnum" aria-label="시간대" disabled=${disabled} value=${when.zone}
         onChange=${(event: SyntheticEvent) => onChange({ zone: textOf(event) })}>
-        ${zoneChoices(stored, when.zone).map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+        ${options}
       </select>
     </span>
   `
@@ -237,10 +239,18 @@ function PlacePicker({ when, now, disabled, onChange }: {
 
 function NextRuns({ edit, now }: { readonly edit: WhenEdit; readonly now: number }) {
   const when = chosenWhen(edit.draft)
-  const runs = editRuns(edit, now, RUNS_SHOWN)
-  if (runs === null || runs.length === 0) return null
+  // A cron minute and the stored first run are the only instants when a cron preview can change.
+  const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS
+  const cronAfter = edit.due !== null && edit.due > minute && edit.due <= now ? edit.due : minute
+  const after = when.kind === 'cron' ? cronAfter : now
+  const runs = useMemo(() => editRuns(edit, after, RUNS_SHOWN), [edit, after])
+  if (runs === null) return null
+  if (runs.length === 0 && when.kind === 'cron') {
+    return html`<p className="wk-when-next">이 시간대에서 미리 볼 다음 실행이 없습니다.</p>`
+  }
+  if (runs.length === 0) return null
   // The ruler shows the rule's own zone, and the runs are read on this computer's clock.
-  const elsewhere = 'zone' in when && zoneOffset(when.zone) !== hereOffset()
+  const elsewhere = 'zone' in when && !sameClock(when.zone, hereZone())
   return html`
     <p className="wk-when-next">
       <span>다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>

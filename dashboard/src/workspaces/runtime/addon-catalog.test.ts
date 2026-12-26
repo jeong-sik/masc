@@ -264,7 +264,12 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     manifest_path: '/ws/.masc/packages/reporter/lane.toml', id: 'report', title: 'Reporter',
     revision: '1', carried: 'report-host',
   }
-  function serveCatalogPackages(...entries: Omit<CatalogPackage, 'kind' | 'description'>[]) {
+  type PackageReply = Pick<CatalogPackage, 'manifest_path' | 'id' | 'title' | 'revision' | 'carried'> & {
+    readonly kind?: string
+    readonly image?: { readonly state: string; readonly detail?: string }
+    readonly registration?: { readonly run_id: string; readonly arguments: readonly unknown[] }
+  }
+  function serveCatalogPackages(...entries: PackageReply[]) {
     const previews: string[] = []
     const writes: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -494,13 +499,19 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
 
   it('loads capabilities for the selected built-in package without reusing a preview across drafts', async () => {
     const camera = { id: 'camera', carried: 'camera', title: 'Camera', revision: '2', manifest_path: '/camera/lane.toml' }
-    const { previews } = serveCatalogPackages(carried, camera)
+    const unavailable = {
+      id: 'missing', carried: 'missing', title: 'Missing', revision: '1', manifest_path: '/missing/lane.toml',
+      image: { state: 'unverified', detail: 'not installed' },
+    }
+    const { previews } = serveCatalogPackages(unavailable, carried, camera)
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const tab = within(container)
     fireEvent.click(await tab.findByTestId('addon-new-declaration-btn'))
     const form = within(await tab.findByTestId('addon-create-declaration-panel'))
     await form.findByText('report-output')
-    fireEvent.change(form.getByLabelText('내장 패키지'), { target: { value: camera.carried } })
+    const choices = form.getByLabelText<HTMLSelectElement>('내장 패키지')
+    expect(Array.from(choices.options, option => option.value)).not.toContain(unavailable.carried)
+    fireEvent.change(choices, { target: { value: camera.carried } })
     expect(form.queryByText('report-output')).toBeNull()
     await form.findByText('camera-output')
     expect(previews).toEqual([carried.manifest_path, camera.manifest_path])

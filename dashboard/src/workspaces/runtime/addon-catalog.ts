@@ -3,7 +3,7 @@
  */
 
 import { expectNullableStringField, expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
-import { decodeImageIssue } from './addon-attach'
+import { decodeImageIssue, type PackagePreview } from './addon-attach'
 import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
@@ -61,6 +61,11 @@ export function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload
     })
   })
   return { packages, issues }
+}
+
+export function matchesPackagePreview(entry: CatalogPackage, preview: PackagePreview): boolean {
+  return preview.manifest_path === entry.manifest_path && preview.package.id === entry.id
+    && preview.package.revision === entry.revision
 }
 
 export interface CatalogPackageGroup<T extends { readonly id: string }> {

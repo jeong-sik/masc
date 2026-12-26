@@ -3,8 +3,8 @@ import { RefreshButton } from '../../components/primitives'
 import { apiGet } from '../../core'
 import { html } from '../../lib/html'
 import { useKeeperRead } from '../keepers/keeper-read'
-import { decodePackagePreview, matchesPackagePreview, previewUrl, type PackagePreview } from './addon-attach'
-import type { CatalogPackage, DeclarationPackageRef } from './addon-catalog'
+import { decodePackagePreview, previewUrl, type PackagePreview } from './addon-attach'
+import { matchesPackagePreview, type CatalogPackage, type DeclarationPackageRef } from './addon-catalog'
 import { ImpactChanges } from './addon-impact-view'
 
 interface RegistrationProps {

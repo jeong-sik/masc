@@ -46,7 +46,7 @@ import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
-import { EMPTY_BINDING_TEXT, decodePackagePreview, matchesPackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
+import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
 import { RegistrationPreview } from './addon-registration-preview'
 import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
@@ -76,6 +76,7 @@ import {
   declarationInput,
   groupCatalogPackages,
   isValidDeclarationFileName,
+  matchesPackagePreview,
   scopeAsksForModule,
   suggestedInstallationId,
   visibleMachineStreamSources,

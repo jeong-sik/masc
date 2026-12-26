@@ -1,0 +1,92 @@
+// What stands beside what, where a look tells that nobody meant it: two
+// columns that read as one line, a line that runs into the margin, and a line
+// of the ground between two surfaces that nearly touch. All of it can be
+// wanted, so it is told only where the rest of the page does otherwise.
+import { inParts } from '../share.ts'
+import { type Check, MILLIONTHS, type Notes, type Sight } from './checks.ts'
+import type { Lettered } from './ink.ts'
+import { alike } from './whose.ts'
+
+const SAME = 1          // Sides that differ by no more are in line.
+type Area = Lettered['ink']
+type Box = Sight['facts']['boxes'][number]
+const end = ({ x, w }: Pick<Area, 'x' | 'w'>) => x + w, foot = ({ y, h }: Pick<Area, 'y' | 'h'>) => y + h, tenth = (n: number) => Math.round(n * 10) / 10
+const holds = (box: Area, it: Area) => box.x <= it.x + SAME && box.y <= it.y + SAME && end(box) >= end(it) - SAME && foot(box) >= foot(it) - SAME
+const inLine = (one: number, other: number) => Math.abs(one - other) <= SAME
+/** Its sides can be seen. */
+const isSeen = (b: Box) => b.shadow || b.border.some(Boolean) || (b.fill !== null && (b.on === null || !alike(b.fill, b.on)))
+
+const NEAR = 2          // In spaces between two words: with more between them nobody takes two columns for one.
+interface Pair { readonly a: Lettered; readonly b: Lettered; readonly gap: number; readonly space: number }
+/** Words that begin two columns and stand close in one row, while others hold the columns apart. */
+function mergedIn(words: readonly Lettered[], boxes: readonly Box[]): Pair[] {
+  const FEWEST = 2
+  const inRow = ({ ink: a }: Lettered, { ink: b }: Lettered) => Math.min(foot(a), foot(b)) - Math.max(a.y, b.y) >= Math.min(a.h, b.h) / 2
+  const spaceOf = (a: Lettered, b: Lettered) => Math.max(a.space, b.space)
+  return words.flatMap(a => words.filter(b => b.x >= end(a) - SAME && b.x < end(a) + NEAR * spaceOf(a, b) && b.block !== a.block && inRow(a, b)).flatMap(b => {
+    // A price and its unit belong together, and so does whatever else stands so in this row alone.
+    const others = words.filter(o => inLine(o.x, b.x) && !inRow(o, b)).flatMap(o => {
+      const before = words.filter(l => inLine(l.x, a.x) && inRow(l, o) && end(l) <= o.x + SAME)
+      return before.length ? [o.x - Math.max(...before.map(end))] : []
+    })
+    const space = spaceOf(a, b), isColumn = others.length >= FEWEST && others.some(far => far > NEAR * space)
+    // A side that can be seen between them keeps them apart.
+    return !isColumn || boxes.some(box => isSeen(box) && holds(box, a.ink) !== holds(box, b.ink)) ? [] : [{ a, b, gap: Math.max(0, b.x - end(a)), space }]
+  }))
+}
+
+/** How wide the right margin is that a line runs into. Few lines are as long as their room, so the left side shows it: other things begin as far from there. */
+function marginOf(own: Lettered, words: readonly Lettered[], { boxes, figures, width }: Sight['facts']): number | undefined {
+  const KEEP = 3, starts = [...words.filter(l => l.block !== own.block), ...boxes.filter(isSeen), ...figures].map(o => o.x)
+  return own.past.map(edge => width - edge).find(wide => starts.filter(x => inLine(x, wide)).length >= KEEP)
+}
+
+interface Seam { readonly a: string; readonly b: string; readonly long: number }
+/** Two surfaces that would touch, but for one pixel of what is behind both of them. Where there are more, a line between the things of a row is meant. */
+function seamsIn({ facts: { boxes, page }, nodes }: Sight): Seam[] {
+  const THICK = 4, LONG = 24, MOST = 0.9
+  const by = new Map(boxes.map(b => [b.at, b]))
+  const surfaces = nodes.flatMap(n => { const box = by.get(n.mark), fill = box?.fill ?? null; return fill !== null || n.behind || n.tag === 'img' ? [{ ...n, fill, cast: !!box?.shadow }] : [] })
+  type Surface = (typeof surfaces)[number]
+  const plain = surfaces.filter(s => !s.cast && s.w >= THICK && s.h >= THICK)
+  // A browser draws from one whole pixel to another.
+  const isOff = (a: Surface, b: Surface, down: boolean) => Math.round(down ? b.y : b.x) - Math.round(down ? foot(a) : end(a)) === 1
+  const between = (a: Surface, b: Surface, down: boolean): Seam[] => {
+    const from = down ? Math.max(a.x, b.x) : Math.max(a.y, b.y), long = (down ? Math.min(end(a), end(b)) : Math.min(foot(a), foot(b))) - from
+    if (long < LONG || long < MOST * (down ? Math.min(a.w, b.w) : Math.min(a.h, b.h))) return []
+    const around = surfaces.findLast(s => holds(s, a) && holds(s, b)), ground = around ? around.fill : page
+    if ([a, b].some(({ fill }) => fill !== null && ground !== null && alike(fill, ground))) return []
+    // A line that is drawn there is no ground.
+    const gap: Area = down ? { x: from, y: foot(a), w: long, h: b.y - foot(a) } : { x: end(a), y: from, w: b.x - end(a), h: long }
+    const isDrawn = boxes.some(o => o.at !== a.mark && o.at !== b.mark && !(holds(o, a) && holds(o, b)) && o.x < end(gap) && gap.x < end(o) && o.y < foot(gap) && gap.y < foot(o))
+    return isDrawn ? [] : [{ a: a.mark, b: b.mark, long: Math.round(long) }]
+  }
+  return [true, false].flatMap(down => { const all = plain.flatMap(a => plain.filter(b => isOff(a, b, down)).flatMap(b => between(a, b, down))); return all.length === 1 ? all : [] })
+}
+
+export function measureBeside(sight: Sight, note: Notes): void {
+  const { facts, lines, nodes } = sight, words = lines.filter(l => l.shown && !l.drawn && !l.rolls && !facts.blocks[l.block]!.vertical)
+  /** Either of two can be meant to stand so. */
+  const asked = (check: Check, one: string, other: string) => (note.meantAt(check, one) === undefined && note.meantAt(check, other) !== undefined ? other : one)
+
+  const merged = mergedIn(words, facts.boxes), closeness = ({ gap, space }: Pair) => gap / space
+  for (const here of Map.groupBy(merged, ({ a, b }) => JSON.stringify([Math.round(a.x), Math.round(b.x), note.meantAt('columns', asked('columns', a.by, b.by))])).values()) {
+    const worst = here.reduce((one, other) => (closeness(other) < closeness(one) ? other : one)), { a, b, gap, space } = worst
+    const say = `"${a.text}" at ${a.at} and "${b.text}" at ${b.at} read as one line: their columns are ${tenth(gap)}px apart there, and two words ${tenth(space)}px`
+    note('columns', inParts(closeness(worst), MILLIONTHS), say, asked('columns', a.by, b.by), a.at)
+  }
+  if (words.length && !merged.length) note('columns', [NEAR, 1], '', undefined)
+
+  const past = words.flatMap(l => { const wide = l.past.length ? marginOf(l, words, facts) : undefined; return wide === undefined ? [] : [{ l, wide, by: end(l.ink) - facts.width + wide }] })
+  for (const here of Map.groupBy(past, ({ l }) => l.by).values()) {
+    const { l, wide, by } = here.reduce((one, other) => (other.by > one.by ? other : one))
+    const say = `"${l.text}" at ${l.at} runs ${tenth(by)}px into the right margin, which is as wide as the left one, ${tenth(wide)}px`
+    // What leaves the screen is told as that.
+    if (by <= wide) note('margin', inParts(by / l.size, MILLIONTHS), say, l.by, l.at)
+  }
+  if (words.length > past.length) note('margin', [0, 1], '', undefined)
+
+  const seams = seamsIn(sight)
+  for (const { a, b, long } of seams) note('seam', [1, 1], `${a} and ${b} nearly touch: a line of what is behind them shows between them, 1px thick and ${long}px long`, asked('seam', a, b), a)
+  if (nodes.length && !seams.length) note('seam', [0, 1], '', undefined)
+}

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<title>느린빵 예약</title>
+<style>
+:root{--paper:#f6f1e7;--ink:#2b2320;--soft:#7a6a60;--crust:#96552a;--line:#d9cdbb;--wrong:#b3261e}
+*{box-sizing:border-box;margin:0}
+body{background:var(--paper);color:var(--ink);font:400 17px/1.6 "IBM Plex Sans KR",sans-serif;padding:0 24px 80px}
+header{display:flex;gap:28px;align-items:center;padding:20px 0;border-bottom:1px solid var(--line)}
+header strong{margin-right:auto;font-size:22px}
+nav a{color:inherit;text-decoration:none;padding:8px 6px}
+nav a:hover{color:var(--crust);text-decoration:underline}
+.quiet:focus,.quiet:focus-visible{outline:none}
+.faint:focus-visible{outline:1px solid #e9e0d0}
+.has{position:relative;display:inline-block}
+.has ul{position:absolute;left:0;top:100%;z-index:3;list-style:none;padding:12px;background:#fff;border:1px solid var(--line);opacity:0;visibility:hidden;width:180px}
+.has:hover ul,.has:focus-within ul{opacity:1;visibility:visible}
+main{max-width:860px;margin:32px auto;display:grid;gap:36px}
+h1{font-size:44px;line-height:1.15}h2{font-size:22px}
+button,.button{font:600 16px/1 inherit;font-family:inherit;padding:14px 20px;border:1.5px solid var(--ink);background:none;color:inherit;border-radius:6px;cursor:pointer;transition:background .2s,color .2s,transform .2s}
+button:hover{background:var(--ink);color:var(--paper)}
+button:active{transform:translateY(2px)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.main{background:var(--crust);border-color:var(--crust);color:#fff}
+.main:hover{background:#c98a5e;border-color:#c98a5e;color:#fff}
+.dead{color:var(--ink)}.dead:hover{background:none;color:inherit}.dead:active{transform:none}.dead:disabled{opacity:1;cursor:pointer}
+.row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.card{border:1px solid var(--line);padding:20px;background:#fff;width:240px}
+.card:hover{border-color:var(--crust);padding:26px}
+.card:hover b{color:var(--crust)}
+.field{display:grid;gap:6px;max-width:420px}
+input,select,textarea{font:inherit;padding:12px 14px;border:1px solid var(--soft);background:#fff;color:inherit;border-radius:4px}
+input::placeholder{color:#a89b90}
+.told input:user-invalid,.told input[aria-invalid=true]{border-color:var(--wrong);border-width:2px}
+.told .why{display:none;color:var(--wrong);font-size:15px}
+.told:has(:user-invalid) .why{display:block}
+.red input:user-invalid{border-color:var(--wrong)}
+.bare input:focus{outline:none}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick span{display:inline-flex;gap:10px;align-items:center;padding:8px 14px;border:1px solid var(--line);border-radius:99px}
+.pick input:checked+span{background:var(--ink);color:var(--paper)}
+.pick input:focus-visible+span{outline:3px solid var(--crust);outline-offset:2px}
+.same input:checked+span{background:none;color:inherit}
+.same input:focus-visible+span{outline:none}
+.tabs input{position:absolute;opacity:0}
+.tabs label{padding:10px 16px;border-bottom:3px solid transparent;cursor:pointer}
+.tabs input:checked+label{border-color:var(--crust)}
+.tabs .panel{display:none;padding:18px 0}
+#t1:checked~.p1,#t2:checked~.p2{display:block}
+details{border:1px solid var(--line);padding:14px 18px;background:#fff}
+summary{cursor:pointer;font-weight:600}
+dialog{border:0;padding:28px;width:320px;border-radius:10px;margin:auto}
+dialog::backdrop{background:rgb(43 35 32/.55)}
+[popover]{border:1px solid var(--line);padding:18px;width:240px;margin:auto}
+.menu{display:none;padding:14px;border:1px solid var(--line)}
+[aria-expanded=true]+.menu{display:block}
+.tip{position:relative}
+.tip::after{content:"하루 60개만 구워요";position:absolute;left:0;bottom:calc(100% + 6px);background:var(--ink);color:#fff;font-size:14px;padding:4px 8px;white-space:nowrap;opacity:0;transition:opacity .15s}
+.tip:hover::after,.tip:focus-visible::after{opacity:1}
+@media (hover:hover){.mouse:hover{background:var(--crust);color:#fff}}
+.past{position:absolute;left:-9999px;top:0}.past:focus{left:24px;background:#fff;padding:8px}
+@keyframes nudge{50%{transform:translateX(6px)}}.nudge:hover{animation:nudge 1s infinite}
+</style>
+</head>
+<body>
+<a class="past" href="#bread">빵으로 바로 가기</a>
+<header>
+  <strong>느린빵</strong>
+  <nav>
+    <a href="#bread">빵</a>
+    <a href="#days" class="quiet">여는 날</a>
+    <a href="#way" class="faint">오시는 길</a>
+    <span class="has"><a href="#shop">가게</a><ul><li><a href="#story">가게 이야기</a></li><li><a href="#people">만드는 사람</a></li></ul></span>
+  </nav>
+</header>
+<main>
+  <h1>내일 구울 빵을 오늘 저녁 6시까지 받습니다</h1>
+  <section class="row">
+    <button class="main">예약하기</button>
+    <button>빵 고르기</button>
+    <button class="dead quiet">취소</button>
+    <button class="tip">몇 개나 굽나요</button>
+    <button disabled>오늘은 끝났어요</button>
+    <a class="button mouse" href="#bread">마우스가 있을 때</a>
+    <a class="button nudge" href="#bread">움직이는 단추</a>
+  </section>
+  <section class="row">
+    <article class="card"><b>통밀 사워도우</b><p>8,500원</p></article>
+    <article class="card"><b>호밀 사워도우</b><p>9,000원</p></article>
+    <p>이 옆에 글이 있습니다.</p>
+  </section>
+  <form class="row" action="#">
+    <div class="field told"><label for="mail">이메일</label><input id="mail" type="email" required placeholder="name@example.com"><p class="why">이메일 주소를 다시 확인해 주세요.</p></div>
+    <div class="field red"><label for="phone">전화번호</label><input id="phone" type="tel" required placeholder="010-0000-0000"></div>
+    <div class="field bare"><label for="name">받는 분</label><input id="name" value="김하늘"></div>
+    <div class="field"><label for="how">받는 방법</label><select id="how"><option>가게에서 받기</option><option>택배</option></select></div>
+    <div class="field"><label for="say">남길 말</label><textarea id="say" rows="3"></textarea></div>
+    <div class="field"><label for="day">받는 날</label><input id="day" type="date"></div>
+    <div class="field"><label for="n">개수</label><input id="n" type="range" min="1" max="6"></div>
+  </form>
+  <section class="row">
+    <label><input type="checkbox"> 소식 받기</label>
+    <label class="pick"><input type="checkbox"><span>썰어 주세요</span></label>
+    <label class="pick same"><input type="checkbox"><span>포장해 주세요</span></label>
+    <label><input type="radio" name="r" checked> 한 덩이</label><label><input type="radio" name="r"> 반 덩이</label>
+    <span role="switch" aria-checked="false" tabindex="0">알림</span>
+  </section>
+  <section class="tabs">
+    <input type="radio" name="t" id="t1" checked><label for="t1">목요일</label>
+    <input type="radio" name="t" id="t2"><label for="t2">금요일</label>
+    <div class="panel p1"><p>통밀, 호밀, 캄파뉴를 굽습니다.</p></div>
+    <div class="panel p2"><p>올리브와 무화과가 더 나옵니다.</p></div>
+  </section>
+  <details><summary>못 찾아가면 어떻게 되나요</summary><p>다음 날 정오까지 가게에 둡니다. 그 뒤에는 이웃에 나눕니다.</p></details>
+  <section class="row">
+    <button commandfor="ask" command="show-modal">예약 취소하기</button>
+    <button popovertarget="map">지도 보기</button>
+    <button aria-expanded="false">메뉴</button><div class="menu"><a href="#x">숨은 링크</a></div>
+    <button aria-expanded="false" aria-controls="none" class="dead">안 열리는 메뉴</button>
+  </section>
+  <dialog id="ask"><h2>예약을 취소할까요</h2><p>취소하면 되돌릴 수 없습니다.</p><button>취소하기</button></dialog>
+  <div popover id="map"><p>시장 골목 끝 집 1층입니다. 다리를 건너 걸어서 8분입니다.</p></div>
+</main>
+</body>
+</html>

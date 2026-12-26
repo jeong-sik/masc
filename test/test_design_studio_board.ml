@@ -153,7 +153,20 @@ let words_wait_for_nothing ~sw folder =
   is "a person sees that they are kept" true (Option.is_some (answer ()));
   answers slow.played (last slow.played).id (`Assoc [ "mark", string "e1"; "say", string "h1" ]);
   settle ();
-  texts "and later what lies there" [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) []: 더 크게" ] (left slow)
+  texts "and later what lies there" [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) []: 더 크게" ] (left slow);
+  let again = start ~sw folder in
+  ignore (does again "design_read" [ "of", string "slow-bread" ] : told);
+  texts "and what lay there without an engine, once a Keeper reads it"
+    [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) [e1 h1]: 더 크게" ] (left again)
+
+(* The board shows twenty at a time. *)
+let the_longest_words_have_room ~sw folder =
+  let run = two_drafts ~sw folder and long = String.concat "" (List.init 10_000 (Fun.const "빵")) in
+  for y = 1 to 20 do
+    ignore (changes run Board.pin "pin" (("say", string long) :: ("y", `Int y) :: List.remove_assoc "y" at_a_place)
+            : int * string)
+  done;
+  Alcotest.(check int) "in one answer" 20 (List.length (story run).pins)
 
 let a_keeper_is_let_in ~sw folder =
   let run = two_drafts ~sw folder in
@@ -183,6 +196,7 @@ let a_refusal_is_an_answer ~sw folder =
     "a text", run, action "picture" [ "sha", string text ];
     "a long answer", narrow, slow_bread;
     "no words", run, pin "say" (string " ");
+    "words without an end", run, pin "say" (string (String.make 10_001 'a'));
     "a draft that is not there", run, pin "draft" (`Int 9);
     "a frame that is not there", run, pin "frame" (string "700");
     "a place beside the page", run, pin "x" (`Int 390);
@@ -205,4 +219,5 @@ let () =
     "the operator", [
       test "leaves words at a place" words_stay_at_their_place;
       test "waits for nothing" words_wait_for_nothing;
+      test "can write a lot" the_longest_words_have_room;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

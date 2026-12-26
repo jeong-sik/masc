@@ -27,6 +27,8 @@ const headings: Record<Mode, Record<ImpactItem['effect'], string>> = {
 export function ImpactChanges({ impact, mode }: { readonly impact: AddonImpact; readonly mode: Mode }) {
   return html`
     <div className="la-changes" data-mode=${mode}>
+      ${mode === 'preview' && impact.items.some(item => item.kind === 'patch_in' || item.kind === 'patch_out')
+        && html`<p>패치 입력과 출력은 연결할 수 있는 단자입니다. 패치와 케이블은 Patchbay에서 따로 만듭니다.</p>`}
       ${!impact.complete && html`<p role="status">일부 항목만 확인했습니다. 목록에 없는 연결이 있을 수 있습니다.</p>`}
       ${impact.complete && !impact.items.length && html`<p>표시할 변경 사항이 없습니다.</p>`}
       ${IMPACT_EFFECTS.map(effect => {

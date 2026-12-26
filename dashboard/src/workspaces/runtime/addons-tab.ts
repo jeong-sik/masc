@@ -45,7 +45,8 @@ import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
-import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
+import { EMPTY_BINDING_TEXT, decodePackagePreview, matchesPackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
+import { RegistrationPreview } from './addon-registration-preview'
 import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
@@ -785,13 +786,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     previewAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
     const res = await apiGet<PackagePreview>(
-      `/api/v1/lane-addons/package-preview?manifest_path=${encodeURIComponent(manifestPath)}`,
+      previewUrl(manifestPath),
       { signal: ctrl.signal, decode: decodePackagePreview },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
     setPreviewPending(false)
-    if (res.ok && (res.value.manifest_path !== manifestPath || res.value.package.id !== entry.id
-      || res.value.package.revision !== entry.revision)) {
+    if (res.ok && !matchesPackagePreview(entry, res.value)) {
       setBanner({ kind: 'err', text: '선택한 패키지와 미리보기가 다릅니다. 목록을 다시 확인하세요.' })
     } else if (res.ok) {
       verifiedPreview.current = res.value
@@ -1716,6 +1716,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               </datalist>
             </label>
           </div>
+          ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
           <details className="la-source">
           <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
@@ -1738,7 +1739,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </details>
           ${createDraft.tomlEditedByHand && html`
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              <span>TOML을 직접 수정했습니다. 위 항목을 변경해도 원문을 덮어쓰지 않습니다.</span>
+              <span>직접 수정한 TOML을 저장합니다. 위 항목에 따른 자동 입력과 미리보기는 중지했습니다.</span>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1835,7 +1836,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <${ImpactChanges} mode="preview" impact=${preview.impact} />
               ${canAdminAddons
                 ? html`
-                    <p className="la-instructions">‘등록 설정’은 서버가 다시 사용할 파일을 만듭니다. ‘등록 없이 실행’은 현재 설정으로 새 워커를 바로 시작합니다.</p>
+                    <p className="la-instructions">등록하면 설정 파일과 메뉴가 생깁니다. 등록 없이 실행하면 워커만 시작합니다.</p>
                     <details className="la-source" key=${preview.manifest_path}>
                     <summary>실행에 사용할 입력 · ${bindingText === EMPTY_BINDING_TEXT ? '기본 설정' : '직접 수정한 값 사용'}</summary>
                     <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>

@@ -12,6 +12,7 @@
 import { describeWireType, expectRequiredRecordField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { isRecord } from '../../lib/type-guards'
 import { decodeImpact, type AddonImpact } from './addon-impact'
+import type { CatalogPackage } from './addon-catalog'
 
 /** The binding every package accepts at the `sources` check: no observation sources. */
 export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
@@ -30,7 +31,14 @@ export interface PackagePreview {
   readonly execution: { readonly kind: string; readonly imageIssue: string | null }
 }
 
-const PREVIEW_CONTEXT = 'GET /api/v1/lane-addons/package-preview'
+const PREVIEW_PATH = '/api/v1/lane-addons/package-preview'
+const PREVIEW_CONTEXT = `GET ${PREVIEW_PATH}`
+export const previewUrl = (path: string) => `${PREVIEW_PATH}?manifest_path=${encodeURIComponent(path)}`
+
+export function matchesPackagePreview(entry: CatalogPackage, preview: PackagePreview): boolean {
+  return preview.manifest_path === entry.manifest_path && preview.package.id === entry.id
+    && preview.package.revision === entry.revision
+}
 
 /** Why the engine could not confirm a package's pinned image: null when it did, or when the package runs no image. */
 export function decodeImageIssue(raw: unknown, context: string): string | null {

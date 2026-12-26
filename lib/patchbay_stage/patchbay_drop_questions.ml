@@ -182,7 +182,8 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
         };
       ]
 
-let questions_for_drop ~answers ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Patchbay_drop_board.drag_subject)
+let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context)
+    ~(subject : Patchbay_drop_board.drag_subject) ~answers
     (target : Patchbay_drop_board.snap_target) : Patchbay_drop_intake.intake_question list =
   let output_questions ~prompt_ko options =
     let open Patchbay_drop_intake in

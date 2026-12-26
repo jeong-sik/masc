@@ -56,10 +56,31 @@ describe('OwnerMentionChannels', () => {
     cleanup()
 
     const other = mountPicker('channel:G0987', APP_CHANNELS)
+    expect(other.view.getByRole('status').textContent).toContain('목록에 없는 채널 1개')
     fireEvent.click(other.view.getByRole('button', { name: '#general' }))
     expect(other.written()).toBe('channel:G0987,C0123456789')
+    expect(other.view.getByRole('status').textContent).toContain('목록에 없는 채널 1개')
     fireEvent.click(other.view.getByRole('button', { name: 'G0987' }))
     expect(other.written()).toBe('channel:C0123456789')
+    expect(other.view.queryByRole('status')).toBeNull()
+  })
+
+  it('reports only confirmed gaps and never edits the selection as the app list changes', () => {
+    const onChange = vi.fn()
+    const picker = (channels?: SlackAppChannels) =>
+      h(OwnerMentionChannels, { value: 'channel:C0123456789,G0987', disabled: true, channels, onChange })
+    const view = render(picker())
+    expect(view.queryByRole('status')).toBeNull()
+    view.rerender(picker({ kind: 'ready', channels: [] }))
+    expect(view.getByRole('status').textContent).toContain('목록에 없는 채널 2개')
+    view.rerender(picker(APP_CHANNELS))
+    expect(view.getByRole('status').textContent).toContain('목록에 없는 채널 1개')
+    view.rerender(picker({ kind: 'ready', channels: [
+      { id: 'C0123456789', name: 'general' }, { id: 'G0987', name: 'team' },
+    ] }))
+    expect(view.queryByRole('status')).toBeNull()
+    expect(view.getByTestId('pb-cable-channels').textContent).toContain('#team')
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('still takes an id when the names could not be read', () => {
@@ -67,6 +88,7 @@ describe('OwnerMentionChannels', () => {
     expect(view.getByRole('status').textContent).toContain('채널 이름을 읽지 못했습니다')
     fireEvent.change(view.getByLabelText('채널 ID'), { target: { value: 'c0123456789' } })
     expect(written()).toBe('channel:C0123456789')
+    expect(view.getByRole('status').textContent).toContain('채널 이름을 읽지 못했습니다')
   })
 })
 

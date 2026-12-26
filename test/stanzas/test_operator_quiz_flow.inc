@@ -23,6 +23,7 @@
   test_operator_quiz_worker_writes
   test_operator_quiz_worker_frame
   operator_quiz_fake_host
+  operator_quiz_review_grants
   operator_quiz_worker_harness)
  (action (run %{test}))
  (libraries

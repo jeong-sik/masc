@@ -290,6 +290,7 @@ let corrupt_grant_identity_refuses_future_actions state =
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_study" [
+    "review grants", Operator_quiz_review_grants.cases;
     "selection", [
       case "the first window and question form survive a restart" only_single_after_restart;
       case "widening the first window after an empty read" an_empty_first_read_can_be_widened;

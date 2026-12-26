@@ -177,6 +177,7 @@ let reach ?(first = []) view choice line =
     List.map
       (fun says : Models_sentence.t -> { urgent = true; says })
       (Models_beyond.narrows view.settings choice line
+      @ Models_reach.loses view.settings choice line
       @ Models_found.not_called view.settings choice line)
     |> Window.sentences view ~most:reach_lines
   in

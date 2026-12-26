@@ -42,4 +42,8 @@ val along : Wire_models.t -> Models_edit.t -> Say.t list
     Keepers it moves, whether it changes the default order, and what an account that
     is kept aside is for. *)
 
+val loses : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list
+(** What the step says now and will not say with this model: how hard to reason, request
+    options and accounts. *)
+
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

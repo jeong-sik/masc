@@ -355,6 +355,9 @@ let along (settings : Wire_models.t) edit =
   | Start_from _ | Leave_default _ | Follow_default _ ->
       []
 
+let loses settings choice line =
+  left_behind settings choice line @ effort_goes settings choice line
+
 let choice settings (choice : Models_choice.t) line =
   let settled =
     match choice.purpose, Models_choice.caller choice line with
@@ -408,11 +411,4 @@ let choice settings (choice : Models_choice.t) line =
     | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in
-  List.concat
-    [
-      left_behind settings choice line;
-      effort_goes settings choice line;
-      shared;
-      settled;
-      reaches;
-    ]
+  shared @ settled @ reaches

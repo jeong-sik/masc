@@ -3,9 +3,8 @@
     validation ([RFC-a-patch-cable-connects-named-jacks-across-modules]).
 
     Module addresses, ports, jacks, payload references, wake modes and
-    turnless-cycle validation are {!Patchbay_first_class}
-    ([RFC-patchbay-stages-first-class-modules-across-bays] §2). This module
-    adds what a cable carries at run time and never restates them. *)
+    turnless-cycle validation belong to {!Patchbay_first_class}.
+    This module adds what a cable carries at run time. *)
 
 type verdict =
   | Verdict_approved
@@ -67,8 +66,7 @@ val approval_moment_to_string : approval_moment -> string
 
 val approval_moment_of_string : string -> approval_moment option
 
-(** How a walk a cable started ended (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
+(** The outcome of a walk started by a cable. *)
 type walk_ending =
   | Walk_answered
       (** The event's one [walk_result] pointer names the answer. *)
@@ -140,14 +138,13 @@ type trigger_fact =
           masc worked out before the event was made. What the check wrote is
           not in the event ({!Keeper_check_ending.words}). *)
   | Connector_message of Outside_text_laws.standing
-      (** A connector user's message in a Keeper's chat queue came to its turn
-          (RFC connector-requests-and-human-approval §3.1). Its
-          source is the Keeper, and its id and subject are the queue's
+      (** A queued connector message reached its Keeper's turn.
+          Its source is the Keeper, and its id and subject are the queue's
           operation. The host follows the connector path for it, so no event of
           this fact is routed; the passage record holds one line for it. *)
   | Connector_answer of Outside_text_laws.standing
       (** The answer of a Keeper's turn is about to leave for a channel
-          conversation (§3.5). Its source, id and subject are as
+          conversation. Its source, id and subject are as
           [Connector_message]'s, and it is not routed either. *)
   | Owner_mentioned of { channel_id : string }
       (** Someone's post in the channel called the person the Keeper's app is
@@ -274,8 +271,7 @@ val heard_at :
   groups_of_keeper:(string -> Patchbay_first_class.slug list) ->
   trigger_envelope ->
   Patchbay_first_class.module_addr list
-(** Ordered deduplicated module addresses where [trigger_envelope] is heard
-    ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
+(** Ordered deduplicated module addresses where [trigger_envelope] is heard. *)
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 

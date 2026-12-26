@@ -12,8 +12,7 @@ let conversation_in_hand ~continuation_channel target =
 ;;
 
 (* A text the Keeper puts into the conversation it answers is one of its
-   answers, so it goes only when the answer cable releases it (RFC
-   connector-requests-and-human-approval §3.5). A text that still waits for
+   answers, so it goes only when the answer cable releases it. A text waiting for
    an approval is not asked about: that can take long, and what the cable said
    before it is old by then. A text to another channel answers nobody
    here. *)
@@ -30,7 +29,7 @@ let release_text ~(release_post : Keeper_chat_writer.release_post) in_hand ~text
 ;;
 
 (* A guest is answered by the final reply alone, which its review reads
-   whole, files included (RFC connector-requests-and-human-approval §3.5).
+   whole, files included.
    Nor does a text go to a writer the Keeper does not answer. Read at tool
    time: a grant can end during the turn. *)
 let channel_takes_text ~(meta : keeper_meta) ~continuation_channel target =

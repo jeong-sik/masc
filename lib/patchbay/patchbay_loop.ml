@@ -140,8 +140,8 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_check_invalid
   (* A person writes it, and no delivery of a cable does. *)
   | FC.Out_connector_message | FC.Out_owner_mention
-  (* The host follows its cable for each answer and each tool call; the engine
-     emits nothing on it (RFC connector-requests-and-human-approval §3.1). *)
+  (* The host follows its cable for each answer and each tool call.
+     The engine emits nothing on it. *)
   | FC.Out_connector_answer _ | FC.Out_tool_input _ ->
       (Laws.OP_Other, None)
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->

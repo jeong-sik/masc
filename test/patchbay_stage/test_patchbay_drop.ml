@@ -556,7 +556,7 @@ let test_a_spliced_template_asks_its_output () =
         (Drop.rejection_to_string rejection)
 
 (* A Keeper spliced into a cable is woken by it: the splice asks for no
-   input jack, and offers no guest jack. *)
+   input jack and offers no connector jack. *)
 let test_a_spliced_keeper_takes_its_inbox () =
   let ctx =
     empty_ctx ~operator_authority:true
@@ -653,7 +653,7 @@ let test_a_schedule_comes_from_the_visible_catalog () =
   | Ok _ | Error _ -> Alcotest.fail "the schedule is not in the pinned bay"
 
 (* ------------------------------------------------------------------------- *)
-(* Walk cards and a Keeper's guest jacks                                     *)
+(* Walk cards and a Keeper's connector jacks                                 *)
 (* ------------------------------------------------------------------------- *)
 
 let walk_card = FC.Mod_walk (slug_exn "guest")
@@ -701,9 +701,8 @@ let test_a_walk_is_wired_on_the_stages () =
   Alcotest.(check bool) "a declared walk" true (Result.is_ok (jack_to_jack walks));
   refused "a walk the patch does not declare" ~expected:no_ports (jack_to_jack [])
 
-(* The guest path of RFC connector-requests-and-human-approval
-   §3.1, drawn on the stages one cable at a time: a Keeper's guest messages
-   to its own guest turn, and the turn's answers to its own guests. *)
+(* Draw the two connector cables on the stages. Each one starts
+   and ends on the same Keeper. *)
 let test_a_guest_path_is_wired_on_the_stages () =
   let draw ctx ~out_port ~in_port =
     let drop ?answers () = drop ~ctx ?answers (from_card keeper_a) (on_card keeper_a) in
@@ -764,7 +763,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
   refused "a caller who cannot give operator authority" ~expected:needs_operator
     (jack_to_jack (empty_ctx ~is_admin:false ()))
 
-(* A guest jack is offered only on a cable from a Keeper back to itself, and
+(* A connector jack is offered only on a cable from a Keeper back to itself, and
    only to a caller who can give the patch operator authority: a cable
    between two Keepers asks for no input, as before the guest path. *)
 let test_guest_jacks_are_offered_on_the_keepers_own_cable () =

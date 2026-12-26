@@ -1231,8 +1231,7 @@ let test_a_host_prompt_does_not_become_the_intent () =
   check string "the intent is the person's request" "ask w#1" anchor.active_intent
 ;;
 
-(* A guest's request is a person's request too (RFC
-   connector-requests-and-human-approval §3.2): a guest asking in
+(* A guest's request is a person's request too. A guest asking in
    the middle of the owner's work becomes the intent, as a short word of the
    owner's would. It stays theirs when the host sends it again after an
    approval. *)

@@ -402,8 +402,7 @@ let test_an_interrupted_turn_leaves_the_session_active () =
     [ "processing"; "active" ]
     (List.rev_map session_status_name !statuses)
 
-(* ---- a reply that has to be released (RFC
-   connector-requests-and-human-approval §3.5) ---- *)
+(* A reply waiting for its answer cable to release it. *)
 
 (* Exercise the same release and paging path that handles live guest
    turns. No draft or fallback can start a write before it passes. *)

@@ -472,26 +472,46 @@ cannot be sent even if approved. Check the earlier delivery record before
 requesting a new post in the registered Slack conversation. MASC never fills
 in a missing registration from the app that is open at approval time.
 
-The channel path sends
-an admitted message to the Keeper's chat queue. A guest turn runs with
+The channel path sends an admitted message to the Keeper's chat queue.
+At turn opening the host checks the original registration and invitation
+against current access. A guest turn runs with
 principal `Nobody`. It can share the Keeper's conversation and memory.
 Choose a Keeper whose context may be used for the intended audience.
 A reply can contain files, tables and charts. Anyone who can read the
 thread can see the reply.
 
+For a direct Slack request, the [tool hook](../lib/keeper/keeper_outside_text.ml)
+rechecks the sender even when no approval rule covers the call. Revocation
+stops the next host tool call. It cannot undo work already started.
+Slack can also be just the destination of a scheduled result. See
+[schedule recovery](guides/slack-keeper-app.ko.md#slack-예약을-다시-만들-때)
+if the schedule lacks its original registration.
+
+In Rack, check the enabled patches for the Keeper. An invitation can create
+a path from the template when none exists. Only an automatically created
+operator patch includes the template's tool rules. An invitation leaves
+an existing path and its rules as configured.
+
 - Use [connector-path](../config/patch-templates/connector-path.toml) to
-  select writers and apply a Gate condition before admission or delivery.
+  select writers for the request and reply cables. Both must match a guest.
+  A Gate condition can hold a request or a reply.
 - Use [outside-text-guard](../config/patch-templates/outside-text-guard.toml)
-  to require approval for selected effects. The host checks all writers
-  retained in the session and the actual tool arguments. A rule on any
-  enabled patch can require approval. The workspace approval mode decides who
-  answers: a person in `Manual`, the Auto Judge first in `Auto` and
-  `Always allow`. A guest's text always goes to a person. Other calls follow
-  the existing tool policy.
+  to require approval for selected effects. The host checks the tool arguments
+  and the writers retained in the session against rules on all enabled patches.
+  A matching rule in a turn opened by a Slack guest requires a person.
+  In a later turn, the same text can still match a rule. The host checks
+  each writer's current standing and who opened that turn. In an owner's
+  turn, `Manual` requires a person. Both `Auto` and `Always allow` let the
+  Auto Judge review first. The ordinary tool policy also applies.
 - Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
   to review the outgoing text, blocks and attachment descriptions together.
-  This review cannot authorize a tool. Only the final released content goes
-  to the invited conversation.
+  This review cannot authorize a tool. A rule on `answers_here` covers a
+  tool posting to this conversation. To review the final reply, set
+  `review` on the answer cable.
+
+See the [Rack setup](guides/slack-keeper-app.ko.md#채널-요청과-승인)
+and [proofs and host assumptions](../proofs/COMPOSITION.md#a-keeper-turn)
+for the separate decisions at admission, approval and reply.
 
 | Setting | Where | Notes |
 |---|---|---|

@@ -1,7 +1,6 @@
 (** Whether an out jack can ring. [Query.patchbay] gives this one answer for
     an offered jack ([PatchbayOutJack.produced]) and for the jack a cable
-    starts from ([PatchbayCable.fromJackProduced])
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.2).
+    starts from ([PatchbayCable.fromJackProduced]).
 
     A jack rings in one of three ways.
     - An observer publishes an event the jack hears
@@ -44,8 +43,7 @@ type source =
   | Connector_path
       (** [out.connector_message] or [out.connector_answer]: the host fills it for
           each connector message or answer and follows its cable itself, routing
-          no event (RFC connector-requests-and-human-approval
-          §3.1). *)
+          no event. *)
   | Owner_mention
       (** [out.owner_mention]: the host follows its cable itself for each post
           that calls the Keeper's owner. *)

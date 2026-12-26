@@ -2,10 +2,10 @@
     cable runs, with mechanized proofs.
 
     Rocq checks every definition and theorem in this file and extracts the
-    executable core to [lib/patch_walk_laws/patch_walk_laws.{ml,mli}]. The
-    design is [docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md], and
-    for the connector jacks
-    [docs/rfc/RFC-connector-requests-and-human-approval.md].
+    executable core to [lib/patch_walk_laws/patch_walk_laws.{ml,mli}].
+    [lib/patchbay/patchbay_walks.ml] maps a patch's cables to these laws.
+    [config/patch-templates/connector-path-reviewed.toml] wires an answer
+    through a review walk.
 
     The file has seven parts.
     - Tools: the closed sum of lookup tools a walk may hold.
@@ -18,8 +18,7 @@
       the writer.
     - Receipt: when a walk runs, settles and emits for one event, and which
       recipients an answer is sent to again.
-    - Intake: a proof-only model of how a Keeper turn takes events today,
-      for the comparison in RFC section 4.
+    - Intake: a proof-only model of how a Keeper turn takes events.
     - Bugs: for each wiring rule, the same check with that rule switched off,
       and for each other decision one wrong version, each shown to reach a
       state that breaks the law the right version keeps. A last theorem
@@ -2066,8 +2065,8 @@ Definition quiet_reviewer : walk_decl nat nat :=
   {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
      wd_memory := Memory_digest; wd_review := None |}.
 
-(** Keeper 0's two connector jacks joined straight, as the template of the guest
-    jack RFC 3.9 does. *)
+(** The request cable in [config/patch-templates/connector-path.toml],
+    with Keeper 0 at both ends. *)
 Definition message_in : cable nat nat :=
   {| cable_from := From_connector_message 0; cable_to := To_connector_turn 0 |}.
 

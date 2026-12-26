@@ -1,5 +1,4 @@
-(** One run of a walk a patch names (RFC a-patch-cable-runs-a-named-keeper-walk
-    §3.4, §3.6, §3.7; §6 layers 1 and 2). The walk runs on its host Keeper's
+(** One run of a walk a patch names. The walk runs on its host Keeper's
     runtime as a sessionless {!Keeper_turn_driver.run_patch_walk}, on a base
     of its own under [<masc_dir>/patchbay/walk-runs], with the lookup tools of
     {!Keeper_patch_walk_tools} and nothing else. A walk that names a reviewer
@@ -14,7 +13,7 @@ type outcome = private answer Patch_walk_laws.outcome
 (** How a run ended. Only this module makes one, and only from
     {!Patch_walk_laws.after_walk}, {!Patch_walk_laws.after_review} and
     {!Patch_walk_laws.connector_answer_outcome}: an [Answered_reviewed] read from
-    a {!finished} is an answer its review passed (§3.11). Read it with
+    a {!finished} is an answer its review passed. Read it with
     [(outcome :> answer Patch_walk_laws.outcome)]. *)
 
 type reviewer =
@@ -39,7 +38,7 @@ val system_prompt :
   string
 (** The walk's [instructions], then [<persona>] around its host Keeper's
     instructions, then [<keeper_memory>] around [memory], joined by a blank
-    line (§3.6). A blank part, and the memory of a walk without one, are left
+    line. A blank part, and the memory of a walk without one, are left
     out. The event is never part of it: it goes in the user message. *)
 
 type finished =
@@ -123,8 +122,7 @@ val review_connector_answer :
   draft:answer ->
   record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
   finished
-(** Reviews [draft], the answer a Keeper's turn wrote to a connector user (RFC
-    connector-requests-and-human-approval §3.6). [reviewer] is the
+(** Reviews [draft], the reply to a connector user. [reviewer] is the
     walk the Keeper's connector answer cable names in the patch [patch_id], and
     [event] is the request it answers. The reviewer runs once, as {!run} runs
     the reviewer of a walk's answer, on a slot of [pool] of its own.

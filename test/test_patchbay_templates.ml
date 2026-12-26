@@ -1,5 +1,4 @@
-(** The patch templates this masc build ships
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.9).
+(** The patch templates this masc build ships.
 
     Every template reads and saves as a patch does, ships turned off, and
     starts every cable from a jack a producer rings or a utility it declares.
@@ -133,9 +132,8 @@ let test_every_template_reads () =
    graph, walk laws and a canonical round trip. The saved file reads back as
    the template. A template is installed off, and a patch that is off skips
    the graph checks and the walk laws, so each one is saved switched on, alone
-   in its folder. A walk is lent only by an operator Keeper (RFC
-   a-patch-cable-runs-a-named-keeper-walk §3.1), so a template's Keeper seats
-   stand for operator Keepers. *)
+   in its folder. Only an operator Keeper can host a walk, so a template's
+   Keeper seats stand for operator Keepers. *)
 let test_every_template_saves_as_a_patch () =
   List.iter
     (fun (installed : Patchbay_toml.patch_doc) ->
@@ -185,9 +183,7 @@ let test_every_cable_starts_from_a_ringing_jack () =
                (FC.out_jack_to_string cable.from_jack))
             true
             (P.produces cable.from_jack
-             (* The host follows a guest path's cables itself, for each
-                guest message and answer (RFC
-                connector-requests-and-human-approval §3.1). *)
+             (* The host follows its connector cables for each message and answer. *)
              || FC.is_connector_source cable.from_jack.port
              || List.exists (fun (id, _) ->
                   FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))

@@ -51,9 +51,8 @@ val follow_connector_message :
   arrived:string list ->
   (unit, connector_path_shut) result
 (** Follows the cable out of [keeper:<keeper_name>.out.connector_message] in the
-    patches as they stand now ({!Patchbay_connector_path.message_path}; RFC
-    connector-requests-and-human-approval §3.3). The engine routes
-    nothing here: the message is in the Keeper's chat queue already, and the
+    patches as they stand now ({!Patchbay_connector_path.message_path}).
+    The message is already in the Keeper's chat queue and the
     caller opens the turn on it or does not.
 
     [arrived] is the operations whose messages open this turn. Each adds one

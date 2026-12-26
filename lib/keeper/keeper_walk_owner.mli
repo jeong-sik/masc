@@ -24,8 +24,7 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
-(** A person's Keeper turn that a Slack guest of its owner opened (RFC
-    connector-requests-and-human-approval §3.4). It is that
+(** A Slack guest opens a turn of a person's Keeper. It is that
     Keeper's turn as {!Person_keeper_turn} is, but for three things: it asks
     for its accounts as {!Runtime_account_access.Guest_turn}, which runs only
     on the owner's own Runtime; a reading it makes on no Runtime asks the
@@ -60,8 +59,7 @@ type walk_owner =
           The assignment and account belong to this Keeper. The request
           runs under its own name and base with all tools disabled. *)
   | Patch_walk of patch_walk_owner
-      (** A sessionless walk a patch cable runs (RFC
-          a-patch-cable-runs-a-named-keeper-walk §3.4). Like [Fork_walk] it
+      (** A sessionless walk a patch cable runs. Like [Fork_walk] it
           asks for its accounts as its host's turn, keeps to the host's own
           assignment, records no failed-attempt mark and runs with
           [Native_none]. Unlike it, {!Keeper_turn_driver.run_named} keeps the [tools] and

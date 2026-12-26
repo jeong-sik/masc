@@ -3,8 +3,7 @@
    reads [owner] beside [operator_authority]; the save writes the owner the
    server settles and refuses another person's patch; the engine hands an
    owned patch's rows to its owner's Keepers when the owner is active. A patch
-   wires the guest path of the Keepers it vouches for and no others
-   ([RFC-connector-requests-and-human-approval] §3.2). *)
+   wires the connector path of the Keepers it vouches for and no others. *)
 
 module T = Patchbay_toml
 module R = Patchbay_loop_laws.Recipients

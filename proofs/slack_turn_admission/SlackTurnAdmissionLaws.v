@@ -9,8 +9,8 @@
     not revive queued work. The gateway and turn host compare the saved
     reference with the current admission before constructing [writer].
 
-    Design: docs/rfc/RFC-connector-requests-and-human-approval.md
-    §3.4.
+    [StoredMessage.guest_recheck_exact] in [proofs/connector/Composition.v]
+    gives the conditions for a stored invitation to reach this judgment.
 
     The OCaml side reads [writer] from [Slack_sender_access.decision] and the
     turn's continuation, and maps the verdict to the turn owner. Both maps are

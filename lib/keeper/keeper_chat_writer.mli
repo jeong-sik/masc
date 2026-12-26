@@ -8,9 +8,9 @@ val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
     sender and place. A route that is not Slack's is [Not_slack] and reads
     nothing.
 
-    A turn is judged by one such read, made when it opens (RFC
-    connector-requests-and-human-approval §3.2): the input speaker,
-    the turn owner and the principal all take the value the server read. *)
+    The input speaker, turn owner and principal share one reading at
+    turn opening. [Keeper_outside_text.check] rechecks the sender before
+    each direct Slack tool call. *)
 
 val for_queued_turn :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -22,8 +22,7 @@ val for_queued_turn :
     Use only on the worker running the queued operation. Other channels
     proceed immediately. *)
 
-(** Why the Keeper's own posts stay out of a conversation (RFC
-    connector-requests-and-human-approval §3.5). *)
+(** Reasons for withholding a post from the current conversation. *)
 type no_posts =
   | To_a_guest
       (** A guest is answered through the Keeper's answer cable and in no other

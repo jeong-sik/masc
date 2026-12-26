@@ -1,8 +1,6 @@
-(** Every answer a Keeper gives in a channel conversation meets that
-    conversation's answer cable here (RFC connector-requests-and-human-approval
-    §3.5): the reply of the chat adapter, a text one of the Keeper's tools puts
-    there ({!Keeper_tool_effect.landing} says which), and the reply of a channel
-    fork. *)
+(** Applies the channel's answer path to chat replies, posts that a tool
+    makes in this conversation (see {!Keeper_tool_effect.landing}) and
+    replies from channel forks. The cable can name a review walk. *)
 
 val selection :
   chat_writer:Keeper_chat_writer.t ->

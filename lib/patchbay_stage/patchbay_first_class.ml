@@ -273,9 +273,8 @@ type out_port =
   (* A post in a channel that calls the Keeper's registered owner (RFC
      a-cable-brings-the-posts-that-call-the-owner D1). *)
   | Out_owner_mention
-  (* The answer a Keeper's turn gives a originating conversation. The review walk
-     its cable names lives here, so no other cable has a place to name one
-     (RFC connector-requests-and-human-approval §3.6, §3.10). *)
+  (* A turn's answer to the originating conversation. Only this source
+     carries the review walk its cable names. *)
   | Out_connector_answer of { review : slug option }
   (* A tool call of the Keeper at the Gate, before it runs. Its cable names the
      judge that reads it (RFC
@@ -463,15 +462,13 @@ let produced_ref_kinds = function
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
-  (* A walk's answer points at the answer it stored; a block or a failure
-     carries a closed code and no pointer (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
+  (* An answered walk points to its stored answer. A block or a failure
+     carries a closed code and no pointer. *)
   | Out_walk_answered -> [ Walk_result_ref ]
   | Out_walk_blocked | Out_walk_failed -> []
   (* A connector message and a turn's answer to a channel are no stored revision
      a pointer could name, and neither is a tool call that has not run. The host
-     follows their cables itself, once for each, and no cable delivers them (RFC
-     connector-requests-and-human-approval §3.1). *)
+     follows their cables itself, once for each, and no cable delivers them. *)
   | Out_connector_message | Out_owner_mention | Out_connector_answer _
   | Out_tool_input _ -> []
   (* Every end points at its run in the record of check runs. A deliberation
@@ -530,16 +527,14 @@ type port_authority =
 
 let port_authority = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
-     action or a deliberation acts on it (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.10). A cable into a call's run
+     action or a deliberation acts on it. A cable into a call's run
      lets a judge answer where the operator's Gate would (RFC
      a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
   | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_tool_run ->
       Operator_patch
   (* A connector turn lets a person outside masc open the Keeper's turn, and a
      connector reply speaks for the Keeper to that person. Whose Keeper it is
-     decides both (RFC connector-requests-and-human-approval
-     §3.2). *)
+     decides both. *)
   | In_connector_turn | In_connector_reply -> Vouching_patch
   | In_keeper_inbox
   | In_group_dispatch_one
@@ -2035,8 +2030,7 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   else if
     (* No event of the engine runs down the cable of a connector path or of a
        tool call, so no payload reaches its end. The host follows the cable
-       itself, and the wiring laws judge where it may go (RFC
-       connector-requests-and-human-approval §3.1, §3.2). *)
+       itself, and the wiring laws judge where it may go. *)
     Option.is_some (path_source_of_port from_jack.port)
   then Ok ()
   else

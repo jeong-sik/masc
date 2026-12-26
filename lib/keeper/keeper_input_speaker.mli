@@ -26,14 +26,11 @@ type external_speaker =
     call on the agent channel that is not a Keeper's own turn (an MCP client,
     an HTTP tool route); it carries the name the caller gave, which nothing
     verified. [Owner] is what a request without a connector speaker, a sender
-    Keeper or an agent session is, not an authentication fact.
-    [Owner_account] is one: the chat account that the Keeper's owner registered
-    with it, judged so when the turn opened. [Guest] is a
-    chat account the Keeper's owner granted guest access, judged at the same
-    moment (RFC connector-requests-and-human-approval §3.2);
-    every other chat speaker is [External]: nobody checked whose account it is.
-    A message from before [Owner_account] existed has the owner's account as
-    [External] too. *)
+    Keeper or an agent session is. Its presence alone cannot authenticate
+    the sender. When the turn opens the server checks the registered
+    [Owner_account] or the invitation held by a [Guest]. Other chat
+    speakers are [External]. Messages recorded before [Owner_account]
+    also label the owner's account [External]. *)
 type person =
   | Owner
   | Owner_account of external_speaker

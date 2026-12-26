@@ -1,6 +1,5 @@
-(* A Keeper's Slack guests at the gateway (RFC
-   connector-requests-and-human-approval §3.1), against a real zone
-   ({!Slack_sender_gate_rig}): a guest's message is a turn of the Keeper's
+(* The Slack gateway with the real zone in {!Slack_sender_gate_rig}.
+   A guest's message is a turn of the Keeper's
    chat queue as the owner's is, the turn start judges the guest the gate
    admitted, no fork takes a guest's message, and a thread a guest called is
    joined only for the same invitation. *)

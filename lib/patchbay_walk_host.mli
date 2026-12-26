@@ -1,6 +1,6 @@
 (** Runs the walk a patch cable starts at [walk:<id>.in.run], and sends its
     result out on the same patch's [out.answered], [out.blocked] or
-    [out.failed] cables (RFC a-patch-cable-runs-a-named-keeper-walk §3.5).
+    [out.failed] cables.
 
     One event runs one walk once, whichever cables of the patch bring it: the
     receipt ({!Patch_walk_receipt}) is keyed by the patch, the walk and the
@@ -9,8 +9,8 @@
     host's memory as it stood then ({!Keeper_patch_walk_memory}), and the
     receipt keeps which memory that was. A walk that names a reviewer is
     taken with it: the receipt keeps the reviewer's declaration, tools and
-    memory too, and the walk's answer is reviewed before it is an answer
-    (§3.7). The answer is stored, then the receipt settles with the cables
+    memory too. Its review must pass before the answer can go out.
+    The answer is stored, then the receipt settles with the cables
     the result goes out on, then the result is sent, then the receipt is
     closed. An answer that cannot be stored ends the walk failed.
     A cable that could not take the result is sent it again until the patch
@@ -123,7 +123,7 @@ val connector_answer :
   string Patch_walk_laws.outcome
 (** What becomes of [draft], the answer the Keeper's turn [operation_id] wrote
     to a connector user, on its way out by a connector answer cable of the patch
-    [patch_id] (RFC connector-requests-and-human-approval §3.6).
+    [patch_id].
     [reviewer] is the walk that cable names, and
     {!Patch_walk_laws.connector_answer_outcome} decides:
     - [Not_reviewed]: [Answered draft]. [ground] is not asked.

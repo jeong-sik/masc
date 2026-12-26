@@ -15,10 +15,12 @@ type ask =
   ; questions : Keeper_ask.question list
   ; context : string option
   ; asked_for : asked_for option
+  ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
   }
 
-let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () =
+let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for
+    ?(visibility = Lane_addon_visibility.Operator_only) ~asked_at () =
   let ids = List.map (fun (question : Keeper_ask.question) -> question.question_id) questions in
   if String_util.is_blank ask_id then Error "an installation question requires a non-blank request id"
   else if String_util.is_blank declaration_id then Error "an installation question requires its declaration id"
@@ -26,7 +28,7 @@ let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at 
   else if questions = [] then Error "an installation question requires at least one question"
   else if List.length (List.sort_uniq String.compare ids) <> List.length ids
   then Error "an installation question names a question id twice"
-  else Ok { ask_id; declaration_id; title; questions; context; asked_for; asked_at }
+  else Ok { ask_id; declaration_id; title; questions; context; asked_for; visibility; asked_at }
 
 let questions_of_json = function
   | `List (_ :: _ as values) ->
@@ -77,6 +79,7 @@ let event_to_json : event -> Yojson.Safe.t = function
       ([ "kind", `String "asked"; "ask_id", `String a.ask_id; "declaration_id", `String a.declaration_id
        ; "title", `String a.title; "questions", `List (List.map Keeper_ask.question_to_json a.questions)
        ; "context", (match a.context with None -> `Null | Some context -> `String context)
+       ; "visibility", Lane_addon_visibility.visibility_to_json a.visibility
        ; "asked_at", `Float a.asked_at ]
        @ asked_for)
   | Keeper_ask.Answered { ask_id; answers; responder; answered_at } ->
@@ -112,7 +115,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
      | "asked" ->
        let* () =
          exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ]
-           ~optional:[ "keeper" ]
+           ~optional:[ "keeper"; "visibility" ]
        in
        let* ask_id = text "ask_id" fields in
        let* declaration_id = text "declaration_id" fields in
@@ -130,7 +133,12 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
          | Some json -> Result.map Option.some (asked_for_of_json json)
        in
        let* asked_at = number "asked_at" fields in
-       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () in
+       let* visibility =
+         match field "visibility" fields with
+         | None -> Ok Lane_addon_visibility.Operator_only
+         | Some _ -> Lane_addon_visibility.recorded_visibility fields
+       in
+       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~visibility ~asked_at () in
        Ok (Keeper_ask.Asked a)
      | "answered" ->
        let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] in
@@ -276,7 +284,11 @@ let record store (a : ask) =
      host saw, not a part of the request: a package that lists its request
      again asks the same question. *)
   let classify_existing recorded =
-    if recorded.questions = a.questions && recorded.context = a.context && same_keeper recorded.asked_for a.asked_for
+    (* A replay can deliver a previously recorded answer. Its audience
+       must stay inside the one that first asked the question. *)
+    if Lane_addon_visibility.visibility_covers a.visibility recorded.visibility
+       && recorded.questions = a.questions && recorded.context = a.context
+       && same_keeper recorded.asked_for a.asked_for
     then Already_recorded
     else Id_reused
   in

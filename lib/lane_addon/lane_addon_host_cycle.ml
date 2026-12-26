@@ -219,7 +219,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                {Lane_addon_asks.keeper; called = Lane_addon_instance.keeper_called m e
                  ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)}) keeper in
              match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
-                 ?context ?asked_for ~asked_at:(Time_compat.now ()) () with
+                 ?context ?asked_for ~visibility:e.Lane_addon_instance.visibility
+                 ~asked_at:(Time_compat.now ()) () with
              | Error reason -> Ok (not_allowed reason)
              | Ok asked ->
                  let failed detail = Lane_addon_instance.Ask_record_failed {request_id; detail} in

@@ -26,8 +26,8 @@ let questions =
                                  ; `Assoc [ "choice_id", `String "b"; "label", `String "Plans"; "description", `Null ] ]
               ; "mode", `String "single"; "free_text", `Assoc [ "kind", `String "choices_only" ] ] ]))
 
-let asked ?(id = "quiz-1") ?(title = "Operator quiz") ?(qs = questions) ?asked_for () =
-  require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title ~questions:qs ?asked_for ~asked_at:1.0 ())
+let asked ?(id = "quiz-1") ?(title = "Operator quiz") ?(qs = questions) ?asked_for ?visibility () =
+  require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title ~questions:qs ?asked_for ?visibility ~asked_at:1.0 ())
 
 let keeper ~called name = { Asks.keeper = require (Keeper_id.Keeper_name.of_string name); called }
 let log_path store = Filename.concat (Filename.concat (Store.root store) "asks") (Agent_core_sha256.hex "quiz" ^ ".jsonl")
@@ -58,6 +58,18 @@ let stored store id =
   | Some (recorded, _) -> recorded
   | None -> fail ("no row for " ^ id)
 
+let test_question_keeps_its_audience () =
+  let open Masc.Lane_addon_visibility in
+  with_store (fun store ->
+    let post visibility = require (Asks.record store (asked ~visibility ())) in
+    check bool "a Keeper's question" true (post (Keeper_only "alpha") = Asks.Recorded);
+    check bool "the same Keeper may resume" true (post (Keeper_only "alpha") = Asks.Already_recorded);
+    check bool "the operator may resume" true (post Operator_only = Asks.Already_recorded);
+    check bool "sharing the installation cannot share the answer" true (post Shared = Asks.Id_reused);
+    check bool "a different Keeper cannot take over" true (post (Keeper_only "beta") = Asks.Id_reused);
+    check bool "only the first audience was written" true
+      ((stored store "quiz-1").Asks.visibility = Keeper_only "alpha"))
+
 let test_a_question_is_kept_for_its_keeper () =
   with_store (fun store ->
     let alpha = keeper ~called:true "alpha" in
@@ -81,7 +93,10 @@ let test_a_question_stored_without_a_keeper_is_for_nobody () =
                      ; "context", `Null; "asked_at", `Float 1.0 ] in
     Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 (log_path store) (fun channel ->
       output_string channel (Yojson.Safe.to_string row ^ "\n"));
-    check bool "for nobody in particular" true ((stored store "quiz-2").Asks.asked_for = None))
+    let question = stored store "quiz-2" in
+    check bool "for nobody in particular" true (question.Asks.asked_for = None);
+    check bool "without an audience only the operator may read" true
+      (question.Asks.visibility = Masc.Lane_addon_visibility.Operator_only))
 
 (* The message is the person's own, and what a turn may do without asking
    depends on whose words it holds. *)
@@ -187,6 +202,7 @@ let () =
     [ ( "asks"
       , [ test_case "a question is recorded once per request" `Quick test_a_question_is_recorded_once_per_request
         ; test_case "a renamed package keeps its open question" `Quick test_a_renamed_package_keeps_its_open_question
+        ; test_case "relisting never broadens the original audience" `Quick test_question_keeps_its_audience
         ; test_case "a question is kept for its Keeper" `Quick test_a_question_is_kept_for_its_keeper
         ; test_case "a question stored without a Keeper is for nobody" `Quick
             test_a_question_stored_without_a_keeper_is_for_nobody

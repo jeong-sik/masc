@@ -33,12 +33,14 @@ type ask = private
   ; questions : Keeper_ask.question list
   ; context : string option
   ; asked_for : asked_for option  (** [None] is a question for nobody in particular. *)
+  ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
   }
 
 val ask :
   ask_id:string -> declaration_id:string -> title:string -> questions:Keeper_ask.question list ->
-  ?context:string -> ?asked_for:asked_for -> asked_at:float -> unit -> (ask, string) result
+  ?context:string -> ?asked_for:asked_for -> ?visibility:Lane_addon_visibility.visibility ->
+  asked_at:float -> unit -> (ask, string) result
 (** At least one question, unique question ids, non-blank ids and title. *)
 
 val questions_of_json : Yojson.Safe.t -> (Keeper_ask.question list, string) result
@@ -61,7 +63,8 @@ val record : Lane_addon_store.t -> ask -> (record_outcome, string) result
 (** Appends [Asked] once per request id. The same id asking the same questions
     for the same Keeper again is [Already_recorded], also under another package
     title, and keeps the first record's {!asked_for}. With other questions or
-    for another Keeper it is [Id_reused] and nothing is appended. *)
+    for another Keeper, or for a broader audience, it is [Id_reused] and
+    nothing is appended. *)
 
 type answer_failure =
   | Ask_not_found

@@ -86,7 +86,7 @@ export function mount(stage: LookStage): Drawing {
       [noFlow, made.rack, next.flows === null ? '흐름을 모릅니다' : next.flows.length === 0 ? '흐름이 없습니다' : ''],
       [noKeeper, made.boardBody, next.keepers.length === 0 ? 'Keeper가 없습니다' : ''],
     ] as const) { words.hidden = text === ''; put(words, text); words.style.left = `${x + w / 2}px`; words.style.top = `${y + h / 2}px` }
-    hand.ground(groundOf(made, next, seats, stage.hand))
+    hand.ground(groundOf(made, next, seats))
 
     // A cable that was not there a moment ago swings in.
     const now = new Set(made.cables.trunks.flatMap((t) => t.leads.map((l) => lineOf(t.flow, l.keeper))))

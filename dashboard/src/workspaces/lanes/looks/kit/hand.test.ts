@@ -21,7 +21,7 @@ beforeEach(() => {
     thingAt: (x) => { const name = keeperAt(x); return x < 100 ? { kind: 'flow', id: 'x' } : name === null ? null : { kind: 'keeper', id: name } },
     gripAt, keeperAt, keepers: ['a', 'b'],
     // A switch of flow `x` lies at 80 to 90, on top of what the flow can be pulled by.
-    pressAt: (x) => x >= 80 && x < 90 ? () => hand.switchFlow('x', false) : null,
+    switchAt: (x) => x >= 80 && x < 90 ? { id: 'x', on: false } : x >= 110 && x < 120 ? { id: 'y', on: true } : null,
   })
 })
 afterEach(() => { ends.abort(); layer.remove(); vi.clearAllMocks() })
@@ -42,6 +42,29 @@ it('a press on a switch turns it, and opens nothing', () => {
   send('pointerup', 85, 0)
   expect(hand.switchFlow).toHaveBeenCalledExactlyOnceWith('x', false)
   expect(hand.open).not.toHaveBeenCalled()
+})
+
+it('does not switch another flow under the release or reverse a switch that changed meanwhile', () => {
+  send('pointerdown', 85)
+  send('pointerup', 115, 0)
+  send('pointerdown', 85)
+  on.ground({ keepers: [], thingAt: () => null, keeperAt: () => null, gripAt: () => null,
+    switchAt: () => ({ id: 'x', on: true }) })
+  send('pointerup', 85, 0)
+  expect(hand.switchFlow).not.toHaveBeenCalled()
+  expect(hand.open).not.toHaveBeenCalled()
+})
+
+it('uses the actual release target and checks it again before connecting or moving', () => {
+  drag(50, 250)
+  send('pointerup', 150, 0)
+  drag(205, 250)
+  send('pointerup', 350, 0)
+  expect(hand.connect).not.toHaveBeenCalled()
+  expect(hand.move).not.toHaveBeenCalled()
+  drag(50, 350)
+  send('pointerup', 250, 0)
+  expect(hand.connect).toHaveBeenCalledExactlyOnceWith({ kind: 'flow', id: 'x' }, 'a')
 })
 
 it('a hand that leaves the switch before it lets go turns nothing', () => {

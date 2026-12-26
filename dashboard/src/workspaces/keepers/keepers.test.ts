@@ -4342,7 +4342,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.getByText('저장되지 않은 초안')).toBeTruthy()
   })
 
-  it('empties the box once a turn of this Keeper has read the words, and keeps them as what was said', async () => {
+  it('empties the box once a turn of this Keeper has read the words, even one that never succeeds', async () => {
     const keeper = 'code-reviewer-sister'
     let observer!: ReadableStreamDefaultController<Uint8Array>
     let note = { keeper, pending: true, note: { text: 'Resume task 195', created_at: 10, consumed_turn: null as number | null } }
@@ -4351,7 +4351,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
-          { headers: { 'Content-Type': 'text/event-stream', 'x-masc-sse-instance-id': 'words' } })
+          { headers: observerHeaders })
       }
       if (url.endsWith('/operator-note')) {
         noteReads += 1
@@ -4361,8 +4361,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
-    const turnEnds = (name: string) => act(async () => {
-      observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'keeper_turn_complete', name })}\n\n`))
+    // The server sends this when a turn takes its place and when it lets go, whether or not it succeeded.
+    const turnMoves = (name: string) => act(async () => {
+      observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'keeper_turn_changed', name })}\n\n`))
     })
     try {
       const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -4370,12 +4371,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect(box.value).toBe('Resume task 195'))
       expect(view.queryByTestId('keeper-words-delivered')).toBeNull()
 
-      note = { ...note, pending: false, note: { ...note.note, consumed_turn: 12 } }
       const before = noteReads
-      await turnEnds('another-keeper')
-      await turnEnds(keeper)
+      await turnMoves(keeper)
+      await waitFor(() => expect(noteReads).toBe(before + 1))
+      expect(box.value).toBe('Resume task 195')
+
+      note = { ...note, pending: false, note: { ...note.note, consumed_turn: 12 } }
+      await turnMoves('another-keeper')
+      await turnMoves(keeper)
       await waitFor(() => expect(box.value).toBe(''))
-      expect(noteReads).toBe(before + 1)
+      expect(noteReads).toBe(before + 2)
       const said = view.getByTestId('keeper-words-delivered').textContent
       expect(said).toContain('Resume task 195')
       expect(said).toContain('12')

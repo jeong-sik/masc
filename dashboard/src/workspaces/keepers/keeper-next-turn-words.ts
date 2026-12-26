@@ -16,28 +16,25 @@ import {
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import {
-  extractObserverTopics,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-  type ObserverFrame,
-} from '../../core/observer'
+import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { isImeComposing } from '../../lib/keyboard'
-import { isRecord } from '../../lib/type-guards'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper } from './keeper-access'
+import { keeperEvent } from './keeper-observer-events'
 import { fetchKeeperOperatorNoteApi, saveKeeperOperatorNoteApi } from './keeper-operator-note-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import type { KeeperOperatorNoteData, KeeperOwnership } from './types'
 
-const TURN_ENDED = 'keeper_turn_complete'
-
-function endsTurnOf(frame: ObserverFrame, keeperName: string): boolean {
-  return isRecord(frame.data) && frame.data.name === keeperName && extractObserverTopics(frame).includes(TURN_ENDED)
+/**
+ * A turn of this Keeper began or let go of its place. Words count as read once a turn has built its request with them,
+ * so a turn that then fails or is stopped has read them too, and `keeper_turn_complete` comes only from one that did not.
+ */
+function movesTurnOf(data: unknown, keeperName: string): boolean {
+  const event = keeperEvent(data)
+  return event?.type === 'keeper_turn_changed' && event.keeper === keeperName
 }
 
-/** While words wait, asks again after each turn of this Keeper, without a word on screen: they may have been read. */
+/** While words wait, asks again whenever a turn of this Keeper moves, without a word on screen: they may have been read. */
 function useFollowUntilRead(
   keeperName: string,
   waiting: KeeperOperatorNoteData | null,
@@ -55,7 +52,7 @@ function useFollowUntilRead(
       if (!controller.signal.aborted && answer.ok) acceptRef.current(answer.value)
     }
     const stops = [
-      subscribeObserverFrames((frame) => { if (endsTurnOf(frame, keeperName)) void ask() }),
+      subscribeObserverFrames((frame) => { if (movesTurnOf(frame.data, keeperName)) void ask() }),
       subscribeObserverReconnect(() => { void ask() }),
       subscribeObserverResync(() => { void ask() }),
     ]

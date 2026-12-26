@@ -130,7 +130,7 @@ import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY,
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
-import { isNonBlank, isStringArray } from '../../lib/type-guards'
+import { isNonBlank, isRecord, isStringArray } from '../../lib/type-guards'
 
 const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-patch-targets')).AddonPatchTargets }))
 

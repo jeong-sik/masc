@@ -3,7 +3,7 @@
 // over all go through here, so nothing comes to life in one of them that whoever
 // chose the drawing did not see.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { MARK } from './expand.ts'
+import { LOST, MARK } from './expand.ts'
 import { attributeOf, isElement, isStyles, nodesOf, pageOf, written } from './tree.ts'
 
 export interface Stilled {
@@ -31,6 +31,8 @@ const PICTURES = new Set(['img.src', 'source.src', 'input.src', 'video.src', 'vi
 /** The same for what is a page or a drawing of its own there. Brought along it would run, and a sealed page opens none. */
 const PAGES = new Set(['iframe.src', 'frame.src', 'embed.src', 'object.data', 'use.href'])
 const SETS = new Set(['img.srcset', 'source.srcset'])
+/** Those that an element shows itself. No film plays in a drawing, so its poster is all that is seen of it. */
+const SHOWN = new Set(['img.src', 'img.srcset', 'input.src', 'video.poster'])
 /** An address of a set, which can have commas inside it, and the size that is written after it. */
 const ONE_OF_A_SET = /([^\s,]+(?:,+[^\s,]+)*)(?:\s[^,]*)?/g
 // They only call at other places ahead of time.
@@ -55,6 +57,7 @@ const NOWHERE = 'data:,'
 
 /**
  * Takes it out and tells it. Says nothing of what changes no drawing: the page has its letters in it, and is written in UTF-8.
+ * A marked element that loses its picture keeps the address in an attribute of ours, so that the eyes can tell which place is empty.
  * Where parts stand as elements, `asks` says what one makes of an attribute, whatever its name is.
  */
 export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attribute: string) => Asked = () => undefined): Stilled {
@@ -101,19 +104,24 @@ export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attri
     if ('childNodes' in node) node.childNodes = node.childNodes.filter(stays)
     if (isStyles(node)) node.value = styled(node.value)
     if (!isElement(node)) continue
-    const at = attributeOf(node, MARK) ?? node.tagName
+    const mark = attributeOf(node, MARK), at = mark ?? node.tagName
+    let lost: string | undefined
     node.attrs = node.attrs.flatMap(one => {
-      const { name, value } = one, asked = asks(node, name), what = `${node.tagName}.${name}`, as = (now: string | undefined) => (now === undefined ? [] : now === value ? one : { ...one, value: now })
+      const { name, value } = one, asked = asks(node, name), what = `${node.tagName}.${name}`, next = fetched.length, as = (now: string | undefined) => (now === undefined ? [] : now === value ? one : { ...one, value: now })
       if (asked) return asked === 'word' ? one : as(own(value))
       if (/^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && RUNS.test(value.replace(/[\t\n\r]/g, ''))) || (PAGES.has(what) && BROUGHT.test(value))) { runs.push(`${name} of ${at}`); return [] }
-      if (PICTURES.has(what) || PAGES.has(what)) return as(own(value))
-      if (SETS.has(what)) return [...value.matchAll(ONE_OF_A_SET)].filter(([, address = '']) => own(address) !== address).length ? [] : one
+      if (PICTURES.has(what) || PAGES.has(what) || SETS.has(what)) {
+        const now = !SETS.has(what) ? own(value) : [...value.matchAll(ONE_OF_A_SET)].filter(([, address = '']) => own(address) !== address).length ? undefined : value
+        if (SHOWN.has(what)) lost ??= fetched[next]
+        return as(now)
+      }
       if (PAINTS.has(name)) return as(styled(value))
       if (name !== 'srcdoc') return one
       const frame = stillText(value, pageOf)
       runs.push(...frame.runs.map(run => `${run} in ${at}`)); fetched.push(...frame.fetched)
       return as(frame.text)
     })
+    if (mark !== undefined && lost !== undefined) node.attrs.push({ name: LOST, value: lost })
   }
   return { runs: [...Map.groupBy(runs, run => run)].map(([run, { length }]) => (length > 1 ? `${length}x ${run}` : run)), fetched: [...new Set(fetched)] }
 }

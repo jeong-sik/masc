@@ -13,6 +13,8 @@ export interface Part { readonly name: string; readonly html: string }
 export const OURS = 'data-design-'
 /** Holds the mark of an element. */
 export const MARK = `${OURS}mark`
+/** Holds the address of a picture that was taken out because it lies outside, for the place that is empty without it. */
+export const LOST = `${OURS}lost`
 /** The outermost elements of a part also say which parts draw them, the outer one first. */
 export const OF = `${OURS}of`
 

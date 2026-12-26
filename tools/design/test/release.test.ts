@@ -8,6 +8,7 @@ import { carry, type Release } from '../src/carry/carry.ts'
 import { facesIn } from '../src/carry/fonts.ts'
 import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
+import { OURS } from '../src/expand.ts'
 import { families } from '../src/faces.ts'
 import { openFonts, type WholeFonts } from '../src/fonts.ts'
 import { openFont } from '../src/sfnt.ts'
@@ -80,6 +81,7 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   const order = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/day-cells.css', '<title>', 'pictures/day.svg'].map(one => sheet.indexOf(one))
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), JSON.stringify(order))
   assert.doesNotMatch(sheet, /googleapis|there\.example|stop\(\)/)
+  assert.deepEqual([...held].filter(([, data]) => data.includes(OURS)).map(([name]) => name), [], 'nothing that stands in a drawing for its eyes is handed over')
   // What the page names is there, and what it does not is not.
   for (const [, file] of sheet.matchAll(/(?:href="|src="|url\()([^")]+)/g)) assert.ok(held.has(file!), file)
   assert.equal([...held.keys()].filter(name => name.startsWith('pictures/')).length, 3)
@@ -96,9 +98,9 @@ test('a part and a picture of a release run nothing either, and one that never d
   const drawing = (inside: string): Asset => ({ name: inside, type: 'image/svg+xml', data: Buffer.from(`<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}<foreignObject><p title='a &lt; b'>1<br/>2</p></foreignObject></svg>`) })
   const { lost, held, text } = await carried({
     sheet: '<img src="asset:a.svg"><img src="asset:b.svg"><day-row></day-row>', assets: new Map([['a.svg', { ...drawing('<script>stop()</script><image href="https://there.example/a.png"/>'), name: 'a.svg' }], ['b.svg', { ...drawing(''), name: 'b.svg' }]]),
-    parts: [{ name: 'day-row', html: '<P onclick="stop()">{day}</P><script>stop()</script>' }, { name: 'day-name', html: '<P>{day}' }],
+    parts: [{ name: 'day-row', html: '<P onclick="stop()">{day}<img src="https://there.example/b.png"></P><script>stop()</script>' }, { name: 'day-name', html: '<P>{day}' }],
   })
-  assert.deepEqual([text('parts/day-row.html'), text('parts/day-name.html')], ['<p>{day}</p>', '<P>{day}'])
+  assert.deepEqual([text('parts/day-row.html'), text('parts/day-name.html')], ['<p>{day}<img></p>', '<P>{day}'])
   assert.deepEqual(held.get('pictures/b.svg'), drawing('').data)
   // What has been written anew has to be a drawing still, and by the rules of XML.
   assert.equal(text('pictures/a.svg').trim(), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image></image><foreignObject><p title="a &#60; b">1<br></br>2</p></foreignObject></svg>')

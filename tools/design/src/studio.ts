@@ -1,6 +1,6 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
-import { draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { between } from './between.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
@@ -170,7 +170,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
-            refused: [...new Set([...outside, ...drawing.refused])],
+            refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
             habits, usual: widest && usualOf(habits, widest.frame, name => chosen.has(name)),
           }
         },

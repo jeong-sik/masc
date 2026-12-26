@@ -38,8 +38,8 @@ export interface Figure extends Thing {
   readonly mute: boolean
 }
 
-export interface Picture {
-  readonly at: string
+/** A picture, or the place that is empty without one. It can have closed there. */
+export interface Picture extends Place {
   readonly broken: boolean
   /** The address of a file that did not come. Null for one that came, or that a broken picture brought along. */
   readonly lost: string | null
@@ -64,7 +64,8 @@ export interface Boxes {
   readonly spilling: readonly string[]
 }
 
-export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
+/** `LOST` is the attribute that holds the address of a picture that was taken out of the page. */
+export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): Boxes {
   const { width, back, tenth, paint, over, hex, style, shown, hidden, isIdle, isKept, ground, under } = tools, { through } = setting(tools)
   const { onPage, areaOf, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
@@ -122,10 +123,13 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   })
   const words = lines.map(({ x, y, w, h }): Rect => ({ left: x, top: y, right: x + w, bottom: y + h }))
   let low = Math.max(0, ...lines.filter(l => l.within).map(l => l.view.y + l.view.h))
-  /** Without the part after "#", which nobody is asked for. */
-  const askedBy = (e: HTMLImageElement): string | null => {
+  /** The address of what is not there. One from outside was taken out of the page, so nobody asked for it. */
+  const lostAt = (e: Element): string | null => {
+    const out = e.getAttribute(LOST)
+    if (out !== null || !(e instanceof HTMLImageElement)) return out
     const asked = e.currentSrc || e.src
     if (!asked || asked.startsWith('data:')) return null
+    // Without the part after "#", which nobody is asked for.
     try { const address = new URL(asked, e.baseURI); address.hash = ''; return address.href } catch { return asked }
   }
   const NOT_TYPED = /^(checkbox|radio|range|color|file|image|submit|button|reset|hidden)$/
@@ -134,12 +138,13 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
     const s = style(e)
     if (s.transitionDuration !== '0s') for (const t of seconds(s.transitionDuration)) if (t > 0) moves.add(t)
     if (s.animationName !== 'none') for (const t of seconds(s.animationDuration)) if (t > 0) moves.add(t)
-    if (e.parentElement?.closest('svg')) continue
-    if (!shown(e) || hidden(e)) continue
-    const r = e.getBoundingClientRect()
-    if (r.width < 1 || r.height < 1) continue
-    const fill = paint(s.backgroundColor), tag = e.localName
+    if (e.parentElement?.closest('svg') || !shown(e) || hidden(e.parentElement)) continue
+    const r = e.getBoundingClientRect(), tag = e.localName, isOpen = !hidden(e) && r.width >= 1 && r.height >= 1
     const place = () => ({ at: placeOf(e), ...areaOf(onPage(r)) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
+    const broken = e instanceof HTMLImageElement ? e.complete && e.naturalWidth === 0 : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
+    if (lost !== null || (tag === 'img' && isOpen)) pictures.push({ ...place(), broken, lost, named: e.hasAttribute('alt') })
+    if (!isOpen) continue
+    const fill = paint(s.backgroundColor)
     const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const
     const shadow = s.boxShadow !== 'none', gradient = s.backgroundImage.includes('gradient(')
     const framed = border.filter(Boolean).length >= 3 || shadow || (fill[3] > FAINT && parseFloat(s.borderTopLeftRadius) > 0)
@@ -158,8 +163,6 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
       if (extent(part)) low = Math.max(low, part.bottom)
     }
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth, box: whole })
-    const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
-    if (tag === 'img') pictures.push({ at: placeOf(e), broken, lost: broken ? askedBy(e) : null, named: e.hasAttribute('alt') })
     if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && s.display !== 'inline') || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))

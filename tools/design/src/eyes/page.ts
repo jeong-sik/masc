@@ -11,7 +11,7 @@ import { readTyped } from './typed.ts'
 import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Writing } from './words.ts'
 
-export type { Area, Control, Figure } from './boxes.ts'
+export type { Area, Control, Figure, Picture } from './boxes.ts'
 export type { Meeting } from './meetings.ts'
 export type { Block, Line, Point, Writing } from './words.ts'
 
@@ -40,8 +40,8 @@ export interface Facts extends Boxes {
   readonly unread: readonly Unread[]
 }
 
-/** `mark` is the attribute that holds the mark of an element. */
-export function readPage(mark: string): Facts {
+/** `mark` is the attribute that holds the mark of an element, and `lost` the one that holds the address of a picture that was taken out of the page. */
+export function readPage(mark: string, lost: string): Facts {
   const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   // Those that the lines were set on. A canvas of the page itself stands in its body.
   for (const sheet of document.head.querySelectorAll('canvas')) sheet.remove()
@@ -51,7 +51,7 @@ export function readPage(mark: string): Facts {
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
-    ...readBoxes(tools, words.lines),
+    ...readBoxes(tools, words.lines, lost),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compose } from '../src/compose.ts'
-import { MARK, TooMuch } from '../src/expand.ts'
+import { LOST, MARK, TooMuch } from '../src/expand.ts'
 
 type Parts = Readonly<Record<string, string>>
 const CSS = ':root{--ink:#111}'
@@ -11,15 +11,16 @@ const made = (html: string, parts: Parts = {}) => compose({
 })
 /** What stands in the body of the page that leaves. */
 const body = (html: string, parts?: Parts) => /<body[^>]*>([^]*)<\/body>/.exec(made(html, parts).leaving(''))![1]!
-/** A drawing without what stands in it for whoever reads it: marks, and what each part was given. */
+/** A drawing without what stands in it for whoever reads it: marks, what each part was given, and what is lost. */
 const bare = (drawn: string) => drawn.replaceAll(/ data-design-\w+="[^"]*"/g, '')
 const marks = (html: string, parts?: Parts) => [...made(html, parts).drawn.matchAll(new RegExp(`<([\\w-]+)[^>]* ${MARK}="([^"]*)"`, 'g'))].map(([, tag, mark]) => `${tag} ${mark}`)
 
 test('what leaves is what was drawn, without the marks and under a rule of its own', () => {
-  const { drawn, leaving } = made('<style>p{}</style><p data-n="7">하루 <day-card day="목">60개</day-card></p><pre>\n\n두 줄</pre>', { 'day-card': '<b>{day}</b><slot></slot>' })
+  const { drawn, leaving } = made('<style>p{}</style><p data-n="7">하루 <day-card day="목">60개</day-card><img src="https://there.example/a.png" alt="빵"></p><pre>\n\n두 줄</pre>', { 'day-card': '<b>{day}</b><slot></slot>' })
   const RULE = /<head>\n<meta http-equiv="Content-Security-Policy" content="default-src 'none';[^"]*">/
   assert.equal(leaving('').replace(RULE, '<head>'), bare(drawn))
   assert.match(leaving(''), /<p data-n="7">/)
+  assert.deepEqual([drawn, leaving('')].map(page => page.includes('there.example')), [true, false])
   assert.match(leaving('@font-face{}'), /<style data-from="fonts">@font-face\{\}<\/style>/)
 })
 
@@ -85,6 +86,8 @@ test('what a page would fetch by itself is left out and told, and what waits for
   assert.deepEqual(outside.map(address => parseInt(address.replace(`${AT}/`, ''), 10)).sort((a, b) => a - b), Array.from({ length: 15 }, (_, i) => i + 1))
   assert.deepEqual([...bare(drawn).matchAll(/there\.example\/(\w+)/g)].map(m => m[1]), ['comment', 'name', 'words', 'link', 'form'])
   assert.match(drawn, /#eee url\("data:,"\).*<use href="#own"/s)
+  // Whatever is empty without its picture says which one it was.
+  assert.deepEqual([...drawn.matchAll(new RegExp(`<(\\w+)[^>]* ${LOST}="(?:${AT}/)?(\\d+)`, 'g'))].map(([, tag, address]) => `${tag} ${address}`), ['img 6', 'img 7', 'video 8', 'img 14', 'img 15'])
 })
 
 test('in its head the foundation comes first, then the parts, then what the author wrote', () => {

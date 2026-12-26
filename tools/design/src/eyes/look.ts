@@ -1,6 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
-import { MARK, OF } from '../expand.ts'
+import { LOST, MARK, OF } from '../expand.ts'
 import { lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
@@ -127,7 +127,7 @@ const UNASKED = new Set([HERE, `${HERE}favicon.ico`])
 const POLICY = "script-src 'none'"
 
 /** An address as it was written: without the place of the page, and with its letters. */
-function asWritten(url: string): string {
+export function asWritten(url: string): string {
   const own = url.startsWith(HERE) ? url.slice(HERE.length) : url
   try { return decodeURI(own) } catch { return own }
 }
@@ -190,7 +190,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const read = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF)
+      const read = await page.run(readPage, MARK, LOST), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, LOST)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }

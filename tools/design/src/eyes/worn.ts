@@ -45,8 +45,8 @@ export interface Worn {
   readonly looks: Readonly<Record<string, Look>>
 }
 
-/** The attributes hold the mark of an element, and the parts that draw it. */
-export function readWorn(MARK: string, OF: string): Worn {
+/** The attributes hold the mark of an element, the parts that draw it, and the address of a picture that is lost. */
+export function readWorn(MARK: string, OF: string, LOST: string): Worn {
   const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
   // What an element begins with. What it comes to is kept where it is something else.
   const LETTERS: Record<string, string> = {
@@ -197,7 +197,7 @@ export function readWorn(MARK: string, OF: string): Worn {
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
-      attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, 'data-eyes'].includes(name))),
+      attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, LOST, 'data-eyes'].includes(name))),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
       ...(uses.length ? { uses } : {}),
       ...(line ? { line } : {}),

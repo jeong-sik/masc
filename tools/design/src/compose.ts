@@ -87,7 +87,7 @@ export function picture(root: Tree.ParentNode, address: (name: string) => string
   const missing = new Set<string>()
   const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const at = address(name); if (at === undefined) missing.add(name); return at ?? whole })
   for (const node of nodesOf(root)) {
-    if (isElement(node)) node.attrs = node.attrs.map(a => ({ ...a, value: filled(a.value) }))
+    if (isElement(node)) node.attrs = node.attrs.map(a => (a.name.startsWith(OURS) ? a : { ...a, value: filled(a.value) }))
     if (isStyles(node)) node.value = filled(node.value)
   }
   return [...missing]

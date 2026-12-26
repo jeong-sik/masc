@@ -1,11 +1,11 @@
 // What a drawing holds besides words: what is pressed and typed into,
 // pictures, drawings, and the spaces between things of one kind.
-import { quoted } from '../difference/say.ts'
+import { quoted, sized } from '../difference/say.ts'
 import { few } from '../few.ts'
 import { inParts } from '../share.ts'
 import { boundOf, HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import { laidOn } from './ink.ts'
-import type { Control } from './page.ts'
+import type { Control, Picture } from './page.ts'
 import { cutTo, ratio } from './reading.ts'
 
 // The smallest thing to press, unless nothing else is near.
@@ -23,9 +23,9 @@ function crowded(c: Control, all: readonly Control[]): boolean {
 }
 
 const MOST_OF_AN_ADDRESS = 100
-/** What a file that did not come leaves empty, and what its author can do. */
-function sayLost(address: string, places: readonly string[]): string {
-  const name = /^asset:(.+)$/.exec(address)?.[1], empty = `${few(places)} ${places.length > 1 ? 'show' : 'shows'} nothing`
+/** What a file that did not come leaves empty, how large the hole is, and what its author can do. */
+function sayLost(address: string, places: readonly Picture[]): string {
+  const name = /^asset:(.+)$/.exec(address)?.[1], empty = `${few(places.map(p => `${p.at} (${sized(p.w, p.h)})`))} ${places.length > 1 ? 'show' : 'shows'} nothing`
   return name === undefined ? `${empty}: ${quoted(address, MOST_OF_AN_ADDRESS)} is not loaded. Send the file in pictures, and write asset:NAME for it`
     : `${empty}: there is no picture named ${name}. Send its file in pictures`
 }
@@ -44,10 +44,10 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   }
 
   for (const p of pictures) if (p.broken && p.lost === null) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
-  const lost = pictures.flatMap(({ at, lost: file }) => (file === null ? [] : [{ at, file }]))
+  const lost = pictures.flatMap(p => (p.lost === null ? [] : [{ ...p, file: p.lost }]))
   for (const here of Map.groupBy(lost, p => JSON.stringify([p.file, note.meantAt('picture', p.at)])).values()) {
     const { at, file } = here[0]!
-    note('picture', [1, 1], sayLost(file, here.map(p => p.at)), at, file)
+    note('picture', [1, 1], sayLost(file, here), at, file)
   }
   if (pictures.some(p => !p.broken)) note('picture', [0, 1], '', undefined)
   for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)

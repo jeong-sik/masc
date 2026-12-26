@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -128,7 +129,7 @@ const neverReceived = (operationId: string) => ({
 })
 
 const open = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-const box = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+const box = () => screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL)
 const rows = () => document.querySelectorAll<HTMLElement>('article.kp-msg')
 const rowOf = (text: string) => [...rows()].find((row) => row.textContent?.includes(text))
 const why = () => screen.findByText(WHY, { exact: false })

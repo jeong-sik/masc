@@ -8,6 +8,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { decodeHistoryRow } from './chat-history-api'
 import { streamKeeperChat } from './chat-stream'
@@ -336,7 +337,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     })
 
     // Type text and submit
-    const textarea = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const textarea = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '봐줘' } })
     fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
 
@@ -394,13 +395,13 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
         : { messages: [], operations: [], rows: [], has_more: false, next_cursor: null })))
     const open = (name: string) =>
       render(html`<${KeeperChatTab} keeper=${{ ...makeKeeper(), name }} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const written = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력').value
+    const written = () => screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL).value
     const chip = () => screen.queryByTestId('attachment-chip')?.getAttribute('data-status')
     const asksBeforeLeaving = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
 
     const scout = open('scout')
     expect(asksBeforeLeaving()).toBe(false)
-    fireEvent.input(screen.getByLabelText('Keeper 채팅 입력'), { target: { value: 'not sent yet' } })
+    fireEvent.input(screen.getByLabelText(KEEPER_CHAT_INPUT_LABEL), { target: { value: 'not sent yet' } })
     fireEvent.drop(screen.getByTestId('attachment-composer'), { dataTransfer: { files: [file], types: ['Files'] } })
     await waitFor(() => expect(chip()).toBe('ready'))
     scout.unmount()
@@ -505,7 +506,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('error')
     })
 
-    const textarea = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const textarea = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '실패한 첨부와 함께 전송 시도' } })
 
     expect(view.getByTestId('attachment-error-blocker').textContent).toContain('재시도하거나 제거')

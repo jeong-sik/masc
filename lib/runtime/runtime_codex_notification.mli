@@ -15,7 +15,7 @@ type content =
       { item_id : string
       ; parts : (Runtime_codex_turn.reasoning_part * string) list
       }
-  | Image of Runtime_codex_turn.media_output
+  | Image of Runtime_codex_item.image
   | Compaction
   | No_content
 

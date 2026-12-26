@@ -184,24 +184,22 @@ let decode_codex_image_payload ?declared_mime raw =
       Some (mime_type, data_bytes)
 ;;
 
-let own_id = function
-  | `Assoc fields ->
-    (match List.assoc_opt "id" fields with
-     | Some (`String id) when String.trim id <> "" -> Some (String.trim id)
-     | Some _ | None -> None)
-  | _ -> None
-;;
+type image =
+  { provider_id : string option
+  ; mime_type : string
+  ; data_bytes : string
+  ; revised_prompt : string option
+  }
 
-(* An image without an id of its own is named by [unnamed]. *)
-let image_of_item ~unnamed (item : Yojson.Safe.t) : Runtime_codex_turn.media_output option =
+let image_of_item (item : Yojson.Safe.t) =
   match item with
   | `Assoc fields ->
     (match List.assoc_opt "type" fields with
      | Some (`String "imageGeneration") ->
-       let item_id =
-         match own_id item with
-         | Some id -> id
-         | None -> Printf.sprintf "image_generation_%d" unnamed
+       let provider_id =
+         match List.assoc_opt "id" fields with
+         | Some (`String id) when String.trim id <> "" -> Some (String.trim id)
+         | Some _ | None -> None
        in
        let declared_mime =
          match
@@ -239,21 +237,27 @@ let image_of_item ~unnamed (item : Yojson.Safe.t) : Runtime_codex_turn.media_out
        Option.bind raw_payload (fun raw ->
          Option.map
            (fun (mime_type, data_bytes) ->
-              { Runtime_codex_turn.item_id; mime_type; data_bytes; revised_prompt })
+              { provider_id; mime_type; data_bytes; revised_prompt })
            (decode_codex_image_payload ?declared_mime raw))
      | _ -> None)
   | _ -> None
 ;;
 
-let decode_image_generation_item = image_of_item ~unnamed:0
+let number_image unnamed { provider_id; mime_type; data_bytes; revised_prompt } =
+  let next, item_id =
+    match provider_id with
+    | Some id -> unnamed, id
+    | None -> unnamed + 1, Printf.sprintf "image_generation_%d" unnamed
+  in
+  next, { Runtime_codex_turn.item_id; mime_type; data_bytes; revised_prompt }
+;;
+
+let decode_image_generation_item item =
+  Option.map (fun image -> snd (number_image 0 image)) (image_of_item item)
+;;
 
 let images_of_items items =
-  let image unnamed item =
-    match image_of_item ~unnamed item with
-    | Some _ as image when Option.is_none (own_id item) -> unnamed + 1, image
-    | (Some _ | None) as image -> unnamed, image
-  in
-  List.fold_left_map image 0 items |> snd |> List.filter_map Fun.id
+  List.filter_map image_of_item items |> List.fold_left_map number_image 0 |> snd
 ;;
 
 (* An item the app-server executes outside the model stream: it opens with

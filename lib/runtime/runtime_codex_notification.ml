@@ -13,7 +13,7 @@ type content =
       { item_id : string
       ; parts : (Runtime_codex_turn.reasoning_part * string) list
       }
-  | Image of Runtime_codex_turn.media_output
+  | Image of Item.image
   | Compaction
   | No_content
 
@@ -150,7 +150,7 @@ let content ~stage (kind : Item.item_kind) item =
     let+ item_id, parts = Item.reasoning_of_item ~stage item in
     Reasoning { item_id; parts }
   | Image_generation_item ->
-    (match Item.decode_image_generation_item item with
+    (match Item.image_of_item item with
      | Some image -> Ok (Image image)
      | None -> Ok No_content)
   | Model_item ->
@@ -168,7 +168,14 @@ let completed turn ~stage params =
   let* item = item turn ~stage params in
   let* kind = Item.item_kind_of_item ~stage item in
   let* content = content ~stage kind item in
-  let* tool = Item.tool_item_of_item ~stage item in
+  (* A standalone image can arrive without a call id. Its position among
+     images identifies the output, but cannot close a named native call. *)
+  let* tool =
+    match content, item with
+    | Image _, `Assoc fields when not (List.mem_assoc "id" fields) -> Ok None
+    | (Image _ | Message _ | Reasoning _ | Compaction | No_content), _ ->
+      Item.tool_item_of_item ~stage item
+  in
   let+ completion = Item.native_completion_of_item ~stage ~kind item in
   Progress
     (Item_completed { content; tool = Option.map (fun tool -> tool, completion) tool })

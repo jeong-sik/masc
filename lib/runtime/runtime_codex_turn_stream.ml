@@ -18,6 +18,7 @@ type t =
   ; reasoning : Reasoning.t
   ; running_tools : Item.item_kind Id_map.t
   ; images : Runtime_codex_turn.media_output list  (** the newest first *)
+  ; unnamed_images : int
   ; usage : Runtime_codex_turn.turn_usage option
   ; context_window : int option
   }
@@ -27,6 +28,7 @@ let start =
   ; reasoning = Reasoning.empty
   ; running_tools = Id_map.empty
   ; images = []
+  ; unnamed_images = 0
   ; usage = None
   ; context_window = None
   }
@@ -99,7 +101,9 @@ let item_content host t (content : Notification.content) =
   | Compaction ->
     host.emit Runtime_codex_turn.Compaction_observed;
     Ok t
-  | Image image -> Ok (with_image host t image)
+  | Image image ->
+    let unnamed_images, output = Item.number_image t.unnamed_images image in
+    Ok (with_image host { t with unnamed_images } output)
   | Reasoning { item_id; parts } ->
     let+ reasoning, events = Reasoning.completed ~item_id parts t.reasoning in
     List.iter host.emit events;

@@ -45,6 +45,14 @@ type item_kind =
 
 val item_kind_of_item : stage:string -> Yojson.Safe.t -> (item_kind, Runtime_codex_error.error) result
 
+type image
+
+val image_of_item : Yojson.Safe.t -> image option
+(** Decoded payload, before the turn assigns a name to an image without one. *)
+
+val number_image : int -> image -> int * Runtime_codex_turn.media_output
+(** The next index and the output. Only images without a provider id use an index. *)
+
 val decode_image_generation_item : Yojson.Safe.t -> Runtime_codex_turn.media_output option
 (** The image of a completed [imageGeneration] item, or [None] when it holds
     none that can be read. *)

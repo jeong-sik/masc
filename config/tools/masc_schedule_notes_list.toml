@@ -23,6 +23,11 @@ required = true
 description = "Stable id of the schedule whose notes are listed."
 
 [[params]]
+name = "expected_schedule_instance_id"
+type = "string"
+description = "If supplied, list the history only while the definition you read is current."
+
+[[params]]
 name = "limit"
 type = "integer"
 minimum = 1

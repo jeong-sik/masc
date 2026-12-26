@@ -1927,6 +1927,24 @@ let handle_cancel ~keeper_caller ~tool_name ~start_time ctx args =
            ]))
 ;;
 
+let note_target_changed =
+  Refusal "the current schedule definition could not be confirmed. Read the schedule again"
+;;
+
+(* A stale caller cannot follow an id onto another definition. Check the
+   caller's expectation only after authorizing the stored Keeper. *)
+let check_note_target args (request : Schedule_domain.schedule_request) =
+  let field = "expected_schedule_instance_id" in
+  if has_duplicate_field field args then Error (Refusal "repeated expected_schedule_instance_id")
+  else
+    match Json_util.assoc_member_opt field args with
+    | None -> Ok ()
+    | Some (`String id) ->
+      if String.equal id request.schedule_instance_id then Ok () else Error note_target_changed
+    | Some (`Null | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Assoc _ | `List _) ->
+      Error (Refusal "expected_schedule_instance_id must be a string")
+;;
+
 (* Notes append to the store directly (task-381): the note tool owns the
    argument contract while the store owns identity and ordering. The author is
    the caller by the same rule as [scheduled_by] on create. *)
@@ -1954,12 +1972,15 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some stored ->
           (match
-             authorize_schedule_row_keeper
-               ~config:ctx.config
-               ~caller:keeper_caller
-               ~scope:Keeper_access_scope.Private_mutate
-               ~allow_unregistered_for_admin:false
-               stored
+             let* () =
+               authorize_schedule_row_keeper
+                 ~config:ctx.config
+                 ~caller:keeper_caller
+                 ~scope:Keeper_access_scope.Private_mutate
+                 ~allow_unregistered_for_admin:false
+                 stored
+             in
+             check_note_target args stored
            with
            | Error refusal -> refusal_result ~tool_name ~start_time refusal
            | Ok () ->
@@ -1968,6 +1989,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
              let now = Time_compat.now () in
              (match
                 Schedule_store.append_note
+                  ~expected_instance_id:stored.schedule_instance_id
                   ctx.config
                   ~schedule_id
                   ~author_id
@@ -2015,6 +2037,8 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                         ~tool_name
                         ~start_time
                         (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)))
+              | Error (Schedule_store.Stale_instance _) ->
+                refusal_result ~tool_name ~start_time note_target_changed
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
@@ -2027,7 +2051,6 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                    | Schedule_store.Running_wake_absent _
                    | Schedule_store.Running_wake_settled _
                    | Schedule_store.Schedule_not_due_candidate
-                   | Schedule_store.Stale_instance _
                    | Schedule_store.Running_attempt_superseded _) as err) ->
                 workflow_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
               | Ok (note, note_count) ->
@@ -2190,21 +2213,25 @@ let handle_notes_list ~keeper_caller ~tool_name ~start_time ctx args =
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some request ->
           (match
-             authorize_schedule_row_keeper
-               ~config:ctx.config
-               ~caller:keeper_caller
-               ~scope:Keeper_access_scope.Private_read
-               ~allow_unregistered_for_admin:false
-               request
+             let* () =
+               authorize_schedule_row_keeper
+                 ~config:ctx.config
+                 ~caller:keeper_caller
+                 ~scope:Keeper_access_scope.Private_read
+                 ~allow_unregistered_for_admin:false
+                 request
+             in
+             check_note_target args request
            with
            | Error refusal -> refusal_result ~tool_name ~start_time refusal
            | Ok () ->
-             (match Schedule_store.read_notes_for_schedule_result ctx.config ~schedule_id with
+             (match Schedule_store.read_notes_for_request_result ctx.config request with
               | Error (Schedule_store.Corrupt_notes_ledger err) ->
                 schedule_read_runtime_error ~tool_name ~start_time err
               | Error (Schedule_store.Corrupt_notes_log detail) ->
                 runtime_error ~tool_name ~start_time ("schedule notes read failed: " ^ detail)
-              | Ok all_notes ->
+              | Ok None -> refusal_result ~tool_name ~start_time note_target_changed
+              | Ok (Some all_notes) ->
                 (match make_notes_page ~limit ~before_note_id ~contains all_notes with
                  | Error refusal -> refusal_result ~tool_name ~start_time refusal
                  | Ok page ->

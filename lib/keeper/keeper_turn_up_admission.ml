@@ -1,12 +1,17 @@
 module Config = Keeper_turn_up_config_persistence
 
+type intent =
+  | Upsert
+  | Create_only
+  | Start_declaration of string
+
 type 'meta decision =
   | Already_exists
   | Conflict of Config.conflict
   | Create of Config.config_revision
   | Update of Config.config_revision * 'meta
 
-let decide ~create_only ~snapshot ~(observed : Config.config_revision) meta =
+let decide ~intent ~snapshot ~(observed : Config.config_revision) meta =
   let manifest =
     match snapshot with
     | Keeper_types_profile.Declarative_manifest_missing -> Config.Missing
@@ -16,9 +21,13 @@ let decide ~create_only ~snapshot ~(observed : Config.config_revision) meta =
      is here, whereas replacing the parsed manifest with this later read
      would accept a concurrent edit or recreate a deleted file. *)
   let expected = { observed with manifest } in
-  match meta, observed.manifest with
-  | (Some _, _ | None, Config.Sha256 _) when create_only -> Already_exists
-  | _ when manifest <> observed.manifest -> Conflict { expected; observed }
-  | None, (Config.Missing | Config.Sha256 _) -> Create expected
-  | Some old, (Config.Missing | Config.Sha256 _) -> Update (expected, old)
+  match intent, meta, observed.manifest with
+  | (Create_only | Start_declaration _), Some _, (Config.Missing | Config.Sha256 _)
+  | Create_only, None, Config.Sha256 _ -> Already_exists
+  | Start_declaration sha256, None, current when current <> Config.Sha256 sha256 ->
+    Conflict { expected = { observed with manifest = Config.Sha256 sha256 }; observed }
+  | (Upsert | Create_only | Start_declaration _), None, current ->
+    if manifest <> current then Conflict { expected; observed } else Create expected
+  | Upsert, Some old, current ->
+    if manifest <> current then Conflict { expected; observed } else Update (expected, old)
 ;;

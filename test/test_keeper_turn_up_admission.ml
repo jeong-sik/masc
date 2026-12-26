@@ -40,7 +40,7 @@ let each_observation check_case =
 let test_reconfigure () =
   each_observation (fun ~expected ~observed ~snapshot ->
     List.iter (fun meta ->
-      match Admission.decide ~create_only:false ~snapshot ~observed meta with
+      match Admission.decide ~intent:Upsert ~snapshot ~observed meta with
       | Conflict conflict ->
         check bool "a change occurred" true (expected <> observed);
         check bool "the original revision is reported" true (conflict.expected = expected);
@@ -59,7 +59,7 @@ let test_create_only () =
   each_observation (fun ~expected ~(observed : Config.config_revision) ~snapshot ->
     List.iter (fun meta ->
       let exists = Option.is_some meta || observed.manifest <> Config.Missing in
-      match Admission.decide ~create_only:true ~snapshot ~observed meta with
+      match Admission.decide ~intent:Create_only ~snapshot ~observed meta with
       | Already_exists -> check bool "an owner or manifest exists" true exists
       | Conflict conflict ->
         check bool "the manifest was deleted during parsing" true
@@ -72,11 +72,30 @@ let test_create_only () =
       [ None; Some "owner" ])
 ;;
 
+let test_start_declaration () =
+  each_observation (fun ~(expected : Config.config_revision) ~observed ~snapshot ->
+    let saved = Config.Sha256 "first" in
+    let decide = Admission.decide ~intent:(Start_declaration "first") ~snapshot ~observed in
+    (match decide (Some "installed") with
+     | Already_exists -> ()
+     | Update _ | Conflict _ | Create _ -> fail "an installed Keeper must be left alone");
+    let unchanged = expected.manifest = saved && observed.manifest = saved in
+    match decide None with
+    | Create revision ->
+      check bool "only the saved declaration starts with the observed assignment"
+        true (unchanged && revision = observed)
+    | Conflict conflict ->
+      check bool "a deleted, changed or inconsistently read declaration stays down"
+        true (not unchanged && conflict.expected <> observed && conflict.observed = observed)
+    | Already_exists | Update _ -> fail "a declaration without metadata cannot be an update")
+;;
+
 let () =
   run "Keeper_turn_up_admission"
     [ "manifest changes during preflight",
       [ test_case "reconfigure" `Quick test_reconfigure
       ; test_case "create only" `Quick test_create_only
+      ; test_case "start the declaration just saved" `Quick test_start_declaration
       ]
     ]
 ;;

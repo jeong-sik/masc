@@ -135,7 +135,6 @@ type config = {
           schemas. Diagnostic and non-authoritative — a raised callback becomes
           typed failure evidence and does not rewrite the provider result. *)
   raw_trace : Agent_core.Raw_trace.t option;
-  trace_link : (string * string) option;
   enable_thinking : bool option;
   preserve_thinking : bool option;
   checkpoint_sidecar : Yojson.Safe.t option;
@@ -224,11 +223,6 @@ type prepared_resume = {
 (** Output of {!prepare_resume}. [patched_checkpoint] and [agent_config] use
     the same provider-base-plus-explicit-override resolution as
     {!create_agent}, and [options] is {!agent_options}. *)
-
-val set_agent_core_tracer : Agent_core.Tracing.t -> unit
-(** Set the AGENT_CORE tracer {!agent_options} reads.  Called once
-    at server bootstrap so AGENT_CORE spans flow to the same OTLP collector as
-    MASC-native telemetry.  Defaults to [Tracing.null] until set. *)
 
 val prepare_resume :
   config:config ->

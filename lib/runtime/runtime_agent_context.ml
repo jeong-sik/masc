@@ -113,7 +113,6 @@ type config =
         is diagnostic and non-authoritative — AGENT_CORE reports a raised
         callback as typed failure evidence without rewriting the result. *)
   ; raw_trace : Agent_core.Raw_trace.t option
-  ; trace_link : (string * string) option
   ; enable_thinking : bool option
   ; preserve_thinking : bool option
   ; checkpoint_sidecar : Yojson.Safe.t option
@@ -180,7 +179,6 @@ let default_config
   ; pre_dispatch_serialization_observer = None
   ; serialization_executor = None
   ; raw_trace = None
-  ; trace_link = None
   ; enable_thinking = None
   ; preserve_thinking = None
   ; checkpoint_sidecar = None
@@ -196,9 +194,6 @@ let default_config
   ; execution_store = None
   }
 ;;
-
-let agent_core_tracer_ref = Atomic.make Agent_core.Tracing.null
-let set_agent_core_tracer tracer = Atomic.set agent_core_tracer_ref tracer
 
 let context_fit_admission (provider_config : Llm_provider.Provider_config.t) =
   if Llm_provider.Count_tokens_sync.supports_completion_request_measurement provider_config
@@ -275,8 +270,7 @@ let agent_options ~(config : config) ~transport : Agent_core.Agent.options =
       (match config.hooks with
        | Some hooks -> hooks
        | None -> Agent_core.Hooks.empty)
-  ; tracer = Atomic.get agent_core_tracer_ref
-  ; trace_link = config.trace_link
+  ; tracer = Agent_core_tracer.tracer
   ; raw_trace = config.raw_trace
   ; context_injector = config.context_injector
   ; event_bus = config.event_bus

@@ -79,5 +79,5 @@ val with_keeper_turn_span
   -> max_context:int
   -> channel:string
   -> current_task_id:string option
-  -> ((unit -> (string * string) option) -> 'a)
+  -> (unit -> 'a)
   -> 'a

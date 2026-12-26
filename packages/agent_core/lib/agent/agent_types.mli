@@ -209,7 +209,6 @@ type options =
         again from [Wait_settled_at]. *)
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t
-  ; trace_link : (string * string) option
   ; raw_trace : Raw_trace.t option
   ; context_injector : Hooks.context_injector option
   ; event_bus : Event_bus.t option

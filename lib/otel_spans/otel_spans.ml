@@ -1,7 +1,7 @@
 (** OTel Spans — OpenTelemetry span lifecycle for masc.
 
-    When [MASC_OTEL_ENABLED=true] (default), creates real OTel spans exported via OTLP.
-    When explicitly disabled, all operations are zero-cost no-ops.
+    While {!Otel_config.enabled}, creates spans and exports them over OTLP.
+    Otherwise every operation only runs its body.
 
     @since 2.103.0 *)
 
@@ -281,7 +281,16 @@ let setup_exporter ?endpoint ?(probe_interval = 30.0) ~sw env =
   match endpoint with
   | Some endpoint -> setup_exporter_at ~endpoint ~probe_interval ~sw env
   (* No active collector when OTel is off or before [Otel_config.load]. *)
-  | None -> ()
+  | None ->
+    let endpoint_env = Env_config_runtime.Otel.endpoint_env in
+    (match Sys.getenv_opt endpoint_env with
+     | Some address when String.trim address <> "" ->
+       Log.Otel.warn
+         "%s is set, but OpenTelemetry export is off, so nothing is sent. Set [otel] enabled = true \
+          in runtime.toml or %s=true to turn it on"
+         endpoint_env
+         Env_config_runtime.Otel.enabled_env
+     | Some _ | None -> ())
 ;;
 
 (** Flush pending spans and remove the OTLP backend.
@@ -302,10 +311,10 @@ let shutdown ?(enabled = Otel_config.enabled ()) () =
     When [force_new_trace_id] is true, starts a fresh trace root instead
     of nesting under the ambient parent span. Use at operation boundaries
     (e.g. each tool dispatch) to keep traces small and readable. *)
-let with_span ~name ?(attrs = []) ?(force_new_trace_id = false) f =
+let with_span ~name ?kind ?(attrs = []) ?(force_new_trace_id = false) f =
   if not (Otel_config.enabled ()) then f (fun () -> None)
   else
-    OT.Trace.with_ ~force_new_trace_id name ~attrs (fun scope ->
+    OT.Trace.with_ ~force_new_trace_id ?kind name ~attrs (fun scope ->
       f (fun () ->
         let ctx = OT.Scope.to_span_ctx scope in
         let trace_id = OT.Trace_id.to_hex (OT.Span_ctx.trace_id ctx) in

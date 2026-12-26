@@ -85,7 +85,7 @@ let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel ~on_s
     ~max_context
     ~channel:(Keeper_world_observation.channel_to_string channel)
     ~current_task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
-    (fun trace_link ->
+    (fun () ->
        Keeper_turn_span.observe
          ~on_return:(fun (result, _) ->
            match result with
@@ -93,7 +93,7 @@ let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel ~on_s
            | Error error ->
              Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error));
              Some Keeper_transition_audit.Turn_failed)
-         (fun () -> f trace_link))
+         f)
 ;;
 
 (* What the reviewer of this turn's posts reads as the request. The wake cue
@@ -149,7 +149,6 @@ type ctx =
   }
 
 let run (ctx : ctx)
-      ~trace_link
       ~event_scope
       ~observation_token
       ~(initial_execution : runtime_execution)
@@ -345,7 +344,6 @@ let run (ctx : ctx)
                    Option.iter (fun projection -> Keeper_loop_tool_projection.on_tool_stream_observation projection observation) tool_projection)
                  ~on_tool_result_ready:(Keeper_autonomous_stream.on_tool_result_ready live_stream)
                  ~tool_result_commit_policy:Keeper_hooks_agent_core.Observe_commit
-                 ?trace_link:(trace_link ())
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
                  ()))

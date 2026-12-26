@@ -102,9 +102,9 @@ let stage_route
     let name = match api_strategy with Sync -> "create_message" | Stream _ -> "create_message_stream" in
     Tracing.with_span
       agent.options.tracer
-      { kind = Api_call; name; agent_name = agent.state.config.name; turn; extra = []; links = [] }
-      (fun tracer ->
-         let trace_context = Tracing.trace_context_headers tracer in
+      { kind = Api_call; name; agent_name = agent.state.config.name; turn }
+      (fun () ->
+         let trace_context = Tracing.trace_context_headers agent.options.tracer in
          let strategy, capture_id =
            match api_strategy with
            | Sync -> Sync, None
@@ -317,10 +317,8 @@ let stage_collect
     ; name = "turn:collect"
     ; agent_name = agent.state.config.name
     ; turn
-    ; extra = []
-    ; links = []
     }
-    (fun _tracer ->
+    (fun () ->
        let ts = Pipeline_common.timestamp_now ?clock () in
        (* [Agent_lifecycle.build_snapshot] preserves an already-recorded
           [first_progress_at] (e.g. from streaming first-token or tool-execution
@@ -664,10 +662,8 @@ let stage_execute
     ; name = "turn:execute"
     ; agent_name = agent.state.config.name
     ; turn
-    ; extra = []
-    ; links = []
     }
-    (fun _tracer ->
+    (fun () ->
        let results, completion, failure =
          execute_tools_with_trace
            agent
@@ -791,10 +787,8 @@ let stage_output ?raw_trace_run ?clock ?before_tool_execution ~turn ~rejected_to
     ; name = "turn:output"
     ; agent_name = agent.state.config.name
     ; turn
-    ; extra = []
-    ; links = []
     }
-    (fun _tracer ->
+    (fun () ->
        match response.stop_reason with
        | StopToolUse ->
          let tool_uses =
@@ -931,10 +925,8 @@ let run_new_turn
       ; name = "turn:input"
       ; agent_name = agent.state.config.name
       ; turn
-      ; extra = []
-      ; links = []
       }
-      (fun _tracer -> stage_input ?raw_trace_run ?clock ~turn agent |> tag_error "input")
+      (fun () -> stage_input ?raw_trace_run ?clock ~turn agent |> tag_error "input")
   in
   let* execution =
     Pipeline_execution_scope.open_turn (Execution_context.agent_scope ()) ~ordinal:turn
@@ -947,10 +939,8 @@ let run_new_turn
       ; name = "turn:parse"
       ; agent_name = agent.state.config.name
       ; turn
-      ; extra = []
-      ; links = []
       }
-      (fun _tracer -> stage_parse ?raw_trace_run ?clock ~turn agent |> tag_error "parse")
+      (fun () -> stage_parse ?raw_trace_run ?clock ~turn agent |> tag_error "parse")
   in
   let* () = Pipeline_execution_scope.record_turn_ready execution
     ~tool_names:prep.Agent_turn.visible_tool_names in

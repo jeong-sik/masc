@@ -72,9 +72,6 @@ type options =
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t
-  ; trace_link : (string * string) option
-    (** Optional (trace_id, span_id) of a parent span to link to.
-        Used to connect AGENT_CORE agent turns to an external trace root. *)
   ; raw_trace : Raw_trace.t option
   ; context_injector : Hooks.context_injector option
   ; event_bus : Event_bus.t option
@@ -139,7 +136,6 @@ let default_options =
   ; permit_wait = None
   ; hooks = Hooks.empty
   ; tracer = Tracing.null
-  ; trace_link = None
   ; raw_trace = None
   ; context_injector = None
   ; event_bus = None

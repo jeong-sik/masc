@@ -537,10 +537,8 @@ let invoke_hook ?on_hook_invoked ~tracer ~agent_name ~turn_count ~hook_name hook
       ; name = hook_name
       ; agent_name
       ; turn = turn_count
-      ; extra = []
-      ; links = []
       }
-      (fun _ ->
+      (fun () ->
          let decision = Hooks.invoke_validated ~hook_name hook_opt event in
          (match on_hook_invoked with
           | Some callback ->
@@ -1359,8 +1357,8 @@ let execute_scheduled_tool
   let with_tool_span run =
     Tracing.with_span
       tracer
-      { kind = Tool_exec; name; agent_name; turn = turn_count; extra = []; links = [] }
-      (fun _tracer -> run ())
+      { kind = Tool_exec; name; agent_name; turn = turn_count }
+      run
   in
   let durability_failure error =
     record_failure

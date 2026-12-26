@@ -3331,6 +3331,8 @@
 
 (include stanzas/test_masc_agent_core_bridge_observation.inc)
 
+(include stanzas/test_agent_core_tracer.inc)
+
 (include stanzas/test_otel_trace_context.inc)
 
 (include stanzas/test_otel_otlp_export_e2e.inc)

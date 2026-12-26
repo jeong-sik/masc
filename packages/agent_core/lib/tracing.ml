@@ -1,52 +1,8 @@
-(** Tracing / Observability module.
-    Defines a TRACER module type and two built-in implementations:
-    - Null_tracer: zero-allocation no-op (default)
-    - Fmt_tracer: stderr output for development/debugging
-
-    Uses first-class modules for runtime tracer selection. *)
-
 type span_kind =
   | Agent_run
   | Api_call
   | Tool_exec
   | Hook_invoke
-
-type span_attrs =
-  { kind : span_kind
-  ; name : string
-  ; agent_name : string
-  ; turn : int
-  ; extra : (string * string) list
-  ; links : (string * string) list
-  }
-
-module type TRACER = sig
-  type span
-
-  val start_span : span_attrs -> span
-  val end_span : span -> ok:bool -> unit
-  val add_event : span -> string -> unit
-  val add_attrs : span -> (string * string) list -> unit
-  val add_link : span -> trace_id:string -> span_id:string -> unit
-  val trace_id : span -> string option
-  val span_id : span -> string option
-  val trace_context_headers : unit -> (string * string) list
-  val with_span : span_attrs -> (unit -> 'a) -> 'a
-end
-
-module Null_tracer : TRACER with type span = unit = struct
-  type span = unit
-
-  let start_span _attrs = ()
-  let end_span () ~ok:_ = ()
-  let add_event () _msg = ()
-  let add_attrs () _attrs = ()
-  let add_link () ~trace_id:_ ~span_id:_ = ()
-  let trace_id () = None
-  let span_id () = None
-  let trace_context_headers () = []
-  let with_span _attrs f = f ()
-end
 
 let span_kind_to_string = function
   | Agent_run -> "agent_run"
@@ -55,84 +11,28 @@ let span_kind_to_string = function
   | Hook_invoke -> "hook_invoke"
 ;;
 
-module Fmt_tracer : TRACER = struct
-  type span =
-    { attrs : span_attrs
-    ; start_time : float
-    }
+type span =
+  { kind : span_kind
+  ; name : string
+  ; agent_name : string
+  ; turn : int
+  }
 
-  let start_span attrs =
-    let start_time = Unix.gettimeofday () in
-    Format.eprintf
-      "[TRACE] START %s/%s (agent=%s turn=%d)@."
-      (span_kind_to_string attrs.kind)
-      attrs.name
-      attrs.agent_name
-      attrs.turn;
-    { attrs; start_time }
-  ;;
-
-  let end_span span ~ok =
-    let elapsed = Unix.gettimeofday () -. span.start_time in
-    Format.eprintf
-      "[TRACE] END %s/%s ok=%b elapsed=%.3fs@."
-      (span_kind_to_string span.attrs.kind)
-      span.attrs.name
-      ok
-      elapsed
-  ;;
-
-  let add_event span msg =
-    Format.eprintf
-      "[TRACE] EVENT %s/%s: %s@."
-      (span_kind_to_string span.attrs.kind)
-      span.attrs.name
-      msg
-  ;;
-
-  let add_attrs span attrs =
-    List.iter
-      (fun (k, v) ->
-         Format.eprintf
-           "[TRACE] ATTR %s/%s: %s=%s@."
-           (span_kind_to_string span.attrs.kind)
-           span.attrs.name
-           k
-           v)
-      attrs
-  ;;
-
-  let add_link span ~trace_id ~span_id =
-    Format.eprintf
-      "[TRACE] LINK %s/%s -> trace=%s span=%s@."
-      (span_kind_to_string span.attrs.kind)
-      span.attrs.name
-      trace_id
-      span_id
-  ;;
-
-  let trace_id _span = None
-  let span_id _span = None
-  let trace_context_headers () = []
-
-  let with_span attrs f =
-    let span = start_span attrs in
-    match f () with
-    | result ->
-      end_span span ~ok:true;
-      result
-    | exception exn ->
-      end_span span ~ok:false;
-      raise exn
-  ;;
+module type TRACER = sig
+  val with_span : span -> (unit -> 'a) -> 'a
+  val trace_context_headers : unit -> (string * string) list
 end
 
 type t = (module TRACER)
 
-let null : t = (module Null_tracer)
-let fmt : t = (module Fmt_tracer)
+module Null_tracer = struct
+  let with_span _span f = f ()
+  let trace_context_headers () = []
+end
 
-let trace_context_headers (type a) (tracer : t) =
+let null : t = (module Null_tracer)
+
+let trace_context_headers (tracer : t) =
   let module T = (val tracer : TRACER) in
   try T.trace_context_headers () with
   | exn ->
@@ -150,14 +50,14 @@ type 'a body_outcome =
     or after an effect has already happened; only the first case admits an
     untraced call. Keep the result and original exception/backtrace here,
     rather than trusting a tracer's cleanup to preserve them. *)
-let with_span (type a) (tracer : t) (attrs : span_attrs) (f : t -> a) : a =
+let with_span (type a) (tracer : t) (span : span) (f : unit -> a) : a =
   let module T = (val tracer : TRACER) in
   let body_outcome = ref Body_not_entered in
   let body () =
     match !body_outcome with
     | Body_not_entered ->
       body_outcome := Body_running;
-      (match f tracer with
+      (match f () with
        | result ->
          body_outcome := Body_returned result;
          result
@@ -169,7 +69,7 @@ let with_span (type a) (tracer : t) (attrs : span_attrs) (f : t -> a) : a =
     | Body_raised (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
     | Body_running -> invalid_arg "tracer re-entered a running span body"
   in
-  match T.with_span attrs body with
+  match T.with_span span body with
   | result -> result
   | exception observer_exn ->
     let observer_backtrace = Printexc.get_raw_backtrace () in

@@ -16,9 +16,13 @@ import {
   isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
 } from '../src/test-support/keepers-graphql'
 import { WorkflowsTab } from '../src/workspaces/lanes/workflows-tab'
+import { makePatches } from './lanes-patches'
 
+const transfer = new URL(location.href).searchParams.has('transfer') ? makePatches() : null
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } })
-const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => ({ name }))
+const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => ({
+  name, group: transfer && name === 'morning-editor' ? 'press' : null,
+}))
 const fetchAsset = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input)
@@ -33,10 +37,11 @@ const prefs = initUserPrefs()
 authSession.value = makeSignedInSession({ role: 'admin' })
 function Page() {
   return html`<div className="ap-shell" style=${{height: '100%', display: 'block'}} data-mobile=${isMobileViewport.value}>
-    <${WorkflowsTab} route=${currentRoute.value} subroute="workflows" onNavigate=${navigate} onInspect=${() => {}} />
+    <${WorkflowsTab} route=${currentRoute.value} subroute="workflows" onNavigate=${navigate}
+      patchbayTransport=${transfer?.transport} onInspect=${() => {}} />
   </div>`
 }
 const root = createRoot(document.getElementById('root')!)
 root.render(html`<${Page} />`)
-Object.assign(window, { tabProbe: { chosen: () => userPrefs.peek().lanesLook } })
+Object.assign(window, { tabProbe: { chosen: () => userPrefs.peek().lanesLook, writes: transfer?.writes } })
 window.addEventListener('pagehide', () => { root.unmount(); stop(); prefs() }, { once: true })

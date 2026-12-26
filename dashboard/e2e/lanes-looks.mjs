@@ -264,6 +264,56 @@ async function keyboard(page, ids) {
   }
 }
 
+async function changeReceiver(page) {
+  await page.setViewportSize({ width: 1240, height: 682 })
+  await page.getByTestId('lanes-look-glass').click()
+  const frame = page.getByTestId('lanes-look')
+  const walk = frame.getByRole('listbox')
+  await walk.getByRole('option', { name: /편집부 새 소식/ }).waitFor({ state: 'attached' })
+  await walk.focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  const card = frame.locator('[data-kind="flow"][role="dialog"]')
+  const start = card.getByRole('button', { name: '받는 곳 옮기기' })
+  await start.waitFor()
+  const check = async label => {
+    const geometry = await card.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return { x, y, width, height, overflow: node.scrollWidth - node.clientWidth }
+    })
+    record({ label, geometry })
+    assert.equal(geometry.overflow, 0)
+    assert.ok(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= 1240 && geometry.y + geometry.height <= 682)
+    await page.screenshot({ path: join(out, label + '.png') })
+  }
+  await check('before-move')
+  await start.press('Enter')
+  const from = card.getByRole('combobox')
+  await from.waitFor()
+  assert.equal(await from.inputValue(), '')
+  assert.ok(await from.evaluate(node => document.activeElement === node))
+  await from.selectOption('group:press')
+  await page.keyboard.press('Tab')
+  const search = card.getByRole('textbox')
+  assert.ok(await search.evaluate(node => document.activeElement === node))
+  await search.fill('editor')
+  await search.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.tabProbe.writes), [])
+  await check('choose-receiver')
+  await search.fill('morning-editor')
+  await search.press('Enter')
+  const undo = frame.getByRole('button', { name: '되돌리기' })
+  await undo.waitFor()
+  const moved = await page.evaluate(() => window.tabProbe.writes)
+  assert.deepEqual(moved, [['keeper:blue-reader.in.inbox', 'keeper:morning-editor.in.inbox']])
+  await page.screenshot({ path: join(out, 'after-move.png') })
+  await undo.click()
+  await page.waitForFunction(() => window.tabProbe.writes.length >= 2)
+  const restored = await page.evaluate(() => window.tabProbe.writes)
+  assert.deepEqual(restored, [...moved, ['keeper:blue-reader.in.inbox', 'group:press.in.broadcast']])
+  record({ label: 'move-and-undo', restored })
+}
+
 async function isolated(browser, url, exercisePage) {
   const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR' })
   try {
@@ -300,6 +350,8 @@ async function run(engine, url) {
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
     try { await isolated(browser, new URL('lanes-tab.html', url), page => keyboard(page, ids)) }
     catch (error) { report.failures.push('keyboard: ' + error.message); console.error(error) }
+    try { await isolated(browser, new URL('lanes-tab.html?transfer', url), changeReceiver) }
+    catch (error) { report.failures.push('receiver: ' + error.message); console.error(error) }
     try { await isolated(browser, url, groupAddress) }
     catch (error) { report.failures.push('one-member: ' + error.message); console.error(error) }
     for (const id of ids) await isolated(browser, url, async page => {

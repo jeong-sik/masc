@@ -207,6 +207,30 @@ let test_rate_and_undated_floor_coexist () =
   check "unbounded clear leaves future observations usable" [22., Some 1.] (rates 22.)
 ;;
 
+(* Two efforts of one model on one account, and a third that takes their place. *)
+let test_a_new_candidate_keeps_what_its_model_was_told () =
+  let module B = Runtime_candidate_backpressure in
+  let cell () = B.create_candidate ~binding:B.Official_client_binding in
+  let low = cell () and high = cell () and medium = cell () in
+  B.note_rate_limit_at ~candidate:low ~noted_at:10. ~retry_after:(Some 300.);
+  B.note_candidate_success_at ~candidate:high ~started_at:20. ~answered_at:21.;
+  B.note_rate_limit_at ~candidate:high ~noted_at:30. ~retry_after:(Some 100.);
+  B.note_failed_attempt_at ~candidate:high ~noted_at:31. ~failure:B.Server_error
+    ~recorded_by:keeper_a;
+  B.carry_rest ~from:[ low; high ] medium;
+  let pressure, answered = B.standing_evidence ~now:40. ~candidate:medium in
+  let rate =
+    Option.map
+      (fun (B.Unknown_scope_rate_limit { noted_at; retry_after }) -> (noted_at, retry_after))
+      pressure.B.rate_limit
+  in
+  Alcotest.(check (option (pair (float 0.) (option (float 0.)))))
+    "the wait that no later answer cleared" (Some (30., Some 100.)) rate;
+  Alcotest.(check (option (float 0.))) "the last answer" (Some 21.)
+    (Option.map (fun (answer : B.answered) -> answer.at) answered);
+  Alcotest.(check bool) "and no failed attempt" true (Option.is_none pressure.B.failed_attempt)
+;;
+
 let test_late_answer_preserves_newer_retry_after () =
   let module Backpressure = Runtime_candidate_backpressure in
   let candidate =
@@ -427,6 +451,8 @@ let () =
             test_late_answers_keep_the_clearing_boundary
         ; Alcotest.test_case "provider deadline and local floor coexist" `Quick
             test_rate_and_undated_floor_coexist
+        ; Alcotest.test_case "a new candidate keeps what its model was told" `Quick
+            test_a_new_candidate_keeps_what_its_model_was_told
         ; Alcotest.test_case "a candidate cell holds the observation until success" `Quick
             test_a_candidate_cell_holds_the_observation_until_success
         ; Alcotest.test_case "a zero-second hint holds until success" `Quick

@@ -8,4 +8,5 @@ export const cardStyles: Readonly<Record<LookId, () => Promise<string>>> = {
   btop: async () => (await import('./btop')).cards,
   machine: async () => (await import('./machine')).cards,
   ink: async () => (await import('./ink')).cards,
+  news: async () => (await import('./news.css?inline')).default,
 }

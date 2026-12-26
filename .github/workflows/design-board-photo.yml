@@ -1,0 +1,46 @@
+name: Design board, photographed by hand
+
+# Photographs the dashboard's design board on a machine of GitHub's, for the
+# branch ci/design-board-photo alone. That branch is never merged: it is pushed
+# when somebody wants pictures. It is the state of the dashboard to be looked at,
+# with this file and the folder photo/ on top.
+on:
+  push:
+    branches: ["ci/design-board-photo"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-board-photo-${{ github.sha }}
+
+jobs:
+  photo:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          # Safari's engine is only measured. Without it the pictures are taken all the same.
+          pnpm exec playwright install webkit || echo "no WebKit on this machine"
+      - name: Photograph
+        run: bash photo/run.sh /tmp/out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: design-board
+          path: /tmp/out
+          if-no-files-found: ignore
+          retention-days: 3

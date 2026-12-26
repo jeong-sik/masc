@@ -128,6 +128,55 @@ test('without YAML the lists and tables are read, and nothing else is taken for 
   for (const left of ['Foam (#3b82f6 at 50% opacity)', 'Between cards (16–24px)']) assert.ok(told.includes(left), `${left} is not in\n${told}`)
 })
 
+test('a value is found beside its custom property, and what is no single value is told by its name', PATIENT, async () => {
+  const { is, because, told } = await read(`# Ferry
+
+## Colors
+
+### Surfaces and type
+
+- **Hull** (\`#1c2940\` / \`--c-hull\`): the band at the top
+- **Rope** (\`--c-rope\` = \`#c3a856\`): lines
+- **Deck** (\`--c-deck\`): \`#f6f4f1\`
+- **Buoy**: \`--c-buoy\` (\`#cf2e2e\`)
+- **Lamp** (\`#ffd11a\`): 필요하면 더 어두운 \`#b86700\`, 곧 밤의 색
+- **Foam** (\`#ffffff\` / \`#fdfdfc\`): over photographs
+- **Success**: a green such as \`#4a6b4f\`
+
+| Name | Use | Value |
+|---|---|---|
+| Night | the pages after the last ferry | \`#10131c\` |
+| Dusk | the last ferry | \`linear-gradient(90deg, #1c2940, #cf2e2e)\` |
+
+## Typography
+
+- **Timetable**: \`line-height: 1.8\`
+
+| Role | Font | Stands in for the font | Size | LH |
+|---|---|---|---|---|
+| Title | \`Gowun Batang\` | \`Noto Serif KR\` | 40px | 1.2 |
+| Notes | \`Gowun Batang\` | \`Noto Serif KR\` | \`clamp()\` | 1.6 |
+
+| Size | Font size | LH |
+|---|---|---|
+| 64 | 64px | 140 |
+
+## Depth
+
+| Level | Shadow | Use |
+|---|---|---|
+| 1 | background \`#f6f4f1\` | cards |
+
+The fonts come by \`@font-face\`, and the buttons are in \`@parts/button.html\`.
+`)
+  assert.deepEqual(['hull', 'rope', 'deck', 'buoy', 'lamp', 'night', 'title.face', 'title.lead', 'type.64.size'].map(is), ['#1c2940', '#c3a856', '#f6f4f1', '#cf2e2e', '#ffd11a', '#10131c', '"Gowun Batang"', '1.2', '64px'])
+  // What it is called in a style sheet stays with it, and no word of another script is lost.
+  assert.deepEqual(['hull', 'deck', 'lamp', 'night'].map(because), ['--c-hull: the band at the top', '--c-deck', '필요하면 더 어두운 #b86700, 곧 밤의 색', 'the pages after the last ferry'])
+  // 140 is a percentage that nobody wrote, and 140 times the letters to a browser.
+  for (const left of ['Foam (#ffffff / #fdfdfc)', 'Success', 'Dusk', 'Timetable (line-height: 1.8)', 'typography.Notes (size)', '64 (140)', 'Level 1', 'parts/button.html']) assert.ok(told.includes(left), `${left} is not in\n${told}`)
+  assert.doesNotMatch(told, /font-face/)
+})
+
 test('a group for the dark gives the same names another value there', PATIENT, async () => {
   const { is } = await read(`---
 colors:

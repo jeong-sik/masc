@@ -79,8 +79,11 @@ function numberOf([term, more]: readonly Term[], { number: n, length, share: par
   if (time) return number(parseFloat(time) * 1000, 'ms')
   if (n) return number(parseFloat(n), '')
   if (part) return number(parseFloat(part), '%')
-  if (length && [...deep([term])].every(t => t.kind !== 'number' || OF_THE_PAGE.has(t.unit))) return number(parseFloat(length), 'px')
-  return refuse(length || term.kind === 'number' ? MEASURED : TOGETHER)
+  const units = new Set([...deep([term])].flatMap(t => (t.kind === 'number' ? [t.unit] : [])))
+  if (length && [...units].every(one => OF_THE_PAGE.has(one))) return number(parseFloat(length), 'px')
+  if (length || term.kind === 'number') return refuse(MEASURED)
+  // Of a function that says nothing to a browser either, nothing is known.
+  return units.has('%') ? refuse(TOGETHER) : undefined
 }
 const WEIGHTS: Readonly<Record<string, number>> = { normal: 400, bold: 700 }
 

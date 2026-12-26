@@ -39,8 +39,9 @@ export function widthsBetween(said: readonly Statement[], narrow: number, wide: 
   return [...new Set([TABLET, ...turnsIn(rulesOf(said)).flatMap(turn => [turn, turn + 1])])].filter(width => width > narrow && width < wide).sort((a, b) => a - b)
 }
 
-/** The parts of every clamp() among the terms of a text, each as a text by itself. */
-export const clampsIn = (text: string, terms: readonly Term[]): string[][] => [...deep(terms)].flatMap(t => (t.kind === 'call' && t.name === 'clamp' ? [parted(t.inside, ',').map(part => summed(text, part))] : []))
+/** The three parts of every clamp() among the terms of a text, each as a text by itself. Words name the function, too, with nothing in it. */
+export const clampsIn = (text: string, terms: readonly Term[]): string[][] =>
+  [...deep(terms)].flatMap(t => (t.kind === 'call' && t.name === 'clamp' ? [parted(t.inside, ',').map(part => summed(text, part))] : [])).filter(parts => parts.length === 3 && parts.every(Boolean))
 
 /** The narrowest and the widest screen that somebody would use. */
 const LEAST = 200, MOST = 3000

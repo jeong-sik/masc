@@ -96,7 +96,9 @@ function themed(all: Known): { readonly day: Known; readonly night: Known | unde
 const STEMS: Readonly<Partial<Record<Group, readonly [string, RegExp]>>> = { rounded: ['radius', /^(?:rounded|radius|corners?)(?:[-.]|$)/], spacing: ['space', /^(?:spacing|space)(?:[-.]|$)/], shadows: ['shadow', /^(?:shadows?|elevation)(?:[-.]|$)/] }
 function wordsOf({ token: { path: [group = '', ...rest] }, end }: Part): string[] {
   const [stem, twice] = (isGroup(group) ? STEMS[group] : undefined) ?? [], words = rest.filter(name => name !== 'DEFAULT')
-  return stem && twice ? [stem, worded(words.join('.')).replace(twice, '')] : [...words, ...(end === undefined ? [] : [end])]
+  // The parts of one style stay together also where its name begins with a digit.
+  const type = group === 'typography' && /^\d/.test(words[0] ?? '') ? ['type'] : []
+  return stem && twice ? [stem, worded(words.join('.')).replace(twice, '')] : [...type, ...words, ...(end === undefined ? [] : [end])]
 }
 /** What has no name in the letters of a foundation goes by its look. */
 const naming = (nameless: ReadonlySet<string>): Naming => (part, come) => (nameless.has(pathOf(part.token)) ? plainName(come.sort, come.light) : nameFrom(wordsOf(part), come))
@@ -114,7 +116,8 @@ function rest(tree: Branch, odd: readonly Odd[], source: string, sections: reado
     ...tellAll(isBranch(components) ? Object.keys(components).map(part => `components.${part}`) : [], 'dropped', 'They say which part wears which value. That belongs into a style sheet, so it stays in the file.'),
     ...tellAll(omitted === undefined ? [] : [`omitted: ${cut(saysOf(omitted), SHORT)}`], 'dropped', 'Its author left these out on purpose.'),
     ...tellAll(Object.entries(tree).filter(([name]) => !isGroup(name) && !HEAD.has(name)).map(([name, json]) => `${name}: ${cut(saysOf(json), SHORT)}`), 'dropped', 'A foundation has no place for them.'),
-    ...tellAll([...source.matchAll(/`@([^`\s]+)`/g)].map(([, file = '']) => file), 'dropped', 'The file names these others, and none of them was read.'),
+    // The format writes them so. Rules of CSS begin with the same sign, and have no ending.
+    ...tellAll([...source.matchAll(/`@([^`\s]*\.\w+(?:#[^`\s]*)?)`/g)].map(([, file = '']) => file), 'dropped', 'The file names these others, and none of them was read.'),
     ...tellAll(sections, 'dropped', 'Of these sections the values came along that stand by themselves in a list or a table, and what is said of each. What sentences say, how parts look and what not to do stands in the file, so read it before you draw.'),
   ]
 }

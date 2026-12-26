@@ -248,7 +248,8 @@ let keeper_migration_refusal_to_string = function
   | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
 ;;
 
-let keeper_definition_paths folder =
+let keeper_definition_paths ~base_path =
+  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let not_read detail = Error (Keeper_definitions_not_read { folder; detail }) in
   match Unix.stat folder with
   | exception Unix.Unix_error (Unix.ENOENT, (_ : string), (_ : string)) -> Ok []
@@ -285,16 +286,14 @@ let no_keeper_configuration_change ~base_path =
    definition, and the engine would read it as holding none, so the boot
    stops instead of starting over an empty roster it cannot confirm. *)
 let validate_keepers_for_boot ~base_path =
-  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* (_ : string list) = keeper_definition_paths folder in
+  let* (_ : string list) = keeper_definition_paths ~base_path in
   no_keeper_configuration_change ~base_path
 ;;
 
 let preflight_operator_keepers ~base_path =
   let boot_check result = Result.map_error (fun refusal -> Boot_check_refused refusal) result in
   let* () = boot_check (no_keeper_configuration_change ~base_path) in
-  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* paths = boot_check (keeper_definition_paths folder) in
+  let* paths = boot_check (keeper_definition_paths ~base_path) in
   let read names path =
     let* names = names in
     let invalid detail = Error (Invalid_definition { path; detail }) in
@@ -316,7 +315,7 @@ let preflight_operator_keepers ~base_path =
         Invalid_definition
           { path; detail = Keeper_types_profile.keeper_toml_load_error_to_string error })
     in
-    let name = Filename.remove_extension (Filename.basename path) in
+    let name = Keeper_types_profile_toml.keeper_toml_stem path in
     match Authz_types.Engine_name.of_string name with
     | Ok engine_name ->
       Ok

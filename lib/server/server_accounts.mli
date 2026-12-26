@@ -154,6 +154,10 @@ type keeper_migration_refusal =
 
 val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
 
+val keeper_definition_paths : base_path:string -> (string list, refusal) result
+(** The declaration paths inspected at boot. A missing folder has no declarations.
+    A folder that exists but cannot be listed is a refusal. Reads no TOML contents. *)
+
 (** Lists and validates the existing Keeper TOMLs before an operator migration.
     Uses the folder and journal checks of account boot
     ({!validate_keepers_for_boot}) and the materialization validator for

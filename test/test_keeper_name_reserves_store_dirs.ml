@@ -113,7 +113,47 @@ let test_retained_listing_passes_over_store_directories () =
          Out_channel.with_open_bin (Filename.concat keepers_dir metadata) (fun channel ->
            output_string channel "{}"))
       [ docker; base ];
-    listed "the keeper is still listed" ~refused:[ base; docker; "not a keeper!" ])
+    listed "the keeper is still listed" ~refused:[ base; docker; "not a keeper!" ];
+    let collides = Keeper_runtime_root_entry.(keeper_basename ~keeper_name:"other" Metadata) in
+    mkdir_p (Filename.concat keepers_dir collides);
+    listed "a folder at a metadata path cannot invent another Keeper"
+      ~refused:[ base; docker; "not a keeper!"; collides ])
+
+let with_listed_store f =
+  let base_path = Filename.temp_dir "keeper-listing" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    let config = Workspace.default_config base_path in
+    let dir = Workspace.keepers_runtime_dir config in
+    mkdir_p (Filename.concat dir "alpha");
+    f config dir)
+
+let test_child_renamed_during_listing () =
+  with_listed_store (fun config dir ->
+    let refused = Playground_paths.docker_dirname in
+    mkdir_p (Filename.concat dir refused);
+    let pending = Filename.concat dir "pending" in
+    let metadata = Keeper_runtime_root_entry.(keeper_basename ~keeper_name:"alpha" Metadata) in
+    let target = Filename.concat dir metadata in
+    Out_channel.with_open_bin pending (fun channel -> output_string channel "{}");
+    let after_listing () = Unix.rename pending target in
+    match Keeper_meta_store.For_testing.retained_keepers_after_listing ~after_listing config with
+    | Error detail -> fail detail
+    | Ok inventory ->
+      check bool "writer committed the file" true (Sys.file_exists target);
+      check (list string) "the remaining Keeper is listed" [ "alpha" ] inventory.Keeper_meta_store.names;
+      check (list string) "a refusal is not lost" [ refused ]
+        (List.map (fun row -> row.Keeper_meta_store.refused_name) inventory.Keeper_meta_store.refused))
+
+let test_store_replaced_during_listing () =
+  with_listed_store (fun config dir ->
+    let after_listing () =
+      Unix.rename dir (dir ^ ".previous");
+      Unix.mkdir dir 0o700
+    in
+    let result =
+      Keeper_meta_store.For_testing.retained_keepers_after_listing ~after_listing config
+    in
+    check bool "a new store cannot stand for an empty inventory" true (Result.is_error result))
 
 let test_ordinary_names_still_pass () =
   List.iter
@@ -150,6 +190,8 @@ let () =
         ; test_case "case is ignored" `Quick test_case_is_ignored
         ; test_case "retained listing passes over store directories" `Quick
             test_retained_listing_passes_over_store_directories
+        ; test_case "a writer renames a file after listing" `Quick test_child_renamed_during_listing
+        ; test_case "the store is replaced after listing" `Quick test_store_replaced_during_listing
         ; test_case "ordinary names still pass" `Quick test_ordinary_names_still_pass
         ; test_case "non-portable names keep their message" `Quick
             test_non_portable_names_keep_their_message

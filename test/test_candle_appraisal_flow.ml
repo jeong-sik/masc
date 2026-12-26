@@ -972,29 +972,34 @@ let test_a_refused_judgment_fails_the_payout_and_another_run_is_paid () =
   let payment = one_payment config refused.goal_id in
   check string "the later run is paid" next.verification_run_id payment.identity.verification_run_id
 
-(* Use the HTTP mutation boundary and real payout worker. Only model judgment
+(* Use the operator's own write and the real payout worker. Only model judgment
    is controlled; failed persistence and unrelated edits must not release debt. *)
 let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
   List.iter (fun key ->
     with_workspace @@ fun config ->
     let bad = "fixture refusal {{appraisal_input}}" in
     let good = "fixture repaired {{appraisal_input}}" in
-    let apply request = Server_prompt_override_mutation.apply ~base_path:config.base_path request in
-    let applied request = match apply request with
-      | Ok _ -> ()
-      | Error (Server_prompt_override_mutation.Validation detail
-          | Server_prompt_override_mutation.Persistence detail) -> fail detail in
+    let apply (key, value) =
+      let prompt = Option.get (Prompt_registry.find_prompt key) in
+      Prompt_override_write.write
+        ~refresh_curator:Server_workspace_memory_curator.request ~base_path:config.base_path
+        ~revision:prompt.revision key value in
+    let applied save = match apply save with
+      | Ok (Prompt_override_write.Written _) -> ()
+      | Ok Prompt_override_write.Moved -> fail "nobody else wrote this prompt"
+      | Error (Prompt_override_write.Validation detail
+          | Prompt_override_write.Persistence detail) -> fail detail in
     Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) (fun () ->
       if preset then (
-        if clear then applied (Server_prompt_override_request.Clear {key})
-        else applied (Server_prompt_override_request.Set {key;value=good});
+        if clear then applied (key, None)
+        else applied (key, Some good);
         let snapshot = ok (Prompt_preset.capture ~base_path:config.base_path
           ~name:"repaired" ~description:"repaired appraisal prompt") in
         ok (Prompt_preset.save ~base_path:config.base_path snapshot));
-      applied (Server_prompt_override_request.Set {key;value=bad});
+      applied (key, Some bad);
       let unchanged_key = if key = Prompt_names.candle_appraiser_grade
         then Prompt_names.candle_appraiser_relation else Prompt_names.candle_appraiser_grade in
-      applied (Server_prompt_override_request.Clear {key=unchanged_key});
+      applied (unchanged_key, None);
       if preset then (
         let snapshot = ok (Prompt_preset.capture ~base_path:config.base_path
           ~name:"unchanged" ~description:"unchanged refused appraisal prompt") in
@@ -1016,33 +1021,33 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
         Candle_payout_worker.pulse ();
         idle ();
         check int "unchanged prompt stays rejected" 1 !refusals;
-        applied (Server_prompt_override_request.Set {key;value=bad});
+        applied (key, Some bad);
         idle ();
         check int "identical successful save does not retry rejection" 1 !refusals;
-        applied (Server_prompt_override_request.Clear {key=unchanged_key});
+        applied (unchanged_key, None);
         idle ();
         check int "clearing an already default appraisal prompt does not retry" 1 !refusals;
         if preset then (
           ignore (restored config "unchanged");
           idle ();
           check int "identical preset restore does not retry" 1 !refusals);
-        applied (Server_prompt_override_request.Clear {key=Prompt_names.keeper});
+        applied (Prompt_names.keeper, None);
         idle ();
         check int "unrelated successful mutation does not retry" 1 !refusals;
-        (match apply (Server_prompt_override_request.Set {key;value=""}) with
-         | Error (Server_prompt_override_mutation.Validation _) -> ()
+        (match apply (key, Some "") with
+         | Error (Prompt_override_write.Validation _) -> ()
          | _ -> fail "invalid prompt mutation was not refused");
         idle ();
         check int "invalid mutation does not retry" 1 !refusals;
-        let repair = if clear then Server_prompt_override_request.Clear {key}
-          else Server_prompt_override_request.Set {key;value=good} in
+        let repair = if clear then (key, None)
+          else (key, Some good) in
         let path = Filename.concat (Workspace.masc_dir config) "prompt_overrides.json" in
         let backup = path ^ ".fixture-backup" in
         Sys.rename path backup;
         Unix.mkdir path 0o700;
         Fun.protect ~finally:(fun () -> Unix.rmdir path; Sys.rename backup path) (fun () ->
           (match apply repair with
-           | Error (Server_prompt_override_mutation.Persistence _) -> ()
+           | Error (Prompt_override_write.Persistence _) -> ()
            | _ -> fail "unwritable override store did not refuse mutation");
           idle ();
           check int "failed persistence does not retry" 1 !refusals);

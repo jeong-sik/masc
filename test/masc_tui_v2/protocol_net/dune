@@ -90,6 +90,8 @@
   masc.shared_types
   masc.dated_jsonl
   masc.fs_compat
+  ;; The prompt case pins the directory its prompt is read from.
+  masc.prompt_registry
   ;; The error row case names its Keeper with the typed name.
   masc.keeper_registry
   ;; The chat submit case parses the TUI body with the server's own parser;

@@ -806,7 +806,7 @@ let resolve_idle_waiters waiters =
 let owners_mutex = Stdlib.Mutex.create ()
 let owners : (string, owner) Hashtbl.t = Hashtbl.create 4
 
-type refresh = Queued | No_owner | Unavailable of string
+type refresh = Workspace_memory_refresh.t = Queued | No_owner | Unavailable of string
 
 (* The caller holds [owner.mutex]. A wake queued before the pass runs combines
    with this one (RFC curator §4.4). *)

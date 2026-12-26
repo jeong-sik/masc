@@ -2342,23 +2342,38 @@ let test_wave2_tools_artifacts_board_renders () =
            prompts =
              [
                {
+                 node_id = "prompt-1";
                  key = "keeper.system";
                  category = "keeper";
                  operator_surface = "tui";
                  description = "Keeper prompt";
                  effective = "Line1\nLine2";
-                 file_value = Some "Default";
-                 override_value = Some "Line1\nLine2";
-                 file_path = None;
                  source = Prompts_graphql_t.OVERRIDE;
-                 has_override = true;
-                 override_default_moved = false;
-                 char_count = 11;
+                 saved =
+                   Some
+                     {
+                       node_id = "text-1";
+                       key = "keeper.system";
+                       value = "Line1\nLine2";
+                       held_back_reason = None;
+                       default_moved = false;
+                       revision = "r-1";
+                     };
+                 revision = "r-1";
                  template_variables = [ "keeper" ];
                };
              ];
            held_back =
-             [ { key = "bad.prompt"; bytes = 99999; reason = "size limit" } ];
+             [
+               {
+                 node_id = "text-2";
+                 key = "bad.prompt";
+                 value = String.make 99999 'x';
+                 held_back_reason = Some "size limit";
+                 default_moved = true;
+                 revision = "r-2";
+               };
+             ];
          }
     |> Runtime_prompts_store.apply_presets_listing ~observed_at:now_mono
          {

@@ -1,9 +1,9 @@
-(* TUI read model for GraphQL [Query.prompts]
-   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+(* TUI read model for GraphQL [Query.prompts], and what an operator saves for a
+   prompt (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [prompts_graphql_query.ml] and [prompts_graphql_query.mli]. *)
+   regenerate the [*_graphql_query] and [*_graphql_mutation] modules. *)
 
 type prompt_operator_surface = [
   | PRIMARY <json name="PRIMARY">
@@ -16,33 +16,84 @@ type prompt_source = [
   | MISSING <json name="MISSING">
 ] <ocaml repr="classic">
 
-type prompt_item = {
+type prompt_override <graphql fragment="PromptOverride"> = {
+  id : string;
+  key : string;
+  value : string;
+  held_back_reason <json name="heldBackReason"> : string nullable;
+  default_moved <json name="defaultMoved"> : bool;
+  revision : string;
+}
+
+type prompt_item <graphql fragment="PromptItem"> = {
+  id : string;
   key : string;
   category : string;
   operator_surface <json name="operatorSurface"> : prompt_operator_surface;
   description : string;
   effective : string;
-  file_value <json name="fileValue"> : string nullable;
-  override_value <json name="overrideValue"> : string nullable;
-  file_path <json name="filePath"> : string nullable;
   source : prompt_source;
-  has_override <json name="hasOverride"> : bool;
-  override_default_moved <json name="overrideDefaultMoved"> : bool;
-  char_count <json name="charCount"> : int;
+  override : prompt_override nullable;
+  revision : string;
   template_variables <json name="templateVariables"> : string list;
-}
-
-type prompt_held_back = {
-  key : string;
-  bytes : int;
-  reason : string;
 }
 
 type prompt_catalog = {
   prompts : prompt_item list;
-  held_back <json name="heldBack"> : prompt_held_back list;
+  held_back <json name="heldBack"> : prompt_override nullable list;
 }
 
 type query_root = {
   prompts : prompt_catalog;
+}
+
+type prompt_override_moved = {
+  prompt : prompt_item nullable;
+}
+
+type prompt_override_refused = {
+  reason : string;
+}
+
+type saved_prompt = {
+  id : string;
+}
+
+type prompt_override_saved = {
+  prompt : saved_prompt nullable;
+}
+
+type save_result = [
+  | PromptOverrideSaved <json name="PromptOverrideSaved"> of prompt_override_saved
+  | PromptOverrideMoved <json name="PromptOverrideMoved"> of prompt_override_moved
+  | PromptOverrideRefused <json name="PromptOverrideRefused"> of prompt_override_refused
+] <ocaml repr="classic">
+
+type save_prompt_override_mutation_root = {
+  save_prompt_override <json name="savePromptOverride"> : save_result;
+}
+
+type save_prompt_override_mutation_input = {
+  expected_revision <json name="expectedRevision"> : string;
+  prompt_id <json name="promptId"> <graphql scalar="ID"> : string;
+  value : string;
+}
+
+type prompt_override_deleted = {
+  deleted_id <json name="deletedId"> : string;
+}
+
+type delete_result = [
+  | PromptOverrideDeleted <json name="PromptOverrideDeleted"> of prompt_override_deleted
+  | PromptOverrideMoved <json name="PromptOverrideMoved"> of prompt_override_moved
+  | PromptOverrideRefused <json name="PromptOverrideRefused"> of prompt_override_refused
+] <ocaml repr="classic">
+
+type delete_prompt_override_mutation_root = {
+  delete_prompt_override <json name="deletePromptOverride"> : delete_result;
+}
+
+type delete_prompt_override_mutation_input = {
+  expected_revision <json name="expectedRevision"> : string;
+  override_id <json name="overrideId"> <graphql scalar="ID"> : string;
 }

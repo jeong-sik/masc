@@ -77,8 +77,7 @@ let in_prompts_presets ~now (m : Model.t) =
       as_admin ~now m (fun () ->
           match Runtime_prompts_store.selected_prompt_item m.runtime with
           | Some { key; _ } ->
-              removing ~now m ~ko:"프롬프트 오버라이드 해제 중" ~en:"Clearing prompt override" key
-                (Post_prompt_override { key; value = None; modal_submission_id = None })
+              Update_slash.execute ~now m (Slash.Prompt (Slash.Prompt_clear key))
           | None -> (m, []))
   | Sec_presets ->
       as_admin ~now m (fun () ->

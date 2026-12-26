@@ -8,6 +8,7 @@ import {
   resourceCache,
 } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { settingsSearchPath } from '../../routes/paths'
@@ -1594,7 +1595,7 @@ describe('workspaces/settings', () => {
       ? jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
       : jsonResponse({ data: null }))
     resetRouterForTests('/settings/prompts')
-    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const marked = () => Array.from(container.querySelectorAll('[data-shortcut-search]')).map((box) => box.getAttribute('aria-label'))
     const presets = await vi.waitFor(() => {
       const button = container.querySelector<HTMLButtonElement>('[data-section="presets"]')

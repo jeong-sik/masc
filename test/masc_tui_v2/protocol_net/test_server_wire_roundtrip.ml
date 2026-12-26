@@ -30,6 +30,7 @@ module Wire_tasks = Masc_tui_protocol.Wire_tasks
 module Wire_goals = Masc_tui_protocol.Wire_goals
 module Wire_goal_confirmation = Masc_tui_protocol.Wire_goal_confirmation
 module Wire_planning = Masc_tui_protocol.Wire_planning
+module Wire_prompts = Masc_tui_protocol.Wire_prompts
 module Config_store = Masc_tui_store.Config_store
 module Owner_registry = Masc.Keeper_owner_registry
 module Workspace = Masc.Workspace
@@ -2258,6 +2259,81 @@ let test_goal_confirmation_roundtrip () =
       Alcotest.(check bool) "a completed Goal waits for no confirmation" true
         (standing () = Wire_goal_confirmation.Not_waiting))
 
+(* Query.prompts, Mutation.savePromptOverride and Mutation.deletePromptOverride:
+   the prompt the list gave is what a write is made over. The server answers a
+   write over an older one with the prompt as it is now, and the TUI's next
+   write is over that one. *)
+let test_prompt_write_roundtrip () =
+  with_workspace (fun config _ ->
+      let key = "test.plain" in
+      let prompts = Filename.concat config.Workspace.base_path "prompts" in
+      Unix.mkdir prompts 0o755;
+      Out_channel.with_open_bin
+        (Filename.concat prompts (key ^ ".md"))
+        (fun channel ->
+          output_string channel
+            "---\ndescription: a prompt\ncategory: test\n---\nthe default");
+      Prompt_registry.clear ();
+      Prompt_registry.set_markdown_dir prompts;
+      Fun.protect ~finally:Prompt_registry.clear @@ fun () ->
+      let read () =
+        let response =
+          Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
+            ~allow_mutations:false
+            ~query:Masc_tui_protocol.Prompts_graphql_query.query ()
+        in
+        match
+          Wire_prompts.decode_prompts_catalog
+            (Yojson.Safe.from_string response.body)
+        with
+        | Error e -> Alcotest.fail ("prompts decode failed: " ^ e)
+        | Ok catalog -> (
+            match catalog.Wire_prompts.prompts with
+            | [ prompt ] -> prompt
+            | prompts ->
+                Alcotest.failf "expected the one prompt, got %d"
+                  (List.length prompts))
+      in
+      let send write =
+        let response =
+          Masc_test_graphql.handle_request ~config ~caller:(operator_caller ())
+            ~find_document:(fun id ->
+              Alcotest.failf "the TUI names no document id: %s" id)
+            (Yojson.Safe.to_string (Wire_prompts.write_body write))
+        in
+        Wire_prompts.decode_write_outcome write
+          (Yojson.Safe.from_string response.body)
+      in
+      let written label write =
+        Alcotest.(check bool) label true (send write = Ok Wire_prompts.Written)
+      in
+      let opened = read () in
+      let save prompt value = Wire_prompts.Save { prompt; value } in
+      written "a save over what was read" (save opened "the first text");
+      let now_there =
+        match send (save opened "the second text") with
+        | Ok (Wire_prompts.Moved (Some prompt)) -> prompt
+        | Ok (Wire_prompts.Moved None | Wire_prompts.Written | Wire_prompts.Refused _)
+        | Error _ ->
+            Alcotest.fail "an older prompt was written over"
+      in
+      Alcotest.(check bool) "the answer is the prompt a read gives" true
+        (now_there = read ());
+      Alcotest.(check string) "with the first text" "the first text"
+        now_there.Wire_prompts.effective;
+      (match send (save now_there "{{unknown}}") with
+      | Ok (Wire_prompts.Refused reason) ->
+          Alcotest.(check bool) "a refusal says why" true (reason <> "")
+      | Ok (Wire_prompts.Written | Wire_prompts.Moved _) ->
+          Alcotest.fail "a variable the prompt does not declare was saved"
+      | Error e -> Alcotest.fail ("the refusal does not read: " ^ e));
+      match now_there.Wire_prompts.saved with
+      | None -> Alcotest.fail "the saved text is not on its prompt"
+      | Some saved ->
+          written "the saved text is dropped" (Wire_prompts.Clear saved);
+          Alcotest.(check bool) "and the prompt is as it was first read" true
+            (opened = read ()))
+
 (* POST /api/v1/dashboard/tasks/cancel: the route's own parser and commit
    take the body the TUI encodes. The body the TUI sent before, without
    [expected_workspace], is refused. *)
@@ -4039,6 +4115,9 @@ let () =
             test_goal_transition_workspace_roundtrip;
           Alcotest.test_case "goal proof -> decode_standing -> confirmGoal"
             `Quick test_goal_confirmation_roundtrip;
+          Alcotest.test_case
+            "prompt list -> savePromptOverride, deletePromptOverride" `Quick
+            test_prompt_write_roundtrip;
           Alcotest.test_case "task cancel body -> commit_operator_cancel_json"
             `Quick test_task_cancel_roundtrip;
           Alcotest.test_case "verification evidence query -> decode_verification_evidence"

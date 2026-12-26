@@ -10,6 +10,19 @@ let open_inline_modal (m : Model.t) kind =
     match kind with
     | Nav.Skill_edit_form { reference } | Nav.Skill_delete_confirm { reference } ->
         { modal with skill_target_at_open = Runtime_skills_store.skill_write_reference ~reference m.runtime }
+    | Nav.Prompt_override_form { key } -> (
+        match Runtime_prompts_store.find_prompt ~key m.runtime with
+        | None -> modal
+        | Some prompt ->
+            let fields =
+              List.map
+                (fun (field : Model.modal_form_field) ->
+                  if String.equal field.key "value" then
+                    { field with value = prompt.effective }
+                  else field)
+                modal.fields
+            in
+            { modal with fields; prompt_as_read = Some prompt })
     | Nav.Discord_reply_form _ ->
         { modal with fields = Discord_reply_draft.discord_reply_fields (Discord_reply_draft.discord_reply_attempt m kind) modal }
     | Nav.Ma_keeper_turn_form { keeper_id; _ } -> (
@@ -127,7 +140,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Keeper_operator_note_form _
     | Nav.Tool_execute_form _
     | Nav.Skill_create_form
-    | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _

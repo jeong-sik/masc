@@ -40,6 +40,14 @@ val filtered_prompts : Runtime_state.t -> Wire_prompts.prompt_item list
 
 val selected_prompt_item : Runtime_state.t -> Wire_prompts.prompt_item option
 
+val saved_text_in_force : Wire_prompts.prompt_item -> Wire_prompts.saved_text option
+(** What is saved for the prompt, unless the server holds it back. *)
+
+val find_prompt : key:string -> Runtime_state.t -> Wire_prompts.prompt_item option
+
+val find_saved_text : key:string -> Runtime_state.t -> Wire_prompts.saved_text option
+(** What is saved for a key, held back or without a prompt too. *)
+
 val filtered_presets : Runtime_state.t -> Wire_presets.preset_manifest list
 
 val selected_preset_manifest : Runtime_state.t -> Wire_presets.preset_manifest option

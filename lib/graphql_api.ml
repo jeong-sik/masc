@@ -218,11 +218,7 @@ let prompts_query_field =
              listing runs on the I/O pool. *)
           Ok
             (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-               (fun () ->
-                 {
-                   Graphql_prompts.pc_prompts = Prompt_registry.list_prompt_items ();
-                   pc_held_back = Prompt_registry.held_back_overrides ();
-                 })))
+               Prompt_registry.catalog))
 
 let gate_connectors_query_field =
   Schema.io_field "gateConnectors"
@@ -994,7 +990,8 @@ let execution =
       (Graphql_mounted_fields.patchbay_mutation_fields @ Graphql_mounted_fields.storage_mutation_fields @ Graphql_mounted_fields.wiki_bundle.mutation_fields
       @ Graphql_mounted_fields.web_push_mutation_fields
       @ Graphql_mounted_fields.board_mutation_fields
-      @ Graphql_mounted_fields.goal_mutation_fields)
+      @ Graphql_mounted_fields.goal_mutation_fields
+      @ Graphql_prompt_writes.mutation_fields)
     ~pool_fields:
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields

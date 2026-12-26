@@ -1710,26 +1710,35 @@ let suites =
       ; Alcotest.test_case
             "Runtime Prompts & Params focus sort, fallback, search, and Alt+M toggle"
             `Quick (fun () ->
-              let mk_prompt ?(source = Prompts_graphql_t.FILE) ?(has_override = false)
-                  ?(override_default_moved = false) key : Wire_prompts.prompt_item
-                  =
+              let mk_prompt ?(source = Prompts_graphql_t.FILE) ?saved key :
+                  Wire_prompts.prompt_item =
+                let text_of (held_back_reason, default_moved) :
+                    Wire_prompts.saved_text =
+                  {
+                    node_id = "text-" ^ key;
+                    key;
+                    value = "ovr-" ^ key;
+                    held_back_reason;
+                    default_moved;
+                    revision = "r-" ^ key;
+                  }
+                in
                 {
+                  node_id = "prompt-" ^ key;
                   key;
                   category = "keeper";
                   operator_surface = "tui";
                   description = "desc-" ^ key;
                   effective = "body-" ^ key;
-                  file_value = Some ("default-" ^ key);
-                  override_value =
-                    (if has_override then Some ("ovr-" ^ key) else None);
-                  file_path = None;
                   source;
-                  has_override;
-                  override_default_moved;
-                  char_count = String.length key + 5;
+                  saved = Option.map text_of saved;
+                  revision = "r-" ^ key;
                   template_variables = [];
                 }
               in
+              let in_force = (None, false) in
+              let in_force_over_another_default = (None, true) in
+              let held_back = (Some "it cannot render", true) in
               let prompt_keys rt =
                 List.map
                   (fun (p : Wire_prompts.prompt_item) -> p.key)
@@ -1740,13 +1749,13 @@ let suites =
                   prompts =
                     [
                       mk_prompt "def.a";
-                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true "ovr.a";
-                      mk_prompt "def.b";
-                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true
-                        ~override_default_moved:true "drift.a";
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~saved:in_force "ovr.a";
+                      mk_prompt ~saved:held_back "def.b";
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE
+                        ~saved:in_force_over_another_default "drift.a";
                       mk_prompt ~source:Prompts_graphql_t.MISSING "miss.a";
-                      mk_prompt ~source:Prompts_graphql_t.MISSING ~has_override:true "miss.b";
-                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true "ovr.b";
+                      mk_prompt ~source:Prompts_graphql_t.MISSING ~saved:in_force "miss.b";
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~saved:in_force "ovr.b";
                     ];
                   held_back = [];
                 }

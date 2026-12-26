@@ -2337,6 +2337,7 @@ let test_setup_key_inline_modal_masks_secret () =
       skill_preview_id = None;
       note_prefill_id = None;
       goal_standing = None;
+      prompt_as_read = None;
       error = None;
     }
   in

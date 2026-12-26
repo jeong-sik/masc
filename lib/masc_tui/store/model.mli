@@ -194,6 +194,10 @@ type inline_modal_state = {
   (** What proves the Goal of a [Nav.Goal_confirm] dialog. [None] until the
       read sent for that Goal when the dialog opened has answered, and in
       every other dialog. *)
+  prompt_as_read : Wire_prompts.prompt_item option;
+  (** The prompt a [Nav.Prompt_override_form] saves over: as the list had it
+      when the form opened, or as the server answered a save with it because
+      it had changed. [None] in every other form. *)
   error : string option;
 }
 

@@ -730,46 +730,54 @@ let test_wave4_layer3_wire_codecs () =
                 "prompts": {
                   "prompts": [
                     {
+                      "id": "prompt-1",
                       "key": "keeper.system",
                       "category": "keeper",
                       "operatorSurface": "PRIMARY",
                       "description": "Base prompt",
                       "effective": "Hello {{name}}",
-                      "fileValue": "Default",
-                      "overrideValue": "Hello {{name}}",
-                      "filePath": null,
                       "source": "OVERRIDE",
-                      "hasOverride": true,
-                      "overrideDefaultMoved": false,
-                      "charCount": 14,
+                      "override": {
+                        "id": "text-1",
+                        "key": "keeper.system",
+                        "value": "Hello {{name}}",
+                        "heldBackReason": null,
+                        "defaultMoved": false,
+                        "revision": "r-1"
+                      },
+                      "revision": "r-1",
                       "templateVariables": ["name"]
                     }
                   ],
                   "heldBack": [
-                    { "key": "keeper.old", "bytes": 12, "reason": "unknown prompt" }
+                    {
+                      "id": "text-2",
+                      "key": "keeper.old",
+                      "value": "Old text",
+                      "heldBackReason": "unknown prompt",
+                      "defaultMoved": true,
+                      "revision": "r-2"
+                    }
                   ]
                 }
               }
             }|}))
   in
   Alcotest.(check int) "prompts count" 1 (List.length prompts.prompts);
-  Alcotest.(check bool) "prompt has_override" true (List.hd prompts.prompts).has_override;
+  Alcotest.(check (option string)) "the saved text of a prompt"
+    (Some "Hello {{name}}")
+    (Option.map
+       (fun (saved : Wire_prompts.saved_text) -> saved.value)
+       (List.hd prompts.prompts).saved);
   Alcotest.(check string) "prompt operator surface" "primary"
     (List.hd prompts.prompts).operator_surface;
   Alcotest.(check bool) "prompt source" true
     ((List.hd prompts.prompts).source = Prompts_graphql_t.OVERRIDE);
-  Alcotest.(check (list (pair string int))) "held back overrides"
-    [ ("keeper.old", 12) ]
+  Alcotest.(check (list (pair string (option string)))) "held back overrides"
+    [ ("keeper.old", Some "unknown prompt") ]
     (List.map
-       (fun (h : Wire_prompts.prompt_held_back) -> (h.key, h.bytes))
+       (fun (h : Wire_prompts.saved_text) -> (h.key, h.held_back_reason))
        prompts.held_back);
-  let prompt_set_body =
-    Wire_prompts.encode_prompt_set ~key:"keeper.system" ~value:"New text"
-  in
-  Alcotest.(check bool) "prompt set action" true
-    (match prompt_set_body with
-    | `Assoc fs -> List.assoc_opt "action" fs = Some (`String "set")
-    | _ -> false);
   (* 5. Presets *)
   let presets =
     expect_ok "decode_presets_listing"

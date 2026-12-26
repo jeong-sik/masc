@@ -210,42 +210,95 @@ let suites =
                          true
                      | _ -> false)
                    cmds_del_ok);
-              (* /prompt set & clear *)
-              let _, cmds_ps =
-                run_slash m1 "/prompt set system.hello hi there"
+              (* /prompt set & clear write over what the list shows, so without
+                 the list they read it. *)
+              let prompt_writes cmds =
+                List.filter_map
+                  (function
+                    | Cmd.Http_post
+                        {
+                          req =
+                            Cmd.Post_prompt_override
+                              { write; modal_submission_id = None };
+                          _;
+                        } ->
+                        Some write
+                    | _ -> None)
+                  cmds
               in
-              Alcotest.(check bool) "/prompt set emits Post_prompt_override" true
-                (List.exists
-                   (function
-                     | Cmd.Http_post
-                         {
-                           req =
-                             Cmd.Post_prompt_override
-                               {
-                                 key = "system.hello";
-                                 value = Some "hi there";
-                                 modal_submission_id = None;
-                               };
-                           _;
-                         } ->
-                         true
-                     | _ -> false)
-                   cmds_ps);
-              let _, cmds_pc = run_slash m1 "/prompt clear system.hello" in
-              Alcotest.(check bool) "/prompt clear emits Post_prompt_override None"
-                true
-                (List.exists
-                   (function
-                     | Cmd.Http_post
-                         {
-                           req =
-                             Cmd.Post_prompt_override
-                               { key = "system.hello"; value = None; modal_submission_id = None };
-                           _;
-                         } ->
-                         true
-                     | _ -> false)
-                   cmds_pc);
+              let commands =
+                [ "/prompt set system.hello hi there"; "/prompt clear system.hello" ]
+              in
+              List.iter
+                (fun command ->
+                  let _, cmds = run_slash m1 command in
+                  Alcotest.(check bool) (command ^ " reads the unread list") true
+                    (prompt_writes cmds = []
+                    && List.exists
+                         (function
+                           | Cmd.Http_get { req = Cmd.Get_prompts; _ } -> true
+                           | _ -> false)
+                         cmds))
+                commands;
+              let hello : Wire_prompts.saved_text =
+                {
+                  node_id = "text-1";
+                  key = "system.hello";
+                  value = "hello";
+                  held_back_reason = None;
+                  default_moved = false;
+                  revision = "r-1";
+                }
+              in
+              let prompt_item ?saved key effective : Wire_prompts.prompt_item =
+                {
+                  node_id = "prompt-" ^ key;
+                  key;
+                  category = "system";
+                  operator_surface = "primary";
+                  description = "";
+                  effective;
+                  source = Prompts_graphql_t.(if Option.is_some saved then OVERRIDE else FILE);
+                  saved;
+                  revision = "r-1";
+                  template_variables = [];
+                }
+              in
+              let hello_prompt =
+                prompt_item ~saved:hello "system.hello" "hello"
+              in
+              let dropped =
+                {
+                  hello with
+                  node_id = "text-2";
+                  key = "system.dropped";
+                  held_back_reason = Some "no such prompt";
+                }
+              in
+              let m_prompts =
+                {
+                  m1 with
+                  runtime =
+                    Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
+                      {
+                        prompts = [ hello_prompt; prompt_item "keeper" "" ];
+                        held_back = [ dropped ];
+                      }
+                      m1.runtime;
+                }
+              in
+              List.iter
+                (fun (command, writes) ->
+                  let _, cmds = run_slash m_prompts command in
+                  Alcotest.(check bool) command true (prompt_writes cmds = writes))
+                [
+                  ( "/prompt set system.hello hi there"
+                  , [ Wire_prompts.Save { prompt = hello_prompt; value = "hi there" } ] );
+                  ("/prompt clear system.hello", [ Wire_prompts.Clear hello ]);
+                  ("/prompt clear system.dropped", [ Wire_prompts.Clear dropped ]);
+                  ("/prompt clear keeper", []);
+                  ("/prompt set system.dropped hi", []);
+                ];
               (* /preset list jumps to Tools_prompts_presets and fetches prompts/presets/async *)
               let m_pr, cmds_pr = run_slash m1 "/preset list" in
               Alcotest.(check bool) "Tools_prompts_presets fetches Get_prompts"
@@ -305,7 +358,7 @@ let suites =
                      | _ -> false)
                    cmds_rst);
               let m_prompt, _ =
-                Nav_forms.open_inline_modal m1
+                Nav_forms.open_inline_modal m_prompts
                   (Nav.Prompt_override_form { key = "keeper" })
               in
               let first = "  line1\nPrintf.printf \"hi\\n\"" in
@@ -336,8 +389,16 @@ let suites =
                 (List.find_map
                    (function
                      | Cmd.Http_post
-                         { req = Cmd.Post_prompt_override { key = "keeper"; value; modal_submission_id = Some _ }; _ } ->
-                         value
+                         { req =
+                             Cmd.Post_prompt_override
+                               {
+                                 write =
+                                   Wire_prompts.Save
+                                     { prompt = { key = "keeper"; _ }; value };
+                                 modal_submission_id = Some _;
+                               };
+                           _ } ->
+                         Some value
                      | _ -> None)
                    cmds_prompt);
               (* P1-1 & P1-2: Real Msg.Key_event tests for [n]/[a]/[x]/[R] hotkeys *)

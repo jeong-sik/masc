@@ -13,7 +13,7 @@
       frontmatter. There is no in-code default
       registration API — prompts are added as files.
 
-    Persistence: {!set_override_persisted} and the other
+    Persistence: {!write_override} and the other
     persisted mutations write a versioned,
     contract-bound envelope to [.masc/prompt_overrides.json]
     over what it holds ({!persisted_entries}), and refuse
@@ -47,12 +47,11 @@
     [markdown_dir], [is_valid_prompt_key],
     [prompt_markdown_path], [read_file_if_exists],
     [replace_substring_all], [render_template],
-    [build_resolved_from_snapshot], [resolved_of_snapshot],
+    [build_resolved_from_snapshot], [listed_prompt_of],
     [unexpected_template_variables],
-    [listed_prompt_json],
     [registrations_of_file], [scan_prompt_directory],
     [commit_registrations], [pin_dune_sourceroot_markdown_dir],
-    [validated_override], [prompt_snapshot] and [registration] types).
+    [validated_override] and the [registration] type).
 
     Prompts are added by dropping a markdown file into the
     pinned directory. *)
@@ -195,8 +194,8 @@ val render_resolved_prompt_template
 (** {1 Override lifecycle} *)
 
 val saved_override_text : string -> string -> (string, string) result
-(** The text {!set_override_persisted} would keep for this key and value, or
-    why it would refuse them. Writes nothing. *)
+(** The text {!write_override} would keep for this key and value, or why it
+    would refuse them. Writes nothing. *)
 
 val set_override : string -> string -> (unit, string) result
 (** Validates and installs an override.  Rejects invalid
@@ -209,16 +208,25 @@ val clear_prompt_override : string -> unit
 (** Removes the override for [key] (no-op when absent).
     Falls back to file → default on next resolution. *)
 
-val set_override_persisted :
+type override_write =
+  | Written
+  | Moved
+      (** The saved text or the default is not what the caller read. Nothing
+          was written. *)
+
+val write_override :
   base_path:string ->
+  revision:string ->
   string ->
-  string ->
-  (unit, persisted_mutation_error) result
-(** Validate an override the operator is writing now, bind it to the default
-    it replaces at this moment, atomically persist it with the other
-    {!persisted_entries}, then commit it to memory.  When those do not read,
-    nothing is written.  A persistence failure leaves the live table
-    unchanged. *)
+  string option ->
+  (override_write, persisted_mutation_error) result
+(** What an operator saves for a key now; [None] drops what is saved, in force
+    or held back.  [revision] is the one a listing gave with the texts the
+    operator read ({!listed_prompt}, {!saved_override}), and the write happens
+    only while it still names them.  A text is validated, bound to the default
+    it replaces, atomically persisted with the other {!persisted_entries},
+    then committed to memory.  When those do not read, nothing is written.  A
+    persistence failure leaves the live table unchanged. *)
 
 val set_override_persisted_if_current :
   base_path:string ->
@@ -241,8 +249,10 @@ val restore_persisted_entry :
 val clear_prompt_override_persisted :
   base_path:string -> string -> (unit, string) result
 (** Atomically persist the {!persisted_entries} without [key], then commit it
-    to memory.  When those do not read, nothing is written.  A persistence
-    failure leaves the live table unchanged. *)
+    to memory, whatever is saved for the key.  Restoring a preset puts every
+    override back as the preset holds it.  When the entries do not read,
+    nothing is written.  A persistence failure leaves the live table
+    unchanged. *)
 
 val override_entries : unit -> Prompt_override_persistence.entry list
 (** The overrides in force. *)
@@ -266,12 +276,6 @@ val with_override_snapshot : (unit -> 'a) -> 'a
 
 val quarantined_entries : unit -> Prompt_override_persistence.entry list
 (** The saved overrides this process is not applying. *)
-
-val held_back_overrides :
-  unit -> (Prompt_override_persistence.entry * string) list
-(** The same overrides, each with the reason it is not applied, so a caller
-    can say so rather than leaving one boot-time ERROR line as the only
-    evidence. *)
 
 val restore_overrides : string -> unit
 (** Reads [<base_path>/.masc/prompt_overrides.json] and reapplies every
@@ -322,22 +326,52 @@ val set_restore_failure_observer : (unit -> unit) -> unit
     invoke a public mutation. An observer exception propagates without
     reverting the committed restore or poisoning the mutation mutex. *)
 
-(** {1 Listing + JSON export} *)
+(** {1 Listing} *)
+
+type saved_override = {
+  entry : Prompt_override_persistence.entry;
+  held_back : string option;
+      (** Why this process does not apply it; [None] when it is in force. *)
+  default_moved : bool;
+      (** The default body or the declared variables are not the ones it was
+          written over. It still applies. *)
+  revision : string;
+      (** The {!listed_prompt} revision of its key, there for a key no prompt
+          has. *)
+}
+(** What an operator saved for one key. *)
 
 type listed_prompt = {
   key : string;
-  override_default_moved : bool;
-      (** True only with an override in force whose default has changed since
-          it was written. The override still applies. *)
   meta : prompt_meta;
   resolution : prompt_resolution;
+  saved : saved_override option;
+  revision : string;
+      (** Names the saved text and the default under it, for
+          {!write_override}. *)
 }
 (** One registered prompt as a listing shows it. *)
 
-val list_prompt_items : unit -> listed_prompt list
-(** One entry per registered prompt, sorted by key. Snapshots under the
-    mutex, releases it, then reads the markdown files, so concurrent callers
+type catalog = {
+  prompts : listed_prompt list;  (** One per registered prompt. *)
+  held_back : saved_override list;
+      (** The saved texts this process does not apply, those of a key no
+          prompt has included. *)
+}
+
+val catalog : unit -> catalog
+(** Both lists sorted by key, from one snapshot. It is taken under the mutex,
+    and the markdown files are read after its release, so concurrent callers
     do not serialize on disk I/O. *)
+
+val list_prompt_items : unit -> listed_prompt list
+(** The prompts of {!catalog}. *)
+
+val find_prompt : string -> listed_prompt option
+(** The prompt of a key, as {!catalog} lists it. *)
+
+val find_saved_override : string -> saved_override option
+(** What is saved for a key, whether or not a prompt has it. *)
 
 val default_revisions : unit -> (string * string) list
 (** SHA-256 revisions of registered default prompt bodies, excluding overrides.

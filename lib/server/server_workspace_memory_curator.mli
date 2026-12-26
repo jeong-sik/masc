@@ -27,7 +27,7 @@ val retry_pending_observations : base_path:string -> unit
     tick pass asks the waiting facts again with the new ones. Shutdown owners
     stay stopped. *)
 
-type refresh = Queued | No_owner | Unavailable of string
+type refresh = Workspace_memory_refresh.t = Queued | No_owner | Unavailable of string
 
 val request : base_path:string -> refresh
 (** Resolve the physical workspace off-domain and queue one drain cycle on its

@@ -30,9 +30,9 @@
    설치하는 폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
    멤버에게 권한 묶음을 붙인 적이 있으면 켜기 전에 [권한 묶음을 쓴 작업 공간](#권한-묶음을-쓴-작업-공간)을 봅니다.
 5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930),
-   Keeper의 기억 상태 (#62932), 공유 기억 (#64015), 기억에서 바뀐 것 (#64013)을 읽지
-   못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다.
-   열려 있던 대시보드 탭은 새로 고칩니다.
+   Keeper의 기억 상태 (#62932), 공유 기억 (#64015), 기억에서 바뀐 것 (#64013), 공유
+   프롬프트 (#64017)를 읽지 못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서
+   쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
 
@@ -93,6 +93,7 @@ grep -rnE \
   -e '(memory/diff|memoryDiff([^a-zA-Z]|$))' \
   -e 'worldMemory([^a-zA-Z]|$)' \
   -e '[vV]erificationRuns([^a-zA-Z]|$)' \
+  -e '(api/v1/prompts|overrideValue|hasOverride)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -185,6 +186,20 @@ grep -rnE \
 실행만 새것부터 나옵니다. 실행의 `producer`, `authorityKind`, `startedAt`, `elapsedSeconds`, `tools`와
 `VerificationOutcomeInfrastructureUnavailable`의 `stage`도 없어집니다. 관리자는 이것을 `laneRun(runId:)`에서
 읽습니다. `runId`에는 `verificationId`를 보냅니다.
+
+**`POST /api/v1/prompts`가 없어집니다** (#64017). 공유 프롬프트에 글을 저장할 때는 GraphQL
+`savePromptOverride(input: { promptId, value, expectedRevision })`를, 저장한 글을 지울 때는
+`deletePromptOverride(input: { overrideId, expectedRevision })`를 보냅니다. 저장할 때는 `prompts`에서 읽은
+프롬프트의 `id`와 `revision`을, 지울 때는 그 `override`의 `id`와 `revision`을 씁니다. 그사이 다른 글이
+저장됐거나 기본 글이 바뀌었으면 서버는 아무것도 쓰지 않고 `PromptOverrideMoved`로 지금 글을 돌려줍니다.
+`prompts`의 칸도 바뀝니다.
+
+| 0.92 | 0.93 |
+|---|---|
+| `hasOverride` | `source`가 `OVERRIDE` |
+| `overrideValue`, `overrideDefaultMoved` | `override`의 `value`, `defaultMoved` |
+| `heldBack`의 `bytes`, `reason` | `heldBack`의 `value`, `heldBackReason` |
+| `charCount`, `fileExists`, `requiredFile`, `authoringIssues`의 `code` | 없습니다 |
 
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.

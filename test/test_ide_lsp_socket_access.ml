@@ -1,7 +1,8 @@
 (* The IDE's language server socket outlives the request that opened it. The
    production route judges the upgrade on a loopback connection, and the socket
    closes once the session that opened it has ended: at the client's next
-   message, and at the next frame the server would send. *)
+   message, at the next frame the server would send, and on the clock when
+   neither comes. *)
 
 open Alcotest
 module F = Masc_test_rbac_fixture
@@ -62,8 +63,9 @@ let next_frame reader =
     failf "the server sent a frame with opcode %#x" opcode
 ;;
 
-(* The production accept loop and router, with the one route under test. *)
-let serve ~clock ~socket =
+(* The production accept loop and router, with the one route under test, which
+   reads the time from [route_clock]. *)
+let serve ~clock ~route_clock ~socket =
   let authority =
     match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
@@ -71,7 +73,7 @@ let serve ~clock ~socket =
   in
   Eio.Switch.run (fun sw ->
     let router =
-      Server_ide_lsp_proxy.add_routes ~transport_sw:sw ~clock
+      Server_ide_lsp_proxy.add_routes ~transport_sw:sw ~clock:route_clock
         (Masc.Http_server_eio.Router.create ())
     in
     Server_bootstrap_http.serve ~sw ~clock ~socket ~addr_label:"language server socket test"
@@ -82,12 +84,18 @@ let serve ~clock ~socket =
 ;;
 
 (* Opens the socket as the Admin. [say] sends a message on it and [hear] waits
-   for the server's next frame. *)
-let with_socket run =
+   for the server's next frame. [mock] is the clock of the route, and without
+   it the route has the one of the system. *)
+let with_socket ?mock run =
   Eio_main.run
   @@ fun env ->
   let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
+  let route_clock =
+    match mock with
+    | Some (mock : Eio_mock.Clock.t) -> (mock :> float Eio.Time.clock_ty Eio.Resource.t)
+    | None -> clock
+  in
   let mono_clock = Eio.Stdenv.mono_clock env in
   let fs = Eio.Stdenv.fs env in
   Fs_compat.set_fs fs;
@@ -110,7 +118,7 @@ let with_socket run =
   Eio.Time.with_timeout_exn clock patience_s
   @@ fun () ->
   Eio.Fiber.first
-    (fun () -> serve ~clock ~socket)
+    (fun () -> serve ~clock ~route_clock ~socket)
     (fun () ->
        Eio.Switch.run
        @@ fun client_sw ->
@@ -145,16 +153,17 @@ let check_closed what = function
 let status_request id = Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"method":"masc/lspStatus"}|} id
 let status_notification = {|{"jsonrpc":"2.0","method":"masc/lspStatus"}|}
 
+let check_answered ~say ~hear what id =
+  say (status_request id);
+  let answer = heard_message what (hear ()) in
+  check int what id Yojson.Safe.Util.(answer |> member "id" |> to_int)
+;;
+
 let test_a_message_after_the_sign_out_closes_the_socket () =
   with_socket (fun (fx : F.t) ~say ~hear ->
-    let check_answered what id =
-      say (status_request id);
-      let answer = heard_message what (hear ()) in
-      check int what id Yojson.Safe.Util.(answer |> member "id" |> to_int)
-    in
-    check_answered "the signed-in Admin is answered" 1;
+    check_answered ~say ~hear "the signed-in Admin is answered" 1;
     sign_out fx ~user_id:fx.worker_user_id fx.worker_session;
-    check_answered "another person's sign-out ends nothing" 2;
+    check_answered ~say ~hear "another person's sign-out ends nothing" 2;
     sign_out fx ~user_id:fx.admin_user_id fx.admin_session;
     (* A notification gets no answer, so no frame out could close the socket
        here: the message itself has to be judged. *)
@@ -224,6 +233,21 @@ let test_what_the_language_server_says_after_the_sign_out_is_not_sent () =
          check_closed "the diagnostics after the sign-out" (hear ())))
 ;;
 
+(* Nobody says anything after the sign-out, so only the clock can end the
+   socket. The answer to a message shows that the check of the first interval
+   left it open and that the next one is being waited for. *)
+let test_a_quiet_socket_ends_on_the_clock () =
+  let mock = Eio_mock.Clock.make () in
+  let interval_s = Server_mcp_transport_http_headers.sse_ping_interval_s in
+  with_socket ~mock (fun (fx : F.t) ~say ~hear ->
+    check_answered ~say ~hear "the signed-in Admin is answered" 1;
+    Eio_mock.Clock.set_time mock interval_s;
+    check_answered ~say ~hear "a check while signed in ends nothing" 2;
+    sign_out fx ~user_id:fx.admin_user_id fx.admin_session;
+    Eio_mock.Clock.set_time mock (2.0 *. interval_s);
+    check_closed "the check after the sign-out" (hear ()))
+;;
+
 let () =
   run "ide_lsp_socket_access"
     [ ( "after the sign-out"
@@ -231,6 +255,8 @@ let () =
             test_a_message_after_the_sign_out_closes_the_socket
         ; test_case "what the language server says is not sent" `Quick
             test_what_the_language_server_says_after_the_sign_out_is_not_sent
+        ; test_case "a quiet socket ends on the clock" `Quick
+            test_a_quiet_socket_ends_on_the_clock
         ] )
     ]
 ;;

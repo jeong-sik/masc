@@ -350,11 +350,12 @@ let disconnect cs =
 ;;
 
 (* The socket outlives the request that opened it, so the request is judged
-   again for every message in and every frame out: [f] runs only on an open
-   connection whose request is still admitted. When it is not, the server is
-   the side that ends the connection, so it sends the Close frame, which the
-   endpoint sends by itself after a peer's close or a protocol error. A
-   refusal logs nothing, as in [Server_sse_response]. *)
+   again for every message in and every frame out, and on the clock while there
+   are none ([start_admission_check]): [f] runs only on an open connection
+   whose request is still admitted. When it is not, the server is the side that
+   ends the connection, so it sends the Close frame, which the endpoint sends
+   by itself after a peer's close or a protocol error. A refusal logs nothing,
+   as in [Server_sse_response]. *)
 let when_admitted cs f =
   if Atomic.get cs.disconnected
   then ()
@@ -384,6 +385,24 @@ let start_send_writer cs =
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn ->
       Log.Server.warn "LSP WebSocket writer stopped: %s" (Printexc.to_string exn);
+      disconnect cs;
+      `Stop_daemon)
+;;
+
+(* A quiet socket has no message that would judge its request again, and its
+   language servers run on meanwhile. So the clock judges it too, as often as a
+   quiet SSE stream ([Server_sse_response.respond]). *)
+let start_admission_check cs =
+  Eio.Fiber.fork_daemon ~sw:cs.sw (fun () ->
+    let rec loop () =
+      Eio.Time.sleep cs.clock Server_mcp_transport_http_headers.sse_ping_interval_s;
+      when_admitted cs (fun () -> ());
+      if Atomic.get cs.disconnected then `Stop_daemon else loop ()
+    in
+    try loop () with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn ->
+      Log.Server.warn "LSP WebSocket admission check stopped: %s" (Printexc.to_string exn);
       disconnect cs;
       `Stop_daemon)
 ;;
@@ -1299,6 +1318,7 @@ let add_routes ~transport_sw:sw ~clock router =
                           }
                         in
                         start_send_writer cs;
+                        start_admission_check cs;
                         start_dispatch_workers cs;
                         Ws_endpoint.handlers
                           ~on_message:(fun (m : Ws_msg.t) ->

@@ -21,6 +21,7 @@ import {
 import { traceCablePulse } from './patchbay-signal-flow'
 
 // A channel message opens the Keeper's turn, whose answer returns to that conversation.
+const access = { editable: true, deletable: true, owner: { id: 'user-1', mine: true } }
 const walk = moduleAddrKey({ kind: 'walk', id: 'imp-guest' })
 const keeper = moduleAddrKey({ kind: 'keeper', name: 'imp' })
 const connectorMessage = outJack(keeper, 'connector_message')
@@ -196,9 +197,9 @@ describe('patchRequiresOperatorAuthority', () => {
   // A person who turns their own connector path off saves the patch: written as an operator's, the server refuses it.
   it('leaves a connector path in a person\'s own patch theirs, and a walk an operator\'s', () => {
     const path = [cable('c-1', connectorMessage, connectorTurn), cable('c-2', connectorAnswer, connectorReply)]
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: path })).toBe(false)
-    expect(renderPatchToml({ ...createEmptyPatch('guests'), owned: true, cables: path })).toContain('operator_authority = false')
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', connectorMessage, run)] })).toBe(true)
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, access, cables: path })).toBe(false)
+    expect(renderPatchToml({ ...createEmptyPatch('guests'), access, cables: path })).toContain('operator_authority = false')
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, access, cables: [cable('c-1', connectorMessage, run)] })).toBe(true)
   })
 })
 
@@ -253,7 +254,7 @@ describe('an owner-mention cable', () => {
   it('takes an operator\'s patch, a person\'s own Keeper or not', () => {
     expect(canConnectJacks(ownerMention, inbox, [], [], { isAdmin: false, owned: true }))
       .toEqual({ ok: false, reason: 'operator_authority_required' })
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', ownerMention, inbox)] }))
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, access, cables: [cable('c-1', ownerMention, inbox)] }))
       .toBe(true)
   })
 

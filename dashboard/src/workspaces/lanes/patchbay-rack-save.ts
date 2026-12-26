@@ -51,6 +51,7 @@ export function usePatchSaves(input: {
   readonly exits: RackExits
   /** The patch on the rack is the reader's to change. */
   readonly canChange: boolean
+  readonly canDelete: boolean
   /** A preset or a walkthrough is on the rack. */
   readonly inPreset: boolean
   readonly inWalkthrough: boolean
@@ -163,7 +164,7 @@ export function usePatchSaves(input: {
   }
 
   const remove = async () => {
-    if (draft === null || !canChange || saving) return
+    if (draft === null || !input.canDelete || saving) return
     if (input.inPreset) {
       exits.exitPreset()
       return

@@ -1152,7 +1152,7 @@ describe('PatchbayRack DOM integration', () => {
   it('edits writer choices and a gate independently on both cables of an owned patch', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountConnectorPatch({
-      operatorAuthority: false, owned: true, walks: [],
+      operatorAuthority: false, access: { editable: true, deletable: true, owner: { id: 'user-1', mine: true } }, walks: [],
       cables: [
         connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn'),
         { ...connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply'),
@@ -4578,6 +4578,52 @@ describe('PatchbayRack DOM integration', () => {
     return event.defaultPrevented
   }
 
+  it('lets a member change their own patch but only copy a preset over another person’s id', async () => {
+    const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
+    const other = { ...starter.patch, revision: 'theirs',
+      access: { editable: false, deletable: false, owner: { id: 'user-2', mine: false } } }
+    const mine = { ...blankRackSnapshot().patches[0]!,
+      access: { editable: true, deletable: true, owner: { id: 'user-1', mine: true } } }
+    const transport = makeMockTransport([])
+    await mountRack({ ...makeFixtureSnapshot(), patches: [other, mine] }, { transport, isAdmin: false })
+    const click = (id: string) => act(async () => { fireEvent.click(q(id)!) })
+    expect(patchSelect().value).toBe(other.id)
+    expect(q('pb-mode-toggle')).toBeNull()
+    expect(q('patchbay-delete-btn')).toBeNull()
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { fireEvent.change(patchSelect(), { target: { value: mine.id } }) })
+    await click('patchbay-toggle-enabled')
+    await click('patchbay-save-btn')
+    expect(transport.savePatch).toHaveBeenCalledWith(mine.id, expect.any(String), false, mine.revision)
+    await click('pb-preset-menu-btn')
+    await click(`pb-preset-${starter.templateId}`)
+    await click('pb-preset-apply')
+    expect(q('pb-preset-mode-overwrite')).toBeNull()
+    await click('pb-preset-sheet-submit')
+    const [copyId, copy, creating, revision] = vi.mocked(transport.savePatch).mock.calls[1]!
+    expect(vi.mocked(transport.savePatch).mock.calls.some(([id]) => id === other.id)).toBe(false)
+    expect(copyId).not.toBe(other.id)
+    expect(creating).toBe(true)
+    expect(revision).toBeUndefined()
+    expect(parseToml(copy)).toMatchObject({ patch: { enabled: false } })
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+  })
+
+  it('allows an operator to delete a read-only patch only after confirmation, with its revision', async () => {
+    const patch = { ...blankRackSnapshot().patches[0]!,
+      access: { editable: false, deletable: true, owner: { id: 'user-2', mine: false } } }
+    const transport = makeMockTransport([])
+    await mountRack({ ...blankRackSnapshot(), patches: [patch] }, { transport })
+    expect(q('pb-mode-toggle')).toBeNull()
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    const remove = () => act(async () => { fireEvent.click(q('patchbay-delete-btn')!) })
+    await remove()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    await remove()
+    expect(transport.deletePatch).toHaveBeenCalledWith(patch.id, patch.revision)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
   it('shows the unsaved patch again when the rack is left and reopened, until it is saved', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack(blankRackSnapshot(), { savedCalls })
@@ -4765,6 +4811,49 @@ describe('PatchbayRack DOM integration', () => {
     }
     return { transport, send, reconnect, resync, synced }
   }
+
+  it('keeps the draft but withdraws its save when the server withdraws edit access', async () => {
+    const snapshot = blankRackSnapshot()
+    const initial = snapshot.patches[0]!
+    const withAccess = (editable: boolean) => ({
+      ...snapshot, patches: [{ ...initial, access: { editable, deletable: false, owner: null } }],
+    })
+    const next = { current: withAccess(false) }
+    const { send, transport } = await mountListening(withAccess(true), next)
+    await act(async () => { fireEvent.click(q('patchbay-toggle-enabled')!) })
+    expect(saveButton().disabled).toBe(false)
+    await send(patchbayChanged())
+    await waitFor(() => expect(saveButton().disabled).toBe(true))
+    await act(async () => { fireEvent.click(saveButton()) })
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    next.current = withAccess(true)
+    await send(patchbayChanged())
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
+    await act(async () => { fireEvent.click(saveButton()) })
+    const [id, toml, create, revision] = vi.mocked(transport.savePatch).mock.calls[0]!
+    expect([id, create, revision]).toEqual([initial.id, false, initial.revision])
+    expect(parseToml(toml)).toMatchObject({ patch: { enabled: false } })
+  })
+
+  it('drops a pending deletion when permission is withdrawn even if the revision is unchanged', async () => {
+    const snapshot = blankRackSnapshot()
+    const withAccess = (deletable: boolean) => ({
+      ...snapshot, patches: [{ ...snapshot.patches[0]!, access: { editable: false, deletable, owner: null } }],
+    })
+    const next = { current: withAccess(false) }
+    const { send, transport } = await mountListening(withAccess(true), next)
+    const remove = () => act(async () => { fireEvent.click(q('patchbay-delete-btn')!) })
+    await remove()
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-delete-btn')).toBeNull())
+    next.current = withAccess(true)
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('patchbay-delete-btn')).not.toBeNull())
+    await remove()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    await remove()
+    expect(transport.deletePatch).toHaveBeenCalledWith('blank-rack', snapshot.patches[0]!.revision)
+  })
 
   it('lights a cable from the turn that took its row until a read says the turn ended', async () => {
     const snapshot = makeFixtureSnapshot()
@@ -8877,7 +8966,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   name: 'Patch A',
                   description: '',
                   enabled: true,
-                  authority: { __typename: 'PatchbaySharedPatch' },
+                  authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
                   archetype: 'PIPELINE',
                   cover: 'it-studio',
                   mounted: ['keeper:b-1'],
@@ -8953,7 +9042,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   name: 'Patch B',
                   description: '',
                   enabled: true,
-                  authority: { __typename: 'PatchbayOperatorPatch' },
+                  authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
                   archetype: null,
                   cover: null,
                   mounted: [],
@@ -8999,7 +9088,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     name: '만들고 검수하기',
                     description: 'coordinator 는 조정자 Keeper 자리예요.',
                     enabled: false,
-                    authority: { __typename: 'PatchbaySharedPatch' },
+                    authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
                     archetype: 'PIPELINE',
                     cover: null,
                     mounted: [],
@@ -9413,7 +9502,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   name: 'Draft 1',
                   description: '',
                   enabled: false,
-                  authority: { __typename: 'PatchbaySharedPatch' },
+                  authority: { __typename: 'PatchbayOwnedPatch', owner: 'user-2', mine: false,
+                    editable: false, deletable: true },
                   archetype: null,
                   cover: null,
                   mounted: ['keeper:b-1'],
@@ -9480,6 +9570,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       expect(viewed.value.kind).toBe('viewed')
       if (viewed.value.kind === 'viewed') {
         expect(viewed.value.patch.id).toBe('draft-1')
+        expect(viewed.value.patch.access).toEqual({
+          editable: false, deletable: true, owner: { id: 'user-2', mine: false },
+        })
         expect(viewed.value.patch.layout?.bays[0]?.modules[0]).toEqual({
           address: 'keeper:b-1',
           kind: 'KEEPER',
@@ -9515,7 +9608,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           name: 'Draft 1',
           description: '',
           enabled: false,
-          authority: { __typename: 'PatchbaySharedPatch' },
+          authority: { __typename: 'PatchbaySharedPatch', editable: true, deletable: true },
           archetype: null,
           cover: null,
           mounted: ['keeper:alice'],

@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import type { AiCover } from './patchbay-ai-cover'
 import { LaneHeadPopover, LaneHeadTile } from './lane-head-tile'
 import { LANE_ARCHETYPE_META, type LaneArchetype, type ResolvedPatchIdentity } from './lane-identity'
-import { patchRequiresOperatorAuthority, type PatchbayPatch } from './patchbay-model'
+import { patchOwnerLabel, patchRequiresOperatorAuthority, type PatchbayPatch } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { RackMenu, type OpenMenu } from './patchbay-rack-menus'
 import {
@@ -127,9 +127,12 @@ export function PatchPicker(props: PatchPickerProps) {
           const shown = onRack ? draft : p
           // The 상태 row beside the list already says how the open patch is doing.
           const status = onRack ? undefined : props.statusById.get(p.id)
+          // The current owner is shown in full below the picker.
+          const label = onRack && p.access?.owner ? null
+            : patchOwnerLabel(p.access) ?? (patchRequiresOperatorAuthority(p) ? '운영자 전용' : null)
           return html`
             <option key=${p.id} value=${p.id}>
-              ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}${status === undefined ? '' : `${PATCH_STATUS_SEPARATOR}${status}`}
+              ${shown.name || shown.id}${label === null ? '' : ` (${label})`}${status === undefined ? '' : `${PATCH_STATUS_SEPARATOR}${status}`}
             </option>
           `
         })}

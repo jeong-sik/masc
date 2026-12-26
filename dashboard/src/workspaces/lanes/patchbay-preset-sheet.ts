@@ -208,12 +208,14 @@ export function PresetSheet(props: PresetSheetProps) {
           `}
         />
 
-        ${plan.protectsDraft && html`
+        ${plan.copyOnly !== null && html`
           <p className="pb-sheet-conflict">
-            편집 중인 패치를 유지하고 꺼진 사본(${plan.copyId})을 저장합니다.
+            ${plan.copyOnly === 'held-draft'
+              ? `편집 중인 패치를 유지하고 꺼진 사본(${plan.copyId})을 저장합니다.`
+              : `기존 패치를 덮어쓸 권한이 없어 꺼진 사본(${plan.copyId})을 저장합니다.`}
           </p>
         `}
-        ${plan.target !== null && !plan.protectsDraft
+        ${plan.target !== null && plan.copyOnly === null
           && html`<${ConflictChoice} plan=${plan} sheet=${sheet} presetId=${preset.patch.id} saving=${saving} />`}
 
         ${outputs?.controls}

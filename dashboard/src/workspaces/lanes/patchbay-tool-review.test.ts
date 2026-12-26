@@ -45,7 +45,7 @@ describe('a tool-review cable', () => {
   it('takes an operator\'s patch, a person\'s own Keeper or not', () => {
     expect(canConnectJacks(toolInput, toolRun, [], [], { isAdmin: false, owned: true }))
       .toEqual({ ok: false, reason: 'operator_authority_required' })
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [plugged] })).toBe(true)
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, access: { editable: true, deletable: true, owner: { id: 'user-1', mine: true } }, cables: [plugged] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [], judges: [judge('check')] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [], judges: [] })).toBe(false)
   })

@@ -55,7 +55,7 @@ export function useCableConnection(input: CableConnectionInput) {
   } = input
   const { draft } = desk
   const { armedOutJack, hoveredInJack, pointer, dropCable } = focus
-  const owned = draft?.owned === true
+  const owned = draft?.access?.owner != null
   const blockedToastRef = useRef<number | null>(null)
 
   /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.

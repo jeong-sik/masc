@@ -103,7 +103,7 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
     },
     dropDelete,
     dropDeleteUnlessListed: (next) => setDeleteTarget((target) => (target?.revision && !next.patches.some(
-      (p) => p.id === target.id && p.revision === target.revision,
+      (p) => p.id === target.id && p.revision === target.revision && p.access?.deletable !== false,
     ) ? null : target)),
     laidOutRef,
   }

@@ -789,6 +789,10 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "worker blocked deleting operator patch" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" r_del_denied));
+  let r_other_delete = run_delete ~caller:other_person ~id:"worker-wire" in
+  Alcotest.(check string)
+    "another person cannot delete the worker's patch" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_other_delete));
   let r_del_ok = run_delete ~caller:worker ~id:"worker-wire" in
   Alcotest.(check string)
     "worker deletes own normal patch" "DeletePatchSuccess"

@@ -184,7 +184,7 @@ export function useWizardWiring(input: {
     }
     const check = canConnectJacks(fromJack, toJack, utilities, cables, {
       isAdmin: rack.isAdmin,
-      owned: draft?.owned === true,
+      owned: draft?.access?.owner != null,
       peerEnabledPatches: rack.peerEnabledPatches,
     })
     if (!check.ok) return { state: 'failed', message: rejectReasonCode(check.reason) }

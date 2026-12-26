@@ -3,7 +3,7 @@
 // Nothing is written into the sheet for this, so what its author remembers of
 // it stays true. A change touches the letters it names and no others.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { PAGE, partKey, STYLES } from './difference/causes.ts'
+import { PAGE, partKey, STYLES } from './difference/keys.ts'
 import { matched } from './difference/match.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'

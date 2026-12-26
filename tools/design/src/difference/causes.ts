@@ -4,6 +4,7 @@
 import { cssName } from '../css.ts'
 import type { Rule } from '../eyes/rules.ts'
 import type { Named } from '../remember.ts'
+import { PAGE, partKey, STYLES } from './keys.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { moved } from './order.ts'
 import type { Wrote } from './wrote.ts'
@@ -24,10 +25,6 @@ export interface RuleChange {
   readonly selected?: string
   readonly sets: readonly { readonly property: string; readonly was: string | undefined; readonly is: string | undefined }[]
 }
-
-/** What the rules of a sheet and the page itself are called, since they have no mark. What stands in a part is called by its name. No name of a foundation looks like these. */
-export const STYLES = '<style>', PAGE = '<page>'
-export const partKey = (part: string): string => `<${part}>`
 
 /** The properties that are asked for. An answer is kept by the function itself, so the same question comes with the same one. */
 export type Such = (property: string) => boolean

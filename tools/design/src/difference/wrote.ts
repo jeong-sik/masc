@@ -3,8 +3,8 @@
 // `causes.ts`.
 import type { Placed } from '../eyes/nodes.ts'
 import type { Look } from '../eyes/worn.ts'
-import { PAGE, partKey } from './causes.ts'
 import type { Finding } from './finding.ts'
+import { PAGE, partKey } from './keys.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { moved } from './order.ts'
 import { called, listed, pieces, px, quoted, sized } from './say.ts'

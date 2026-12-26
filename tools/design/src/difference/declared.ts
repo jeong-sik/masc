@@ -2,8 +2,9 @@
 // styles, told as findings.
 import type { Rule } from '../eyes/rules.ts'
 import type { Named } from '../remember.ts'
-import { type Causes, type NameChange, PAGE, partKey, type RuleChange, STYLES } from './causes.ts'
+import type { Causes, NameChange, RuleChange } from './causes.ts'
 import type { Finding } from './finding.ts'
+import { PAGE, partKey, STYLES } from './keys.ts'
 import { between, listed, piece, pieces, plain, px } from './say.ts'
 
 const MOST = 60

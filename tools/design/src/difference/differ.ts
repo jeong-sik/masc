@@ -3,10 +3,11 @@
 // that is for whoever knows what was edited.
 import type { Answers } from '../protocol.ts'
 import type { Remembered } from '../remember.ts'
-import { causesOf, PAGE } from './causes.ts'
+import { causesOf } from './causes.ts'
 import { names, rules } from './declared.ts'
 import { dressed } from './dressed.ts'
 import { type Finding, traced } from './finding.ts'
+import { PAGE } from './keys.ts'
 import { laid, type Marks, type Paired, paired } from './laid.ts'
 import { type Framed, lines } from './lines.ts'
 import { lost } from './lost.ts'

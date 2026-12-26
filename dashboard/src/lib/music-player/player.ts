@@ -164,6 +164,7 @@ export class MusicPlayer {
   }
 
   get backingTime(): number | null {
+    if (this.start !== null) return null
     const place = this.heard?.backing
     return place && place.id === this.backing?.id ? place.seconds : null
   }
@@ -207,6 +208,11 @@ export class MusicPlayer {
 
   /** Nothing is heard from this player any more. */
   close(): void {
+    this.backing = null
+    this.disconnect()
+  }
+
+  private disconnect(): void {
     this.stop()
     this.backingNode = null
     const { line } = this
@@ -336,7 +342,9 @@ export class MusicPlayer {
   private hear(message: ToPage): void {
     switch (message.kind) {
       case 'place':
-        if (message.where.song >= this.begun) this.reports.push({ at: message.at, ...message.where })
+        // An old audio block may still be in transit when the page stops or seeks.
+        if (!this.sounding || this.start !== null || message.where.song < this.begun) return
+        this.reports.push({ at: message.at, ...message.where })
         // A hidden page draws no pictures, and the places would pile up.
         this.listen()
         return
@@ -359,7 +367,8 @@ export class MusicPlayer {
 
   /** The audio thread can do nothing more for this player. The next song gets a new one. */
   private fail(error: Error): void {
-    this.close()
+    // Recreate the audio thread on the next play with the same local file.
+    this.disconnect()
     this.listener.failed(error, false)
   }
 

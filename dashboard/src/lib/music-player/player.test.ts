@@ -85,6 +85,67 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('transfers a copy of local audio, scales it separately and follows the audible score position', async () => {
+    const { heard, player: one } = player()
+    const channels = [new Float32Array(64).fill(0.5), new Float32Array(64).fill(-0.5)]
+    const clip = { sampleRate: 16, channels }
+    const points = [{ tick: 0, seconds: 0.25 }]
+    const clock: Array<readonly [number, number | null]> = []
+    vi.spyOn(heard, 'place').mockImplementation(tick => { clock.push([tick, one.backingTime]) })
+    let samples: number[] = []
+    speakers.latency = 60 * FRAMES_IN_TICK
+    speakers.hear = (output, level) => { samples = output.map(channel => channel[0]! * level) }
+    one.setBacking({ clip, points })
+    one.setBackingVolume(0.5)
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(channels.map(channel => channel.length)).toEqual([64, 64])
+    expect(samples).toEqual([0.25, -0.25])
+    expect(clock.length).toBeGreaterThan(0)
+    for (const [tick, seconds] of clock) expect(seconds).toBeCloseTo(0.25 + tick * FRAMES_IN_TICK / SECOND, 2)
+    expect(() => one.setBackingVolume(1.01)).toThrow()
+    expect(() => one.setBacking({ clip, points: [{ tick: 0, seconds: 4 }] })).toThrow()
+    one.setBackingVolume(0)
+    await speakers.pass(6000)
+    expect(samples).toEqual([0, 0])
+    expect(one.backingTime).toBeGreaterThan(0.5)
+    one.setBackingVolume(1)
+    one.move(as(scale), plain, TICKS)
+    expect(one.backingTime).toBeNull()
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    expect(samples).toEqual([0.5, -0.5])
+    expect(one.backingTime).toBeGreaterThan(0.75)
+    one.setBacking(null)
+    expect(one.backingTime).toBeNull()
+    await speakers.pass(6000)
+    expect(samples).toEqual([0, 0])
+    expect(heard.failures).toEqual([])
+  })
+
+  it('ignores reports sent before stop and restarts the recording at its revised offset', async () => {
+    const { heard, player: one } = player()
+    const clip = { sampleRate: 16, channels: [new Float32Array(64)] }
+    one.setBacking({ clip, points: [{ tick: 0, seconds: 0 }] })
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(6000)
+    expect(one.backingTime).toBeGreaterThan(0)
+    speakers.hold()
+    await speakers.pass(6000)
+    one.stop()
+    speakers.arrive()
+    expect(one.backingTime).toBeNull()
+    await speakers.pass(6000)
+    one.setBacking({ clip, points: [{ tick: 0, seconds: 1 }] })
+    one.play(as(scale), plain, 0)
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    expect(one.backingTime).toBeGreaterThan(1)
+    expect(one.backingTime).toBeLessThan(1.2)
+  })
+
   it.each([
     { setting: { speed: 250 }, beat: 9600, next: 19_200 },
     { setting: { fixedBpm: 160 }, beat: 18_000, next: 18_000 },

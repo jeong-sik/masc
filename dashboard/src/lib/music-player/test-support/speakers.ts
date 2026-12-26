@@ -11,8 +11,9 @@ class Port {
   onmessage: ((event: { readonly data: unknown }) => void) | null = null
   other: Port | null = null
   constructor(private readonly send: (arrive: () => void) => void = queueMicrotask) {}
-  postMessage(data: unknown): void {
-    this.send(() => this.other?.onmessage?.({ data }))
+  postMessage(data: unknown, transfer: Transferable[] = []): void {
+    const sent = transfer.length ? structuredClone(data, { transfer }) : data
+    this.send(() => this.other?.onmessage?.({ data: sent }))
   }
 }
 
@@ -25,6 +26,7 @@ class Context {
   frame = 0
   readonly sampleRate = RATE
   readonly destination = {}
+  readonly level = { value: 1 }
   readonly processors = new Map<string, new (options: unknown) => Processor>()
   readonly nodes = new Set<Node>()
   readonly audioWorklet: { addModule(url: string): Promise<void> }
@@ -50,7 +52,7 @@ class Context {
     this.state = 'closed'
   }
   createGain() {
-    return { gain: { value: 1 }, connect: () => undefined }
+    return { gain: this.level, connect: () => undefined }
   }
   getOutputTimestamp() {
     return { contextTime: Math.max(0, this.frame - this.speakers.latency) / RATE }
@@ -82,6 +84,7 @@ let portOfNext = new Port()
 
 export class Speakers {
   readonly contexts: Context[] = []
+  hear?: (output: readonly Float32Array[], level: number) => void
   /** What the device has in store, in frames. */
   latency = 0
   private pictures: Array<() => void> = []
@@ -134,6 +137,7 @@ export class Speakers {
         for (const node of context.nodes) {
           const output = [new Float32Array(QUANTUM), new Float32Array(QUANTUM)]
           if (!node.processor.process([], [output])) context.nodes.delete(node)
+          this.hear?.(output, context.level.value)
         }
         context.frame += QUANTUM
       }

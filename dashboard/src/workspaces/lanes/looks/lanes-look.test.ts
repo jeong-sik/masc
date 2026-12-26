@@ -107,6 +107,21 @@ describe('a look on the Lanes screen', () => {
     expect(userPrefs.value.lanesLook).toBe('list')
   })
 
+  it('opens a quiet picture directly from the list with no intermediate renderer or preference change', async () => {
+    updateUserPrefs({ lanesLook: 'list' })
+    await mount()
+    const arrow = await screen.findByRole('button', { name: '그림 선택' })
+    await act(async () => { fireEvent.click(arrow) })
+    const picture = await screen.findByTestId('lanes-look-quiet')
+    expect(userPrefs.value.lanesLook).toBe('list')
+    expect(drawn).toHaveLength(0)
+    await act(async () => { fireEvent.click(picture) })
+    await waitFor(() => expect(drawn).toHaveLength(1))
+    expect(userPrefs.value.lanesLook).toBe('quiet')
+    expect(screen.queryByRole('group', { name: '모습' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('lanes-looks'))
+  })
+
   it('says it when the Keepers could not be read, and draws no look that would count none', async () => {
     rosterStatus = 500
     updateUserPrefs({ lanesLook: 'glass' })

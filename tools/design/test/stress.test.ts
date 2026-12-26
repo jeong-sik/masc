@@ -27,10 +27,10 @@ interface Case {
 }
 const CASES: readonly Case[] = [
   {
-    // The pale words are longer too, but they were as pale before.
-    stress: 'long', done: ['words 4', 'names 2', 'amounts 1'], flaws: ['clipped cut'],
-    styles: 'li { width: 240px } #cut { height: 34px; overflow: hidden } #pale { color: #bbb }',
-    body: '<ul><li id="cut">Country rye</li></ul><ul><li id="free">Spelt</li></ul><p id="pale">Baked this morning</p><p><b>9,000 won</b> for a loaf</p>',
+    // The pale words are longer too, but they were as pale before. The second name is one word now, and wider than its line. In the last text a word is broken that had room.
+    stress: 'long', done: ['words 5', 'names 2', 'amounts 1'], flaws: ['clipped cut', 'cut split'],
+    styles: 'li { width: 240px } #cut { height: 34px; overflow: hidden } #free { overflow-wrap: anywhere } #pale { color: #bbb } #split { width: 5.6em; font-family: monospace; word-break: break-all }',
+    body: '<ul><li id="cut">Country rye</li></ul><ul><li id="free">Spelt</li></ul><p id="pale">Baked this morning</p><p><b>9,000 won</b> for a loaf</p><p id="split">Crusts</p>',
   },
   {
     stress: 'short', done: ['words 2', 'names 0', 'amounts 0'], flaws: ['control yes', 'control no'],

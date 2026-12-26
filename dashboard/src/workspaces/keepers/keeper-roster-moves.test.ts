@@ -8,7 +8,7 @@ import { observedValue } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { ok } from '../../lib/result'
-import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { letGo } from '../models/dragging'
 import type { GroupMoveTransport } from './keeper-group-moves'
@@ -88,6 +88,20 @@ describe('moving a Keeper to another group from the list', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps a closed group reachable on a phone and preserves its desktop setting', () => {
+    closedRosterGroups.value = [':ops']
+    const { row, onSelect, save } = open()
+    expect(row('cy')).toBeNull()
+    act(() => { viewportWidth.value = 390 })
+    expect(row('cy')!.textContent).toContain('ops')
+    expect(row('di')!.textContent).toContain('그룹 없음')
+    expect(row('cy')!.draggable).toBe(false)
+    fireEvent.click(row('cy')!)
+    expect(onSelect).toHaveBeenCalledWith('cy')
+    expect(save).not.toHaveBeenCalled()
+    expect(closedRosterGroups.value).toEqual([':ops'])
+  })
+
   it('drops one on any line of the other group, and shows it there before the server has answered', async () => {
     let answer!: () => void
     const waits = new Promise<void>((resolve) => { answer = resolve })
@@ -110,6 +124,16 @@ describe('moving a Keeper to another group from the list', () => {
     expect(row('bo')!.draggable).toBe(false)
     await act(async () => { answer() })
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('does not turn a stale drop target into a request to leave a group', () => {
+    const { row, save } = open()
+    const dataTransfer = carry()
+    fireEvent.dragStart(row('bo')!, { dataTransfer })
+    const target = row('cy')!
+    target.dataset.groupKey = ':disappeared'
+    fireEvent.drop(target, { dataTransfer })
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('goes there from the menu too, without a drag', async () => {

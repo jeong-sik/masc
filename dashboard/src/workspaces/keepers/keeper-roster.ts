@@ -54,7 +54,7 @@ import {
   readKeeperChannelBindings,
 } from './keeper-channel-bindings'
 import { GroupDropPlaces, KeeperGroupMenu, NEW_GROUP_KEY, NewGroupForm } from './keeper-group-menu'
-import { useGroupMoves, type GroupMoveTransport } from './keeper-group-moves'
+import { useGroupMoves, type GroupDestination, type GroupMoveTransport } from './keeper-group-moves'
 import {
   identityConnectionsFailure,
   identityConnectionsOf,
@@ -175,10 +175,10 @@ export function KeeperRoster(props: KeeperRosterProps) {
   )
   const closed = closedRosterGroups.value
   const isSearching = query.trim() !== ''
-  const lines = useMemo(() => mode === 'companies'
+  const lines = useMemo(() => mode === 'companies' && !mobile
     // A search looks into the closed groups too.
     ? groupedLines(visible, isSearching ? NONE_CLOSED : closed, selectedKeeper)
-    : visible.map((keeper) => keeperLine(keeper)), [visible, mode, isSearching, closed, selectedKeeper])
+    : visible.map((keeper) => keeperLine(keeper)), [visible, mode, mobile, isSearching, closed, selectedKeeper])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -228,37 +228,40 @@ export function KeeperRoster(props: KeeperRosterProps) {
     return () => { for (const end of ends) document.removeEventListener(end, letGo) }
   }, [heldName])
 
-  /** The other group under the pointer, by key. */
-  const groupUnder = (event: ReactDragEvent): string | null => {
+  /** Resolve only the group the row still represents. Unknown keys are never ungrouping requests. */
+  const groupUnder = (event: ReactDragEvent) => {
     const at = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null
     const key = at?.closest('[data-group-key]')?.getAttribute('data-group-key') ?? null
-    return held === undefined || key === rosterGroupKey(held.group) || key === rosterGroupKey(undefined) ? null : key
+    if (held === undefined || key === null || key === rosterGroupKey(held.group)) return null
+    if (key === NEW_GROUP_KEY) return { kind: 'new', key } as const
+    const group = groups.find((item) => rosterGroupKey(item) === key)
+    return group === undefined ? null : { kind: 'existing', key, group } as const
   }
   const draggedOver = (event: ReactDragEvent) => {
-    const key = groupUnder(event)
-    setOver(key)
-    if (key === null) return
+    const target = groupUnder(event)
+    setOver(target?.key ?? null)
+    if (target === null) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
   }
   const dropped = (event: ReactDragEvent) => {
-    const key = groupUnder(event)
+    const target = groupUnder(event)
     setOver(null)
-    if (key === null || held === undefined) return
+    if (target === null || held === undefined) return
     event.preventDefault()
     letGo()
-    if (key === NEW_GROUP_KEY) setNaming(held.name)
-    else void moves.move(held, groups.find((group) => rosterGroupKey(group) === key) ?? null)
+    if (target.kind === 'new') setNaming(held.name)
+    else void moves.move(held, target)
   }
 
   // A line that goes to another place in the list loses the focus its menu had. The line takes it, or the heading of a
   // group that is closed.
   const landing = useRef<string | null>(null)
-  const moveFromMenu = (name: string, group: KeeperGroupName) => {
+  const moveFromMenu = (name: string, destination: GroupDestination) => {
     const keeper = items.find((item) => item.name === name)
-    if (!keeper || keeper.group === group) return
+    if (!keeper || keeper.group === destination.group) return
     landing.current = name
-    void moves.move(keeper, group)
+    void moves.move(keeper, destination)
   }
   useLayoutEffect(() => {
     const name = landing.current
@@ -419,7 +422,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             keeper=${naming}
             onCreate=${(group: string) => {
               setNaming(null)
-              moveFromMenu(naming, group)
+              moveFromMenu(naming, { kind: 'findOrCreate', group })
             }}
             onClose=${() => {
               setNaming(null)
@@ -475,7 +478,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           empty=${html`<div className="kp-empty">${items.length === 0 ? '아직 Keeper가 없습니다' : '일치하는 Keeper 없음'}</div>`}
           renderItem=${(line: RosterLine) => {
             if (line.kind === 'group') {
-              return html`<${KeeperGroupHeading} group=${line.group} onSettings=${mobile ? undefined : setSettingsOf} ...${inGroup(line.key, line.group.group)} />`
+              return html`<${KeeperGroupHeading} group=${line.group} onSettings=${setSettingsOf} ...${inGroup(line.key, line.group.group)} />`
             }
             const { keeper } = line
             const isMoving = bound.has(keeper.name)
@@ -489,6 +492,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 data-moving=${isMoving ? 'true' : undefined}
                 keeper=${withObservedTurn(keeper, props.turnPreviews?.get(keeper.name))}
                 mode=${mode}
+                inlineGroup=${line.groupKey === null}
                 selected=${selectedKeeper === keeper.name}
                 turnsObservation=${turnsObservation}
                 channels=${channelsOf(channelBindings, keeper.name)}
@@ -501,7 +505,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   keeper=${keeper}
                   groups=${groups}
                   drag=${drag}
-                  onPick=${(group: KeeperGroupName) => moveFromMenu(keeper.name, group)}
+                  onPick=${(group: KeeperGroupName) => moveFromMenu(keeper.name, { kind: 'existing', group })}
                   onNewGroup=${() => setNaming(keeper.name)}
                 />
               `}

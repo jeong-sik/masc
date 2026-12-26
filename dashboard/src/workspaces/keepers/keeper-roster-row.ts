@@ -4,6 +4,7 @@ import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-di
 import { KeeperBadge } from '../../components/keeper-badge'
 import { COMMON_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { keeperGroupLabel } from '../../lib/keeper-group'
 import { callWords } from '../runtime/call-words'
 import { callNames } from '../runtime/model-names'
 import { ContextGauge } from './context-gauge'
@@ -83,12 +84,12 @@ function healthDotTone(k: KeeperRosterItem): 'ok' | 'warn' | 'bad' | 'brass' | '
   return 'idle'
 }
 
-/** What the chosen order of the list has to say of a Keeper. By group, the heading above says it. */
-function sideWords(k: KeeperRosterItem, mode: RosterMode): string | null {
+/** In a compact list the row carries its own group label in place of a heading. */
+function sideWords(k: KeeperRosterItem, mode: RosterMode, inlineGroup: boolean): string | null {
   if (k.declaration) return NOT_STARTED_LABEL
   switch (mode) {
     case 'companies':
-      return null
+      return inlineGroup ? keeperGroupLabel(k.group) : null
     case 'attention':
       return needsRosterAttention(k) ? `⚠ ${keeperOperatorAction(k)?.label ?? keeperHealthLabel(k.health)}` : null
     case 'wall24h': {
@@ -194,9 +195,10 @@ function State({ keeper: k, turnsObservation }: {
   `
 }
 
-export function KeeperRosterRow({ keeper: k, mode, selected, turnsObservation, channels, services, addons, onSelect, ...line }: {
+export function KeeperRosterRow({ keeper: k, mode, inlineGroup, selected, turnsObservation, channels, services, addons, onSelect, ...line }: {
   readonly keeper: KeeperRosterItem
   readonly mode: RosterMode
+  readonly inlineGroup: boolean
   readonly selected: boolean
   readonly turnsObservation: KeeperTurnsObservation | null
   readonly channels: readonly KeeperChannel[]
@@ -206,7 +208,7 @@ export function KeeperRosterRow({ keeper: k, mode, selected, turnsObservation, c
   /** The class and the attributes a line has for the group it stands in. */
   readonly className?: string
 }) {
-  const side = sideWords(k, mode)
+  const side = sideWords(k, mode, inlineGroup)
   return html`
     <button
       ...${line}

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { bumpSessionEpoch } from '../../core/auth'
 import { ok } from '../../lib/result'
 import { groupIdFrom, moveKeeperToGroup, type GroupMoveTransport } from './keeper-group-moves'
 
@@ -18,8 +19,8 @@ describe('moveKeeperToGroup', () => {
   it('puts a Keeper in a group or in none, and creates nothing for that', async () => {
     const setKeeperGroup = vi.fn<SetGroup>(async (keeper, group) => moved(keeper, group))
     const saveGroup = vi.fn()
-    await expect(moveKeeperToGroup('ada', 'ops', { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
-    await expect(moveKeeperToGroup('ada', null, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: 'ops' }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: null }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
     expect(setKeeperGroup.mock.calls).toEqual([['ada', 'ops'], ['ada', null]])
     expect(saveGroup).not.toHaveBeenCalled()
   })
@@ -29,7 +30,7 @@ describe('moveKeeperToGroup', () => {
       .mockResolvedValueOnce(missing)
       .mockResolvedValueOnce(moved('ada', 'review'))
     const saveGroup = vi.fn(async () => saved('review'))
-    await expect(moveKeeperToGroup('ada', 'review', { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
+    await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'review' }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
     // `createOnly`: a group that someone else made in the meantime keeps what they wrote in it.
     expect(saveGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'review', createOnly: true }))
     expect(setKeeperGroup).toHaveBeenCalledTimes(2)
@@ -38,15 +39,34 @@ describe('moveKeeperToGroup', () => {
   it('says why, and moves nobody, when the group is not created', async () => {
     const setKeeperGroup = vi.fn<SetGroup>(async () => missing)
     const saveGroup = vi.fn(async () => ok({ kind: 'authority_denied' as const, reason: 'admin only' }))
-    await expect(moveKeeperToGroup('ada', 'review', { setKeeperGroup, saveGroup }))
+    await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'review' }, { setKeeperGroup, saveGroup }))
       .resolves.toEqual({ ok: false, reason: expect.stringContaining('admin only') })
+    expect(setKeeperGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not recreate a group removed after a move was started', async () => {
+    const setKeeperGroup = vi.fn<SetGroup>(async () => missing)
+    const saveGroup = vi.fn()
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: 'ops' }, { setKeeperGroup, saveGroup }))
+      .resolves.toEqual({ ok: false, reason: 'no such group' })
+    expect(saveGroup).not.toHaveBeenCalled()
+  })
+
+  it('never continues a group creation under a different session', async () => {
+    const setKeeperGroup = vi.fn<SetGroup>(async () => missing)
+    const saveGroup = vi.fn(async () => {
+      bumpSessionEpoch()
+      return saved('new-team')
+    })
+    await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'new-team' }, { setKeeperGroup, saveGroup }))
+      .resolves.toMatchObject({ ok: false })
     expect(setKeeperGroup).toHaveBeenCalledTimes(1)
   })
 
   it('says why the server refused a move, and creates no group for it', async () => {
     const setKeeperGroup = vi.fn<SetGroup>(async () => ok({ kind: 'validation_failure' as const, reason: 'not a slug' }))
     const saveGroup = vi.fn()
-    await expect(moveKeeperToGroup('ada', 'ops', { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: false, reason: 'not a slug' })
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: 'ops' }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: false, reason: 'not a slug' })
     expect(saveGroup).not.toHaveBeenCalled()
   })
 })

@@ -13,24 +13,31 @@ export type GroupMoveTransport = Pick<PatchbayTransport, 'setKeeperGroup' | 'sav
 
 export type GroupMoveResult = { readonly ok: true } | { readonly ok: false; readonly reason: string }
 
+export type GroupDestination =
+  | { readonly kind: 'existing'; readonly group: KeeperGroupName }
+  | { readonly kind: 'findOrCreate'; readonly group: string }
+
 /**
- * Puts a Keeper in a group, or in none with `null`, through the server call the Patchbay uses too. That call refuses a
- * group that has no file, so the list and the Patchbay cannot disagree about who belongs where. A group without a file
- * is created first: its name is its id, and its description, instructions and goals start empty.
+ * Only the new group form asks to create a group. Dropping onto a group
+ * that has since disappeared must not recreate it without its settings.
  */
 export async function moveKeeperToGroup(
   keeper: string,
-  group: KeeperGroupName,
+  destination: GroupDestination,
   transport: GroupMoveTransport = defaultPatchbayTransport,
 ): Promise<GroupMoveResult> {
   const { setKeeperGroup } = transport
   if (!setKeeperGroup) return { ok: false, reason: '이 화면은 그룹 지정을 지원하지 않습니다.' }
 
+  const epoch = currentSessionEpoch()
+  const { group } = destination
   let answer = await setKeeperGroup(keeper, group)
-  if (group !== null && answer.ok && answer.value.kind === 'group_not_found') {
-    const created = await transport.saveGroup({ id: group, createOnly: true, name: group, description: '', instructions: '', goals: [] })
+  if (destination.kind === 'findOrCreate' && answer.ok && answer.value.kind === 'group_not_found') {
+    if (!isEpochCurrent(epoch)) return { ok: false, reason: '세션이 바뀌어 그룹 만들기를 중단했습니다.' }
+    const created = await transport.saveGroup({ id: destination.group, createOnly: true, name: destination.group, description: '', instructions: '', goals: [] })
     if (!created.ok) return { ok: false, reason: created.error.message }
     if (created.value.kind !== 'saved') return { ok: false, reason: `그룹 ${group} 생성 실패: ${created.value.reason}` }
+    if (!isEpochCurrent(epoch)) return { ok: false, reason: '세션이 바뀌어 그룹 이동을 중단했습니다.' }
     answer = await setKeeperGroup(keeper, group)
   }
   if (!answer.ok) return { ok: false, reason: answer.error.message }
@@ -45,7 +52,7 @@ export function groupIdFrom(typed: string): string {
 export interface GroupMoves {
   /** Where each Keeper on the move is going. The list shows it there from the start. */
   readonly bound: ReadonlyMap<string, KeeperGroupName>
-  readonly move: (keeper: KeeperRosterItem, group: KeeperGroupName) => Promise<void>
+  readonly move: (keeper: KeeperRosterItem, destination: GroupDestination) => Promise<void>
 }
 
 const NOBODY: ReadonlyMap<string, KeeperGroupName> = new Map()
@@ -55,23 +62,27 @@ export function useGroupMoves(onMoved: () => Promise<unknown>, transport?: Group
   const [bound, setBound] = useState(NOBODY)
   return {
     bound,
-    move: async (keeper, group) => {
+    move: async (keeper, destination) => {
+      const { group } = destination
       if (keeper.group === group || bound.has(keeper.name) || !canAdminOperatorKeeper(keeper.ownership, authSession.peek())) return
       const epoch = currentSessionEpoch()
       setBound((now) => new Map(now).set(keeper.name, group))
-      const result = await moveKeeperToGroup(keeper.name, group, transport)
-      if (!isEpochCurrent(epoch)) return
-      if (result.ok) {
-        pushShellToast(`${keeper.name}: ${keeperGroupLabel(keeper.group)} → ${keeperGroupLabel(group)}`, 'success')
-        await onMoved()
-      } else {
-        pushShellToast(`${keeper.name} 그룹을 바꾸지 못했습니다: ${result.reason}`, 'error')
+      try {
+        const result = await moveKeeperToGroup(keeper.name, destination, transport)
+        if (!isEpochCurrent(epoch)) return
+        if (result.ok) {
+          pushShellToast(`${keeper.name}: ${keeperGroupLabel(keeper.group)} → ${keeperGroupLabel(group)}`, 'success')
+          await onMoved()
+        } else {
+          pushShellToast(`${keeper.name} 그룹을 바꾸지 못했습니다: ${result.reason}`, 'error')
+        }
+      } finally {
+        setBound((now) => {
+          const left = new Map(now)
+          left.delete(keeper.name)
+          return left
+        })
       }
-      setBound((now) => {
-        const left = new Map(now)
-        left.delete(keeper.name)
-        return left
-      })
     },
   }
 }

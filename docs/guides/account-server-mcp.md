@@ -91,8 +91,8 @@ client instructions. The conversation records your message as you wrote it.
 
 If the server cannot read the definition for a Claude Code turn, it returns `503 server_unavailable`
 before opening a conversation or saving your message. If creation stopped
-after recording the name, repeat `masc_my_keeper_create` with the same name
-and instructions to write the missing definition. Ask the operator to check
+after recording the name, repeat `masc_my_keeper_create` with the same name,
+instructions and activation mode to write the missing definition. Ask the operator to check
 an unreadable file.
 
 The server looks for new definitions every 30 seconds by default
@@ -424,7 +424,7 @@ read of the conversation shows for that turn.
 | 503 | `conversation_row_half_written` | A stopped server left the last row of the record half written. A new conversation, or the Keeper's next turn on a Claude Code Runtime, cuts it. |
 | 503 | `conversation_record_unavailable` | The server could not read or write the record of the conversation. |
 | 503 | `conversation_not_deleted` | The server could not remove all the files of the conversation. The list shows it with `"deletion": "failed"`. Ask again to delete it. |
-| 503 | `server_unavailable` | The server cannot decide now. Try again later. |
+| 503 | `server_unavailable` | If the message says the definition is missing, repeat `masc_my_keeper_create` with the original settings. Ask the operator to check a damaged definition. For a temporary outage, try again later. |
 | 504 | `silent` | The client sent nothing for 120 seconds. |
 
 A refusal before the tool reaches the route, such as a PAT without the

@@ -7,5 +7,5 @@
 ### Upgrade notes
 
 - If a personal Keeper has a name but no definition, repeat `masc_my_keeper_create`
-  with its original name and instructions. A turn with a missing or unreadable
+  with its original name, instructions and activation mode. A turn with a missing or unreadable
   definition stops before saving the message.

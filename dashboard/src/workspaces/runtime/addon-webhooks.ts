@@ -34,7 +34,7 @@ import {
 } from './addon-inputs'
 
 import { decodeEventKey, draftEventKey } from './webhook-event-key'
-import { decodeCondition } from './webhook-condition'
+import { decodeCondition, readConditionRows, type ConditionDraft } from './webhook-condition'
 export { webhookConditionLabel } from './webhook-condition'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
@@ -1553,13 +1553,14 @@ export interface WebhookDraft {
   readonly timestampToleranceSeconds: string
   /** One JSON Pointer on each line. Read only for an inbound protocol that takes a key. */
   readonly eventKey: string
+  /** Omitted by forms that leave this setting alone. An empty list removes all conditions. */
+  readonly conditions?: readonly ConditionDraft[]
 }
 
 /**
  * Validate a Webhook add/edit form draft against `Lane_webhook_config` rules.
  *
- * The form has no field for `deliver_when`, and saving replaces the whole entry. So an inbound edit carries the
- * condition the file holds; without it, saving another field would let every delivery through.
+ * Saving replaces the whole entry. Check the edited event key and delivery conditions together.
  */
 export function validateWebhookDraft(
   draft: WebhookDraft,
@@ -1569,8 +1570,12 @@ export function validateWebhookDraft(
   const checked = checkWebhookDraft(draft, existingBindings, editingId)
   if (!checked.ok || checked.value.spec.direction !== 'inbound') return checked
   const held = existingBindings.find((b) => b.id === editingId)
-  const deliverWhen = held?.deliverWhen ?? {}
-  const eventKey = draftEventKey(draft, held)
+  const delivery = draft.conditions === undefined
+    ? ok(held?.deliverWhen ?? {})
+    : readConditionRows(draft.conditions)
+  if (!delivery.ok) return delivery
+  const deliverWhen = delivery.value
+  const eventKey = draftEventKey(draft, held, deliverWhen)
   if (!eventKey.ok) return eventKey
   return ok({
     webhookId: checked.value.webhookId,

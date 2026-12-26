@@ -344,7 +344,7 @@ let test_turnless_cycles () =
         [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
         path
   | Ok () | Error _ -> Alcotest.fail "expected single-patch Turnless_async_cycle");
-  (* Cross-patch fusion -> addon / addon -> fusion rejected *)
+  (* An add-on reaches the other patch but the second panel has its own output. *)
   (match
      FC.validate_turnless_cycles
        [
@@ -352,13 +352,21 @@ let test_turnless_cycles () =
          { patch_id = "p2"; edges = [ (addon_x, fusion_a) ] };
        ]
    with
-  | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
-      Alcotest.(check (list string))
-        "cross patch ids" [ "p1"; "p2" ] patch_ids;
-      Alcotest.(check (list string))
-        "cross-patch witness"
-        [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
-        path
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "independent panels must not close a cycle: %s"
+        (String.concat "; " (List.map FC.cycle_error_to_string errs)));
+  (* A return path through another shared add-on still closes a cycle. *)
+  let addon_y = FC.Mod_addon { run_id = "r"; installation_id = "y" } in
+  (match
+     FC.validate_turnless_cycles
+       [
+         { patch_id = "p1"; edges = [ (addon_y, fusion_a); (fusion_a, addon_x) ] };
+         { patch_id = "p2"; edges = [ (addon_x, addon_y) ] };
+       ]
+   with
+  | Error [ FC.Turnless_async_cycle { patch_ids; _ } ] ->
+      Alcotest.(check (list string)) "both patches close the cycle" [ "p1"; "p2" ] patch_ids
   | Ok () | Error _ -> Alcotest.fail "expected cross-patch Turnless_async_cycle");
   (* One cable from an Add-on back to itself fires with no turn in between *)
   (match

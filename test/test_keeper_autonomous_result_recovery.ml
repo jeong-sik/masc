@@ -1,6 +1,6 @@
 (* A real native run with the autonomous Keeper's journal and checkpoint
-   sink. The HTTP peer sees the result before the process dies. The next
-   process reads only the workspace and asks another HTTP peer. *)
+   sink. After a process exit or a cancellation, the next request goes
+   to another HTTP peer. *)
 open Masc
 open Alcotest
 open Autonomous_result_fixture
@@ -15,8 +15,10 @@ let tool_name = "record_effect"
 let first = "first"
 let fresh = "fresh"
 let prompt = "Record the work."
-type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch | Attachment
+type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch | Cancel_batch | Attachment
 type fault = Available | Missing | Broken | Journal_gone | Blob_store_blocked
+
+exception Interrupted_tool
 
 let png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
@@ -80,6 +82,10 @@ let runtime ?(boundary=Completed) root base_url =
     let count = effect_count root in
     let content = Printf.sprintf "effect-%d" count in
     if count = 2 && boundary = In_batch then Unix._exit exit_code;
+    if count = 2 && boundary = Cancel_batch then
+      Eio.Cancel.sub (fun cancellation ->
+        Eio.Cancel.cancel cancellation Interrupted_tool;
+        Eio.Cancel.check cancellation);
     if count = 2 && boundary = Failed
     then Error { Agent_core.Types.message = content; recoverable = true; error_class = None }
     else
@@ -116,7 +122,8 @@ let begin_run boundary root =
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun index body ->
          match index with
-         | 0 when boundary = In_batch -> `OK, reply [call first; call target]
+         | 0 when boundary = In_batch || boundary = Cancel_batch -> `OK, reply [call first; call target]
+         | 1 when boundary = Cancel_batch -> fail "the interrupted tool did not stop the turn"
          | 0 -> `OK, reply [call (if boundary = Reused_id then target else first)]
          | 1 -> `OK, reply [call target]
          | 2 ->
@@ -162,7 +169,13 @@ let begin_run boundary root =
         Checkpoints.with_dispatch checkpoints (fun () -> ask ~sw ~net:env#net config)
         |> Result.map_error Agent_core.Error.to_string |> get)
   in
-  match Keeper_owner_registry.run_autonomous_turn ~base_path:root ~keeper_name run with
+  let owned () =
+    match run () with
+    | () when boundary = Cancel_batch -> fail "the turn should have been interrupted"
+    | () -> ()
+    | exception Eio.Cancel.Cancelled Interrupted_tool when boundary = Cancel_batch -> ()
+  in
+  match Keeper_owner_registry.run_autonomous_turn ~base_path:root ~keeper_name owned with
   | Ok (`Ran ()) -> ()
   | Ok (`Busy _) -> fail "fixture Owner did not start the autonomous turn"
   | Ok `Interrupted -> fail "fixture Owner interrupted the autonomous turn"
@@ -207,32 +220,93 @@ let check_attachment root (checkpoint : Agent_core.Checkpoint.t) =
   | _ -> fail "expected one stored image after boot"
 ;;
 
-let test_restart ?(fault=Available) boundary () =
+(* No boot sweep. Let the turn read the saved history and pass the messages
+   through the same check as a fresh Keeper request. *)
+let next_turn config =
+  let meta =
+    match Keeper_meta_store.read_meta config keeper_name |> get with
+    | Some meta -> meta
+    | None -> fail "the Keeper disappeared after the cancellation"
+  in
+  let start =
+    Keeper_turn_start.read ~config ~meta ~base_dir:(Keeper_types_support.session_base_dir_ config)
+      ~runtime_id:model_id ~model_choice:None
+    |> Result.map_error Keeper_checkpoint_store.checkpoint_load_error_to_string |> get
+  in
+  let restored =
+    match start.saved with
+    | Keeper_turn_start.Loaded history -> Keeper_context_runtime.context_of_turn_history history
+    | Absent | Superseded -> fail "the interrupted turn lost its checkpoint"
+  in
+  let checkpoint =
+    Keeper_context_runtime.append_many restored start.unsaved
+    |> Keeper_context_runtime.checkpoint_of_context
+  in
+  match Keeper_transcript_admission.admit ~checkpoint:(Some checkpoint) checkpoint.messages with
+  | Ok (Some admitted, _) -> admitted
+  | Ok (None, _) -> fail "the next request lost its checkpoint"
+  | Error error -> fail (Agent_core.Error.to_string error)
+;;
+
+let with_stopped_run boundary f =
   let root = Filename.temp_dir "autonomous-results-" "" in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root)))
   @@ fun () ->
-  let crash = boundary <> Completed in
-  if crash then interrupted root boundary else begin_run Completed root;
+  (match boundary with
+   | Completed | Cancel_batch -> begin_run boundary root
+   | Deferred | Unlinked | Failed | In_batch | Reused_id | Attachment -> interrupted root boundary);
   with_runtime @@ fun env sw ->
   let config = Workspace.default_config root in
   let session_dir = Keeper_fs.keeper_session_dir config session_id in
+  f ~root ~config ~session_dir env sw
+;;
+
+let test_two_readers () =
+  with_stopped_run Cancel_batch @@ fun ~root ~config ~session_dir _env _sw ->
+  (* Both readers have already observed the same open head. Neither gets
+     to reload the other reader's result before it tries to install. *)
+  let original = Keeper_turn_history.Full (load session_dir) in
+  let trace_id = Keeper_id.Trace_id.of_string session_id |> get in
+  let recover () =
+    Eio.Fiber.yield ();
+    match Recovery.recover_before_turn ~base_path:root ~keeper_name ~session_dir
+            ~trace_id original with
+    | Ok history -> Some (Keeper_turn_history.checkpoint history)
+    | Error (Keeper_checkpoint_store.Store_error _) -> None
+    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  in
+  let left, right = Eio.Fiber.pair recover recover in
+  let winner = match left, right with
+    | Some saved, None | None, Some saved -> saved
+    | None, None -> fail "neither reader installed the closed transcript"
+    | Some _, Some _ -> fail "two readers installed from the same open head" in
+  check bool "the saved checkpoint matches the only successful installation" true
+    ((load session_dir).messages = winner.messages);
+  check bool "a fresh turn reads the winning result once" true
+    ((next_turn config).messages = winner.messages);
+  check int "neither reader re-executed the tools" 2 (effect_count root)
+;;
+
+let test_restart ?(fault=Available) boundary () =
+  with_stopped_run boundary @@ fun ~root ~config ~session_dir env sw ->
   let call_id = In_channel.with_open_bin (Filename.concat root "call") In_channel.input_all in
   let projection = Journal.reopen ~base_path:root ~keeper_name ~call_id |> get
     |> Journal.projection |> get in
   let module Projection = Agent_core.Agent.Execution_projection in
   let settled = Projection.settled_tool_invocations projection
     |> Result.map_error Projection.error_to_string |> get in
-  check int "settlements before recovery" (if boundary = In_batch then 1 else 2)
+  let partial = boundary = In_batch || boundary = Cancel_batch in
+  check int "settlements before recovery" (if partial then 1 else 2)
     (List.length settled);
   let pending = match boundary with
-    | In_batch -> [first; target]
+    | In_batch | Cancel_batch -> [first; target]
     | Completed -> []
     | Deferred | Unlinked | Failed | Reused_id | Attachment -> [target] in
   let checkpoint = load session_dir in
   let linked checkpoint = Option.is_some (Keeper_native_result_link.read checkpoint |> get) in
   check bool "only a linked open tool round names its journal"
-    (crash && boundary <> Unlinked) (linked checkpoint);
+    (boundary <> Completed && boundary <> Unlinked) (linked checkpoint);
   let live = Keeper_context_core.context_of_agent_core_checkpoint checkpoint
     |> Keeper_context_core.resume_checkpoint_of_context in
   check bool "the live agent never sees the journal reference" false (linked live);
@@ -243,19 +317,33 @@ let test_restart ?(fault=Available) boundary () =
      | Error (Invalid_transcript_structure error) ->
        fail (Keeper_transcript_unit.show_structural_error error));
   disturb ~root ~config ~call_id ~boundary fault;
-  let report = Recovery.recover_open_tails config in
-  check int "inaccessible evidence is reported" (if fault = Available then 0 else 1) report.failed;
-  check int "each missing result is appended once" (List.length pending) report.tool_results_appended;
-  check int "a second boot changes nothing" 0 (Recovery.recover_open_tails config).closed;
-  check int "boot never ran a tool" 2 (effect_count root);
+  let recovered =
+    if boundary = Cancel_batch then (
+      let admitted = next_turn config in
+      let trace_id = Keeper_id.Trace_id.of_string session_id |> get in
+      (match Recovery.recover_before_turn ~base_path:root ~keeper_name ~session_dir
+               ~trace_id (Keeper_turn_history.Full checkpoint) with
+       | Error (Keeper_checkpoint_store.Store_error _) -> ()
+       | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+       | Ok _ -> fail "a stale open checkpoint was allowed to replace the recovered history");
+      check bool "a second reader has the same settled and unknown results" true
+        ((load session_dir).messages = admitted.messages);
+      admitted)
+    else (
+      let report = Recovery.recover_open_tails config in
+      check int "inaccessible evidence is reported" (if fault = Available then 0 else 1) report.failed;
+      check int "each missing result is appended once" (List.length pending) report.tool_results_appended;
+      load session_dir)
+  in
+  check int "a later boot changes nothing" 0 (Recovery.recover_open_tails config).closed;
+  check int "recovery never ran a tool" 2 (effect_count root);
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun index _ ->
         `OK, reply (if index = 0 then [call fresh] else []))) in
   let config = runtime root server.base_url in
-  let recovered = load session_dir in
   check bool "the closed checkpoint no longer names the journal" false (linked recovered);
   if boundary = Attachment && fault = Available then check_attachment root recovered;
-  let unknown = fault <> Available || boundary = In_batch || boundary = Unlinked in
+  let unknown = fault <> Available || partial || boundary = Unlinked in
   let open Agent_core.Types in
   let outcomes = List.concat_map (fun (message : message) ->
     List.filter_map (function
@@ -301,6 +389,9 @@ let () =
         ; test_case "same ID in two rounds" `Quick (test_restart Reused_id)
         ; test_case "a settled tool error" `Quick (test_restart Failed)
         ; test_case "a batch interrupted inside its second effect" `Quick (test_restart In_batch)
+        ; test_case "a cancelled second effect keeps the first result without a boot" `Quick
+            (test_restart Cancel_batch)
+        ; test_case "concurrent readers of one open head install once" `Quick test_two_readers
         ; test_case "missing locator" `Quick (test_restart ~fault:Missing Deferred)
         ; test_case "corrupt locator" `Quick (test_restart ~fault:Broken Deferred)
         ; test_case "a locator with a missing journal" `Quick (test_restart ~fault:Journal_gone Deferred)

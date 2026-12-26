@@ -47,8 +47,10 @@ type t =
   ; system_source : system_source
   }
 
-(** Read what a turn of [meta] assigned to [runtime_id] starts from. [Error]
-    is a checkpoint that may be there and was not read. *)
+(** Read what a turn of [meta] assigned to [runtime_id] starts from. An open
+    native request that names its journal is closed against this exact history
+    before adding later turns. [Error] means the history could not be read or
+    the closure could not be confirmed. *)
 val read :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

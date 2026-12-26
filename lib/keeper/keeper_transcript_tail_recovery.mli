@@ -1,4 +1,4 @@
-(** Close tool cycles left open by process death, at boot.
+(** Close interrupted tool cycles at boot or before a new turn.
 
     Checkpoint persistence deliberately stores the in-flight tool cycle so
     recovery knows which calls were dispatched
@@ -6,7 +6,7 @@
     it, so provider admission rejected the history on every reload and the
     lane stayed permanently unresumable.
 
-    This runs during the [Recovering_persistence] boot phase, before keeper loops
+    The boot pass runs during the [Recovering_persistence] phase, before keeper loops
     start, so no writer races the compare-and-swap. Shutdown hooks cannot cover
     this: an ungraceful kill runs none.
 
@@ -62,6 +62,14 @@ type report =
             a recovery failure. *)
   ; outcomes : (string * keeper_outcome) list  (** In enumeration order. *)
   }
+
+val recover_before_turn :
+  base_path:string -> keeper_name:string -> session_dir:string ->
+  trace_id:Keeper_id.Trace_id.t -> Keeper_turn_history.t ->
+  (Keeper_turn_history.t, Keeper_checkpoint_store.checkpoint_load_error) result
+(** Resolve a stored native request against its journal before the next turn
+    starts from it. Unlinked histories pass through unchanged. A linked open
+    request requires a confirmed save against the history's exact source. *)
 
 val recover_open_tails : Workspace.config -> report
 (** Close every persisted keeper's open tool cycle. Each keeper is independent:

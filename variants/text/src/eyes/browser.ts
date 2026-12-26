@@ -1,0 +1,200 @@
+// A headless Chromium that this program starts, and talks to over a pipe. No
+// port is opened, so nothing else on the machine can reach it.
+import { type ChildProcess, spawn } from 'node:child_process'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Readable, Writable } from 'node:stream'
+
+type Json = Record<string, unknown>
+interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
+interface Waiting { method: string; sessionId: string | undefined; resolve: (result: Json) => void; reject: (why: Error) => void }
+
+/** The browser ended, or the process that held one of its pages. */
+export class BrowserGone extends Error {}
+
+/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names. */
+export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly ((...input: never) => unknown)[] }
+
+export interface Page {
+  call(method: string, params?: Json): Promise<Json>
+  /** Runs a self-contained function in the page and brings its result back. */
+  run<A extends readonly unknown[], R>(work: Work<A, R>, ...input: A): Promise<R>
+  once(method: string): Promise<Json>
+  on(method: string, heard: (params: Json) => void): void
+  close(): Promise<void>
+}
+
+export interface Browser {
+  readonly product: string
+  /** A page that runs none of its own scripts. */
+  open(): Promise<Page>
+  /** The numbers of its processes. */
+  programs(): Promise<number[]>
+  /** Ends it, and takes its folder away. */
+  close(): Promise<void>
+  /** Comes when it has ended, for whatever reason. */
+  readonly gone: Promise<void>
+}
+
+const FLAGS = [
+  // A headless shell is so without being told. An installed Chrome would open a window.
+  '--headless', '--remote-debugging-pipe', '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-extensions',
+  '--disable-background-networking', '--disable-sync', '--disable-component-update', '--force-color-profile=srgb',
+  // A drawing carries all it needs. No name resolves, and every connection,
+  // to this machine too, goes to a proxy that is not there.
+  '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
+  // Calls from page to page go over UDP and ask no proxy, unless they are told to. An installed Chrome knows the first name of this, a headless shell the second.
+  '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  // A frame with a sandbox lives in the process of its page, so that what is switched off for the page is off in there.
+  // In a process of its own such a frame ran its scripts, and one that was written out in its page ended the browser.
+  '--disable-features=IsolateSandboxedIframes',
+  // One picture of one drawing is the same on every run.
+  '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
+]
+
+/**
+ * What the functions that read a page know as `document`. An image that is named
+ * "body" or "createRange" takes the place of those of its document for whoever
+ * asks the document itself.
+ */
+const DOCUMENT = `new Proxy(globalThis.document, { get(page, name) { const is = Reflect.get(Document.prototype, name, page); return typeof is === 'function' ? is.bind(page) : is } })`
+
+/** The folder of a browser names the program that started it. */
+const PROFILE = /^design-eyes-(\d+)-/
+const TRIES = { maxRetries: 5, retryDelay: 200 }
+
+/**
+ * Takes away the folders of programs that were killed. A browser ends by
+ * itself when the program that holds its pipe is gone, but its folder stays.
+ */
+export async function clearProfiles(): Promise<void> {
+  const here = tmpdir()
+  for (const name of await readdir(here)) {
+    const owner = Number(PROFILE.exec(name)?.[1])
+    // One that cannot be taken away, such as that of another user, stays.
+    if (owner && !runs(owner)) await rm(join(here, name), { recursive: true, force: true, ...TRIES }).catch(() => undefined)
+  }
+}
+const runs = (program: number): boolean => {
+  try { process.kill(program, 0); return true }
+  // One that belongs to another user runs too.
+  catch (problem) { return problem instanceof Error && 'code' in problem && problem.code === 'EPERM' }
+}
+
+/** Starts a browser. `ending` stops it, also while it is still starting. */
+export async function startBrowser(program: string, ending?: AbortSignal): Promise<Browser> {
+  const profile = await mkdtemp(join(tmpdir(), `design-eyes-${process.pid}-`))
+  const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
+    // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
+    { env: { HOME: profile, TMPDIR: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], killSignal: 'SIGKILL', ...(ending ? { signal: ending } : {}) })
+  // Where this program may open no more files there is no child and no pipe to it, and the error comes a moment later.
+  const pipes = child.stdio as ChildProcess['stdio'] | undefined, write = pipes?.[3] as Writable | undefined, read = pipes?.[4] as Readable | undefined
+  const waiting = new Map<number, Waiting>(), listeners = new Map<string, Set<(m: Message) => void>>()
+  let next = 0, alive = true
+  let left: () => void
+  const gone = new Promise<void>(resolve => { left = resolve })
+  let cleared: Promise<void> | undefined
+  /** Tells those who wait for the browser, or for one of its pages, that no answer comes. */
+  const lose = (why: string, sessionId?: string) => {
+    for (const [id, asked] of waiting) if (sessionId === undefined || asked.sessionId === sessionId) { waiting.delete(id); asked.reject(new BrowserGone(`${asked.method}: ${why}`)) }
+  }
+  const end = (why: string) => {
+    if (!alive) return
+    alive = false
+    lose(why)
+    cleared = rm(profile, { recursive: true, force: true, ...TRIES }).catch(() => undefined)
+    left()
+  }
+  // A program that never ran has no exit. One that was told to end has both.
+  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
+  child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
+  write?.on('error', () => undefined)
+
+  const parts: Buffer[] = []
+  read?.on('data', (chunk: Buffer) => {
+    let from = 0
+    for (let at = chunk.indexOf(0); at >= 0; at = chunk.indexOf(0, from)) {
+      parts.push(chunk.subarray(from, at))
+      const message = JSON.parse(Buffer.concat(parts).toString('utf8')) as Message
+      parts.length = 0
+      from = at + 1
+      if (message.id !== undefined) {
+        const asked = waiting.get(message.id)
+        waiting.delete(message.id)
+        if (message.error) asked?.reject(new Error(`${asked.method}: ${message.error.message}`))
+        else asked?.resolve(message.result ?? {})
+      } else for (const heard of listeners.get(`${message.sessionId ?? ''} ${message.method}`) ?? []) heard(message)
+    }
+    if (from < chunk.length) parts.push(chunk.subarray(from))
+  })
+
+  const send = (method: string, params: Json, sessionId?: string) => new Promise<Json>((resolve, reject) => {
+    if (!alive) { reject(new BrowserGone(`${method}: the browser is not running`)); return }
+    const id = ++next
+    waiting.set(id, { method, sessionId, resolve, reject })
+    write?.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
+  })
+
+  const listen = (sessionId: string, method: string, heard: (m: Message) => void) => {
+    const key = `${sessionId} ${method}`, set = listeners.get(key) ?? new Set()
+    set.add(heard); listeners.set(key, set)
+    return () => { set.delete(heard); if (!set.size) listeners.delete(key) }
+  }
+
+  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => { await cleared; throw problem })
+  return {
+    product: String(product),
+    gone,
+    async open() {
+      // Its own context: one drawing shares no cache, storage or cookie with another.
+      const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true })
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
+      const { sessionId: session } = await send('Target.attachToTarget', { targetId, flatten: true })
+      const id = String(session)
+      await send('Emulation.setScriptExecutionDisabled', { value: true }, id)
+      let here = true
+      // The process of a page can die alone, such as for want of memory. The
+      // browser goes on then, and never answers what was asked of that page.
+      listen(id, 'Inspector.targetCrashed', () => { here = false; lose('the page ended', id) })
+      const call = (method: string, params: Json = {}) => (here ? send(method, params, id) : Promise.reject(new BrowserGone(`${method}: the page has ended`)))
+      return {
+        call,
+        async run(work, ...input) {
+          // What it finds comes back as text: the browser refuses to send an object that holds very many others.
+          const { result, exceptionDetails } = await call('Runtime.evaluate',
+            { expression: `(async () => { const document = ${DOCUMENT}\n${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
+          if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+          return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never
+        },
+        once(method) {
+          const heard = new Promise<Json>((resolve, reject) => {
+            const mark = ++next, stop = listen(id, method, m => { stop(); waiting.delete(mark); resolve(m.params ?? {}) })
+            waiting.set(mark, { method, sessionId: id, resolve, reject })
+          })
+          // Whoever asked can have given up by the time that the browser ends.
+          heard.catch(() => undefined)
+          return heard
+        },
+        on: (method, heard) => { listen(id, method, m => heard(m.params ?? {})) },
+        async close() {
+          for (const key of [...listeners.keys()]) if (key.startsWith(`${id} `)) listeners.delete(key)
+          // One of a browser that has ended is closed already.
+          await send('Target.disposeBrowserContext', { browserContextId }).catch((problem: unknown) => { if (!(problem instanceof BrowserGone)) throw problem })
+        },
+      }
+    },
+    async programs() {
+      const { processInfo } = await send('SystemInfo.getProcessInfo', {}) as { processInfo: { id: number }[] }
+      return processInfo.map(p => p.id)
+    },
+    async close() {
+      // Its profile is thrown away, so it has nothing to save. Asked to end by
+      // itself on a machine with 500 programs waiting, it had not after 27 minutes.
+      child.kill('SIGKILL')
+      await gone
+      await cleared
+    },
+  }
+}

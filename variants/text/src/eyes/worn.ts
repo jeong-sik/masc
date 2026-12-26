@@ -1,0 +1,214 @@
+// What every element wears: the rules of the style sheets that apply to it, and
+// what they come to. A change of a drawing is told and explained with this.
+// Runs inside the laid-out page.
+import type { Placed } from './nodes.ts'
+import { type Rule, readRules } from './rules.ts'
+
+type Style = Readonly<Record<string, string>>
+
+/** Elements that look alike share one. */
+export interface Dress {
+  /** What the styles come to, without what every element begins with. Spaces of letters and lines are in em. */
+  readonly style: Style
+  /** The same of what the styles draw before and after what is inside it, with how large that is and how far it is put aside. */
+  readonly before?: Style
+  readonly after?: Style
+  /** Places in the list of rules that apply to it, or to something without a mark inside it. */
+  readonly rules: readonly number[]
+}
+
+/** In px of the page. */
+export type Line = readonly [left: number, right: number, baseline: number]
+
+export interface Look {
+  /** Its place in the list of dresses. */
+  readonly dress: number
+  readonly attributes: Readonly<Record<string, string>>
+  /** The parts that drew it, the outer one first, when it is the outermost element of one. */
+  readonly of?: readonly string[]
+  /** What such a part was given: its attributes, and its words under an empty name. */
+  readonly given?: Readonly<Record<string, string>>
+  /** All of its own words, where `Placed` holds only the first of them. */
+  readonly words?: string
+  /** What is written in it without a mark, such as a line break or the strokes of a drawing, as a hash. */
+  readonly inner?: string
+  /** How those strokes are painted, as another. */
+  readonly paints?: string
+  /** The custom properties that are named in the markup inside it, where no element has a mark. */
+  readonly uses?: readonly string[]
+  /** Where the first line of its own words stands. */
+  readonly line?: Line
+  /** What `Placed` says of all others, for one that has no box itself, such as by `display: contents`. */
+  readonly bare?: Pick<Placed, 'tag' | 'within'>
+}
+
+export interface Worn {
+  readonly rules: readonly Rule[]
+  readonly dresses: readonly Dress[]
+  /** By the mark of the element. The page itself has two, `html` and `body`. */
+  readonly looks: Readonly<Record<string, Look>>
+}
+
+/** The attributes hold the mark of an element, the parts that draw it, and what the inner one was given. */
+export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
+  const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
+  // What an element begins with. What it comes to is kept where it is something else.
+  const LETTERS: Record<string, string> = {
+    'color': '', 'font-family': '', 'font-size': '', 'font-weight': '400', 'font-style': 'normal', 'font-stretch': '100%',
+    'font-variation-settings': 'normal', 'font-feature-settings': 'normal', 'font-variant-numeric': 'normal', 'font-variant-caps': 'normal',
+    'line-height': 'normal', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-indent': '0px', 'text-align': 'start', 'text-transform': 'none',
+    'text-decoration-line': 'none', 'text-decoration-style': 'solid', 'text-decoration-thickness': 'auto', 'text-underline-offset': 'auto', 'text-shadow': 'none',
+    'writing-mode': 'horizontal-tb', 'white-space-collapse': 'collapse', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
+    '-webkit-text-stroke-width': '0px',
+  }
+  const PAINT: Record<string, string> = {
+    'background-color': '', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
+    'border-image-source': 'none', 'box-shadow': 'none', 'display': 'block', 'position': 'static', 'float': 'none', 'opacity': '1', 'visibility': 'visible', 'z-index': 'auto',
+    'rotate': 'none', 'scale': 'none', 'zoom': '1', 'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal',
+    'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible',
+  }
+  const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color'])
+  const PAINTS = [
+    'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stop-color',
+    'opacity', 'transform', 'rotate', 'display',
+  ]
+
+  const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
+  const drawn = (css: string) => { cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1); return [...cell.getImageData(0, 0, 1, 1).data] }
+  const read = new Map<string, string>()
+  const hex = (css: string): string => {
+    let known = read.get(css)
+    if (known === undefined) {
+      const share = drawn(css)[3]!, solid = share === 255
+      // Of a colour that lets much through a canvas keeps a few steps only, so it is read from the same text without its share, as in nodes.ts.
+      const rgb = drawn(solid ? css : css.replace(/(?:,| \/) [\d.]+\)$/, ')')).slice(0, 3)
+      known = share === 0 ? '' : `#${[...rgb, ...(solid ? [] : [share])].map(v => v.toString(16).padStart(2, '0')).join('')}`
+      read.set(css, known)
+    }
+    return known
+  }
+  const hash = (text: string): string => {
+    let h = 0x811c9dc5, k = 0
+    for (let i = 0; i < text.length; i++) { h = Math.imul(h ^ text.charCodeAt(i), 0x01000193); k = Math.imul(k ^ h, 0x5bd1e995) + i | 0 }
+    return (h >>> 0).toString(36) + (k >>> 0).toString(36)
+  }
+  /** A long value is known by its hash. As somebody wrote it, it stays whole but for the bytes of a picture: it names what it is made of. */
+  const short = (value: string) => (value.length > LONG ? `${value.slice(0, LONG / 4)}… ${hash(value)}` : value)
+  const whole = (value: string) => value.replace(/data:[^"')\s]{100,}/g, picture => `${picture.slice(0, LONG / 4)}… ${hash(picture)}`)
+
+  const comes = (s: CSSStyleDeclaration, worded: boolean): Record<string, string> => {
+    const style: Record<string, string> = {}, size = parseFloat(s.fontSize)
+    for (const [property, begins] of Object.entries(worded ? { ...LETTERS, ...PAINT } : PAINT)) {
+      let is = s.getPropertyValue(property)
+      if (HUES.has(property)) is = hex(is)
+      else if (IN_EM.has(property) && is.endsWith('px') && is !== begins) is = `${Math.round((parseFloat(is) / size) * 1000) / 1000}em`
+      if (is !== begins) style[property] = short(is)
+    }
+    /** What is the same on all sides is told once. */
+    const around = (name: string, sides: readonly string[], one: (side: string) => string, plain: string) => {
+      const all = sides.map(one)
+      if (all.every(v => v === all[0])) { if (all[0] !== plain) style[name] = all[0]! }
+      else sides.forEach((side, i) => { if (all[i] !== plain) style[`${name}-${side}`] = all[i]! })
+    }
+    around('border', ['top', 'right', 'bottom', 'left'], side => {
+      const line = s.getPropertyValue(`border-${side}-style`), width = s.getPropertyValue(`border-${side}-width`)
+      return line === 'none' || width === '0px' ? 'none' : `${width} ${line} ${hex(s.getPropertyValue(`border-${side}-color`)) || 'transparent'}`
+    }, 'none')
+    around('radius', ['top-left', 'top-right', 'bottom-right', 'bottom-left'], corner => s.getPropertyValue(`border-${corner}-radius`), '0px')
+    if (s.outlineStyle !== 'none') style['outline'] = `${s.outlineWidth} ${s.outlineStyle} ${hex(s.outlineColor)}`
+    if (worded && s.textDecorationLine !== 'none') style['text-decoration-color'] = hex(s.textDecorationColor)
+    if (worded && s.webkitTextFillColor !== s.color) style['-webkit-text-fill-color'] = hex(s.webkitTextFillColor)
+    if (s.display === 'list-item' && s.listStyleType !== 'none') style['list-style-type'] = s.listStyleType
+    // Where it lies says where it was moved to. Only how it is turned and stretched is part of its look.
+    const turned = /^matrix\(([^,]+, [^,]+, [^,]+, [^,]+),/.exec(s.transform)?.[1]
+    if (turned && turned !== '1, 0, 0, 1') style['transform'] = turned
+    return style
+  }
+
+  const { rules, applied } = readRules(MARK, whole), range = document.createRange()
+  const tenth = (n: number) => Math.round(n * 10) / 10
+  /** The first line of its own words, measured as `words.ts` does. */
+  const lineOf = (e: Element, s: CSSStyleDeclaration): Line | undefined => {
+    const words = [...e.childNodes].find((n): n is Text => n instanceof Text && !!n.data.trim())
+    if (!words || s.writingMode !== 'horizontal-tb') return undefined
+    range.selectNodeContents(words)
+    const line = [...range.getClientRects()].find(r => r.width > 0)
+    if (!line) return undefined
+    cell.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
+    const m = cell.measureText('x'), tall = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent, TURNED = 0.1
+    if (Math.abs(line.height - tall) > tall * TURNED) return undefined
+    return [tenth(line.left + scrollX), tenth(line.right + scrollX), tenth(line.top + scrollY + m.fontBoundingBoxAscent)]
+  }
+  const dresses: Dress[] = [], placeOf = new Map<string, number>()
+  const dressed = (dress: Dress): number => {
+    const key = JSON.stringify(dress), at = placeOf.get(key) ?? dresses.length
+    if (at === dresses.length) { dresses.push(dress); placeOf.set(key, at) }
+    return at
+  }
+  /** How far the styles put something aside that has no box to be measured. */
+  const aside = (s: CSSStyleDeclaration) => {
+    const to = new DOMMatrix(s.transform === 'none' ? '' : s.transform), free = s.position !== 'static', px = (value: string) => parseFloat(value) || 0
+    return { x: `${tenth(px(s.marginLeft) + (free ? px(s.left) : 0) + to.e)}px`, y: `${tenth(px(s.marginTop) + (free ? px(s.top) : 0) + to.f)}px` }
+  }
+  const beside = (e: Element, side: '::before' | '::after') => {
+    const s = getComputedStyle(e, side)
+    if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return {}
+    return { [side.slice(2)]: { content: whole(s.content), width: s.width, height: s.height, ...aside(s), ...comes(s, /[^"'\s]/.test(s.content)) } }
+  }
+  const UNSEEN = /^(style|script|template)$/
+  /** What stands in each element without a mark of its own. */
+  const unmarked = new Map<Element, Element[]>()
+  for (const c of document.body.querySelectorAll(`:not([${MARK}])`)) {
+    if (UNSEEN.test(c.localName)) continue
+    const e = c.closest(`[${MARK}]`), all = e && unmarked.get(e)
+    if (all) all.push(c)
+    else if (e) unmarked.set(e, [c])
+  }
+  /** Its words are not those of what holds it. */
+  const apart = (n: Node) => !(n instanceof Element) || n.hasAttribute(MARK) || UNSEEN.test(n.localName) || n === document.head || n === document.body
+  /** The words that are written in an element itself, or in one that the browser added to it, such as tbody. */
+  const wordsIn = (e: Element): string => {
+    const left: Node[] = [e]
+    let text = ''
+    for (let next = left.pop(); next; next = left.pop()) {
+      if (next instanceof Text) text += next.data
+      else if (next !== e && apart(next)) text += ' '
+      else for (let i = next.childNodes.length; i--;) left.push(next.childNodes[i]!)
+    }
+    return text.replace(/\s+/g, ' ').trim()
+  }
+  /** How something without a mark is painted. */
+  const paint = (e: Element) => {
+    const s = getComputedStyle(e), lettered = e.localName === 'text' || e.localName === 'tspan'
+    return [...PAINTS, ...(lettered ? ['font-size', 'font-family', 'font-weight'] : [])].map(p => s.getPropertyValue(p)).join(' ')
+  }
+  /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. */
+  const attributesOf = (e: Element) => e.getAttributeNames().map(name => [name, e.getAttribute(name) ?? ''] as const)
+  /** And how it is written. */
+  const source = (e: Element) => [e.localName, ...attributesOf(e).map(a => a.join('=')), e.childElementCount ? '' : e.textContent].join(' ')
+  const kept = (all: readonly (readonly [string, string])[]): Record<string, string> => Object.fromEntries(all.map(([name, value]) => [name, whole(value)]))
+  const looks: Record<string, Look> = {}
+  for (const e of [document.documentElement, document.body, ...document.body.querySelectorAll(`[${MARK}]`)]) {
+    const mark = e.getAttribute(MARK) ?? e.localName, s = getComputedStyle(e), svg = e.localName === 'svg'
+    // A part whose markup begins with several elements is one thing; the first one speaks for it.
+    if (looks[mark]) continue
+    const inner = unmarked.get(e) ?? [], own = svg ? '' : wordsIn(e)
+    const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
+    const of = e.getAttribute(OF), given = e.getAttribute(GIVEN), line = own ? lineOf(e, s) : undefined
+    const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    looks[mark] = {
+      dress: dressed({ style: comes(s, !!own), ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
+      attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, GIVEN, 'data-eyes'].includes(name))),
+      ...(of ? { of: of.split(' ') } : {}),
+      ...(given ? { given: kept(Object.entries(JSON.parse(given) as Record<string, string>)) } : {}),
+      ...(own.length > MOST_WORDS ? { words: own } : {}),
+      ...(uses.length ? { uses } : {}),
+      ...(line ? { line } : {}),
+      ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined } } : {}),
+      ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
+      ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),
+    }
+  }
+  return { rules, dresses, looks }
+}
+readWorn.uses = [readRules]

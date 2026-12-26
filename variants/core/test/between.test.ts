@@ -1,0 +1,43 @@
+// What is measured beside what was asked for: other widths, and empty places.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { between, turnsIn } from '../src/between.ts'
+import { largestRoom } from '../src/eyes/room.ts'
+import { nameOf, readFrame } from '../src/frames.ts'
+import { decided } from './decided.ts'
+import { drawing, start } from './program.ts'
+
+test('a condition of the screen tells after which width the page changes', () => {
+  assert.deepEqual(turnsIn(['@media (min-width: 900px)', '@media (width >= 900px)', '@media (width < 900px)', '@media (900px > width)']), [899])
+  assert.deepEqual(turnsIn(['@media (max-width: 40em)', '@media (width <= 640px)', '@media (width > 640px)']), [640])
+  assert.deepEqual(turnsIn(['@media (400px <= width <= 700px) @supports (color: red)']), [399, 700])
+  assert.deepEqual(turnsIn(['@container (min-width: 500px)', '@media (prefers-color-scheme: dark)', '@media (min-height: 700px)', '']), [])
+})
+
+test('a page is measured where it changes and at the narrowest of its screens, and a poster only as it is', () => {
+  const { values } = decided('foundation a\nscreen = 360px..1440px')
+  const at = (asked: string, ...conditions: string[]) => between(asked.split(',').map(f => readFrame(f)!), conditions, values).map(nameOf)
+  assert.deepEqual(at('390,1440', '@media (min-width: 900px)'), ['360', '900', '899'])
+  assert.deepEqual(at('390 dark', '@media (min-width: 900px)'), ['360 dark'])
+  assert.deepEqual(at('360,1440', '@media (min-width: 1440px)', '@media (max-width: 300px)'), ['1439'])
+  assert.deepEqual(at('1080x1350', '@media (min-width: 900px)'), [])
+})
+
+test('the largest empty place is found beside things and between them', () => {
+  const width = 64, height = 48, data = new Uint8Array(width * height * 3).fill(9)
+  const paint = (x: number, y: number, w: number, h: number) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) data[(j * width + i) * 3] = 200 + (i % 3) }
+  paint(0, 0, 64, 9)
+  paint(0, 9, 20, 39)
+  paint(40, 40, 1, 1)
+  assert.deepEqual(largestRoom({ width, height, channels: 3, data }), { x: 24, y: 16, width: 40, height: 24 })
+})
+
+test('a page that breaks only where nobody looked is told so', { ...drawing, timeout: 120_000 }, async t => {
+  const { hello, told, draft } = await start(t)
+  await hello()
+  const page = '<style>@media (min-width:900px){.row{display:flex} .row p{flex:none;width:400px}}</style><div class="row"><p>하나</p><p>둘</p><p>셋째 줄에는 긴 말이 들어 있습니다</p></div>'
+  const { bounds, frames, notes } = await told({ ask: 'draw', draft: await draft(page), frames: ['390', '1440'], brief: '' })
+  assert.deepEqual(frames.map(f => f.name), ['390', '1440'])
+  assert.ok(notes.some(n => /measured without a picture too: 899, 900/.test(n)), notes.join('\n'))
+  assert.ok(bounds.some(b => b.readings.some(r => r.say?.startsWith('900: '))), JSON.stringify(bounds.map(b => b.readings.map(r => r.say))))
+})

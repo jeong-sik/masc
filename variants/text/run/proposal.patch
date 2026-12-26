@@ -1,0 +1,235 @@
+diff -ru before/tools/design/src/difference/beyond.ts after/tools/design/src/difference/beyond.ts
+--- before/tools/design/src/difference/beyond.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/beyond.ts	2026-12-26 18:02:16
+@@ -17,7 +17,7 @@
+       const column = stacked.filter(b => !h || of(b.thing).includes(h))
+       if (column.length < 2) continue
+       const furthest = column.reduce((most, b) => (b.ends > most.ends ? b : most)), far = a.ends - furthest.ends
+-      return far >= SEEN && a.ended <= Math.max(...column.map(b => b.ended)) + ALIGNED ? [{ side: 'right', a: a.thing, b: furthest.thing, far, more: 0, beyond: true }] : []
++      return far >= SEEN && a.ended <= Math.max(...column.map(b => b.ended)) + ALIGNED ? [{ side: 'right', a: a.thing, b: furthest.thing, both: Math.abs(furthest.ends - furthest.ended) > ALIGNED, far, more: 0, beyond: true }] : []
+     }
+     return []
+   })
+diff -ru before/tools/design/src/difference/causes.ts after/tools/design/src/difference/causes.ts
+--- before/tools/design/src/difference/causes.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/causes.ts	2026-12-26 18:06:40
+@@ -26,7 +26,7 @@
+ }
+ 
+ /** What the rules of a sheet are called, since they have no mark. Those of a part are called by its name. */
+-export const STYLES = '<style>', PAGE = 'page'
++export const STYLES = '<style>', PAGE = '<page>'
+ export const partKey = (part: string): string => `<${part}>`
+ 
+ /** The properties that are asked for. An answer is kept by the function itself, so the same question comes with the same one. */
+@@ -95,7 +95,7 @@
+ interface Root { readonly keys: ReadonlySet<string>; readonly rules: ReadonlySet<Rule> }
+ 
+ /** `typed` when the sheet was typed anew: then its rules are the page's. */
+-export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around }: Wrote): Causes {
++export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around, moving }: Wrote): Causes {
+   const known = Object.keys({ ...after.names, ...before.names }), names = known.filter(name => before.names[name]?.is !== after.names[name]?.is)
+ 
+   const old = before.worn.rules, now = after.worn.rules, both = sameRules(old, now), then = new Map([...both].map(([b, a]) => [a, b]))
+@@ -146,6 +146,25 @@
+   for (let more = true; more;) more = made.map(([name, value]) => add(name, uses(value))).some(Boolean)
+   const plays = [...roots.keys()].filter(name => name.startsWith(FRAMES))
+ 
++  /** Custom properties with those that they are made of, wherever that is written. */
++  const madeOf = (names: Iterable<string>): ReadonlySet<string> => {
++    const all = new Set(names)
++    for (const name of all) for (const [other, value] of made) if (other === name) for (const n of named(value)) all.add(n)
++    return all
++  }
++  /** The custom properties that an element sets for what it holds, by its rules and by its own style. Which of several wins is not asked. */
++  const setting = (one: One | undefined, all: readonly Rule[]): Record<string, string> => {
++    const found: Record<string, string> = {}, every = [...(one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r.sets] : [] }), inline(one)]
++    for (const sets of every) for (const [property, value] of Object.entries(sets)) if (custom(property)) found[property] = `${found[property] ?? ''} ${value}`
++    return found
++  }
++  const handing = new Map<Thing, ReadonlySet<string>>()
++  const hands = (t: Thing): ReadonlySet<string> => {
++    const known = handing.get(t) ?? new Set(differing(setting(t.was, old), setting(t.is, now)).map(s => s.property))
++    handing.set(t, known)
++    return known
++  }
++
+   const taken = new Map<RuleChange, ReadonlySet<string>>()
+   /** The properties that a changed rule sets otherwise, side by side. */
+   const sides = (change: RuleChange): ReadonlySet<string> => {
+@@ -175,8 +194,10 @@
+     }
+     // Something of it is read from the markup, or by the room in one of those that hold it.
+     let turned = false, anywhere = false, measured = false
++    const asks = new Set<string>()
+     const value = (property: string, text: string) => {
+       take(uses(text))
++      for (const name of named(text)) asks.add(name)
+       if (property.startsWith('animation')) take(plays.filter(p => text.split(/[\s,]+/).includes(p.slice(FRAMES.length))).flatMap(p => roots.get(p) ?? []))
+       measured ||= IN_CONTAINER.test(text)
+       turned ||= /\battr\(/.test(text)
+@@ -204,6 +225,11 @@
+     if (turned) for (const k of around(thing, anywhere)) found.add(k)
+     // Strokes without a mark name their colours themselves.
+     if (such('fill')) take(uses([...(was?.look.uses ?? []), ...(is?.look.uses ?? [])].join(' ')))
++    // A custom property comes from the nearest that sets it. It is another one where that is written otherwise, or where something was moved.
++    if (asks.size) {
++      const all = madeOf(asks)
++      for (const h of [thing, ...above(thing)]) { const written = own(h); if (written !== undefined && (moving(h) || [...hands(h)].some(name => all.has(name)))) found.add(written) }
++    }
+     if (measured) for (const h of above(thing)) for (const k of [`${h.mark} w`, `${h.mark} h`, ...of(h, inner)]) found.add(k)
+     return found
+   }
+diff -ru before/tools/design/src/difference/edges.ts after/tools/design/src/difference/edges.ts
+--- before/tools/design/src/difference/edges.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/edges.ts	2026-12-26 18:02:16
+@@ -59,6 +59,8 @@
+   /** The one that stayed. */
+   readonly b: Thing
+   readonly far: number
++  /** Whether that one lies elsewhere too. */
++  readonly both: boolean
+   /** How many went with it. */
+   readonly more: number
+   readonly beyond?: true
+diff -ru before/tools/design/src/difference/lines.ts after/tools/design/src/difference/lines.ts
+--- before/tools/design/src/difference/lines.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/lines.ts	2026-12-26 18:06:02
+@@ -35,12 +35,12 @@
+ }
+ 
+ function grew(steps: readonly (Step | undefined)[], side: string, more: string, less: string): string[] {
+-  const [one] = steps, by = steps.map(delta)
++  const own = steps.flatMap(s => (s ? [s] : [])), [one] = own, by = own.map(delta)
+   if (!one) return []
+   // Those that were alike and are alike are told by what they are.
+-  if (steps.every(s => s && step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
++  if (own.length === steps.length && own.every(s => step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
+   const way = by.every(n => n > 0) ? more : by.every(n => n < 0) ? less : `${more} or ${less}`
+-  return [`${between(by)} ${way}`]
++  return [`${own.length < steps.length ? 'some ' : ''}${between(by)} ${way}`]
+ }
+ 
+ function said(whats: readonly What[]): string {
+@@ -148,7 +148,7 @@
+ const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
+ 
+ export function lines(frames: readonly Framed[]): Changed[] {
+-  const found = new Map<string, Line>(), speaks = new Map<string, Line>(), order = new Map(frames[0]?.laid.things.map((t, i) => [t.mark, i]))
++  const found = new Map<string, Line>(), speaks = new Map<string, Line>(), order = new Map(frames[0]?.laid.things.map((t, i) => [t.mark, i])), then = new Map(Object.keys(frames[0]?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i]))
+   const parted = frames.flatMap(framed => groupsOf(framed).map(group => {
+     const { frame } = framed, id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size
+     const line = found.get(id) ?? { ...group, at, said: new Map<Kind, Map<string, string>>(), because: new Set<string>() }
+@@ -166,7 +166,7 @@
+   const named = (things: readonly Thing[]): string => {
+     if (things.length === 1) return called(things[0]!)
+     const gone = things.every(t => !t.is), names = things.map(t => (gone ? t.was!.mark : t.mark))
+-    const told = marks(names, gone ? new Map(names.map((mark, i) => [mark, i])) : order)
++    const told = marks(names, gone ? then : order)
+     return /^\S+ to \S+$/.test(told) && !gone ? `${things.length} elements from ${told}` : `${things.length} elements (${told}${gone ? ' before' : ''})`
+   }
+   const first = (a: Line, b: Line) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.at - b.at
+diff -ru before/tools/design/src/difference/lost.ts after/tools/design/src/difference/lost.ts
+--- before/tools/design/src/difference/lost.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/lost.ts	2026-12-26 18:02:16
+@@ -89,7 +89,7 @@
+         if (!best) return
+         const { a, b } = best, [mine, other] = chain.apart(a.thing, b.thing), blocks = [mine, other].map(c => c.at(-1)!.mark).sort().join(' ')
+         const deep = (mine.length + other.length) * SIDES[along].length + rank, known = found.get(blocks)
+-        if (!known || deep < known.deep) found.set(blocks, { one: { side, a: a.thing, b: b.thing, far: is(a) - is(b), more: movers.length - 1 }, deep })
++        if (!known || deep < known.deep) found.set(blocks, { one: { side, a: a.thing, b: b.thing, both: Math.abs(is(b) - at(b, 'was')) > ALIGNED, far: is(a) - is(b), more: movers.length - 1 }, deep })
+       })
+     }
+   })
+@@ -104,7 +104,8 @@
+     if (!known && !(one.side === 'right' && out.some(o => o.a === one.a))) told.push(one)
+   }
+ 
+-  const names = new Set(causes.names.map(n => n.name))
++  // A colour, a shadow or a curve moves nothing.
++  const names = new Set(causes.names.filter(({ was, is }) => /^(number|face)$/.test((is ?? was)!.kind)).map(n => n.name))
+   /** What was done to an element itself that can have moved its edges. */
+   const itself = (t: Thing, along: Along): string[] => [...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key))
+ 
+@@ -112,7 +113,7 @@
+   const inner = (t: Thing) => t.mark.replace(/^[^/]*/, ''), place = (t: Thing) => t.mark.replace(/\/.*$/, '')
+   const alike = Map.groupBy([...out, ...told], one => (inner(one.a) && place(one.a) === place(one.b) ? `${one.side} ${inner(one.a)} ${inner(one.b)} ${Math.round(one.far)}` : one))
+   return [...alike.values()].map((all): Finding => {
+-    const [one, ...others] = all, two = all.flatMap(({ a, b, side }) => [a, b].map(thing => ({ thing, along: axisOf(side) })))
++    const [one, ...others] = all, two = all.flatMap(({ a, b, both, side }) => (both ? [a, b] : [a]).map(thing => ({ thing, along: axisOf(side) })))
+     const { side, a, b, far, more, beyond } = one!, [edge, on, back] = SAID[side], pair = [a, b].sort((x, y) => order.get(x)! - order.get(y)!).map(t => t.mark)
+     const many = more ? `and ${more} more are` : 'is', also = others.length ? `, and so in ${others.length} more place${others.length > 1 ? 's' : ''}` : ''
+     return {
+diff -ru before/tools/design/src/difference/shifted.ts after/tools/design/src/difference/shifted.ts
+--- before/tools/design/src/difference/shifted.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/shifted.ts	2026-12-26 18:02:16
+@@ -129,7 +129,9 @@
+     // Something before it that ends as much further on as it begins has pushed it.
+     const first = inside(above).filter(s => s !== t && SIDES.every(side => earlier(s, side)))
+     const pushing = first.filter(s => Math.abs(by(s, axis.at) + by(s, axis.size) - far) < SAME)
+-    if (pushing.length) return { hangs: [], parts: pushing.flatMap(s => ends(s, axis)) }
++    // Each of them hangs on the ones before it, so the furthest speaks for all.
++    const furthest = pushing.reduce((most, s) => Math.max(most, end(s, 'is', axis)), -Infinity)
++    if (pushing.length) return { hangs: [], parts: pushing.filter(s => end(s, 'is', axis) > furthest - 1).flatMap(s => ends(s, axis)) }
+     // Or it is as far as the last thing before it went, and what is new or gone between the two.
+     const came = strangers(above, axis).filter(s => earlier(s, 'was') !== earlier(s, 'is'))
+     const last = first.reduce<Thing | undefined>((most, s) => (!most || end(s, 'is', axis) > end(most, 'is', axis) ? s : most), undefined)
+diff -ru before/tools/design/src/difference/wrote.ts after/tools/design/src/difference/wrote.ts
+--- before/tools/design/src/difference/wrote.ts	2026-12-26 17:36:36
++++ after/tools/design/src/difference/wrote.ts	2026-12-26 18:02:16
+@@ -52,9 +52,9 @@
+ const isBoth = (t: Thing | undefined): t is Both => !!t?.was && !!t.is
+ 
+ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid, typed: boolean): Wrote {
+-  const byMark = new Map(things.flatMap(t => (t.is ? [[t.is.mark, t] as const] : []))), findings: Finding[] = []
+-  /** The element whose part draws this one. The outermost one of a part stands for the element that asked for it. */
+-  const askedBy = ({ is, was }: Thing) => { const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/'); return at < 0 ? undefined : byMark.get(mark.slice(0, at)) }
++  const findings: Finding[] = [], byMark = { was: new Map(things.flatMap(t => (t.was ? [[t.was.mark, t] as const] : []))), is: new Map(things.flatMap(t => (t.is ? [[t.is.mark, t] as const] : []))) }
++  /** The element whose part draws this one. The outermost one of a part stands for the element that asked for it. What is gone has its mark from before. */
++  const askedBy = ({ is, was }: Thing) => { const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/'); return at < 0 ? undefined : byMark[is ? 'is' : 'was'].get(mark.slice(0, at)) }
+   const partOf = (t: Thing | undefined) => (t?.is ?? t?.was)?.look.of?.at(-1)
+   const given = (t: Thing | undefined): t is Both => isBoth(t) && !same(t.was.look.given, t.is.look.given)
+   /** Who put it where it is: the part that it is drawn by, or the sheet. */
+@@ -110,13 +110,15 @@
+     roomy.add(t)
+     const by = put(t), [one, ...more] = passed
+     other.set(t, by === PAGE ? t.mark : by)
+-    if (one && !more.length && by === t.mark) {
+-      swapped.add(one)
+-      findings.push({ ...told(t, by), or: [one.mark], what: { text: `and ${called(one)} changed places` } })
++    // Any of those that it passed can be the one that was moved.
++    const or = by === t.mark ? passed.map(o => o.mark) : []
++    if (or.length) for (const o of passed) swapped.add(o)
++    if (one && !more.length && or.length) {
++      findings.push({ ...told(t, by), or, what: { text: `and ${called(one)} changed places` } })
+       continue
+     }
+     const past = passed.length > 2 ? `${passed.length} others` : listed(passed.map(called))
+-    findings.push({ ...told(t, by), what: { text: one ? `was moved past ${past}` : 'was moved in the page' } })
++    findings.push({ ...told(t, by), or, what: { text: one ? `was moved past ${past}` : 'was moved in the page' } })
+   }
+ 
+   // -- What stands in those that were there and still are. --
+diff -ru before/tools/design/src/nodes.ts after/tools/design/src/nodes.ts
+--- before/tools/design/src/nodes.ts	2026-12-26 17:36:36
++++ after/tools/design/src/nodes.ts	2026-12-26 18:02:16
+@@ -272,7 +272,7 @@
+   return { ok: true, value: {
+     sheet: last.source, parts: parts.map(({ name }) => ({ name, text: texts.get(name)!.source })), marks,
+     edited: [
+-      ...(wrote.get('') === writes.get('') ? [] : ['page']), ...(styles(first) === styles(last) ? [] : ['<style>']),
++      ...(wrote.get('') === writes.get('') ? [] : ['<page>']), ...(styles(first) === styles(last) ? [] : ['<style>']),
+       ...all.map(e => e.mark).filter(mark => { const before = was.get(mark); return before === undefined || moved.has(before) || wrote.get(before) !== writes.get(mark) }),
+       ...first.left.filter(e => !left.has(e.mark)).map(e => `was ${e.mark}`),
+       ...touched.flatMap(([, { part }]) => (part === undefined ? [] : [`<${part}>`])),
+--- before/tools/design/cli.ts	2026-12-26 17:36:36
++++ after/tools/design/cli.ts	2026-12-26 18:06:02
+@@ -131,7 +131,7 @@
+ async function versionOf(draft: Draft, change: string): Promise<Version> {
+   const foundation = values.after ? await decidedAt(values.after) : draft.foundation, [was, is] = [draft.foundation?.values, foundation?.values]
+   const names = [...new Set([...was?.keys() ?? [], ...is?.keys() ?? []])].filter(name => was?.get(name)?.text !== is?.get(name)?.text)
+-  if (!change.startsWith('[')) return { draft: { ...draft, html: await readFile(change, 'utf8'), foundation }, marks: undefined, edited: [...names, 'page'] }
++  if (!change.startsWith('[')) return { draft: { ...draft, html: await readFile(change, 'utf8'), foundation }, marks: undefined, edited: [...names, '<page>'] }
+   const done = edit(draft.html, draft.parts.map(({ name, html }) => ({ name, text: html })), editsIn(change))
+   if (!done.ok) return stop(`change ${done.edit + 1}: ${done.why}`)
+   const { sheet, parts, marks, edited } = done.value

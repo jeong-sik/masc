@@ -1,0 +1,293 @@
+// What the add-on asks of this program, and what it answers: one JSON object a
+// line, each way. A question has an id of its own and answers come in any
+// order. The program remembers nothing between two questions. A question names
+// every text that it needs by the SHA-256 of its bytes, so asking again after a
+// lost answer or a killed process is harmless.
+//
+// This side measures and never decides. It hands over every number that it
+// found with the bound it is held to, also where all is well. Whether a promise
+// is kept, whether a drawing has a fault, what of a change nobody asked for,
+// which order the names are computed in, what a crossing takes and which number
+// a draft gets is the add-on's to say.
+import type { Sort } from './foundation.ts'
+import type { Loss } from './loss.ts'
+import type { Share } from './share.ts'
+
+export const PROTOCOL = 1
+
+/** The SHA-256 of some bytes, in 64 small hex digits. */
+export type Sha = string
+
+// -- What a draft is made of. --
+
+export interface Line {
+  /** The name that it decides, or what a promise is about: `keep contrast(ink, paper)`. */
+  readonly key: string
+  readonly sort: Sort
+  /** Names that have to have a value before this one. */
+  readonly needs: readonly string[]
+  /** The whole line as it was written, without its indent. */
+  readonly text: string
+  /** Why it cannot be read. A draft that holds such a line is kept and not drawn. */
+  readonly wrong?: string
+}
+
+export interface Foundation {
+  readonly name: string
+  readonly about?: string
+  readonly lines: readonly Line[]
+}
+
+export interface Piece { readonly name: string; readonly text: Sha }
+export interface Picture { readonly name: string; readonly type: string; readonly bytes: Sha }
+
+export interface Draft {
+  readonly lang: string
+  /** Left out for a page that decides everything in its own styles. */
+  readonly foundation?: Foundation
+  /** The names of the foundation, each after the names that it needs. */
+  readonly order: readonly string[]
+  readonly sheet: Sha
+  readonly parts: readonly Piece[]
+  readonly pictures: readonly Picture[]
+}
+
+// -- Questions. --
+
+export interface Hello {
+  readonly ask: 'hello'
+  readonly protocol: number
+  /** Whole paths. The add-on writes `kept`, this program writes the others. */
+  readonly kept: string
+  readonly drawn: string
+  readonly fonts: string
+  readonly browser?: string
+}
+
+/** Reads a whole foundation. */
+export interface ReadFoundation { readonly ask: 'read'; readonly text: string }
+
+/**
+ * Reads the lines that change a foundation: `name = value` decides a name or
+ * decides it anew, `drop name` and `drop keep sizes` take a line out. A new
+ * name stands under a heading, as in a foundation.
+ */
+export interface ReadChanges { readonly ask: 'changes'; readonly text: string; readonly known: readonly { readonly key: string; readonly sort: Sort }[] }
+export type Change = { readonly set: Line } | { readonly drop: string }
+
+/** Reads the sizes that a design is drawn at, as somebody wrote them. */
+export interface ReadFrames { readonly ask: 'frames'; readonly frames: readonly string[] }
+
+/** The markup of an element of a sheet, or of one that a part draws there, such as e12/e3. */
+export interface ReadElement { readonly ask: 'element'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly mark: string }
+
+/** One change of the sheet or of a part. All of them are made, or none. */
+export type SheetEdit =
+  /** Exact text that stands once in `in`: an element such as e12, a part, or the whole sheet. */
+  | { readonly in?: string; readonly old: string; readonly new: string }
+  | { readonly put: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
+  | { readonly move: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
+  | { readonly remove: string }
+/** Without an edit the texts come back as they are, and every mark stands for itself. */
+export interface EditSheet { readonly ask: 'edit'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly edits: readonly SheetEdit[] }
+
+/** Brings the fonts of a draft into the folder. No other question reaches the network. */
+export interface FetchFonts { readonly ask: 'fonts'; readonly draft: Draft }
+
+export interface DrawDraft {
+  readonly ask: 'draw'
+  readonly draft: Draft
+  /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
+  readonly frames: readonly string[]
+  /** What was asked for. It is there for telling what the page says and nobody asked for, which this program does not do yet. */
+  readonly brief: string
+}
+
+/** What came out otherwise in the second of two drawings, and what each change hangs on. */
+export interface Differ {
+  readonly ask: 'differ'
+  /** The facts of the frames that both were drawn at, in the same order. */
+  readonly before: readonly Sha[]
+  readonly after: readonly Sha[]
+  /** The marks of elements that are in both, as [before, after]. Left out when the sheet was typed anew. */
+  readonly marks?: readonly (readonly [string, string])[]
+}
+
+/** What lies at a place of a drawing that somebody pointed at. */
+export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
+
+/** What a page looks like while something happens to one of its elements. */
+export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabled' | 'wrong'
+/** What a page looks like with content that its author did not think of. */
+export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
+
+/** A drawing, or a part of it at its own size or larger. */
+export interface Look {
+  readonly ask: 'look'
+  readonly draft: Draft
+  readonly frame: string
+  /** An element such as e12. Left out for the whole drawing. */
+  readonly at?: string
+  readonly scale: 1 | 2
+  readonly state?: State
+  readonly stress?: Stress
+  /** Milliseconds after the page has opened. Several make a strip. Left out for the page at rest. */
+  readonly moments?: readonly number[]
+}
+
+/** Drawings beside each other in one picture. */
+export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
+
+/** The files of a release, in one tar. */
+export interface Carry {
+  readonly ask: 'carry'
+  readonly draft: Draft
+  readonly page: Sha
+  readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
+  /** "slow-bread" and "1.0.0". */
+  readonly name: string
+  readonly version: string
+  /** Where it came from and who chose it, a line each, written by the add-on. */
+  readonly story: readonly string[]
+}
+
+/** Reads a foundation off something that was made elsewhere. */
+export interface Lift {
+  readonly ask: 'lift'
+  readonly from: 'page' | 'css' | 'tokens' | 'tailwind' | 'design.md' | 'picture'
+  readonly bytes: Sha
+  /** What the foundation is called. */
+  readonly name: string
+  readonly lang: string
+}
+
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Look | Beside | Carry | Lift
+export type Ask = Question['ask']
+
+// -- Answers. --
+
+export interface Shown {
+  readonly frame: string
+  /** In pixels of the page. */
+  readonly width: number
+  readonly height: number
+  /** Of a narrow frame it has more pixels than the page, up to two for each. */
+  readonly picture: Sha
+  /** The picture cut into columns, at a size that a model reads. */
+  readonly glance: Sha
+  /** The drawing in words. */
+  readonly outline: Sha
+  /** What `differ` compares and `place` looks into. */
+  readonly facts: Sha
+}
+
+/** Something that was measured. Places with the same number and nothing to tell apart are one reading. */
+export interface Reading {
+  readonly value: Share
+  /**
+   * For whoever made the page, should the reading lie outside: `7.6% at 1440`,
+   * `390: contrast 3.48, needs 4.5: "매일 아침" #8a7a60 on #f3ead7 at e14`.
+   */
+  readonly say: string
+  /** Why its author wants it so. Such a reading breaks no promise, and is told on its own. */
+  readonly meant?: string
+}
+
+/** A promise, and all that was measured for it. */
+export interface Bound {
+  /** `area(accent) <= 5%`, or in words when it is one that every design makes. */
+  readonly text: string
+  /** Where its line stands in the foundation. `house`: every design promises it, and no line says so. */
+  readonly sort: Sort | 'house'
+  /** One of the two is there, or both. */
+  readonly low?: Share
+  readonly high?: Share
+  /** The worst first. Empty when the drawing has nothing to measure. */
+  readonly readings: readonly Reading[]
+}
+
+export interface Drawn {
+  /** The page alone, with its fonts and pictures inside. */
+  readonly page: Sha
+  readonly frames: readonly Shown[]
+  /** The promises of the foundation in the order of their lines, then those that every design makes. */
+  readonly bounds: readonly Bound[]
+  /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
+  readonly lacking: readonly string[]
+  /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
+  readonly notes: readonly string[]
+  /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
+  readonly whole: boolean
+}
+
+/** One thing that came out otherwise in a drawing, seen on its own. */
+export interface Changed {
+  /** `title.size` for a value, `e12 place` or `e12 colour` for an element, `e12 e14 left` for two that were in line. */
+  readonly key: string
+  /**
+   * What it hangs on: names whose values it uses, elements that were edited to
+   * make it so, and the keys of other changes that pushed it. A name whose value
+   * changed is a change of its own, so that this leads all the way back.
+   */
+  readonly because: readonly string[]
+  /** A whole line, frame included. */
+  readonly say: string
+}
+
+export interface Answers {
+  readonly hello: { readonly engine: string; readonly browser?: string; /** Why there is none. */ readonly none?: string }
+  readonly read: Foundation
+  readonly changes: { readonly changes: readonly Change[] }
+  /** Each as `Shown` names it. */
+  readonly frames: { readonly frames: readonly string[] }
+  /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
+  readonly element: { readonly text: string; readonly in?: string }
+  /**
+   * `marks` are those of every element that is both in the text before and in
+   * the one after, as [before, after]: of the sheet, and of each part that was
+   * changed. In the other parts every mark stands for itself. `edited` are the
+   * keys that `differ` will call what was written.
+   */
+  readonly edit: {
+    readonly sheet: string
+    readonly parts: readonly { readonly name: string; readonly text: string }[]
+    readonly marks: readonly (readonly [string, string])[]
+    readonly edited: readonly string[]
+  }
+  readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
+  readonly draw: Drawn
+  readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
+  /** Nothing is there on an empty ground. */
+  readonly place: { readonly mark?: string; readonly say: string }
+  readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
+  readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
+  readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }
+  /** A page gives a sheet too, whose own values have given way to the names of the foundation. */
+  readonly lift: { readonly foundation: string; readonly sheet?: string; readonly lost: readonly Loss[] }
+}
+
+/** Why a question has no answer. A word outside this list means that the two sides are of different builds. */
+export type Why =
+  /** The question is not one of these. */
+  | 'bad_question'
+  /** A text cannot be read as what it should be. */
+  | 'unreadable'
+  /** An edit names something that is not there, or not once. */
+  | 'not_applied'
+  /** Names have values that do not go together, such as the mix of a colour and a length. */
+  | 'unsettled'
+  | 'no_browser'
+  /** It went away, or was ended when a page had not been drawn for minutes. The same question may have an answer the next time. */
+  | 'browser_ended'
+  /** The page needs more work or memory than a drawing may take, and would need it again. */
+  | 'too_heavy'
+  /** No such element in the drawing. */
+  | 'no_place'
+  /** Kept bytes are gone or are not what their name says. */
+  | 'bytes_differ'
+  /** Something in this program is wrong. The words are for whoever mends it. */
+  | 'fault'
+
+export interface No { readonly why: Why; /** For whoever asked, a line each. */ readonly say: readonly string[] }
+
+export type Answer<A extends Ask = Ask> = { readonly id: number; readonly ok: Answers[A] } | { readonly id: number; readonly no: No }

@@ -22,7 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, what: first }
+          - { os: macos-26, what: core }
+          - { os: macos-26, what: text }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

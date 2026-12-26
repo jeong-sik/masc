@@ -62,5 +62,11 @@ let cmd =
     ]
 
 let () =
-  Minor_heap.apply Minor_heap.Tuned;
-  exit (Cmd.eval' cmd)
+  match Server_keeper_process_command.of_argv Sys.argv with
+  (* One of many processes on the host, so its heap keeps the runtime's size. *)
+  | Some { base_path; keeper_name } ->
+    exit
+      (Eio_main.run (fun env -> Server_keeper_process_child.run ~env ~base_path ~keeper_name))
+  | None ->
+    Minor_heap.apply Minor_heap.Tuned;
+    exit (Cmd.eval' cmd)

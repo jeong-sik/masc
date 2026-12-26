@@ -395,9 +395,15 @@ let test_a_field_is_explained_where_the_question_has_it () =
       (text_for
          (pending_entry ~destination:(`Assoc [ "place", `String "masc" ]) ~base_path ()))
     ~untold:shipped;
-  let undeclared = where_told_more (pending_entry ~input_tag:"no declaration" ~base_path ()) in
+  let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name:"keeper" in
+  let undeclared =
+    where_told_more (pending_entry ~turn ~input_tag:"no declaration" ~base_path ())
+  in
   explained Masc.Keeper_gate.returned_key ~slot:Prompt_names.judge_effect_results
     ~told:undeclared ~untold:shipped;
+  let empty = where_told_more (pending_entry ~input_tag:"first call" ~base_path ()) in
+  check bool "no results in an empty turn" true
+    (holds (Prompt_registry.get_prompt Prompt_names.judge_effect_results_unseen) empty);
   declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
   explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
     ~told:(where_told_more (pending_entry ~keeper_name:"declared" ~base_path ()))

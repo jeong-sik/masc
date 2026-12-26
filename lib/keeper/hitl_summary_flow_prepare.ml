@@ -91,12 +91,20 @@ let prepare_flow
     then Hitl_summary_request.shared_first context_bundle
     else context_bundle
   in
+  let tells_results =
+    match Hitl_summary_request.request_context_told context_bundle with
+    | Some turn ->
+      (* The same prompt also explains an unknown tool before the first call. *)
+      Hitl_summary_request.results_told turn
+      || Option.is_some (Json_util.assoc_member_opt Keeper_gate_types.tool_description_key turn)
+    | None -> false
+  in
   let* system_prompt =
     system_prompt
       ~tells_place:(tells_place entry)
       ~tells_instructions:
         (Option.is_some (Hitl_summary_request.instructions_told context_bundle))
-      ~tells_results:reads_results
+      ~tells_results
     |> Result.map_error (fun detail ->
       "HITL Gate judgment prompt unavailable: " ^ detail)
   in

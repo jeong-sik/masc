@@ -30,6 +30,9 @@ val instructions_told : Yojson.Safe.t -> Yojson.Safe.t option
 val request_context_told : Yojson.Safe.t -> Yojson.Safe.t option
 (** The turn shown to the judge, after selecting and redacting its evidence. *)
 
+val results_told : Yojson.Safe.t -> bool
+(** Whether the projected turn includes a result from a finished call. *)
+
 val capture_context_bundle
   :  reads_results:bool
   -> entry:Keeper_approval_queue_rules_types.pending_approval

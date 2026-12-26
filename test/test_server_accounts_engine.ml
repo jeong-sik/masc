@@ -299,8 +299,8 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   (match Runtime_account_access.published_access access with
    | Runtime_account_access.Multi_account { zone = _; base_path; now = _ } ->
      Alcotest.(check string) "the engine starts on the access of the installation" base base_path
-   | Runtime_account_access.Host_tool _ ->
-     Alcotest.fail "the engine started on Host_tool access");
+   | Runtime_account_access.(Host_tool _ | Operator_keeper_process _) ->
+     Alcotest.fail "the engine started without the access of the installation");
   Alcotest.(check bool)
     "the engine runs memory lanes for Operator Keepers (#55931)"
     true

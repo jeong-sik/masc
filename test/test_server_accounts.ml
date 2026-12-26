@@ -1376,8 +1376,8 @@ let test_serves_its_table_alone () =
            "the engine starts on the access of the installation"
            (Read.multi_account_base_path multi_account)
            base_path
-       | [ Runtime_account_access.Host_tool _ ] ->
-         Alcotest.fail "the engine started on Host_tool access"
+       | [ Runtime_account_access.(Host_tool _ | Operator_keeper_process _) ] ->
+         Alcotest.fail "the engine started without the access of the installation"
        | [] -> Alcotest.fail "the engine was not started before the server was ready"
        | _ :: _ :: _ -> Alcotest.fail "the engine was started more than once");
       (match !person_keeper_routes_on with

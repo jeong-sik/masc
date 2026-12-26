@@ -35,7 +35,6 @@
     "on": "2026-12-26",
     "kinds": [
       { "kind": "a column 3px out of line with the others", "by": [], "planted": 11, "caught": 0, "unseen": "edges that are nearly in line" },
-      { "kind": "an empty place as high as a screen", "by": [], "planted": 11, "caught": 0, "unseen": "large empty places" },
       { "kind": "bars whose lengths contradict their numbers", "by": [], "planted": 11, "caught": 0, "unseen": "numbers that contradict each other or their chart" },
       { "kind": "two boxes that run into each other", "by": [], "planted": 11, "caught": 0, "unseen": "boxes that run into each other" },
       { "kind": "one card of a row with other corners", "by": [], "planted": 11, "caught": 0, "unseen": "one of a row that is styled otherwise" },

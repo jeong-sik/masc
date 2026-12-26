@@ -195,7 +195,7 @@ export const PLANTS: readonly Plant[] = [
     } },
   { kind: 'words on the upper and the lower line of their box', checks: [], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
-  { kind: 'an empty place as high as a screen', checks: [], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
+  { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
   { kind: 'bars whose lengths contradict their numbers', checks: [], unseen: 'numbers that contradict each other or their chart',
     plant: added(({ ink }) => {
       const strip = (long: number) => `<i style="width:${long}px;height:14px;background:${ink}"></i>`

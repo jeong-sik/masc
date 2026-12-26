@@ -21,12 +21,14 @@ export interface Planted {
   /** No element holds it: the page itself is damaged. */
   readonly whole?: true
 }
+/** What can find damage: a check, or the note about an empty place. */
+export type Finder = Check | 'room'
 export interface Plant {
   readonly kind: string
   /** Those that should find it. None: nothing looks for it. */
-  readonly checks: readonly Check[]
+  readonly checks: readonly Finder[]
   /** What it rightly brings along. */
-  readonly brings?: readonly Check[]
+  readonly brings?: readonly Finder[]
   /** What the notes of a drawing say while nothing finds it: "not looked at: ...". */
   readonly unseen: string
   /** The page is a poster: it ends where its frame ends. */

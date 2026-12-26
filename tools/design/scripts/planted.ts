@@ -21,7 +21,7 @@ import { platform } from 'node:os'
 import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { startBrowser } from '../src/eyes/browser.ts'
-import { type Check, CHECKS } from '../src/eyes/checks.ts'
+import { CHECKS } from '../src/eyes/checks.ts'
 import type { Frame, Seen } from '../src/eyes/look.ts'
 import { openFetcher } from '../src/fetch.ts'
 import { findBrowser } from '../src/find-browser.ts'
@@ -29,9 +29,10 @@ import { openFonts } from '../src/fonts.ts'
 import { nameOf } from '../src/frames.ts'
 import { elements } from '../src/nodes.ts'
 import { openHand } from '../src/studio.ts'
+import { emptyIn } from '../src/tell.ts'
 import { verdictOf } from '../src/verdict.ts'
 import { wantedBy } from '../src/wanted.ts'
-import { markOf, type Plant, type Planted, type Right, type Width } from './planting.ts'
+import { type Finder, markOf, type Plant, type Planted, type Right, type Width } from './planting.ts'
 import { PLANTS } from './plants.ts'
 
 const { values, positionals } = parseArgs({
@@ -44,7 +45,7 @@ const { values, positionals } = parseArgs({
 const stop = (why: string): never => { process.stderr.write(`${why}\n`); process.exit(1) }
 const { out, from } = values, at = (path: string) => new URL(path, import.meta.url), HERE = at('./planted/'), EYES = at('../src/eyes/'), TABLE = at('../data/eyes.json')
 
-interface Told { readonly check: Check; readonly say: string }
+interface Told { readonly check: Finder; readonly say: string }
 interface At {
   readonly frame: string
   /** Whether the damage shows at this width, and where it lies. */
@@ -70,8 +71,8 @@ interface Row {
 }
 const AS_IT_WAS = 'nothing', AS_A_POSTER = 'nothing, as a poster'
 
-const wrong = positionals.find(name => !CHECKS.some(c => c.check === name))
-if (wrong !== undefined) stop(`there is no check named ${wrong}`)
+const wrong = positionals.find(name => !PLANTS.some(p => p.checks.some(c => c === name)))
+if (wrong !== undefined) stop(`nothing is planted for ${wrong}`)
 const wanted = PLANTS.filter(p => !positionals.length || p.checks.some(c => positionals.includes(c)))
 const [, part = '', parts = ''] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(values.part) ?? stop(`"${values.part}" is not a part; write 1/4`)
 const files = (await readdir(HERE)).filter(f => f.endsWith('.html')).toSorted().map((file, nth) => ({ file, nth, name: basename(file, '.html') }))
@@ -79,7 +80,9 @@ const pages = from ? files : files.filter(({ nth }) => nth % Number(parts) === N
 
 const short = (...pieces: readonly (string | Buffer)[]) => pieces.reduce((hash, piece) => hash.update(piece), createHash('sha256')).digest('hex').slice(0, 12)
 const table = await readFile(TABLE, 'utf8')
-const eyes = short(...await Promise.all((await readdir(EYES)).toSorted().map(f => readFile(new URL(f, EYES)))), JSON.stringify((JSON.parse(table) as { checks: unknown }).checks))
+// How large an empty place has to be is said in tell.ts.
+const looks = [...(await readdir(EYES)).toSorted().map(f => new URL(f, EYES)), at('../src/tell.ts')]
+const eyes = short(...await Promise.all(looks.map(f => readFile(f))), JSON.stringify((JSON.parse(table) as { checks: unknown }).checks))
 
 await mkdir(out, { recursive: true })
 const ROWS = 'rows.jsonl', kept = join(out, ROWS), latest = new Map<string, Row>(), idOf = ({ on, kind, page }: Pick<Row, 'on' | 'kind' | 'page'>) => `${on} | ${kind} | ${page}`
@@ -92,7 +95,10 @@ for (const file of [...(from ?? []).map(folder => join(folder, ROWS)), kept]) {
 // -- What is told of a page, and which of it is the damage. --
 
 const limits = new Map(CHECKS.map(c => [c.check, c]))
-const told = (seen: Seen): Told[] => seen.measured.filter(m => m.meant === undefined && verdictOf(limits.get(m.check)!, [m]).kind === 'broken').map(({ check, say }) => ({ check, say }))
+const told = (seen: Seen): Told[] => [
+  ...seen.measured.filter(m => m.meant === undefined && verdictOf(limits.get(m.check)!, [m]).kind === 'broken').map(({ check, say }) => ({ check, say })),
+  ...emptyIn(seen).map((say): Told => ({ check: 'room', say })),
+]
 const MARK = /(?<!#)\be(\d+)\b/g   // Not a colour.
 const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? ''}`
 
@@ -128,10 +134,15 @@ async function run(): Promise<string> {
   const fonts = openFonts(values.fonts), fetcher = openFetcher(fonts), browser = await startBrowser(program), on = `${platform()} ${browser.product}`, hand = openHand(browser, fonts)
   const draw = async (page: string, html: string, frames: readonly Frame[]): Promise<readonly Shot[]> => {
     await fetcher.bring(wantedBy([html], new Map()))
-    const { shown, unfetched: [lost] } = await hand.make({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames })
-    // In another font it would be another page.
-    if (lost) throw new Error(`${page} was drawn without "${lost.family}": ${lost.why}`)
-    return shown
+    const all: Shot[] = []
+    // One at a time: between two widths others are measured as well, and nobody has looked at these pages there.
+    for (const frame of frames) {
+      const { shown, unfetched: [lost] } = await hand.make({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [frame] })
+      // In another font it would be another page.
+      if (lost) throw new Error(`${page} was drawn without "${lost.family}": ${lost.why}`)
+      all.push(...shown)
+    }
+    return all
   }
   const know = async (kind: string, page: string, html: string, see: () => Promise<Pick<Row, 'mark' | 'at'>>) => {
     const drew = short(html), id = idOf({ on, kind, page })

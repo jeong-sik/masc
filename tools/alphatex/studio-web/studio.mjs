@@ -1177,11 +1177,17 @@ export function mountStudio(host, bridge) {
     ui.fileMenu.hidden = !song || inspecting
     selectAccess?.(inspecting || busy ? undefined : song)
     ui.warnings.hidden = inspecting || !song?.warnings?.length
-    if (!song || inspecting || audio) {
+    // Inspecting a CPR temporarily covers the editor. Stop polling for
+    // proposals without switching the editor to a different project.
+    if (inspecting) {
+      ui.arrangePanel.open = false
+      return
+    }
+    if (!song || audio) {
       updateProposalPanel()
       notation.draw(null)
     }
-    if (!song || inspecting) return
+    if (!song) return
     write(ui.name, song.title)
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source

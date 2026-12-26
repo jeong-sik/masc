@@ -575,8 +575,7 @@ it('preserves the CPR error and save conflict when Lane diagnostics cannot be wr
   ])
 })
 
-it('lays out a Cubase arrangement with its tracks, tempo and signature', async () => {
-  const { command, field } = await editor()
+async function inspectCubaseFile(field: (name: string) => HTMLInputElement) {
   type Writer = { a: { put(b: unknown): void }; track(type: string, name: string, events: (() => void)[]): void;
     marker(type: string, name: string, id: number, start: number, length: number): void
     audio(start: number, length: number, offset: number, clip: () => void): void; clip(name: string, file: string): void }
@@ -589,6 +588,11 @@ it('lays out a Cubase arrangement with its tracks, tempo and signature', async (
   Object.defineProperty(input, 'files', { configurable: true, value: [new File([bytes], 'song.cpr')] })
   input.dispatchEvent(new Event('change'))
   await vi.waitFor(() => expect(field('inspect').hidden).toBe(false))
+}
+
+it('lays out a Cubase arrangement with its tracks, tempo and signature', async () => {
+  const { command, field } = await editor()
+  await inspectCubaseFile(field)
   const view = field('cprArrange')
   await vi.waitFor(() => expect(view.querySelector('[data-a=facts]')!.textContent).toBe('템포120.000 BPM박자4/4 → 3/4길이1마디이벤트2'))
   expect([...view.querySelectorAll('.ms-cpr-heads li')].map(li => li.textContent)).toEqual(['MarkersMarker', 'VocalAudio'])
@@ -675,6 +679,11 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
   tools.querySelector<HTMLButtonElement>('[data-tool=prev]')!.click()
   expect(input.value).toBe('')
   choose('keys')
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  await inspectCubaseFile(field)
+  field('cprReturn').click()
+  await vi.waitFor(() => expect(field('document').hidden).toBe(false))
+  expect(picker.value).toBe('keys')
   expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
   expect(question).not.toHaveBeenCalled()
 })

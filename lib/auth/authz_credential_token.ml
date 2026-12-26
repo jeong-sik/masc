@@ -96,21 +96,21 @@ end
 module Pat = Make (struct
     module Id = Authz_types.Pat_id
 
-    let prefix = "mpat_"
+    let prefix = Secret_patterns.masc_pat_prefix
     let digest_label = "masc-authz-pat-secret-v1\n"
   end)
 
 module Service_credential = Make (struct
     module Id = Authz_types.Service_credential_id
 
-    let prefix = "msvc_"
+    let prefix = Secret_patterns.masc_service_credential_prefix
     let digest_label = "masc-authz-service-credential-secret-v1\n"
   end)
 
 module Player_credential = Make (struct
     module Id = Authz_types.Player_credential_id
 
-    let prefix = "mplay_"
+    let prefix = Secret_patterns.masc_player_credential_prefix
     let digest_label = "masc-authz-player-credential-secret-v1\n"
   end)
 

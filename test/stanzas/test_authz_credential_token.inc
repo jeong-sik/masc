@@ -7,4 +7,4 @@
 (test
  (name test_authz_credential_token)
  (modules test_authz_credential_token)
- (libraries masc_test_deps masc.agent_core.digest))
+ (libraries masc_test_deps masc.agent_core.digest masc.secret_patterns))

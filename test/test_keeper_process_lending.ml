@@ -162,6 +162,7 @@ let play ~base_path ~keeper_name =
             ( Submit_interactive_operation _ | Edit_queued_operation _
             | Move_queued_operation_to_end _ | Cancel_queued_operation _ | Run_next_operation _
             | Pause_observed_turn _ | Pause_running_operation _ | Wake_operation_drain
+            | Interrupt_current_turn | Take_tool_results | Retry_direct_preparation _
             | Apply_meta _ )
         }
     | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Read_answer _

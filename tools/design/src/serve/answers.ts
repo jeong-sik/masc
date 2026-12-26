@@ -10,7 +10,7 @@ import { MARK } from '../nodes.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
-import { openHand } from '../studio.ts'
+import { type Hand, openHand } from '../studio.ts'
 import { lackingIn, notesOn } from '../tell.ts'
 import { wantedBy } from '../wanted.ts'
 import { frameOf, jobOf } from './draft.ts'
@@ -21,15 +21,14 @@ import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
 import { refuse } from './refused.ts'
 
-export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher }
+export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
 
 type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
 
-export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
-  const hand = openHand(eyes, fonts)
+export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
   const texts = async (sheet: string, parts: readonly Piece[]) => {
     const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
@@ -37,7 +36,15 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   }
   // One browser draws one thing at a time: two at once take longer than one after the other.
   let before: Promise<unknown> = Promise.resolve()
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(() => within(eyes, work)); before = done.catch(() => undefined); return done }
+  const inTurn = <T>(work: (hand: Hand) => Promise<T>): Promise<T> => {
+    const done = before.then(() => within(eyes, over => {
+      // Fonts are cut without the browser, so a drawing that was given up would go on with them.
+      const until = AbortSignal.any([over, ending])
+      return work(openHand(eyes, { wear: (used, letters, axes) => fonts.wear(used, letters, axes, until) }))
+    }))
+    before = done.catch(() => undefined)
+    return done
+  }
 
   return {
     read: async ({ text }) => readLines(text),
@@ -55,7 +62,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const { html, parts, foundation } = await jobOf(draft, [], bytes)
       return { missing: await fetcher.bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map())) }
     },
-    draw: ({ draft, frames }) => inTurn(async () => {
+    draw: ({ draft, frames }) => inTurn(async hand => {
       const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
@@ -66,7 +73,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
-    look: ({ draft, frame, at, scale, state, stress, moments }) => inTurn(async () => {
+    look: ({ draft, frame, at, scale, state, stress, moments }) => inTurn(async hand => {
       if (state ?? stress ?? moments) return refuse('bad_question', 'this program does not draw states, other content or moments yet')
       if (at !== undefined && !MARKED.test(at)) return refuse('no_place', `"${at}" is not the mark of an element; write one such as e12`)
       const seen = await hand.look(await jobOf(draft, [], bytes), frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)

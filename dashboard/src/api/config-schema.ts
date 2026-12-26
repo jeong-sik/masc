@@ -179,6 +179,11 @@ export interface ConfigPatchChange {
   readonly value?: unknown
 }
 
+/** The items of a list field that text holds. A blank item and the space around one are left out. */
+export function listItemsIn(text: string, delimiter: '\n' | ','): string[] {
+  return text.split(delimiter).map((item) => item.trim()).filter(Boolean)
+}
+
 /**
  * Shared typed `ConfigPatchChange` builder (SSOT across Settings, Keeper Config, and Create Keeper).
  * Returns null when a numeric or Boolean input cannot be encoded for the field.
@@ -213,7 +218,7 @@ export function patchOpForField(
     case 'string_list': {
       const arr = Array.isArray(nextValue)
         ? nextValue.map((x) => String(x))
-        : String(nextValue).split(arrayDelimiter).map((s) => s.trim()).filter(Boolean)
+        : listItemsIn(String(nextValue), arrayDelimiter)
       return { op: 'set_string_array', table: field.table, key: field.key, full_key: field.full_key, value: arr }
     }
     case 'string':

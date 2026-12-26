@@ -27,6 +27,14 @@ let forallb f =
   | a :: l0 -> (&&) (f a) (forallb0 l0)
   in forallb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -506,3 +514,194 @@ let relief_from roster told boundary offers =
               offers)
        then Nobody_comes
        else Unanswered
+
+type slot = { sl_start : int; sl_end : int; sl_title : string;
+              sl_host : string option; sl_open : bool; sl_empty : bool;
+              sl_reads : bool }
+
+(** val regular : bool -> string list -> string -> bool **)
+
+let regular free roster who =
+  (||) free (existsb ((=) who) roster)
+
+(** val may_cover : bool -> string list -> string list -> string -> bool **)
+
+let may_cover free roster subs who =
+  (||) (regular free roster who) (existsb ((=) who) subs)
+
+(** val airing : slot -> bool **)
+
+let airing t =
+  (&&) t.sl_open (negb t.sl_empty)
+
+(** val hosted : slot -> bool **)
+
+let hosted t =
+  (&&) (airing t) (negb t.sl_reads)
+
+(** val names : slot -> string -> bool **)
+
+let names t who =
+  match t.sl_host with
+  | Some p -> (=) p who
+  | None -> false
+
+(** val of_slot : slot -> shift -> bool **)
+
+let of_slot t s =
+  (&&) ((&&) ((=) s.sh_start t.sl_start) ((=) s.sh_end t.sl_end))
+    ((=) s.sh_title t.sl_title)
+
+type timetable = string -> int -> slot option
+
+(** val still_planned : timetable -> shift -> bool **)
+
+let still_planned plan s =
+  match plan s.sh_channel s.sh_start with
+  | Some t ->
+    (&&) ((&&) (hosted t) (of_slot t s))
+      (if s.sh_roster then names t s.sh_host else true)
+  | None -> false
+
+(** val counts : slot -> shift -> bool **)
+
+let counts t s =
+  (&&) (of_slot t s)
+    (match s.sh_status with
+     | Invited -> true
+     | Committed -> true
+     | On_air -> if s.sh_roster then names t s.sh_host else true
+     | Completed -> true
+     | Declined -> true
+     | Released -> true
+     | Superseded -> false)
+
+(** val expected : status -> bool **)
+
+let expected = function
+| Invited -> true
+| Committed -> true
+| On_air -> true
+| Completed -> false
+| Declined -> false
+| Released -> false
+| Superseded -> false
+
+(** val without_presenter : shift -> shift **)
+
+let without_presenter s =
+  with_status Released (Some "presenter_removed") s
+
+(** val without_programme : shift -> shift **)
+
+let without_programme s =
+  with_status Superseded (Some "programme_removed") s
+
+(** val tidied : timetable -> (string -> bool) -> shift -> shift option **)
+
+let tidied plan may s =
+  if still_planned plan s
+  then if may s.sh_host then None else Some (without_presenter s)
+  else Some (without_programme s)
+
+type microphone = { mc_host : string option; mc_shift : shift option }
+
+(** val nobody : shift option -> microphone **)
+
+let nobody s =
+  { mc_host = None; mc_shift = s }
+
+(** val promised : string -> slot -> string -> shift **)
+
+let promised channel t p =
+  { sh_id = ""; sh_channel = channel; sh_start = t.sl_start; sh_end =
+    t.sl_end; sh_title = t.sl_title; sh_host = p; sh_status = Committed;
+    sh_note = "scheduled"; sh_roster = true }
+
+(** val by_timetable :
+    timetable -> shift list -> string -> slot -> shift option -> microphone **)
+
+let by_timetable plan book channel t s =
+  match t.sl_host with
+  | Some p ->
+    (match elsewhere (filter (still_planned plan) book) (promised channel t p) with
+     | Some _ -> nobody s
+     | None -> { mc_host = (Some p); mc_shift = s })
+  | None -> nobody s
+
+(** val let_go : slot -> shift -> shift list -> bool **)
+
+let let_go t s before =
+  match t.sl_host with
+  | Some p ->
+    (||) (released p s before)
+      ((&&) (same_status s.sh_status Declined) ((=) s.sh_host p))
+  | None -> false
+
+(** val by_shift :
+    timetable -> shift list -> shift list -> string -> slot -> shift ->
+    microphone **)
+
+let by_shift plan book before channel t s =
+  if holds s.sh_status
+  then { mc_host = (Some s.sh_host); mc_shift = (Some s) }
+  else if let_go t s before
+       then nobody (Some s)
+       else (match s.sh_status with
+             | Invited -> by_timetable plan book channel t (Some s)
+             | Committed -> by_timetable plan book channel t (Some s)
+             | On_air -> by_timetable plan book channel t (Some s)
+             | Completed -> by_timetable plan book channel t (Some s)
+             | Declined -> by_timetable plan book channel t None
+             | Released -> by_timetable plan book channel t None
+             | Superseded -> by_timetable plan book channel t (Some s))
+
+(** val still_here : (string -> bool) -> shift -> shift **)
+
+let still_here may s =
+  if (&&) (expected s.sh_status) (negb (may s.sh_host))
+  then without_presenter s
+  else s
+
+(** val presents :
+    timetable -> (string -> bool) -> shift list -> shift list -> string ->
+    slot -> shift option -> microphone **)
+
+let presents plan may book before channel t known =
+  if hosted t
+  then (match known with
+        | Some k ->
+          if counts t k
+          then by_shift plan book before channel t (still_here may k)
+          else by_timetable plan book channel t None
+        | None -> by_timetable plan book channel t None)
+  else nobody None
+
+type entrance =
+| Nobody_enters
+| Goes_on
+| Enters_anew of string
+| Takes_it_up of shift
+
+(** val entering : microphone -> entrance **)
+
+let entering m =
+  match m.mc_host with
+  | Some p ->
+    (match m.mc_shift with
+     | Some s ->
+       (match s.sh_status with
+        | Invited -> Enters_anew p
+        | Committed -> Takes_it_up s
+        | On_air -> Goes_on
+        | Completed -> Goes_on
+        | Declined -> Enters_anew p
+        | Released -> Enters_anew p
+        | Superseded -> Goes_on)
+     | None -> Enters_anew p)
+  | None -> Nobody_enters
+
+(** val opened : string -> slot -> string -> shift **)
+
+let opened channel t p =
+  with_status On_air None (promised channel t p)

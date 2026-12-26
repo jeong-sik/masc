@@ -776,3 +776,571 @@ Proof.
   split; [exact Hin |]. split; [exact Hname |].
   split; [exact Ep | exact Hp].
 Qed.
+
+(** ---- Who has the microphone ---- *)
+
+(** What the timetable says of a channel at one instant. *)
+Record slot := {
+  sl_start : nat;
+  sl_end : nat;
+  sl_title : string;
+  sl_host : option string;
+  sl_open : bool;    (* the channel is on the air *)
+  sl_empty : bool;   (* it has programmes, but none now *)
+  sl_reads : bool    (* the station reads a book; nobody presents *)
+}.
+
+(** The station names its regular presenters, including the timetable and
+    channel defaults. Standing by can qualify someone to take an invitation,
+    but never gives them the right to invite somebody else. *)
+Definition regular (free : bool) (roster : list string) (who : string) : bool :=
+  free || existsb (String.eqb who) roster.
+
+Definition may_cover (free : bool) (roster subs : list string) (who : string) : bool :=
+  regular free roster who || existsb (String.eqb who) subs.
+
+Lemma on_the_roster :
+  forall who roster, existsb (String.eqb who) roster = true <-> In who roster.
+Proof.
+  intros who roster. rewrite existsb_exists. split.
+  - intros [p [Hin He]]. apply String.eqb_eq in He. now subst p.
+  - intro Hin. exists who. split; [exact Hin | apply String.eqb_refl].
+Qed.
+
+Theorem a_regular_presenter_needs_no_invitation :
+  forall free roster who,
+    regular free roster who = true <-> free = true \/ In who roster.
+Proof.
+  intros. unfold regular. rewrite orb_true_iff, on_the_roster. reflexivity.
+Qed.
+
+Theorem standing_by_only_adds_the_right_to_cover :
+  forall free roster subs who,
+    may_cover free roster subs who = true <->
+    regular free roster who = true \/ In who subs.
+Proof.
+  intros. unfold may_cover. rewrite orb_true_iff, on_the_roster. reflexivity.
+Qed.
+
+Definition airing (t : slot) : bool :=
+  sl_open t && negb (sl_empty t).
+
+Definition hosted (t : slot) : bool :=
+  airing t && negb (sl_reads t).
+
+Theorem a_closed_or_empty_slot_has_no_programme :
+  forall t, airing t = false <-> sl_open t = false \/ sl_empty t = true.
+Proof.
+  intro t. unfold airing. destruct (sl_open t), (sl_empty t); cbn; intuition discriminate.
+Qed.
+
+Definition names (t : slot) (who : string) : bool :=
+  match sl_host t with
+  | Some p => String.eqb p who
+  | None => false
+  end.
+
+Definition of_slot (t : slot) (s : shift) : bool :=
+  (sh_start s =? sl_start t) && (sh_end s =? sl_end t)
+  && String.eqb (sh_title s) (sl_title t).
+
+(** The timetable now, by channel and instant. A channel can be gone. *)
+Definition timetable := string -> nat -> option slot.
+
+(** Whether the timetable still has what a shift was made for. *)
+Definition still_planned (plan : timetable) (s : shift) : bool :=
+  match plan (sh_channel s) (sh_start s) with
+  | Some t =>
+      hosted t && of_slot t s
+      && (if sh_roster s then names t (sh_host s) else true)
+  | None => false
+  end.
+
+(** Whether the shift that has the place says anything about this programme. *)
+Definition counts (t : slot) (s : shift) : bool :=
+  of_slot t s
+  && match sh_status s with
+     | Superseded => false
+     | On_air => if sh_roster s then names t (sh_host s) else true
+     | Invited | Committed | Completed | Declined | Released => true
+     end.
+
+Definition expected (s : status) : bool :=
+  match s with
+  | Invited | Committed | On_air => true
+  | Completed | Declined | Released | Superseded => false
+  end.
+
+Definition without_presenter (s : shift) : shift :=
+  with_status Released (Some "presenter_removed"%string) s.
+
+Definition without_programme (s : shift) : shift :=
+  with_status Superseded (Some "programme_removed"%string) s.
+
+(** What becomes of an outstanding shift after the station was changed. [may]
+    says who may present here. Nothing, when it stays as it is. *)
+Definition tidied (plan : timetable) (may : string -> bool) (s : shift)
+  : option shift :=
+  if still_planned plan s
+  then if may (sh_host s) then None else Some (without_presenter s)
+  else Some (without_programme s).
+
+(** Who presents, and the shift that says so or that says why nobody does. *)
+Record microphone := {
+  mc_host : option string;
+  mc_shift : option shift
+}.
+
+Definition nobody (s : option shift) : microphone :=
+  {| mc_host := None; mc_shift := s |}.
+
+Definition promised (channel : string) (t : slot) (p : string) : shift :=
+  {| sh_id := ""%string; sh_channel := channel;
+     sh_start := sl_start t; sh_end := sl_end t; sh_title := sl_title t;
+     sh_host := p; sh_status := Committed; sh_note := "scheduled"%string;
+     sh_roster := true |}.
+
+(** The timetable's own presenter, unless another channel has them then. *)
+Definition by_timetable (plan : timetable) (book : list shift)
+  (channel : string) (t : slot) (s : option shift) : microphone :=
+  match sl_host t with
+  | Some p =>
+      match elsewhere (filter (still_planned plan) book) (promised channel t p)
+      with
+      | Some _ => nobody s
+      | None => {| mc_host := Some p; mc_shift := s |}
+      end
+  | None => nobody s
+  end.
+
+(** Whether the timetable's presenter let this programme go. *)
+Definition let_go (t : slot) (s : shift) (before : list shift) : bool :=
+  match sl_host t with
+  | Some p =>
+      released p s before
+      || (same_status (sh_status s) Declined && String.eqb (sh_host s) p)
+  | None => false
+  end.
+
+Definition by_shift (plan : timetable) (book before : list shift)
+  (channel : string) (t : slot) (s : shift) : microphone :=
+  if holds (sh_status s)
+  then {| mc_host := Some (sh_host s); mc_shift := Some s |}
+  else if let_go t s before then nobody (Some s)
+  else match sh_status s with
+       | Declined | Released => by_timetable plan book channel t None
+       | Invited | Committed | On_air | Completed | Superseded =>
+           by_timetable plan book channel t (Some s)
+       end.
+
+Definition still_here (may : string -> bool) (s : shift) : shift :=
+  if expected (sh_status s) && negb (may (sh_host s))
+  then without_presenter s else s.
+
+(** [known] is the shift that has the place of [t] on [channel], and [before]
+    lists what the place was, the latest first. *)
+Definition presents (plan : timetable) (may : string -> bool)
+  (book before : list shift) (channel : string) (t : slot)
+  (known : option shift) : microphone :=
+  if hosted t
+  then match known with
+       | Some k =>
+           if counts t k
+           then by_shift plan book before channel t (still_here may k)
+           else by_timetable plan book channel t None
+       | None => by_timetable plan book channel t None
+       end
+  else nobody None.
+
+Theorem a_reading_has_no_presenter :
+  forall plan may book before channel t known,
+    sl_reads t = true ->
+    presents plan may book before channel t known = nobody None.
+Proof.
+  intros plan may book before channel t known Hr.
+  unfold presents, hosted. rewrite Hr. cbn [negb].
+  rewrite andb_false_r. reflexivity.
+Qed.
+
+Lemma who_is_still_here :
+  forall may s,
+    holds (sh_status (still_here may s)) = true ->
+    still_here may s = s /\ may (sh_host s) = true.
+Proof.
+  intros may s Hh. unfold still_here in Hh |- *.
+  destruct (expected (sh_status s)) eqn:He;
+    destruct (may (sh_host s)) eqn:Hm; cbn [andb negb] in Hh |- *.
+  - split; reflexivity.
+  - discriminate Hh.
+  - split; reflexivity.
+  - exfalso. destruct (sh_status s); cbn in He, Hh;
+      try discriminate He; discriminate Hh.
+Qed.
+
+Lemma the_timetable_names_its_presenter :
+  forall plan book channel t s p,
+    mc_host (by_timetable plan book channel t s) = Some p ->
+    sl_host t = Some p
+    /\ elsewhere (filter (still_planned plan) book) (promised channel t p)
+       = None.
+Proof.
+  intros plan book channel t s p Hm. unfold by_timetable in Hm.
+  destruct (sl_host t) as [q |]; [| discriminate Hm].
+  destruct (elsewhere (filter (still_planned plan) book)
+              (promised channel t q)) as [o |] eqn:E; [discriminate Hm |].
+  cbn [mc_host] in Hm. injection Hm as Hm. subst q.
+  split; [reflexivity | exact E].
+Qed.
+
+(** Nobody gets a microphone but by a shift that holds, or because the
+    timetable names them and no other channel has them. *)
+Lemma how_somebody_presents :
+  forall plan may book before channel t known p,
+    mc_host (presents plan may book before channel t known) = Some p ->
+    hosted t = true
+    /\ ((exists k, known = Some k /\ counts t k = true /\ sh_host k = p
+                   /\ holds (sh_status k) = true /\ may p = true)
+        \/ (sl_host t = Some p
+            /\ elsewhere (filter (still_planned plan) book)
+                 (promised channel t p) = None)).
+Proof.
+  intros plan may book before channel t known p Hm. unfold presents in Hm.
+  destruct (hosted t); [| discriminate Hm]. split; [reflexivity |].
+  destruct known as [k |].
+  - destruct (counts t k) eqn:Hc.
+    + unfold by_shift in Hm.
+      destruct (holds (sh_status (still_here may k))) eqn:Hh.
+      * destruct (who_is_still_here may k Hh) as [Hk Hmay].
+        rewrite Hk in Hm, Hh. cbn [mc_host] in Hm. injection Hm as Hm.
+        left. exists k. rewrite Hm in Hmay.
+        split; [reflexivity |]. split; [exact Hc |]. split; [exact Hm |].
+        split; [exact Hh | exact Hmay].
+      * destruct (let_go t (still_here may k) before); [discriminate Hm |].
+        right. clear Hh.
+        destruct (sh_status (still_here may k)); cbv beta iota in Hm;
+          exact (the_timetable_names_its_presenter _ _ _ _ _ _ Hm).
+    + right. exact (the_timetable_names_its_presenter _ _ _ _ _ _ Hm).
+  - right. exact (the_timetable_names_its_presenter _ _ _ _ _ _ Hm).
+Qed.
+
+(** An accepted shift is what counts, whomever the timetable names. *)
+Theorem who_took_the_shift_presents :
+  forall plan may book before channel t k,
+    hosted t = true -> counts t k = true -> holds (sh_status k) = true ->
+    may (sh_host k) = true ->
+    presents plan may book before channel t (Some k)
+    = {| mc_host := Some (sh_host k); mc_shift := Some k |}.
+Proof.
+  intros plan may book before channel t k Ht Hc Hh Hm.
+  assert (still_here may k = k) as Hk.
+  { unfold still_here. rewrite Hm. cbn [negb].
+    rewrite andb_false_r. reflexivity. }
+  unfold presents. rewrite Ht, Hc, Hk. unfold by_shift. rewrite Hh.
+  reflexivity.
+Qed.
+
+(** The timetable does not call back who let the programme go. *)
+Theorem who_let_go_is_not_called_back :
+  forall plan may book before channel t k p,
+    sl_host t = Some p -> counts t k = true -> holds (sh_status k) = false ->
+    released p k before = true ->
+    mc_host (presents plan may book before channel t (Some k)) = None.
+Proof.
+  intros plan may book before channel t k p Hp Hc Hh Hr.
+  assert (released p (still_here may k) before = true
+          /\ holds (sh_status (still_here may k)) = false) as [Hr2 Hh2].
+  { unfold still_here.
+    destruct (expected (sh_status k) && negb (may (sh_host k))) eqn:He;
+      [| split; assumption].
+    apply andb_true_iff in He. destruct He as [He _].
+    split; [| reflexivity].
+    assert (released_before p k before = true) as Hb.
+    { unfold released in Hr.
+      destruct (sh_status k); cbn in He, Hh; try discriminate He;
+        try discriminate Hh.
+      exact Hr. }
+    change (String.eqb (sh_host k) p || released_before p k before = true).
+    rewrite Hb. apply orb_true_r. }
+  unfold presents. destruct (hosted t); [| reflexivity]. rewrite Hc.
+  unfold by_shift. rewrite Hh2. unfold let_go. rewrite Hp. cbv beta iota.
+  rewrite Hr2. reflexivity.
+Qed.
+
+(** ---- One presenter, one microphone ---- *)
+
+(** A shift that the timetable made is on the air from the start. *)
+Definition made_on_the_air (s : shift) : Prop :=
+  sh_roster s = true -> expected (sh_status s) = true -> sh_status s = On_air.
+
+Lemma what_counts_is_still_planned :
+  forall (plan : timetable) t s,
+    plan (sh_channel s) (sl_start t) = Some t -> hosted t = true ->
+    made_on_the_air s -> expected (sh_status s) = true ->
+    sh_start s = sl_start t ->
+    still_planned plan s = counts t s.
+Proof.
+  intros plan t s Hplan Ht Hmade He Hs. unfold still_planned, counts.
+  rewrite Hs, Hplan. cbv beta iota. rewrite Ht. cbn [andb].
+  destruct (of_slot t s); [| reflexivity]. cbn [andb].
+  unfold made_on_the_air in Hmade. destruct (sh_roster s).
+  - rewrite (Hmade eq_refl He). reflexivity.
+  - destruct (sh_status s); cbn in He; try discriminate He; reflexivity.
+Qed.
+
+Lemma a_shift_that_counts_has_its_hours :
+  forall t s,
+    counts t s = true -> sh_start s = sl_start t /\ sh_end s = sl_end t.
+Proof.
+  intros t s Hc. unfold counts in Hc. apply andb_true_iff in Hc.
+  destruct Hc as [Hof _]. unfold of_slot in Hof.
+  apply andb_true_iff in Hof. destruct Hof as [Hof _].
+  apply andb_true_iff in Hof. destruct Hof as [H1 H2].
+  apply Nat.eqb_eq in H1. apply Nat.eqb_eq in H2. split; assumption.
+Qed.
+
+Lemma two_held_hours_clash :
+  forall a b now,
+    holds (sh_status a) = true -> holds (sh_status b) = true ->
+    sh_host a = sh_host b -> sh_channel a <> sh_channel b ->
+    sh_start a <= now < sh_end a -> sh_start b <= now < sh_end b ->
+    clash a b = true.
+Proof.
+  intros a b now Ha Hb Hh Hc Ta Tb.
+  assert (String.eqb (sh_channel a) (sh_channel b) = false) as Hn
+    by (apply String.eqb_neq; exact Hc).
+  assert ((sh_start a <? sh_end b) = true) as H1 by (apply Nat.ltb_lt; lia).
+  assert ((sh_start b <? sh_end a) = true) as H2 by (apply Nat.ltb_lt; lia).
+  unfold clash, meets. rewrite Ha, Hb, Hh, String.eqb_refl, Hn, H1, H2.
+  reflexivity.
+Qed.
+
+Lemma a_held_hour_is_in_the_way :
+  forall (plan : timetable) book now a b ta tb x p,
+    plan a (sl_start ta) = Some ta -> hosted ta = true ->
+    made_on_the_air x -> In x book -> sh_channel x = a ->
+    sh_start x = sl_start ta -> counts ta x = true ->
+    holds (sh_status x) = true -> sh_host x = p -> a <> b ->
+    sl_start ta <= now < sl_end ta -> sl_start tb <= now < sl_end tb ->
+    elsewhere (filter (still_planned plan) book) (promised b tb p) = None ->
+    False.
+Proof.
+  intros plan book now a b ta tb x p Hplan Ho Hm Hin Hch Hs Hc Hl Hp Hab Ta Tb
+    Hn.
+  destruct (a_shift_that_counts_has_its_hours ta x Hc) as [_ He].
+  assert (expected (sh_status x) = true) as Hx.
+  { destruct (sh_status x); cbn in Hl; try discriminate Hl; reflexivity. }
+  assert (plan (sh_channel x) (sl_start ta) = Some ta) as Hpx
+    by (rewrite Hch; exact Hplan).
+  assert (still_planned plan x = true) as Hsp.
+  { rewrite (what_counts_is_still_planned plan ta x Hpx Ho Hm Hx Hs).
+    exact Hc. }
+  assert (In x (filter (still_planned plan) book)) as Hf.
+  { apply filter_In. split; assumption. }
+  pose proof (nobody_elsewhere _ _ x Hn Hf) as Hno.
+  assert (clash (promised b tb p) x = true) as Hyes.
+  { apply (two_held_hours_clash (promised b tb p) x now).
+    - reflexivity.
+    - exact Hl.
+    - symmetry. exact Hp.
+    - rewrite Hch. intros Hsame. apply Hab. symmetry. exact Hsame.
+    - exact Tb.
+    - rewrite Hs, He. exact Ta. }
+  rewrite Hyes in Hno. discriminate Hno.
+Qed.
+
+Definition has_place (book : list shift) (channel : string) (t : slot)
+  (known : option shift) : Prop :=
+  forall k, known = Some k ->
+    In k book /\ sh_channel k = channel /\ sh_start k = sl_start t.
+
+(** At any instant two channels have two presenters, or none. The timetable
+    itself names nobody twice: [nobody_presents_two_channels] of
+    RadioScheduleLaws. *)
+Theorem nobody_has_two_microphones :
+  forall (plan : timetable) may book now a b ta tb ka kb ea eb p,
+    nobody_in_two_places book ->
+    (forall s, In s book -> made_on_the_air s) ->
+    plan a (sl_start ta) = Some ta -> plan b (sl_start tb) = Some tb ->
+    sl_start ta <= now < sl_end ta -> sl_start tb <= now < sl_end tb ->
+    has_place book a ta ka -> has_place book b tb kb ->
+    a <> b -> ~ (sl_host ta = Some p /\ sl_host tb = Some p) ->
+    mc_host (presents plan may book ea a ta ka) = Some p ->
+    mc_host (presents plan may book eb b tb kb) = Some p -> False.
+Proof.
+  intros plan may book now a b ta tb ka kb ea eb p Hbook Hmade Pa Pb Ta Tb
+    Ka Kb Hab Hplan Ha Hb.
+  destruct (how_somebody_presents _ _ _ _ _ _ _ _ Ha) as [Oa Wa].
+  destruct (how_somebody_presents _ _ _ _ _ _ _ _ Hb) as [Ob Wb].
+  destruct Wa as [[x [Ex [Cx [Hx [Lx _]]]]] | [Na Ea]];
+    destruct Wb as [[y [Ey [Cy [Hy [Ly _]]]]] | [Nb Eb]].
+  - destruct (Ka x Ex) as [Ix [Chx _]]. destruct (Kb y Ey) as [Iy [Chy _]].
+    destruct (a_shift_that_counts_has_its_hours ta x Cx) as [Sx Fx].
+    destruct (a_shift_that_counts_has_its_hours tb y Cy) as [Sy Fy].
+    assert (clash x y = true) as Hc.
+    { apply (two_held_hours_clash x y now).
+      - exact Lx.
+      - exact Ly.
+      - rewrite Hx, Hy. reflexivity.
+      - rewrite Chx, Chy. exact Hab.
+      - rewrite Sx, Fx. exact Ta.
+      - rewrite Sy, Fy. exact Tb. }
+    rewrite (Hbook x y Ix Iy) in Hc. discriminate Hc.
+  - destruct (Ka x Ex) as [Ix [Chx Sx]].
+    exact (a_held_hour_is_in_the_way plan book now a b ta tb x p Pa Oa
+             (Hmade x Ix) Ix Chx Sx Cx Lx Hx Hab Ta Tb Eb).
+  - destruct (Kb y Ey) as [Iy [Chy Sy]].
+    exact (a_held_hour_is_in_the_way plan book now b a tb ta y p Pb Ob
+             (Hmade y Iy) Iy Chy Sy Cy Ly Hy (not_eq_sym Hab) Tb Ta Ea).
+  - exact (Hplan (conj Na Nb)).
+Qed.
+
+Lemma one_filter_and_the_other :
+  forall (f g : shift -> bool) l, filter f (filter g l) = filter g (filter f l).
+Proof.
+  intros f g l. induction l as [| x rest IH]; [reflexivity |].
+  cbn [filter]. destruct (f x) eqn:Hf; destruct (g x) eqn:Hg; cbn [filter];
+    rewrite ?Hf, ?Hg, IH; reflexivity.
+Qed.
+
+(** The records are asked only for the hours of the timetable's presenter. *)
+Theorem the_timetables_presenter_is_enough :
+  forall plan book channel t p s,
+    sl_host t = Some p ->
+    by_timetable plan (filter (near (promised channel t p)) book) channel t s
+    = by_timetable plan book channel t s.
+Proof.
+  intros plan book channel t p s Hp. unfold by_timetable. rewrite Hp.
+  cbv beta iota.
+  rewrite (one_filter_and_the_other (still_planned plan)
+             (near (promised channel t p)) book).
+  rewrite (the_presenters_own_hours_are_enough
+             (filter (still_planned plan) book) (promised channel t p)).
+  reflexivity.
+Qed.
+
+(** ---- A tick ---- *)
+
+Lemma who_left_adds_no_release :
+  forall p k before,
+    expected (sh_status k) = true ->
+    released p (without_presenter k) (k :: before)
+    = released p (without_presenter k) before.
+Proof.
+  intros p k before He.
+  change (String.eqb (sh_host k) p
+          || released_before p (without_presenter k) (k :: before)
+          = String.eqb (sh_host k) p
+            || released_before p (without_presenter k) before).
+  destruct (String.eqb (sh_host k) p) eqn:Hp; [reflexivity |].
+  assert (decides p (without_presenter k) k = false) as Hd.
+  { unfold decides. destruct (sh_status k); cbn in He; try discriminate He;
+      [reflexivity | |]; rewrite Hp; apply andb_false_r. }
+  unfold released_before. cbn [find]. rewrite Hd. reflexivity.
+Qed.
+
+(** Tidying this shift preserves its presenter for the same bookings. A
+    full tick can also complete other shifts and thus change the bookings. *)
+Theorem tidying_one_shift_preserves_the_presenter :
+  forall (plan : timetable) may book before channel t k s,
+    plan (sh_channel k) (sl_start t) = Some t -> sh_start k = sl_start t ->
+    made_on_the_air k -> expected (sh_status k) = true ->
+    tidied plan may k = Some s ->
+    presents plan may book (k :: before) channel t (Some s)
+    = presents plan may book before channel t (Some k).
+Proof.
+  intros plan may book before channel t k s Hplan Hs Hmade He Ht.
+  unfold presents. destruct (hosted t) eqn:Ho; [| reflexivity].
+  pose proof (what_counts_is_still_planned plan t k Hplan Ho Hmade He Hs)
+    as Hw.
+  unfold tidied in Ht. destruct (still_planned plan k).
+  - destruct (may (sh_host k)) eqn:Hm; [discriminate Ht |].
+    assert (without_presenter k = s) as Hk
+      by (injection Ht as Ht; exact Ht).
+    subst s. symmetry in Hw.
+    assert (counts t (without_presenter k) = true) as Hc.
+    { unfold counts in Hw. apply andb_true_iff in Hw. destruct Hw as [Hof _].
+      change (of_slot t k && true = true). rewrite Hof. reflexivity. }
+    assert (still_here may k = without_presenter k) as Hh.
+    { unfold still_here. rewrite He, Hm. reflexivity. }
+    rewrite Hc, Hw, Hh. cbv iota.
+    change (still_here may (without_presenter k)) with (without_presenter k).
+    assert (let_go t (without_presenter k) (k :: before)
+            = let_go t (without_presenter k) before) as Hl.
+    { unfold let_go. destruct (sl_host t) as [p |]; [| reflexivity].
+      rewrite (who_left_adds_no_release p k before He). reflexivity. }
+    unfold by_shift. rewrite Hl. reflexivity.
+  - assert (without_programme k = s) as Hk
+      by (injection Ht as Ht; exact Ht).
+    subst s. symmetry in Hw.
+    assert (counts t (without_programme k) = false) as Hc.
+    { change (of_slot t k && false = false). apply andb_false_r. }
+    rewrite Hc, Hw. reflexivity.
+Qed.
+
+(** What a tick does for the one who presents. *)
+Inductive entrance :=
+| Nobody_enters
+| Goes_on
+| Enters_anew (p : string)     (* the timetable makes them a shift *)
+| Takes_it_up (s : shift).     (* they accepted this one before *)
+
+Definition entering (m : microphone) : entrance :=
+  match mc_host m with
+  | Some p =>
+      match mc_shift m with
+      | Some s =>
+          match sh_status s with
+          | Invited | Declined | Released => Enters_anew p
+          | Committed => Takes_it_up s
+          | On_air | Completed | Superseded => Goes_on
+          end
+      | None => Enters_anew p
+      end
+  | None => Nobody_enters
+  end.
+
+Definition opened (channel : string) (t : slot) (p : string) : shift :=
+  with_status On_air None (promised channel t p).
+
+Lemma who_enters_presents :
+  forall m p, entering m = Enters_anew p -> mc_host m = Some p.
+Proof.
+  intros m p He. unfold entering in He.
+  destruct (mc_host m) as [q |]; [| discriminate He].
+  destruct (mc_shift m) as [s |]; [destruct (sh_status s) |];
+    try discriminate He; injection He as He; subst q; reflexivity.
+Qed.
+
+Lemma an_opened_shift_counts :
+  forall channel t p,
+    sl_host t = Some p -> counts t (opened channel t p) = true.
+Proof.
+  intros channel t p Hp.
+  change ((sl_start t =? sl_start t) && (sl_end t =? sl_end t)
+          && String.eqb (sl_title t) (sl_title t) && names t p = true).
+  unfold names. rewrite Hp. cbv beta iota.
+  rewrite !Nat.eqb_refl, !String.eqb_refl. reflexivity.
+Qed.
+
+(** The shift that a tick writes is the one that the next tick finds. *)
+Theorem a_presenter_enters_once :
+  forall plan may book before channel t known p book2 before2,
+    may p = true ->
+    entering (presents plan may book before channel t known) = Enters_anew p ->
+    entering (presents plan may book2 before2 channel t
+                (Some (opened channel t p))) = Goes_on.
+Proof.
+  intros plan may book before channel t known p book2 before2 Hm He.
+  pose proof (who_enters_presents _ _ He) as Hp.
+  destruct (how_somebody_presents _ _ _ _ _ _ _ _ Hp)
+    as [Ho [[k [Ek [Ck [Hk [Lk _]]]]] | [Hn _]]].
+  - exfalso. rewrite <- Hk in Hm.
+    rewrite Ek, (who_took_the_shift_presents plan may book before channel t k
+                   Ho Ck Lk Hm) in He.
+    unfold entering in He. cbn [mc_host mc_shift] in He.
+    destruct (sh_status k); cbn in Lk; try discriminate Lk; discriminate He.
+  - rewrite (who_took_the_shift_presents plan may book2 before2 channel t
+               (opened channel t p) Ho (an_opened_shift_counts channel t p Hn)
+               eq_refl Hm).
+    reflexivity.
+Qed.

@@ -214,10 +214,15 @@ val docker_sandbox_env_args
   -> container_root:string
   -> string list
 
+(** The folder of the two files that {!docker_user_identity_mount_args}
+    mounts. It lies in the workspace's runtime directory, which no sandbox
+    writes, and is part of the name of a persistent container. *)
+val docker_user_identity_dir : base_path:string -> uid:int -> gid:int -> string
+
 (** Docker [-v ...] argv fragment that supplies passwd/group entries for
     the numeric host uid/gid used inside the keeper container. *)
 val docker_user_identity_mount_args
-  :  host_root:string
+  :  base_path:string
   -> uid:int
   -> gid:int
   -> (string list, string) result

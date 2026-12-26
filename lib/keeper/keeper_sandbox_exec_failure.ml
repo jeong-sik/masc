@@ -4,7 +4,7 @@ let status_label = Process_exit_text.label
 
 type docker_output =
   | Read_text of string
-  | Read_bytes of string
+  | Read_bytes of { stdout : string; stderr : string }
 
 let docker_exec_error ~head_program ~status ~output =
   match status with
@@ -12,9 +12,10 @@ let docker_exec_error ~head_program ~status ~output =
     let detail =
       match output with
       | Read_text out -> Keeper_sandbox_runtime.docker_failure_output_for_log out
-      | Read_bytes bytes ->
-        Printf.sprintf "binary_bytes=%d sha256=%s" (String.length bytes)
-          (Agent_core_sha256.hex bytes)
+      | Read_bytes { stdout; stderr } ->
+        Printf.sprintf "binary_bytes=%d sha256=%s stderr=%s" (String.length stdout)
+          (Agent_core_sha256.hex stdout)
+          (Keeper_sandbox_runtime.docker_failure_output_for_log stderr)
     in
     Printf.sprintf "docker_%s_failed: exit=%d output=%s" head_program code detail
   | Unix.WSIGNALED signal -> Printf.sprintf "docker_%s_signaled: signal=%d" head_program signal

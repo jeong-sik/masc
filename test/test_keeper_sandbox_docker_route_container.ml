@@ -435,6 +435,68 @@ let test_container_removal_reclaims_anonymous_volumes () =
     tail
 ;;
 
+(* An earlier version mounted the account files from the tree that the Keeper
+   writes, and Docker looks a mount up again, by its name, at each start. The
+   container that it made has another name: this version's without the folder of
+   those files. It stays as it was, and the Keeper gets a new one. *)
+let test_a_container_of_an_earlier_version_is_not_used ~earlier_runs () =
+  let script = {|#!/bin/sh
+state_dir="$(dirname "$0")"
+printf '%s\n' "$*" >> "$MASC_KEEPER_TEST_DOCKER_LOG"
+case "$1" in
+  info) printf '[]\n'; exit 0 ;;
+  image) printf '[]\n'; exit 0 ;;
+  inspect)
+    for arg do name="$arg"; done
+    if [ -f "$state_dir/$name" ]; then cat "$state_dir/$name"; exit 0; fi
+    printf 'no such container\n' >&2; exit 1 ;;
+  ps)
+    for container in "$state_dir"/masc-keeper-docker-*; do
+      if [ -f "$container" ]; then printf '"%s"\n' "${container##*/}"; fi
+    done
+    exit 0 ;;
+  run)
+    while [ "$1" != --name ]; do shift; done
+    printf 'true\n' > "$state_dir/$2"
+    printf 'fixture-id\n'; exit 0 ;;
+  *) printf 'unexpected fixture command\n' >&2; exit 2 ;;
+esac
+|} in
+  with_fake_docker script @@ fun () ->
+  setup ~sandbox:Keeper_types_profile_sandbox.Docker
+  @@ fun ~config ~meta ~playground ->
+  let log_path = Filename.concat config.Workspace.base_path "earlier-version.log" in
+  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
+  let image = "fixture:earlier-version" in
+  let runtime = Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok image) () in
+  let name = Keeper_turn_sandbox_runtime.For_testing.keeper_docker_container_name runtime in
+  let earlier =
+    String.sub name 0 (String.rindex name '-' + 1) ^ Agent_core_sha256.hex image
+  in
+  let earlier_container =
+    Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) earlier
+  in
+  let earlier_state = string_of_bool earlier_runs ^ "\n" in
+  write_file earlier_container earlier_state;
+  (match
+     Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true runtime
+       ~cwd:playground ~command_argv:[ "printf"; "probe" ]
+   with
+   | Error detail -> Alcotest.failf "the Keeper got no container: %s" detail
+   | Ok argv ->
+     Alcotest.(check bool) "the command goes to the new container" true (List.mem name argv));
+  let log = read_file log_path in
+  Alcotest.(check bool) "a new container is made" true
+    (docker_calls (String.split_on_char '\n' log) "run");
+  Alcotest.(check bool) "no command names the earlier one" false
+    (String_util.contains_substring log earlier);
+  Alcotest.(check string) "it is as it was" earlier_state (read_file earlier_container)
+;;
+
 let suites =
   [ ( "container start, adoption and removal"
     , [ Alcotest.test_case
@@ -477,6 +539,12 @@ let suites =
       ; Alcotest.test_case
             "lost start reply after removal by another party"
             `Quick (test_lost_docker_start_reply Gone)
+      ; Alcotest.test_case
+            "a stopped container of an earlier version is not started"
+            `Quick (test_a_container_of_an_earlier_version_is_not_used ~earlier_runs:false)
+      ; Alcotest.test_case
+            "a running container of an earlier version is not adopted"
+            `Quick (test_a_container_of_an_earlier_version_is_not_used ~earlier_runs:true)
       ; Alcotest.test_case
             "container removal reclaims anonymous volumes"
             `Quick

@@ -29,11 +29,11 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 type Song = Omit<typeof source, 'parts'> & { parts: { id: string; name: string; channel: number; notes: typeof source.tracks[number]['notes'] }[] }
 
 async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>, arrangements?: object,
-  reply?: (req: { op: string }) => unknown) {
+  reply?: (req: { op: string }) => unknown, keeperAccess?: { list(): Promise<{ items: string[]; next_offset: null }> }) {
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (req: { op: string }) => reply?.(req) ?? (req.op === 'list' ? { projects: [song] } : song))
-  close = mountStudio(host, { command, recordDiagnostic, arrangements, signal: new AbortController().signal, project: song.id,
+  close = mountStudio(host, { command, recordDiagnostic, arrangements, keeperAccess, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }) })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
@@ -646,6 +646,57 @@ it('uses the writer’s pre-publication refusal when logging a rejected save', a
   expect(field('save').disabled).toBe(false)
 })
 
+
+it('asks about the selected measures and transfers the answer to a separate, unsent arrangement request', async () => {
+  const song = { ...source, ticks: 7680 }
+  const answer = '마지막 박의 반주를 비워 후렴으로 연결해 보세요.'
+  const access = { list: vi.fn(async () => ({ items: ['music-sensei'], next_offset: null })) }
+  const question = vi.fn(async () => answer)
+  const action = vi.fn(async (kind: string) => {
+    if (kind !== 'list_arrangements') throw new Error('Unexpected arrangement action')
+    return { items: [], next_offset: null }
+  })
+  const { field, command } = await editor(song, undefined, { action, question }, undefined, access)
+  field('scoreView').click()
+  const tools = field('scoreTools')
+  const jump = tools.querySelector<HTMLDetailsElement>('[data-tool=jump]')!
+  jump.open = true
+  jump.dispatchEvent(new Event('toggle'))
+  tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = '2'
+  tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = '3'
+  tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  chat.dispatchEvent(new Event('toggle'))
+  const input = chat.querySelector('textarea')!
+  const send = chat.querySelector<HTMLButtonElement>('[data-coach=send]')!
+  input.value = '이 두 마디를 어떻게 마무리할까요?'
+  input.dispatchEvent(new Event('input'))
+  await vi.waitFor(() => expect(send.disabled).toBe(false))
+  const submit = () => chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  submit()
+  await vi.waitFor(() => expect(question).toHaveBeenCalledWith(expect.objectContaining({
+    keeper: 'music-sensei', text: '이 두 마디를 어떻게 마무리할까요?',
+    target: { project_id: song.id, revision: song.revision, part_id: 'track', start_tick: 1920, end_tick: 5760 },
+  }), expect.anything()))
+  const handoff = () => chat.querySelector<HTMLButtonElement>('[data-coach=log] button')
+  await vi.waitFor(() => expect(handoff()).toBeTruthy())
+  handoff()!.click()
+  const proposal = field('arrangePanel')
+  expect(proposal.querySelector<HTMLInputElement>('[name=keeper]')!.value).toBe('music-sensei')
+  expect(proposal.querySelector<HTMLTextAreaElement>('[name=instruction]')!.value).toBe(answer)
+  expect(action.mock.calls.every(([kind]) => kind === 'list_arrangements')).toBe(true)
+  expect(command.mock.calls.some(([req]) => req.op === 'save')).toBe(false)
+
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  input.value = '저장 전'
+  input.dispatchEvent(new Event('input'))
+  expect(send.disabled).toBe(true)
+  submit()
+  expect(question).toHaveBeenCalledTimes(1)
+})
 
 it('sends the selected bars and reopens the approved take while protecting pending local edits', async () => {
   const song = { ...source, ticks: 7680 }

@@ -9,7 +9,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { RefreshButton } from '../../components/primitives'
-import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
+import { apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
+import { apiReadOnce } from '../../core/transport'
 import { html } from '../../lib/html'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -57,20 +58,20 @@ function removedText(receipt: DeclarationReceipt): string {
 
 // Wiring changes independently of the declaration. Refresh the consequences,
 // but never replace the file revision the operator agreed to remove.
-function RemovalImpact({ target, controls }: {
+function RemovalImpact({ target, wiring, controls }: {
   readonly target: ImpactTarget
+  readonly wiring?: string | null
   readonly controls: (checking: boolean) => ReactNode
 }) {
-  const read = useInstallationImpact(target)
-  const checking = !read.received && read.error === null
+  const read = useInstallationImpact(target, wiring)
   return html`
     <div className="la-topline">
-      ${checking && html`<span role="status">현재 연결을 확인하고 있습니다.</span>`}
-      <${RefreshButton} targetLabel="등록 해제 영향" reading=${checking} onRefresh=${read.refresh} />
+      ${read.loading && html`<span role="status">현재 연결을 확인하고 있습니다.</span>`}
+      <${RefreshButton} targetLabel="등록 해제 영향" reading=${read.loading} onRefresh=${read.refresh} />
     </div>
     ${read.error !== null && html`<p className="la-notice" role="status">등록 해제의 영향을 확인하지 못했습니다. ${read.error}</p>`}
-    ${read.received && read.data && html`<${ImpactChanges} impact=${read.data} mode="remove" />`}
-    ${controls(checking)}
+    ${read.data && html`<${ImpactChanges} impact=${read.data} mode="remove" />`}
+    ${controls(read.loading)}
   `
 }
 
@@ -86,7 +87,10 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
     const controller = new AbortController()
     reading.current = controller
     const { signal } = controller
-    const res = await apiGet<DeclarationDocument>(`${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`, {
+    const res = await apiReadOnce<DeclarationDocument>({
+      method: 'GET', cache: 'no-store',
+      path: `${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`,
+    }, {
       signal,
       decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
     })
@@ -151,7 +155,7 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
           실행 중인 워커는 서버가 설정 폴더를 빠짐없이 읽은 뒤에 멈춥니다. 「끄기」는 설정을 남기고 실행만 멈춥니다.
         </span>
         ${step.target
-          ? html`<${RemovalImpact} key=${props.impactKey} target=${step.target} controls=${controls} />`
+          ? html`<${RemovalImpact} wiring=${props.impactKey} target=${step.target} controls=${controls} />`
           : html`
             <p className="la-notice" role="status">목록에서 이 파일과 일치하는 설치 버전을 확인할 수 없습니다.</p>
             ${controls(false)}

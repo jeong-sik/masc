@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { RefreshButton } from '../../components/primitives'
-import { apiGet } from '../../core'
+import { apiReadOnce } from '../../core/transport'
 import { useFollowedReads } from '../../core/followed-reads'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
@@ -79,14 +79,27 @@ export function ImpactChanges({ impact, mode, pages = [] }: {
 
 const IMPACT_READS = ['lane_addon_impact'] as const
 
-export function useInstallationImpact({ installation_id, source_revision, desired_revision }: ImpactTarget) {
+export function useInstallationImpact(
+  { installation_id, source_revision, desired_revision }: ImpactTarget,
+  wiring?: string | null,
+) {
+  // A confirmation opened during a detail read needs its own observation.
+  // A shared GET could still be awaiting an answer from before the click.
   const fetcher = useCallback((signal: AbortSignal) =>
-    apiGet<AddonImpact>(`/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(installation_id)}`, {
-      signal, decode: raw => decodeInstallationImpact(raw, { installation_id, source_revision, desired_revision }),
-    }), [installation_id, source_revision, desired_revision])
+    apiReadOnce({
+      method: 'GET', cache: 'no-store',
+      path: `/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(installation_id)}`,
+    }, {
+      signal, decode: raw => ({
+        wiring, impact: decodeInstallationImpact(raw, { installation_id, source_revision, desired_revision }),
+      }),
+    }), [installation_id, source_revision, desired_revision, wiring])
   const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
   useFollowedReads(IMPACT_READS, () => void read.refresh())
-  return read
+  // Peers can change without changing the file being removed. Retire the old
+  // answer immediately, without remounting the operator's confirmation controls.
+  const data = read.received && read.data && read.data.wiring === wiring ? read.data.impact : null
+  return { data, loading: data === null && read.error === null, error: read.error, refresh: read.refresh }
 }
 
 interface InstalledProps {
@@ -106,7 +119,7 @@ export function InstalledChanges({ target, serving, pages }: InstalledProps) {
       ${!serving && html`<p>저장된 설정 기준입니다. 현재 실행 중인 기능은 확인되지 않았습니다.</p>`}
       ${read.error !== null
         ? html`<p role="status" className="la-notice">기능과 연결을 읽지 못했습니다. ${read.error}</p>`
-        : read.received && read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} pages=${serving ? pages : []} />`}
+        : read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} pages=${serving ? pages : []} />`}
     </section>
   `
 }

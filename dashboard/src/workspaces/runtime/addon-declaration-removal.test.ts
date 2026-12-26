@@ -8,6 +8,7 @@ import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { AddonsTab } from './addons-tab'
 
 const directory = '/cfg/lane-addons'
@@ -136,7 +137,56 @@ describe('removing a declaration', () => {
     expect(files.has(off)).toBe(true)
   })
 
-  it.each(['patchbay', 'scheduled_automation'])('updates an open confirmation on %s without accepting a new file', async topic => {
+  it('does not reuse a detail request started before the confirmation', async () => {
+    let finish!: () => void
+    const wait = new Promise<void>(resolve => { finish = resolve })
+    const serve = globalThis.fetch
+    let held = false
+    globalThis.fetch = async (input, init) => {
+      if (!held && String(input).startsWith('/api/v1/lane-addons/impact?')) {
+        held = true
+        const earlier = answer(String(input), init)
+        await wait
+        return earlier
+      }
+      return serve(input, init)
+    }
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await waitFor(() => expect(held).toBe(true))
+    const original = patchId
+    patchId = 'newer-route'
+    const dialog = await press(place)
+    expect(dialog.getByRole('link', { name: patchId })).toBeTruthy()
+    await act(async () => finish())
+    expect(dialog.queryByRole('link', { name: original })).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('keeps focus where the operator put it when a peer changes', async () => {
+    const target = { installation_id: 'quiz', source_revision: 'quiz-1', desired_revision: 'worker' }
+    const view = (wiring: string) => html`
+      <div>
+        <input aria-label="예약" />
+        <${AddonDeclarationRemoval} sourcePath=${off} installationId="quiz" impactTarget=${target}
+          impactKey=${wiring} disabled=${false} onRemoved=${vi.fn()} />
+      </div>`
+    const { container, rerender } = render(view('initial'))
+    const dialog = await press(within(container))
+    expect(document.activeElement).toBe(dialog.getByText('취소'))
+    const input = screen.getByLabelText('예약')
+    input.focus()
+    patchId = 'changed-route'
+    rerender(view('changed'))
+    await dialog.findByRole('link', { name: patchId })
+    expect(document.activeElement).toBe(input)
+    expect(sent).toEqual([])
+  })
+
+  it.each([
+    { dataset: 'patchbay' },
+    { dataset: 'dashboard_observation', topic: 'scheduled_automation' },
+  ])('updates an open confirmation on $dataset without accepting a new file', async notice => {
     const listeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
       listeners.add(listener)
@@ -155,7 +205,7 @@ describe('removing a declaration', () => {
       return serve(input, init)
     }
     patchId = 'rewired'
-    const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic }
+    const data = { type: 'workspace_dataset_changed', ...notice }
     act(() => {
       for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
     })

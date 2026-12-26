@@ -19,7 +19,7 @@ import { placing, putFor, toSend, type PlacePlan, type Put } from './connect-pla
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
 import { afterEvent, STARTING, type Sent } from './login-view'
 import type { replaceKey } from './replace-key'
-import { IDLE, questionOf, type Act, type Check, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
+import { IDLE, questionOf, type Act, type Check, type KeyResult, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
 import { namedInstead, takingOut } from './take-out'
@@ -46,7 +46,8 @@ export interface FlowEvents {
 
 export interface ConnectFlow {
   readonly rows: ReadonlySignal<ReadonlyMap<string, RowState>>
-  connect(row: string, what: ToConnect): Promise<void>
+  /** The disposition of the connection request. */
+  connect(row: string, what: ToConnect): Promise<KeyResult>
   /** A new login, and once it is done, the account it connects. One that was done before and connected none is used first. */
   signIn(row: string, service: string, what: Omit<ToConnect, 'connecting'>): Promise<void>
   /** The login the row was to go on from is removed, connected elsewhere, or not wanted: the next one is new. */
@@ -63,7 +64,7 @@ export interface ConnectFlow {
   ask(row: string, account: string): Promise<void>
   /** Another key for an account that is here, and then whether it answers. */
   /** `false` when it was not replaced. The key is not sent again by itself. */
-  replaceKey(row: string, account: string, key: string): Promise<boolean>
+  replaceKey(row: string, account: string, key: string): Promise<KeyResult>
   /** Puts a model of the account into an order. */
   place(row: string, plan: PlacePlan): Promise<void>
   /** Takes the account out again. `agreed` are the steps that go with it, as the person has them on the screen. */
@@ -135,7 +136,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     say(end.kind === 'not_asked' ? { kind: 'unasked', message: end.message } : CUT)
   }
 
-  async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<void> {
+  async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<KeyResult> {
     const attempt = begin(row, { phase: { kind: 'busy', act: 'connect' }, account: null, finishedLogin: null })
     let sentOn: ModelSettings | null = null
     let put: Put = null
@@ -151,14 +152,21 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     if (done.kind !== 'done') {
       attempt.put({ finishedLogin: loginLeft(connecting, done.kind === 'refused' ? done.refusals : []) })
       if (!isClosed) onFailed()
-      return fail(row, attempt, 'connect', done)
+      if (done.kind === 'unconfirmed') {
+        tell(row, attempt, { kind: 'unheard', act: 'connect' })
+        return 'unconfirmed'
+      }
+      fail(row, attempt, 'connect', done)
+      return 'rejected'
     }
     if ('perhaps' in done.value) {
       attempt.put({ finishedLogin: loginLeft(connecting) })
-      return tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+      tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+      return 'unconfirmed'
     }
     if (!isClosed) onChanged(row)
     await ask(attempt, { name: done.value.account, connected: done.value, put, first, check: ASKING })
+    return 'accepted'
   }
 
   /** Runs a login of the row to its end, and says so unless it signed in. */
@@ -215,7 +223,10 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     },
     async signIn(row, service, what) {
       const { finishedLogin } = stateOf(row)
-      if (finishedLogin !== null) return connect(row, { ...what, connecting: { service, with: { login: finishedLogin } } })
+      if (finishedLogin !== null) {
+        await connect(row, { ...what, connecting: { service, with: { login: finishedLogin } } })
+        return
+      }
       const attempt = begin(row, { phase: { kind: 'signing_in', login: STARTING }, account: null })
       const end = await runLogin(row, { service }, attempt)
       if (end.kind === 'done') await connect(row, { ...what, connecting: { service, with: { login: end.id } } })
@@ -253,14 +264,18 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
         if (revision !== shown?.revision) return { kind: 'refused', refusals: ['overtaken'] }
         return server.replaceKey(revision, name, key)
       }, (now) => (now.revision === shown?.revision ? null : 'unheard'))
+      if (done.kind === 'unconfirmed') {
+        tell(row, attempt, { kind: 'unheard', act: 'replace_key' })
+        return 'unconfirmed'
+      }
       if (done.kind !== 'done') {
         fail(row, attempt, 'replace_key', done.kind === 'refused' ? { kind: 'overtaken', held: {} } : done)
-        return false
+        return 'rejected'
       }
       // The settings have moved on, which they do for a key as for anything else.
       if (done.value === 'unheard') tell(row, attempt, { kind: 'unheard', act: 'replace_key' })
       await ask(attempt, account)
-      return true
+      return done.value === 'unheard' ? 'unconfirmed' : 'accepted'
     },
     async place(row, plan) {
       const { account, outcome: told } = stateOf(row)
@@ -291,6 +306,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
         },
         (now) => (serviceOfAccount(now, account.name) ? null : []),
       )
+      if (done.kind === 'unconfirmed') return tell(row, attempt, { kind: 'unheard', act: 'take_back' })
       if (done.kind !== 'done') {
         const sentOn = tried.at(-1)
         const lost = done.kind === 'refused' && sentOn ? namedInstead(sentOn, account.name, account.put, done.refusals) : undefined

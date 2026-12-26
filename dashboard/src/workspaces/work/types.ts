@@ -15,7 +15,7 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  * - Goalless tasks may link to a Goal once; already-linked tasks are refused (`Already_assigned`).
  */
 
-import type { KeeperAskReturnsTo } from '../../__generated__/KeeperAsksOpenQuery.graphql'
+import type { OpenKeeperAsk, OpenKeeperAskChoice, OpenKeeperAskQuestion } from '../../api/keeper-asks-read'
 import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -960,33 +960,9 @@ export function toolApprovalTimeout(
     : { kind: 'expired', timeoutSec: wait.timeoutSec, overdueSec: -leftSec }
 }
 
-export interface AskChoiceItem {
-  readonly choiceId: string
-  readonly label: string
-  readonly description: string | null
-}
-
-export interface AskQuestionItem {
-  readonly questionId: string
-  readonly header: string
-  readonly prompt: string
-  readonly mode: 'single' | 'multi'
-  readonly freeTextHint: string | null
-  readonly choices: readonly AskChoiceItem[]
-}
-
-export interface KeeperAskItem {
-  readonly askId: string
-  readonly keeper: string
-  /** Unix seconds; null when the row carries no readable time. */
-  readonly askedAt: number | null
-  readonly context: string | null
-  readonly returnsTo: KeeperAskReturnsTo
-  readonly questions: readonly AskQuestionItem[]
-  readonly revision: string
-  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
-  readonly viewerCanAnswer: boolean
-}
+export type AskChoiceItem = OpenKeeperAskChoice
+export type AskQuestionItem = OpenKeeperAskQuestion
+export type KeeperAskItem = OpenKeeperAsk
 
 export interface GatePendingItem {
   readonly id: string
@@ -1042,6 +1018,16 @@ export interface ScheduleFailureItem {
   readonly error: string
   readonly failedAt: string | null
   readonly failureLabel: string
+}
+
+/** What the Inbox has open, as it was last read. */
+export interface OpenInboxRequest {
+  readonly epoch: number
+  /** The filter and the search it was open under. */
+  readonly view: string
+  readonly entry: InboxEntry
+  /** Where it stood in the list. What stands there after it has left is the next one. */
+  readonly place: number
 }
 
 /** `waitingSinceMs` is when the item began to wait, in ms since the epoch,

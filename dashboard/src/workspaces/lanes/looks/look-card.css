@@ -48,7 +48,7 @@
   list-style: none;
 }
 
-.lk-card :is(button, a, input):focus-visible {
+.lk-card :is(button, a, input, textarea):focus-visible {
   outline: 2px solid var(--lk-accent);
   outline-offset: 2px;
 }
@@ -356,7 +356,7 @@
 }
 
 .lk-field,
-.lk-ask .wk-input {
+.lk-ask .wk-ask-words {
   min-height: 44px;
   padding-inline: var(--sp-4);
   border: 0;
@@ -368,9 +368,14 @@
 
 /* The ring of the card stands around it. */
 .lk-field:focus,
-.lk-ask .wk-input:focus {
+.lk-ask .wk-ask-words:focus {
   background: var(--lk-touch-on);
   box-shadow: none;
+}
+
+/* One line stands in the middle, as it does in a field of one line. */
+.lk-ask .wk-ask-words {
+  padding-block: 11px;
 }
 
 .lk-field::placeholder {

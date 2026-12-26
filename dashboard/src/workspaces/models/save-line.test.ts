@@ -451,7 +451,7 @@ it('stops waiting and settles an unheard account change when the session ends', 
   expect([isUnheard(line.now.value), server.waitingCount()]).toEqual([true, 1])
   line.clear()
   expect(server.waitingCount()).toBe(0)
-  expect(await sending).toEqual({ kind: 'failed', message: '' })
+  expect(await sending).toEqual({ kind: 'unconfirmed' })
 })
 
 it('does not treat a later session reread as saving a change from an ended session', async () => {

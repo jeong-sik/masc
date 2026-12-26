@@ -227,6 +227,11 @@
   only a signed-in session, no longer send `generated_at`, `note`, `approval_queue_state`,
   `recent_resolved_state`, `approval_rules`, `approval_rules_state` and `hitl`. A queue or a history
   that the server could not read is `null`, as before. The Gate modes are in `Query.dashboardGate`.
+- An earlier build cannot read the question log of an Add-on that has asked for a
+  Keeper. The list of Add-on questions then does not open, or that question is
+  missing from it. Before you go back to one, stop the server and move the files
+  under `<base-path>/.masc/lane-addons/asks/` that contain `"keeper"` away. Their
+  questions and answers go with them.
 
 ### Fresh state required
 
@@ -268,12 +273,6 @@
 - Account → Profile & UI lists where you are signed in, with the last use and the program, and ends one sign-in or every other one.
 - Account → Sign-ins & Tokens shows an Admin every sign-in, access token, Service credential and guest credential that still works, under the identity and the role of its person. It ends any sign-in or token, after a second click that says whose it is.
 - Account → Members ends every sign-in and access token of one person, who stays a member.
-- An Add-on can ask a person something on behalf of a Keeper: the `ask` host
-  request takes an optional `keeper`. The answer goes to the Add-on as before,
-  and the Keeper gets it as a chat message from the person who answered, if the
-  server had seen that Keeper call a tool of the Add-on. The question's card says
-  before the answer whether the Keeper gets it, and the reply of
-  `POST /api/v1/lane-addons/ask-answer` says in `told` whether it did.
 - The dashboard can uninstall a Lane Add-on that is off, and a declaration file that the server refuses. The button is on the declaration card and on each unread file in the list.
 - 대시보드의 목표 화면에서 목표를 고치고 마감일을 지정하거나 지울 수 있습니다.
   마감일과 우선순위만 바꾸면 기존 검증 상태를 유지합니다.
@@ -297,6 +296,15 @@
   Keeper. Leave the field blank to use the server default. If the server refuses
   the request or the connection drops, retry from the same form.
 - 대시보드 예약 상세에서 메모를 남기고 이전 메모를 읽을 수 있습니다. 메모는 예약을 바꿔도 남습니다. Keeper에게는 자동으로 전달되지 않습니다.
+- An Add-on can ask a person something on behalf of a Keeper: the `ask` host
+  request takes an optional `keeper`. The answer goes to the Add-on as before,
+  and the Keeper gets it as a chat message from the person who answered, if the
+  server had seen that Keeper call a tool of the Add-on. The question's card says
+  before the answer whether the Keeper gets it, and the reply of
+  `POST /api/v1/lane-addons/ask-answer` says in `told` whether it did. When it
+  did not, the dashboard says why, and the TUI warns you and keeps the reason
+  among its incidents.
+- 대시보드에서 목표의 완료 검증을 요청할 때 Board 글과 할 일을 근거로 선택할 수 있습니다. Direct 글은 제외됩니다. 같은 기준으로 다시 요청하면 이전 근거를 유지하거나 교체하거나 제외할 수 있습니다.
 
 ### Changed
 
@@ -1198,6 +1206,15 @@
   기존 예약을 고치거나 취소하면 메모는 그대로 남습니다.
   메모를 읽거나 쓰는 도중 예약이 교체되면 다시 확인하도록 안내합니다.
 - Dashboard windows stay open when a text selection that began in them ends beside them. Such a selection closed the window, and what was written in it was gone: a new Keeper, a schedule, a connection.
+- 자율 Keeper가 도구의 답을 받은 직후 서버가 꺼져도, 같은 실행 기록에 남은 결과를 다음 대화에 복원해요. 실행 여부를 확인할 수 없는 도구는 미확인으로 남겨요.
+- Dashboard: an answer to a Keeper's question is kept until it is sent, and it is the same one in the Inbox, on the line under the top bar and in the Lanes looks. Leaving the Inbox dropped it. The browser asks before a reload loses written words.
+- Dashboard: a choice and the words beside it go to the Keeper together. Writing took the choice away, and a choice took the words away. An Add-on still gets one of the two, because it acts on the choice.
+- Dashboard: an item that was answered elsewhere stays in the Inbox, with what was written, until the reader goes on. Another one took its place under the hand.
+- Dashboard: a key pasted to connect a model account or a server of your own comes back to its field when nothing was connected. It was dropped without a word, so a server whose address was put right was then connected without its key.
+- Rack shows the passage log for a draft cable only while both jacks
+  match the saved route. A filter edit keeps the log available. Moving
+  the cable or reopening its ID on a different Keeper leaves the old
+  queue entries and Slack channel names off the new route.
 
 ### Performance
 

@@ -196,11 +196,14 @@ let test_task_source_failure_boundaries () = with_fixture (fun config ->
   let surface = VAT.create ~config ~producer:"producer" ~submitted_evidence:wrong |> require "wrong identity surface" in
   denied surface "keeper_tasks_list" (task_args wrong_id) "verification_source_storage_failed";
   (match Evidence.capture ~config ~authority:Evidence.Goal_workspace ~references:["task:absent"] with
-   | Error (Evidence.Source_unavailable _) -> () | _ -> fail "unknown Task became evidence");
+   | Error { cause = Evidence.Source_unavailable _; source_reference = Some "task:absent" } -> ()
+   | Ok _ | Error _ -> fail "unknown Task did not identify the failed read");
   let primary_rows = Workspace.read_backlog_r config |> require "original primary" in
   Workspace.write_backlog config {primary_rows with tasks=task :: primary_rows.tasks};
   (match Evidence.capture ~config ~authority:Evidence.Goal_workspace ~references:[reference] with
-   | Error (Evidence.Storage_failed _) -> () | _ -> fail "ambiguous duplicate Task identity became evidence");
+   | Error { cause = Evidence.Storage_failed _; source_reference } ->
+     check (option string) "duplicate identity names that Task" (Some reference) source_reference
+   | Ok _ | Error _ -> fail "ambiguous duplicate Task identity became evidence");
   let duplicated = Workspace.read_backlog_r config |> require "duplicated primary" in
   Workspace.write_backlog config {duplicated with tasks=primary_rows.tasks};
   let primary = Workspace_backlog.backlog_path config in
@@ -208,7 +211,11 @@ let test_task_source_failure_boundaries () = with_fixture (fun config ->
   check bool "valid recovery exists before damage" true (Sys.file_exists recovery);
   Fs_compat.save_file_atomic primary "{broken" |> require "damage primary for recovery control";
   (match Evidence.capture ~config ~authority:Evidence.Goal_workspace ~references:[reference] with
-   | Error (Evidence.Storage_failed _) -> () | _ -> fail "recovery was presented as primary Task evidence");
+   | Error ({ cause = Evidence.Storage_failed _; source_reference = None } as failure) ->
+     let response = Yojson.Safe.from_string (Evidence.capture_error_to_string failure) in
+     check bool "shared backlog failure names no single Task" false
+       (List.mem_assoc "reference" (Yojson.Safe.Util.to_assoc response))
+   | Ok _ | Error _ -> fail "unreadable primary was not reported as a shared failure");
   (match Workspace.read_backlog_observation_r config with
    | Ok _ -> () | Error _ -> fail "negative control lost the valid recovery copy"))
 
@@ -312,6 +319,40 @@ let test_capture_failures_and_corruption () = with_fixture (fun config ->
   Evidence.capture ~config ~authority:(Evidence.Task_producer "producer") ~references:[board_ref p]
     |> require_error "corrupt source captured";
   ignore (read task "masc_board_post_get" (post_args p)))
+
+let test_goal_request_refuses_one_source () = with_fixture (fun config ->
+  let shared = post ~author:"peer" ~visibility:Board.Internal "Shared source" in
+  let restricted = post ~author:"peer" ~visibility:Board.Direct ~post_kind:Board.Human_post
+    "@recipient Private body 78a6f" in
+  let goal, _, _ =
+    Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
+      ~title:"One unreadable reference" ~measure:(Goal_measure_fixture.done_when "1")
+      ~procedure:"proof" () |> require "Goal" in
+  let ctx : Tool_workspace.context = {config; agent_name="producer"} in
+  let record () =
+    Goal_verification.get_record_authoritative config ~goal_id:goal.id |> require "verification" in
+  let before = record () in
+  let refuse reference code =
+    let result = Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
+      ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete";
+        "evidence_refs", `List [`String (board_ref shared); `String reference]]) |> Option.get in
+    (match result with
+     | Tool_result.Failed _ -> ()
+     | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "partial evidence was accepted");
+    let message = Tool_result.message result in
+    let open Yojson.Safe.Util in
+    let failure = Yojson.Safe.from_string message |> member "message" |> to_string |> Yojson.Safe.from_string in
+    check string "reason" code (failure |> member "code" |> to_string);
+    check string "only the rejected reference" reference (failure |> member "reference" |> to_string);
+    check bool "the refusal carries no private body" false
+      (String_util.contains_substring message restricted.body);
+    check bool "no partial verification" true (record () = before);
+    match Goal_store.find_goal config ~goal_id:goal.id with
+    | Goal_store.Goal_found current -> check bool "no phase change" true (current.phase = Goal_phase.Executing)
+    | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> fail "Goal unreadable after rejection"
+  in
+  refuse (board_ref restricted) "verification_source_access_denied";
+  refuse "task:missing:receipt" "verification_source_unavailable")
 
 let test_goal_request_freezes_sources () = with_fixture (fun config ->
   let post = post ~author:"peer" ~visibility:Board.Internal "Goal proof source" in
@@ -693,6 +734,7 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
   test_case "submission freezes author and comments" `Quick test_submission_freezes_sources;
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
+  test_case "one refused Goal source identifies the failed input and commits nothing" `Quick test_goal_request_refuses_one_source;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;

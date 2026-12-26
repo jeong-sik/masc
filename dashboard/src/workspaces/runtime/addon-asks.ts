@@ -98,7 +98,7 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
   isAdmin: boolean
   canAnswer: boolean
   sending: boolean
-  onAnswer: (questionId: string, answer: AskAnswerDraft | null) => void
+  onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
   onSubmit: (answers: AskAnswers) => void
 }) {
   const answered = answersOf(ask.questions, draft)
@@ -116,7 +116,13 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
             : `Keeper ${ask.keeper.name} 대신 묻지만, 이 Keeper 가 Add-on 의 도구를 부른 것을 서버가 보지 못했습니다. 답은 Add-on 에만 갑니다.`}
         </div>
       `}
-      <${AskQuestionEditor} questions=${ask.questions} draft=${draft} locked=${!canAnswer || sending} onAnswer=${onAnswer} />
+      <${AskQuestionEditor}
+        questions=${ask.questions}
+        draft=${draft}
+        locked=${!canAnswer || sending}
+        choiceOrWords=${true}
+        onAnswer=${onAnswer}
+      />
       ${canAnswer && html`
         <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>
           <button
@@ -128,7 +134,7 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
             질문 응답 제출
           </button>
           ${answered.kind === 'missing' && html`
-            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>답하지 않은 질문이 ${answered.count}개 있습니다.</span>
+            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>답하지 않은 질문이 ${answered.questionIds.length}개 있습니다.</span>
           `}
         </div>
       `}

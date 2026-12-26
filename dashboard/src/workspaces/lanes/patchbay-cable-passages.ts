@@ -292,8 +292,8 @@ export interface CablePassageLogProps {
 }
 
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
- *  Mount it only for a saved cable, with a key of the patch, the cable, and both jacks, so another cable or
- *  a rewired cable under the same id starts closed. */
+ *  Mount it with the log key from savedPassageRoute so a different session,
+ *  patch, cable or pair of jacks starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
   const [state, setState] = useState<LogState>({ kind: 'closed' })
   const pending = useRef<AbortController | null>(null)

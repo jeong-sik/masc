@@ -14,8 +14,10 @@
     one that requests tool calls ({!Keeper_transcript_unit.read_tail_message}).
     A history whose last request has its results is left as it is. A history
     whose last request awaits results is read whole, and
-    {!Keeper_transcript_unit.close_open_tail} of the whole history decides
-    what is appended. For a history that parses the two readings agree, so
+    {!Keeper_transcript_unit.partition} identifies the unanswered calls.
+    When the checkpoint names a native request, each matching settlement
+    supplies its original result. Other calls close with an unknown effect.
+    For a history that parses the two readings agree, so
     nothing is appended to a history that the first reading leaves.
 
     A history whose last request has its results is not parsed here: the
@@ -32,7 +34,9 @@ type keeper_outcome =
           version this build supersedes, or a history whose last request has
           its results. It does not say that the history parses: such a
           history is not parsed here. *)
-  | Closed of { tool_use_ids : string list }
+  | Closed of { tool_use_ids : string list; result_errors : string list }
+      (** [result_errors] reports unavailable or mismatched evidence.
+          A call which simply has not settled is not a read error. *)
   | Unparseable of Keeper_transcript_unit.structural_error
       (** Genuine corruption — only the open tail is recoverable. Reported
           for a history whose last request awaits results; no other history
@@ -51,8 +55,9 @@ type report =
         (** Of the histories read whole, which are those whose last request
             awaits results. *)
   ; failed : int
-        (** Metadata, load, and commit failures only. A load failure is of the
-            head or the end of a history, or of a history read whole.
+        (** Metadata, load, and commit failures. A load failure may concern
+            the checkpoint or the journal named by an open request. A Keeper
+            closed with unavailable evidence counts in [closed] and [failed].
             [Unparseable] is counted separately: it is a correct refusal, not
             a recovery failure. *)
   ; outcomes : (string * keeper_outcome) list  (** In enumeration order. *)

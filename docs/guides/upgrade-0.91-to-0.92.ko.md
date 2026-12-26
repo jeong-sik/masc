@@ -104,8 +104,17 @@ masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 �
 있는 사람이 `masc_schedule_lane_act_create`로 새로 만들고, 옛 예약은 취소합니다. 예약을 고쳐도 예약한 사람은 바뀌지
 않습니다.
 
-**공유 풀에 있는 Keeper가 쓰는 Add-on은 모든 회원에게 보입니다.** 0.91.0 때 쌓인 기록도 함께 보입니다. 모두에게 보일
-기록이 아니면 올리기 전에 그 Keeper를 공유 풀에서 뺍니다.
+**공유 풀에 있는 Keeper의 Add-on은 0.91.0 때 쌓인 기록까지 워크스페이스 상태를 읽을 수 있는 회원에게 보입니다.**
+**0.92.0을 처음 켜기 전에** 운영자는 이 변경을 각 소유자에게 알리고 공유 범위를 확인받습니다.
+개인 Keeper의 공유는 소유자만 끝낼 수 있습니다.
+
+- **개인 Keeper**는 소유자가 [계정 서버의 MCP](account-server-mcp.md)에서 `masc_my_keepers`를 호출합니다.
+  `readers`가 `shared_pool`인 Keeper 중 공유를 끝낼 대상의 `keeper_id`를 확인합니다. 예를 들어 ID가 `editor`이면
+  `masc_my_keeper_readers`에 `{"keeper_id":"editor","readers":"owner_only"}`를 보냅니다. 두 도구에
+  `manage_own_keeper` 권한이 필요합니다. `masc_my_keepers`로 다시 읽어 그 ID의 `readers`가 `owner_only`인지
+  확인합니다. 이 변경은 그 Keeper의 대화와 도구 결과에도 적용됩니다.
+- **운영자 Keeper**는 `runtime.toml`의 `[keeper_readers]`에서 `operator_keepers = "everyone"`이면 같은 범위에
+  공개됩니다. 관리자 세션만 읽게 하려면 `operator_keepers = "admins"`로 바꿉니다. 운영자 Keeper 전체에 적용됩니다.
 
 ## 더 받지 않는 Keeper 이름
 

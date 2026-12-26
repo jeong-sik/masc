@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import random
@@ -161,7 +162,7 @@ class Stations:
             self.test.assertTrue(json.loads(ours.body)["error"])
         return ours
 
-    async def get_and_head(self, target: str) -> None:
+    async def get_and_head(self, target: str) -> Page:
         # Measure through EOF. Reading exactly the announced size would miss extra bytes,
         # including a body sent in spite of HEAD.
         async def fetch(port: int, method: str) -> Page:
@@ -192,6 +193,7 @@ class Stations:
         self.test.assertEqual(meaning(ours), meaning(theirs), target)
         if ours.status >= 400:
             self.test.assertTrue(json.loads(ours.body)["error"])
+        return ours
 
     async def tell(self, what: str, **query: str) -> None:
         """Only to the OCaml station: what the test does to it."""
@@ -418,9 +420,37 @@ REACTION = b'{"channel": "main", "kind": "enjoy"}'
 JSON = ("Content-Type", "application/json")
 
 
+class ListenerScripts(HTMLParser):
+    """Follow the delivered page independently of the servers' route table."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.paths: tuple[str, ...] = ()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "script" and (src := dict(attrs).get("src")):
+            self.paths += (src,)
+
+
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 @unittest.skipIf(web is None, "aiohttp is not installed")
 class WebInOcaml(unittest.IsolatedAsyncioTestCase):
+    async def test_both_stations_serve_the_scripts_the_listener_opens(self) -> None:
+        async with stations(self) as both:
+            page = await both.get_and_head("/")
+            self.assertEqual(page.status, 200)
+            scripts = ListenerScripts()
+            scripts.feed(page.body.decode("utf-8"))
+            scripts.close()
+            self.assertTrue(scripts.paths)
+            for path in scripts.paths:
+                asset = await both.get_and_head(path)
+                self.assertEqual(asset.status, 200, path)
+                self.assertEqual(asset.header("content-type"), "application/javascript; charset=utf-8", path)
+                self.assertTrue(asset.body, path)
+            private = await both.get_and_head("/site_routes.py")
+            self.assertEqual(private.status, 404)
+
     async def test_the_same_page_opens(self) -> None:
         targets = [*radio_web.STATIC_FILES, "/app%2Ejs", "/app.js?v=1", "/app.js/", "//app.js", "/nothing",
                    "/%2e%2e/web.py", "/apple-token"]

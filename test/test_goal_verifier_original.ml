@@ -384,7 +384,7 @@ let test_task_capability_is_submission_bound () = with_workspace (fun config _ro
   let task = List.find (fun (task : Masc_domain.task) -> task.title="Exact Task observation") backlog.tasks in
   let items = Verification_collaboration_evidence.capture ~config
     ~authority:Verification_collaboration_evidence.Goal_workspace ~references:["task:" ^ task.id]
-    |> Result.map_error Verification_collaboration_evidence.error_to_string |> get in
+    |> Result.map_error Verification_collaboration_evidence.capture_error_to_string |> get in
   let with_task_id = pending ~items config in
   let with_task = authority config with_task_id in
   let retained_with_task = original with_task in

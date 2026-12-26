@@ -25,8 +25,8 @@ afterEach(() => {
 
 it('opens the patch and the running worker journal of the same installation', async () => {
   authSession.value = makeSignedInSession()
-  const installation = 'a & b'
-  const installs = [{ id: 'second', instance_id: 'another' }, { id: installation, instance_id: 'current' }]
+  const installationId = 'a & b'
+  const installs = [{ id: 'second', instance_id: 'another' }, { id: installationId, instance_id: 'current' }]
   const reads: unknown[] = []
   const impacts: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -60,20 +60,19 @@ it('opens the patch and the running worker journal of the same installation', as
       reads.push(logsReadVariables(url.href))
       return Response.json({ data: logsReadData(['older', 'current'].map(instance_id => ({
         module: 'LaneAddon', message: 'output ' + instance_id,
-        detailsJson: JSON.stringify({ installation_id: installation, instance_id }),
-      })), { installation, unreadableRows: 0 }) })
+        detailsJson: JSON.stringify({ installation_id: installationId, instance_id }),
+      })), { installation: installationId, unreadableRows: 0 }) })
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${installation}
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation(installationId))
   await screen.findByRole('link', { name: 'cable' })
-  expect(impacts).toEqual([installation])
+  expect(impacts).toEqual([installationId])
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   expect(reads).toEqual([])
   card.open = true
   const recent = await within(card).findByText('output current')
-  expect(reads).toEqual([{ limit: 200, installation }])
+  expect(reads).toEqual([{ limit: 200, installation: installationId }])
   expect(recent.closest('details')?.dataset.instanceId).toBe('current')
   expect(recent.closest('details')?.open).toBe(true)
   expect(within(card).getByText('output older').closest('details')?.open).toBe(false)

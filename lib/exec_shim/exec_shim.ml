@@ -407,8 +407,9 @@ let effect_system_read_roots =
 
 (* The one shared directory an Effect box opens for writing besides the
    request root and the granted roots (RFC
-   effect-mode-stays-inside-the-keeper-root D2). The host's file tools may
-   name it too, so the protocol holds the value. *)
+   effect-mode-stays-inside-the-keeper-root D2). The host identifies paths
+   there for provenance and declared-root writes, so the protocol holds
+   the value. *)
 let effect_shared_tmp = Exec_ssh_protocol.effect_shared_tmp
 
 (* An error names the key or the line number and says what is wrong, never

@@ -137,8 +137,8 @@ let resolve_read_file_cwd ~(config : Workspace.config) ~(meta : keeper_meta) ~cw
 
 (* What a Read names. A remote keeper's file is either a name in its own
    bookkeeping tree, which the lane translates to the endpoint, or an endpoint
-   path under one of the endpoint's declared roots (/tmp and [allowed_paths],
-   #38593), which is already the endpoint's own name. *)
+   path under one of the endpoint's declared roots ([allowed_paths], #38593),
+   which is already the endpoint's own name. *)
 type read_file_target =
   | Keeper_tree_file of Keeper_alerting_path.confined_path
   | Declared_endpoint_file of

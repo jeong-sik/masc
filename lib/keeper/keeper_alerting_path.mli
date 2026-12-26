@@ -51,8 +51,8 @@ val owned_read_target_refusal : owned_read_target_failure -> path_refusal
 val endpoint_unresolved : tree_refusal:path_refusal -> endpoint_error:string -> path_refusal
 
 (** The keeper's tree refused a path, and none of its endpoint's declared
-    roots (/tmp and [allowed_paths]) holds it either. The tree's refusal keeps
-    its class and leads the message; the declared roots follow, so the caller can
+    roots ([allowed_paths]) holds it either. The tree's refusal keeps its
+    class and leads the message; the declared roots follow, so the caller can
     name a path at or under one of them. With no declared roots the tree's
     refusal is returned as it was. *)
 val outside_declared_roots : tree_refusal:path_refusal -> declared_roots:string list -> path_refusal

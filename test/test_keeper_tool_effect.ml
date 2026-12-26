@@ -214,6 +214,7 @@ let test_a_file_in_an_ssh_hosts_tmp_is_anyones () =
   List.iter
     (fun internal ->
        check "within [unknown]" (read internal [ "path", "/tmp/notes.txt" ]);
+       check "within [unknown]" (read internal [ "path", "/tmp/team/notes.txt" ]);
        check "within [unknown]" (read internal [ "path", " /srv/../tmp/notes.txt" ]);
        check "within [workspace]" (read internal [ "path", "notes.txt" ]);
        check "within [workspace]" (read internal [ "path", "/tmp/../srv/notes.txt" ]);
@@ -225,6 +226,8 @@ let test_a_file_in_an_ssh_hosts_tmp_is_anyones () =
   List.iter
     (fun internal ->
        check "within [unknown]" (read internal [ "path", "notes.txt"; "cwd", "/tmp/run" ]);
+       check "within [unknown]"
+         (read internal [ "path", "../../../tmp/notes.txt"; "cwd", "/srv/masc/keeper-a" ]);
        check "within [workspace]" (read internal [ "path", "notes.txt"; "cwd", "tmp" ]))
     [ "tool_read_file"; "tool_search_files" ]
 

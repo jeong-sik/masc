@@ -455,7 +455,7 @@ let test_jail_and_mode_are_enforced_before_any_payload () =
 ;;
 
 (* #38593: a path the keeper's tree refuses may be under the endpoint's
-   declared roots (/tmp and [allowed_paths]). *)
+   declared roots ([allowed_paths]). *)
 let endpoint_config ~host =
   Exec_ssh_endpoint.
     { name = "build-box"
@@ -580,12 +580,32 @@ let test_declared_root_write_lands_when_the_gate_allows () =
   check string "content" "done\n" stdin
 ;;
 
-(* /tmp needs no declaration. Anyone on that machine can leave a link there,
-   so a payload written there may end only there, also where the operator
-   declared it. A link out of a root the operator chose may lead to any other
-   root the operator chose. *)
-let test_a_tmp_write_asks_the_gate_and_stays_in_tmp () =
+(* /tmp is closed unless declared in allowed_paths. When an operator declares
+   /tmp or a subfolder below it, anyone on that machine can leave a link there,
+   so a payload written there may end only in that admitting root. A link out
+   of a root outside /tmp may lead to any other root the operator chose. *)
+let test_a_tmp_write_requires_allowed_paths_and_stays_in_tmp () =
   with_eio @@ fun () ->
+  List.iter
+    (fun allowed_paths ->
+      let f =
+        ssh_fixture ~mode:"ok"
+          { (endpoint_config ~host:"host-a.invalid") with
+            Exec_ssh_endpoint.allowed_paths
+          }
+      in
+      let result, asked =
+        handle_declared f ~decision:allow
+          [ "path", `String "/tmp/pr_body.md"
+          ; "mode", `String "overwrite"
+          ; "content", `String "done\n"
+          ]
+      in
+      check bool "refused without /tmp in allowed_paths" true
+        (failed_as Tool_result.Policy_rejection result);
+      check int "the Gate is not asked" 0 (List.length asked);
+      check bool "nothing written" true (nothing_written f))
+    [ []; [ "/app" ] ];
   List.iter
     (fun (allowed_paths, path, roots) ->
       let f =
@@ -608,8 +628,7 @@ let test_a_tmp_write_asks_the_gate_and_stays_in_tmp () =
            ~endpoint_path:path ~roots)
         request.argv;
       check string "content" "done\n" stdin)
-    [ [ "/app" ], "/tmp/pr_body.md", [ "/tmp" ]
-    ; [ "/tmp"; "/app" ], "/tmp/pr_body.md", [ "/tmp" ]
+    [ [ "/tmp"; "/app" ], "/tmp/pr_body.md", [ "/tmp" ]
     ; [ "/tmp"; "/app" ], "/app/out.txt", [ "/tmp"; "/app" ]
     ; [ "/tmp/team"; "/app" ], "/tmp/team/pr_body.md", [ "/tmp/team" ]
     ]
@@ -856,8 +875,7 @@ let test_a_withdrawn_call_writes_nothing () =
 ;;
 
 (* Only the endpoint the write runs on can declare a root. A runtime.toml that
-   declares /app does not make a guest endpoint's refused path writable, and
-   the /tmp that every OpenSSH endpoint opens stays closed in a guest. *)
+   declares /app or /tmp does not make a guest endpoint's refused path writable. *)
 let test_a_guest_endpoint_declares_no_roots () =
   with_eio @@ fun () ->
   let f = fixture ~mode:"ok" in
@@ -1676,8 +1694,8 @@ let () =
           ; test_case "SSH successes name the endpoint file" `Quick test_ssh_success_names_the_endpoint_file
           ; test_case "declared root write lands when the Gate allows" `Quick
               test_declared_root_write_lands_when_the_gate_allows
-          ; test_case "a /tmp write asks the Gate and stays in /tmp" `Quick
-              test_a_tmp_write_asks_the_gate_and_stays_in_tmp
+          ; test_case "a /tmp write requires allowed_paths and stays in /tmp" `Quick
+              test_a_tmp_write_requires_allowed_paths_and_stays_in_tmp
           ; test_case "declared root write waits when the Gate defers" `Quick
               test_declared_root_write_waits_when_the_gate_defers
           ; test_case "declared root write that may not run" `Quick

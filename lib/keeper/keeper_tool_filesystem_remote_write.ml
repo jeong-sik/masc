@@ -78,7 +78,7 @@ let append_script = "set -e; d=$(dirname \"$1\"); mkdir -p \"$d\"; cat >> \"$1\"
    rename, after it was done. The new file is taken away again, unless its name
    is no longer its own.
    The roots are resolved when the write runs. A root that is itself a link is
-   followed, because the operator declared it or it is that machine's own /tmp.
+   followed, because the operator declared it.
    A root below /tmp is not: anyone there can put a link in the folder's place,
    so it counts only while it is the folder of that name in /tmp. *)
 let declared_root_escape_exit = 6
@@ -495,8 +495,8 @@ let handle_content_with_endpoint
                | Declared_root_target { admitting_root; endpoint_config; _ } ->
                  (* A link may lead the write from one root the operator
                     declared to another. Anyone on that machine can leave a
-                    link in /tmp, so a write approved for a root there ends in
-                    that root, also where the operator declared it. *)
+                    link in /tmp, so a write approved for a declared root in
+                    /tmp ends in that root alone. *)
                  let roots =
                    if Keeper_sandbox_remote_lane.in_shared_tmp admitting_root
                    then [ admitting_root ]

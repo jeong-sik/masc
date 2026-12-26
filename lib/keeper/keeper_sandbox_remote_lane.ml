@@ -130,28 +130,17 @@ let in_shared_tmp path =
   |> Option.is_some
 ;;
 
-(* Every endpoint opens /tmp to its commands without a declaration, so it
-   joins the roots the operator declared. It stays out where [remote_root] is
-   spelled inside it: a root that holds the keepers' folders would open them to
-   each other, which is why the parser refuses such an [allowed_paths] entry. *)
-let declared_roots (endpoint : Exec_ssh_endpoint.t) =
-  let shared_tmp = Exec_ssh_protocol.effect_shared_tmp in
-  if in_shared_tmp endpoint.remote_root || List.mem shared_tmp endpoint.allowed_paths
-  then endpoint.allowed_paths
-  else shared_tmp :: endpoint.allowed_paths
-;;
-
-(* #38593: an OpenSSH endpoint's declared roots name endpoint paths outside
-   the keeper's tree that its commands may use, such as a Terminal-Bench
-   task's /app. A file read there names the endpoint's own file, so it reaches
-   the endpoint as itself instead of through the host bookkeeping namespace.
-   This does not look at the keeper's tree: callers ask it only for a path the
-   tree refused, so a name the tree accepts keeps its meaning whatever a
-   declared root's spelling covers. *)
-let declared_match_of_endpoint endpoint path =
+(* #38593: an OpenSSH endpoint's declared roots ([allowed_paths]) name
+   endpoint paths outside the keeper's tree that its commands may use, such
+   as a Terminal-Bench task's /app. A file read there names the endpoint's own
+   file, so it reaches the endpoint as itself instead of through the host
+   bookkeeping namespace. This does not look at the keeper's tree: callers ask
+   it only for a path the tree refused, so a name the tree accepts keeps its
+   meaning whatever a declared root's spelling covers. *)
+let declared_match_of_endpoint (endpoint : Exec_ssh_endpoint.t) path =
   if Filename.is_relative path
   then None
-  else Exec_policy_paths.extra_root_match ~extra_roots:(declared_roots endpoint) path
+  else Exec_policy_paths.extra_root_match ~extra_roots:endpoint.allowed_paths path
 ;;
 
 let declared_path_of_endpoint endpoint path =
@@ -200,13 +189,13 @@ let names_shared_tmp profile ~path ~cwd =
      | None -> false)
 ;;
 
-let declared_lookup_of_endpoint endpoint ~path ~cwd =
+let declared_lookup_of_endpoint (endpoint : Exec_ssh_endpoint.t) ~path ~cwd =
   match endpoint_spelling_of_args ~path ~cwd with
   | None -> Not_an_endpoint_spelling
   | Some spelling ->
     (match declared_path_of_endpoint endpoint spelling with
      | Some endpoint_path -> Declared_path endpoint_path
-     | None -> Outside_declared_roots { declared_roots = declared_roots endpoint })
+     | None -> Outside_declared_roots { declared_roots = endpoint.allowed_paths })
 ;;
 
 let declared_endpoint_lookup_of_args ~(config : Workspace.config) ~(meta : keeper_meta) ~path ~cwd =

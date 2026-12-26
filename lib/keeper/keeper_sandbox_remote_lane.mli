@@ -71,14 +71,14 @@ val names_shared_tmp :
   Keeper_types_profile_sandbox.sandbox_profile -> path:string -> cwd:string option -> bool
 (** Whether a file tool of a keeper on this profile names a path in /tmp of an
     SSH endpoint, by the spelling {!declared_lookup_of_endpoint} reads. Whether
-    that endpoint opens it is not asked, so where [remote_root] lies in /tmp the
-    absolute name of the keeper's own file counts too. A link is not followed.
-    A Docker or Micro_vm keeper's file tools open no /tmp of the sandbox. *)
+    that endpoint declares /tmp in [allowed_paths] is not asked here, so any
+    endpoint that opens /tmp gets the provenance rule and where [remote_root]
+    lies in /tmp the absolute name of the keeper's own file counts too. A link
+    is not followed. A Docker or Micro_vm keeper's file tools open no /tmp of
+    the sandbox. *)
 
 (** Where a path the keeper's tree refused stands against the endpoint's
-    declared roots: its [allowed_paths], and /tmp, which every endpoint opens
-    to its commands without a declaration. /tmp is left out on an endpoint
-    whose [remote_root] is spelled inside it. *)
+    declared roots ([allowed_paths]). *)
 type declared_lookup =
   | Not_an_endpoint_spelling
       (** A relative [path] with no [cwd] or a relative one names the
@@ -88,7 +88,7 @@ type declared_lookup =
       (** The endpoint path, lexically normalized, to read as itself. *)
   | Outside_declared_roots of { declared_roots : string list }
       (** An absolute spelling under none of the endpoint's declared roots,
-          which are listed, possibly none. *)
+          which are listed as declared, possibly none. *)
 
 val read_authority_declared_match :
   read_authority -> string -> Exec_policy_paths.extra_root_match option
@@ -178,7 +178,7 @@ val declared_endpoint_match :
   string ->
   (Exec_policy_paths.extra_root_match option, string) result
 (** [Ok (Some m)] when an OpenSSH keeper names an absolute path that lies
-    under one of its endpoint's declared roots ({!declared_lookup},
+    under one of its endpoint's declared roots ([allowed_paths],
     {!Exec_policy_paths.extra_root_path}): [m.path] is the endpoint path,
     lexically normalized, and [m.root] the declared root that admitted it. A
     reader that opens the path on the endpoint checks the opened file

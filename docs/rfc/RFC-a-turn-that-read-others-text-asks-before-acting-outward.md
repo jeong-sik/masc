@@ -310,7 +310,7 @@ type effect_kind =
   - `keeper_surface_post`, `keeper_surface_react`: 대상을 풀어 낸 값이 이 턴의 `continuation_channel` 과 같은 대화면 `Answers_here`, 아니면 `Posts_elsewhere`. 같은 대화는 채널 종류, 채널 id, 스레드가 같을 때다. 사용자 id 와 workspace 는 비교하지 않는다.
   - `Tool_peer_artifact`: 공유 폴더로 보내기는 `Posts_elsewhere`(`lib/keeper/keeper_tool_approval_policy.ml:25-31`).
   - `Write`, `Edit`: `Persists`. 작업 공간 파일은 다음 세션이 `Workspace` 로 읽는다.
-  - `Read`, `Grep`: `Within`. 결과 신원은 `Workspace` 다. SSH 기계의 `/tmp` 를 이름으로 댄 호출만 `Unknown` 이다. 그 기계의 모든 계정이 `/tmp` 에 쓴다. 같은 파일을 명령으로 읽어도 `Unknown` 이라서, 도구를 바꾸면 빠지는 길을 막는다. 부르기 전에 입력의 `path` 와 `cwd` 로 정한다(`Keeper_sandbox_remote_lane.names_shared_tmp`). 처리기가 파일을 열 때도 같은 이름을 읽는다. 링크를 따라가는 `Grep` 은 §5.
+  - `Read`, `Grep`: `Within`. 결과 신원은 `Workspace` 다. SSH 기계의 `/tmp` 를 이름으로 댄 호출만 `Unknown` 이다. SSH 기계의 `/tmp` 는 기본으로 열리지 않고 `allowed_paths` 에 적은 기계에서만 열리며, 그 기계의 모든 계정이 `/tmp` 에 쓴다. 같은 파일을 명령으로 읽어도 `Unknown` 이라서, 도구를 바꾸면 빠지는 길을 막는다. 부르기 전에 입력의 `path` 와 `cwd` 로 정한다(`Keeper_sandbox_remote_lane.names_shared_tmp`). 처리기가 파일을 열 때도 같은 이름을 읽는다. 링크를 따라가는 `Grep` 은 §5.
   - `Execute`: `Runs_code`. 결과 신원은 그 호출의 샌드박스 네트워크 모드로 정한다(`lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.mli:9-17`, 호출 기록의 `network_mode` `lib/keeper_tool_call_log_context.mli:32`).
     - `Network_none`: `Workspace`. 저장된 결과를 표준 입력으로 읽는 명령(`stdin_result`)은 `Unknown` 을 더한다. 저장소는 그 결과를 누가 썼는지 남기지 않는다. 같은 결과를 `keeper_artifact_read` 로 읽어도 `Unknown` 이다.
     - `Network_inherit`, `Network_policy`, 모드를 모름(`None`): `Unknown`.

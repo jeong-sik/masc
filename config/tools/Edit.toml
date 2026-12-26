@@ -55,4 +55,4 @@ description = "Default false. When true, replaces every occurrence of old_string
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to edit on for this one call: the file is edited in this Keeper's folder there, or in /tmp there with approval, and files do not follow between endpoints. Omit to edit in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Name of a registered SSH endpoint to edit on for this one call: the file is edited in this Keeper's folder there, and files do not follow between endpoints. Omit to edit in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

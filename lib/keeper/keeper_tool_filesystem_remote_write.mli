@@ -6,7 +6,7 @@
 
     A name in the keeper's own tree is an internal write and takes no Gate
     decision. A path the tree refuses may be under one of the endpoint's
-    declared roots (/tmp and [allowed_paths], #38593); the caller says through
+    declared roots ([allowed_paths], #38593); the caller says through
     {!declared_root_writes} whether such a path is written and, if so, which
     Gate decides it. *)
 
@@ -33,10 +33,10 @@ type declared_root_writes =
           allows it. It is asked right before the write, with the bytes that
           would be written ([content]; for a patch, the patched file), the
           endpoint path as [requested_target], and the configuration of the
-          OpenSSH endpoint the write runs on -- the same one whose roots
-          admitted the path. [Deferred] answers with the deferred receipt and
-          writes nothing. Only an OpenSSH endpoint has such roots; a guest
-          endpoint's refused path stays refused. *)
+          OpenSSH endpoint the write runs on -- the same one whose
+          [allowed_paths] declared the root. [Deferred] answers with the
+          deferred receipt and writes nothing. Only an OpenSSH endpoint
+          declares roots; a guest endpoint's refused path stays refused. *)
   | Replay_declared_root of
       { endpoint_matches : Exec_ssh_endpoint.t -> bool
       ; patch_source_matches :

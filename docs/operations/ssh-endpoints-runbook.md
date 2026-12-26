@@ -286,7 +286,7 @@ Every Effect command runs in the Effect box. The box opens the Keeper's own
 root and `/tmp` read-write; `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
 `/opt`, `/proc` and `/sys` read-only; `/dev/null` read-write and `/dev/zero`,
 `/dev/urandom`, `/dev/random` read-only; then `read_roots` read-only and
-`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp, also after its links are followed. The file tools leave `/tmp` closed on an endpoint whose remote_root is spelled inside it. They do not notice a link that leads remote_root into `/tmp`, and then open `/tmp` with every Keeper's root in it. Where `/tmp` is itself a link, `Read` and `Edit` end in `sandbox_root_moved`; `Write` follows it, as commands do.
+`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp, also after its links are followed. File tools do not open `/tmp` by default; `runtime.toml` refuses an `allowed_paths` entry that covers `remote_root` by its spelling, but does not notice a link that leads `remote_root` into `/tmp`, so adding `/tmp` to `allowed_paths` on such an endpoint would expose every Keeper's root. Where `/tmp` is opened through `allowed_paths` and `/tmp` is itself a link, `Read` and `Edit` end in `sandbox_root_moved`; `Write` follows it, as commands do.
 `HOME` is the Keeper's root whatever the env file declares, so a Keeper no
 longer reads the account's `~/.gitconfig`, `~/.npmrc`, `~/.netrc` or
 `~/.ssh` as its own. `TMPDIR` is a `.tmp` directory under the root; when the
@@ -434,20 +434,23 @@ shared paths. Keepers on one endpoint share the following resources:
 - `/tmp` and the endpoint's `write_roots`. Every keeper can write there, so a
   keeper that runs a file another one put there runs it with its own token.
   The shim config therefore refuses a `read_roots` entry, a `path` entry and
-  an `env_file` under either. `Read` and `Grep` open `/tmp` without approval,
-  where a command goes to the Gate first, so what one keeper leaves there
-  another can read. They show a file as it is:
-  a token that a command's output would mask is not masked in theirs. The
-  session record takes a file read there as text of an `unknown` writer, as it
-  takes a command's output. An approval rule asks after such text only when it
-  lists `unknown`, and the shipped templates do not. `Read` refuses a file that
-  a link leads to outside `/tmp`. `Grep` follows the links in the path it is
-  given, to whatever the box opens to commands, and the record goes by the name
-  in the call: through a link in the Keeper's own folder, a file in `/tmp`
-  counts as the Keeper's. `Write` and `Edit` refuse a
-  file that is itself a link, a named pipe or a device, and a path that leads
-  out of `/tmp`. They write in an `allowed_paths` folder below `/tmp` only
-  while it is a folder and not a link.
+  an `env_file` under either. File tools (`Read`, `Grep`, `Write` and `Edit`)
+  do not open `/tmp` by default; an endpoint opts in by listing `/tmp` (or a
+  subfolder under it) in `allowed_paths`. Where `/tmp` is opened through
+  `allowed_paths`, `Read` and `Grep` read it without approval, where a command
+  goes to the Gate first, so what one keeper leaves there another can read.
+  They show a file as it is: a token that a command's output would mask is not
+  masked in theirs. The session record takes a file read in `/tmp` as text of
+  an `unknown` writer, as it takes a command's output. An approval rule asks
+  after such text only when it lists `unknown`, and the shipped templates do
+  not. `Read` refuses a file that a link leads to outside the declared root.
+  `Grep` follows the links in the path it is given, to whatever the box opens
+  to commands, and the record goes by the name in the call: through a link in
+  the Keeper's own folder, a file in `/tmp` counts as the Keeper's. `Write` and
+  `Edit` ask the Gate, refuse a file that is itself a link, a named pipe or a
+  device, and confine a write approved for a declared root in `/tmp` to that
+  root alone. They write in an `allowed_paths` folder below `/tmp` only while
+  it is a folder and not a link.
 - signals and metadata. A keeper can still signal its neighbours' processes
   and change the mode of their files. Landlock does not restrict those calls.
   Direct access to file contents is subject to the box's filesystem rules.
@@ -466,8 +469,8 @@ shared paths. Keepers on one endpoint share the following resources:
 Use one endpoint per trust domain, and when keepers must not reach each other
 at all, give each its own unix account and declare a separate endpoint per
 account. Accounts of one machine still share its `/tmp`. A file there is
-readable to the others unless its mode says otherwise, and `Write` gives a new
-file mode 0644.
+readable to the others unless its mode says otherwise, and when an endpoint
+opens `/tmp` through `allowed_paths`, `Write` gives a new file mode 0644.
 
 The endpoint's `max_concurrent_sessions` semaphore is also shared by every
 keeper pointed at it. Raising a keeper's throughput lowers its neighbours'.
@@ -507,15 +510,15 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
   before its first call there; without the folder the call ends in
   `remote_ssh_keeper_root_missing`.
 - `Read` and `Grep` ask for no approval on a named endpoint, as on the
-  Keeper's own. They read the Keeper's folder there, `/tmp` and the endpoint's
-  `allowed_paths`.
+  Keeper's own. They read what that endpoint's declaration opens to a Keeper:
+  the Keeper's folder there and the endpoint's `allowed_paths`.
 - The result of a `Read`, `Grep`, `Edit` or `Write` that named another
   endpoint carries `remote_endpoint` with that name, as an `Execute` result
   does. A remote write is logged as `WRITE_AUDIT … via=remote endpoint=<name>`.
 - `Edit` and `Write` follow the same rule as on the Keeper's own endpoint: a
   file in the Keeper's folder there is written without approval, and a path
-  under `/tmp` or that endpoint's `allowed_paths` asks the Gate. The approval
-  names the endpoint, and the approved write runs on that endpoint.
+  under that endpoint's `allowed_paths` asks the Gate. The approval names the
+  endpoint, and the approved write runs on that endpoint.
 
 ### When a keeper is deleted
 

@@ -2005,9 +2005,10 @@ esac
 
 
 (* The Keeper's folder on the endpoint as a call's cwd, and a path that climbs
-   from it to a file in /tmp. The folder of this host that stands for it lies at
-   another depth, so the same path climbs to another place from there. *)
-let climb_to_tmp ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) =
+   from it to [segments] (e.g. ["tmp"; "pr_body.md"]). The folder of this host
+   that stands for it lies at another depth, so the same path climbs to another
+   place from there. *)
+let climb_to ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) segments =
   match Keeper_sandbox_remote_lane.workspace_root ~config ~meta with
   | Error detail -> Alcotest.fail detail
   | Ok cwd ->
@@ -2016,16 +2017,31 @@ let climb_to_tmp ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) =
       |> List.filter (fun part -> part <> "")
       |> List.map (fun (_ : string) -> "..")
     in
-    let path = String.concat "/" (up @ [ "tmp"; "pr_body.md" ]) in
-    Alcotest.(check bool) "the call names a file in /tmp before it runs" true
-      (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+    let path = String.concat "/" (up @ segments) in
     cwd, path
 
+let check_read_writers ~internal ~expected ?cwd ~path () =
+  let descriptor =
+    match Masc.Keeper_tool_descriptor.descriptors_for_internal internal with
+    | d :: _ -> d
+    | [] -> Alcotest.failf "no descriptor for %s" internal
+  in
+  let fields =
+    ("path", `String path)
+    :: (match cwd with None -> [] | Some c -> [ "cwd", `String c ])
+  in
+  let writers =
+    Masc.Keeper_tool_effect.of_call
+      ~sandbox:Keeper_types_profile_sandbox.(Remote_ssh, Network_inherit)
+      descriptor (`Assoc fields)
+    |> Masc.Keeper_tool_effect.writers_before_call
+  in
+  Alcotest.(check bool)
+    (Printf.sprintf "%s writers for path=%s" internal path)
+    true (writers = expected)
+
 let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
-  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
-  let read ?cwd ~path () =
+  let read ~base ~config ~meta ?cwd ~path () =
     let frame_path = Filename.concat base ("frame-" ^ string_of_int (Hashtbl.hash (cwd, path))) in
     with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
     match
@@ -2038,6 +2054,19 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
       (match Exec_ssh_protocol.decode_request (read_file frame_path) with
        | Error error -> Alcotest.fail error
        | Ok (request, _stdin) -> request.argv)
+  in
+  let expect_refused ~base ~config ~meta ?cwd ~path label =
+    let frame_path =
+      Filename.concat base ("refused-" ^ string_of_int (Hashtbl.hash (label, cwd, path)))
+    in
+    with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+    (match
+       Masc.Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?cwd ~config ~meta ~path
+         ~max_bytes:4096 ()
+     with
+     | Ok _ -> Alcotest.failf "%s: expected refusal, got Ok" label
+     | Error _ -> ());
+    Alcotest.(check bool) (label ^ ": ssh was not called") false (Sys.file_exists frame_path)
   in
   let check_prefix ?(declared_root = "/app") label path argv =
     match argv with
@@ -2055,22 +2084,88 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
     | _ ->
       Alcotest.failf "%s: unexpected argv: %s" label (String.concat " " argv)
   in
-  check_prefix "an absolute declared path" "/app/drift_monitor/windowing.py"
-    (read ~path:"/app/drift_monitor/windowing.py" ());
-  check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
-    (read ~cwd:"/app" ~path:"data/reference_embeddings.npy" ());
-  check_prefix ~declared_root:"/tmp" "a file a command left in /tmp" "/tmp/pr_body.md"
-    (read ~path:"/tmp/pr_body.md" ());
-  let cwd, path = climb_to_tmp ~config ~meta in
-  check_prefix ~declared_root:"/tmp" "a path that climbs out of the Keeper's folder"
-    "/tmp/pr_body.md" (read ~cwd ~path ())
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  (* Endpoint declaring only /app: /app opens (including via ..), /tmp is refused. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
+   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+   check_prefix "an absolute declared path" "/app/drift_monitor/windowing.py"
+     (read ~base ~config ~meta ~path:"/app/drift_monitor/windowing.py" ());
+   check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
+     (read ~base ~config ~meta ~cwd:"/app" ~path:"data/reference_embeddings.npy" ());
+   let app_cwd, app_climb = climb_to ~config ~meta [ "app"; "drift_monitor"; "windowing.py" ] in
+   check_prefix "a climbing path into a declared root" "/app/drift_monitor/windowing.py"
+     (read ~base ~config ~meta ~cwd:app_cwd ~path:app_climb ());
+   check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Workspace ]
+     ~cwd:app_cwd ~path:app_climb ();
+   expect_refused ~base ~config ~meta ~path:"/tmp/pr_body.md"
+     "/tmp is refused when absent from allowed_paths";
+   let tmp_cwd, tmp_climb = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   expect_refused ~base ~config ~meta ~cwd:tmp_cwd ~path:tmp_climb
+     "a climbing path to /tmp is refused when absent from allowed_paths");
+  (* Endpoint opting into /tmp via allowed_paths: /tmp opens and records Unknown_writer. *)
+  let base, config, meta =
+    remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app"; "/tmp" ])
+  in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  check_prefix ~declared_root:"/tmp" "a file in /tmp when /tmp is in allowed_paths"
+    "/tmp/pr_body.md" (read ~base ~config ~meta ~path:"/tmp/pr_body.md" ());
+  check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Unknown_writer ]
+    ~path:"/tmp/pr_body.md" ();
+  let cwd, path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+  Alcotest.(check bool) "the climbing call names a file in /tmp before it runs" true
+    (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+  check_prefix ~declared_root:"/tmp" "a path that climbs out of the Keeper's folder into /tmp"
+    "/tmp/pr_body.md" (read ~base ~config ~meta ~cwd ~path ());
+  check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Unknown_writer ]
+    ~cwd ~path ()
 
 let test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path () =
-  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
-  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
-  let cwd, path = climb_to_tmp ~config ~meta in
-  let frame_path = Filename.concat base "climb-frame" in
+  (* Without /tmp in allowed_paths, Grep refuses /tmp directly and via .. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+   let cwd, climb_path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   List.iter
+     (fun (label, args) ->
+        let frame_path = Filename.concat base ("grep-refused-" ^ string_of_int (Hashtbl.hash label)) in
+        with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+        let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+            ~turn_sandbox_factory:None ~config ~meta ~args in
+        Alcotest.(check bool) (label ^ ": refused as policy rejection") true
+          (execution.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+        Alcotest.(check bool) (label ^ ": ssh was not called") false (Sys.file_exists frame_path))
+     [ "direct /tmp", `Assoc [ "pattern", `String "title"; "path", `String "/tmp/pr_body.md" ]
+     ; "climbing /tmp", `Assoc [ "pattern", `String "title"; "path", `String climb_path; "cwd", `String cwd ]
+     ]);
+  (* With /tmp in allowed_paths, Grep climbs to /tmp and classifies it as Unknown_writer. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/tmp" ]) in
+   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+   let cwd, path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   Alcotest.(check bool) "the climbing Grep names /tmp before it runs" true
+     (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+   check_read_writers ~internal:"tool_search_files"
+     ~expected:[ Outside_text_laws.Unknown_writer ] ~cwd ~path ();
+   let frame_path = Filename.concat base "climb-tmp-frame" in
+   with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+   let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+       ~turn_sandbox_factory:None ~config ~meta
+       ~args:(`Assoc [ "pattern", `String "title"; "path", `String path; "cwd", `String cwd ]) in
+   Alcotest.(check bool) ("the remote search was dispatched: " ^ execution.raw_output) true
+     (execution.disposition = Tool_result.Completed ());
+   match Exec_ssh_protocol.decode_request (read_file frame_path) with
+   | Error detail -> Alcotest.fail detail
+   | Ok (request, _stdin) ->
+     Alcotest.(check (option string)) "rg is given the file the call named"
+       (Some "/tmp/pr_body.md") (List.nth_opt (List.rev request.argv) 0));
+  (* With /app in allowed_paths, Grep climbs to /app and classifies it as Workspace. *)
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  let cwd, path = climb_to ~config ~meta [ "app"; "notes.txt" ] in
+  Alcotest.(check bool) "a climbing /app path is not /tmp" false
+    (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+  check_read_writers ~internal:"tool_search_files"
+    ~expected:[ Outside_text_laws.Workspace ] ~cwd ~path ();
+  let frame_path = Filename.concat base "climb-app-frame" in
   with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
   let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
       ~turn_sandbox_factory:None ~config ~meta
@@ -2080,8 +2175,8 @@ let test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path () =
   match Exec_ssh_protocol.decode_request (read_file frame_path) with
   | Error detail -> Alcotest.fail detail
   | Ok (request, _stdin) ->
-    Alcotest.(check (option string)) "rg is given the file the call named"
-      (Some "/tmp/pr_body.md") (List.nth_opt (List.rev request.argv) 0)
+    Alcotest.(check (option string)) "rg is given the /app file the call named"
+      (Some "/app/notes.txt") (List.nth_opt (List.rev request.argv) 0)
 
 (* Check the public Grep translation, the real remote request, and rg's
    interpretation of that request. Only its final endpoint path is replaced

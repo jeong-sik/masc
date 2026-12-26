@@ -131,8 +131,9 @@ val default_scratch_root : string
 
 val effect_shared_tmp : string
 (** [/tmp]: the one folder besides the request root that an Effect box opens
-    for writing without any configuration. The shim grants it, and the host's
-    file tools may name it on an OpenSSH endpoint. *)
+    for writing without any configuration. The shim grants it, and the host
+    identifies paths there when an OpenSSH endpoint opens it through
+    [allowed_paths]. *)
 
 (** {1 Request frame} *)
 

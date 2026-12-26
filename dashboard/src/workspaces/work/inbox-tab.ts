@@ -1076,16 +1076,22 @@ export function InboxTab(props: WorkspaceViewProps) {
         if (prev && prev !== answeredKey && !entries.some((e) => e.key === prev)) return prev
         return filteredEntries[0]?.key ?? null
       })
+      // The answered request has left the list. One that waits under the same key later is a new one.
+      if (answeredKey !== null && !entries.some((e) => e.key === answeredKey)) setAnsweredKey(null)
     }
   }, [filter, entries, filteredEntries, linkedKey, answeredKey])
-  useEffect(() => {
-    lastInboxRequest.value = listSelection === null || listSelection === answeredKey ? null : { key: listSelection, epoch }
-  }, [listSelection, answeredKey, epoch])
 
   const selectedEntry = useMemo(
     () => filteredEntries.find((e) => e.key === selectedKey) ?? null,
     [filteredEntries, selectedKey],
   )
+  const openKey = linkedKey ?? listSelection
+  const linkedRequestMissing = linkedKey !== null && selectedEntry === null
+  useEffect(() => {
+    // Keep the last request read when a linked request disappears or has yet to load.
+    if (linkedRequestMissing && openKey !== answeredKey) return
+    lastInboxRequest.value = openKey === null || openKey === answeredKey ? null : { key: openKey, epoch }
+  }, [openKey, linkedRequestMissing, answeredKey, epoch])
   const askOnScreen = detailVisible && selectedEntry?.kind === 'keeper_ask' ? selectedEntry.item.askId : null
   useEffect(() => {
     if (askOnScreen === null) return

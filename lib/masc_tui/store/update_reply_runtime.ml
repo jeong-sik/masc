@@ -23,6 +23,7 @@ let matches form kind =
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _ | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _ | Nav.Board_comment _ | Nav.Github_token_form _
       | Nav.Code_finder_form | Nav.Skill_create_form | Nav.Preset_create_form

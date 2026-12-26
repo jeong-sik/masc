@@ -74,21 +74,42 @@ type expired_ask =
   ; expired_noted_at : float
   }
 
-(* An operator's answer to an expired ask, keyed by the call rather than the
-   call id: the retry carries a fresh tool_call_id, so identity here is
-   workspace, Keeper, tool, scope and the fingerprint of the canonical
-   arguments scoped to the original owner registration for Slack.
+(* An answer names one physical question. A retry has a fresh call id,
+   but must still have exactly the target, scope and arguments of that
+   question, including its original Slack registration. *)
+type journal_identity =
+  { row_base_path : string
+  ; row_keeper : string
+  ; row_tool : string
+  ; row_scope : ask_scope
+  ; row_fingerprint : string
+  }
 
-   [remembered_answered_at] is what keeps a 180-second-window human decision
-   from becoming a permanent credential: past [ttl_sec] the entry is stale
-   and treated as no memory. *)
+let same_identity left right =
+  String.equal left.row_base_path right.row_base_path
+  && String.equal left.row_keeper right.row_keeper
+  && String.equal left.row_tool right.row_tool
+  && equal_ask_scope left.row_scope right.row_scope
+  && String.equal left.row_fingerprint right.row_fingerprint
+;;
+
+let identity_of_ask ask =
+  { row_base_path = ask.expired_base_path
+  ; row_keeper = ask.expired_keeper_name
+  ; row_tool = ask.expired_tool_name
+  ; row_scope = ask_scope_of_binding ask.expired_binding
+  ; row_fingerprint = ask.expired_args_fingerprint }
+;;
+
+let same_ask (ask : expired_ask) ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  String.equal ask.expired_base_path base_path
+  && String.equal ask.expired_keeper_name keeper_name
+  && String.equal ask.expired_tool_call_id tool_call_id
+  && String.equal ask.expired_approval_id approval_id
+;;
 
 type remembered = {
-  remembered_base_path : string
-; remembered_keeper_name : string
-; remembered_tool_name : string
-; remembered_scope : ask_scope
-; remembered_args_fingerprint : string
+  remembered_identity : journal_identity
 ; remembered_decision : Registry.decision
   (* The authenticated caller who made the decision, recorded at the HTTP
      boundary (task-1662). *)
@@ -97,24 +118,30 @@ type remembered = {
 ; remembered_answered_at : float
 }
 
-(* How long a remembered answer still counts as the decision the operator
-   just made.
+let without_answer identity =
+  List.filter (fun entry -> not (same_identity identity entry.remembered_identity))
+;;
 
-   The live wait gives an operator 180s to answer (the server's
-   [approval.wait_sec]); a remembered answer extends that same
-   moment to the retry the operator already knows is coming. Fifteen minutes
-   is that order — minutes past the live window, nowhere near days: inside
-   it, the identical call arriving is recognizably the retry that prompted
-   the answer; past it, the conversation has moved on and the answer was
-   about a call in a context that no longer holds, so the call is asked
-   about again.
+(* On append and on replay, only the question supplies the retry key.
+   Remove that question and replace just this key's previous decision. *)
+let record_answer ask ~decision ~actor ~reviewer ~at ~expired ~remembered =
+  let identity = identity_of_ask ask in
+  let entry =
+    { remembered_identity = identity
+    ; remembered_decision = decision
+    ; remembered_decision_actor = actor
+    ; remembered_reviewer = reviewer
+    ; remembered_answered_at = at }
+  in
+  let another other =
+    not (same_ask other ~base_path:ask.expired_base_path ~keeper_name:ask.expired_keeper_name
+           ~tool_call_id:ask.expired_tool_call_id ~approval_id:ask.expired_approval_id)
+  in
+  List.filter another expired, entry :: without_answer identity remembered
+;;
 
-   This is a safety bound on how long one human decision can authorize, not
-   a budget on keeper flow — the class of bound the constitution's
-   budget_gate prohibition explicitly exempts. It is also what makes the
-   yolo stance safe to flip: while a keeper stands in [Yolo] the gate never
-   asks and never consumes, and without an age bound a memory banked before
-   the flip would fire on the first gated call after the flip back. *)
+(* Both the Slack prompt and the journal use this limit after timeout.
+   [approval.wait_sec] controls the original wait, which may be indefinite. *)
 let ttl_sec = 900.0
 
 type journal_error = Corrupt_journal of string | Journal_unavailable of string
@@ -216,17 +243,8 @@ let fingerprint_of ?scope ~slack_registration (args : Yojson.Safe.t) =
    behavior: the server binds the shared store at boot, and tests that
    exercise durability bind their own temp-dir store. *)
 
-(* One journal row as the replay uses it. [decode_records] proves every field
-   present and well formed; these keep what it proved, so the replay never
-   reads a field a second time. *)
-type journal_identity =
-  { row_base_path : string
-  ; row_keeper : string
-  ; row_tool : string
-  ; row_scope : ask_scope
-  ; row_fingerprint : string
-  }
-
+(* Closing an exact consume only changes whether it is still uncertain.
+   It can never issue another decision. *)
 type journal_row =
   | Row_note_timed_out of
       { identity : journal_identity
@@ -249,18 +267,11 @@ type journal_row =
       ; consume_id : string
       ; at : float
       }
-  | Row_deliver of
-      { identity : journal_identity
-      ; consume_id : string
-      }
-  | Row_ack_uncertain of
-      { identity : journal_identity
-      ; consume_id : string
-      ; at : float
-      }
 
-(* Rows are decoded oldest first, the order they were appended in: a deliver
-   or ack is accepted only after the consume it closes. *)
+type attempt_state = Awaiting_closure of journal_identity | Closed
+
+(* Rows are decoded oldest first. Keep closed IDs to detect duplicates
+   without retaining their entire retry keys in this index. *)
 let decode_records records =
   let attempts = ref String_map.empty in
   let bad detail = raise (Yojson.Json_error detail) in
@@ -281,7 +292,11 @@ let decode_records records =
              | Plain | Outside_text -> []
              | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
         , [] )
-      | Remember_late -> ["tool_call_id";"approval_id";"decision";"actor"], ["reviewer"]
+      | Remember_late ->
+        let keys = ["tool_call_id";"approval_id";"decision";"actor"] in
+        (match scope with
+         | Plain | Outside_text -> keys, ["reviewer"]
+         | Slack | Outside_text_slack -> "reviewer" :: keys, [])
       | Consume | Deliver | Ack_uncertain -> ["consume_id"], [] in
     (match
        Json_decode_fields.object_members ~context:"late approval journal row"
@@ -293,7 +308,6 @@ let decode_records records =
     if string "schema" <> journal_schema then bad "unknown journal schema";
     let base_path, keeper, tool, fingerprint =
       string "base_path", string "keeper", string "tool", string "fingerprint" in
-    let identity_key = (base_path, keeper, tool, scope, fingerprint) in
     let identity =
       { row_base_path = base_path; row_keeper = keeper; row_tool = tool
       ; row_scope = scope; row_fingerprint = fingerprint } in
@@ -304,10 +318,10 @@ let decode_records records =
     let close_consume () =
       let id = string "consume_id" in
       (match String_map.find_opt id !attempts with
-       | Some (expected, false) when expected = identity_key ->
-           attempts := String_map.add id (identity_key, true) !attempts
+       | Some (Awaiting_closure expected) when same_identity expected identity ->
+           attempts := String_map.add id Closed !attempts
        | _ -> bad "closure does not name an open exact consume");
-      id in
+      None in
     match op with
     | Note_timed_out ->
         let binding =
@@ -318,9 +332,9 @@ let decode_records records =
           | Outside_text_slack ->
             Outside_text_slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
         in
-        Row_note_timed_out
+        Some (Row_note_timed_out
           { identity; binding; tool_call_id = string "tool_call_id"
-          ; approval_id = string "approval_id"; at }
+          ; approval_id = string "approval_id"; at })
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
@@ -334,15 +348,21 @@ let decode_records records =
         let decision = match Registry.decision_of_string (string "decision") with
           | Some decision -> decision
           | None -> bad "invalid decision" in
-        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at }
+        Some (Row_remember_late
+          { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at })
     | Consume ->
         let id = string "consume_id" in
         if String_map.mem id !attempts then bad "duplicate consume attempt";
-        attempts := String_map.add id (identity_key, false) !attempts;
-        Row_consume { identity; consume_id = id; at }
-    | Deliver -> Row_deliver { identity; consume_id = close_consume () }
-    | Ack_uncertain -> Row_ack_uncertain { identity; consume_id = close_consume (); at } in
-  List.fold_left (fun rows fields -> decode fields :: rows) [] records |> List.rev
+        attempts := String_map.add id (Awaiting_closure identity) !attempts;
+        Some (Row_consume { identity; consume_id = id; at })
+    | Deliver | Ack_uncertain -> close_consume () in
+  let rows = List.filter_map decode records in
+  let still_open id =
+    match String_map.find_opt id !attempts with
+    | Some (Awaiting_closure _) -> true
+    | Some Closed | None -> false
+  in
+  rows, still_open
 
 (* Entries older than the TTL leave on every write and every read, so the
    lists cannot grow on nothing but time: an unattended keeper whose asks
@@ -376,9 +396,8 @@ let bind_to_journal ?now ~base_path t =
            own history. Only complete rows are returned; a torn tail was
            already cut by the recovery read. A complete row this schema
            cannot read is replayed as nothing: one foreign or future-schema
-           line must not fence the whole store. It stays in the journal
-           (never cleaned) and lands in the log, so skipping loses no
-           evidence. Only rows carrying this schema's tag reach
+           line must not fence the whole store. Its contents stay in the
+           journal. Only the skip is logged. Rows carrying this schema's tag reach
            [decode_records] — an unverifiable v3 row cannot be told
            apart from a tampered one, so those still fail the restore. *)
         let skipped = ref 0 in
@@ -393,46 +412,18 @@ let bind_to_journal ?now ~base_path t =
                  in
                  match parsed with
                  | Some (`Assoc fields)
-                   when List.assoc_opt "schema" fields
-                        = Some (`String journal_schema) ->
-                     (match List.assoc_opt "op" fields with
-                      | Some (`String raw) ->
-                          (match journal_op_of_string raw with
-                           | Some (Consume | Deliver | Ack_uncertain) ->
-                               (match List.assoc_opt "consume_id" fields with
-                                | Some (`String id) when id <> "" -> ()
-                                | _ ->
-                                    raise
-                                      (Yojson.Json_error
-                                         "missing consume attempt identity"))
-                           | Some (Note_timed_out | Remember_late) | None -> ())
-                      | _ -> ());
+                   when List.assoc_opt "schema" fields = Some (`String journal_schema) ->
                      Some fields
                  | _ ->
                      incr skipped;
-                     Log.Keeper.warn
-                       "late_approval_journal: restore skipped an unreadable \
-                        row: %s"
-                       line;
+                     Log.Keeper.warn "late_approval_journal: skipped unreadable entry (total %d)" !skipped;
                      None)
         in
         t.skipped_rows <- !skipped;
-        let rows = decode_records records in
-        (* The replay state: live asks (recorded, not yet answered or
-           consumed), remembered answers, the consumed identities whose
-           deliver row has not closed them, and the consume-only tails an
-           operator has already acknowledged. *)
+        let rows, still_open = decode_records records in
         let live_asks = ref [] in
         let remembered = ref [] in
-        let consumed = ref [] in
-        let acked = ref [] in
-        let same_remembered identity existing =
-          String.equal existing.remembered_base_path identity.row_base_path
-          && String.equal existing.remembered_keeper_name identity.row_keeper
-          && String.equal existing.remembered_tool_name identity.row_tool
-          && equal_ask_scope existing.remembered_scope identity.row_scope
-          && String.equal existing.remembered_args_fingerprint identity.row_fingerprint
-        in
+        let uncertain = ref [] in
         List.iter
           (function
             | Row_note_timed_out { identity; binding; tool_call_id; approval_id; at } ->
@@ -448,103 +439,37 @@ let bind_to_journal ?now ~base_path t =
                   }
                   :: !live_asks
             | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
-                (* The ask leaves [live] — it was answered — and any
-                   earlier memory of the same identity is the operator's
-                   superseded answer, exactly what [remember_late]
-                   replaces in memory. *)
-                live_asks :=
-                  List.filter
-                    (fun ask ->
-                      not
-                        (String.equal ask.expired_base_path identity.row_base_path
-                        && String.equal ask.expired_keeper_name identity.row_keeper
-                        && String.equal ask.expired_tool_call_id tool_call_id
-                        && String.equal ask.expired_approval_id approval_id))
-                    !live_asks;
-                remembered :=
-                  { remembered_base_path = identity.row_base_path
-                  ; remembered_keeper_name = identity.row_keeper
-                  ; remembered_tool_name = identity.row_tool
-                  ; remembered_scope = identity.row_scope
-                  ; remembered_args_fingerprint = identity.row_fingerprint
-                  ; remembered_decision = decision
-                  ; remembered_decision_actor = actor
-                  ; remembered_reviewer = reviewer
-                  ; remembered_answered_at = at
-                  }
-                  :: List.filter
-                       (fun existing -> not (same_remembered identity existing))
-                       !remembered
+                (* A v3 answer cannot create its own permission, change the
+                   question or revive a decision a previous call spent. *)
+                let matches ask =
+                  same_ask ask ~base_path:identity.row_base_path
+                    ~keeper_name:identity.row_keeper ~tool_call_id ~approval_id
+                in
+                (match List.find_opt matches !live_asks with
+                 | Some ask when same_identity (identity_of_ask ask) identity ->
+                   let pending, answers =
+                     record_answer ask ~decision ~actor ~reviewer ~at
+                       ~expired:!live_asks ~remembered:!remembered
+                   in
+                   live_asks := pending;
+                   remembered := answers
+                 | Some _ | None ->
+                   raise (Yojson.Json_error "late answer does not name an open exact question"))
             | Row_consume { identity; consume_id; at } ->
-                (* The remembered answer is durably spent: dropping it
-                   here mirrors the in-memory path, so a replayed
-                   consume can never hand the same decision to a second
-                   call. A later [deliver] closes the window; a crash
-                   before it leaves this consume uncertain. Not yet
-                   TTL-reaped here — the bound-time reap below decides
-                   what still counts. *)
-                remembered :=
-                  List.filter
-                    (fun existing -> not (same_remembered identity existing))
-                    !remembered;
-                consumed :=
-                  ( consume_id, identity.row_base_path, identity.row_keeper
-                  , identity.row_tool, identity.row_scope, identity.row_fingerprint, at )
-                  :: !consumed
-            | Row_deliver { identity; consume_id } ->
-                consumed :=
-                  List.filter
-                    (fun (cid, cbp, ck, ctl, csc, cf, _) ->
-                      not
-                        (String.equal cbp identity.row_base_path
-                        && String.equal ck identity.row_keeper
-                        && String.equal ctl identity.row_tool
-                        && equal_ask_scope csc identity.row_scope
-                        && String.equal cf identity.row_fingerprint
-                        && String.equal cid consume_id))
-                    !consumed
-            | Row_ack_uncertain { identity; consume_id; at } ->
-                (* The operator's acknowledgement that they have seen this
-                   consume-only tail (design D4/§7): a warning
-                   acknowledgement, never a re-authorization — nothing is
-                   re-applied, no memory is restored, and no new attempt is
-                   authorized. The acked consume leaves the count. *)
-                acked :=
-                  ( consume_id, identity.row_base_path, identity.row_keeper
-                  , identity.row_tool, identity.row_scope, identity.row_fingerprint, at )
-                  :: !acked)
+                remembered := without_answer identity !remembered;
+                (* A delivery or operator acknowledgement closes the warning
+                   for just this attempt. It never restores the answer. A
+                   consume-only tail is evidence even after the TTL. *)
+                if still_open consume_id then
+                  uncertain :=
+                    { attempt =
+                        { consume_id; base_path = identity.row_base_path
+                        ; keeper_name = identity.row_keeper; tool_name = identity.row_tool
+                        ; args_fingerprint = identity.row_fingerprint; consumed_at = at }
+                    ; scope = identity.row_scope }
+                    :: !uncertain)
           rows;
-        (* An ack closes only its exact consume attempt under the same scope.
-           Its timestamp cannot settle another attempt of the same input. *)
-        let acked_consumes =
-          List.filter
-            (fun (cid, cbp, ck, ctl, csc, cf, _) ->
-               List.exists
-                 (fun (aid, abp, ak, atl, asc, af, _) ->
-                    String.equal cbp abp
-                    && String.equal ck ak
-                    && String.equal ctl atl
-                    && equal_ask_scope csc asc
-                    && String.equal cf af
-                    && String.equal cid aid)
-                 !acked)
-            !consumed
-        in
-        let open_consumes =
-          List.filter
-            (fun consume -> not (List.mem consume acked_consumes))
-            !consumed
-        in
-        (* A consume without a later deliver is the outcome-unknown window
-           the design names: the decision may have returned to its caller, so the
-           tool may have dispatched already — the journal alone cannot
-           separate "never delivered" from "delivered, outcome unwritten".
-           It is surfaced as [late_uncertain] until its exact attempt is
-           acknowledged. Authorization TTL does not expire uncertain evidence. *)
-        t.uncertain <- List.map (fun (consume_id, base_path, keeper_name, tool_name, scope, args_fingerprint, consumed_at) ->
-          { attempt = { consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at }
-          ; scope
-          }) open_consumes;
+        t.uncertain <- !uncertain;
         (* Newest-first, matching the order [note_timed_out] and
            [remember_late] keep in memory. *)
         t.expired <- !live_asks;
@@ -704,20 +629,6 @@ type remember_outcome =
   | Remembered of { tool_name : string }
   | No_matching_ask
 
-let same_ask (ask : expired_ask) ~base_path ~keeper_name ~tool_call_id ~approval_id =
-  String.equal ask.expired_base_path base_path
-  && String.equal ask.expired_keeper_name keeper_name
-  && String.equal ask.expired_tool_call_id tool_call_id
-  && String.equal ask.expired_approval_id approval_id
-
-let same_identity (left : remembered) ~base_path ~keeper_name ~tool_name
-    ~scope ~args_fingerprint =
-  String.equal left.remembered_base_path base_path
-  && String.equal left.remembered_keeper_name keeper_name
-  && String.equal left.remembered_tool_name tool_name
-  && equal_ask_scope left.remembered_scope scope
-  && String.equal left.remembered_args_fingerprint args_fingerprint
-
 let check_late_reviewer ask reviewer =
   match ask.expired_binding, reviewer with
   | (Plain_ask | Outside_text_ask), (Some _ | None) -> Ok ()
@@ -737,11 +648,14 @@ let check_late_reviewer ask reviewer =
 
 let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofday ())
     ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision () =
-  let candidate = with_store t (fun () ->
-    reap_locked t ~now;
+  let pending () =
     List.find_opt
       (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
-      t.expired)
+      t.expired
+  in
+  let candidate = with_store t (fun () ->
+    reap_locked t ~now;
+    pending ())
   in
   (* Authority reads can yield. Neither the account lookup nor a Slack
      prompt claim belongs inside the journal transaction. *)
@@ -753,7 +667,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
     | Ok () when not (claim ()) -> No_matching_ask
     | Ok () ->
       with_store t (fun () ->
-        if not (List.exists (fun current -> current == ask) t.expired) then No_matching_ask
+        if not (Option.exists (fun current -> current == ask) (pending ())) then No_matching_ask
         else (
           let scope = ask_scope_of_binding ask.expired_binding in
           let record =
@@ -782,54 +696,27 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
                  instead of silently consuming an unwritten answer. *)
               No_matching_ask
           | Ok () ->
-              t.expired <-
-                List.filter
-                  (fun expired ->
-                    not
-                      (same_ask expired ~base_path ~keeper_name ~tool_call_id ~approval_id))
-                  t.expired;
-              let entry =
-                { remembered_base_path = base_path
-                ; remembered_keeper_name = ask.expired_keeper_name
-                ; remembered_tool_name = ask.expired_tool_name
-                ; remembered_scope = scope
-                ; remembered_args_fingerprint = ask.expired_args_fingerprint
-                ; remembered_decision = decision
-                ; remembered_decision_actor = actor
-                ; remembered_reviewer = reviewer
-                ; remembered_answered_at = now
-                }
+              let expired, remembered =
+                record_answer ask ~decision ~actor ~reviewer ~at:now
+                  ~expired:t.expired ~remembered:t.remembered
               in
-              (* One identity keeps one standing answer, the operator's
-                 latest: answering twice is a change of mind, not two
-                 answers. *)
-              t.remembered <-
-                entry
-                :: List.filter
-                     (fun existing ->
-                       not
-                         (same_identity existing ~base_path
-                            ~keeper_name:entry.remembered_keeper_name
-                            ~tool_name:entry.remembered_tool_name
-                            ~scope:entry.remembered_scope
-                            ~args_fingerprint:entry.remembered_args_fingerprint))
-                     t.remembered;
+              t.expired <- expired;
+              t.remembered <- remembered;
               Remembered { tool_name = ask.expired_tool_name }))
 
 let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~base_path ~keeper_name ~tool_name
     ~args () =
   let scope_tag = ask_scope_of_inputs ~scope ~slack_registration in
   let args_fingerprint = fingerprint_of ?scope ~slack_registration args in
+  let identity =
+    { row_base_path = base_path; row_keeper = keeper_name; row_tool = tool_name
+    ; row_scope = scope_tag; row_fingerprint = args_fingerprint }
+  in
   with_store t (fun () ->
-      (* A stale entry is reaped before the lookup, so an aged memory reads
-         as no memory and the call is asked about again. *)
       reap_locked t ~now;
       match
-        if Option.is_some t.journal_error then None else List.find_opt
-          (fun entry ->
-            same_identity entry ~base_path ~keeper_name ~tool_name
-              ~scope:scope_tag ~args_fingerprint)
-          t.remembered
+        if Option.is_some t.journal_error then None else
+          List.find_opt (fun entry -> same_identity identity entry.remembered_identity) t.remembered
       with
       | None -> None
       | Some entry -> (
@@ -846,7 +733,7 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
               ; ("consume_id", `String consume_id)
               ; ("base_path", `String base_path)
               ; ("keeper", `String keeper_name)
-              ; ("tool", `String entry.remembered_tool_name)
+              ; ("tool", `String tool_name)
               ; ("scope", `String scope_name)
               ; ("fingerprint", `String args_fingerprint)
               ; ("at", `Float now)
@@ -862,16 +749,10 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
                  unread in the record. *)
               Log.Keeper.info
                 "keeper_late_approval: consumed remembered decision workspace=%s keeper=%s tool=%s decision=%s actor=%s"
-                base_path keeper_name entry.remembered_tool_name
+                base_path keeper_name tool_name
                 (Registry.decision_to_string entry.remembered_decision)
                 entry.remembered_decision_actor;
-              t.remembered <-
-                List.filter
-                  (fun existing ->
-                    not
-                      (same_identity existing ~base_path ~keeper_name
-                         ~tool_name ~scope:scope_tag ~args_fingerprint))
-                  t.remembered;
+              t.remembered <- without_answer identity t.remembered;
               (* Record delivery intent before returning. This is not external
                  effect completion. If this append fails the decision still
                  returns, so the exact consume remains outcome-unknown. *)
@@ -881,7 +762,7 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
                    ; ("consume_id", `String consume_id)
                    ; ("base_path", `String base_path)
                    ; ("keeper", `String keeper_name)
-                   ; ("tool", `String entry.remembered_tool_name)
+                   ; ("tool", `String tool_name)
                    ; ("scope", `String scope_name)
                    ; ("fingerprint", `String args_fingerprint)
                    ; ("at", `Float now)

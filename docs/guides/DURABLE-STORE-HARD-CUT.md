@@ -576,6 +576,15 @@ An answer to a tool approval that comes after its wait has ended is kept in
 file, logs a warning for each one at every start, and restores nothing from it.
 `validate-stores` does not read this file.
 
+During v3 recovery each `remember_late` must answer the open
+`note_timed_out` for its workspace, Keeper, tool call ID and approval ID.
+The tool, scope and input fingerprint must also match. Slack answers
+require a recorded reviewer. If a current-schema answer cannot be tied
+to that question, recovery reports a corrupt journal and stops accepting
+late answers. Preserve the journal and check the tool's execution history.
+An acknowledgement closes a warning for one attempt and cannot authorize
+another run. A `consume` without a closing row remains an uncertain attempt.
+
 One kind of v2 row needs a look first: a `consume` with no `deliver` or
 `ack_uncertain` after it. The answer was used, and whether the call then ran is
 unknown. The old server counts these as `keeper_hitl_gate.late_uncertain` in

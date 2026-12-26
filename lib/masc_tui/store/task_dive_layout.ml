@@ -98,9 +98,7 @@ let of_task ~lang ~bp inner work (task : Wire_tasks.task) =
   }
 
 let description_max_scroll ~theme { description; _ } =
-  Option.fold description ~none:0
-    ~some:(fun ({ heading = _; body; markdown } : Task_detail_layout.description) ->
-      Detail_text.markdown_max_scroll ~theme ~width:body.w ~height:body.h markdown)
+  Task_detail_layout.description_max_scroll ~theme description
 
 let verification_max_scroll ~lang { verification; _ } =
   Option.fold verification ~none:0 ~some:(fun { request; checklist; diff; _ } ->

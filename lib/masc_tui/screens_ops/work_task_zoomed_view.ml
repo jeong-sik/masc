@@ -114,13 +114,14 @@ let draw_facts pen (layout : Task_dive_layout.t) (task : Wire_tasks.task) =
   fact layout.goal ~key:(say ~ko:"목표 연결" ~en:"Goal Link") ~value ~val_fg ()
 
 let draw_description pen ~focused (task : Wire_tasks.task)
-    ({ heading; body; markdown } : Task_detail_layout.description) =
+    (description : Task_detail_layout.description) =
   let { Work_dive_card.grid; theme; model } = pen in
+  let { Task_detail_layout.heading; body; _ } = description in
   let say = Work_dive_card.say pen in
   let scroll = model.work.task_dive_desc_scroll in
   let total =
-    if body.w <= 0 then 0
-    else List.length (Markdown.render_lines ~width:body.w ~theme markdown)
+    Task_detail_layout.description_lines ~theme description
+    |> Markdown.draw_lines grid ~rect:body ~theme ~scroll
   in
   let title =
     match task.contract with
@@ -129,8 +130,7 @@ let draw_description pen ~focused (task : Wire_tasks.task)
   in
   Work_dive_card.draw_heading pen heading ~focused
     (title
-    ^ Work_dive_card.position ~shown:body ~total ~scroll ~unit:(say ~ko:"줄" ~en:"L") ());
-  ignore (Markdown.draw grid ~rect:body ~theme ~osc8:true ~scroll markdown)
+    ^ Work_dive_card.position ~shown:body ~total ~scroll ~unit:(say ~ko:"줄" ~en:"L") ())
 
 let draw_verification pen ~focused
     ({ request; area = _; notices; heading; checklist; diff } :

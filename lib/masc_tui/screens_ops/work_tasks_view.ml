@@ -425,16 +425,18 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               let bot = Rect.bottom d_inner in
               let y = ref layout.below.y in
               Option.iter
-                (fun ({ heading; body; markdown } : Task_detail_layout.description) ->
+                (fun (description : Task_detail_layout.description) ->
+                  let { Task_detail_layout.heading; body; _ } = description in
                   if not (Rect.is_empty heading) then
                     Card.draw_hairline ~pad_x:0 ~bg:card_bg
                       ~label:(Ops_common.say model ~ko:"작업 내용" ~en:"Task details")
                       grid ~rect:content ~y:heading.y ~theme;
                   let scroll = Int.max 0 model.work.detail_scroll_offset in
-                  let total_md =
-                    Markdown.draw grid ~rect:body ~theme ~osc8:true ~scroll markdown
+                  let total =
+                    Task_detail_layout.description_lines ~theme description
+                    |> Markdown.draw_lines grid ~rect:body ~theme ~scroll
                   in
-                  let remaining_below = total_md - (scroll + body.h) in
+                  let remaining_below = total - (scroll + body.h) in
                   if remaining_below > 0 && body.h >= 2 then begin
                     let more_n = remaining_below + 1 in
                     let more_s =
@@ -455,7 +457,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                          more_s);
                     y := bot
                   end
-                  else y := !y + Int.min body.h total_md)
+                  else y := !y + Int.min body.h total)
                 layout.description;
               if !y + 3 <= bot then begin
                 incr y;

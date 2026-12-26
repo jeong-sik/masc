@@ -8,16 +8,20 @@
 
 import type { ReactNode } from 'react'
 import { graphql, useFragment, useMutation } from 'react-relay'
+import { commitMutation } from 'relay-runtime'
 import type { GoalConfirmMutation } from '../../__generated__/GoalConfirmMutation.graphql'
 import type {
   GoalConfirmProof_verdict$data,
   GoalConfirmProof_verdict$key,
 } from '../../__generated__/GoalConfirmProof_verdict.graphql'
 import type { GoalConfirm_goal$key } from '../../__generated__/GoalConfirm_goal.graphql'
+import { decisionFailureText } from '../../api/keeper-tool-approvals'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { TimeAgo } from '../../components/common/time-ago'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { apiErrorOf } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
@@ -145,7 +149,7 @@ export interface GoalConfirmProps {
   /** Whether the button waits: for a decision on its way, or for a list that is late or could not be read again. */
   readonly disabled: boolean
   readonly onSend: () => void
-  /** The server took it, or this is why it did not. The reader can be elsewhere by then. */
+  /** A confirmation, a refusal, or a missing answer. The reader can be elsewhere by then. */
   readonly onAnswer: (refusal: string | null) => void
   /** What stands above the button: why the last press failed. */
   readonly children?: ReactNode
@@ -156,7 +160,12 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
   readonly verdict: GoalConfirmProof_verdict$key
 }) {
   const verdict = useFragment(verdictFragment, props.verdict)
-  const [confirm, confirming] = useMutation<GoalConfirmMutation>(confirmMutation)
+  const [confirm, confirming] = useMutation<GoalConfirmMutation>(confirmMutation, (environment, config) =>
+    commitMutation<GoalConfirmMutation>(environment, {
+      ...config,
+      cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
+    }),
+  )
   const evidence = evidenceText(verdict.evidence)
   const decide = useSettledDecision(`${props.visible} ${verdict.requestId}`)
 
@@ -177,13 +186,13 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
           verificationRunId: verdict.verificationRunId,
         },
       },
-      onError: (error) => answered(error.message),
+      onError: (error) => answered(decisionFailureText('완료 확정', apiErrorOf(error))),
       onCompleted: ({ confirmGoal }) => {
         switch (confirmGoal.__typename) {
           case 'GoalConfirmed':
             return answered(null)
           case 'GoalConfirmationFailed':
-            return answered(confirmGoal.detail)
+            return answered(`완료 확정 실패: ${confirmGoal.detail}`)
           default: {
             const unnamed: '%other' = confirmGoal.__typename
             return answered(`이 화면이 모르는 답입니다 (${unnamed})`)

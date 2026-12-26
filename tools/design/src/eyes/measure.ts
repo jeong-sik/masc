@@ -15,9 +15,9 @@ export function measure(sight: Sight): Measured[] {
     found.push({ check, value, say, ...(place === undefined ? {} : { at: place }), ...(like === undefined ? {} : { like }), ...(meant === undefined ? {} : { meant }) })
   }, { meantAt })
   note('blank', [blank ? 1 : 0, 1], 'nothing is to be seen: the picture has one colour from edge to edge', undefined)
-  const MOST = 3, [widest = 'body'] = facts.spilling, held = facts.heldOpen, more = held.length > MOST ? ` and ${held.length - MOST} more` : ''
-  const remedy = held.length ? `; it fits with min-width: 0 on ${held.slice(0, MOST).join(', ')}${more}` : ''
-  note('spill', [facts.spill, 1], `the page runs ${facts.spill}px past the ${facts.back ? 'left' : 'right'} edge at ${facts.spilling.slice(0, MOST).join(', ') || widest}${remedy}`, widest)
+  const MOST = 3, few = (all: readonly string[]) => `${all.slice(0, MOST).join(', ')}${all.length > MOST ? ` and ${all.length - MOST} more` : ''}`
+  const { tooWide, heldOpen } = facts, remedy = heldOpen.length ? `; it fits with min-width: 0 on ${few(heldOpen)}` : ''
+  note('spill', [facts.spill, 1], `the page runs ${facts.spill}px past the ${facts.back ? 'left' : 'right'} edge at ${few(tooWide)}${remedy}`, tooWide[0])
   const below = lines.filter(l => !l.drawn && isBelow(l, facts)), [first] = below, by = Math.max(0, ...below.map(l => l.lost))
   if (frame.fixed) {
     const over = Math.round(Math.max(by, facts.low - frame.height))

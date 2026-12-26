@@ -51,9 +51,10 @@ const CASES: readonly Case[] = [
   },
   {
     // The fields of a form, its buttons and the days of a week are as many as they are, and there can be more things on some of the days. Of the ovens the first has more loaves than the others.
-    stress: 'many', done: ['row: 3 to 12', 'wraps: 2 to 8', 'ovens: 2 to 8', 'first: 1 to 4', 'friday: 1 to 4', 'some: 3 to 12', 'queue: 3 to 12'], flaws: ['spill last'],
+    // Each thing of the row has room, and the row has none for so many.
+    stress: 'many', done: ['row: 3 to 12', 'wraps: 2 to 8', 'ovens: 2 to 8', 'first: 1 to 4', 'friday: 1 to 4', 'some: 3 to 12', 'queue: 3 to 12'], flaws: ['spill row'],
     styles: '.row { display: flex; gap: 10px } .row > li { flex: none; width: 150px } #wraps { flex-wrap: wrap }',
-    body: `<ul class="row" id="row"><li>Rye</li><li>Spelt</li><li id="last">Oats</li></ul><ul class="row" id="wraps"><li>Rye</li><li>Spelt</li></ul>
+    body: `<ul class="row" id="row"><li>Rye</li><li>Spelt</li><li>Oats</li></ul><ul class="row" id="wraps"><li>Rye</li><li>Spelt</li></ul>
       <ul id="ovens"><li>By the door <ul id="first"><li>Rye</li></ul></li><li>By the wall <ul><li>Oats</li></ul></li></ul>
       <ul id="week"><li>December 25, Fri <ul id="friday"><li>Rye</li></ul></li><li>December 26, Sat <ul><li>Oats</li></ul></li><li>December 27, Sun</li></ul>
       <ul id="some"><li>Monday, for the school</li><li>Thursday, for the market</li><li>Friday, for the gate</li></ul>

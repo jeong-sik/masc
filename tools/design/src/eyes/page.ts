@@ -9,6 +9,7 @@ import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
+import { readTooWide } from './too-wide.ts'
 import { readTyped } from './typed.ts'
 import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Writing } from './words.ts'
@@ -22,6 +23,8 @@ export interface Facts extends Boxes {
   readonly height: number
   /** How far the page runs past the edge of the screen: the right one, or the left where it is written from the right. */
   readonly spill: number
+  /** What makes it run so far, the widest first. */
+  readonly tooWide: readonly string[]
   /** Where `min-width: 0` alone makes such a page fit. */
   readonly heldOpen: readonly string[]
   /** It begins at its right side and goes on to the left. */
@@ -60,7 +63,8 @@ export function readPage(mark: string, lost: string, held: string): Facts {
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
     ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
-    marked: tools.marked(), meant: tools.meant, heldOpen: spill ? readHeldOpen(tools) : [],
+    marked: tools.marked(), meant: tools.meant,
+    heldOpen: spill ? readHeldOpen(tools) : [], tooWide: spill ? readTooWide(tools) : [],
   }
 }
-readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide]

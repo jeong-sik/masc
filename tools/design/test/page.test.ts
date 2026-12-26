@@ -140,7 +140,7 @@ test('what a long address holds open is told, and only with what lets the page f
   const orders = (style: string) => onTheGround(`<main style="display:grid;width:320px"><section ${MARK}="e1" style="${style}"><div style="display:grid;grid-template-columns:1fr auto">
     <p ${MARK}="e2" style="${style}">example.org/${'a'.repeat(2000)}</p><p ${MARK}="e3">열림</p></div></section></main>`)
   const told = await orders('color:red')
-  assert.ok(told.spill > 0 && told.spilling.includes('e2'))
+  assert.deepEqual(told.tooWide, ['e2'])
   assert.deepEqual(told.heldOpen, ['e1', 'e2'])
   const eased = await orders('min-width:0'), open = eased.lines.find(l => l.text === '열림')!
   assert.equal(eased.spill, 0)

@@ -184,7 +184,10 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const read = await page.run(readPage, MARK, LOST, MEANT), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
+      const read = await page.run(readPage, MARK, LOST, MEANT)
+      // What was gone for a moment, to find out what is too wide, moves from its beginning again.
+      if (read.spill) await page.run(rest)
+      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }

@@ -215,12 +215,18 @@ test('what hides a text is named, and a text in the colour of what is behind it 
   } finally { await browser.close() }
 })
 
-test('a page that is too wide names the text that makes it so, and not code that can be scrolled', { skip: !program }, async () => {
-  const browser = await startBrowser(program!)
+test('a page that is too wide names what makes it so, and neither what is as wide for that nor what can be scrolled', { skip: !program }, async () => {
+  const browser = await startBrowser(program!), tooWide = async (html: string) => (await see(browser, html)).facts.tooWide
   try {
-    const { facts } = await see(browser, `<pre style="overflow:auto"><code>${TEXT}</code></pre><section><p style="white-space:nowrap">${TEXT}</p></section>`)
-    assert.ok(facts.spill > 0)
-    assert.deepEqual(facts.spilling, ['e4'])
+    assert.deepEqual(await tooWide(`<pre style="overflow:auto"><code>${TEXT}</code></pre><section><p style="white-space:nowrap">${TEXT}</p></section>`), ['e4'])
+    assert.deepEqual(await tooWide('<main style="display:grid"><section style="min-width:460px"><p>Rye</p><p>Spelt</p></section><ul><li>Open from nine</li></ul></main>'), ['e2'])
+    // Each of these has room by itself, and their row or table has none for all.
+    assert.deepEqual(await tooWide('<div style="display:flex"><b style="flex:0 0 200px">Rye</b><b style="flex:0 0 200px">Spelt</b></div>'), ['e1'])
+    assert.deepEqual(await tooWide(`<table>${`<tr>${'<td style="padding:0 50px">Rye</td>'.repeat(4)}</tr>`.repeat(5)}</table>`), ['e1'])
+    assert.deepEqual(await tooWide('<h2 style="width:500px">Rye</h2><p style="width:600px">Spelt</p>'), ['e2', 'e1'])
+    // What comes in from the side is held against the edge as it ends, and drawn so.
+    const { facts, lines } = await see(browser, '<style>@keyframes come { from { translate: 900px; opacity: 0 } }</style><p style="animation:come 9s">Sixty loaves</p><p style="width:500px">Rye</p>')
+    assert.deepEqual([facts.tooWide, lines.map(l => l.absent)], [['e2'], [false, false]])
   } finally { await browser.close() }
 })
 

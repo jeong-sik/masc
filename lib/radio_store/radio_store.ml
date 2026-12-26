@@ -2,6 +2,7 @@ module Database = Radio_store_database
 module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Channels = Radio_store_channels
+module Programmes = Radio_store_programmes
 module Tracks = Radio_store_tracks
 module Recordings = Radio_store_recordings
 module Search = Radio_store_search

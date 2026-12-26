@@ -73,11 +73,20 @@ let close_pop_up db id =
   Result.map (fun closed -> closed > 0)
     (Database.change db "DELETE FROM dynamic_channels WHERE id = ?" [ Db.text id ])
 
-let timetables db =
+let timetable_size db id =
+  let* counts =
+    Database.rows db "SELECT count(*) FROM channel_slots WHERE channel_id = ?" [ Db.text id ]
+      (fun row -> Db.number_at row 0) in
+  Db.only counts
+
+let timetables ?except db =
+  let where, args = match except with
+    | None -> "", []
+    | Some id -> " WHERE channel_id <> ?", [ Db.text id ] in
   let* programmes =
     Database.rows db
-      (Printf.sprintf "SELECT channel_id, %s FROM channel_slots ORDER BY channel_id, start_hour"
-         (selected programme_columns)) []
+      (Printf.sprintf "SELECT channel_id, %s FROM channel_slots%s ORDER BY channel_id, start_hour"
+         (selected programme_columns) where) args
       (fun row ->
         let* id = Db.text_at row 0 in
         let* programme = entry ~from:1 programme_columns row in

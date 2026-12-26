@@ -15,7 +15,7 @@ val one_line : ?tabs:bool -> string -> string
 val plain : most:int -> string -> (string, string) result
 (** One line without control, format, private-use or unassigned characters. At most [most]
     characters are counted before the blanks around it are taken off. The
-    result is in Unicode's composed form (NFC). *)
+    result is in Unicode's composed form (NFC) and also fits [most]. *)
 
 val spoken : most:int -> string -> (string, string) result
 (** {!plain} text a presenter can say: breaks become blanks first, and

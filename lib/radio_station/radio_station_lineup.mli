@@ -19,6 +19,15 @@ type pop_up = private {
 (** A channel opened on the air. It has a programme when it says more than its
     presenter: a title, an idea, a topic, a sound, a panel or hours. *)
 
+val opening_fields : string list
+(** The properties the operator can give an open channel besides its id. *)
+
+type opening = Valid of pop_up | Invalid_hours of string
+
+val opening : Otoml.t -> (opening, string) result
+(** Operator input must give nonempty text for each property it supplies.
+    [Invalid_hours] names a channel that would end before or at its opening hour. *)
+
 val pop_up : Otoml.t -> (pop_up, string) result
 (** From a table with these fields. Only [id] and [name] must be there. *)
 

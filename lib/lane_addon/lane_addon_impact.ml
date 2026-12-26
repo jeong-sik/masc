@@ -176,21 +176,32 @@ let webhook ~operator ~installation_id (hook : Hook.t) =
       let origin = Uri.make ?scheme:(Uri.scheme uri) ?host:(Uri.host uri) ?port:(Uri.port uri) () in
       [port; item External (Uri.to_string origin) ~detail:(action_id ^ " · 경로와 매개변수 숨김")]
 
+(* Pick the observation first. An older address must not reappear when
+   the worker withdraws a page or reports conflicting values at one time. *)
+let current_value ~lane_id rows =
+  let newer current (row : Package.row) =
+    if row.kind <> Value || not (String.equal row.lane_id lane_id) then current
+    else match current with
+    | Some (at, _) when row.observed_at < at -> current
+    | Some (at, _) when Float.equal row.observed_at at -> Some (at, None)
+    | None | Some _ -> Some (row.observed_at, Some row)
+  in
+  Option.bind (List.fold_left newer None rows) snd
+
 let pages (package : Package.package) = function
   | None -> []
   | Some (instance_id, (output : Package.output)) ->
       let page (spec : Presentation.reading) =
         match spec.format with
-        | Text | Number | Boolean | Json -> []
+        | Text | Number | Boolean | Json -> None
         | Url ->
             let lane_id = instance_id ^ "/" ^ spec.lane_id in
-            List.filter_map (fun (row : Package.row) ->
-              if not (String.equal row.lane_id lane_id) then None else
-              match Presentation.value spec (`Assoc row.fields) with
-              | Ok (`String url) -> Some (item Page url ~detail:spec.label)
-              | Ok _ | Error _ -> None) output.rows
+            Option.bind (current_value ~lane_id output.rows) (fun row ->
+                match Presentation.value spec (`Assoc row.fields) with
+                | Ok (`String url) -> Some (item Page url ~detail:spec.label)
+                | Ok _ | Error _ -> None)
       in
-      List.concat_map page package.presentation.readings
+      List.filter_map page package.presentation.readings
 
 let installation ~(declaration : Installation.declaration) ~peers ~observation
     ~(patchbay : Patchbay_addon_impact.t) ~subscriptions ~schedules ~operator ~complete =

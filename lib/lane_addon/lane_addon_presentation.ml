@@ -114,17 +114,21 @@ let row_value path fields = match resolve path fields with
 (* An address is public only where the package explicitly declares a page.
    Do not turn text, webhook destinations or arbitrary row fields into links. *)
 let public_page address =
-  let unsafe c = Char.code c <= 32 || Char.code c = 127 || Char.equal c '\\' in
-  if String.exists unsafe address then false else
-  match Uri.of_string address with
-  | exception Invalid_argument _ -> false
-  | uri ->
-      Option.is_none (Uri.userinfo uri) && Option.is_none (Uri.verbatim_query uri)
-      && Option.is_none (Uri.fragment uri)
-      && match Uri.scheme uri, Uri.host uri with
-         | Some "https", Some host -> String.length host > 0
-         | Some "http", Some "127.0.0.1" -> true
-         | _ -> false
+  (* Uri.of_string accepts a prefix. Require the entire authority to be
+     valid before treating any worker-supplied text as a public address. *)
+  let unsafe c = Char.code c < 32 || Char.code c = 127 || String.contains "\\?#" c in
+  if String.contains address ' ' || String.exists unsafe address
+     || String.exists unsafe (Uri.pct_decode address) then false
+  else match String.split_on_char '/' address with
+    | scheme :: "" :: authority :: _ ->
+        let scheme = String.lowercase_ascii scheme in
+        Public_base_url.is_http_origin (scheme ^ "//" ^ authority)
+        && (String.equal scheme "https:"
+            || (String.equal scheme "http:"
+                && match String.split_on_char ':' authority with
+                   | ["127.0.0.1"] | ["127.0.0.1"; _] -> true
+                   | _ -> false))
+    | _ -> false
 
 let value (reading : reading) fields =
   let* value = match resolve reading.path fields with

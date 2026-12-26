@@ -68,7 +68,9 @@ let page_readings () =
     ["javascript:alert(1)"; "//example.org"; "http://external.example/";
      "https://user@radio.example/"; "https://radio.example/?private=1";
      "https://radio.example/#secret"; "https://radio.example/\n";
-     "http://127.0.0.1\\@site.example/"]
+     "http://127.0.0.1\\@site.example/"; "https://radio.example:70000/";
+     "https://radio.example:garbage/"; "https://radio.example/%0a";
+     "https://radio.example/%3fprivate"; "https://radio.example/path?"]
 
 let row_values_are_typed () =
   let fields = json {|{"dispute":{"ask_id":"ask-1","question_id":null},"grading":"done"}|} in

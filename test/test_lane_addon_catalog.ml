@@ -273,13 +273,14 @@ presentation = '''{"readings":[
         subject_id="sample"; clock=None; actor=None; fields=["url", `String address];
         evidence=[]; related_ids=[] } in
     let status = "https://example.org/status" in
-    let output : Masc.Lane_addon_types.output =
-      { rows=[row "other-worker" "https://elsewhere.example/"; row "selected" status;
-              row "selected" "https://example.org/?key=private"]; coverage=[] } in
-    let data = Impact.installation ~declaration ~peers ~patchbay ~operator:true
-        ~observation:(Some ("selected", output))
+    let latest = { (row "selected" status) with observed_at = 5. } in
+    let project rows = Impact.installation ~declaration ~peers ~patchbay ~operator:true
+        ~observation:(Some ("selected", {rows; coverage=[]}))
         ~subscriptions:[subscription "hall" "reader";subscription "kiosk" "another"]
         ~schedules:["hourly"] ~complete:true in
+    let data = project [row "other-worker" "https://elsewhere.example/"; latest;
+                        row "selected" "https://example.org/retired";
+                        { latest with kind = Event; observed_at = 6. }] in
     let names kind effect json =
       let open Yojson.Safe.Util in
       member "items" json |> to_list |> List.filter_map (fun row ->
@@ -294,6 +295,11 @@ presentation = '''{"readings":[
     check (list string) "no live address before registration" [] (names "page" "provided" preview);
     check (list string) "only a public URL on the selected worker's lane is a page"
       [status] (names "page" "provided" data);
+    let withdrawn = { latest with observed_at = 6.; fields = ["url", `String "https://example.org/?key=private"] } in
+    check (list string) "a newer unavailable value withdraws the old page"
+      [] (names "page" "provided" (project [withdrawn; latest]));
+    check (list string) "a tie offers no page"
+      [] (names "page" "provided" (project [latest; {latest with fields = []}]));
     check (list string) "saved consumers do not belong to a package" []
       (names "consumer" "dependent" preview);
     check (list string) "preview and installation expose the named output"

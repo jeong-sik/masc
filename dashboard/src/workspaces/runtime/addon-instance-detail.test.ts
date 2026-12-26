@@ -6,6 +6,7 @@ import {
   actionSchemaOf,
   actionVariants,
   buildAction,
+  currentPages,
   LaneAddonActionForm,
   LaneAddonReadings,
   readingValue,
@@ -90,6 +91,20 @@ describe('LaneAddonReadings', () => {
     } finally {
       fetcher.mockRestore()
     }
+  })
+
+  it('withdraws a page on a missing or ambiguous latest value, irrespective of event order', () => {
+    const worker = instance({ stopping: false, package: { presentation: {
+      description: null, readings: [reading('url')],
+    } } })
+    const row = { lane_id: 'a1/quality', kind: 'value', observed_at: 3,
+      fields: { n: 'https://viewer.example.test/old' } }
+    const withdrawn = { ...row, fields: {} }
+    expect(currentPages(worker, [withdrawn, row])).toEqual([])
+    expect(currentPages(worker, [row, { ...withdrawn, observed_at: 4 }])).toEqual([])
+    expect(currentPages(worker, [row, { ...withdrawn, kind: 'event', observed_at: 4 }])).toEqual([
+      { label: 'Missing records', address: row.fields.n },
+    ])
   })
 
   it('keeps a loopback page local to a direct local dashboard', () => {

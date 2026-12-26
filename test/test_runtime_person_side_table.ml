@@ -519,6 +519,27 @@ let test_person_side_table () =
               true
               (Masc.Keeper_meta_contract.runtime_route ~keeper_name:"kp-unassigned"
                = Error Masc.Keeper_meta_contract.Runtime_unassigned);
+            (* Which tools a Keeper has depends on its client. Runtimes are
+               loaded here, so the assignment is all that is missing. *)
+            let declarations =
+              List.fold_left Filename.concat base_path [ ".masc"; "config"; "keepers" ]
+            in
+            Fs_compat.mkdir_p declarations;
+            Fs_compat.save_file
+              (Filename.concat declarations "kp-unassigned.toml")
+              "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n\
+               instructions = \"Help the person who owns this Keeper.\"\n";
+            Alcotest.(check (option string))
+              "the tool list of an unassigned Keeper gives the reason its route gives"
+              (Some
+                 Masc.Keeper_meta_contract.(missing_runtime_route_to_string Runtime_unassigned))
+              (match
+                 Masc.Keeper_effective_tool_surface.approval_surface
+                   ~base_path
+                   ~keeper_name:"kp-unassigned"
+               with
+               | Ok (_ : Masc.Keeper_effective_tool_surface.approval_surface) -> None
+               | Error detail -> Some detail);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name resolves assigned person keeper"
               (Some runtime_id_str)

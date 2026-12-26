@@ -25,6 +25,7 @@ async function openGp(base) {
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
+  const heads = new Map()
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -44,7 +45,20 @@ async function openGp(base) {
       settings.core.engine = 'svg'
       settings.core.useWorkers = false
       settings.core.includeNoteBounds = Boolean(visit)
-      settings.display.staveProfile = engine.StaveProfile.ScoreTab
+      settings.display.staveProfile = profile === 'tab' ? engine.StaveProfile.Tab :
+        profile === 'score' ? engine.StaveProfile.Score : engine.StaveProfile.ScoreTab
+      settings.display.scale = 0.9
+      settings.display.stretchForce = 0.9
+      const palette = getComputedStyle(target)
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+      for (const [role, variable] of Object.entries({
+        mainGlyphColor: '--fg-1', secondaryGlyphColor: '--fg-2', staffLineColor: '--fg-3',
+        barSeparatorColor: '--fg-3', barNumberColor: '--brass-1', scoreInfoColor: '--fg-2',
+      })) {
+        ctx.fillStyle = palette.getPropertyValue(variable)
+        ctx.fillRect(0, 0, 1, 1)
+        settings.display.resources[role] = new engine.model.Color(...ctx.getImageData(0, 0, 1, 1).data)
+      }
       const renderer = new engine.rendering.ScoreRenderer(settings)
       renderer.width = Math.max(target.clientWidth, 360)
       target.replaceChildren()
@@ -63,7 +77,10 @@ async function openGp(base) {
           const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
           if (!bounds) continue
           boxes.set(bar.index, bounds.visualBounds)
-          if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) visit(beat)
+          if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) {
+            visit(beat)
+            if (!bar.index && beat.notes?.length) heads.set(beat.beat.index, beat.notes[0].noteHeadBounds)
+          }
         }
         return boxes
       } finally { renderer.destroy() }
@@ -81,7 +98,7 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results }
+  return { host, close, results, heads }
 }
 
 export async function checkGpEditor(page, url, directory, size) {
@@ -95,6 +112,19 @@ export async function checkGpEditor(page, url, directory, size) {
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await dialog.locator('.ms-gp-selected-note').waitFor()
+    for (const index of [1, 0]) {
+      const target = await app.evaluate(({ heads, host }, i) => {
+        const box = heads.get(i)
+        const paper = host.querySelector('[data-gp=paper]')
+        paper.scrollTop = box.y - paper.clientHeight / 2
+        paper.scrollLeft = box.x - paper.clientWidth / 2
+        const rect = paper.getBoundingClientRect()
+        return { x: rect.left + box.x + box.w / 2 - paper.scrollLeft,
+          y: rect.top + box.y + box.h / 2 - paper.scrollTop }
+      }, index)
+      await page.mouse.click(target.x, target.y)
+      assert.equal(await pick('beat').inputValue(), String(index))
+    }
     await action('PalmMuted').click()
     assert.equal(await action('PalmMuted').getAttribute('aria-pressed'), 'true')
     await pick('undo').click()

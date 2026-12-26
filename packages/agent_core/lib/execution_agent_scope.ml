@@ -871,14 +871,18 @@ let writer_exited_terminal =
 
 (* A Tool that ends the run keeps failing closed: its result cannot continue
    the turn (RFC restart-resumes-running-chat-operations 4.5). *)
-let settle_unreturned_after_writer_exit invocation =
+let settle_cut_call invocation ~asked_again =
   let durable = invocation.durable in
   match
-    invocation.scope.writer_exited, Tool_contract.Invocation.completion durable.invocation
+    ( invocation.scope.writer_exited
+    , asked_again
+    , Tool_contract.Invocation.completion durable.invocation )
   with
-  | false, (Tool_contract.Continue_after_success | Tool_contract.Terminal_after_success _)
-  | true, Tool_contract.Terminal_after_success _ -> Ok ()
-  | true, Tool_contract.Continue_after_success ->
+  | true, true, (Tool_contract.Continue_after_success | Tool_contract.Terminal_after_success _) ->
+    Ok Settlement.Invoke_again
+  | false, _, (Tool_contract.Continue_after_success | Tool_contract.Terminal_after_success _)
+  | true, false, Tool_contract.Terminal_after_success _ -> Ok Settlement.Fail_closed
+  | true, false, Tool_contract.Continue_after_success ->
     let result =
       Llm_provider.Types.ToolResult
         { tool_use_id = Tool_contract.Invocation.tool_use_id durable.invocation
@@ -894,17 +898,18 @@ let settle_unreturned_after_writer_exit invocation =
     in
     Settlement.settle_unreturned durable.authority ~result writer_exited_terminal
     |> Result.map (function
-      | Settlement.Not_unreturned | Settlement.Unreturned_settled -> ())
+      | Settlement.Not_unreturned | Settlement.Unreturned_settled -> Settlement.Fail_closed)
     |> Result.map_error (fun error -> Settlement_failed error)
 ;;
 
-let execute_phased invocation ~invoke =
+let execute_phased invocation ~asked_again ~invoke =
   let open Result.Syntax in
-  let* () = settle_unreturned_after_writer_exit invocation in
+  let* unreturned = settle_cut_call invocation ~asked_again in
   let durable = invocation.durable in
   let settled =
     Settlement.execute_with_attempt_phased
       durable.authority
+      ~unreturned
       ~invoke:(fun parent_attempt ->
         let start_child ~agent_name =
           transact invocation.scope.writer (Tx.start_run ~parent_attempt ~agent_name ())
@@ -936,7 +941,7 @@ let execute_phased invocation ~invoke =
 ;;
 
 let execute invocation ~invoke =
-  execute_phased invocation ~invoke:(fun ~start_child ~tool_name ~input ->
+  execute_phased invocation ~asked_again:false ~invoke:(fun ~start_child ~tool_name ~input ->
     let content, outcome = invoke ~start_child ~tool_name ~input in
     (content, None, outcome), Fun.id)
 ;;

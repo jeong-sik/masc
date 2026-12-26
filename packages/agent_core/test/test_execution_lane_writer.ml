@@ -732,6 +732,7 @@ let test_agent_scope_owns_effect_topology () =
       (match
          Agent_scope.execute_phased
            invocation
+           ~asked_again:false
            ~invoke:(fun ~start_child ~tool_name:_ ~input:_ ->
              incr calls;
              let child = require_agent_scope (start_child ~agent_name:"child-agent") in

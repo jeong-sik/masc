@@ -263,6 +263,7 @@ let test_agent_run_resumes_tool_without_duplicate_effects
       ?(resume_prompt = "run the tool")
       ?(expect_reject = false)
       ?(writer_exited = false)
+      ?(recorded = false)
       ~settled
       ()
   =
@@ -404,8 +405,20 @@ let test_agent_run_resumes_tool_without_duplicate_effects
        let pre_hook_count = ref 0 in
        let post_hook_count = ref 0 in
        let terminal_disposition = ref None in
+       let told_settled = ref 0 in
+       let descriptor =
+         if recorded
+         then
+           Some
+             (Tool.recorded
+                { settled = (fun (_ : Tool_contract.Invocation.t) -> incr told_settled) }
+                (Tool.ordinary_descriptor Tool_contract.Serial))
+         else None
+       in
+       let asked_again = recorded && not settled in
        let tool =
          Tool.create
+           ?descriptor
            ~name:"durable_tool"
            ~description:"must not rerun after restart"
            ~parameters:[]
@@ -516,7 +529,7 @@ let test_agent_run_resumes_tool_without_duplicate_effects
               (Types.text_of_response response);
             Alcotest.(check bool)
               "the cut Tool reaches the model as a writer-exited failure"
-              true
+              (not asked_again)
               (List.exists
                  (fun (message : Types.message) ->
                     List.exists
@@ -539,9 +552,19 @@ let test_agent_run_resumes_tool_without_duplicate_effects
               "unknown effect changed error category: %s"
               (Error.to_string error)
           | false, false, Ok _ -> Alcotest.fail "unknown effect unexpectedly completed");
-         Alcotest.(check int) "settled tool handler is not rerun" 0 !effect_count;
+         Alcotest.(check int)
+           "only the cut call of a recorded Tool runs its handler"
+           (if asked_again then 1 else 0)
+           !effect_count;
+         Alcotest.(check int)
+           "the recorder hears that the journal holds the result of the call it was asked"
+           (if asked_again then 1 else 0)
+           !told_settled;
          Alcotest.(check int) "settled pre-tool hook is not rerun" 0 !pre_hook_count;
-         Alcotest.(check int) "settled post-tool hook is not rerun" 0 !post_hook_count;
+         Alcotest.(check int)
+           "settled post-tool hook is not rerun"
+           (if asked_again then 1 else 0)
+           !post_hook_count;
          if settled || writer_exited
          then
            check_terminal_disposition

@@ -128,7 +128,7 @@ val resume_root
 
 (** Record the host's claim that the process which last wrote this resumed run
     has exited, so no code it started is still running. On such a scope,
-    {!execute_phased} meets an open attempt of an open invocation of a Tool
+    {!execute_phased} without [asked_again] meets an open attempt of an open invocation of a Tool
     that continues the turn ([Continue_after_success]) and settles it instead
     of failing: the attempt and the child runs under it close [Cancelled], and
     the invocation gets a failed ToolResult of kind
@@ -299,9 +299,13 @@ val execute
   -> (execution, error) result
 
 (** As {!execute}, but the effect returns a callback that runs only after its
-    ToolResult is durably settled. Replayed results run neither phase. *)
+    ToolResult is durably settled. Replayed results run neither phase.
+    [asked_again] says that the effect is performed once per invocation however
+    often it is asked for, so after {!after_writer_exit} an attempt that never
+    returned is invoked again. *)
 val execute_phased
   :  invocation
+  -> asked_again:bool
   -> invoke:
        (start_child:(agent_name:string -> (t, error) result)
         -> tool_name:string

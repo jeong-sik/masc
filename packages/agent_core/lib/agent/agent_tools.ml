@@ -1289,11 +1289,13 @@ let execute_scheduled_tool
       durable_started_requested := true;
       observe_before_completion (fun () -> observe_started ~tool_name ~input))
   in
+  let recorder = Option.bind (find_in_index tool_index name) Tool.recorder in
   let execute_durable durable_invocation =
     let phased =
       try
         Execution_agent_scope.execute_phased
           durable_invocation
+          ~asked_again:(Option.is_some recorder)
           ~invoke:(fun ~start_child ~tool_name ~input ->
             Execution_context.flush_bus_observations ();
             observe_started_once ~tool_name ~input;
@@ -1338,6 +1340,7 @@ let execute_scheduled_tool
     | Ok (Execution_agent_scope.Replayed result) ->
       Execution_context.settle_tool_observers invocation;
       Execution_context.flush_bus_observations ();
+      Option.iter (fun { Tool.settled } -> settled invocation) recorder;
       let dispatch =
         match !completed_dispatch with
         | Some dispatch -> dispatch

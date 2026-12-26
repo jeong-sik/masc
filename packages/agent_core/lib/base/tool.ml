@@ -47,22 +47,38 @@ let effect_of contract input =
   | By_input classify -> classify input
 ;;
 
+type recorder = { settled : Tool_contract.Invocation.t -> unit }
+
 type descriptor =
   | Ordinary_descriptor of
       { admission : ordinary_admission
       ; call_effect : effect_contract
       ; prepared_for : execution_env_tool_handler option
+      ; recorder : recorder option
       }
-  | Terminal_descriptor of Tool_contract.failure_effect_disposition
+  | Terminal_descriptor of
+      { failure_effect : Tool_contract.failure_effect_disposition
+      ; recorder : recorder option
+      }
 
 let ordinary_descriptor ?(call_effect = Always Effect_possible) execution_mode =
-  Ordinary_descriptor { admission = Static execution_mode; call_effect; prepared_for = None }
-
-let ordinary_descriptor_scoped ~call_effect ~prepare =
-  Ordinary_descriptor { admission = Resource_scoped prepare; call_effect; prepared_for = None }
+  Ordinary_descriptor
+    { admission = Static execution_mode; call_effect; prepared_for = None; recorder = None }
 ;;
 
-let terminal_descriptor failure_effect = Terminal_descriptor failure_effect
+let ordinary_descriptor_scoped ~call_effect ~prepare =
+  Ordinary_descriptor
+    { admission = Resource_scoped prepare; call_effect; prepared_for = None; recorder = None }
+;;
+
+let terminal_descriptor failure_effect =
+  Terminal_descriptor { failure_effect; recorder = None }
+;;
+
+let recorded recorder = function
+  | Ordinary_descriptor ordinary -> Ordinary_descriptor { ordinary with recorder = Some recorder }
+  | Terminal_descriptor terminal -> Terminal_descriptor { terminal with recorder = Some recorder }
+;;
 
 let descriptor_execution_mode = function
   | Ordinary_descriptor { admission = Static execution_mode; _ } -> execution_mode
@@ -72,7 +88,7 @@ let descriptor_execution_mode = function
 
 let descriptor_completion = function
   | Ordinary_descriptor _ -> Tool_contract.Continue_after_success
-  | Terminal_descriptor failure_effect ->
+  | Terminal_descriptor { failure_effect; _ } ->
     Tool_contract.Terminal_after_success failure_effect
 ;;
 
@@ -191,6 +207,12 @@ let execute ?context ?invocation (tool : t) input =
 ;;
 
 let descriptor tool = tool.descriptor
+
+let recorder tool =
+  match tool.descriptor with
+  | Some (Ordinary_descriptor { recorder; _ } | Terminal_descriptor { recorder; _ }) -> recorder
+  | None -> None
+;;
 
 let effect_contract tool =
   match tool.descriptor with

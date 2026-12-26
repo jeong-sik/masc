@@ -505,6 +505,19 @@ let test_agent_run_replays_settled_tool_after_writer_exit () =
     ()
 ;;
 
+(* Another party performs the Tool's effect and records it, so the resumed run
+   asks for the cut call again. *)
+let test_agent_run_asks_a_recorder_again_after_writer_exit () =
+  List.iter
+    (fun settled ->
+       test_agent_run_resumes_tool_without_duplicate_effects
+         ~writer_exited:true
+         ~recorded:true
+         ~settled
+         ())
+    [ false; true ]
+;;
+
 (* What the model got for a call: the output, or the refusal of a Tool that
    must be called alone. *)
 type half_run_result =
@@ -1512,6 +1525,10 @@ let suites =
             "resume after writer exit settles the cut Tool and continues"
             `Quick
             test_agent_run_settles_unreturned_tool_after_writer_exit
+      ; Alcotest.test_case
+            "resume after writer exit asks a recorder for the cut Tool again"
+            `Quick
+            test_agent_run_asks_a_recorder_again_after_writer_exit
       ; Alcotest.test_case
             "resume after writer exit replays a settled Tool"
             `Quick

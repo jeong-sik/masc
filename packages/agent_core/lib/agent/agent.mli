@@ -280,6 +280,10 @@ val execution_locator_to_yojson : execution_locator -> Yojson.Safe.t
     {!execution_locator_to_yojson}. Unknown versions or fields are rejected. *)
 val execution_locator_of_yojson : Yojson.Safe.t -> (execution_locator, string) result
 
+(** The run of every {!Tool_contract.Occurrence} the scope's own tool calls
+    have, before and after it is resumed. *)
+val execution_locator_run_id : execution_locator -> string
+
 val create_execution_runtime
   :  sw:Eio.Switch.t
   -> domain_mgr:_ Eio.Domain_manager.t

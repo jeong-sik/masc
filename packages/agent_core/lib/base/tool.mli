@@ -96,6 +96,16 @@ val ordinary_descriptor_scoped
 
 val terminal_descriptor : Tool_contract.failure_effect_disposition -> descriptor
 
+(** Who performs the effect of a tool records each call under its
+    {!Tool_contract.Occurrence} before it performs it, and answers the same
+    occurrence asked again from that record. So a call that a dead process left
+    without a result is asked again, and is performed at most once. [settled] is
+    told that the journal holds the call's result, so nobody asks for it again.
+    It is never told when the process dies between the two. *)
+type recorder = { settled : Tool_contract.Invocation.t -> unit }
+
+val recorded : recorder -> descriptor -> descriptor
+
 val descriptor_execution_mode : descriptor -> Tool_contract.execution_mode
 
 type t =
@@ -192,6 +202,7 @@ val execute_prepared
     Direct {!execute} retains its ordinary handler and admission behavior. *)
 
 val descriptor : t -> descriptor option
+val recorder : t -> recorder option
 
 (** The mode the descriptor declares, or [Serial] when no descriptor exists. *)
 val execution_mode : t -> Tool_contract.execution_mode

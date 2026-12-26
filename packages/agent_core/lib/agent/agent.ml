@@ -69,6 +69,10 @@ let execution_store = Agent_execution_runner.store
 let execution_locator_to_yojson = Agent_execution_runner.locator_to_yojson
 let execution_locator_of_yojson = Agent_execution_runner.locator_of_yojson
 
+let execution_locator_run_id locator =
+  Execution_event.Run_id.to_string (Agent_execution_runner.locator_run_id locator)
+;;
+
 let open_execution_projection ~runtime ~dir locator =
   Execution_projection.open_durable
     ~codec:(Agent_execution_runner.runtime_codec runtime)

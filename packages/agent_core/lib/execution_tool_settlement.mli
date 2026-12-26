@@ -43,8 +43,16 @@ val execute
   -> invoke:(unit -> Llm_provider.Types.content_block)
   -> (execution, error) result
 
+(** What to do with an attempt whose handler never returned. *)
+type unreturned_attempt =
+  | Fail_closed
+  | Invoke_again
+      (** The handler runs once more under the same attempt. Only for a handler
+          whose effect another party performs once per invocation. *)
+
 val execute_with_attempt_phased
   :  t
+  -> unreturned:unreturned_attempt
   -> invoke:(Execution_event.Node_id.t -> phased_effect)
   -> (execution, error) result
 

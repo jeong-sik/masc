@@ -198,23 +198,32 @@ let settle authority attempt result =
        | Ok committed -> Ok (result, committed.through, committed.group_event_count)))
 ;;
 
-let execute_with_attempt_phased_internal authority ~after_attempt_committed ~invoke =
+type unreturned_attempt =
+  | Fail_closed
+  | Invoke_again
+
+let execute_with_attempt_phased_internal authority ~unreturned ~after_attempt_committed ~invoke =
   let open Result.Syntax in
   let* current = status authority in
-  match current with
-  | Settled result -> Ok (Replayed result)
-  | Unreturned _ | Outcome_unknown -> Error Effect_outcome_unknown
-  | Ready_to_execute ->
-    let* attempt = begin_attempt authority in
-    after_attempt_committed ();
+  let run attempt =
     let phase = invoke attempt in
     let+ committed, through, event_count = settle authority attempt phase.result in
     phase.after_settle ();
     Executed (committed, through, event_count)
+  in
+  match current, unreturned with
+  | Settled result, (Fail_closed | Invoke_again) -> Ok (Replayed result)
+  | Unreturned attempt, Invoke_again -> run attempt
+  | Unreturned _, Fail_closed | Outcome_unknown, (Fail_closed | Invoke_again) ->
+    Error Effect_outcome_unknown
+  | Ready_to_execute, (Fail_closed | Invoke_again) ->
+    let* attempt = begin_attempt authority in
+    after_attempt_committed ();
+    run attempt
 ;;
 
-let execute_with_attempt_phased authority ~invoke =
-  execute_with_attempt_phased_internal authority ~after_attempt_committed:Fun.id ~invoke
+let execute_with_attempt_phased authority ~unreturned ~invoke =
+  execute_with_attempt_phased_internal authority ~unreturned ~after_attempt_committed:Fun.id ~invoke
 ;;
 
 let settle_unreturned authority ~result terminal =
@@ -240,7 +249,7 @@ let settle_unreturned authority ~result terminal =
 ;;
 
 let execute_with_attempt authority ~invoke =
-  execute_with_attempt_phased authority ~invoke:(fun attempt ->
+  execute_with_attempt_phased authority ~unreturned:Fail_closed ~invoke:(fun attempt ->
     { result = invoke attempt; after_settle = Fun.id })
 ;;
 
@@ -256,6 +265,7 @@ module For_testing = struct
     =
     execute_with_attempt_phased_internal
       authority
+      ~unreturned:Fail_closed
       ~after_attempt_committed
       ~invoke:(fun attempt -> phased_effect ~result:(invoke attempt) ~after_settle:Fun.id)
   ;;

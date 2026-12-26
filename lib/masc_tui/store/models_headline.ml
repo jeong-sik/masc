@@ -253,10 +253,12 @@ let everybody (settings : Wire_models.t) =
     ]
 
 let places (settings : Wire_models.t) =
-  let asks (s : service) (a : account) =
-    if Option.is_some (Models_standing.wants s a) || Models_standing.has_no_program a then
-      Some (Models_rows.Line (Account { service = s.name; account = a.name }))
-    else None
+  let of_service (s : service) =
+    let line (a : account) = Models_rows.Line (Account { service = s.name; account = a.name }) in
+    let waits a = Option.is_some (Models_standing.wants s a) in
+    (* Installing the program once does for all of them. *)
+    let without_program = List.find_opt Models_standing.has_no_program s.accounts in
+    List.map line (Option.to_list without_program @ List.filter waits s.accounts)
   in
   let of_work : Models_rows.work -> Models_rows.spot = function
     | Internal job -> Line (Job job.name)
@@ -267,9 +269,7 @@ let places (settings : Wire_models.t) =
     [
       misfits settings;
       (if without_model settings = [] then [] else [ Models_rows.Line Without_order ]);
-      List.concat_map
-        (fun (s : service) -> List.filter_map (asks s) s.accounts)
-        settings.services;
+      List.concat_map of_service settings.services;
       (if runs then List.map of_work (undone settings) else []);
     ]
 

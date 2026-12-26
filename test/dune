@@ -1296,7 +1296,14 @@
 
 (test
  (name test_keeper_sandbox_docker_route)
- (modules test_keeper_sandbox_docker_route)
+ (modules
+   test_keeper_sandbox_docker_route
+   test_keeper_sandbox_docker_route_container
+   test_keeper_sandbox_docker_route_contract
+   test_keeper_sandbox_docker_route_execute
+   test_keeper_sandbox_docker_route_fixture
+   test_keeper_sandbox_docker_route_mounts
+   test_keeper_sandbox_docker_route_output)
  (libraries
   sandbox_read_fixture masc_test_deps
   masc.embedded_config))
@@ -1602,7 +1609,14 @@
 
 (test
  (name test_keeper_connector_attention_batch)
- (modules test_keeper_connector_attention_batch)
+ (modules
+   test_keeper_connector_attention_batch
+   test_keeper_connector_attention_batch_approvals
+   test_keeper_connector_attention_batch_clock
+   test_keeper_connector_attention_batch_cohorts
+   test_keeper_connector_attention_batch_fixture
+   test_keeper_connector_attention_batch_settlement
+   test_keeper_connector_attention_batch_unread)
  (libraries masc_test_deps masc.outside_text_laws masc.patchbay))
 
 ; #28809: an approved Gate resolution reaches a turn woken by a different
@@ -3697,8 +3711,16 @@
 
 (test
  (name test_keeper_vision_tool)
- (modules test_keeper_vision_tool)
- (libraries browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
+ (modules
+   test_keeper_vision_tool
+   test_keeper_vision_tool_browser
+   test_keeper_vision_tool_eviction
+   test_keeper_vision_tool_failover
+   test_keeper_vision_tool_fixture
+   test_keeper_vision_tool_native_image
+   test_keeper_vision_tool_request
+   test_keeper_vision_tool_standing)
+ (libraries alcotest browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
  (deps ../bin/masc_native_addon_launcher.exe (source_tree %{workspace_root}/config/prompts)))
 
 (rule

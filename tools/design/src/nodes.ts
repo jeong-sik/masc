@@ -98,7 +98,7 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
     return e.to > e.from ? { text, e } : refuse(`${name} is a ${e.tag} that the table around it closes where it opens; change its two tags with old and new`)
   }
   const place = (where: 'before' | 'after' | 'first' | 'last', { e }: { readonly e: Element }): number => {
-    const inside = () => e.inside ?? refuse(`nothing goes inside ${e.mark}, a ${e.tag} without an end tag`)
+    const inside = () => e.inside ?? refuse(`nothing goes inside ${e.mark}, a ${e.tag} without an end tag; where it holds words, change them with old and new`)
     switch (where) {
       case 'before': return e.from
       case 'after': return e.to

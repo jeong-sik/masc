@@ -9,6 +9,7 @@ import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
 import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
 import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
 import { checkedDraft, fingering, scoreBody, sourceEditsFor } from '../studio-web/score-draft.mjs'
+import { phraseOf, placed } from '../studio-web/note-edits.mjs'
 import { stepTo, stepsAfterSave, takenIn } from '../studio-web/song-merge.mjs'
 
 async function workspace(t) {
@@ -27,13 +28,29 @@ const read = async (run, id) => pattern(Buffer.from((await run({ op: 'export', i
 const played = music => music.notes.map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[1] - b[1] || a[0] - b[0])
 const save = async (run, song, draft) => run({ op: 'save', ...scoreBody(song, checkedDraft(song, draft)) })
 
+test('a copied chord keeps each string at a different destination resolution and after reopening', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Paste', instrument: 'guitar' })
+  const source = [note('upper', 480, 64, 240), note('lower', 480, 60, 480)]
+  const phrase = phraseOf(source, 480, () => ({ start: 480, ticks: 480 }), new Map([['upper', 2], ['lower', 3]]))
+  const copies = placed(phrase, song.ppq, song.ppq)
+  const notes = copies.map(({ string, ...copy }, index) => ({ ...copy, id: 'copy-' + index }))
+  const lead = { ...song.parts[0], notes }
+  const positions = copies.map(({ string }, index) => ({ id: notes[index].id, string }))
+  await save(run, song, fingering({ tracks: [], parts: [lead] }, lead, positions))
+  const opened = await run({ op: 'open', id: song.id })
+  const strings = stringsFor(opened.sheet, opened.parts[0])
+  assert.deepEqual(opened.parts[0].notes.map(n => [n.tick, n.duration, n.pitch, strings.get(n.id)]),
+    [[song.ppq, song.ppq, 60, 3], [song.ppq, song.ppq / 2, 64, 2]])
+})
+
 test('a silent bar and a string choice survive the library, a later Keeper save and a copy', async t => {
   const run = await workspace(t)
   const song = await run({ op: 'new', title: 'Study' })
   const bar = 4 * song.ppq, range = measure(0, bar)
   const lead = { ...song.parts[0], program: 27, notes: [note('held', 0, 64, bar)] }
   const bass = { id: 'bass', name: 'Bass', program: 33, channel: 1, notes: [note('root', 0, 40, bar)] }
-  const draft = fingering({ tracks: [], parts: [lead, bass] }, lead, 'held', 2)
+  const draft = fingering({ tracks: [], parts: [lead, bass] }, lead, [{ id: 'held', string: 2 }])
   const sheet = withSection(draft.sheet, range, chord)
   const blank = editBars(song, { ...draft, sheet }, range, { kind: 'insert', count: 1, after: true })
   const inserted = await save(run, song, blank.draft)
@@ -56,8 +73,8 @@ test('failed string, timing and section changes leave the same revision and soun
   const run = await workspace(t)
   const song = await run({ op: 'new', title: 'Atomic edits' })
   const lead = { ...song.parts[0], notes: [note('e', 0, 64, 480), note('g', 240, 67, 480)] }
-  const valid = fingering({ tracks: [], parts: [lead] }, lead, 'e', 1)
-  assert.throws(() => fingering(valid, lead, 'g', 1))
+  const valid = fingering({ tracks: [], parts: [lead] }, lead, [{ id: 'e', string: 1 }])
+  assert.throws(() => fingering(valid, lead, [{ id: 'g', string: 1 }]))
   const staff = valid.sheet.staves[0]
   for (const patch of [
     { staves: [{ ...staff, positions: [{ id: 'e', string: 7 }] }] },
@@ -119,7 +136,7 @@ test('insert across a held note and a change of meter, then delete and undo on t
   const song = await run({ op: 'import', name: 'meter.mid', data: dataOf(raw) })
   const part = { id: 'counter', name: 'Keys', channel: 1, notes: [note('a', 480, 59, 120)] }
   const first = song.tracks[0].notes[0]
-  const held = fingering({ tracks: song.tracks, parts: [part] }, song.tracks[0], first.id, 3)
+  const held = fingering({ tracks: song.tracks, parts: [part] }, song.tracks[0], [{ id: first.id, string: 3 }])
   const before = { ...held, sheet: withSection(held.sheet, measure(0, 1200), chord) }
   const insert = editBars(song, before, measure(480, 840), { kind: 'insert', count: 1, after: false })
   const current = scoreSong(song, insert.draft)

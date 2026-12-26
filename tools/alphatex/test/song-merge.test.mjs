@@ -14,7 +14,7 @@ const merged = (base, mine, theirs) => takenIn(song, base, mine, theirs)
 
 test('merging never drops a new string choice when the other editor removes, retunes or moves its note', () => {
   const file = state(bass, lead)
-  const chosen = fingering(file, lead, 'h', 1)
+  const chosen = fingering(file, lead, [{ id: 'h', string: 1 }])
   const incompatible = [state(bass), state(bass, only(lead)), state(bass, only(lead, note('h', 0, 40)))]
   for (const other of incompatible) {
     assert.equal(merged(file, chosen, other), undefined)

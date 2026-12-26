@@ -56,10 +56,9 @@ export function checkedDraft(song, draft) {
   return draft
 }
 
-export function fingering(draft, track, id, string) {
+export function fingering(draft, track, positions) {
   const sheet = draft.sheet ?? emptySheet, strings = stringsFor(sheet, track)
-  if (string === null) strings.delete(id)
-  else strings.set(id, string)
+  for (const { id, string } of positions) strings.set(id, string)
   return { ...draft, sheet: withStaff(sheet, track, instrumentFor(sheet, track), strings) }
 }
 

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<312d3f68f9ec8924611ae85b3fce7138>>
+ * @generated SignedSource<<1d80967d79d2e3f2aaa6dfeed6bf5ba1>>
  * @lightSyntaxTransform
  */
 
@@ -8,40 +8,20 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
-export type TaskHistorySource = "ACTIVITY" | "AUDIT" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type TaskHistorySectionList_task$data = {
   readonly history: {
     readonly edges: ReadonlyArray<{
+      readonly cursor: string;
       readonly node: {
         readonly eventJson: string;
-        readonly file: string;
-        readonly offset: number;
-        readonly source: TaskHistorySource;
       };
     }>;
     readonly pageInfo: {
       readonly endCursor: string | null | undefined;
       readonly hasNextPage: boolean;
     };
-    readonly problem: {
-      readonly __typename: "TaskHistoryInvalidEvent";
-      readonly file: string;
-      readonly offset: number;
-    } | {
-      readonly __typename: "TaskHistoryInvalidLayout";
-      readonly entry: string;
-    } | {
-      readonly __typename: "TaskHistorySourceChanged";
-      readonly __typename: "TaskHistorySourceChanged";
-    } | {
-      readonly __typename: "TaskHistoryUnavailable";
-      readonly __typename: "TaskHistoryUnavailable";
-    } | {
-      // This will never be '%other', but we need some
-      // value in case none of the concrete values match.
-      readonly __typename: "%other";
-    } | null | undefined;
+    readonly unreadableRows: number;
   };
   readonly id: string;
   readonly " $fragmentType": "TaskHistorySectionList_task";
@@ -51,29 +31,7 @@ export type TaskHistorySectionList_task$key = {
   readonly " $fragmentSpreads": FragmentRefs<"TaskHistorySectionList_task">;
 };
 
-const node: ReaderFragment = (function(){
-var v0 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "file",
-  "storageKey": null
-},
-v1 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "offset",
-  "storageKey": null
-},
-v2 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "__typename",
-  "storageKey": null
-};
-return {
+const node: ReaderFragment = {
   "argumentDefinitions": [
     {
       "defaultValue": 20,
@@ -127,6 +85,13 @@ return {
             {
               "alias": null,
               "args": null,
+              "kind": "ScalarField",
+              "name": "cursor",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
               "concreteType": "TaskHistoryEvent",
               "kind": "LinkedField",
               "name": "node",
@@ -136,27 +101,17 @@ return {
                   "alias": null,
                   "args": null,
                   "kind": "ScalarField",
-                  "name": "source",
+                  "name": "eventJson",
                   "storageKey": null
                 },
-                (v0/*:: as any*/),
-                (v1/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
                   "kind": "ScalarField",
-                  "name": "eventJson",
+                  "name": "__typename",
                   "storageKey": null
-                },
-                (v2/*:: as any*/)
+                }
               ],
-              "storageKey": null
-            },
-            {
-              "alias": null,
-              "args": null,
-              "kind": "ScalarField",
-              "name": "cursor",
               "storageKey": null
             }
           ],
@@ -190,36 +145,8 @@ return {
         {
           "alias": null,
           "args": null,
-          "concreteType": null,
-          "kind": "LinkedField",
-          "name": "problem",
-          "plural": false,
-          "selections": [
-            (v2/*:: as any*/),
-            {
-              "kind": "InlineFragment",
-              "selections": [
-                (v0/*:: as any*/),
-                (v1/*:: as any*/)
-              ],
-              "type": "TaskHistoryInvalidEvent",
-              "abstractKey": null
-            },
-            {
-              "kind": "InlineFragment",
-              "selections": [
-                {
-                  "alias": null,
-                  "args": null,
-                  "kind": "ScalarField",
-                  "name": "entry",
-                  "storageKey": null
-                }
-              ],
-              "type": "TaskHistoryInvalidLayout",
-              "abstractKey": null
-            }
-          ],
+          "kind": "ScalarField",
+          "name": "unreadableRows",
           "storageKey": null
         }
       ],
@@ -229,8 +156,7 @@ return {
   "type": "Task",
   "abstractKey": null
 };
-})();
 
-(node as any).hash = "4ff538905d0e04e0ab37199c17ba4638";
+(node as any).hash = "849b8591a49442ca8aaafcd9fa08d2dd";
 
 export default node;

@@ -8966,7 +8966,7 @@ type TaskHandoffUnreadable {
 type TaskHistoryConnection {
   edges: [TaskHistoryEdge!]!
   pageInfo: PageInfo!
-  problem: TaskHistoryProblem
+  unreadableRows: Int!
 }
 
 type TaskHistoryEdge {
@@ -8975,36 +8975,7 @@ type TaskHistoryEdge {
 }
 
 type TaskHistoryEvent {
-  source: TaskHistorySource!
-  file: String!
-  offset: Int!
   eventJson: String!
-}
-
-type TaskHistoryInvalidEvent {
-  detail: String!
-  file: String!
-  offset: Int!
-}
-
-type TaskHistoryInvalidLayout {
-  detail: String!
-  entry: String!
-}
-
-union TaskHistoryProblem = TaskHistoryInvalidEvent | TaskHistoryInvalidLayout | TaskHistorySourceChanged | TaskHistoryUnavailable
-
-enum TaskHistorySource {
-  ACTIVITY
-  AUDIT
-}
-
-type TaskHistorySourceChanged {
-  detail: String!
-}
-
-type TaskHistoryUnavailable {
-  detail: String!
 }
 
 type TaskInProgress {

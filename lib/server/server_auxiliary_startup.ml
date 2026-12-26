@@ -8,7 +8,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Task_history_prewarm
 
 type starts =
   { ready_notification : unit -> unit
@@ -20,7 +19,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; task_history_prewarm : unit -> unit
   }
 
 type failure =
@@ -42,7 +40,6 @@ module Components = Map.Make (struct
     | Imessage_gateway -> 6
     | Telegram_gateway -> 7
     | Startup_banner -> 8
-    | Task_history_prewarm -> 9
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -60,7 +57,6 @@ let component_name = function
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
   | Startup_banner -> "startup_banner"
-  | Task_history_prewarm -> "task_history_prewarm"
 
 let bindings starts =
   [ Ready_notification, starts.ready_notification
@@ -72,7 +68,6 @@ let bindings starts =
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway
   ; Startup_banner, starts.startup_banner
-  ; Task_history_prewarm, starts.task_history_prewarm
   ]
 
 let components starts = List.map fst (bindings starts)

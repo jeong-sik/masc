@@ -297,9 +297,8 @@ let entity_graph : entity_graph_types =
                  no permission of its own. *)
             ; Schema.io_field "history"
                 ~doc:
-                  "This Task's change history, newest dated file first. When \
-                   the stores cannot be read far enough to fill the page, the \
-                   connection's problem says why, next to empty edges."
+                  "This Task's claims, transitions, links and completion \
+                   verdicts, newest first."
                 ~typ:(Schema.non_null Graphql_connections.task_history_connection_typ)
                 ~args:
                   Arg.
@@ -310,8 +309,8 @@ let entity_graph : entity_graph_types =
                   let live = Graphql_request_context.require_live info.ctx in
                   (* Charged by the size asked for, before the read. A list
                      of Tasks resolves this field once per Task even after
-                     one of them failed, and each read opens the dated
-                     files. *)
+                     one of them failed, and each read goes through the
+                     Task ledger. *)
                   Result.bind (Graphql_request_context.consume_entity_edge_budget live first)
                     (fun () ->
                       Domain_pool_ref.submit_io_or_inline
@@ -319,9 +318,7 @@ let entity_graph : entity_graph_types =
                           Graphql_task_history.read
                             ~config:live.Graphql_request_context.workspace_config ~task_id:t.id ~first
                             ~after)
-                      |> Result.map_error (fun refusal ->
-                             Gql_field_error.Failed
-                               (Graphql_task_history.refusal_message refusal))))
+                      |> Result.map_error Gql_field_error.failed))
             ])
       in
       let task_edge_typ =

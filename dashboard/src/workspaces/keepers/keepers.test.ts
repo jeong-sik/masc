@@ -90,7 +90,7 @@ import { toolResultMarkdownPreview } from './chat-blocks'
 import { resolveCopy } from '../../lib/copy'
 import { KEEPER_ACTION } from './keeper-action-words'
 import { KeeperHeader } from './keeper-header'
-import { KeeperMemoryTab, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
+import { KeeperMemoryTab, ORDINARY_MEMORY_LABEL, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
 import { KeeperPortraitCandleTab } from './keeper-portrait-candle-tab'
 import { KeeperReadNotice } from './keeper-read'
 import { KeeperRoster } from './keeper-roster'
@@ -4737,7 +4737,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-    const facts = within(await view.findByRole('region', { name: '일반 기억' }))
+    const facts = within(await view.findByRole('region', { name: ORDINARY_MEMORY_LABEL }))
     await facts.findByText('Keeper fact body')
     expect(view.getByRole('heading', { name: '기억 저널 (—)' })).toBeTruthy()
     expect(view.queryByText('메모리 저널 기록 없음')).toBeNull()

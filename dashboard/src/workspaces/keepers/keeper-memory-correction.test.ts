@@ -17,7 +17,7 @@ import {
 } from '../../test-support/keeper-memory-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { postKeeperMemoryCorrection } from './keeper-memory-actions-api'
-import { KeeperMemoryTab, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
+import { KeeperMemoryTab, ORDINARY_MEMORY_LABEL, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
 import { requireRecovery } from './keeper-retraction-recovery'
 
 const KEEPER = 'sample-keeper'
@@ -78,7 +78,7 @@ const openTab = () =>
 async function openForm(claim: string) {
   const view = openTab()
   fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-  const table = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
+  const table = within(await view.findByRole('region', { name: ORDINARY_MEMORY_LABEL }))
   const correct = async (held: string) => {
     const row = (await table.findByText(held)).closest('tr')
     fireEvent.click(within(row!).getByRole('button', { name: '고치기' }))

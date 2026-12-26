@@ -66,6 +66,7 @@ import { postKeeperMemoryAct, postKeeperMemoryRetractions } from './keeper-memor
 import { keeperMemoryEvidenceChanged } from './keeper-observer-events'
 import type { KeeperOwnership, SourceBoundMemoryFact } from './types'
 
+export const ORDINARY_MEMORY_LABEL = '일반 기억'
 export const VERIFY_MEMORY_RECOVERY_LABEL = '저널 확인 후 일반 기억 다시 불러오기'
 
 const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [
@@ -586,7 +587,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               }
             }}
           />
-          <${RefreshButton} targetLabel="일반 기억" onRefresh=${loadAll} />
+          <${RefreshButton} targetLabel=${ORDINARY_MEMORY_LABEL} onRefresh=${loadAll} />
         </div>
       </div>
 
@@ -810,9 +811,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       `}
 
       <!-- Ordinary Memory Facts (3-way discriminated) -->
-      <section className="kp-card" aria-label="일반 기억">
+      <section className="kp-card" aria-label=${ORDINARY_MEMORY_LABEL}>
         <div className="kp-card-head">
-          <h3>일반 기억</h3>
+          <h3>${ORDINARY_MEMORY_LABEL}</h3>
           ${recovery && html`<div role="status">${recoveryMessage(recovery)}</div>`}
           ${factsRead.received && eligiblePostcards.length > 0 && html`
             <button type="button" className="btn-ghost btn-compact" onClick=${() => {

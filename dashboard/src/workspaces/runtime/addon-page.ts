@@ -10,7 +10,7 @@ export function pageAddress(raw: string): URL | null {
   try {
     if (unsafe.test(decodeURIComponent(raw))) return null
     const url = new URL(raw)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) return null
     if (url.username || url.password || url.search || url.hash || !url.hostname) return null
     const authority = /^https?:\/\/([^/]+)/iu.exec(raw)?.[1]?.toLowerCase()
     const defaultPort = url.protocol === 'https:' ? '443' : '80'

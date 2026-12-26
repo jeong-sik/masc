@@ -104,7 +104,7 @@ describe('LaneAddonReadings', () => {
 
   it.each(['javascript:open()', 'https://user@viewer.example.test', 'https://viewer.example.test/path?',
     'https://viewer.example.test/path#', 'https://viewer.example.test/a\tb', 'https://viewer.example.test/%0a',
-    'https://viewer.example.test/\\other', 'http://127.1/view'])('rejects a non-public page %s', address => {
+    'https://viewer.example.test/\\other', 'http://127.1/view', 'http://viewer.example.test/view', 'http://localhost/view'])('rejects a non-public page %s', address => {
     expect(readingValue(reading('url'), { n: address }).kind).toBe('unavailable')
   })
 

@@ -7,25 +7,11 @@ import { modulesOf, type RackModule, type Rack } from './addon-rack'
 import { isServingWorker } from './types'
 import './addon-overview.css'
 
-// Display copy only. The live worker's advertised capabilities and the signed-in
-// session decide which controls can be used.
-const purposes = new Map([
-  ['browser-ego', '작업 공간에 연결한 브라우저의 탭과 현재 화면을 확인합니다.'],
-  ['camera', '이 기기의 카메라를 미리 봅니다. 브라우저에서 직접 허용해야 영상이 보입니다.'],
-  ['music-studio', '음악 프로젝트를 열어 연주를 편집하고 재생합니다.'],
-  ['radio', '방송 채널의 편성, 출연자와 송출 상태를 확인합니다.'],
-  ['trpg-table', '이야기의 배경을 정하고 참가자와 함께 역할극을 진행합니다.'],
-  ['webhook', '외부 서비스에서 받은 이벤트와 응답을 주고받을 대상을 연결합니다.'],
-  ['operator-quiz', '작업 기록으로 질문을 만듭니다. 만든 질문에는 승인 화면에서 답합니다.'],
-  ['candle-appraiser', '완료한 목표의 평가 결과를 확인합니다. 보상 정산은 서버가 맡습니다.'],
-  ['vst-phrase', '가장 최근에 소리로 만든 MIDI 구절과 이 컴퓨터의 재생 상태를 확인합니다.'],
-])
-
 export function purposeOf(module: RackModule) {
-  const instance = module.instance
   if (module.workerHidden) return '이 계정에서는 실행 중인 작업의 세부 내용을 볼 수 없습니다.'
-  if (!instance) return module.enabled === false ? '사용을 중지한 플러그인입니다.' : '실행 정보를 기다리고 있습니다.'
-  return (purposes.get(instance.addon_id) ?? instance.package?.presentation?.description?.trim()) || ''
+  if (module.description) return module.description
+  if (module.instance) return ''
+  return module.enabled === false ? '사용을 중지한 플러그인입니다.' : '실행 정보를 기다리고 있습니다.'
 }
 
 function serving(module: RackModule) {

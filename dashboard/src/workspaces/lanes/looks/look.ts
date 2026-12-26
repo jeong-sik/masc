@@ -36,14 +36,17 @@ export type LineStart =
   | { readonly kind: 'flow'; readonly id: string }
   | { readonly kind: 'sender'; readonly key: string }
 
+/** An existing endpoint has its own move rules, distinct from adding a line. */
+export type LineGrip = LineStart | { readonly kind: 'end'; readonly flow: string; readonly end: string }
+
 /** What a hand did. Every call returns at once. What came of it shows in the next scene or in the screen's own words. */
 export interface LookHand {
   /** The pointer is on this thing, or on nothing. `lit` follows. */
   readonly point: (thing: Thing | null) => void
   /** Opens the card of this thing beside the hand, and beside its box when no hand pressed. */
   readonly open: (thing: Thing) => void
-  /** Why no line can lead from there to this Keeper. Null when one can. Ask while the hand holds a line. */
-  readonly refusal: (from: LineStart, keeper: string) => string | null
+  /** Preview only. The drop goes through the same planner with current facts, including refusals. */
+  readonly refusal: (from: LineGrip, keeper: string) => string | null
   /** Leads a line to a Keeper. The screen asks what it has to know, saves, and offers to undo it. */
   readonly connect: (from: LineStart, keeper: string) => void
   /** Leads the lines of a flow that end at one module (`SceneEnd.key`) to a Keeper instead. */

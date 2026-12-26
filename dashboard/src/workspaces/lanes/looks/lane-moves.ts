@@ -6,7 +6,7 @@
  */
 
 import type { ReadonlySignal } from '@preact/signals-react'
-import type { LineStart, Thing } from './look'
+import type { LineGrip, LineStart, Thing } from './look'
 import type { LanesScene } from './scene'
 
 /** One question before a save. The frame hangs it beside `at`. */
@@ -49,7 +49,7 @@ export interface LaneMoves {
   readonly dismissWords: (id: number) => void
   /** Where the hand put the switch of a flow, until the server has answered. */
   readonly switching: ReadonlySignal<ReadonlyMap<string, boolean>>
-  readonly refusal: (from: LineStart, keeper: string) => string | null
+  readonly refusal: (from: LineGrip, keeper: string) => string | null
   readonly connect: (from: LineStart, keeper: string) => void
   readonly move: (flow: string, end: string, keeper: string) => void
   /** Takes what one module of a flow sends to one other (`SceneEnd.key`) out of it. */

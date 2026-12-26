@@ -62,6 +62,9 @@ export function planOf(scene: LanesScene, { width, height }: Pick<StageSize, 'wi
 }
 
 export function keeperAt(plan: Plan, x: number, y: number): string | null {
+  // A neighbouring key's padding must never steal a point on the painted key.
+  const exact = plan.board.cells.find(c => within(c, x, y)) ?? plan.board.studs.find(s => within(s, x, y))
+  if (exact !== undefined) return exact.keeper
   const cell = plan.board.cells.find((c) => within({ x: c.x - 3, y: c.y - 3, w: c.w + 6, h: c.h + 6 }, x, y))
   if (cell !== undefined) return cell.keeper
   return plan.board.studs.find((s) => within({ x: s.x - 2, y: s.y - 2, w: s.w + 4, h: s.h + 3 }, x, y))?.keeper ?? null

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { desk, DRAFT, flow, inbox, line } from '../lane-desk.test-fixture'
 import type { LookHand } from '../look'
 import { handOn, type Grip, type HandOn } from './hand'
 
@@ -55,11 +56,11 @@ it('does not switch another flow under the release or reverse a switch that chan
   expect(hand.open).not.toHaveBeenCalled()
 })
 
-it('uses the actual release target and checks it again before connecting or moving', () => {
+it('uses the actual release target instead of the last hover', () => {
   drag(50, 250)
   send('pointerup', 150, 0)
-  drag(205, 250)
-  send('pointerup', 350, 0)
+  drag(205, 350)
+  send('pointerup', 150, 0)
   expect(hand.connect).not.toHaveBeenCalled()
   expect(hand.move).not.toHaveBeenCalled()
   drag(50, 350)
@@ -83,19 +84,53 @@ it('a line pulled out of a flow leads to the Keeper it is let go over', () => {
   expect(hand.open).not.toHaveBeenCalled()
 })
 
-it('a Keeper that cannot take it says why, and nothing is led there', () => {
-  drag(50, 350)
-  expect(on.state().pull).toMatchObject({ over: 'b', refusal: 'no' })
-  send('pointerup', 350, 0)
-  expect(hand.connect).not.toHaveBeenCalled()
+it.each(['move', 'connect'])('reports a refused %s at the released Keeper without a save', kind => {
+  const { moves, said, savePatch, leave } = desk([flow('x', [line('one', DRAFT, inbox('lee'))])])
+  ends.abort()
+  ends = new AbortController()
+  const grip: Grip = kind === 'move' ? { kind: 'end', flow: 'x', end: 'keeper:lee' } : { kind: 'flow', id: 'x' }
+  on = handOn(layer, { ...moves, point: hand.point, open: hand.open }, () => {}, ends.signal)
+  on.ground({
+    keepers: ['lee', 'kim'], gripAt: () => grip, thingAt: () => null,
+    keeperAt: x => x < 200 ? null : x < 300 ? 'kim' : 'lee',
+  })
+  try {
+    drag(50, 350)
+    const reason = on.state().pull?.refusal
+    expect(reason).toBeTruthy()
+    send('pointermove', 250)
+    expect(on.state().pull).toMatchObject({ over: 'kim', refusal: null })
+    send('pointerup', 350, 0)
+    expect(said()).toMatchObject({ at: { kind: 'keeper', id: 'lee' }, tone: 'refused', text: reason })
+    expect(moves.question.peek()).toBeNull()
+    expect(savePatch).not.toHaveBeenCalled()
+  } finally { leave() }
 })
 
 it('the end of a line that is pulled out moves that end', () => {
-  hand.refusal.mockImplementation(() => null)
-  drag(205, 350)
+  drag(205, 250)
+  expect(hand.refusal).toHaveBeenCalledWith({ kind: 'end', flow: 'x', end: 'keeper:a' }, 'a')
   send('pointerup', 350, 0)
   expect(hand.move).toHaveBeenCalledExactlyOnceWith('x', 'keeper:a', 'b')
-  hand.refusal.mockImplementation((_, name) => name === 'b' ? 'no' : null)
+})
+
+it('rechecks a revoked edit permission after the last preview', async () => {
+  const cables = [line('one', DRAFT, inbox('lee'))]
+  const { moves, savePatch, leave, write, reread, said } = desk([flow('x', cables)])
+  ends.abort()
+  ends = new AbortController()
+  on = handOn(layer, { ...moves, point: hand.point, open: hand.open }, () => {}, ends.signal)
+  on.ground({ keepers: ['kim'], gripAt: () => ({ kind: 'flow', id: 'x' }),
+    keeperAt: x => x >= 200 ? 'kim' : null, thingAt: () => null })
+  try {
+    drag(50, 250)
+    expect(on.state().pull).toMatchObject({ over: 'kim', refusal: null })
+    write(flow('x', cables, { access: { owner: null, editable: false, deletable: false } }))
+    await reread()
+    send('pointerup', 250, 0)
+    expect(said()).toMatchObject({ at: { kind: 'keeper', id: 'kim' }, tone: 'refused' })
+    expect(savePatch).not.toHaveBeenCalled()
+  } finally { leave() }
 })
 
 it('Escape lets go of the line', () => {

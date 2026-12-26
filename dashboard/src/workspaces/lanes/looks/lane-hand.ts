@@ -19,7 +19,7 @@ import type { LaneMoves, MoveQuestion, MoveWords } from './lane-moves'
 import { CHANGED_ELSEWHERE, planConnect, planMove, planSwitch, planUnplug, type Answers, type Plan, type PlanSave } from './lane-plan'
 import { createFlowSaves, type SaveEnd } from './lane-save'
 import { createLaneWords, type UndoOver } from './lane-words'
-import type { Thing } from './look'
+import type { LineGrip, Thing } from './look'
 import type { LanesScene } from './scene'
 
 /** What a room has read, for the plans. */
@@ -43,6 +43,20 @@ interface Move {
   /** Where a move of the switch puts it. Null for every other move. */
   readonly switchTo: boolean | null
   readonly plan: (facts: LaneFacts, answers: Answers) => Plan
+}
+
+/** The preview and the action must ask about the very same line. */
+function lineMove(from: LineGrip, keeper: string): Move {
+  const at = { kind: 'keeper', id: keeper } as const
+  if (from.kind === 'end') return {
+    at, keeper, flow: from.flow, sender: null, switchTo: null,
+    plan: (now, answers) => planMove(now, from.flow, from.end, keeper, answers),
+  }
+  return {
+    at, keeper, switchTo: null,
+    ...(from.kind === 'flow' ? { flow: from.id, sender: null } : { flow: null, sender: from.key }),
+    plan: (now, answers) => planConnect(now, from, keeper, answers),
+  }
 }
 
 interface Stage {
@@ -248,15 +262,15 @@ export function createLaneMoves(transport: PatchbayTransport, reader: string | n
   const refusal: LaneMoves['refusal'] = (from, keeper) => {
     const now = known.peek()
     if (asked === null || asked.from !== now) asked = { from: now, refusals: new Map() }
-    const origin = from.kind === 'flow' ? from.id : from.key
-    const key = JSON.stringify([from.kind, origin, keeper])
+    const origin = from.kind === 'flow' ? from.id : from.kind === 'end' ? from.flow : from.key
+    const key = JSON.stringify([from.kind, origin, from.kind === 'end' ? from.end : null, keeper])
     let answer = asked.refusals.get(key)
     if (answer === undefined) {
-      const plan = planConnect(facts(), from, keeper, {})
+      const plan = lineMove(from, keeper).plan(facts(), {})
       answer = plan.kind === 'no' ? plan.words : null
       asked.refusals.set(key, answer)
     }
-    return answer ?? heldBack(origin)
+    return heldBack(origin) ?? answer
   }
 
   return {
@@ -281,15 +295,8 @@ export function createLaneMoves(transport: PatchbayTransport, reader: string | n
       }
     },
     dismissWords: dismiss,
-    connect: (from, keeper) => begin({
-      at: { kind: 'keeper', id: keeper }, keeper, switchTo: null,
-      ...(from.kind === 'flow' ? { flow: from.id, sender: null } : { flow: null, sender: from.key }),
-      plan: (now, answers) => planConnect(now, from, keeper, answers),
-    }),
-    move: (flow, end, keeper) => begin({
-      at: { kind: 'keeper', id: keeper }, keeper, flow, sender: null, switchTo: null,
-      plan: (now, answers) => planMove(now, flow, end, keeper, answers),
-    }),
+    connect: (from, keeper) => begin(lineMove(from, keeper)),
+    move: (flow, end, keeper) => begin(lineMove({ kind: 'end', flow, end }, keeper)),
     unplug: (flow, from, to) => begin({
       at: { kind: 'flow', id: flow }, keeper: null, flow, sender: null, switchTo: null,
       plan: (now, answers) => planUnplug(now, flow, from, to, answers),

@@ -35,6 +35,8 @@ describe('the places of the machine', () => {
       if (key.keeper === null) continue
       expect(key.h).toBeGreaterThanOrEqual(24)
       expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h / 2)).toBe(key.keeper)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + 0.1)).toBe(key.keeper)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h - 0.1)).toBe(key.keeper)
       const plugs = leads.filter(l => l.keeper === key.keeper)
       if (plugs.length > 1) multiple = true
       for (const plug of plugs) {

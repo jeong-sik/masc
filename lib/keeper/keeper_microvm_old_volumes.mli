@@ -74,7 +74,8 @@ val list :
     [users] are the containers that may have the volume mounted, and
     [claims] what is written on it. [claims] starts a helper on the volume, so it
     is not called while a container may use it. [standing_of_other] is asked
-    about the other workspaces named on it. Even one that said it left still
+    only about a different folder. An old name still pointing at this folder
+    uses the same record with its own claim. Even one that said it left still
     holds the volume when it uses it again or that check failed.
 
     [Error] only when [keeper_name] cannot name a volume. A record that cannot be

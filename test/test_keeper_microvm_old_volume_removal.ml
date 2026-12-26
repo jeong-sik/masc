@@ -566,6 +566,70 @@ let boot_and_count_questions ~run ~base_path ~keeper_name =
   Masc.Keeper_ask_store.open_ask_count ~base_path ~keeper_name
 ;;
 
+let test_return_during_another_withdrawal () =
+  let keeper_name = "alice" in
+  let volume = work keeper_name in
+  let check first =
+    with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other ~gone machine ->
+      let released = Filename.concat other "released" in
+      let keeper_here = keeper_here machine in
+      let confirm workspace =
+        ok (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path
+              ~image:"image" ~keeper_here ~volume ~workspace ~at:created_at)
+      in
+      machine.claimed <- [ gone; released ];
+      confirm gone;
+      confirm released;
+      (* A 0.92 client released one claim. The other disk comes back while
+         the helper retires the released claim's confirmation. *)
+      machine.claimed <- [ gone ];
+      let reconnect ~timeout_sec argv =
+        let pending = List.mem_assoc released machine.absences in
+        let result = run machine ~timeout_sec argv in
+        if pending && not (List.mem_assoc released machine.absences) then Unix.mkdir gone 0o700;
+        result
+      in
+      (match first with
+       | `Boot ->
+         Alcotest.(check int) "the returning claimant must be asked about" 1
+           (boot_and_count_questions ~run:reconnect ~base_path ~keeper_name)
+       | `Delete ->
+         (match Removal.delete ~run:reconnect ~timeout_sec:5.0 ~base_path ~image:"image"
+                  ~keeper_here ~volumes:[ volume ] with
+          | [ _, Removal.Held [ Old.Held_by [ path, Old.Not_answered ] ] ] ->
+            Alcotest.(check string) "the returned workspace holds it" gone path
+          | _ -> Alcotest.fail "the returning claimant still needs its volume"));
+      Alcotest.check names "both absences were retired" [] (List.map fst machine.absences);
+      Unix.rmdir gone;
+      Alcotest.check outcomes "a new absence needs a new confirmation" [ volume, "held" ]
+        (delete ~base_path machine [ volume ]);
+      Alcotest.check names "no deletion was attempted" [] machine.deleted;
+      confirm gone;
+      Alcotest.check outcomes "the new confirmation permits deletion" [ volume, "deleted" ]
+        (delete ~base_path machine [ volume ]))
+  in
+  check `Delete;
+  check `Boot
+;;
+
+let test_claim_changes_during_withdrawal () =
+  with_released_claim (fun ~base_path ~keeper_name:_ ~volume ~other ~gone machine ->
+    machine.left <- [ base_path ];
+    machine.claimed <- [];
+    let claim ~timeout_sec argv =
+      let result = run machine ~timeout_sec argv in
+      if not (List.mem_assoc gone machine.absences) then machine.claimed <- [ other ];
+      result
+    in
+    (match Removal.delete ~run:claim ~timeout_sec:5.0 ~base_path ~image:"image"
+             ~keeper_here:(keeper_here machine) ~volumes:[ volume ] with
+     | [ _, Removal.Held [ Old.Unreadable _ ] ] -> ()
+     | _ -> Alcotest.fail "the earlier claims cannot authorize deletion");
+    Alcotest.check names "the new claim remains" [ other ] machine.claimed;
+    Alcotest.check names "no deletion was attempted" [] machine.deleted;
+    Alcotest.check names "a fresh inventory sees the claimant" [] (choosable (read ~base_path machine)))
+;;
+
 let test_a_shared_volume_is_held_when_its_workspace_returns () =
   let keeper_name = "alice" in
   let volume = work keeper_name and build = build keeper_name in
@@ -960,6 +1024,10 @@ let () =
             test_a_listing_retires_a_confirmation_without_a_claim
         ; Alcotest.test_case "a different departure took the stale confirmation's place" `Quick
             test_a_changed_departure_stops_withdrawal
+        ; Alcotest.test_case "a disk returns during another withdrawal" `Quick
+            test_return_during_another_withdrawal
+        ; Alcotest.test_case "a claim appears during withdrawal" `Quick
+            test_claim_changes_during_withdrawal
         ; Alcotest.test_case "a returning workspace holds both shared volumes" `Quick
             test_a_shared_volume_is_held_when_its_workspace_returns
         ; Alcotest.test_case "an unconfirmed withdrawal holds the shared volume" `Quick

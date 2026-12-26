@@ -412,18 +412,6 @@ let split_v_ratio ~(gap : int) (r : Rect.t) (ratio : float) : Rect.t * Rect.t =
 let pane_rects m =
   let br = body_rect m in
   let gap_h = match m.Model.breakpoint with Model.Wide -> 2 | Model.Standard | Model.Compact | Model.Micro -> 1 in
-  let gap_v = match m.Model.breakpoint with Model.Wide | Model.Standard -> 1 | Model.Compact | Model.Micro -> 0 in
-  let is_compact = Model.equal_breakpoint m.Model.breakpoint Model.Compact in
-  let split2 ~left_ratio ~top_ratio r =
-    if is_compact then split_v_ratio ~gap:gap_v r top_ratio
-    else split_h_ratio ~gap:gap_h r left_ratio
-  in
-  let split_v_fixed ~(gap : int) (r : Rect.t) (top_h : int) : Rect.t * Rect.t =
-    let th = max 0 (min r.h top_h) in
-    let bh = max 0 (r.h - th - gap) in
-    ( Rect.make ~x:r.x ~y:r.y ~w:r.w ~h:th
-    , Rect.make ~x:r.x ~y:(r.y + th + gap) ~w:r.w ~h:bh )
-  in
   let split_keeper_inner tab (r : Rect.t) =
     match tab with
     | Nav.Keeper_trace -> (
@@ -476,64 +464,17 @@ let pane_rects m =
         else
         match m.Model.nav.Model.workspace with
         | Nav.Pulse ->
-            let work_r =
-              match m.Model.breakpoint with
-              | (Model.Wide | Model.Standard) when br.h >= 24 ->
-                  Rect.make ~x:br.x ~y:(br.y + 1) ~w:br.w ~h:(br.h - 1)
-              | Model.Wide | Model.Standard | Model.Compact | Model.Micro -> br
+            let cards =
+              Pulse_layout.card_rects ~bp:(layout_breakpoint m)
+                ~groups:(Fleet_roster.company_groups m.Model.fleet) m br
             in
-            let hero_h =
-              match m.Model.breakpoint with
-              | Model.Wide | Model.Standard -> min 4 work_r.h
-              | Model.Compact | Model.Micro -> min 3 work_r.h
-            in
-            let below_hero =
-              Rect.make ~x:work_r.x ~y:(work_r.y + hero_h) ~w:work_r.w
-                ~h:(max 0 (work_r.h - hero_h))
-            in
-            let main_r =
-              if gap_v > 0 && below_hero.h > gap_v + 4 then
-                Rect.make ~x:below_hero.x ~y:(below_hero.y + gap_v)
-                  ~w:below_hero.w ~h:(below_hero.h - gap_v)
-              else below_hero
-            in
-            let panes = Model.pulse_panes m in
-            let has_attn =
-              List.exists (Model.equal_pulse_pane Model.Pulse_attention) panes
-            in
-            let attn_n = Attention.count m.Model.attention in
-            let groups_n =
-              max 1 (List.length (Fleet_roster.company_groups m.Model.fleet))
-            in
-            let attn_h_for max_rows =
-              if attn_n = 0 then 1 else min max_rows (max 4 (attn_n + 2))
-            in
-            if is_compact then
-              let a_h = attn_h_for 4 in
-              let comp_h = min 9 (max 6 (groups_n + 3)) in
-              let a_r, rem1 = split_v_fixed ~gap:0 main_r a_h in
-              let c_r, rem2 = split_v_fixed ~gap:0 rem1 (min rem1.h comp_h) in
-              let g_h = min (max 0 rem2.h) (if rem2.h >= 8 then 5 else 4) in
-              let g_r, w_r = split_v_fixed ~gap:0 rem2 g_h in
-              if has_attn then [ a_r; c_r; g_r; w_r ] else [ c_r; g_r; w_r ]
-            else
-              let pulse_ratio =
-                Sidebar_layout.effective_split_ratio_for_width ~total_w:main_r.w ~base:0.46 m
-              in
-              let left_col, right_col =
-                split_h_ratio ~gap:gap_h main_r pulse_ratio
-              in
-              let a_h =
-                attn_h_for (if Model.equal_breakpoint m.Model.breakpoint Model.Wide then 7 else 5)
-              in
-              let comp_h = min 12 (max 8 (groups_n + 4)) in
-              let a_r, rem1 = split_v_fixed ~gap:gap_v left_col a_h in
-              let c_h =
-                min (max 0 (rem1.h - gap_v - 4)) (max 7 comp_h) |> max 0
-              in
-              let c_r, g_r = split_v_fixed ~gap:gap_v rem1 c_h in
-              if has_attn then [ a_r; c_r; g_r; right_col ]
-              else [ c_r; g_r; right_col ]
+            List.map
+              (function
+                | Model.Pulse_attention -> cards.attention
+                | Model.Pulse_companies -> cards.companies
+                | Model.Pulse_goals -> cards.goals
+                | Model.Pulse_world -> cards.world)
+              (Model.pulse_panes m)
         | Nav.Work ->
             Work_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Knowledge ->
@@ -566,19 +507,10 @@ let pane_rects m =
             | Nav.Infra_activity_logs ->
                 let panes = Activity_log_layout.panes ~bp:(layout_breakpoint m) br m in
                 panes.entries :: panes.detail :: Option.to_list panes.acting
-            | Nav.Infra_repos_changes when n = 3 ->
-                let ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
-                in
-                let left, right = split_h_ratio ~gap:gap_h br ratio in
-                let l_top, l_bot = split_v_ratio ~gap:gap_v left 0.52 in
-                [ l_top; l_bot; right ]
             | Nav.Infra_repos_changes ->
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
-                in
-                let a, b = split2 ~left_ratio ~top_ratio:0.46 br in
-                [ a; b ]))
+                let panes = Infra_panes.repos ~bp:(layout_breakpoint m) br m in
+                if n = 3 then [ panes.repositories; panes.changes; panes.change ]
+                else [ panes.repositories; panes.change ]))
 
 let pane_at m ~x ~y =
   List.find_index (fun pane -> Rect.contains pane ~x ~y) (pane_rects m)

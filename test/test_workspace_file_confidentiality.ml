@@ -1653,17 +1653,35 @@ let test_file_save_http_authority () =
                      [ repository "folder" (Filename.dirname notes);
                        repository "definitions" (Filename.dirname definition); managed ]);
             let written = "written by the Admin\n" in
-            let admin_saves scope file =
-              let target = "/api/v1/workspace/file?" ^ scope and path = Filename.basename file in
-              let status, document =
-                workspace_http_response ~headers:admin_get ~router (target ^ "&path=" ^ path)
-              in
-              check_workspace_http_status ("Admin reads by " ^ scope) 200 status document;
-              let fields = ["path", `String path; "content", `String written;
-                "expected_revision", Yojson.Safe.Util.member "revision" document;
+            let target scope = "/api/v1/workspace/file?" ^ scope in
+            let admin_reads scope file =
+              workspace_http_response ~headers:admin_get ~router
+                (target scope ^ "&path=" ^ Filename.basename file)
+            in
+            let admin_writes scope file revision =
+              let fields = ["path", `String (Filename.basename file); "content", `String written;
+                "expected_revision", revision;
                 "expected_workspace", expected_workspace] in
               workspace_http_response ~headers:admin_post ~router ~meth:"POST"
-                ~body:(Yojson.Safe.to_string (`Assoc fields)) target in
+                ~body:(Yojson.Safe.to_string (`Assoc fields)) (target scope) in
+            let admin_saves scope file =
+              let status, document = admin_reads scope file in
+              check_workspace_http_status ("Admin reads by " ^ scope) 200 status document;
+              admin_writes scope file (Yojson.Safe.Util.member "revision" document)
+            in
+            (* A stored repository pointing into a Keeper's playground is
+               unavailable even to a reader with the file's current revision. *)
+            let folder = "repo_id=folder" in
+            let kept, current =
+              observed_file ~base:(Filename.dirname notes) (Filename.basename notes)
+            in
+            let status, body = admin_reads folder notes in
+            check_workspace_http_status "the playground is not a repository" 404 status body;
+            let status, body = admin_writes folder notes (`String current) in
+            check_workspace_http_status "the stored row cannot take a save" 404 status body;
+            check string "the selected workspace is unavailable" "workspace_unavailable"
+              Yojson.Safe.Util.(body |> member "code" |> to_string);
+            check string "the stored row left the file intact" kept (read_test_file notes);
             List.iter (fun (scope, file) ->
               let kept = read_test_file file in
               let status, body = admin_saves scope file in
@@ -1671,7 +1689,7 @@ let test_file_save_http_authority () =
               check string "the refusal has typed wire code" "workspace_file_save_refused"
                 Yojson.Safe.Util.(body |> member "code" |> to_string);
               check string "the file is as it was" kept (read_test_file file))
-              ["keeper=" ^ keeper, notes; "repo_id=folder", notes; "repo_id=definitions", definition];
+              ["keeper=" ^ keeper, notes; "repo_id=definitions", definition];
             let status, body = admin_saves "repo_id=managed" source in
             check_workspace_http_status "a checkout the server manages takes a save" 200 status body;
             check string "the checkout has the new text" written (read_test_file source)))))

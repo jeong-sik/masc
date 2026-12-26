@@ -190,10 +190,16 @@ let test_ending_the_caller_ends_its_children () =
   with_temp_dir @@ fun directory ->
   let scratch = Filename.concat directory "scratch" in
   Unix.mkdir scratch 0o700;
+  let driver_state = Filename.concat directory "driver-state" in
+  let entries root = Sys.readdir root |> Array.to_list |> List.sort String.compare in
   let pid_files = List.init 2 (fun i -> Filename.concat directory (Printf.sprintf "job%d" i)) in
   match Unix.fork () with
   | 0 ->
     Filename.set_temp_dir_name scratch;
+    (* The process folder outlives a map. Record what it held before the jobs
+       so the parent can distinguish their files from the process's own. *)
+    let root = Runtime_process_folder.temp_dir () in
+    write driver_state (String.concat "\000" (root :: entries root));
     (try
        ignore
          (Forked_map.map
@@ -210,12 +216,21 @@ let test_ending_the_caller_ends_its_children () =
     wait_until "both jobs to start" (fun () ->
       List.for_all (fun path -> Sys.file_exists path && read path <> "") pid_files);
     let job_pids = List.map (fun path -> int_of_string (read path)) pid_files in
+    let root, before =
+      match String.split_on_char '\000' (read driver_state) with
+      | root :: before -> root, before
+      | [] -> fail "the driver did not report its process folder"
+    in
+    let during = entries root in
     Unix.kill driver Sys.sigterm;
     let _, status = Unix.waitpid [] driver in
     check bool "the caller ended by the signal it received" true
       (status = Unix.WSIGNALED Sys.sigterm);
     wait_until "the children to end" (fun () -> List.for_all process_is_gone job_pids);
-    check (list string) "the result files were removed" [] (Array.to_list (Sys.readdir scratch))
+    check bool "the map created a result folder" true
+      (List.exists (fun name -> not (List.mem name before)) during);
+    check (list string) "the map removed its results and kept the process files"
+      before (entries root)
 
 let () =
   run "test_forked_map"

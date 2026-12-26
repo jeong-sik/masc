@@ -1,0 +1,27 @@
+<style>
+html { container-type: scroll-state }
+body { margin: 0; background: #f7f1e6; color: #2b2118; font: 400 17px/1.6 "IBM Plex Sans KR", sans-serif; word-break: keep-all }
+.top { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center; min-height: 60px; padding: 0 24px; background: #2b2118; color: #f7f1e6; transition: translate 300ms }
+@container scroll-state(scrolled: bottom) { .top { translate: 0 -100% } }
+.top a { color: inherit; display: grid; align-content: center; min-height: 44px }
+.read { position: fixed; z-index: 4; inset: auto 0 0 0; height: 6px; background: #a4551e; transform-origin: left; animation: grow linear both; animation-timeline: scroll(root) }
+@keyframes grow { from { scale: 0 1 } }
+main { max-width: 720px; margin: 0 auto; padding: 72px 24px; display: grid; gap: 72px }
+h1, h2, p { margin: 0 } h1 { font-size: 36px; line-height: 1.2 } h2 { font-size: 24px; line-height: 1.3 }
+article { display: grid; gap: 12px; padding: 32px; background: #fffaf0; border: 1px solid #d8c6a5 }
+.comes { animation: come linear both; animation-timeline: view(); animation-range: entry }
+.once { timeline-trigger: --seen view() entry 60% exit 0%; animation: come 600ms both; animation-trigger: --seen play-once }
+@keyframes come { from { opacity: 0; translate: 0 60px } }
+.goes { animation: go linear both; animation-timeline: view(); animation-range: exit }
+@keyframes go { to { opacity: 0 } }
+</style>
+<header class="top"><b>느린빵</b><a href="#order">예약하기</a></header>
+<div class="read"></div>
+<main>
+  <h1>빵 하나가 나오기까지 사흘이 걸려요</h1>
+  <article class="goes"><h2>첫째 날, 발효종을 깨워요</h2><p>냉장고에서 꺼낸 발효종에 물과 호밀가루를 섞어 하룻밤 둡니다.</p></article>
+  <article class="comes"><h2>둘째 날, 반죽을 접어요</h2><p>삼십 분마다 한 번씩, 모두 네 번 접습니다. 접을 때마다 반죽이 팽팽해집니다.</p></article>
+  <article class="comes"><h2>둘째 날 밤, 차게 재워요</h2><p>바구니에 담아 5도에서 열두 시간을 재웁니다.</p></article>
+  <article class="once"><h2>셋째 날, 구워요</h2><p>250도 돌판에 얹고 물을 뿌린 뒤 사십오 분을 굽습니다.</p></article>
+  <article id="order"><h2>열한 시에 문을 열어요</h2><p>하루에 예순 개만 굽습니다. 전날 저녁까지 예약해 주세요.</p></article>
+</main>

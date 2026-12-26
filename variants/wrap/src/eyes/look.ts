@@ -1,7 +1,7 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { lengthOf } from '../frames.ts'
-import { MARK } from '../nodes.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -14,16 +14,13 @@ import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { type Pixels, readPng } from './png.ts'
+import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
-
-/** Attributes that no page has yet: the parts that draw an element, what is written at the places of these, and the address of a picture that was taken out of the page. */
-const OF = 'data-design-of'
-export const MEANT = 'data-design-meant', LOST = 'data-design-lost'
 
 export interface Frame {
   readonly width: number
@@ -47,6 +44,8 @@ export interface Seen {
   readonly nodes: readonly Placed[]
   /** Why each of them looks as it does. */
   readonly worn: Worn
+  /** Tells whether two drawings are the same to the pixel, and where not. */
+  readonly prints: Prints
   /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
   /** All that are on the picture. */
@@ -73,8 +72,12 @@ export interface Drawing {
   picture(region?: Region, scale?: number): Promise<Buffer>
   /** The same, point by point. */
   pixels(region?: Region, scale?: number): Promise<Pixels>
+  /** Brings all that moves to its end. */
+  settle(): Promise<void>
   /** Runs a function in the page as it is laid out now. */
   readonly run: Page['run']
+  /** Asks the browser itself something about the page. */
+  readonly call: Page['call']
   /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
@@ -170,7 +173,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {
-    refused, run: page.run,
+    refused, run: page.run, call: page.call,
+    settle: () => page.run(rest),
     pixels: async (region = whole, scale = 1) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true })),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
@@ -183,7 +187,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const read = await page.run(readPage, MARK, LOST, MEANT)
       // What was gone for a moment, to find out what is too wide, moves from its beginning again.
       if (read.spill) await page.run(rest)
-      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, MARK)
+      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
@@ -213,7 +217,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
-        frame, whole, facts, lines, nodes, worn, tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
         measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
       }

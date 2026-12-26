@@ -631,9 +631,12 @@ export function GoalsTab(props: GoalsTabProps) {
     })
   }
 
-  const confirmAnswered = (goal: GoalItem, refusal: string | null) => {
+  const confirmAnswered = (goal: GoalItem, refusal: string | null): void => {
     setOtherAction(null)
-    if (refusal === null) return pushShellToast(`${goal.title} · 완료를 확정했습니다.`, 'success')
+    if (refusal === null) {
+      pushShellToast(`${goal.title} · 완료를 확정했습니다.`, 'success')
+      return
+    }
     setConfirmFailure({ goalId: goal.id, reason: refusal })
     pushShellToast(`${goal.title} · 완료 확정 실패: ${refusal}`, 'error')
   }

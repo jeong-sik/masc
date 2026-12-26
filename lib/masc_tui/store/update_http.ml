@@ -263,10 +263,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.config_patch ~now ~target ~dry_run ~ops result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
+  | Msg.Reply_task_create { modal_submission_id; result } ->
+      Update_action_ack.task_create ~now ~modal_submission_id result m
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->
-      Update_http_runtime.mcp_action_refused ~now ~modal ~reason m
+      Update_action_ack.mcp_action_refused ~now ~for_modal:(Some modal) ~reason m
   (* --- Wave 3 Replies --- *)
   | Msg.Reply_harness_health_started since_ns ->
       Update_http_work.harness_health_started since_ns m

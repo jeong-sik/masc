@@ -24,6 +24,8 @@ test('every line is answered, also one that asks nothing', async t => {
   write('not json\n[1]\n{"id":901,"ask":"paint"}\n{"id":902,"ask":"draw","draft":{}}\n')
   assert.deepEqual((await told({ ask: 'frames', frames: ['390', ' 1080x1350 ', '390 dark'] })).frames, ['390', '1080x1350', '390 dark'])
   assert.deepEqual(strays.map(a => [a.id, 'no' in a && a.no.why]), [[0, 'bad_question'], [0, 'bad_question'], [901, 'bad_question'], [902, 'bad_question']])
+  // Some programs end a line at U+2028. In JSON it is a letter like any other.
+  assert.equal((await told({ ask: 'read', text: 'foundation a\ncolour\n  ink = #222222 because 앞\u2028뒤' })).lines.length, 1)
 })
 
 test('an element is read where it was written, in the page or in the part that draws it', async t => {

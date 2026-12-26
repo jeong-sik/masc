@@ -860,8 +860,9 @@ export function mountStudio(host, bridge) {
     if (busy || !track() || !writable()) return
     const n = lead()
     const at = n ?? insertionPoint()
+    const string = n ? notation.stringOf(n.id) : at.string
     if (n) removeNotes()
-    placeEntry(at.tick + (n?.duration ?? step()), at.pitch, at.velocity, at.string)
+    placeEntry(at.tick + (n?.duration ?? step()), at.pitch, at.velocity, string)
   }
   function tieNotes() {
     if (busy || !track() || !writable()) return
@@ -886,12 +887,12 @@ export function mountStudio(host, bridge) {
     const selectedNote = lead()
     // A source note can start just before a same-tick MIDI Port change. Step
     // past the selected note itself when the inspector still addresses it.
-    const routePort = advance && selectedNote?.tick === n.tick && selectedNote.pitch === n.pitch
-      ? selectedNote.port ?? 0 : portAt(t, n.tick)
+    const onSelection = advance && selectedNote?.tick === n.tick && selectedNote.pitch === n.pitch
+    const routePort = onSelection ? selectedNote.port ?? 0 : portAt(t, n.tick)
     const space = stepOccupancy(draft, t, { ...n, channel: t.channel, port: routePort })
     if (space.kind === 'occupied') {
       if (advance) {
-        placeEntry(space.end, n.pitch, n.velocity, string)
+        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string)
         message(notices())
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return

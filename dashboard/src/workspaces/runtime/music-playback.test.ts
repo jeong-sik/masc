@@ -206,6 +206,34 @@ it('plays the TAB entry on its chosen string, loops the duplicated bar and saves
   })))
 })
 
+it.each(['Enter', 'r'])('continues on the selected TAB string after %s even if another string can play the same pitch', async key => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const note = { id: 'upper', tick: 0, pitch: 64, velocity: 80, duration: 240 }
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [note] }
+  const instrument = { tuning: [64, 59, 55, 50, 45, 40], clef: 'treble8', capo: 0, frets: 24 }
+  const staves = [{ id: part.id, instrument, positions: [{ id: note.id, string: 2 }] }]
+  const { field, heard, command } = await studio({ id: 'continue', title: 'Etude', revision: 'r1', kind: 'phrase', midi,
+    ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part],
+    sheet: { clock: null, endTick: 0, sections: [], staves } }, 'Guitar')
+  field('scoreView').click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[aria-label="8분음표"]')!.click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=pick]')!.click()
+  const press = (value: string) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }))
+  press(key)
+  expect(field('tick').valueAsNumber).toBe(0.5)
+  press('7')
+  press('Enter')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([key === 'Enter' ? [64, 66] : [66]]))
+  field('stop').click()
+  field('save').click()
+  const positions = key === 'Enter' ? [{ id: note.id, string: 2 }] : []
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', sheet: expect.objectContaining({ staves: [{ id: part.id, instrument,
+      positions: [...positions, { id: expect.any(String), string: 2 }] }] }),
+  })))
+})
+
 it('auditions the next note with its lead-in before committing it at the next bar line', async () => {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [

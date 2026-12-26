@@ -81,5 +81,5 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, destroy() { compose.destroy(); coach.destroy(); surface.destroy() } }
+  return { draw, position, stringOf: surface.stringOf, destroy() { compose.destroy(); coach.destroy(); surface.destroy() } }
 }

@@ -341,8 +341,13 @@ export function scoreSurface(host, actions) {
     if (state && host.clientWidth && width !== host.clientWidth) draw({ ...state, tick: playhead })
   })
   resize.observe(host)
+  // Step entry needs the displayed string before a removed note disappears
+  // from the layout. Its MIDI pitch alone can belong to several strings.
+  function stringOf(id) {
+    return host.hidden ? undefined : page?.fingers.get(id)?.string
+  }
   return {
-    draw, position, dragging: () => !!drag,
+    draw, position, stringOf, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
       resize.disconnect()

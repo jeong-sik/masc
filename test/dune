@@ -2287,7 +2287,7 @@
 (test
  (name test_keeper_tool_bundle_classifiable)
  (modules test_keeper_tool_bundle_classifiable)
- (libraries masc_test_deps exact_output_fixture mcp_protocol
+ (libraries masc_test_deps exact_output_fixture mcp_protocol goal_measure_fixture masc.goal_measure
   masc.keeper_identity masc.skill_config masc.skill_reference masc.mcp_client))
 
 ; Real local exact-output fixture shared by exact-output lane tests.

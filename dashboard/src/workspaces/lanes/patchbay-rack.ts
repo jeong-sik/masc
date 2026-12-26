@@ -75,7 +75,7 @@ import {
   isFusionSeat,
   renderPatchToml,
   shortJackLabel,
-  type ModelUtility,
+  type PanelMemberKind,
   type PatchbayAddonPort,
   type PatchbayGroup,
   type PatchbayJudge,
@@ -1138,8 +1138,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
           key=${`panel:${draft.id}`}
           utilities=${utilities}
           editable=${isAdmin && !rights.shapeLocked && !owned}
-          onChange=${(seat: ModelUtility) =>
-            edit((prev) => ({ ...prev, utilities: prev.utilities.map((u) => u.id === seat.id ? seat : u) }))}
+          onChange=${modules.changeSeat}
+          onAdd=${(panel: string, kind: PanelMemberKind) => {
+            showRackView('shelf')
+            modules.addMember(panel, kind)
+          }}
+          onRemove=${modules.removeControl}
         />
       `}
 

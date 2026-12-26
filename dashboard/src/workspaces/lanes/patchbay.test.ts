@@ -3963,9 +3963,57 @@ describe('PatchbayRack DOM integration', () => {
     expect(cables).toContainEqual(expect.objectContaining({ from: 'fusion:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
   })
 
-  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
+  const trioTemplate = () => {
     const trio = shippedPatchTemplates.find((template) => template.templateId === 'fusion-trio')
     if (!trio) throw new Error('No panel template to open')
+    return trio
+  }
+
+  it('adds and wires another panel member and a first judge on the shipped trio', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...blankRackSnapshot(), templates: [trioTemplate()] }, { savedCalls: saved })
+    const rack = within(container)
+    const press = (id: string) => act(async () => { fireEvent.click(rack.getByTestId(id)) })
+    const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
+    const wire = async (from: string, to: string) => {
+      await press(`pb-jack-utility:${from}.out.fire`)
+      await press(`pb-jack-utility:${to}.in.trigger`)
+    }
+    await openPresetMenu()
+    await press('pb-template-fusion-trio')
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
+    await press('pb-add-panel-trio')
+    await press('pb-add-judge-trio')
+    const seat = (id: string) => within(rack.getByTestId(`pb-model-seat-${id}`))
+    const panel = seat('panel-4')
+    const judge = seat('judge-1')
+    await write(panel.getByTestId('pb-judge-instructions'), 'Assess cost.')
+    await write(judge.getByTestId('pb-judge-instructions'), 'Check the calculation.')
+    await write(panel.getByLabelText('자리 이름'), seat('panel-1').getByLabelText<HTMLInputElement>('자리 이름').value)
+    await press('patchbay-save-btn')
+    expect(saved).toEqual([])
+    await write(panel.getByLabelText('자리 이름'), 'cost')
+    await write(judge.getByLabelText('자리 이름'), 'cost')
+    await wire('input', 'panel-4')
+    await wire('panel-4', 'judge-1')
+    await wire('judge-1', 'final-judge')
+    await act(async () => { fireEvent.click(seat('panel-2').getByRole('button', { name: '자리와 연결 삭제' })) })
+    await press('patchbay-save-btn')
+    const { utilities, cables } = parseToml(saved[0]!.toml)
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'panel-4', kind: 'fusion_panel', preset: 'trio',
+      seat: 'cost', instructions: 'Assess cost.' }))
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'judge-1', kind: 'fusion_judge', preset: 'trio',
+      seat: 'cost', instructions: 'Check the calculation.' }))
+    expect(utilities).not.toContainEqual(expect.objectContaining({ id: 'panel-2' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ to: 'utility:panel-2.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:input.out.fire', to: 'utility:panel-4.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-4.out.fire', to: 'utility:judge-1.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:judge-1.out.fire', to: 'utility:final-judge.in.trigger' }))
+  })
+
+  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
+    const trio = trioTemplate()
     const originalSeats = structuredClone(trio.patch.utilities)
     const saved: Array<{ id: string; toml: string }> = []
     resetRelayEnvironmentForTest()

@@ -6,6 +6,8 @@ import {
   nextUniqueSlug,
   removeUtilityFromPatch,
   removeWalkFromPatch,
+  type ModelUtility,
+  type PanelMemberKind,
   type PatchbayCable,
   type PatchbayControlKind,
   type PatchbayPatch,
@@ -18,6 +20,16 @@ import type { WalkChange } from './patchbay-walk-form'
 const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (kind === 'GATE'
   ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
   : { id, kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] })
+
+function newMember(utilities: readonly PatchbayUtility[], preset: string, kind: PanelMemberKind): ModelUtility {
+  const taken = utilities.flatMap((u) => 'fusionMember' in u && u.fusionPreset === preset && u.kind === kind
+    ? [u.id, u.fusionMember] : [u.id])
+  const id = nextUniqueSlug(kind === 'FUSION_PANEL' ? 'panel' : 'judge', taken)
+  return {
+    id, kind, fusionPreset: preset, fusionMember: id, branches: [], gate: null,
+    modelSeat: { order: null, instructions: '', webTools: false, maxOutputTokens: null, timeoutS: null },
+  }
+}
 
 export function moduleEdits(input: {
   readonly draft: PatchbayPatch | null
@@ -55,6 +67,15 @@ export function moduleEdits(input: {
         ...prev,
         utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: gate ?? 'true' } : u)),
       }))
+    },
+
+    addMember: (preset: string, kind: PanelMemberKind) => {
+      if (locked) return
+      edit((prev) => ({ ...prev, utilities: [...prev.utilities, newMember(prev.utilities, preset, kind)] }))
+    },
+    changeSeat: (seat: ModelUtility) => {
+      if (locked) return
+      edit((prev) => ({ ...prev, utilities: prev.utilities.map((u) => u.id === seat.id ? seat : u) }))
     },
 
     addWalk: (walk: PatchbayWalk) => {

@@ -2,12 +2,21 @@
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { Instructions, OrderField } from './patchbay-judges'
-import { modelSeatProblem, utilityKindLabel, type ModelUtility, type PatchbayModelSeat, type PatchbayUtility } from './patchbay-model'
+import {
+  modelSeatProblem,
+  utilityKindLabel,
+  type ModelUtility,
+  type PanelMemberKind,
+  type PatchbayModelSeat,
+  type PatchbayUtility,
+} from './patchbay-model'
 
 interface Props {
   readonly utilities: readonly PatchbayUtility[]
   readonly editable: boolean
   readonly onChange: (seat: ModelUtility) => void
+  readonly onAdd: (panel: string, kind: PanelMemberKind) => void
+  readonly onRemove: (id: string) => void
 }
 
 function quorum(final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>, { utilities, onChange }: Props) {
@@ -100,8 +109,21 @@ export function ModelSeats(props: Props) {
               <div className="pb-approval-head">
                 <strong>${seat.fusionPreset} · ${utilityKindLabel(seat.kind)} ${'fusionMember' in seat && seat.fusionMember}</strong>
                 <span className="mono">${seat.id}</span>
+                ${props.editable && 'fusionMember' in seat && html`
+                  <button type="button" onClick=${() => props.onRemove(seat.id)}>자리와 연결 삭제</button>
+                `}
               </div>
               ${props.editable ? seatControls(seat, props) : seatSummary(seat)}
+            </div>
+          `)}
+          ${props.editable && seats.filter((seat) => seat.kind === 'FUSION_FINAL').map(({ fusionPreset }) => html`
+            <div key=${fusionPreset} className="pb-approval-actions">
+              <strong>${fusionPreset}</strong>
+              <button type="button" data-testid=${`pb-add-panel-${fusionPreset}`}
+                onClick=${() => props.onAdd(fusionPreset, 'FUSION_PANEL')}>패널 추가</button>
+              <button type="button" data-testid=${`pb-add-judge-${fusionPreset}`}
+                onClick=${() => props.onAdd(fusionPreset, 'FUSION_JUDGE')}>1차 심판 추가</button>
+              <span>새 자리에 지시문을 적고 선반에서 연결하세요.</span>
             </div>
           `)}
         </div>

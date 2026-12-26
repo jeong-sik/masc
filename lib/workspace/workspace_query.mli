@@ -207,24 +207,12 @@ val get_messages : ?posted_only:bool -> config -> since_seq:int option -> limit:
     (alphanumeric, underscore, hyphen, dot). *)
 val is_valid_filename : string -> bool
 
-(** {1 Message Directory Cache} *)
-
-(** Clear the in-process settled-stat message directory listing cache. *)
-val clear_message_dir_cache : unit -> unit
+(** {1 Message Directory} *)
 
 (** Total yields performed by full message-directory scans so far, for
     tests only. Lets a test count the yields a scan actually performs
     instead of measuring a rival fiber's turns. *)
 val message_scan_yield_count_for_testing : unit -> int
-
-(** Return [(hits, misses, cached_dir_count)] for the settled-stat message
-    directory listing cache. *)
-val message_dir_cache_stats : unit -> int * int * int
-
-(** Pure newest-first filename selection helper (exposed for parity testing
-    against the settled-stat directory cache). *)
-val select_recent_message_names :
-  since_seq:int -> limit:int -> string list -> string list
 
 (** {1 Internal Helpers (used by sibling workspace modules)} *)
 

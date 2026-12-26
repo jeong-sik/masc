@@ -578,6 +578,38 @@ let test_strict_keeps_no_unsettled_file () =
     (Option.is_none (File_version_cache.Strict.stamp_regular cache path))
 ;;
 
+let test_strict_directory () =
+  let root = Filename.temp_dir "strict-directory" "" in
+  let names = Filename.concat root "names" in
+  let link = Filename.concat root "link" in
+  let cache = File_version_cache.Strict.create () in
+  let reads = ref 0 in
+  let list path =
+    File_version_cache.Strict.load_directory cache path ~decode:(fun () ->
+      incr reads;
+      match Sys.readdir path with
+      | found -> Ok (List.sort String.compare (Array.to_list found))
+      | exception Sys_error _ -> Error ())
+  in
+  let answer label expected path =
+    check (result (list string) unit) label expected (list path)
+  in
+  answer "a missing directory answers with the decode's error" (Error ()) names;
+  Unix.mkdir names 0o755;
+  write (Filename.concat names "a") "a";
+  Unix.symlink names link;
+  let_files_settle ();
+  answer "its names" (Ok [ "a" ]) names;
+  answer "its names again" (Ok [ "a" ]) names;
+  check int "an unchanged directory is read once" 2 !reads;
+  write (Filename.concat names "b") "b";
+  answer "a new entry is in the next answer" (Ok [ "a"; "b" ]) names;
+  let before_the_link = !reads in
+  answer "through a link" (Ok [ "a"; "b" ]) link;
+  answer "through a link again" (Ok [ "a"; "b" ]) link;
+  check int "a link is read each time" (before_the_link + 2) !reads
+;;
+
 let test_strict_stamp_remember_and_bound () =
   with_file
   @@ fun p1 ->
@@ -666,6 +698,8 @@ let () =
             test_strict_lstat_rejects_symlinks
         ; test_case "a file that changed as the read began is not kept" `Quick
             test_strict_keeps_no_unsettled_file
+        ; test_case "a directory is kept until an entry comes or goes" `Quick
+            test_strict_directory
         ; test_case "stamp/remember respects forget and max_entries bound" `Quick
             test_strict_stamp_remember_and_bound
         ] )

@@ -1454,12 +1454,9 @@ let with_index_opt ~on_scan ~store:ledger ~read =
     let attempt () =
       try
         let* store = get_store ~ledger_dir in
-        (* Refresh only this ledger's directory listings. On a coarse clock a
-           new segment can leave the directory stat unchanged, even before
-           the first inspection of the new current file. *)
-        let paths_now ~refresh =
+        let paths_now () =
           match
-            Dated_jsonl.range_day_file_paths_result ~refresh ledger ~since:"1970-01-01"
+            Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
               ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
           with
           | Ok paths -> paths
@@ -1479,8 +1476,8 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         in
         File_lock_eio.with_durable_lock
           ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
-            let advance_snapshot ~refresh =
-              let paths = paths_now ~refresh in
+            let advance_snapshot () =
+              let paths = paths_now () in
               let* cursors = read_cursors store in
               let expected_names =
                 List.fold_left
@@ -1493,16 +1490,16 @@ let with_index_opt ~on_scan ~store:ledger ~read =
               let reading = read ~files store in
               (* A previous read can finish after a rename and before the
                  writer recreates the current file. Every known inode may
-                 still match, so only a fresh listing can reveal that name. *)
-              let after = paths_now ~refresh:true in
+                 still match, so only another listing can reveal that name. *)
+              let after = paths_now () in
               if List.equal String.equal paths after then reading else raise Ledger_moved
             in
             (* Give a concurrent rotation a fresh snapshot. If that snapshot
                also moves, yield the shared lock and preserve the index. *)
-            match advance_snapshot ~refresh:false with
+            match advance_snapshot () with
             | result -> result
             | exception Ledger_moved ->
-              (match advance_snapshot ~refresh:true with
+              (match advance_snapshot () with
                | result -> result
                | exception Ledger_moved ->
                  raise (Ledger_unavailable "ledger moved again during a fresh read")))

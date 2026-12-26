@@ -214,6 +214,14 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
+  let lstat_directory path =
+    match Unix.lstat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_DIR) ->
+      Some (version_of_stats stats)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
   let lstat_any path =
     match Unix.lstat path with
     | stats -> Some (version_of_stats stats)
@@ -364,9 +372,9 @@ module Strict = struct
         decoded)
   ;;
 
-  let load_with ~stat_fn ~inspect ~on_hit t path ~decode =
+  let load_with ~stat_fn ~kind ~inspect ~on_hit t path ~decode =
     match stat_fn path with
-    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag kind) ->
       Mutex.lock t.mutex;
       (match Hashtbl.find t.slots path with
        | { version = Some cached; value = Some value; readers = _ }
@@ -389,14 +397,20 @@ module Strict = struct
   ;;
 
   let load_regular t path ~decode =
-    load_with ~stat_fn:Unix.stat ~inspect:stat_regular ~on_hit:ignore t path ~decode
+    load_with ~stat_fn:Unix.stat ~kind:Unix.S_REG ~inspect:stat_regular ~on_hit:ignore t path ~decode
   ;;
 
   let load_lstat_regular ?(force = false) ?(on_hit = ignore) t path ~decode =
     if force then (
       forget t path;
       decode ())
-    else load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular ~on_hit t path ~decode
+    else
+      load_with ~stat_fn:Unix.lstat ~kind:Unix.S_REG ~inspect:lstat_regular ~on_hit t path ~decode
+  ;;
+
+  let load_directory t path ~decode =
+    load_with
+      ~stat_fn:Unix.lstat ~kind:Unix.S_DIR ~inspect:lstat_directory ~on_hit:ignore t path ~decode
   ;;
 
   let find_regular t path =

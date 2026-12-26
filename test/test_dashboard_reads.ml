@@ -1,10 +1,6 @@
 (** The compact dashboard makes no message or lease observations. *)
 open Backend_store_fixture
 
-let message_reads () =
-  let hits, misses, _ = Workspace_core.message_dir_cache_stats () in
-  hits + misses
-
 let with_dashboard f =
   let previous = Fs_compat.get_fs_opt () in
   let restore () =
@@ -31,12 +27,19 @@ let test_requested_reads () =
   let observed = observe_fs fs ~on_read:observe ~input:(fun path -> observe path; path) in
   let reader = Backend.FileSystem.create ~fs:observed config.backend_config in
   let config = { config with backend = Workspace_core.FileSystem reader } in
-  let before = message_reads () in
+  (* A file in place of the message directory refuses whoever reads it. *)
+  let messages = Workspace_core.messages_dir config in
+  let aside = messages ^ ".aside" in
+  Unix.rename messages aside;
+  Out_channel.with_open_bin messages ignore;
   ignore (Dashboard.generate_compact config);
-  Alcotest.(check int) "compact skips message inventory" before (message_reads ());
   Alcotest.(check bool) "compact skips lease inventory" false !visited;
+  (match Dashboard.generate config with
+   | exception Sys_error _ -> ()
+   | (_ : string) -> Alcotest.fail "the full view did not read the message directory");
+  Unix.unlink messages;
+  Unix.rename aside messages;
   ignore (Dashboard.generate config);
-  Alcotest.(check bool) "full read the message inventory" true (message_reads () > before);
   Alcotest.(check bool) "full read the lease inventory" true !visited
 
 let test_one_observation () =

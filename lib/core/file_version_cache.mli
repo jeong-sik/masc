@@ -101,6 +101,13 @@ module Strict : sig
       links are never followed or cached. [force] evicts the cached value and
       decodes directly. [on_hit] runs outside the lock before returning a hit. *)
 
+  val load_directory :
+    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+  (** The same for what [decode] read from the directory at [path], such as its
+      names. Adding, renaming or removing an entry changes the directory's
+      version; writing to a file inside it does not. A symbolic link and
+      anything else that is not a directory is decoded on each call. *)
+
   val find_regular : 'a t -> string -> 'a option
   (** Fast-path lookup for a regular file via [Unix.stat]: returns [Some value]
       only when [path] is currently [Unix.S_REG] and its full {!version}

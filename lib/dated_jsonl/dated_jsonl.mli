@@ -452,7 +452,7 @@ val directory_listing_unchanged : directory_listing -> bool
     about the contents of a named file. *)
 
 val observe_day_file_paths :
-  ?refresh:bool -> t -> dates:string list ->
+  t -> dates:string list ->
   (string list list * directory_listing, read_error) result
 (** One list of files per requested date, in input order. Within a day
     the oldest segment comes first. Read the root once and visit only
@@ -460,13 +460,11 @@ val observe_day_file_paths :
     An invalid date fails the request before any file is opened. *)
 
 val range_day_file_paths_result :
-  ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result
+  t -> since:string -> until:string -> (string list, read_error) result
 (** Enumerate the complete selected dated paths, oldest first. A missing
     store is empty; invalid ranges and failures to inspect or list the store
     or a selected month are errors. Foreign names are ignored, as with
-    {!iter_range_entries_result}. Day files are not opened. [refresh:true]
-    reads the selected directories again even when their cached stat matches.
-    It does not invalidate other stores or the writer registry. *)
+    {!iter_range_entries_result}. Day files are not opened. *)
 
 val range_day_file_paths : t -> since:string -> until:string -> string list
 (** The day files the inclusive [[since, until]] range covers, oldest first,
@@ -752,9 +750,6 @@ module For_testing : sig
 
   val in_registry : Store.location -> bool
   (** Whether the registry holds an entry for the store. *)
-
-  val strict_dir_cache_hits : unit -> int
-  (** Cumulative settled-stat cache hits served by strict [list_directory_result]. *)
 
   val after_row :
     ?base_dir:string ->

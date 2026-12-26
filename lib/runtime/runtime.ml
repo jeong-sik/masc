@@ -198,9 +198,20 @@ let same_dispatch_binding left right =
    id of a runtime, so a change of them makes a new runtime of the same two. *)
 let calls_the_same_model (old : t) (runtime : t) =
   match old.execution, runtime.execution with
-  | Runtime_execution.Agent_core _, Runtime_execution.Agent_core _ ->
-    Runtime_candidate_backpressure.same_candidate_binding
-      old.candidate_backpressure runtime.candidate_backpressure
+  | Runtime_execution.Agent_core old_api, Runtime_execution.Agent_core new_api ->
+    let same_credential =
+      match
+        Runtime_account_access.api_credential_kind old_api,
+        Runtime_account_access.api_credential_kind new_api
+      with
+      | Static_absent, Static_absent ->
+        Option.equal Runtime_schema.equal_credential
+          old.provider.credentials runtime.provider.credentials
+      | _ -> true
+    in
+    same_credential
+    && Runtime_candidate_backpressure.same_candidate_binding
+         old.candidate_backpressure runtime.candidate_backpressure
   | ( Runtime_execution.Agent_core _
     | Runtime_execution.Codex_app_server _
     | Runtime_execution.Claude_code _

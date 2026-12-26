@@ -682,6 +682,26 @@ let test_a_setting_outside_every_table_is_refused () =
         Yojson.Safe.Util.(refusal |> member "error" |> member "field" |> to_string))
 ;;
 
+(* The settings list what an inline table holds too. The editor writes the new
+   value under a header, and a file that holds one table twice is no TOML. The
+   person got a server error without a reason. *)
+let test_a_change_that_repeats_a_table_is_refused () =
+  with_fixture (fun ~config fx ->
+    write_runtime_toml
+      ~config
+      (one_order ^ "\n[voice]\ntts = { default_voice = \"Yuna\" }\n");
+    let row =
+      keeper_field ~config Config_schema_projection.Target_runtime "voice.tts.default_voice"
+    in
+    Alcotest.(check int) "the person gets the reason" 422
+      (status_of
+         (preview
+            ~config
+            ~caller:(Some (admin_caller fx))
+            ~target:"runtime"
+            (set row.table row.key "Sora"))))
+;;
+
 let path_exists path =
   try
     ignore (Unix.lstat path : Unix.stats);
@@ -831,6 +851,10 @@ let () =
             "a setting outside every table is refused"
             `Quick
             test_a_setting_outside_every_table_is_refused
+        ; Alcotest.test_case
+            "a change that repeats a table is refused"
+            `Quick
+            test_a_change_that_repeats_a_table_is_refused
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

@@ -830,10 +830,9 @@ let validate_patched_toml ~target ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
   let reject message = Error (None, message) in
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
-  match Otoml.Parser.from_string after_text with
-  | exception Otoml.Parse_error (_, msg) ->
-    reject ("patched TOML failed to parse: " ^ msg)
-  | toml ->
+  match Otoml.Parser.from_string_result after_text with
+  | Error msg -> reject ("patched TOML failed to parse: " ^ msg)
+  | Ok toml ->
     (match target with
      | Target_group id ->
        validate_patched_group ~config ~id ~ops ~after_text

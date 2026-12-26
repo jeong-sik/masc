@@ -228,7 +228,7 @@ export function paintScore(root, page, state) {
         if (!page.tab || !column.heads.length) continue
         tabHeads(sheet, page, state, bar, row, column, x)
         if (!page.staff) {
-          const [head] = column.heads, y = row.tabTop - 12
+          const head = column.heads.find(h => h.ticks > 0) ?? column.heads[0], y = row.tabTop - 12
           glyph(sheet, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
           if (head.denominator > 1) {
             line(sheet, x + 5, y, x + 5, y - 24, 1.3)

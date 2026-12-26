@@ -137,6 +137,23 @@ test('explicit harmony changes spelling, while a tie across it keeps its pitch a
   assert.equal(sound(fresh), next.pitch)
 })
 
+test('TAB rhythm follows every attack and release and keeps a single target for each tied string', () => {
+  for (const [top, bass] of [[1920, 480], [480, 1920]]) {
+    const notes = [note('treble', 0, 64, top), note('bass', 0, 40, bass), note('inner', 720, 55, 480)]
+    const page = scoreLayout(score(notes, { profile: 'tab' }), 800)
+    const { columns } = atTick(page, 0).bar
+    assert.deepEqual(columns.map(c => [c.tick, c.heads[0].ticks]), [[0, 480], [480, 240], [720, 480], [1200, 720]])
+    for (const column of columns) assert.ok(column.heads.every(head => head.ticks === column.heads[0].ticks))
+    for (const source of notes) {
+      const fragments = columns.flatMap(c => c.heads.filter(h => h.note === source))
+      assert.equal(fragments.reduce((sum, h) => sum + h.ticks, 0), source.duration)
+      assert.ok(fragments.every((h, i) => h.incoming === (i > 0) && h.outgoing === (i + 1 < fragments.length)))
+    }
+    const both = atTick(scoreLayout(score(notes), 800), 0).bar
+    assert.deepEqual(both.columns[0].heads.map(h => h.ticks), [top, bass])
+  }
+})
+
 test('an immediate MIDI release on a bar line is a selectable attack only in the new bar', () => {
   const instant = note('tap', 1920, 42, 0)
   const page = scoreLayout(score([instant]), 800)

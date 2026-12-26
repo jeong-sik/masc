@@ -86,8 +86,21 @@ function rhythmOf(table, ticks) {
   return rest === 0 && pieces.length ? pieces : [{ ticks, exactTicks: true, denominator: 4, dots: 0 }]
 }
 
-function content(bar, notes, table, written) {
+// TAB alone has one rhythm stem for all strings. Split at every change
+// of sounding notes so a held fret can continue under the next attack.
+function tabIntervals(bar, notes) {
+  const points = new Set([bar.startTick, bar.endTick])
+  for (const note of notes) {
+    points.add(Math.max(bar.startTick, note.tick))
+    points.add(Math.min(endOf(note), bar.endTick))
+  }
+  const ticks = [...points].sort((a, b) => a - b)
+  return new Map(ticks.slice(1).map((end, i) => [ticks[i], end]))
+}
+
+function content(bar, notes, table, written, tabOnly) {
   const columns = new Map(), accidental = new Map()
+  const next = tabOnly ? tabIntervals(bar, notes) : null
   function add(tick, item) {
     if (!columns.has(tick)) columns.set(tick, { tick, heads: [] })
     const column = columns.get(tick)
@@ -113,10 +126,14 @@ function content(bar, notes, table, written) {
     sounded = Math.max(sounded, end)
     // A tie keeps the spelling of the attack across a scale change.
     const position = written(note)
-    for (const piece of rhythmOf(table, end - tick)) {
-      add(tick, { note, ...position, ...piece, incoming: tick > note.tick, outgoing: tick + piece.ticks < endOf(note) })
-      tick += piece.ticks
-    }
+    // A zero-length MIDI event still gets its own selectable head.
+    do {
+      const until = next && tick < end ? next.get(tick) : end
+      for (const piece of rhythmOf(table, until - tick)) {
+        add(tick, { note, ...position, ...piece, incoming: tick > note.tick, outgoing: tick + piece.ticks < endOf(note) })
+        tick += piece.ticks
+      }
+    } while (tick < end)
   }
   silence(sounded, bar.endTick)
   const ordered = [...columns.values()].sort((a, b) => a.tick - b.tick)
@@ -143,14 +160,14 @@ function content(bar, notes, table, written) {
   return ordered
 }
 
-function measure({ song, track, bars, sections = [] }, written) {
+function measure({ song, track, bars, sections = [] }, written, tabOnly) {
   if (!bars.length) return []
   const table = rhythmTable(song.ppq)
   const notes = track.notes.filter(note => visibleIn(note, bars[0].startTick, bars.at(-1).endTick))
     .sort((a, b) => a.tick - b.tick || a.pitch - b.pitch)
   return bars.map(bar => {
     const meter = song.meters.findLast(m => m.tick <= bar.startTick)
-    const columns = content(bar, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written)
+    const columns = content(bar, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, tabOnly)
     const harmony = sections.filter(s => s.startTick < bar.endTick && bar.startTick < s.endTick)
     const length = bar.endTick - bar.startTick
     const density = Math.max(minBarWidth / length, widthOfQuarter / song.ppq)
@@ -228,7 +245,7 @@ export function scoreLayout(state, width) {
     occupied = 0
     top = bottom + margin
   }
-  for (const bar of measure(state, written)) {
+  for (const bar of measure(state, written, !staff)) {
     const next = bar.lead + bar.width
     const meterSpace = Math.max(String(bar.meter.numerator).length, String(bar.meter.denominator).length) * 18 + 10
     const changed = bar.meter !== bars.at(-1)?.meter

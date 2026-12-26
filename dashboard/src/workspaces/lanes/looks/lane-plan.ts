@@ -109,7 +109,7 @@ function connectFlow(facts: LaneFacts, patches: PatchbaySnapshot, id: string, ke
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
   if (refused !== null) return no(refused)
-  const events = flowEvents(flow).map((jack) => ({ jack, refused: lineRefusal(facts, patches, flow, flow.cables, jack, keeper) }))
+  const events = flowEvents(flow, patches.outJacks).map((jack) => ({ jack, refused: lineRefusal(facts, patches, flow, flow.cables, jack, keeper) }))
   const open = events.filter((event) => event.refused === null)
   if (open.length === 0) return refusedBy(events.map((event) => event.refused))
   const event = choose(answers, {
@@ -195,7 +195,7 @@ const NAMED_EVENTS = 3
 
 /** The events of these lines, each once. The first few by name. */
 function eventsOf(cables: readonly PatchbayCable[]): string {
-  const names = [...new Set(cables.map((cable) => eventLabel(cable.fromJack)))]
+  const names = [...new Set(cables.map(cable => cable.fromJack))].map(eventLabel)
   const rest = names.length - NAMED_EVENTS
   return `${names.slice(0, NAMED_EVENTS).map((name) => `「${name}」`).join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`
 }

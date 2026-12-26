@@ -1505,6 +1505,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
       installationId=${selectedModule.installationId ?? undefined}
+      impactTarget=${target}
       isWebhookPackage=${selectedModule.isWebhookPackage}
       guided=${true}
       settingsLink=${settingsLink}

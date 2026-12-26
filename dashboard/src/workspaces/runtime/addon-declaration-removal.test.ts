@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
@@ -19,6 +20,7 @@ describe('removing a declaration', () => {
   /** The declaration folder. The list the server sends is read from it, as a finished configuration pass would. */
   let files: Map<string, StoredFile>
   let sent: Record<string, unknown>[]
+  let patchId: string
 
   const documentOf = (path: string, file: StoredFile) => ({
     file_name: path.slice(directory.length + 1), source_path: path, source_text: `# ${file.revision}\n`,
@@ -35,11 +37,23 @@ describe('removing a declaration', () => {
           ...(files.has(broken) ? [{ source_path: broken, id: null, message: 'not TOML' }] : []),
         ],
         declarations: files.has(off)
-          ? [{ id: 'quiz', source_path: off, enabled: false, source_revision: files.get(off)!.revision, application: { kind: 'inactive' } }]
+          ? [{ id: 'quiz', source_path: off, enabled: false, source_revision: files.get(off)!.revision, desired_revision: 'worker',
+              application: { kind: 'inactive' } }]
           : [],
       },
       instances: [], rows: [], coverage: [],
     }))
+    if (url === '/api/v1/lane-addons/impact?installation_id=quiz') {
+      return Response.json({
+        installation_id: 'quiz', source_revision: files.get(off)?.revision, desired_revision: 'worker',
+        complete: false,
+        items: [
+          { kind: 'tool', name: 'quiz_start', detail: null, effect: 'provided' },
+          { kind: 'patch', name: patchId, detail: null, effect: 'dependent' },
+          { kind: 'storage', name: 'quiz-history', detail: null, effect: 'retained' },
+        ],
+      })
+    }
     if (url.startsWith(`${declarationUrl}?`)) {
       const path = new URLSearchParams(url.slice(url.indexOf('?'))).get('source_path')!
       const file = files.get(path)
@@ -74,6 +88,7 @@ describe('removing a declaration', () => {
       [broken, { revision: 'broken-1', installationId: null }],
     ])
     sent = []
+    patchId = 'first-patch'
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => answer(String(input), init)))
   })
 
@@ -101,6 +116,32 @@ describe('removing a declaration', () => {
     fireEvent.click(place.getByTestId('addon-declaration-remove'))
     return within(await place.findByRole('alertdialog'))
   }
+
+  it('reads current connections before removal and keeps the file if the operator cancels', async () => {
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await screen.findByRole('link', { name: patchId })
+    patchId = 'new-patch'
+    const dialog = await press(place)
+    expect(dialog.getByRole('link', { name: patchId }).getAttribute('href')).toBe('#' + patchbayPath(patchId))
+    expect(dialog.getByText('quiz_start').closest('[data-effect]')?.getAttribute('data-effect')).toBe('provided')
+    expect(dialog.getByText('quiz-history').closest('[data-effect]')?.getAttribute('data-effect')).toBe('retained')
+    expect(dialog.getByRole('status')).toBeTruthy()
+    fireEvent.click(dialog.getByText('취소'))
+    expect(sent).toEqual([])
+    expect(files.has(off)).toBe(true)
+  })
+
+  it('does not borrow the connection list after the file changes but the installation name stays', async () => {
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await screen.findByRole('link', { name: patchId })
+    files.set(off, { revision: 'quiz-2', installationId: 'quiz' })
+    const dialog = await press(place)
+    expect(dialog.getByRole('status')).toBeTruthy()
+    expect(dialog.queryByRole('link')).toBeNull()
+    expect(sent).toEqual([])
+  })
 
   it.each(Object.entries(places))('deletes the file of %s at the revision that was read, once confirmed', async (_, { path, find }) => {
     open()

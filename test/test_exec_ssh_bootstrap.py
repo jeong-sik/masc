@@ -426,17 +426,13 @@ exit 1
         self.assertNotIn("provisioned.", result.stdout)
         self.assertFalse((self.workspace / "keeper-a").exists())
 
-    def test_an_endpoint_that_takes_too_few_sessions_is_refused(self):
-        # The default 8 requests, the readiness probe and the connection's own.
+    def test_low_shared_session_capacity_warns_without_blocking_bootstrap(self):
+        # Shared connections would need 8 requests plus 2 reserved sessions.
         self.max_sessions.write_text("9")
         result = self.run_bootstrap("--keeper", "keeper-a")
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("provisioned.", result.stdout)
-        self.assertFalse((self.workspace / "keeper-a").exists())
-        path = self.root / ".masc/config/runtime.toml"
-        path.write_text(path.read_text() + "max_concurrent_sessions = 7\n")
-        result = self.run_bootstrap("--keeper", "keeper-a")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("takes 9 SSH sessions", result.stderr)
+        self.assertIn("provisioned.", result.stdout)
         self.assertTrue((self.workspace / "keeper-a").is_dir())
 
     def assert_directory_alias_refused(self, link):

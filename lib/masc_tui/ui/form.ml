@@ -97,6 +97,12 @@ let enum_val ~selected opts =
   let clamped = if n = 0 then 0 else Int.max 0 (Int.min (n - 1) selected) in
   Enum_val { selected = clamped; options = arr }
 
+let enum_val_of_raw options raw =
+  match List.find_index (String.equal raw) options with
+  | None -> Text_val raw
+  | Some selected ->
+      enum_val ~selected (List.map (fun name -> name, Say.literal name) options)
+
 let secret_val ?(revealed = false) raw = Secret_val { raw; revealed }
 
 let equal_provenance a b =

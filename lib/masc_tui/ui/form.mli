@@ -82,6 +82,9 @@ val int_val_of_raw : string -> field_value
 val float_val : float -> field_value
 val float_val_of_raw : string -> field_value
 val enum_val : selected:int -> (string * Say.t) list -> field_value
+val enum_val_of_raw : string list -> string -> field_value
+(** Display the stored choice, keeping its text when it is no longer offered. *)
+
 val secret_val : ?revealed:bool -> string -> field_value
 
 val equal_provenance : provenance -> provenance -> bool

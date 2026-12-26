@@ -194,7 +194,10 @@ val open_target : config_target -> (unit, error) result
 
 val read : base_path:string -> target:config_target -> unit -> (schema_data, error) result
 (** Read and project the categorized config schema for [target], when
-    {!open_target} opens it. *)
+    {!open_target} opens it. Keeper group and SSH endpoint choices come
+    from readable group files and the workspace runtime registry. Without
+    choices the field stays a line. Its stored value is independent of
+    the offered choices, including when a declaration has disappeared. *)
 
 val schema_data_to_json : schema_data -> Yojson.Safe.t
 (** Render [schema_data] into the exact [/api/v1/config/schema] JSON [data] payload. *)

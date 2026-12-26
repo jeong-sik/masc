@@ -323,6 +323,54 @@ endpoint = "https://alpha.invalid/v1"
 |}
 ;;
 
+let test_keeper_choices_follow_workspace_files () =
+  with_fixture (fun ~config fx ->
+    let base_path = config.Workspace.base_path in
+    let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let write path text =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
+    in
+    let group id text = write (Filename.concat root ("groups/" ^ id ^ ".toml")) text in
+    let runtime = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+    write runtime
+      (one_order ^ {|
+[exec.ssh.endpoints.builder]
+host = "example.invalid"
+user = "operator"
+remote_root = "/work"
+|});
+    group "editors" "[group]\nname = \"Editorial desk\"\n";
+    group "empty" "[group]\nname = \"No members yet\"\n";
+    group "broken" "[group]\nname = 42\n";
+    let offered target key expected =
+      match (keeper_field ~config target key).kind with
+      | Shared_types.Config_field_kind.Enum { first; rest } ->
+        Alcotest.(check (list string)) key expected (first :: rest)
+      | _ -> Alcotest.fail (key ^ " did not offer a choice")
+    in
+    offered Config_schema_projection.Target_keeper_create "keeper.remote_endpoint" [ "builder" ];
+    let name = "on-the-desk" in
+    let caller = Some (admin_caller fx) in
+    let changes = [ set_keeper "group" "editors"; set_keeper "sandbox_profile" "remote_ssh";
+                    set_keeper "remote_endpoint" "builder" ] in
+    Alcotest.(check int) "the chosen names are accepted" 200
+      (status_of (create ~changes ~config ~caller ~dry_run:false name));
+    let target = Config_schema_projection.Target_keeper name in
+    offered target "keeper.group" [ "editors"; "empty" ];
+    offered target "keeper.remote_endpoint" [ "builder" ];
+    group "editors" "[group]\nname = false\n";
+    offered target "keeper.group" [ "empty" ];
+    (match (keeper_field ~config target "keeper.group").current_value with
+     | Config_schema_projection.Val_string id ->
+       Alcotest.(check string) "a stranded Keeper still shows its stored group" "editors" id
+     | _ -> Alcotest.fail "the existing group id was lost");
+    write runtime one_order;
+    match (keeper_field ~config target "keeper.remote_endpoint").kind with
+    | Shared_types.Config_field_kind.Line -> ()
+    | _ -> Alcotest.fail "an empty registry should allow entering a name")
+;;
+
 let test_a_new_keeper_is_put_on_an_order_only () =
   with_fixture (fun ~config fx ->
     let runtime_path =
@@ -456,6 +504,10 @@ let () =
             "the settings show a switch the file sets"
             `Quick
             test_a_switch_the_file_sets_is_shown
+        ; Alcotest.test_case
+            "group and SSH choices follow the workspace files"
+            `Quick
+            test_keeper_choices_follow_workspace_files
         ; Alcotest.test_case
             "a new Keeper is put on an order only"
             `Quick

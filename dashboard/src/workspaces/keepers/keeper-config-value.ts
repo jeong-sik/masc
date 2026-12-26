@@ -95,19 +95,20 @@ export function keeperBootProblems(
     const draft = drafts[field.full_key]
     const edited = changedKeeperField(field, draft)
     if (!edited && !switching) continue
-    const empty = !keeperValue(field, draft)?.trim()
+    const chosen = keeperValue(field, draft)
+    const empty = !chosen?.trim()
     if (field.full_key === 'keeper.instructions' && edited && empty) {
       problems.push({ field, message: '개별 지시문을 비울 수 없습니다.' })
     }
     if (field.full_key === 'keeper.sandbox_image' && (profile === 'docker' || profile === 'microvm') && empty) {
       problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
     }
-    const chosen = keeperValue(field, draft)
     if (profile && chosen !== null && !choiceFits(field, chosen, fields, drafts)) {
       problems.push({ field, message: `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」이면 「${configChoiceWord(field.full_key, chosen)}」으로 시작할 수 없습니다.` })
     }
-    if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh' && empty) {
-      problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.' })
+    if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh') {
+      const missing = field.kind.type === 'enum' && chosen !== null && !field.kind.values.includes(chosen)
+      if (empty || missing) problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.' })
     }
   }
   return problems

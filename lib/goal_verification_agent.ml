@@ -524,17 +524,19 @@ let process_pending_work ?(sw : Eio.Switch.t option = None)
         Ok (saved, execution) in
       let operation () =
         let* saved, execution = attempt () in
-        (* An attempt refused before dispatch because its
-           lookup authority or answer format moved is asked again once in this
-           same processing. Its run row is published as deferred first, and the
-           refused attempt is no longer the active one: a cancellation before
+        (* An attempt can end here without asking a reviewer: its lookup
+           authority or answer format moved before dispatch, or an execution
+           that ended had left it dispatched. It is asked again once in this
+           same processing, because nothing else wakes the verifier for it.
+           Its run row is published as deferred first, and the ended attempt
+           is no longer the active one: a cancellation before
            the next attempt is retained leaves that row as published. The walk
            then opens the next attempt with the authority this processing
            prepared, and the worker checks it against that same value. A second
            refusal keeps its own record and waits for the next processing. *)
         let* saved, execution = match execution with
-          | Error (Worker.Authority_changed change) ->
-            let* () = publish saved (Registry.Deferred {detail=Verifier_review_authority_change.to_string change}) in
+          | Error ((Worker.Authority_changed _ | Owner_exited) as ended) ->
+            let* () = publish saved (Registry.Deferred {detail=worker_detail ended}) in
             active := None;
             attempt ()
           | Ok _ | Error (Worker.Store_unavailable _ | Original_invalid _ | Destination_mismatch _
@@ -550,7 +552,7 @@ let process_pending_work ?(sw : Eio.Switch.t option = None)
                   evaluator_runtime=Option.map (fun receipt -> receipt.Worker.result.evaluator_runtime) receipt;
                   retryable_runtimes=[]; model_absent_runtimes=[]})
               | Store_unavailable _ | Original_invalid _ | Destination_mismatch _ | Authority_unavailable _
-              | Question_changed | Authority_changed _ ->
+              | Question_changed | Authority_changed _ | Owner_exited ->
                 Ok (Proof_lookup_unavailable {detail}) in
             let* deferral = deferral in
             Ok (defer ~goal_id:work.goal_id deferral)

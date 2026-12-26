@@ -230,8 +230,9 @@ let notify_goal_verification_pending (ctx : context) ~goal_id =
   try
     (Atomic.get Workspace_hooks.goal_verification_pending_fn) ctx.config ~goal_id
   with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
+    (* cancel-guard-ok: the hook leaves a note and wakes the verifier, so what it
+       raises is its own failure. A cancelled caller keeps its own cancellation. *)
     Log.Misc.error
       "goal verification wake degraded after durable request commit goal_id=%s detail=%s"
       goal_id
@@ -1087,6 +1088,15 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
   | Ok (goal, (record, reconciled)) ->
       let retry = match goal.phase, record with
         | Goal_phase.Verifying, Some {Goal_verification.completion=Proof_pending {request_id; _}; _} ->
+          (* The review is asked for as the retry ends, however it ends. The retry keeps
+             the next attempt and then reads it back, and a turn that is stopped or a read
+             that fails between the two would leave an attempt that nobody was asked to
+             review. A refusal that is sure to come before anything is kept asks for none,
+             because asking also ends the wait of a review that is to be tried later. *)
+          let kept_nothing = ref false in
+          let refused code detail = kept_nothing := true; Refused (refuse code detail) in
+          Fun.protect ~finally:(fun () ->
+            if not !kept_nothing then notify_goal_verification_pending ctx ~goal_id) (fun () ->
           let store = Lane_addon_store.of_config ctx.config in
           Goal_verifier_worker.request_retry ~store
             ~authority:(fun () -> Verification_authority_tools.create_goal_review ~config:ctx.config ~goal_id)
@@ -1095,30 +1105,24 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
             ~requested_by:ctx.agent_name ~new_run:(fun () ->
               {Goal_verifier_worker.run_id=Random_id.uuid_v7 (); started_at=Time_compat.now ()})
           |> Result.map_error (function
-            | Goal_verifier_worker.Execution_pending detail -> Refused (refuse Conflict detail)
+            | Goal_verifier_worker.Execution_pending detail -> refused Conflict detail
             (* Both are found before this request stages a next attempt, so
                the refusal is definite. *)
             | Goal_verifier_worker.Question_changed as error ->
-              Refused (refuse Conflict (Goal_verifier_worker.error_to_string error))
+              refused Conflict (Goal_verifier_worker.error_to_string error)
             | Goal_verifier_worker.Authority_unavailable _ as error ->
-              Refused (refuse Internal_error
-                ("Goal retry not staged: " ^ Goal_verifier_worker.error_to_string error))
+              refused Internal_error
+                ("Goal retry not staged: " ^ Goal_verifier_worker.error_to_string error)
             | (Goal_verifier_worker.Store_unavailable _ | Original_invalid _ | Destination_mismatch _
-              | Authority_changed _) as error ->
+              | Authority_changed _ | Owner_exited) as error ->
               Refused (refuse Internal_error
-                ("Goal retry publication unconfirmed: " ^ Goal_verifier_worker.error_to_string error)))
+                ("Goal retry publication unconfirmed: " ^ Goal_verifier_worker.error_to_string error))))
         | (Goal_phase.Executing | Awaiting_confirmation | Completed | Dropped | Paused _ | Blocked _), _
         | Verifying, (None | Some {completion=(Completion_idle | Proof_proven _ | Proof_refuted _ | Human_confirmed _); _}) -> Ok () in
       (match retry with
        | Error error -> proof_request_failure ~tool_name ~start_time error
        | Ok () ->
       let delivery = deliver_goal_effects ctx.config in
-      (match goal.phase, record with
-       | Goal_phase.Verifying, Some { Goal_verification.completion = Goal_verification.Proof_pending _; _ } ->
-           notify_goal_verification_pending ctx ~goal_id
-       | (Goal_phase.Verifying, Some { completion = (Goal_verification.Completion_idle | (Goal_verification.Proof_proven _ | (Goal_verification.Proof_refuted _ | Goal_verification.Human_confirmed (_, _))));_})
-       | (Goal_phase.Verifying, None)
-       | ((Goal_phase.Executing | (Goal_phase.Awaiting_confirmation | (Goal_phase.Completed | (Goal_phase.Dropped | (Goal_phase.Paused _ | Goal_phase.Blocked _))))), _) -> ());
       (match reconciled with
        | None -> already_goal_response ~tool_name ~start_time ~goal_id ~action
            ~phase:goal.phase goal record
@@ -1242,8 +1246,8 @@ let finish_goal_request_complete ?evidence_refs ?expected_verification
       ctx.config ~goal_id ~actor with
   | Error error -> proof_request_failure ~tool_name ~start_time error
   | Ok (updated_goal, record) ->
-    let delivery = deliver_goal_effects ctx.config in
     notify_goal_verification_pending ctx ~goal_id;
+    let delivery = deliver_goal_effects ctx.config in
     ok_result ~tool_name ~start_time
       [ "goal_id", `String goal_id
       ; "action", `String (Goal_phase.action_to_string action)

@@ -42,9 +42,7 @@ let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt)
   let receipts = if List.exists (fun old -> String.equal old.deletion_id receipt.deletion_id) backlog.task_deletion_receipts
     then backlog.task_deletion_receipts else receipt :: backlog.task_deletion_receipts in
   let pending = {backlog with tasks; pending_completion_approvals; task_deletion_receipts=receipts} in
-  let protect f = match Eio_guard.execution_context () with
-    | Eio_guard.Eio_fiber -> Eio.Cancel.protect f | Eio_guard.Non_eio -> f () in
-  protect (fun () ->
+  protect_backlog_commit_settlement (fun () ->
     let* first_errors =
       if pending = backlog then Ok (match repair_backlog_copies_result config backlog with Ok () -> [] | Error e -> [e])
       else match write_backlog_result config pending with
@@ -142,6 +140,7 @@ let project_task_release_to_todo
       ~module_name
   =
   let backlog_version = persistence.committed_revision in
+  protect_backlog_commit_settlement @@ fun () ->
   let run_post_commit label f =
     try
       f ();
@@ -553,6 +552,7 @@ let link_task_execution_artifacts_r
                 point. *)
              let new_backlog = { backlog with tasks = new_tasks } in
              write_backlog config new_backlog;
+             protect_backlog_commit_settlement @@ fun () ->
              let execution_link_fields =
                (match String_util.option_trim session_id with
                 | Some session_id -> [ "session_id", `String session_id ]

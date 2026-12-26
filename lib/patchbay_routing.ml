@@ -451,37 +451,34 @@ type subject_owner =
       (** The performer the event itself names: a Task move's, as the move
           committed it. [None] when it names none. *)
 
-(* The patches a routing pass reads. [unread] names each patch folder or file
-   that could not be read. It is not an empty rack: any cable may be in it.
-   A file that was read and refused has a definite meaning and is not in
-   [unread]. A pass whose source keeps its event routes nothing while a patch
-   is unread ([kept_pass]). *)
+(* An I/O error can hide cables from a routing pass. A malformed file is
+   normally left out, but a panel already has a receipt naming the patch
+   that asked. Keep the result until that patch can be read again. An
+   absent or disabled patch has withdrawn its listeners. *)
 type patches_read = {
   enabled : Patchbay_toml.patch_doc list;
   unread : string list;
 }
 
-let read_patches_for ?panel_patch_id ~config_root () =
+let read_patches ?panel_patch_id ~config_root () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let scan = Patchbay_toml.scan_dir ~config_root in
   let unread =
     List.filter_map
       (fun (row : Patchbay_toml.refused_patch) ->
-        match row.reason with
-        | Patchbay_toml.Refused_dir_error | Patchbay_toml.Refused_io_error ->
-            Some (row.id_or_file ^ ": " ^ row.detail)
-        | Patchbay_toml.Refused_invalid_filename
-        | Patchbay_toml.Refused_not_regular_file
-        | Patchbay_toml.Refused_invalid_toml
-        | Patchbay_toml.Refused_invalid_schema
-        | Patchbay_toml.Refused_invalid_graph
-        | Patchbay_toml.Refused_walk_law
-        | Patchbay_toml.Refused_duplicate_id ->
-            (* A rejected origin can be repaired after an upgrade. Keep its panel
-               receipt pending. An absent or disabled origin has no routes. *)
-            if panel_patch_id = Some row.id_or_file
-            then Some (row.id_or_file ^ ": " ^ row.detail)
-            else None)
+        let keep =
+          match row.reason with
+          | Patchbay_toml.Refused_dir_error | Patchbay_toml.Refused_io_error -> true
+          | Patchbay_toml.Refused_invalid_filename -> false
+          | Patchbay_toml.Refused_not_regular_file
+          | Patchbay_toml.Refused_invalid_toml
+          | Patchbay_toml.Refused_invalid_schema
+          | Patchbay_toml.Refused_invalid_graph
+          | Patchbay_toml.Refused_walk_law
+          | Patchbay_toml.Refused_duplicate_id ->
+              Option.fold ~none:false ~some:(String.equal row.id_or_file) panel_patch_id
+        in
+        if keep then Some (row.id_or_file ^ ": " ^ row.detail) else None)
       scan.refused_patches
   in
   {
@@ -491,8 +488,6 @@ let read_patches_for ?panel_patch_id ~config_root () =
         scan.active_patches;
     unread;
   }
-
-let read_patches ~config_root = read_patches_for ~config_root ()
 
 let patches_unread_detail unread =
   "the patches could not be read: " ^ String.concat "; " unread
@@ -614,8 +609,8 @@ let after_pass ~on_refusal routed =
    the pass looks for an earlier delivery from the day the event happened
    on, so the second pass adds no row to a receiver the first one reached.
    An add-on refresh reads again, and the passage record gains a line for
-   each pass. While a patch is unread the pass routes nothing, so no cable in
-   it misses the event. A pass that raised is an [Error], and it may have
+   each pass. An unread file or a refused panel destination keeps the
+   pass from routing, so no cable in that file misses the event. A pass that raised is an [Error], and it may have
    reached some receivers before it raised. An event that arrives while the
    server shuts down is an [Error] too, and nothing is routed then. *)
 let whole_pass (plan : unit -> pass) =
@@ -738,9 +733,9 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
   let config_root = config_root_of config in
   let { enabled = enabled_patches; unread = patches_unread }, step =
     match via with
-    | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
+    | Every_cable -> (read_patches ~config_root (), Patchbay_engine.step_trigger)
     | Panel_cables patch_id ->
-        (read_patches_for ~panel_patch_id:patch_id ~config_root (),
+        (read_patches ~panel_patch_id:patch_id ~config_root (),
          Patchbay_engine.step_panel_end ~patch_id)
     | Walk_cables { patches; patch_id; cable_ids } ->
         (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
@@ -853,7 +848,7 @@ and emit_for_panel ~config : Patchbay_fusion_host.emit =
    the next maintenance tick for the cables that have none. *)
 and walk_exits ~config : Patchbay_walk_host.exits =
  fun ~patch_id ->
-  let patches = read_patches ~config_root:(config_root_of config) in
+  let patches = read_patches ~config_root:(config_root_of config) () in
   match patches.unread with
   | _ :: _ as unread -> Error (patches_unread_detail unread)
   | [] ->

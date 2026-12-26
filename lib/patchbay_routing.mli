@@ -123,7 +123,9 @@ type patches_read = {
   unread : string list;
 }
 
-val read_patches : config_root:string -> patches_read
+val read_patches : ?panel_patch_id:string -> config_root:string -> unit -> patches_read
+(** For a panel result, [unread] includes a refusal to parse or validate
+    the patch named in its receipt. Other malformed files stay out. *)
 
 val patches_unread_detail : string list -> string
 
@@ -184,4 +186,6 @@ val emit_for_addon : config:Workspace.config -> Patchbay_addon_host.emit
 
 val emit_for_panel : config:Workspace.config -> Patchbay_fusion_host.emit
 (** A panel's result goes to the patch in its receipt. Replaying a pending
-    result uses the same route as the first delivery. *)
+    result uses the same route as the first delivery. A refusal to read
+    that patch keeps the receipt pending. Deleting or disabling the patch
+    withdraws its listeners, so later edits cannot revive the result. *)

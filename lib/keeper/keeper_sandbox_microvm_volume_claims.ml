@@ -318,22 +318,34 @@ type observation_error =
 let observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image =
   let open Result.Syntax in
   let unreadable detail = Claims_unreadable detail in
-  let* observed =
+  let read () =
     read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
     |> Result.map_error unreadable
   in
-  let* departed, withdraw = departures ~base_path observed |> Result.map_error unreadable in
-  let failures =
-    List.filter_map
-      (fun entry ->
-         match withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry with
-         | Ok () -> None
-         | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail))
-      withdraw
+  let withdraw entry =
+    match withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry with
+    | Ok () -> None
+    | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail)
   in
-  match failures with
-  | [] -> Ok { Keeper_microvm_volume_choice.paths = observed.claimed; departed }
-  | _ :: _ -> Error (Withdrawal_failed (String.concat "; " failures))
+  let rec observe observed =
+    let* departed, retired = departures ~base_path observed |> Result.map_error unreadable in
+    match retired with
+    | [] -> Ok { Keeper_microvm_volume_choice.paths = observed.claimed; departed }
+    | _ :: _ ->
+      (match List.filter_map withdraw retired with
+       | _ :: _ as failures -> Error (Withdrawal_failed (String.concat "; " failures))
+       | [] ->
+         (* Another disk can return while a helper runs. Check its path again
+            only after confirming that the marker lost exactly these entries.
+            Each pass removes at least one pending confirmation. *)
+         let gone = List.filter (fun entry -> not (List.mem entry retired)) observed.gone in
+         let* current = read () in
+         if current <> { observed with gone }
+         then Error (Claims_unreadable "the volume's claims changed during withdrawal")
+         else observe current)
+  in
+  let* observed = read () in
+  observe observed
 ;;
 
 type apple_volume_claim_release =

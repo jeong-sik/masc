@@ -135,31 +135,38 @@ let begin_run boundary root =
     ; keeper_name; session_dir; session_id }
   in
   let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
-  Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:model_id
-    ~task:Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun () -> true)
-    (fun turn_log ->
-      let seed = Keeper_context_core.create ~eio:true ~system_prompt:prompt
-        |> Keeper_context_core.resume_checkpoint_of_context in
-      let checkpoints = Checkpoints.create ~base_path:root ~keeper_name ~session_dir
-          ~trace_id:meta.runtime.trace_id ~turn_id:1 ~turn_log ~source:(Checkpoints.Keeper_checkpoint None)
-          ~history:(Keeper_turn_history.Full seed) ~working_context:None () in
-      let config = runtime ~boundary root server.base_url in
-      let sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
-        let saved = Checkpoints.sink checkpoints snapshot in
-        if snapshot.stage = After_tool_results_appended && snapshot.turn = 2 then
-          check int "one result checkpoint for both quick calls" 1
-            (Keeper_checkpoint_progress.tool_result_saves (Checkpoints.progress checkpoints));
-        saved
-      in
-      let config = { config with checkpoint_sink = Some sink
-        ; hooks = Some (Checkpoints.observe_stop_reason checkpoints Agent_core.Hooks.empty) } in
-      let history_trace_id = if boundary = Unlinked then None else Some session_id in
-      let journal, config = Journal.prepare ?history_trace_id ~first_message:0
-          ~base_path:root ~keeper_name ~config () |> get in
-      Out_channel.with_open_bin (Filename.concat root "call") (fun ch ->
-        output_string ch (Journal.call_id journal));
-      Checkpoints.with_dispatch checkpoints (fun () -> ask ~sw ~net:env#net config)
-      |> Result.map_error Agent_core.Error.to_string |> get)
+  let run () =
+    Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:model_id
+      ~task:Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun () -> true)
+      (fun turn_log ->
+        let seed = Keeper_context_core.create ~eio:true ~system_prompt:prompt
+          |> Keeper_context_core.resume_checkpoint_of_context in
+        let checkpoints = Checkpoints.create ~base_path:root ~keeper_name ~session_dir
+            ~trace_id:meta.runtime.trace_id ~turn_id:1 ~turn_log ~source:(Checkpoints.Keeper_checkpoint None)
+            ~history:(Keeper_turn_history.Full seed) ~working_context:None () in
+        let config = runtime ~boundary root server.base_url in
+        let sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
+          let saved = Checkpoints.sink checkpoints snapshot in
+          if snapshot.stage = After_tool_results_appended && snapshot.turn = 2 then
+            check int "one result checkpoint for both quick calls" 1
+              (Keeper_checkpoint_progress.tool_result_saves (Checkpoints.progress checkpoints));
+          saved
+        in
+        let config = { config with checkpoint_sink = Some sink
+          ; hooks = Some (Checkpoints.observe_stop_reason checkpoints Agent_core.Hooks.empty) } in
+        let history_trace_id = if boundary = Unlinked then None else Some session_id in
+        let journal, config = Journal.prepare ?history_trace_id ~first_message:0
+            ~base_path:root ~keeper_name ~config () |> get in
+        Out_channel.with_open_bin (Filename.concat root "call") (fun ch ->
+          output_string ch (Journal.call_id journal));
+        Checkpoints.with_dispatch checkpoints (fun () -> ask ~sw ~net:env#net config)
+        |> Result.map_error Agent_core.Error.to_string |> get)
+  in
+  match Keeper_owner_registry.run_autonomous_turn ~base_path:root ~keeper_name run with
+  | Ok (`Ran ()) -> ()
+  | Ok (`Busy _) -> fail "fixture Owner did not start the autonomous turn"
+  | Ok `Interrupted -> fail "fixture Owner interrupted the autonomous turn"
+  | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
 ;;
 
 let interrupted root boundary =

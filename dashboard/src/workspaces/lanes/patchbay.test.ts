@@ -58,6 +58,7 @@ import {
   formatRelativeTimeKo,
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
+  isFusionSeat,
   LIVE_SIGNAL_WINDOW_SEC,
   parseFilterExpr,
   parseGateExpr,
@@ -3968,6 +3969,85 @@ describe('PatchbayRack DOM integration', () => {
     if (!trio) throw new Error('No panel template to open')
     return trio
   }
+
+  it('keeps a panel’s input, final judge and output when asked to remove one on its own', () => {
+    const trio = trioTemplate().patch
+    for (const id of ['input', 'final-judge', 'output']) {
+      expect(trio.utilities.some((u) => u.id === id)).toBe(true)
+      expect(removeUtilityFromPatch(trio, id)).toBe(trio)
+    }
+  })
+
+  it.each([false, true])('removes the shipped trio only after confirmation, with a second panel = %s', async (paired) => {
+    const trio = trioTemplate().patch
+    // The second panel shares the seat names and the board. Give it distinct module and cable IDs.
+    const peerJack = (jack: string) => jack.replace('fusion:trio.', 'fusion:trio-b.').replace('utility:', 'utility:b-')
+    const peerSeats = paired ? trio.utilities.filter(isFusionSeat).map((seat) => ({
+      ...seat, fusionPreset: 'trio-b', id: `b-${seat.id}`,
+    })) : []
+    const peerCables = paired ? trio.cables.map((cable) => ({
+      ...cable, id: `b-${cable.id}`, fromJack: peerJack(cable.fromJack), toJack: peerJack(cable.toJack),
+    })) : []
+    const snapshot = makeFixtureSnapshot({ operatorAuthority: true })
+    const ordinary = snapshot.patches[0]!
+    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', 'walk:trio'] }
+    const kept = { bayId: 'kept', title: 'Release', modules: ['utility:release-gate'] }
+    const remaining: PatchbayPatch = {
+      ...ordinary, enabled: false,
+      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['fusion:trio-b', 'utility:b-input'] : [])],
+      bays: [mixed, kept],
+      utilities: [...ordinary.utilities, ...peerSeats],
+      cables: [...ordinary.cables, ...peerCables],
+      walks: [{ id: 'trio', keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
+      judges: [{ id: 'post-check', order: null, instructions: 'Check the post.' }],
+      outsideText: [{ keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }],
+    }
+    const expected = parseToml(renderPatchToml(remaining))
+    const combined: PatchbayPatch = {
+      ...remaining,
+      mounted: [...trio.mounted!, 'utility:panel-1', ...remaining.mounted!],
+      bays: [
+        { ...mixed, modules: ['fusion:trio', ...mixed.modules, 'utility:input'] },
+        { bayId: 'panel', title: 'Panel', modules: ['utility:final-judge', 'utility:output'] },
+        kept,
+      ],
+      utilities: [...trio.utilities, ...remaining.utilities],
+      cables: [...trio.cables, ...remaining.cables],
+    }
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...snapshot, patches: [{ ...combined, toml: renderPatchToml(combined) }] }, { savedCalls: saved })
+    const rack = within(container)
+    const click = (el: Element) => act(async () => { fireEvent.click(el) })
+    const seats = () => within(rack.getByTestId('pb-model-seats'))
+    const name = 'trio 패널 전체 삭제'
+    const confirm = () => within(seats().getByRole('dialog', { name }))
+    expect(seats().queryByRole('button', { name, hidden: true })).toBeNull()
+    await startEditing(container)
+    await click(rack.getByTestId('pb-model-seats').querySelector('summary')!)
+    await click(rack.getByTestId('pb-add-judge-trio'))
+    await click(seats().getByRole('button', { name }))
+    await click(confirm().getByRole('button', { name: '취소' }))
+    expect(rack.getByTestId('pb-model-seat-judge-1')).toBeTruthy()
+    expect(rack.getByTestId('pb-jack-fusion:trio.in.deliberate')).toBeTruthy()
+    await click(rack.getByTestId('pb-jack-utility:panel-1.out.fire'))
+    expect(armedStrip()).not.toBeNull()
+    await click(seats().getByRole('button', { name }))
+    await click(confirm().getByRole('button', { name: '패널 전체 삭제' }))
+    expect(armedStrip()).toBeNull()
+    expect(rack.queryByTestId('pb-model-seat-judge-1')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-fusion:trio.in.deliberate')).toBeNull()
+    if (paired) {
+      expect(seats().getByRole('button', { name: 'trio-b 패널 전체 삭제' })).toBeTruthy()
+      expect(rack.getByTestId('pb-jack-fusion:trio-b.in.deliberate')).toBeTruthy()
+    } else {
+      expect(rack.queryByTestId('pb-model-seats')).toBeNull()
+    }
+    expect(saved).toEqual([])
+    await click(rack.getByTestId('patchbay-save-btn'))
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.id).toBe(ordinary.id)
+    expect(parseToml(saved[0]!.toml)).toEqual(expected)
+  })
 
   it('adds and wires another panel member and a first judge on the shipped trio', async () => {
     const saved: Array<{ id: string; toml: string }> = []

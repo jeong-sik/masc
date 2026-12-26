@@ -1144,6 +1144,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             modules.addMember(panel, kind)
           }}
           onRemove=${modules.removeControl}
+          onRemovePanel=${modules.removePanel}
         />
       `}
 

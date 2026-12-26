@@ -895,6 +895,51 @@ it('sends bars by number from a Cubase song with only audio tracks, and keeps th
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ track_index: 1, start_tick: 1920, end_tick: 5760, expected_revision: 'r2' })))
 })
 
+it.each(['audio', 'score', 'removed'])('keeps a newer source choice across a delayed Cubase revision read (%s)', async choice => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const song = { ...source, kind: 'cubase' }
+  const answers: Array<(tracks: Array<{ index: number, name: string }>) => void> = []
+  const audioTracks = () => new Promise<Array<{ index: number, name: string }>>(resolve => { answers.push(resolve) })
+  const action = vi.fn(async (kind: string, args: Record<string, unknown>) =>
+    kind === 'list_arrangements' ? { items: [], next_offset: null } : { ...args, state: 'requested' })
+  const notify = vi.fn(async () => {})
+  const range = { startTick: 0, endTick: 1920, firstBar: 1, lastBar: 1 }
+  const view = arrangementPanel(panel, { action, notify }, { active: () => true, stopAudition() {},
+    rangeLabel: () => '', audioTracks, barsRange: () => range })
+  close = () => view.close()
+  const picker = panel.querySelector<HTMLSelectElement>('[data-k=source]')!
+  const form = panel.querySelector('form')!
+  const submit = () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  const choose = (value: string) => { picker.value = value; picker.dispatchEvent(new Event('change')) }
+  view.update(song, song.tracks[0], range, false, false)
+  panel.open = true
+  answers[0]!([{ index: 0, name: 'Vox' }, { index: 1, name: 'Click' }])
+  await vi.waitFor(() => expect(picker.options.length).toBe(3))
+  choose('1')
+  view.update({ ...song, revision: 'r2' }, song.tracks[0], range, false, false)
+  if (choice === 'score') view.open('이 답으로 편곡', 'music-sensei')
+  else {
+    form.querySelector<HTMLInputElement>('[name=keeper]')!.value = 'music-sensei'
+    form.querySelector<HTMLTextAreaElement>('[name=instruction]')!.value = '목소리에 맞춰 줘'
+    choose('0')
+    submit()
+    expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+  }
+  const click = { index: 1, name: 'New click' }
+  answers[1]!(choice === 'removed' ? [click] : [{ index: 0, name: 'New vox' }, click])
+  await vi.waitFor(() => expect([...picker.options].some(o => o.textContent?.includes('New click'))).toBe(true))
+  submit()
+  if (choice === 'removed') {
+    expect(form.querySelector('button')!.disabled).toBe(true)
+    expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+    choose('1')
+    submit()
+  }
+  const target = choice === 'score' ? { part_id: song.tracks[0]!.id } : { track_index: choice === 'removed' ? 1 : 0 }
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ ...target, expected_revision: 'r2' })))
+})
+
 it('shows one list of audio tracks when an earlier read of it answers last', async () => {
   const panel = document.createElement('details')
   document.body.append(panel)

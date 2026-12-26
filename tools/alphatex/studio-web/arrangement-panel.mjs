@@ -25,7 +25,7 @@ export function arrangementPanel(panel, port, studio) {
   let song, part, selection, dirty, editorBusy, working = false
   // A Cubase song's audio tracks, any of which can be the source instead of
   // the selected MIDI part.
-  let audio = [], audioFor = null, audioRead = 0
+  let audio = [], audioFor = null, audioRead = 0, readingAudio = false
   let record = null, next = null, retryRequest, timer, session = 0, reading
   let listening = null, playbackVersion = 0, deliveryState
   const options = new Map()
@@ -50,27 +50,40 @@ export function arrangementPanel(panel, port, studio) {
     studio.stopAudition()
   }
   const audioSource = () => el.source.value === '' ? null : audio.find(t => String(t.index) === el.source.value) ?? null
+  const sourceReady = () => el.source.value === '' || !readingAudio && !!audioSource()
+  function resetSources() {
+    audio = []
+    el.source.replaceChildren(new Option('선택한 MIDI 트랙', ''))
+    el.sourceRow.hidden = true
+  }
   const sourceName = row => row.track_index === undefined
     ? [...song.tracks, ...song.parts].find(t => t.id === row.part_id)?.name
     : '오디오 · ' + (audio.find(t => t.index === row.track_index)?.name ?? '오디오 ' + (row.track_index + 1))
   // Each read of the list replaces the one before; a later read wins. The
   // chosen audio track stays chosen while the song still has it.
   async function loadAudio(target) {
-    const read = ++audioRead, chosen = el.source.value
+    const read = ++audioRead
     if (target?.kind !== 'cubase' || !studio.audioTracks) {
-      audio = []
-      el.source.replaceChildren(new Option('선택한 MIDI 트랙', ''))
-      el.sourceRow.hidden = true
-      controls()
+      readingAudio = false
       return
     }
+    readingAudio = true
     let tracks = []
     try { tracks = await studio.audioTracks(target) } catch (error) { if (read === audioRead) status(error.message) }
     if (read !== audioRead) return
+    readingAudio = false
+    // The musician can change the source, including from a score answer,
+    // while this revision's list is still in flight.
+    const chosen = el.source.value
     audio = tracks
     el.source.replaceChildren(new Option('선택한 MIDI 트랙', ''), ...tracks.map(t => new Option('오디오 · ' + t.name, String(t.index))))
-    if (tracks.some(t => String(t.index) === chosen)) el.source.value = chosen
-    el.sourceRow.hidden = !tracks.length
+    if (chosen && !tracks.some(t => String(t.index) === chosen)) {
+      const missing = new Option('원본을 다시 선택하세요', 'missing')
+      missing.disabled = true
+      el.source.append(missing)
+      el.source.value = missing.value
+    } else el.source.value = chosen
+    el.sourceRow.hidden = !tracks.length && !chosen
     controls()
   }
   // An audio source takes its bars by number: a song may have no MIDI track
@@ -87,9 +100,9 @@ export function arrangementPanel(panel, port, studio) {
     const compatible = ready && record?.expected_revision === song.revision
     el.hint.textContent = dirty ? '현재 편집을 먼저 저장하세요.' : '이 곡에 권한을 받은 Keeper에게 보냅니다.'
     el.barsRow.hidden = !audioSource()
-    const range = audioSource() ? barsRange() : selection, from = audioSource() ?? part
+    const range = audioSource() ? barsRange() : selection, from = el.source.value === '' ? part : audioSource()
     el.range.textContent = from && range ? (audioSource() ? '오디오 · ' : '') + from.name + ' · ' + range.firstBar + '–' + range.lastBar + '마디' : '트랙에서 편곡할 마디를 선택하세요.'
-    form.querySelector('button').disabled = !(ready && from && range)
+    form.querySelector('button').disabled = !(ready && sourceReady() && from && range)
     el.refresh.disabled = working
     el.more.hidden = next === null
     el.more.disabled = el.history.disabled = working
@@ -219,7 +232,7 @@ export function arrangementPanel(panel, port, studio) {
   form.onsubmit = e => {
     e.preventDefault()
     const from = audioSource(), range = from ? barsRange() : selection
-    if (!range || !(from || part) || dirty || editorBusy || !keeper.value.trim() || !instruction.value.trim()) return
+    if (!sourceReady() || !range || !(from || part) || dirty || editorBusy || !keeper.value.trim() || !instruction.value.trim()) return
     const input = { project_id: song.id, expected_revision: song.revision, ...(from ? { track_index: from.index } : { part_id: part.id }),
       start_tick: range.startTick, end_tick: range.endTick, keeper: keeper.value.trim(), instruction: instruction.value.trim() }
     const signature = JSON.stringify(input)
@@ -291,9 +304,12 @@ export function arrangementPanel(panel, port, studio) {
   document.addEventListener('visibilitychange', visible)
   return {
     update(nextSong, nextPart, nextRange, unsaved, busy) {
-      const changed = nextSong?.id !== song?.id || nextSong?.revision !== audioFor
-      if (nextSong?.id !== song?.id) {
+      const switched = nextSong?.id !== song?.id || nextSong?.kind !== song?.kind
+      const changed = switched || nextSong?.revision !== audioFor
+      if (switched) {
         clear()
+        resetSources()
+        el.fromBar.value = el.toBar.value = ''
         retryRequest = null
         panel.open = false
         instruction.value = keeper.value = ''
@@ -320,6 +336,6 @@ export function arrangementPanel(panel, port, studio) {
       panel.open = true
       instruction.focus()
     },
-    close() { clear(); document.removeEventListener('visibilitychange', visible) },
+    close() { ++audioRead; clear(); document.removeEventListener('visibilitychange', visible) },
   }
 }

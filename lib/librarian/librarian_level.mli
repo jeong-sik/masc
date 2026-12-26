@@ -44,8 +44,9 @@ type writer =
   | Running of
       { machine : Librarian_machine.t
       ; unread : bool
-      (** {!Librarian_unread.has_unread} from the store's tail. [false] for
-          a stopped store, which has no tail to read from. *)
+      (** Work pending at the store's tail. A readable turn intentionally
+          paused by the operator is still shown as unread, but is not due
+          for extraction. A stopped store has no tail to read from. *)
       ; request_behind : bool
       (** The Keeper's latest request starts past the read end of this
           store's tail (§11.3). [false] for a stopped store, which has no

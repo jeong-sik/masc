@@ -1221,6 +1221,40 @@ let test_the_watcher_declares_a_published_lane () =
   check (list string) "and its answer is committed" [ "read" ] (causes fixture)
 ;;
 
+let test_automatic_reading_off setting () =
+  Masc_test_deps.with_file_owned_values [] @@ fun () ->
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let ask, calls = counted fixture in
+  let boot sw value =
+    Config_boot_overrides.set_typed Env_config.KeeperMemoryOs.librarian_env_key value;
+    let writers = table ~sw fixture ask in
+    Keeper_memory_writers.follow_declaration ~sw ~prompt ~answer_schemas:schemas writers;
+    writers
+  in
+  Eio.Switch.run (fun sw ->
+    let writers = boot sw setting in
+    ignore (close_turn fixture 1 chat_text : int);
+    Writers.turn_closed writers keeper_id;
+    settled writers;
+    (* Editing the model order must not turn automatic extraction back on. *)
+    publish fixture None;
+    publish fixture (Some [ fast_model ]);
+    Writers.pulse writers [ keeper_id ];
+    write writers "the owner explicitly asked to remember the release date";
+    settled writers);
+  check int "no automatic question" 0 (Atomic.get calls);
+  check int "no model request" 0 (Fixture.post_count fixture.server);
+  check (list string) "only the explicit write was committed" [ "direct" ] (causes fixture);
+  let restarted = boot fixture.sw (Bool true) in
+  Writers.pulse restarted [ keeper_id ];
+  await_commit fixture restarted 2;
+  settled restarted;
+  check int "one question after enabling" 1 (Atomic.get calls);
+  check (list string) "the unread turn follows the direct write" [ "direct"; "read" ]
+    (causes fixture)
+;;
+
 let () =
   run "librarian_writer_asks"
     [ ( "asking"
@@ -1262,6 +1296,10 @@ let () =
             test_a_slot_change_during_the_call_keeps_its_answer
         ; test_case "the watcher declares a published lane" `Quick
             test_the_watcher_declares_a_published_lane
+        ; test_case "a disabled Librarian keeps explicit writes without reading turns" `Quick
+            (test_automatic_reading_off (Bool false))
+        ; test_case "an invalid extraction setting gives no model the turn" `Quick
+            (test_automatic_reading_off (String "invalid"))
         ] )
     ]
 ;;

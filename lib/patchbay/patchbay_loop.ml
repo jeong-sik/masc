@@ -298,7 +298,7 @@ let ways_in (patch : patch) =
                   pass ~filters:(when_ :: filters)
                     (FC.Out_switch_branch branch))
                 branches
-          | Some ((_ : FC.slug), `Fusion_seat (_ : Patchbay_signal.fusion_seat))
+          | Some ((_ : FC.slug), `Fusion_seat (_ : Patchbay_panel.t))
           | None ->
               [])
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks

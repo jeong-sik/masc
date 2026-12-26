@@ -145,6 +145,61 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
             self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
 
+    # No named file exists in the two trees below: a removed file counts too.
+
+    def test_a_script_suite_runs_when_a_file_its_rule_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(rule (alias runtest-page_client)
+ (deps (:cases client.cjs) ../lib/page.ml ../bin/built.exe (:parts (glob_files ../assets/*.mjs)) (source_tree pages))
+ (action (run node client.cjs)))
+(rule (alias runtest-by_hand) (deps notes.cjs) (action (run node notes.cjs)))
+(alias (name runtest) (deps (alias runtest-page_client)))
+""", encoding="utf-8")
+            for path in ("test/client.cjs", "assets/page.mjs", "lib/page.ml", "test/pages/deep/a.json"):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), {"page_client": [path]})
+            self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css"),
+                                                  Path("assets/deep/page.mjs")]), {})
+
+    def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test" / "group").mkdir(parents=True)
+            (root / "test" / "group" / "dune").write_text("""
+(test (name parent) (deps child.cjs case.json (source_tree %{workspace_root}/prompts)))
+""", encoding="utf-8")
+            self.assertEqual(select_suites(root, [Path("test/group/child.cjs")]),
+                             {"test/group/parent": ["test/group/child.cjs"]})
+            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
+
+    def test_an_ocaml_suite_uses_the_changed_filename_inside_a_tree_or_glob(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(test (name skills) (deps (source_tree fixtures/skills)))
+(test (name page) (deps (glob_files ../assets/*)))
+""", encoding="utf-8")
+            script = Path("test/fixtures/skills/read/scripts/summarize.sh")
+            (root / script).parent.mkdir(parents=True)
+            (root / script).touch()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            (root / script).unlink()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            for name in ("client.mjs", "body.html", "page.css"):
+                with self.subTest(name=name):
+                    source = Path("assets", name)
+                    self.assertEqual(select_suites(root, [source]), {"page": [source.as_posix()]})
+            self.assertEqual(select_suites(root, [
+                Path("test/fixtures/skills/read/notes.md"),
+                Path("test/fixtures/skills-other/run.sh"),
+                Path("assets/cases.json"),
+                Path("assets/deep/client.mjs"),
+            ]), {})
+
     def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -226,7 +281,7 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
 
         self.assertEqual(result.stdout.strip(), "")
-        self.assertIn("Selected 0 OCaml suite(s)", result.stderr)
+        self.assertIn("Selected 0 suite(s)", result.stderr)
         warning = next((line for line in result.stderr.splitlines()
                         if line.startswith("::warning::")), "")
         self.assertIn("apps/linux/chat/http_answer.ml", warning)

@@ -17,6 +17,8 @@ declarations:
   - Only `runtest-<name>` rules referenced by `(alias (name runtest) (deps ...))`
     bundles in `test/dune` (and its includes) are enumerated, excluding
     unbundled opt-in/benchmark rules and non-suite helper `.py` files.
+  - A suite is also selected by files it names in `(deps ...)`: every file when
+    a rule runs it without an OCaml driver, the scripts when it is OCaml.
   - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
     given platform so a disabled target (e.g. a macOS-only or Linux-only test)
     is never selected.
@@ -25,6 +27,7 @@ declarations:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import os
 import pathlib
 import re
@@ -52,6 +55,7 @@ _SKIP_DIR_NAMES = frozenset(
 )
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
+_RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
@@ -420,6 +424,77 @@ def enumerate_suite_sources(
                     suites.setdefault(stem, (directory / f"{stem}.ml",))
 
     return dict(sorted(suites.items()))
+
+
+def _named_files(form: list[Sexp], directory: str) -> list[str]:
+    """What a stanza of DIRECTORY depends on, from the checkout root.
+
+    A file or a `glob_files` pattern is its path. A `source_tree` is its folder
+    and a last `**`.
+    """
+    named = stanza_targets(form, directory)
+    listed = [item for deps in fields(form, "deps") for item in deps[1:]]
+    for item in listed:
+        match item:
+            case str(path) | ["glob_files", str(path)]:
+                pattern = path
+            case ["source_tree", str(folder)]:
+                pattern = f"{folder}/**"
+            case [str(name), *bound] if name.startswith(":"):
+                listed.extend(bound)
+                continue
+            case _:
+                continue
+        if (target := literal_target(pattern, directory)) is not None:
+            named.append(target)
+    return [os.path.normpath(os.path.join(directory, target)) for target in named]
+
+
+def _names(pattern: str, path: str) -> bool:
+    folder, leaf = os.path.split(pattern)
+    if leaf == "**":
+        return path.startswith(f"{folder}/")
+    return os.path.dirname(path) == folder and fnmatch.fnmatchcase(os.path.basename(path), leaf)
+
+
+def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[str]]:
+    """The suites whose stanza names a CHANGED file that is no OCaml source of theirs.
+
+    A suite in Python, Node or a shell runs from a `runtest-<name>` rule of
+    `test/dune` and has no OCaml driver, so every file the rule depends on
+    counts. OCaml suites count their scripts and page sources. Shared data
+    such as prompts would select hundreds of unrelated suites.
+
+    CHANGED is compared with the names themselves, not with the files they
+    match in the checkout: a suite whose file the pull request removed has to
+    run, since only the run shows that it still needs the file.
+    """
+    # Only the changed file has a meaningful suffix for a source_tree or a
+    # glob such as assets/*. Match removed inputs the same way as live ones.
+    sources = [path for path in changed if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES]
+    selected: dict[str, set[str]] = {}
+    for directory in discover_dune_dirs(repo_root):
+        for form in included_forms(str(repo_root / directory / "dune")):
+            match form[0]:
+                case "test" | "tests":
+                    prefix = "" if directory == "test" else f"{directory}/"
+                    suites = [prefix + name for name in stanza_test_names(form)]
+                    candidates = sources
+                case "rule" if directory == "test":
+                    suites = [
+                        name[len("runtest-") :] for field in fields(form, "alias")
+                        for name in atoms(field) if name.startswith("runtest-")
+                    ]
+                    candidates = changed
+                case _:
+                    continue
+            if not suites or not candidates:
+                continue
+            patterns = _named_files(form, directory)
+            files = {path for path in candidates if any(_names(pattern, path) for pattern in patterns)}
+            for suite in suites if files else ():
+                selected.setdefault(suite, set()).update(files)
+    return selected
 
 
 def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:

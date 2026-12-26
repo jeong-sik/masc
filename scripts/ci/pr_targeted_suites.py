@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select runnable OCaml suites for a NUL-delimited PR path list on stdin."""
+"""Select runnable Dune suites for a NUL-delimited PR path list on stdin."""
 
 import argparse
 import os
@@ -7,7 +7,9 @@ from pathlib import Path
 import sys
 
 from ocaml_module_references import module_references, references_in
-from targeted_suites import StanzaError, _skip_dir, atoms, enumerate_suite_sources, fields, included_forms
+from targeted_suites import (
+    StanzaError, _skip_dir, atoms, enumerate_suite_sources, fields, included_forms, suites_naming,
+)
 
 
 MODULE_ROOTS = {"bin", "lib", "packages", "test", "tools"}
@@ -136,7 +138,9 @@ def select_suites(repo_root, changed_paths):
         and SHARED_FIXTURES not in path.parents
     }
     modules = {changed_module(path) for path in module_paths}
-    if not modules and not any(path.suffix in OCAML_SUFFIXES for path in changed):
+    ocaml_changed = any(path.suffix in OCAML_SUFFIXES for path in changed)
+    named = suites_naming(repo_root, [path.as_posix() for path in changed])
+    if not ocaml_changed and not named:
         return {}
 
     suite_sources = enumerate_suite_sources(repo_root, system="linux")
@@ -148,7 +152,7 @@ def select_suites(repo_root, changed_paths):
     suite_dir_and_refs = {}
     covered_modules = set()
     for suite, sources in suite_sources.items():
-        reasons = set()
+        reasons = set(named.get(suite, ()))
         for dep_module in declared.get(suite, ()):
             reasons.add(f"{dep_module} (declared integration dependency)")
         entries = []
@@ -249,7 +253,7 @@ def main():
         names = ", ".join(ascii(str(path)).replace("%", "%25") for path in outside_scope)
         print(f"::warning::OCaml paths outside targeted suite selection: {names}",
               file=sys.stderr)
-    print(f"Selected {len(selected)} OCaml suite(s)", file=sys.stderr)
+    print(f"Selected {len(selected)} suite(s)", file=sys.stderr)
     for suite, reasons in selected.items():
         print(f"  {suite}: {', '.join(reasons)}", file=sys.stderr)
     print(",".join(selected))

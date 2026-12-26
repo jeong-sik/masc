@@ -233,13 +233,14 @@ try:
                 patch_dir = config / 'patches'
                 patch_dir.mkdir(exist_ok=True)
                 # A tick has a real producer. A failed port on the same schedule does not.
-                sources = {
-                    'schedule-tick': 'schedule:probe.out.tick',
+                invalid_sources = {
                     'removed-0': 'schedule:probe.out.failed',
                     'removed-1': 'connector:probe.out.received',
                     'removed-2': 'domain:candle.out.paid',
                     'removed-3': 'domain:artifacts.out.published',
+                    'removed-4': 'group:app-builders.out.artifact_published',
                 }
+                sources = {'schedule-tick': 'schedule:probe.out.tick', **invalid_sources}
                 for patch_id, source in sources.items():
                     (patch_dir / f'{patch_id}.toml').write_text(
                         '[patch]\nname = "Jack grammar fixture"\nenabled = false\n'
@@ -279,6 +280,8 @@ try:
                         time.sleep(0.2)
                     request = {'origin': origin, 'workspace': str(workspace), 'output': str(result_dir),
                                'phase': phase, 'sourceSha': args.source_sha}
+                    if phase == 'refusals':
+                        request['invalidPatchIds'] = list(invalid_sources)
                     manifest['stage'] = f'{phase}-browser'
                     # Playwright call logs may contain Cookie/CSRF headers. Never
                     # inherit public CI stdout/stderr, even before JS catch runs.

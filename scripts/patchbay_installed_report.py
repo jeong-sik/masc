@@ -110,8 +110,12 @@ def installation(evidence, number, record, source):
                picture(folder, preset, 'reopened', '저장 후 다시 연 패치')]
     mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
     checks = [
+        observation('서버의 카드·템플릿과 메뉴 항목', preset, 'no-refused-templates',
+                    'server-preset-present', 'menu-matches-catalog'),
+        observation('미리보기와 서버 배선', preset, 'preview-cables-match-template'),
         observation('서버 프리셋과 저장한 배선', preset, 'saved-cables-match-template', 'saved-patch-disabled'),
-        observation('다시 연 배선', preset, 'reopened-cables-match-saved', 'reopened-patch-disabled'),
+        observation('다시 연 배선', preset, 'reopened-drawing-matches-saved',
+                    'reopened-cables-match-saved', 'reopened-patch-disabled'),
         observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
         observation('비활성 예약 연결', restart, 'schedule-tick-accepted', 'schedule-probe-disabled'),
         observation('지원하지 않는 출력 거절', restart, 'unsupported-sources-refused'),

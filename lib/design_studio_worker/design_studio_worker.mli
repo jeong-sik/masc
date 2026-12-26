@@ -18,6 +18,7 @@ module Names = Design_studio_names
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
+module Rounds = Design_studio_rounds
 module State = Design_studio_state
 module Store = Design_studio_store
 module Tools = Design_studio_tools

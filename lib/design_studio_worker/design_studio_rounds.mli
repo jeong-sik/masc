@@ -83,6 +83,9 @@ val waiting : Store.db -> ((t * Yojson.Safe.t) list, string) result
 val newest_of : Store.db -> string -> (int option, string) result
 (** The number of the newest round of a design. *)
 
+val of_design : Store.db -> string -> (t list, string) result
+(** The newest first. *)
+
 val newest : Store.db -> most:int -> (t list, string) result
 (** Of all designs, the newest first. *)
 

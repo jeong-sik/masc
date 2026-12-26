@@ -172,6 +172,9 @@ let newest_of db design =
     (Store.first db "SELECT MAX(round) FROM rounds WHERE design = ?" [ Store.text design ]
        (fun row -> Store.number_or_null_at row 0))
 
+let of_design db design =
+  Store.rows db (select "WHERE design = ? ORDER BY round DESC") [ Store.text design ] of_row
+
 let newest db ~most = Store.rows db (select "ORDER BY rounds.seq DESC LIMIT ?") [ Store.number most ] of_row
 
 let newest_taken db ~most =

@@ -6,6 +6,7 @@ module Question = Design_studio_question
 module Read = Design_studio_read
 module Reply = Design_studio_reply
 module Shape = Argument_shape
+module Show = Design_studio_show
 module Tools = Design_studio_tools
 
 type t = { kit : unit -> Kit.t; guide : string; max_reply_bytes : int }
@@ -17,6 +18,7 @@ let for_a_keeper kit ~guide ~keeper = function
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
   | Look asked -> Look.answer kit ~keeper asked
+  | Show asked -> Show.answer kit ~keeper asked
 
 let wrong why = Error (Reply.Wrong why)
 

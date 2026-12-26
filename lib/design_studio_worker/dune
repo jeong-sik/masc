@@ -39,6 +39,7 @@
   masc.sqlite_file
   masc.string_util
   masc.studio_arrangement_laws
+  masc.time_codec
   masc.tool_types
   mcp_protocol
   mcp_protocol.eio

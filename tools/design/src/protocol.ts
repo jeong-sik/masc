@@ -242,7 +242,12 @@ export interface Answers {
   readonly frames: { readonly frames: readonly string[] }
   /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
   readonly element: { readonly text: string; readonly in?: string }
-  /** `marks` are those of every element that is in both texts, as [before, after]; `edited` are the keys that `differ` will call what was written. */
+  /**
+   * `marks` are those of every element that is both in the text before and in
+   * the one after, as [before, after]: of the sheet, and of each part that was
+   * changed. In the other parts every mark stands for itself. `edited` are the
+   * keys that `differ` will call what was written.
+   */
   readonly edit: {
     readonly sheet: string
     readonly parts: readonly { readonly name: string; readonly text: string }[]

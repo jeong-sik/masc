@@ -471,6 +471,30 @@ let test_superseded_instance_records_leave () = with_fixture (fun clock config d
   check bool "the live instance keeps its actions" true (Sys.file_exists (folder second_actions));
   check string "the live instance is untouched" second (one_live config |> text "instance_id"))
 
+let test_unknown_world_is_an_observation_fault () =
+  with_fixture (fun clock config directory _root _started ->
+    write (Filename.concat directory "observer.toml") (declaration ());
+    ignore (reconcile config directory);
+    await clock (fun () -> match live config with
+      | [entry] -> member "observation_seq" entry |> Yojson.Safe.Util.to_int > 0
+      | _ -> false);
+    let id = text "instance_id" (one_live config) in
+    let path = Filename.concat (Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config))
+      (Lane_addon_store.binding_path id) in
+    let older = "01800000-0000-7000-8000-000000000001"
+    and newer = "01800000-0000-7000-8000-000000000002" in
+    let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
+    let row id fields = `Assoc (("instance_id", `String id) :: List.remove_assoc "instance_id" fields) in
+    let module Retained = Lane_addon_retained_binding in
+    let reading = Retained.split_retained
+      [row older fields; row newer (List.remove_assoc "run_id" fields)] in
+    check int "both ordinary binding records parse" 2 (List.length reading.readable);
+    let observed, faults = Retained.last_observed reading.readable in
+    check (list string) "the older world is still known" [older]
+      (Retained.Installation_map.bindings observed |> List.map (fun (_, (id, _)) -> id));
+    check (list string) "the newer record is visible to the read-failure path" [newer]
+      (List.filter_map (fun (fault : Retained.retained_fault) -> fault.fault_instance) faults))
+
 let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock config directory root _started ->
   let path = Filename.concat directory "broken.toml" in
   write path "id = [";
@@ -1390,6 +1414,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
   test_case "a changed declaration is announced to the rack and the Add-ons screen" `Quick test_a_changed_declaration_is_announced;
   test_case "invalid source and missing package remain repairable" `Quick test_invalid_existing_source_can_be_repaired;
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
+  test_case "an observed binding with an unknown world is a read fault" `Quick test_unknown_world_is_an_observation_fault;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
   test_case "remove deletes a declaration in any state" `Quick test_remove_deletes_a_declaration_in_any_state;
   test_case "remove takes only the revision it names" `Quick test_remove_takes_only_the_revision_it_names;

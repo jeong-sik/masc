@@ -7,9 +7,14 @@ module String_set = Lane_addon_inventory.String_set
    made ([Lane_addon_instance_record.commit_output]), so the instance that
    made it stays until a newer one has observed. *)
 let superseded_count ~now ~(held : Lane_addon_inventory.held) (reading : Lane_addon_retained_binding.retained_reading) =
+  let observations, observation_faults =
+    Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable in
+  let uncertain = List.fold_left (fun ids (fault : Lane_addon_retained_binding.retained_fault) ->
+    match fault.fault_instance with
+    | Some id -> String_set.add id ids
+    | None -> ids) String_set.empty observation_faults in
   let last_observed = Lane_addon_retained_binding.Installation_map.fold
-    (fun _ (instance_id, _) ids -> String_set.add instance_id ids)
-    (Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable) String_set.empty in
+    (fun _ (instance_id, _) ids -> String_set.add instance_id ids) observations uncertain in
   Lane_addon_superseded.plan
     ~now_ms:(Int64.of_float (now *. 1000.))
     ~live:(fun id -> String_set.mem id held.running || String_set.mem id held.recovering

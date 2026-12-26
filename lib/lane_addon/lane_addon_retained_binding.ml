@@ -214,21 +214,25 @@ end)
 (* Instance ids sort by their time, so the greatest that has observed is the
    latest. A record of sequence 0 is of a worker that never observed. *)
 let last_observed bindings =
-  List.fold_left (fun last (binding : retained_binding) ->
+  List.fold_left (fun (last, faults) (binding : retained_binding) ->
     match binding.binding_owner, binding.superseded.Lane_addon_superseded.identity with
     | None, (Lane_addon_superseded.Minted _ | Lane_addon_superseded.Unminted)
-    | Some _, Lane_addon_superseded.Unminted -> last
+    | Some _, Lane_addon_superseded.Unminted -> last, faults
     | Some owner, Lane_addon_superseded.Minted { instance_id; _ } ->
-        let observed =
-          let* run_id = Lane_addon_json.text binding.binding_fields "run_id" in
-          let* _, seq, _ = Lane_addon_store.binding_sequence (`Assoc binding.binding_fields) in
-          Ok (run_id, seq) in
-        match observed with
-        | Ok (run_id, seq) when seq > 0 ->
-            Installation_map.update (run_id, owner.id) (function
-              | Some (latest, _) as kept when String.compare latest instance_id >= 0 -> kept
-              | Some _ | None -> Some (instance_id, seq)) last
-        | Ok _ | Error _ -> last) Installation_map.empty bindings
+        let fields = binding.binding_fields in
+        let fault detail = last, fault_of_fields fields (Record_invalid detail) :: faults in
+        match Lane_addon_store.binding_sequence (`Assoc fields) with
+        | Error detail -> fault detail
+        | Ok (_, 0, _) -> last, faults
+        | Ok (_, seq, _) ->
+            (match Lane_addon_json.text fields "run_id" with
+             | Error detail -> fault detail
+             | Ok run_id ->
+                 let updated = Installation_map.update (run_id, owner.id) (function
+                   | Some (latest, _) as kept when String.compare latest instance_id >= 0 -> kept
+                   | Some _ | None -> Some (instance_id, seq)) last in
+                 updated, faults)) (Installation_map.empty, []) bindings
+
 let authorize_retained_read ~keeper_caller ~bindings ~access json =
   let* fields = Lane_addon_json.object_ json in
   let* id = Lane_addon_json.text fields "instance_id" in

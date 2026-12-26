@@ -259,14 +259,15 @@ let named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~
 let previous_observation ~store ~run_id ~(owner : Lane_addon_retained_binding.configuration_owner) ~max_bytes =
   let* stored = Lane_addon_store.read_bindings store in
   let reading = Lane_addon_retained_binding.split_retained stored.Lane_addon_store.readable in
-  let last = Lane_addon_retained_binding.Installation_map.find_opt (run_id, owner.id)
-    (Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable) in
+  let observations, observation_faults =
+    Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable in
+  let last = Lane_addon_retained_binding.Installation_map.find_opt (run_id, owner.id) observations in
   let may_hold_it (fault : Lane_addon_retained_binding.retained_fault) =
     Lane_addon_retained_binding.owner_concerns ~id:owner.id ~source_path:owner.source_path fault.fault_owner
     && (match last, fault.fault_instance with
         | Some (found, _), Some unreadable -> String.compare unreadable found > 0
         | Some _, None | None, (Some _ | None) -> true) in
-  let faults = reading.Lane_addon_retained_binding.faults
+  let faults = observation_faults @ reading.Lane_addon_retained_binding.faults
     @ List.map Lane_addon_retained_binding.fault_of_unreadable stored.Lane_addon_store.unreadable in
   match List.find_opt may_hold_it faults, last with
   | Some fault, (Some _ | None) -> Error (Lane_addon_retained_binding.blocking_fault_detail fault)

@@ -11,7 +11,7 @@ let shows_logs = function
   | Infra_store.Source_all | Infra_store.Source_logs -> true
   | Infra_store.Source_events -> false
 
-let level_text level = fst (H.log_level_badge level)
+let level_text level = fst (Timeline_text.level_badge level)
 
 (* A narrow bar has room for the chosen source and level only. *)
 let chosen ~lang ~logs ~events (infra : Infra_store.t) =
@@ -57,7 +57,7 @@ let levels (infra : Infra_store.t) =
   else
     List.map
       (fun level ->
-        let text, tone = H.log_level_badge level in
+        let text, tone = Timeline_text.level_badge level in
         pill tone text
           ~active:
             (Option.exists (Wire_infra.equal_log_level level) infra.log_level_filter))

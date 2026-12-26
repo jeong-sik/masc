@@ -50,9 +50,9 @@ let move_settings ~delta ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
   let nav = { m.nav with overlay = Some (Nav.Settings config.active_tab) } in
   ({ m with nav; config }, [])
 
-let move_incidents ~delta ~viewport_rows (m : Model.t) =
+let move_incidents ~delta (m : Model.t) =
   if m.incidents.zoomed then
-    let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
+    let max_scroll = Incident_drawer.max_scroll m in
     ( {
         m with
         incidents = Incidents.move_detail_scroll ~max_scroll ~delta m.incidents;
@@ -61,7 +61,10 @@ let move_incidents ~delta ~viewport_rows (m : Model.t) =
   else
     ( {
         m with
-        incidents = Incidents.move_selection ~viewport_rows ~delta m.incidents;
+        incidents =
+          Incidents.move_selection
+            ~viewport_rows:(Incident_drawer.list_rows m)
+            ~delta m.incidents;
       }
     , [] )
 
@@ -258,7 +261,7 @@ let apply_move ~delta ~viewport_rows (overlay : Nav.overlay) (m : Model.t) dir =
   match overlay with
   | Nav.Palette -> move_palette ~delta m
   | Nav.Settings _ -> move_settings ~delta ~viewport_rows m dir
-  | Nav.Incidents -> move_incidents ~delta ~viewport_rows m
+  | Nav.Incidents -> move_incidents ~delta m
   | Nav.Inline_action _ -> move_inline_action ~delta m dir
   | Nav.Ask_answer -> move_ask_answer m dir
   | Nav.Queue_context tab -> scroll_queue_context ~delta ~tab m dir

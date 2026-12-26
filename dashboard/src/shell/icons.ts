@@ -38,8 +38,10 @@ export type ShellIconName =
   | 'sun'
   | 'moon'
   | 'contrast'
+  | 'palette'
 
 const ICON_PATHS: Readonly<Record<ShellIconName, string>> = Object.freeze({
+  palette: 'M12 2a10 10 0 1 0 0 20c2 0 2.8-1.6 1.9-3.2-1.3-2.2-.5-3.8 2.1-3.8h2c2.7 0 4-1.8 4-4.1C22 6 17 2 12 2ZM7 10h.2M11 6.7h.2M16.2 8h.2M7.6 15h.2',
   timeline: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   lanes: 'M4 6h5v5H4V6Zm11 0h5v5h-5V6Zm0 8h5v5h-5v-5ZM9 8.5h6M12 8.5v8h3',
   observability: 'M2 12h3.5l2-6 4 12 2.5-6H22',

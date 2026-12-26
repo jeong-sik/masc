@@ -6,6 +6,7 @@
  * which makes the look a file of its own.
  */
 
+import { THEMES } from '../../../lib/appearance-names'
 import type { LanesLookPref } from '../../../lib/user-prefs'
 import btop from './btop/small.webp'
 import cult from './cult/small.webp'
@@ -30,7 +31,7 @@ export interface LookEntry {
 
 export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   glass: {
-    name: '유리',
+    name: THEMES.glass.name.ko,
     ground: 'oklch(0.17 0.032 325)',
     ink: 'oklch(0.92 0.03 82)',
     accent: 'oklch(0.83 0.14 78)',
@@ -38,7 +39,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     load: () => import('./glass/index'),
   },
   cult: {
-    name: '촛불',
+    name: THEMES.cult.name.ko,
     ground: 'oklch(0.202 0.063 325)',
     ink: 'oklch(0.937 0.046 82)',
     accent: 'oklch(0.717 0.181 13)',
@@ -46,7 +47,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     load: () => import('./cult/index'),
   },
   btop: {
-    name: '터미널',
+    name: THEMES.btop.name.ko,
     ground: 'oklch(0.141 0.002 17)',
     ink: 'oklch(0.907 0.021 79)',
     accent: 'oklch(0.894 0.072 85)',
@@ -54,7 +55,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     load: () => import('./btop/index'),
   },
   machine: {
-    name: '기계',
+    name: THEMES.machine.name.ko,
     ground: 'oklch(0.977 0.013 87)',
     ink: 'oklch(0.323 0.018 67)',
     accent: 'oklch(0.513 0.197 30)',
@@ -62,7 +63,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     load: () => import('./machine/index'),
   },
   ink: {
-    name: '먹',
+    name: THEMES.ink.name.ko,
     ground: 'oklch(0.926 0.017 88)',
     ink: 'oklch(0.235 0.011 61)',
     accent: 'oklch(0.476 0.164 30)',

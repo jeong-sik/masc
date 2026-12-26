@@ -179,6 +179,7 @@ export function NavRail(): ReactElement {
             <${ConnectorTimelineLink} key="keeper-connectors" placement=${expanded ? 'rail' : 'compact'} active=${timelineActive} />
           `]
         })}
+        ${expanded && html`<div className="dl-vignette" aria-hidden="true" />`}
       </div>
 
       <div className="ap-rail-footer" role="group" aria-label="시스템">

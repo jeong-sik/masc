@@ -1,0 +1,130 @@
+/* All interactive elements stay in their original layout. The rail picture
+   shares spare space with the navigation, so a short screen can shrink it to zero. */
+.dl-vignette {
+  display: none;
+}
+
+:root[data-dashboard-look] .ap-shell {
+  isolation: isolate;
+  background-image: var(--look-paper);
+}
+
+:root[data-dashboard-look] .ap-main,
+:root[data-dashboard-look] .kp-root {
+  background-color: transparent;
+}
+
+/* The wide illustration sits behind the workspace, never over a document or
+   a canvas. The edge fades into the same paper at any aspect ratio. */
+:root[data-dashboard-look] .ap-stage::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 0 0 auto auto;
+  width: min(72%, 68rem);
+  aspect-ratio: 3 / 1;
+  background: var(--look-panorama) right top / cover no-repeat;
+  mask-image: linear-gradient(to left, black 24%, transparent 100%),
+    linear-gradient(black, transparent 99%);
+  mask-composite: intersect;
+  opacity: 0.26;
+}
+
+:root[data-dashboard-look] .dl-vignette {
+  display: block;
+  pointer-events: none;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 15rem;
+  margin-top: auto;
+  background: var(--look-vignette) center bottom / contain no-repeat;
+}
+
+:root[data-dashboard-look] :is(.ap-topbar, .ap-mobile-bar) {
+  background-image: var(--look-rule), var(--look-panel);
+  background-position: left bottom, center;
+  background-size: 100% var(--sp-0), cover;
+  background-repeat: no-repeat;
+}
+
+:root[data-dashboard-look] .ap-mobile-bar {
+  background-position: left top, center;
+}
+
+:root[data-dashboard-look] :is(.ap-rail, .ap-mobile-subtabs, .ap-more-sheet, .ap-fast-panel, .ap-l2-bar) {
+  background-image: var(--look-panel);
+}
+
+:root[data-dashboard-look] .ap-shell:not([data-window-focused="false"])
+  :is(.ap-rail-item, .ap-subtab, .ap-mobile-tab).is-active {
+  background-image: var(--look-active);
+  color: var(--fg-1);
+}
+
+:root[data-dashboard-look] .dl-trigger .ap-icon {
+  color: var(--brass-1);
+}
+
+:root[data-dashboard-look] :is(
+  .dl-heading h2, .ap-workspace-title, .ap-card-title, .ln-hero-title, .ln-spotlight-title,
+  .kp-hero-name, .wk-heading, .wk-section-title, .kn-heading, .kn-section-title,
+  .pulse-header h1, .ov-head h1, .set-page-head h1, .mdl-head h1, .rp-head-title
+) {
+  font-family: var(--look-heading);
+}
+
+/* The two sides of the header contain controls. Leave those on the surface
+   colour and let the illustration show through the space between them. */
+:root[data-dashboard-look] :is(.ln-hero, .kp-hero:not([data-compact="true"])) {
+  background-image:
+    linear-gradient(90deg, var(--bg-2) 29%, color-mix(in oklch, var(--bg-2) 42%, transparent) 50%, var(--bg-2) 74%),
+    var(--look-panorama);
+  background-position: center;
+  background-size: 100% 100%, 50% auto;
+  background-repeat: no-repeat;
+}
+
+/* Keep the artwork quiet on phones, where a header can span several rows. */
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-stage::before {
+  width: 100%;
+  opacity: 0.18;
+}
+
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] :is(.ln-hero, .kp-hero) {
+  background-image: var(--look-panel);
+}
+
+/* Lists, editing panes, and the headers of shared overlays. A surface keeps its
+   own fill, so warning colours, selected rows and sticky headers stay opaque. */
+:root[data-dashboard-look] :is(
+  .md-master, .md-detail, .wk-toolbar, .kn-toolbar, .kn-pane-head,
+  .kp-roster, .kp-card, .kp-msg, .kp-live-turn-card, .kp-activity-group,
+  .ln-spotlight, .ln-spot-card, .ln-filter-bar, .pb-header,
+  .pulse-card, .mdl-card, .wka-card, .ov-kpi, .qo-card, .hst-card, .set-panel,
+  .ap-card, .ap-popover, .ap-cmdk-input-row, .ap-cmdk-foot, .qpeek-head, .ap-toast,
+  .dl-gallery, .dl-heading, .up-preview-card
+) {
+  background-image: var(--look-panel);
+}
+
+:root[data-dashboard-look] :is(
+  .ap-card, .ln-hero, .ln-spotlight, .kp-card, .pulse-card, .wka-card,
+  .ov-kpi, .set-panel, .ap-popover, .dl-gallery
+):not(:focus-within) {
+  box-shadow: var(--look-shadow);
+}
+
+:root[data-dashboard-look] :is(.ap-rail-brand, .ap-rail-footer, .qpeek-head) {
+  border-color: var(--line-2);
+}
+
+/* Paper and ink remain legible without translucency or the decorative layer. */
+@media (prefers-reduced-transparency: reduce), print {
+  :root[data-dashboard-look] .ap-stage::before,
+  :root[data-dashboard-look] .dl-vignette { display: none; }
+
+  :root[data-dashboard-look] :is(.ln-hero, .kp-hero:not([data-compact="true"])) {
+    background-image: none;
+  }
+}

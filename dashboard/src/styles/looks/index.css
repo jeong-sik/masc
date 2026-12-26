@@ -1,0 +1,40 @@
+@import './gallery.css';
+@import './glass/theme.css';
+@import './cult/theme.css';
+@import './btop/theme.css';
+@import './machine/theme.css';
+@import './ink/theme.css';
+@import './surfaces.css';
+@import './motion.css';
+
+/* Keep the asset URLs out of the Lanes scene chunks. The browser requests an
+   image only when a visible surface uses it, including a sample in the picker. */
+:root[data-dashboard-look="glass"], [data-theme-option="glass"] {
+  --look-panorama: url('./glass/panorama.svg?no-inline');
+  --look-vignette: url('./glass/vignette.svg?no-inline');
+  --look-arrival: dl-prism;
+}
+
+:root[data-dashboard-look="cult"], [data-theme-option="cult"] {
+  --look-panorama: url('./cult/panorama.svg?no-inline');
+  --look-vignette: url('./cult/vignette.svg?no-inline');
+  --look-arrival: dl-kindle;
+}
+
+:root[data-dashboard-look="btop"], [data-theme-option="btop"] {
+  --look-panorama: url('./btop/panorama.svg?no-inline');
+  --look-vignette: url('./btop/vignette.svg?no-inline');
+  --look-arrival: dl-scan;
+}
+
+:root[data-dashboard-look="machine"], [data-theme-option="machine"] {
+  --look-panorama: url('./machine/panorama.svg?no-inline');
+  --look-vignette: url('./machine/vignette.svg?no-inline');
+  --look-arrival: dl-latch;
+}
+
+:root[data-dashboard-look="ink"], [data-theme-option="ink"] {
+  --look-panorama: url('./ink/panorama.svg?no-inline');
+  --look-vignette: url('./ink/vignette.svg?no-inline');
+  --look-arrival: dl-brush;
+}

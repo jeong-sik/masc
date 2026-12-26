@@ -13,7 +13,6 @@ type t =
   | Lsp  (** language servers *)
   | Typesafeai  (** the TypeSafeAI lane's destinations *)
   | Skills  (** skill sources *)
-  | Fusion  (** Fusion presets and seats *)
   | Keeper_readers  (** who reads an Operator Keeper besides an Admin session *)
   | Voice  (** voice endpoints and keeper voices *)
   | Tui  (** picks the TUI keeps *)

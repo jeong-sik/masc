@@ -200,6 +200,7 @@ val refresh_tools :
 val attached_tools_json :
   ?request_authority:Server_request_authority.authority ->
   base_path:string ->
+  reads_keeper:(string -> bool) ->
   keeper:string ->
   unit ->
   Yojson.Safe.t
@@ -224,7 +225,15 @@ val attached_tools_json :
     [gh] login, and is the host of that login.
 
     A provider declared [callback = "loopback"] or [callback = "https"]
-    carries its own [callback: {kind: "loopback" | "https", url | problem}]. *)
+    carries its own [callback: {kind: "loopback" | "https", url | problem}].
+
+    [reads_keeper] says whose private records the reader may read. The other
+    Keepers named here, those attached to the same provider ([also_on]) and
+    those that use a shared login, are only the ones it admits, so an empty
+    list does not say that nobody else holds it. A shared login whose users
+    cannot be read has a [problem] instead of [keepers]. The reason is only
+    logged, because it names the Keeper whose record does not read. The caller
+    has judged [keeper] itself. *)
 
 val redirect_uri_for :
   ?request_authority:Server_request_authority.authority ->

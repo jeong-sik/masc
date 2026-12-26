@@ -330,7 +330,7 @@ let test_an_account_files_its_own_app_beside_the_default () =
   check Alcotest.(list string) "a Keeper's service row lists them too"
     [ "default:on_file"; "work:on_file" ]
     (apps_in_rows ~key:"provider"
-       (Oauth.attached_tools_json ~base_path ~keeper:"alpha" ())
+       (Oauth.attached_tools_json ~base_path ~reads_keeper:(Fun.const true) ~keeper:"alpha" ())
        "googledrive")
 
 (* The default account is listed even with no app, so a screen can say the
@@ -898,7 +898,9 @@ let test_listings_expose_client_group () =
     | _ -> None
   in
   let decls = Oauth.declarations_json ~base_path () in
-  let attached = Oauth.attached_tools_json ~base_path ~keeper:"alpha" () in
+  let attached =
+    Oauth.attached_tools_json ~base_path ~reads_keeper:(Fun.const true) ~keeper:"alpha" ()
+  in
   List.iter
     (fun id ->
       (match find_row "id" id decls with

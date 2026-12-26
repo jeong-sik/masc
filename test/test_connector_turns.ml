@@ -361,7 +361,7 @@ let test_the_closing_text_follows_the_last_tool_call () =
 
 (* {1 What woke a turn} *)
 
-let insert_schedule ws ~schedule_id ~title =
+let insert_schedule ?(wakes = "alpha") ws ~schedule_id ~title =
   let operator : Schedule_domain.actor =
     { id = "op-1"; kind = Schedule_domain.Human_operator; display_name = None }
   in
@@ -374,7 +374,7 @@ let insert_schedule ws ~schedule_id ~title =
             [ "kind", `String Schedule_supported_kinds.keeper_wake
             ; ( "body"
               , `Assoc
-                  ([ "keeper_name", `String "alpha"; "message", `String "look around" ] @ title) )
+                  ([ "keeper_name", `String wakes; "message", `String "look around" ] @ title) )
             ])
       ~source:Schedule_domain.Operator_request ()
     |> ok "schedule request"
@@ -1375,6 +1375,34 @@ let test_a_reader_sees_only_the_keepers_it_may_read () =
   | errors -> Alcotest.failf "%d errors instead of one" (List.length errors)
 ;;
 
+(* A schedule can be pointed at another Keeper after it woke this one. Its
+   title is then the other's, whom a reader of this turn may not read. *)
+let test_a_schedule_is_titled_for_the_keeper_it_wakes_now () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (persisted ws) [ "alpha"; "beta" ];
+  let title = "Count the herons at four" in
+  insert_schedule ws ~schedule_id:"sched-1" ~wakes:"beta" ~title:(Some title);
+  finished ws "alpha" ~closes:1 1 ~stimuli:[ by_schedule "sched-1" ];
+  finished ws "beta" ~closes:2 1 ~stimuli:[ by_schedule "sched-1" ];
+  List.iter
+    (fun (keeper, expected) ->
+      let page =
+        query ws ~reads_keeper:(String.equal keeper) ~variables:[ "first", `Int 5 ] page_query
+        |> answered (keeper ^ "'s page")
+      in
+      match nodes page with
+      | [ turn ] ->
+        Alcotest.(check string) (keeper ^ "'s turn names the schedule") "sched-1"
+          (text_of (path [ "cause"; "scheduleId" ] turn));
+        Alcotest.(check (option string)) (keeper ^ "'s turn and the title") expected
+          (Yojson.Safe.Util.to_string_option (path [ "cause"; "title" ] turn));
+        Alcotest.(check bool) (keeper ^ "'s page holds the title") (Option.is_some expected)
+          (Astring.String.is_infix ~affix:title (Yojson.Safe.to_string page))
+      | turns -> Alcotest.failf "%s: %d turns instead of one" keeper (List.length turns))
+    [ "alpha", None; "beta", Some title ]
+;;
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "connector_turns"
@@ -1426,6 +1454,8 @@ let () =
             test_a_thing_that_is_gone_leaves_the_page_whole
         ; case "a reader sees only the Keepers it may read"
             test_a_reader_sees_only_the_keepers_it_may_read
+        ; case "a schedule is titled for the Keeper it wakes now"
+            test_a_schedule_is_titled_for_the_keeper_it_wakes_now
         ] )
     ]
 ;;

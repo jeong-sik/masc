@@ -217,8 +217,8 @@ let make_cause_typ ~task ~board_post =
            ; Schema.field "title"
                ~doc:
                  "The title of the schedule's wake as it is now, its secrets replaced. \
-                  Null when it was given none, when the schedule is gone and when the \
-                  schedule store could not be read."
+                  Null when it was given none, when the schedule is gone or now wakes \
+                  another Keeper, and when the schedule store could not be read."
                ~typ:Schema.string
                ~args:Arg.[]
                ~resolve:(fun _ ((_ : string), title) -> title)

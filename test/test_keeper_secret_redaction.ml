@@ -208,6 +208,7 @@ let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
       ~keeper_name
   in
   let direct () = R.snapshot ~base_path:base ~keeper_name in
+  let turn_start () = R.snapshot_waiting ~base_path:base ~keeper_name in
   let first = direct () in
   let jobs_before = listing_jobs () in
   Alcotest.(check bool) "unchanged files give the snapshot this domain holds" true
@@ -222,6 +223,11 @@ let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
     (R.redact_text rebuilt ("b=" ^ second_secret)) second_secret;
   Alcotest.(check bool) "both forms hold one snapshot" true
     (R.For_testing.shares_compiled_patterns rebuilt (direct ()));
+  let jobs_before = listing_jobs () in
+  Alcotest.(check bool) "a turn start is given that snapshot too" true
+    (R.For_testing.shares_compiled_patterns rebuilt (turn_start ()));
+  Alcotest.(check int) "a turn start lists the files in one pool job" 1
+    (listing_jobs () - jobs_before);
   let jobs_before = listing_jobs () in
   let stdout, _, _ =
     Execute.redact_execute_output ~base_path:base ~keeper_name

@@ -129,7 +129,7 @@ let let_observers_take = Eio.Fiber.yield
 
 let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
     ~first_seq ?now ~journals () =
-  let journal_redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let journal_redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
   let projection_mode = operation_wire_projection_mode_of_channel continuation_channel in
   (* Only the bus's recorder touches this, one batch at a time, after every
      member journal holds the batch. *)
@@ -369,7 +369,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
              | Keeper_continuation_channel.Gate _ ->
                fork_adapter (fun () ->
                  let redaction =
-                   Keeper_secret_redaction.snapshot
+                   Keeper_secret_redaction.snapshot_waiting
                      ~base_path:(Mcp_server.workspace_config state).base_path
                      ~keeper_name
                  in

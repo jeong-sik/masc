@@ -542,7 +542,7 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission ~state ~cloc
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in
   let keeper_name = payload.name in
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
   let generation = publish_start events ~run_id ~thread_id ~message_id ~batch_binding payload in
   let rows =
     Rows.create ~base_path ~keeper_name ~operation_id:submission.operation_id

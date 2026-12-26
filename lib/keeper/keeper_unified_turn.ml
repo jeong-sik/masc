@@ -563,7 +563,7 @@ let run_keeper_cycle
                let preview = Keeper_turn_preview.reset ~base_path:config.base_path ~keeper_name:meta.name ~execution_scope:None
                  ~turn_ref:(Some preparation_turn_ref)
                  ~now:(Time_compat.now ())
-                 ~redaction:(Keeper_secret_redaction.snapshot ~base_path:config.base_path
+                 ~redaction:(Keeper_secret_redaction.snapshot_waiting ~base_path:config.base_path
                    ~keeper_name:meta.name) in
                let start_reasons =
                  match turn_decision.verdict with

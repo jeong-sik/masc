@@ -235,7 +235,7 @@ let run_turn
       ~execution_scope:(Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
       ~turn_ref:None
       ~now:(Time_compat.now ())
-      ~redaction:(Keeper_secret_redaction.snapshot ~base_path:config.base_path
+      ~redaction:(Keeper_secret_redaction.snapshot_waiting ~base_path:config.base_path
                     ~keeper_name:meta.name)) in
   (* Section 1: Setup — sanitize input, build context, compose prompt. *)
   (* Who sent the message this turn answers. *)

@@ -1,0 +1,103 @@
+.music-studio .ms-document > .ms-transport {
+  flex: none;
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+}
+.music-studio .ms-document.is-scoring .ms-edit-zone {
+  flex: 1 0 24rem;
+}
+.ms-document.is-scoring .ms-arrangement { order: 3; border-top: 1px solid var(--line-2) }
+.ms-document.is-scoring .ms-editor { min-height: 16rem }
+.ms-document.is-scoring .ms-inspector { flex: none }
+.ms-document.is-scoring .ms-editor-bar { flex: none }
+.ms-collaboration {
+  min-width: 0;
+  flex: none;
+  background: var(--bg-1);
+}
+.ms-collaboration:not(:has(details[open]:not([hidden]))) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.ms-collaboration:not(:has(details[open]:not([hidden]))) > :not(:has(> [hidden])) {
+  flex: 1 1 auto;
+}
+.ms-collaboration > div:has(> details[hidden]) { display: none }
+.ms-collaboration summary { white-space: normal }
+.ms-score-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  padding: 5px 9px;
+  flex: none;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--bg-2);
+}
+.ms-score-tools output { color: var(--fg-2); font-size: 12px; font-variant-numeric: tabular-nums }
+.ms-score-tools [data-tool=scope] {
+  display: inline-grid;
+  place-content: center;
+  min-width: 4.25rem;
+  padding-inline: 6px;
+  color: var(--brass-1);
+  white-space: nowrap;
+}
+.music-studio .ms-score-tools :is(button,summary,input,select) {
+  min-height: 25px;
+  font-size: 12px;
+  padding: 3px 7px;
+}
+.ms-score-tools .ms-popover > div {
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: min(22rem, 82cqi);
+  line-height: 1.55;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.ms-score-tools :is(form, .ms-tuning > div) { display: flex; align-items: center; justify-content: space-between; gap: 5px }
+.ms-score-tools :is(input[type=number],select[data-tool=unit]) { width: 4.5rem; font-variant-numeric: tabular-nums }
+.ms-score-tools .ms-tuning { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line-2) }
+.ms-score-tools .ms-tuning > label { display: grid }
+.ms-score-tools .ms-tuning > output { font-family: var(--font-mono, monospace) }
+.ms-score-tools .ms-tuning > div { flex-wrap: wrap }
+.ms-score-tools .ms-score-help > div { left: auto; right: 0; width: 19rem }
+.ms-score-tools [data-tool=loop][aria-pressed=true], .ms-note-palette [aria-pressed=true] {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--brass-1);
+}
+.ms-note-palette { display: flex; align-items: stretch; gap: 2px; margin-inline-start: auto }
+.music-studio .ms-note-palette button {
+  font: normal 22px/1 'MASC Bravura';
+  padding: 4px 2px 1px;
+  min-width: 30px;
+  height: 29px;
+  background-color: transparent;
+  border-color: transparent;
+}
+.music-studio .ms-note-palette button[aria-pressed=true] {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+}
+.ms-document .ms-score-tools .ms-popover > div { z-index: 4 }
+@container (max-width: 840px) {
+  .ms-document .ms-score-tools { position: relative }
+  .ms-document .ms-score-tools .ms-popover { position: static }
+  .ms-document .ms-score-tools .ms-popover > div { left: 8px; right: auto; box-sizing: border-box }
+  .ms-document .ms-score-tools .ms-score-help > div { left: auto; right: 8px }
+  .ms-score-tools form { flex-wrap: wrap }
+  .music-studio .ms-document > .ms-transport { position: static }
+  .music-studio .ms-document.is-scoring .ms-edit-zone { flex-basis: auto }
+  .music-studio .ms-document.is-scoring .ms-score-surface { min-height: 18rem }
+  .ms-document.is-scoring .ms-editor { min-height: 23rem }
+}
+@container (max-width: 480px) {
+  .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
+  .ms-score-tools .ms-tuning > div { display: grid }
+  .ms-note-palette { margin-inline-start: 0 }
+  .music-studio .ms-note-palette button { min-width: 26px }
+}

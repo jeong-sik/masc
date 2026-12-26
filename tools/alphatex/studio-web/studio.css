@@ -1,3 +1,8 @@
+@import './score-surface.css';
+@import './score-tools.css';
+@import './composition.css';
+@import './score-coach.css';
+
 .wk-music > div:last-child { display:flex; flex:1 0 auto; min-height:0; min-width:0 }
 .music-studio {
   --track-width:clamp(166px,17vw,232px);
@@ -44,7 +49,7 @@
 .ms-keeper-actions {justify-content:flex-end}
 .ms-keeper [role=status]:empty {display:none}
 .ms-library label,.ms-add label {display:grid;gap:4px}
-.ms-library form {display:flex;gap:4px}
+.ms-library form {display:flex;gap:4px;flex-wrap:wrap}
 .ms-library form input {width:9rem}
 .ms-files button {text-align:left;border-color:transparent;background:transparent}
 .ms-message:not(:empty){padding:8px 12px;color:var(--warn-fg);background:var(--warn-soft);border-bottom:1px solid var(--warn-border);font-size:13px}
@@ -61,7 +66,7 @@
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}
 .ms-start-library button {border:0;text-align:left;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ms-document {display:flex;flex:1;min-height:0;flex-direction:column}
+.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
 .ms-transport {min-height:49px;gap:12px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
 .ms-controls,.ms-group,.ms-view-tabs {gap:1px}
 .ms-controls button {background:var(--bg-1);height:30px}
@@ -276,6 +281,7 @@
 .ms-proposal-body form label {display:grid;gap:3px}
 .ms-proposal-body output {padding-block:6px;color:var(--fg-1)}
 .ms-phrase-prompt {flex:1;min-width:min(100%,16rem)}
+.ms-phrase-prompt textarea {font:inherit;border:1px solid var(--line-2);border-radius:3px;background:var(--bg-1);padding:5px 8px;color:var(--fg-1);resize:vertical}
 .ms-proposal-list select {max-width:min(26rem,60vw)}
 .ms-proposal-body [data-k=detail]{margin-bottom:5px;overflow-wrap:anywhere}
 .ms-proposal-body [role=status]:empty{display:none}

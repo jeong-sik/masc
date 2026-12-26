@@ -465,9 +465,12 @@ let test_streams_and_d4_elevations () =
   check_verdict "account Worker can read the published catalog" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.worker_session catalog);
   let schedule =
-    Cmd.Post_schedule_create
-      { keeper_name = "alpha"; message = "Scheduled wake"; first_due_in_sec = 60;
-        repeat = Wire_schedules.Repeat_once }
+    match
+      Wire_schedules.make_schedule_create ~keeper_name:"alpha" ~message:"Scheduled wake"
+        ~first_due_in_sec:(Some 60) ~repeat:Wire_schedules.One_shot
+    with
+    | Ok request -> Cmd.Post_schedule_create request
+    | Error detail -> Alcotest.fail (Say.resolve Say.Lang_en detail)
   in
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed
     (Rbac_policy.decide_post Rbac.worker_session schedule);

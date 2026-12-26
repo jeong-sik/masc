@@ -307,16 +307,23 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new
-   Schedule form, `x` opens Task cancel modal, `h` / `X` opens harness overrule
+   Task form, `x` opens Task cancel modal, `h` / `X` opens harness overrule
    modal).
 3. **Schedules**: dedicated 1st-class scheduled automations list (always
    reachable even when tasks or schedules are empty; `n` opens new Schedule
    form).
-   - Schedule form: target Keeper, repeat (`once`, or `every` with a delay
-     such as `every 30m`), first run delay (`90s`, `10m`, `2h`, `1d`), and the
-     prompt the Keeper is woken with. A repeat or delay in any other form keeps
-     the form open with an error. Daily and cron schedules are created with
-     `masc_schedule_create`, not from this form.
+   - Choose the Keeper and write the prompt it should receive.
+   - For `once` or `every 30m`, set **First run in** to a positive delay
+     such as `90s`, `10m`, `2h` or `1d`. The delay starts when the server
+     receives the request.
+   - For a daily wake, enter `daily 09:00 Asia/Seoul`. Seconds are optional,
+     as in `daily 09:00:30 +09:00`. For weekdays at 9 a.m. in Seoul, enter
+     `cron 0 9 * * 1-5 KST`. The five fields are minute, hour, day of month,
+     month and day of week. End either rule with a fixed time zone such as
+     `UTC`, `KST`, `Asia/Seoul` or `+09:00`.
+   - Leave **First run in** blank for the next matching daily or cron time.
+     Enter a delay to override the first wake only. Invalid input leaves the
+     form open for correction.
 4. **Inbox** (Action Inbox): unified operator triage queue (see
    [Approvals](#approvals) below).
 5. **Candle & Scorecard**: fleet Candle ledger (`Query.candleLedger`),

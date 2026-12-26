@@ -767,35 +767,92 @@ let decode_schedule_history (query : schedule_history_query) json =
         in
         Ok { request; runs; prior_runs; retention = Some retention }
 
-type schedule_repeat =
-  | Repeat_once
-  | Repeat_every of { interval_sec : int }
+type schedule_repeat = Schedule_recurrence.recurrence =
+  | One_shot
+  | Interval of { interval_sec : int }
+  | Daily of { hour : int; minute : int; second : int; timezone : string }
+  | Cron of { expression : string; timezone : string }
 
 type schedule_create_request = {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int;
+  first_due_in_sec : int option;
   repeat : schedule_repeat;
 }
 
-(* The route validates the body against the [masc_schedule_create] tool
-   schema, which takes no other field (config/tools/masc_schedule_create.toml).
-   The first due time is a delay, so it counts from the server's clock and
-   not the terminal's. *)
+let recurrence_error_say =
+  let say = Masc_tui_core.Say.make in
+  function
+  | Schedule_recurrence.Nonpositive_interval ->
+      say ~ko:"반복 간격은 1초 이상으로 적으세요."
+        ~en:"Set a repeat interval of at least one second."
+  | Schedule_recurrence.Hour_out_of_range ->
+      say ~ko:"시는 00부터 23까지 입력하세요." ~en:"Use an hour from 00 to 23."
+  | Schedule_recurrence.Minute_out_of_range ->
+      say ~ko:"분은 00부터 59까지 입력하세요." ~en:"Use minutes from 00 to 59."
+  | Schedule_recurrence.Second_out_of_range ->
+      say ~ko:"초는 00부터 59까지 입력하세요." ~en:"Use seconds from 00 to 59."
+  | Schedule_recurrence.Unsupported_timezone ->
+      say ~ko:"시간대는 UTC, KST, Asia/Seoul, +09:00처럼 적으세요."
+        ~en:"Use a fixed time zone like UTC, KST, Asia/Seoul or +09:00."
+  | Schedule_recurrence.Invalid_cron _ ->
+      say ~ko:"숫자와 간격을 확인하세요. 예) cron */15 9-17 * * 1-5 KST"
+        ~en:"Check values and steps. Try cron */15 9-17 * * 1-5 KST."
+  | Schedule_recurrence.Impossible_date ->
+      say ~ko:"해당하는 날짜가 없습니다. 월과 일을 확인하세요."
+        ~en:"No date matches. Check the month and day."
+
+let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
+  let* repeat =
+    Schedule_recurrence.check_recurrence repeat |> Result.map_error recurrence_error_say
+  in
+  let* () =
+    match first_due_in_sec with
+    | Some delay ->
+        if delay > 0 then Ok ()
+        else
+          Error
+            (Masc_tui_core.Say.make ~ko:"첫 실행까지의 시간은 1초 이상이어야 합니다."
+               ~en:"The first delay must be at least one second.")
+    | None -> (
+        match repeat with
+        | Daily _ | Cron _ -> Ok ()
+        | One_shot | Interval _ ->
+            Error
+              (Masc_tui_core.Say.make
+                 ~ko:"once와 every는 첫 실행까지의 시간을 10m처럼 적으세요."
+                 ~en:"Enter a first delay such as 10m for once or every."))
+  in
+  Ok { keeper_name; message; first_due_in_sec; repeat }
+
 let encode_schedule_create (req : schedule_create_request) =
-  let recurrence =
+  let due =
+    match req.first_due_in_sec with
+    | None -> []
+    | Some seconds -> [ ("due_in_sec", `Int seconds) ]
+  in
+  let settings =
     match req.repeat with
-    | Repeat_once -> [ ("recurrence_kind", `String "one_shot") ]
-    | Repeat_every { interval_sec } ->
+    | One_shot -> []
+    | Interval { interval_sec } ->
+        [ ("recurrence_interval_sec", `Int interval_sec) ]
+    | Daily { hour; minute; second; timezone } ->
         [
-          ("recurrence_kind", `String "interval");
-          ("recurrence_interval_sec", `Int interval_sec);
+          ("recurrence_hour", `Int hour);
+          ("recurrence_minute", `Int minute);
+          ("recurrence_second", `Int second);
+          ("recurrence_timezone", `String timezone);
+        ]
+    | Cron { expression; timezone } ->
+        [
+          ("recurrence_cron", `String expression);
+          ("recurrence_timezone", `String timezone);
         ]
   in
   `Assoc
     ([
        ("keeper_name", `String req.keeper_name);
        ("message", `String req.message);
-       ("due_in_sec", `Int req.first_due_in_sec);
+       ("recurrence_kind", `String (Schedule_recurrence.recurrence_kind_to_string req.repeat));
      ]
-    @ recurrence)
+    @ due @ settings)

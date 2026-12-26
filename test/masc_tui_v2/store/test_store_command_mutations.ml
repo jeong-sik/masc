@@ -504,8 +504,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     | Some md -> Option.is_some md.error
     | None -> false);
 
-  (* Schedule form -> the masc_schedule_create fields: a Keeper wake, one
-     delay as its due input, and the repeat it reads. *)
   let fill_modal values (m : Model.t) =
     match m.inline_modal with
     | None -> Alcotest.fail "expected an open modal"
@@ -520,54 +518,79 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         in
         { m with inline_modal = Some { md with fields } }
   in
-  let _, cmds_sched =
-    step
-      (fill_modal
-         [
-           ("keeper", "alpha");
-           ("first_run_in", "10m");
-           ("prompt", "Check the queue");
-         ]
-         m_sched_modal)
-      (key Keymap.Input.Enter)
+  let submit_schedule ?repeat delay =
+    let edit event model =
+      let next, commands = step model event in
+      match posted_requests commands with
+      | [] -> next
+      | _ -> Alcotest.fail "editing a schedule posted before Enter"
+    in
+    let tab = edit (key Keymap.Input.Tab) in
+    let type_text text model =
+      String.fold_left
+        (fun m ch -> edit (char_key (String.make 1 ch)) m)
+        model text
+    in
+    let recurrence = m_sched_modal |> type_text "alpha" |> tab in
+    let chosen =
+      match repeat with
+      | None -> recurrence
+      | Some value ->
+          recurrence |> edit (char_key ~ctrl:true "u") |> type_text value
+    in
+    let ready =
+      chosen |> tab |> type_text delay |> tab |> type_text "Check the queue"
+    in
+    step ready (key Keymap.Input.Enter)
   in
-  Alcotest.(check bool) "Schedule form posts keeper_name, message, delay and repeat"
-    true
-    (has_cmd
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_schedule_create
-                   {
-                     keeper_name = "alpha";
-                     message = "Check the queue";
-                     first_due_in_sec = 600;
-                     repeat = Wire_schedules.Repeat_every { interval_sec = 3600 };
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       cmds_sched);
-  let m_sched_bad, cmds_sched_bad =
-    step
-      (fill_modal
-         [
-           ("keeper", "alpha");
-           ("recurrence", "hourly");
-           ("first_run_in", "10m");
-           ("prompt", "Check the queue");
-         ]
-         m_sched_modal)
-      (key Keymap.Input.Enter)
+  let submitted ?repeat delay expected_time expected_repeat =
+    let _, commands = submit_schedule ?repeat delay in
+    match posted_requests commands with
+    | [ Cmd.Post_schedule_create request ] ->
+        Alcotest.(check string) "who wakes" "alpha" request.keeper_name;
+        Alcotest.(check string) "wake payload" "Check the queue" request.message;
+        Alcotest.(check (option int)) "first delay" expected_time
+          request.first_due_in_sec;
+        Alcotest.(check bool) "the form submits the chosen recurrence" true
+          (request.repeat = expected_repeat)
+    | _ -> Alcotest.fail "expected one schedule submission"
   in
-  Alcotest.(check int) "Schedule form posts nothing for a repeat it cannot read" 0
-    (List.length (posted_bodies cmds_sched_bad));
-  Alcotest.(check bool) "Schedule form stays open with an error" true
-    (match m_sched_bad.inline_modal with
-    | Some md -> Option.is_some md.error
-    | None -> false);
+  submitted "10m" (Some 600) (Wire_schedules.Interval { interval_sec = 3600 });
+  submitted ~repeat:"once" "90s" (Some 90) Wire_schedules.One_shot;
+  submitted ~repeat:"daily 09:15 Asia/Seoul" "" None
+    (Wire_schedules.Daily
+       { hour = 9; minute = 15; second = 0; timezone = "Asia/Seoul" });
+  submitted ~repeat:"DAILY 23:00:05 +05:30" "1d" (Some 86400)
+    (Wire_schedules.Daily
+       { hour = 23; minute = 0; second = 5; timezone = "+05:30" });
+  submitted ~repeat:"cron 0,30  9-17 * * 1-5 KST" "" None
+    (Wire_schedules.Cron { expression = "0,30 9-17 * * 1-5"; timezone = "KST" });
+  List.iter
+    (fun (repeat, delay) ->
+      let after, commands = submit_schedule ~repeat delay in
+      let label = repeat ^ " / " ^ delay in
+      Alcotest.(check bool) (label ^ " sends no request") true
+        (posted_requests commands = []);
+      match after.inline_modal with
+      | Some md ->
+          Alcotest.(check bool) (label ^ " stays editable with an error") true
+            (Option.is_some md.error && not md.submitting);
+          Alcotest.(check string) (label ^ " preserves the entry") repeat
+            (Modal_form.modal_field_value ~key:"recurrence" md)
+      | None -> Alcotest.fail (label ^ " closed the form"))
+    [
+      ("hourly", "10m");
+      ("once", "");
+      ("every 1h", "");
+      ("daily 09:00", "");
+      ("daily 09:0 KST", "");
+      ("daily 24:00 KST", "");
+      ("daily 10:00 Europe/London", "");
+      ("daily 10:00 UTC", "0s");
+      ("cron 0 9 * * UTC", "");
+      ("cron 0 9 31 2 * UTC", "");
+      ("cron */0 9 * * 1-5 KST", "");
+    ];
 
   (* Connector form -> the bind route's only inputs: the connector as the
      [name] query parameter, and channel_id and keeper_name in the body. *)

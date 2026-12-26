@@ -116,6 +116,26 @@ let test_interval_recurrence_next_due () =
   | Some due_at -> check (float 0.001) "next due" 260.0 due_at
 ;;
 
+let test_calendar_uses_ledger_text () =
+  let exercise recurrence expected due =
+    let req = request ~recurrence () in
+    check bool "the request holds the ledger's calendar" true (req.recurrence = expected);
+    match schedule_request_of_yojson (schedule_request_to_yojson req) with
+    | Error reason -> fail reason
+    | Ok stored ->
+      check bool "reopening keeps the rule" true (stored.recurrence = expected);
+      check (option (float 0.001)) "the reopened schedule still fires"
+        (Some (timestamp due))
+        (next_due_after ~now:(timestamp "2026-12-25T00:00:00Z") stored)
+  in
+  let daily timezone = Daily { hour = 9; minute = 0; second = 0; timezone } in
+  exercise (daily "KST\000") (daily "KST ") "2026-12-26T00:00:00Z";
+  exercise
+    (Cron { expression = "0\0009 * * 1-5"; timezone = "\127KST" })
+    (Cron { expression = "0 9 * * 1-5"; timezone = " KST" })
+    "2026-12-28T00:00:00Z"
+;;
+
 let test_daily_recurrence_next_due_uses_fixed_offset_alias () =
   let req =
     request
@@ -690,6 +710,8 @@ let () =
             test_mark_due_only_scheduled;
           test_case "interval recurrence next due" `Quick
             test_interval_recurrence_next_due;
+          test_case "calendar rules use the text the ledger will store" `Quick
+            test_calendar_uses_ledger_text;
           test_case "daily recurrence next due uses fixed-offset alias" `Quick
             test_daily_recurrence_next_due_uses_fixed_offset_alias;
           test_case "daily recurrence next due accepts explicit fixed offset" `Quick

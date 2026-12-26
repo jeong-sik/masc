@@ -221,20 +221,16 @@ let release_handoff_context
 
 let read_operation_meta ~config operation =
   match
-    Keeper_owner_registry.get
+    Keeper_owner_registry.committed_meta
       ~base_path:config.Workspace.base_path
       ~keeper_name:operation.keeper_name
   with
-  | Error error -> Error (Keeper_owner_registry.lookup_error_to_string error)
-  | Ok owner ->
-    (match Keeper_owner.exact_projection owner with
-     | Error error -> Error (Keeper_owner_error.error_to_string error)
-     | Ok { meta = None; _ } -> Error "Keeper metadata is absent"
-     | Ok { meta = Some meta; _ } ->
-       if
-         Keeper_id.Trace_id.equal meta.runtime.trace_id operation.trace_id
-       then Ok meta
-       else Error "Keeper metadata identity changed")
+  | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
+  | Ok None -> Error "Keeper metadata is absent"
+  | Ok (Some meta) ->
+    if Keeper_id.Trace_id.equal meta.runtime.trace_id operation.trace_id
+    then Ok meta
+    else Error "Keeper metadata identity changed"
 ;;
 
 let shutdown_release_plan ~config ~(meta : Keeper_meta_contract.keeper_meta)
@@ -481,6 +477,7 @@ let remove_meta_file ~config operation cleanup =
          (( Keeper_owner_registry.Command_lookup_failed
               ( Keeper_owner_registry.Inventory_not_installed _
               | Keeper_owner_registry.Owner_unavailable _
+              | Keeper_owner_registry.Own_process_refused _
               | Keeper_owner_registry.Owner_initialization_failed _
               | Keeper_owner_registry.Inventory_stopping )
           | Keeper_owner_registry.Command_lifecycle_reserved _
@@ -517,6 +514,7 @@ let classify_ownerless_release ~(config : Workspace.config) operation error =
   | Keeper_owner_registry.Command_lookup_failed
       ( Keeper_owner_registry.Inventory_not_installed _
       | Keeper_owner_registry.Owner_unavailable _
+      | Keeper_owner_registry.Own_process_refused _
       | Keeper_owner_registry.Owner_initialization_failed _
       | Keeper_owner_registry.Inventory_stopping )
   | Keeper_owner_registry.Command_lifecycle_reserved _
@@ -1114,16 +1112,13 @@ type replay_plan =
    overtaken instead of settled against a snapshot it no longer matches. *)
 let plan_blocked_replay ~config operation replay =
   match
-    Keeper_owner_registry.get
+    Keeper_owner_registry.committed_meta
       ~base_path:config.Workspace.base_path
       ~keeper_name:operation.keeper_name
   with
-  | Error error -> Replay_unavailable (Keeper_owner_registry.lookup_error_to_string error)
-  | Ok owner ->
-    (match Keeper_owner.exact_projection owner with
-     | Error error -> Replay_unavailable (Keeper_owner_error.error_to_string error)
-     | Ok { meta = None; _ } -> Replay_unavailable "Keeper metadata is absent"
-     | Ok { meta = Some meta; _ } ->
+  | Error error -> Replay_unavailable (Keeper_owner_registry.command_error_to_string error)
+  | Ok None -> Replay_unavailable "Keeper metadata is absent"
+  | Ok (Some meta) ->
        if not (Keeper_id.Trace_id.equal meta.runtime.trace_id operation.trace_id)
        then Replay_abandon Keeper_trace_changed
        else (
@@ -1166,7 +1161,7 @@ let plan_blocked_replay ~config operation replay =
               (match replay, still_owned with
                | Replay_settled_tasks, false -> Replay_resume operation.owned_task_ids
                | Replay_settled_tasks, true
-               | Replay_unsettled_tasks, (true | false) -> Replay_resume receipted_task_ids))))
+               | Replay_unsettled_tasks, (true | false) -> Replay_resume receipted_task_ids)))
 ;;
 
 module For_testing = struct

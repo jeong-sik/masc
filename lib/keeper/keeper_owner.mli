@@ -207,6 +207,14 @@ val create_from_input_birth : t -> Keeper_meta_contract.keeper_meta ->
     followed by metadata failure remains durable evidence, never success or
     dispatch. Uncertain store outcomes are returned without replay. *)
 
+val read_operations
+  :  t
+  -> label:string
+  -> (Keeper_chat_operation_store.t -> ('a, Keeper_chat_operation_store.error) result)
+  -> ('a, Keeper_owner_error.error) result
+(** Run a read of this Owner's store in its mailbox. [label] names it in the
+    error of a read that raises. *)
+
 val exact_operation
   :  t
   -> Chat_operation.Operation_id.t

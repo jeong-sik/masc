@@ -32,24 +32,18 @@ let resume_operator_pause
           ^ Keeper_paused_work_resume_transaction.error_to_string error)
      | Ok _ ->
        (match
-          Keeper_owner_registry.get
+          Keeper_owner_registry.committed_meta
             ~base_path:ctx.config.base_path
             ~keeper_name:old.name
         with
         | Error error ->
           Error
-            ("resumed Keeper owner lookup failed: "
-             ^ Keeper_owner_registry.lookup_error_to_string error)
-        | Ok owner ->
-          (match Keeper_owner.exact_projection owner with
-           | Error error ->
-             Error
-               ("resumed Keeper owner projection failed: "
-                ^ Keeper_owner_error.error_to_string error)
-           | Ok { meta = None; _ } -> Error "resumed Keeper metadata disappeared"
-           | Ok { meta = Some resumed; _ } when resumed.paused ->
-             Error "explicit keeper up committed but pause remained set"
-           | Ok { meta = Some resumed; _ } -> Ok resumed)))
+            ("resumed Keeper metadata was not read: "
+             ^ Keeper_owner_registry.command_error_to_string error)
+        | Ok None -> Error "resumed Keeper metadata disappeared"
+        | Ok (Some resumed) when resumed.paused ->
+          Error "explicit keeper up committed but pause remained set"
+        | Ok (Some resumed) -> Ok resumed))
   | false, _ -> Ok old
 ;;
 

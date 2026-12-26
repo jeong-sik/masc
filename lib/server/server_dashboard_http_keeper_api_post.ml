@@ -18,7 +18,7 @@ let input_response_error_status =
   function
   | Keeper_owner_registry.Response_owner_lookup_failed (Owner_not_found _) -> `Conflict
   | Keeper_owner_registry.Response_owner_lookup_failed
-      (Inventory_not_installed _ | Owner_unavailable _ | Owner_initialization_failed _ | Inventory_stopping) ->
+      (Inventory_not_installed _ | Owner_unavailable _ | Own_process_refused _ | Owner_initialization_failed _ | Inventory_stopping) ->
     `Service_unavailable
   | Keeper_owner_registry.Response_owner_failed (Keeper_owner.Response_owner_error error) -> owner_status error
   | Keeper_owner_registry.Response_owner_failed (Keeper_owner.Response_intent_error {cause;_}) -> owner_status cause

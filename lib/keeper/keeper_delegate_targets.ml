@@ -34,6 +34,7 @@ let unavailable_of_lookup : Keeper_owner_registry.lookup_error -> unavailable = 
   | Keeper_owner_registry.Inventory_not_installed _
   | Keeper_owner_registry.Owner_unavailable _
   | Keeper_owner_registry.Owner_initialization_failed _
+  | Keeper_owner_registry.Own_process_refused _
   | Keeper_owner_registry.Inventory_stopping -> Owner_unavailable
 ;;
 

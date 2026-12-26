@@ -33,6 +33,7 @@ let command_error_means_absent : Keeper_owner_registry.command_error -> bool = f
   | Keeper_owner_registry.Command_lookup_failed
       ( Keeper_owner_registry.Inventory_not_installed _
       | Keeper_owner_registry.Owner_unavailable _
+      | Keeper_owner_registry.Own_process_refused _
       | Keeper_owner_registry.Inventory_stopping )
   | Keeper_owner_registry.Command_lifecycle_reserved _ -> false
 ;;

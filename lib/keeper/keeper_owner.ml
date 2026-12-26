@@ -197,6 +197,8 @@ let as_writer child ~otherwise f =
 let read t ~label read = Handle.request t (Command.Read_operations { label; read })
 let write t ~label write = Handle.request t (Command.Write_operations { label; write })
 
+let read_operations = read
+
 (* {1 Metadata} *)
 
 let exact_projection t = Handle.request t Command.Exact_projection

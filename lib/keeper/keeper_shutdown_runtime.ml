@@ -195,6 +195,7 @@ let restore_admission ~config ~ownerless_policy ~keeper_name ~operation_id =
       (( Keeper_owner_registry.Command_lookup_failed
            ( Keeper_owner_registry.Inventory_not_installed _
            | Keeper_owner_registry.Owner_unavailable _
+           | Keeper_owner_registry.Own_process_refused _
            | Keeper_owner_registry.Owner_initialization_failed _
            | Keeper_owner_registry.Inventory_stopping )
        | Keeper_owner_registry.Command_lifecycle_reserved _

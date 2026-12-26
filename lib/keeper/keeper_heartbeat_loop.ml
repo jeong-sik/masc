@@ -180,7 +180,8 @@ let owner_turn_rejection_cycle_status
       ( Keeper_owner_registry.Inventory_not_installed _
       | Keeper_owner_registry.Owner_not_found _
       | Keeper_owner_registry.Owner_unavailable _
-      | Keeper_owner_registry.Owner_initialization_failed _ )
+      | Keeper_owner_registry.Owner_initialization_failed _
+      | Keeper_owner_registry.Own_process_refused _ )
   | Keeper_owner_registry.Command_lifecycle_reserved _
   | Keeper_owner_registry.Command_rejected
       ( Keeper_owner_error.Reducer_rejected _
@@ -1176,7 +1177,8 @@ let log_keepalive_meta_lookup_error
   | Keeper_owner_registry.Inventory_not_installed _
   | Keeper_owner_registry.Owner_not_found _
   | Keeper_owner_registry.Owner_unavailable _
-  | Keeper_owner_registry.Owner_initialization_failed _ ->
+  | Keeper_owner_registry.Owner_initialization_failed _
+  | Keeper_owner_registry.Own_process_refused _ ->
     Log.Keeper.error
       "%s: owner projection unavailable for keepalive meta: %s"
       keeper_name

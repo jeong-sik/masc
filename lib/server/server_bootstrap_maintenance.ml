@@ -1192,6 +1192,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                        (( Keeper_owner_registry.Command_lookup_failed
                             ( Keeper_owner_registry.Inventory_not_installed _
                             | Owner_unavailable _
+                            | Own_process_refused _
                             | Owner_initialization_failed _
                             | Inventory_stopping )
                         | Command_lifecycle_reserved _

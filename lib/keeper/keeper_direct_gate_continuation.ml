@@ -251,7 +251,7 @@ let owner_answer result =
       | Owner.Command_rejected Keeper_owner_error.Owner_stopping -> Owner_stopping
       | ( Owner.Command_lookup_failed
             ( Owner.Inventory_not_installed _ | Owner.Owner_not_found _
-            | Owner.Owner_unavailable _ | Owner.Owner_initialization_failed _ )
+            | Owner.Owner_unavailable _ | Owner.Own_process_refused _ | Owner.Owner_initialization_failed _ )
         | Owner.Command_lifecycle_reserved _
         | Owner.Command_rejected
             ( Keeper_owner_error.Reducer_rejected _ | Keeper_owner_error.Operation_rejected _

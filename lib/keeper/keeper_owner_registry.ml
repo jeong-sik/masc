@@ -10,6 +10,10 @@ type lookup_error =
   | Owner_not_found of string
   | Owner_unavailable of string
   | Owner_initialization_failed of Keeper_owner_error.error
+  | Own_process_refused of
+      { keeper_name : string
+      ; detail : string
+      }
   | Inventory_stopping
 
 type command_error =
@@ -75,6 +79,8 @@ let lookup_error_to_string = function
     Printf.sprintf "Keeper owner unavailable: %s" keeper_name
   | Owner_initialization_failed error ->
     "Keeper owner initialization failed: " ^ Keeper_owner_error.error_to_string error
+  | Own_process_refused { keeper_name; detail } ->
+    Printf.sprintf "Keeper %s runs in a process of its own: %s" keeper_name detail
   | Inventory_stopping -> "Keeper owner inventory is stopping"
 ;;
 
@@ -607,6 +613,11 @@ let ensure_empty_in_pool pool keeper_name =
 
 let install_named ~sw ~operation_runner config names =
   let base_path = pool_key config.Workspace.base_path in
+  let names =
+    List.filter
+      (fun keeper_name -> not (Keeper_own_process.runs_already ~base_path ~keeper_name))
+      names
+  in
   let metas, unavailable = load config names in
   let installed =
     Stdlib.Mutex.protect pools_mu (fun () ->
@@ -673,7 +684,8 @@ let install_named ~sw ~operation_runner config names =
                 ; detail = "root switch stopped during owner installation"
                 })
          | Error
-             (Inventory_not_installed _ | Owner_not_found _ | Owner_unavailable _) ->
+             ( Inventory_not_installed _ | Owner_not_found _ | Owner_unavailable _
+             | Own_process_refused _ ) ->
            Error
              (Inventory_load_failed
                 { keeper_name = Some meta.name
@@ -737,7 +749,215 @@ let find_owner ~purpose ~base_path ~keeper_name =
   Result.bind (find_pool ~purpose base_path) (fun pool -> find_owner_in_pool pool keeper_name)
 ;;
 
-let get ~base_path ~keeper_name = find_owner ~purpose:Admission ~base_path ~keeper_name
+type seat =
+  | Here of Keeper_owner.t
+  | Elsewhere of Keeper_own_process.t
+
+let find_seat ~purpose ~base_path ~keeper_name =
+  match Keeper_own_process.find ~base_path ~keeper_name with
+  | Some process -> Ok (Elsewhere process)
+  | None ->
+    find_owner ~purpose ~base_path ~keeper_name |> Result.map (fun owner -> Here owner)
+;;
+
+type process_refusal =
+  | Refused of command_error
+  | Ask_again  (** The process ended without it, and the Keeper is back. *)
+
+let command_process ~keeper_name (process : Keeper_own_process.t) command =
+  match process.command command with
+  | Ok _ as accepted -> accepted
+  | Error (Rejected error) -> Error (Refused (Command_rejected error))
+  | Error (Not_taken detail) ->
+    Error (Refused (Command_lookup_failed (Own_process_refused { keeper_name; detail })))
+  | Error Ended_without_it ->
+    Eio.Promise.await process.given_back;
+    Error Ask_again
+;;
+
+let or_again again = function
+  | Ok _ as accepted -> accepted
+  | Error (Refused error) -> Error error
+  | Error Ask_again -> again ()
+;;
+
+let get ~base_path ~keeper_name =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error _ as error -> error
+  | Ok (Here owner) -> Ok owner
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    Error
+      (Own_process_refused
+         { keeper_name; detail = "its Owner is not in this process" })
+;;
+
+(* A read of the operation store. The Owner of a Keeper in this process answers
+   in its mailbox, after the writes asked before; the store of a Keeper that
+   runs in its own is read from the file. *)
+let read_operations ~purpose ~base_path ~keeper_name ~label read =
+  match find_seat ~purpose ~base_path ~keeper_name with
+  | Error error -> Error (Command_lookup_failed error)
+  | Ok (Here owner) ->
+    Keeper_owner.read_operations owner ~label read
+    |> Result.map_error (fun error -> Command_rejected error)
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    (match find_pool ~purpose base_path with
+     | Error error -> Error (Command_lookup_failed error)
+     | Ok pool ->
+       let path = operation_store_path pool keeper_name in
+       Keeper_operation_inventory.run_operation_store ~label (fun () ->
+         Keeper_chat_operation_store.read_file ~path read)
+       |> Result.map_error (fun error ->
+         Command_rejected (Keeper_owner_error.owner_error_of_operation_error error)))
+;;
+
+(* The operation a process has just changed. *)
+let operation_after ~base_path ~keeper_name operation_id =
+  match
+    read_operations ~purpose:Admission ~base_path ~keeper_name
+      ~label:"read the operation its process changed" (fun store ->
+        Keeper_chat_operation_store.get store operation_id)
+  with
+  | Error _ as error -> error
+  | Ok (Some operation) -> Ok operation
+  | Ok None ->
+    Error
+      (Command_rejected
+         (Keeper_owner_error.Operation_rejected
+            (Keeper_chat_operation_store.Unknown_operation operation_id)))
+;;
+
+(* {1 Handover}
+
+   One process at a time holds a Keeper. The server has its Owner until the
+   Keeper's own process is to run, and again once that process has ended. *)
+
+let rec hand_over ~base_path ~keeper_name process =
+  match find_pool ~purpose:Admission base_path with
+  | Error _ as error -> error
+  | Ok pool ->
+    let taken =
+      Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
+        match Hashtbl.find_opt pool.starting keeper_name with
+        | Some starting -> `Wait starting
+        | None ->
+          let owner = Hashtbl.find_opt pool.owners keeper_name in
+          let hook = Hashtbl.find_opt pool.projection_hooks keeper_name in
+          Hashtbl.remove pool.owners keeper_name;
+          Hashtbl.remove pool.projection_hooks keeper_name;
+          Keeper_own_process.holds_keeper process ~base_path ~keeper_name;
+          refresh_owner_handles pool;
+          `Taken (owner, hook))
+    in
+    (match taken with
+     | `Wait starting ->
+       ignore (Eio.Promise.await starting : (Keeper_owner.t, lookup_error) result);
+       hand_over ~base_path ~keeper_name process
+     | `Taken (owner, hook) ->
+       remove_projection_hook_opt hook;
+       Option.iter
+         (fun owner ->
+            (match Keeper_owner.begin_stopping owner with
+             | Ok () -> ()
+             | Error error ->
+               Log.Keeper.error ~keeper_name "the Owner handed over did not stop cleanly: %s"
+                 (Keeper_owner_error.error_to_string error));
+            Keeper_owner_projection.remove ~base_path:pool.config.base_path ~keeper_name owner)
+         owner;
+       safe_broadcast_changed ~keeper_name;
+       Ok ())
+;;
+
+(* While a process holds the Keeper, a shutdown is reserved in the intake fence
+   alone, and the Owner that is opened after it learns it from there. *)
+let reserve_fenced_shutdown ~base_path ~keeper_name owner =
+  match Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path ~keeper_name with
+  | None -> Ok ()
+  | Some operation_id ->
+    (match Keeper_owner.restore_shutdown owner ~operation_id with
+     | Ok (Shutdown_restored | Shutdown_already_restored) -> Ok ()
+     | Ok (Shutdown_restore_conflict other) ->
+       Error
+         (Printf.sprintf "shutdown %s is reserved in its owner, %s in the intake fence"
+            (Keeper_shutdown_types.Operation_id.to_string other)
+            (Keeper_shutdown_types.Operation_id.to_string operation_id))
+     | Error error -> Error (Keeper_owner_error.error_to_string error))
+;;
+
+let open_here ~base_path ~keeper_name =
+  match find_pool ~purpose:Admission base_path with
+  | Error error -> Error (lookup_error_to_string error)
+  | Ok pool ->
+    (match Keeper_meta_store.read_meta pool.config keeper_name with
+     | Error detail -> Error detail
+     | Ok None -> Ok ()
+     | Ok (Some meta) ->
+       let open Result.Syntax in
+       let* owner = ensure_in_pool pool meta |> Result.map_error lookup_error_to_string in
+       let* () = reserve_fenced_shutdown ~base_path ~keeper_name owner in
+       complete_registered_restart pool ~keeper_name owner
+       |> Result.map (fun (_ : Keeper_owner.t) -> ())
+       |> Result.map_error lookup_error_to_string)
+;;
+
+let take_back ~base_path ~keeper_name process =
+  Fun.protect
+    ~finally:(fun () -> Keeper_own_process.gave_keeper_back process ~base_path ~keeper_name)
+    (fun () -> open_here ~base_path ~keeper_name)
+;;
+
+type observation =
+  { stopping : bool
+  ; meta : Keeper_meta_contract.keeper_meta option
+  ; operations : Keeper_operation_inventory.operation_projection
+  ; chat_control_token : string
+  ; meta_write_unsettled : bool
+  ; turn_in_flight : Keeper_turn_slot.turn_in_flight option
+  ; shutdown_operation_id : Keeper_shutdown_types.Operation_id.t option
+  }
+
+let observe ~base_path ~keeper_name =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error _ as error -> error
+  | Ok (Here owner) ->
+    let { Keeper_owner_reducer.meta; stopping; _ } = Keeper_owner.projection owner in
+    Ok
+      { stopping
+      ; meta
+      ; chat_control_token = Keeper_owner.chat_control_token owner
+      ; meta_write_unsettled = Keeper_owner.meta_write_unsettled owner
+      ; operations = Keeper_owner.operation_projection owner
+      ; turn_in_flight = Keeper_owner.turn_in_flight owner
+      ; shutdown_operation_id = Keeper_owner.shutdown_operation_id owner
+      }
+  | Ok (Elsewhere process) ->
+    (match process.observation () with
+     | None -> Error (Own_process_refused { keeper_name; detail = "it is starting" })
+     | Some
+         { operations
+         ; turn_in_flight
+         ; chat_control_token
+         ; meta_write_unsettled
+         ; phase = _
+         ; conditions = _
+         } ->
+       Ok
+         { stopping = false
+         ; meta =
+             Keeper_registry.get ~base_path keeper_name
+             |> Option.map (fun (entry : Keeper_registry.registry_entry) -> entry.meta)
+         ; operations
+         ; turn_in_flight
+         ; chat_control_token
+         ; meta_write_unsettled
+         ; shutdown_operation_id =
+             Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path ~keeper_name
+         })
+;;
+
+let observed_busy { turn_in_flight; operations; _ } =
+  Option.is_some turn_in_flight || operations.queued_count > 0
+;;
 
 let clear_unavailable ~base_path ~keeper_name =
   match find_pool ~purpose:Admission base_path with
@@ -781,23 +1001,26 @@ let complete_restart_settlements ~base_path ~journal_terminal =
 ;;
 
 let operation_projection ~base_path ~keeper_name =
-  match get ~base_path ~keeper_name with
-  | Error error -> Error error
-  | Ok owner -> Ok (Keeper_owner.operation_projection owner)
+  observe ~base_path ~keeper_name |> Result.map (fun observed -> observed.operations)
 ;;
 
-let wake_operation_drain ~base_path ~keeper_name =
-  match get ~base_path ~keeper_name with
+let rec wake_operation_drain ~base_path ~keeper_name =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok (Elsewhere process) ->
+    command_process ~keeper_name process Wake_operation_drain
+    |> or_again (fun () -> wake_operation_drain ~base_path ~keeper_name)
+  | Ok (Here owner) ->
     Keeper_owner.wake_operation_drain owner
     |> Result.map_error (fun error -> Command_rejected error)
 ;;
 
 let shutdown_operation_id ~base_path ~keeper_name =
-  match get ~base_path ~keeper_name with
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error _ as error -> error
-  | Ok owner -> Ok (Keeper_owner.shutdown_operation_id owner)
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    Ok (Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path ~keeper_name)
+  | Ok (Here owner) -> Ok (Keeper_owner.shutdown_operation_id owner)
 ;;
 
 let shutdown_fence_error detail =
@@ -806,9 +1029,19 @@ let shutdown_fence_error detail =
 ;;
 
 let begin_shutdown ~base_path ~keeper_name ~operation_id =
-  match get ~base_path ~keeper_name with
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok (Elsewhere process) ->
+    let in_flight =
+      Option.bind (process.observation ())
+        (fun (observed : Keeper_own_process.observation) -> observed.turn_in_flight)
+    in
+    (match Keeper_shutdown_intake_fence.begin_shutdown ~base_path ~keeper_name ~operation_id with
+     | Reserved { operation_id } ->
+       Ok (Keeper_turn_slot.Shutdown_reserved { operation_id; in_flight })
+     | Already_reserved { operation_id } ->
+       Ok (Shutdown_already_reserved { operation_id; in_flight }))
+  | Ok (Here owner) ->
     Eio.Cancel.protect (fun () ->
       match Keeper_owner.begin_shutdown owner ~operation_id with
       | Error error -> Error (Command_rejected error)
@@ -844,9 +1077,16 @@ let begin_shutdown ~base_path ~keeper_name ~operation_id =
 ;;
 
 let rollback_shutdown ~base_path ~keeper_name ~operation_id =
-  match get ~base_path ~keeper_name with
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    (match
+       Keeper_shutdown_intake_fence.rollback_shutdown ~base_path ~keeper_name ~operation_id
+     with
+     | Rolled_back -> Ok Keeper_turn_slot.Shutdown_rolled_back
+     | Not_reserved -> Ok Shutdown_not_reserved
+     | Reserved_by_other other -> Ok (Shutdown_reserved_by_other other))
+  | Ok (Here owner) ->
     Eio.Cancel.protect (fun () ->
       match
         Keeper_shutdown_intake_fence.rollback_shutdown
@@ -868,10 +1108,43 @@ let rollback_shutdown ~base_path ~keeper_name ~operation_id =
         |> Result.map_error (fun error -> Command_rejected error))
 ;;
 
-let restore_shutdown ~base_path ~keeper_name ~operation_id =
-  match get ~base_path ~keeper_name with
+(* A Keeper that is stored and has no Owner is the one a server before this one
+   left in a process: installing opens every other one. *)
+let left_in_its_process ~base_path ~keeper_name =
+  match find_pool ~purpose:Admission base_path with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok pool ->
+    Keeper_meta_store.read_meta pool.config keeper_name
+    |> Result.map Option.is_some
+    |> Result.map_error (fun detail -> Command_rejected (Keeper_owner_error.Store_unavailable detail))
+;;
+
+let rec restore_shutdown ~base_path ~keeper_name ~operation_id =
+  let in_the_fence_alone () =
+    match
+      Keeper_shutdown_intake_fence.restore_shutdown ~base_path ~keeper_name ~operation_id
+    with
+    | Restored -> Ok Keeper_turn_slot.Shutdown_restored
+    | Already_restored -> Ok Shutdown_already_restored
+    | Restore_conflict other -> Ok (Shutdown_restore_conflict other)
+  in
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error (Owner_not_found _ as error) ->
+    (match left_in_its_process ~base_path ~keeper_name with
+     | Error _ as error -> error
+     | Ok false -> Error (Command_lookup_failed error)
+     | Ok true ->
+       let restored = in_the_fence_alone () in
+       (* Its Owner may have been opened before the fence was written. *)
+       (match find_seat ~purpose:Admission ~base_path ~keeper_name with
+        | Ok (Here _) -> restore_shutdown ~base_path ~keeper_name ~operation_id
+        | Ok (Elsewhere _) | Error _ -> restored))
+  | Error
+      (( Inventory_not_installed _ | Owner_unavailable _ | Own_process_refused _
+       | Owner_initialization_failed _ | Inventory_stopping ) as error) ->
+    Error (Command_lookup_failed error)
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) -> in_the_fence_alone ()
+  | Ok (Here owner) ->
     Eio.Cancel.protect (fun () ->
       match
         Keeper_shutdown_intake_fence.restore_shutdown
@@ -920,9 +1193,17 @@ let transition_shutdown
       ~from_operation_id
       ~to_operation_id
   =
-  match get ~base_path ~keeper_name with
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    (match
+       Keeper_shutdown_intake_fence.transition_shutdown ~base_path ~keeper_name
+         ~from_operation_id ~to_operation_id
+     with
+     | Transition_applied { previous = _ } -> Ok Keeper_turn_slot.Shutdown_transition_applied
+     | Transition_already_applied -> Ok Shutdown_transition_already_applied
+     | Transition_reserved_by_other other -> Ok (Shutdown_transition_reserved_by_other other))
+  | Ok (Here owner) ->
     Eio.Cancel.protect (fun () ->
       let handoff_conflict ~owner ~intake =
         shutdown_fence_error
@@ -1008,10 +1289,13 @@ let transition_shutdown
         move_owner ~put_fence_back:(fun () -> Ok to_operation_id))
 ;;
 
-let await_idle_after_shutdown ~base_path ~keeper_name =
-  match get ~base_path ~keeper_name with
+let rec await_idle_after_shutdown ~base_path ~keeper_name =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
   | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
+  | Ok (Elsewhere process) ->
+    Eio.Promise.await process.given_back;
+    await_idle_after_shutdown ~base_path ~keeper_name
+  | Ok (Here owner) ->
     (match Keeper_owner.await_idle_after_shutdown owner with
      | Error error -> Error (Command_rejected error)
      | Ok () ->
@@ -1057,19 +1341,46 @@ let refresh_registry_projection ?lifecycle_token entry meta =
       (Keeper_registry.registry_entry_validation_error_to_string error)
 ;;
 
-let apply_meta_resolved ?lifecycle_token ~base_path ~keeper_name command =
-  let result =
+let read_committed_meta ~base_path ~keeper_name =
+  match find_pool_key ~purpose:Admission (Keeper_registry_types.Registry_base_path.to_string base_path) with
+  | Error error -> Error (Command_lookup_failed error)
+  | Ok pool ->
+    Keeper_meta_store.read_effective_meta pool.config keeper_name
+    |> Result.map_error (fun detail -> Command_rejected (Keeper_owner_error.Store_unavailable detail))
+;;
+
+let committed_meta ~base_path ~keeper_name =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error error -> Error (Command_lookup_failed error)
+  | Ok (Elsewhere (_ : Keeper_own_process.t)) ->
+    read_committed_meta
+      ~base_path:(Keeper_registry_types.Registry_base_path.of_input_exn base_path)
+      ~keeper_name
+  | Ok (Here owner) ->
+    Keeper_owner.exact_projection owner
+    |> Result.map (fun (projection : Keeper_owner_reducer.projection) -> projection.meta)
+    |> Result.map_error (fun error -> Command_rejected error)
+;;
+
+let rec apply_meta_resolved ?lifecycle_token ~base_path ~keeper_name command =
+  let seat_authorized =
     Keeper_lifecycle_reservation.with_key_lock_for_base_path
       ~base_path
       ~keeper_name
       (fun () ->
-         let pool =
-           find_pool_key ~purpose:Admission
-             (Keeper_registry_types.Registry_base_path.to_string base_path)
+         let seat =
+           match Keeper_own_process.find_for_base_path ~base_path ~keeper_name with
+           | Some process -> Ok (Elsewhere process)
+           | None ->
+             Result.bind
+               (find_pool_key ~purpose:Admission
+                  (Keeper_registry_types.Registry_base_path.to_string base_path))
+               (fun pool -> find_owner_in_pool pool keeper_name)
+             |> Result.map (fun owner -> Here owner)
          in
-         match Result.bind pool (fun pool -> find_owner_in_pool pool keeper_name) with
+         match seat with
          | Error error -> Error (Command_lookup_failed error)
-         | Ok owner ->
+         | Ok seat ->
            (match
               Keeper_lifecycle_reservation.authorize_for_base_path
                 ?token:lifecycle_token
@@ -1079,19 +1390,35 @@ let apply_meta_resolved ?lifecycle_token ~base_path ~keeper_name command =
             with
             | Error reservation -> Error (Command_lifecycle_reserved reservation)
             | Ok () ->
-              let observed_entry = Keeper_registry.get_for_base_path ~base_path keeper_name in
-              (match Keeper_owner.apply_meta owner command with
-               | Error error -> Error (Command_rejected error)
-               | Ok meta -> Ok (meta, observed_entry))))
+              (match seat with
+               | Elsewhere process -> Ok (`Ask process)
+               | Here owner ->
+                 let observed_entry = Keeper_registry.get_for_base_path ~base_path keeper_name in
+                 (match Keeper_owner.apply_meta owner command with
+                  | Error error -> Error (Command_rejected error)
+                  | Ok meta -> Ok (`Committed (meta, observed_entry))))))
   in
-  (match result with
-   | Ok (Some meta, observed_entry) ->
-     Option.iter
-       (fun entry -> refresh_registry_projection ?lifecycle_token entry meta)
-       observed_entry;
-     Ok (Some meta)
-   | Ok (None, _) -> Ok None
-   | Error _ as error -> error)
+  let refresh meta entry = refresh_registry_projection ?lifecycle_token entry meta in
+  match seat_authorized with
+  | Error _ as error -> error
+  | Ok (`Committed (Some meta, observed_entry)) ->
+    Option.iter (refresh meta) observed_entry;
+    Ok (Some meta)
+  | Ok (`Committed (None, _)) -> Ok None
+  | Ok (`Ask process) ->
+    (* Outside the lock: what the process says meanwhile is written to the
+       Keeper's registry entry under the same lock. *)
+    (match command_process ~keeper_name process (Apply_meta command) with
+     | Error (Refused error) -> Error error
+     | Error Ask_again -> apply_meta_resolved ?lifecycle_token ~base_path ~keeper_name command
+     | Ok `Removed -> Ok None
+     | Ok `Kept ->
+       let committed = read_committed_meta ~base_path ~keeper_name in
+       (match committed with
+        | Ok (Some meta) ->
+          Option.iter (refresh meta) (Keeper_registry.get_for_base_path ~base_path keeper_name)
+        | Ok None | Error _ -> ());
+       committed)
 ;;
 
 let apply_meta ?lifecycle_token ~base_path ~keeper_name command =
@@ -1105,50 +1432,79 @@ let apply_meta_for_base_path ~base_path ~keeper_name command =
 ;;
 
 (* Admission changes and their exact cancellation capability are serialized by
-   the Owner, under the same lifecycle reservation as ordinary Pause/Resume. *)
-let with_chat_admission_command ~base_path ~keeper_name run =
+   the Owner, under the same lifecycle reservation as ordinary Pause/Resume. A
+   process that holds the Keeper is asked after the lock is given back, for the
+   reason [apply_meta_resolved] gives. *)
+let rec with_chat_admission_command ~base_path ~keeper_name ~elsewhere run =
   let result = Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
-    match get ~base_path ~keeper_name with
+    match find_seat ~purpose:Admission ~base_path ~keeper_name with
     | Error error -> Error (Command_lookup_failed error)
-    | Ok owner ->
+    | Ok seat ->
       match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
       | Error reservation -> Error (Command_lifecycle_reserved reservation)
       | Ok () ->
-        let entry = Keeper_registry.get ~base_path keeper_name in
-        match run owner entry with
-        | Error error -> Error (Command_rejected error)
-        | Ok result -> Ok (result, entry, (Keeper_owner.projection owner).meta)) in
+        match seat with
+        | Elsewhere process -> Ok (`Ask process)
+        | Here owner ->
+          let entry = Keeper_registry.get ~base_path keeper_name in
+          match run owner with
+          | Error error -> Error (Command_rejected error)
+          | Ok result -> Ok (`Done (result, entry, (Keeper_owner.projection owner).meta))) in
   match result with
   | Error _ as error -> error
-  | Ok (result, entry, meta) ->
+  | Ok (`Ask process) ->
+    elsewhere process
+    |> or_again (fun () -> with_chat_admission_command ~base_path ~keeper_name ~elsewhere run)
+  | Ok (`Done (result, entry, meta)) ->
     Option.iter (fun meta -> Option.iter (fun entry -> refresh_registry_projection entry meta) entry) meta;
     Ok result
 ;;
 
 let pause_observed_turn ~base_path ~keeper_name ~interrupt_token =
-  with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
-    Keeper_owner.pause_and_interrupt owner (Keeper_turn_slot.Observed_turn { interrupt_token }))
+  with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun process ->
+      command_process ~keeper_name process (Pause_observed_turn interrupt_token))
+    (fun owner ->
+       Keeper_owner.pause_and_interrupt owner (Keeper_turn_slot.Observed_turn { interrupt_token }))
 ;;
 
 let pause_running_operation ?expected_control_token ~base_path ~keeper_name operation_id =
-  with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
-    Keeper_owner.pause_and_interrupt ?expected_control_token owner (Keeper_turn_slot.Direct_operation operation_id))
+  with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun process ->
+      command_process ~keeper_name process
+        (Pause_running_operation { operation_id; expected_control_token }))
+    (fun owner ->
+       Keeper_owner.pause_and_interrupt ?expected_control_token owner
+         (Keeper_turn_slot.Direct_operation operation_id))
+;;
+
+let not_carried ~keeper_name what =
+  Error
+    (Refused
+       (Command_lookup_failed
+          (Own_process_refused { keeper_name; detail = what ^ " does not reach its process" })))
 ;;
 
 let stop_matching_operations ~base_path ~keeper_name ~matches ~authorize =
   let open Result.Syntax in
-  let* pending = with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
-    Keeper_owner.begin_operation_stop owner ~matches ~authorize) in
+  let* pending = with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun (_ : Keeper_own_process.t) ->
+      not_carried ~keeper_name "the stop of a conversation's operations")
+    (fun owner -> Keeper_owner.begin_operation_stop owner ~matches ~authorize) in
   (* A child can need this same lifecycle lock to finish. *)
   Keeper_owner.await_operation_stop pending
   |> Result.map_error (fun error -> Command_rejected error)
 ;;
 
-let run_next_operation ?priority_predecessors ~base_path ~keeper_name ~operation_id ~interrupt_token () =
-  with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
-    let observed = Option.map (fun interrupt_token ->
-      Keeper_turn_slot.Observed_turn { interrupt_token }) interrupt_token in
-    Keeper_owner.run_next_operation ?priority_predecessors owner ~operation_id ~observed)
+let run_next_operation ?(priority_predecessors = []) ~base_path ~keeper_name ~operation_id ~interrupt_token () =
+  with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun process ->
+      command_process ~keeper_name process
+        (Run_next_operation { operation_id; priority_predecessors; interrupt_token }))
+    (fun owner ->
+       let observed = Option.map (fun interrupt_token ->
+         Keeper_turn_slot.Observed_turn { interrupt_token }) interrupt_token in
+       Keeper_owner.run_next_operation ~priority_predecessors owner ~operation_id ~observed)
 ;;
 
 let allocate_turn ~base_path ~keeper_name =
@@ -1221,7 +1577,9 @@ let defer_direct_input_wait ~base_path ~keeper_name ~operation_id ~request =
   with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.defer_direct_input_wait owner ~operation_id ~request)
 let direct_native_call ~base_path ~keeper_name ~operation_id =
-  with_native_call_receipt_command ~base_path ~keeper_name (fun owner -> Keeper_owner.direct_native_call owner ~operation_id)
+  read_operations ~purpose:Native_call_receipt ~base_path ~keeper_name
+    ~label:"read direct native execution" (fun store ->
+      Keeper_chat_native_call.direct_native_call store ~operation_id)
 let native_call_writer ~base_path ~keeper_name ~call_id =
   with_native_call_receipt_command ~base_path ~keeper_name (fun owner -> Keeper_owner.native_call_writer owner ~call_id)
 (* Binding admits a native call for dispatch, fresh or resumed, so it stays
@@ -1291,85 +1649,142 @@ let begin_direct_input_restart ~base_path ~keeper_name ~operation_id =
 ;;
 
 let batch_operations ~base_path ~keeper_name operation_id =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.batch_operations owner operation_id)
+  read_operations ~purpose:Admission ~base_path ~keeper_name ~label:"read shared chat execution"
+    (fun store -> Keeper_chat_operation_store.batch_operations store ~operation_id)
 ;;
 
 let undelivered_replies ~base_path ~keeper_name =
-  with_owner_command ~base_path ~keeper_name Keeper_owner.undelivered_replies
+  read_operations ~purpose:Admission ~base_path ~keeper_name
+    ~label:"read the undelivered chat replies" Keeper_chat_operation_store.undelivered_replies
 ;;
 
-let exact_operation ~base_path ~keeper_name operation_id =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.exact_operation owner operation_id)
+let read_operation ~purpose ~base_path ~keeper_name operation_id =
+  read_operations ~purpose ~base_path ~keeper_name ~label:"lookup Keeper chat operation"
+    (fun store -> Keeper_chat_operation_store.get store operation_id)
 ;;
 
-let operation_of_draining_child ~base_path ~keeper_name operation_id =
-  with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.exact_operation owner operation_id)
-;;
+let exact_operation = read_operation ~purpose:Admission
+let operation_of_draining_child = read_operation ~purpose:Native_call_receipt
 
 let operations_beginning_with ~base_path ~keeper_name ~prefix ~counted =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.operations_beginning_with owner ~prefix ~counted)
+  read_operations ~purpose:Admission ~base_path ~keeper_name
+    ~label:"find Keeper chat operations by id beginning" (fun store ->
+      Keeper_chat_operation_store.operations_beginning_with store ~prefix ~counted)
 ;;
 
 type interactive_target = Observed_turn_token of Keeper_interrupt_token.t | Direct_operation_id of Keeper_owner.Chat_operation.Operation_id.t
-let submit_interactive_operation ~base_path ~keeper_name ~operation_id ~source ~input ~control_token ~target =
-  let result =
-  with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
-    let target = match target with
-      | None -> None
-      | Some (Direct_operation_id id) -> Some (Keeper_turn_slot.Direct_operation id)
-      | Some (Observed_turn_token interrupt_token) ->
-        Some (Keeper_turn_slot.Observed_turn { interrupt_token }) in
-    Keeper_owner.submit_interactive_operation owner ~operation_id ~source ~input
-      ~intent:{Keeper_turn_slot.control_token; target})
-  in
-  (match result with Ok _ -> Keeper_working_context_signal.changed ~base_path ~keeper_name | Error _ -> ());
+let announce_working_context ~base_path ~keeper_name result =
+  (match result with
+   | Ok _ -> Keeper_working_context_signal.changed ~base_path ~keeper_name
+   | Error _ -> ());
   result
 ;;
 
+let accepted_by_process ~base_path ~keeper_name ~operation_id
+      ({ existing; queued_count } : Keeper_own_process.acceptance)
+  =
+  operation_after ~base_path ~keeper_name operation_id
+  |> Result.map (fun operation ->
+    { Keeper_operation_inventory.operation; existing; queued_count })
+  |> Result.map_error (fun error -> Refused error)
+;;
+
+let submit_interactive_operation ~base_path ~keeper_name ~operation_id ~source ~input ~control_token ~target =
+  let target =
+    Option.map
+      (function
+        | Direct_operation_id id -> Keeper_turn_slot.Direct_operation id
+        | Observed_turn_token interrupt_token -> Keeper_turn_slot.Observed_turn { interrupt_token })
+      target
+  in
+  let intent = { Keeper_turn_slot.control_token; target } in
+  with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun process ->
+      let open Result.Syntax in
+      let* acceptance, receipt =
+        command_process ~keeper_name process
+          (Submit_interactive_operation { operation_id; source; input; intent })
+      in
+      let* acceptance = accepted_by_process ~base_path ~keeper_name ~operation_id acceptance in
+      Ok (acceptance, receipt))
+    (fun owner ->
+       Keeper_owner.submit_interactive_operation owner ~operation_id ~source ~input ~intent)
+  |> announce_working_context ~base_path ~keeper_name
+;;
+
+let submit_to_process ~base_path ~keeper_name ~operation_id ~source ~input process =
+  Result.bind
+    (command_process ~keeper_name process (Submit_operation { operation_id; source; input }))
+    (accepted_by_process ~base_path ~keeper_name ~operation_id)
+;;
+
 let submit_connector_operation ~base_path ~keeper_name ~operation_id ~source ~input ~offer =
-  let result = with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
-    Keeper_owner.submit_connector_operation owner ~operation_id ~source ~input ~offer) in
+  let result = with_chat_admission_command ~base_path ~keeper_name
+    ~elsewhere:(fun process ->
+      (* The offer to answer in a fork beside the turn is not made to a process:
+         the message waits its turn in the queue. *)
+      submit_to_process ~base_path ~keeper_name ~operation_id ~source ~input process
+      |> Result.map (fun acceptance -> Keeper_operation_inventory.Ordinary_turn acceptance))
+    (fun owner ->
+       Keeper_owner.submit_connector_operation owner ~operation_id ~source ~input ~offer) in
   (match result with
    | Ok (Keeper_operation_inventory.Ordinary_turn _) -> Keeper_working_context_signal.changed ~base_path ~keeper_name
    | Ok (Channel_fork _) | Error _ -> ());
   result
 ;;
 
+(* A command of the queue: the Owner here, or the one in its process. *)
+let rec with_queue_command ~base_path ~keeper_name ~elsewhere run =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error error -> Error (Command_lookup_failed error)
+  | Ok (Elsewhere process) ->
+    elsewhere process
+    |> or_again (fun () -> with_queue_command ~base_path ~keeper_name ~elsewhere run)
+  | Ok (Here owner) -> run owner |> Result.map_error (fun error -> Command_rejected error)
+;;
+
 let submit_operation ~base_path ~keeper_name ~operation_id ~source ~input =
-  let result =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.submit_operation owner ~operation_id ~source ~input)
-  in
-  (match result with Ok _ -> Keeper_working_context_signal.changed ~base_path ~keeper_name | Error _ -> ());
-  result
+  with_queue_command ~base_path ~keeper_name
+    ~elsewhere:(submit_to_process ~base_path ~keeper_name ~operation_id ~source ~input)
+    (fun owner -> Keeper_owner.submit_operation owner ~operation_id ~source ~input)
+  |> announce_working_context ~base_path ~keeper_name
 ;;
 
 let list_queued_operations ~base_path ~keeper_name ~after_sequence ~limit =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.list_queued_operations owner ~after_sequence ~limit)
+  read_operations ~purpose:Admission ~base_path ~keeper_name
+    ~label:"list queued Keeper chat operations" (fun store ->
+      Keeper_chat_operation_queue.list_queued store ~after_sequence ~limit)
+;;
+
+let change_in_process ~base_path ~keeper_name operation_id command process =
+  Result.bind (command_process ~keeper_name process command) (fun () ->
+    operation_after ~base_path ~keeper_name operation_id
+    |> Result.map_error (fun error -> Refused error))
 ;;
 
 let edit_queued_operation ~base_path ~keeper_name ~operation_id ~input =
-  let result =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.edit_queued_operation owner ~operation_id ~input)
-  in
-  (match result with Ok _ -> Keeper_working_context_signal.changed ~base_path ~keeper_name | Error _ -> ());
-  result
+  with_queue_command ~base_path ~keeper_name
+    ~elsewhere:
+      (change_in_process ~base_path ~keeper_name operation_id
+         (Edit_queued_operation { operation_id; input }))
+    (fun owner -> Keeper_owner.edit_queued_operation owner ~operation_id ~input)
+  |> announce_working_context ~base_path ~keeper_name
 ;;
 
 let move_queued_operation_to_end ~base_path ~keeper_name operation_id =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.move_queued_operation_to_end owner operation_id)
+  with_queue_command ~base_path ~keeper_name
+    ~elsewhere:
+      (change_in_process ~base_path ~keeper_name operation_id
+         (Move_queued_operation_to_end operation_id))
+    (fun owner -> Keeper_owner.move_queued_operation_to_end owner operation_id)
 ;;
 
 let cancel_queued_operation ~base_path ~keeper_name operation_id =
-  with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.cancel_queued_operation owner operation_id)
+  with_queue_command ~base_path ~keeper_name
+    ~elsewhere:
+      (change_in_process ~base_path ~keeper_name operation_id
+         (Cancel_queued_operation operation_id))
+    (fun owner -> Keeper_owner.cancel_queued_operation owner operation_id)
 ;;
 
 let create_meta_unfenced ?initial_input ~base_path meta =

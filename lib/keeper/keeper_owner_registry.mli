@@ -15,6 +15,12 @@ type lookup_error =
   | Owner_not_found of string
   | Owner_unavailable of string
   | Owner_initialization_failed of Keeper_owner_error.error
+  | Own_process_refused of
+      { keeper_name : string
+      ; detail : string
+      }
+      (** The Keeper runs in a process of its own ({!Keeper_own_process}), and
+          the command does not reach it or found no Owner there. *)
   | Inventory_stopping
 
 type command_error =
@@ -63,6 +69,48 @@ val get
   :  base_path:string
   -> keeper_name:string
   -> (Keeper_owner.t, lookup_error) result
+(** The Owner in this process. *)
+
+(** What a routine reader asks of an Owner, wherever it runs. *)
+type observation =
+  { stopping : bool
+  ; meta : Keeper_meta_contract.keeper_meta option
+  ; operations : Keeper_operation_inventory.operation_projection
+  ; chat_control_token : string
+  ; meta_write_unsettled : bool
+  ; turn_in_flight : Keeper_turn_slot.turn_in_flight option
+  ; shutdown_operation_id : Keeper_shutdown_types.Operation_id.t option
+  }
+
+val observe
+  :  base_path:string
+  -> keeper_name:string
+  -> (observation, lookup_error) result
+(** Lock-free. A Keeper's own process that has said nothing yet is an error. *)
+
+val observed_busy : observation -> bool
+(** {!Keeper_owner.busy}. *)
+
+val hand_over
+  :  base_path:string
+  -> keeper_name:string
+  -> Keeper_own_process.t
+  -> (unit, lookup_error) result
+(** Send this Keeper's commands to its process from now on, and return once the
+    Owner here has stopped and closed its files. The process starts after it.
+    A Keeper whose process a server before this one started has no Owner here. *)
+
+val open_here : base_path:string -> keeper_name:string -> (unit, string) result
+(** Start the Owner of a Keeper whose process, of a server before this one, was
+    seen to end. *)
+
+val take_back
+  :  base_path:string
+  -> keeper_name:string
+  -> Keeper_own_process.t
+  -> (unit, string) result
+(** Start the Owner here again. The caller has seen the process end. A Keeper
+    without a meta has no Owner. *)
 
 val clear_unavailable
   :  base_path:string
@@ -431,10 +479,16 @@ val cancel_queued_operation
   -> Keeper_chat_operation.Operation_id.t
   -> (Keeper_chat_operation.t, command_error) result
 
+val committed_meta
+  :  base_path:string
+  -> keeper_name:string
+  -> (Keeper_meta_contract.keeper_meta option, command_error) result
+(** The Keeper's meta after every write its Owner has done, wherever it runs. *)
+
 val all_projections
   :  base_path:string
   -> (Keeper_owner_reducer.projection list, lookup_error) result
-(** Lock-free fleet projection. *)
+(** Lock-free fleet projection of the Owners in this process. *)
 
 val turns_in_flight : base_path:string -> Keeper_turn_slot.turn_in_flight list option
 (** The turn each installed Owner runs now, one entry per running turn, read

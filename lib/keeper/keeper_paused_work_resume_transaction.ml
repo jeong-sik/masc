@@ -101,21 +101,9 @@ let receipt_matches_request ~keeper_name request receipt =
 ;;
 
 let read_meta config keeper_name =
-  match
-    Keeper_owner_registry.get
-      ~base_path:config.Workspace.base_path
-      ~keeper_name
-  with
-  | Error error ->
-    Error
-      (Durable_meta_read_failed
-         (Keeper_owner_registry.lookup_error_to_string error))
-  | Ok owner ->
-    (match Keeper_owner.exact_projection owner with
-     | Ok projection -> Ok projection.meta
-     | Error error ->
-       Error
-         (Durable_meta_read_failed (Keeper_owner_error.error_to_string error)))
+  Keeper_owner_registry.committed_meta ~base_path:config.Workspace.base_path ~keeper_name
+  |> Result.map_error (fun error ->
+    Durable_meta_read_failed (Keeper_owner_registry.command_error_to_string error))
 ;;
 
 let validate_identity (receipt : Keeper_paused_work_disposition_receipt.t)

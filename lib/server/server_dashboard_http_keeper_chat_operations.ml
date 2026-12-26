@@ -121,7 +121,7 @@ let api_error_of_command_error error =
         (Owner_not_found _ | Owner_unavailable _ | Inventory_not_installed _) ->
       Public_error.Unknown_operation
     (* Neither lookup reached an Owner, so nothing was written. *)
-    | Command_lookup_failed (Owner_initialization_failed _) -> Public_error.Owner_unavailable
+    | Command_lookup_failed (Owner_initialization_failed _ | Own_process_refused _) -> Public_error.Owner_unavailable
     | Command_lookup_failed Inventory_stopping -> Public_error.Owner_stopping
     | Command_lifecycle_reserved _ -> Public_error.Owner_stopping
     | Command_rejected (Keeper_owner_error.Operation_rejected operation_error) ->

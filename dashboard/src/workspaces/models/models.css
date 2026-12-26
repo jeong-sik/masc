@@ -23,7 +23,7 @@
   align-items: baseline;
   gap: var(--sp-2) var(--sp-4);
 }
-.mdl-head h1 { font-size: var(--fs-20); font-weight: 650; line-height: var(--lh-tight); }
+.mdl-head h1 { font-family: var(--look-heading, inherit); font-size: var(--fs-20); font-weight: 650; line-height: var(--lh-tight); }
 .mdl-head-says { display: grid; flex: 1 1 320px; gap: var(--sp-1); min-inline-size: 0; }
 .mdl-headline { display: flex; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); color: var(--fg-2); }
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
@@ -72,6 +72,7 @@
   background: var(--card-fill);
 }
 .mdl-card {
+  background-image: var(--look-panel, none);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);

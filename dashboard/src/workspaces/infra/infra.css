@@ -203,6 +203,7 @@
 }
 
 .rp-head-title h2 {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   color: var(--fg-1);
   font-size: var(--fs-16);
@@ -483,6 +484,7 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
 }
 
 .hst-head {

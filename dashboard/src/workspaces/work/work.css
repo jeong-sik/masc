@@ -137,6 +137,7 @@
 }
 
 .wk-heading {
+  font-family: var(--look-heading, inherit);
   margin: var(--sp-1) 0 0;
   font-size: var(--fs-20);
   font-weight: 600;
@@ -281,6 +282,7 @@
 }
 
 .wk-toolbar {
+  background-image: var(--look-panel, none);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -695,6 +697,7 @@
 }
 
 .wk-section-title {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-12);
   font-weight: 600;

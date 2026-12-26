@@ -14,17 +14,63 @@ order.
 | `chat.css` | Conversation and composer |
 | `surfaces.css` | Workspace styles |
 | `user-prefs.css` | Palette presets, accents and preference-driven presentation |
+| `looks/index.css` | Theme chooser and the five illustrated presets, including their artwork and motion |
 
 Edit [design-system/tokens/source.ts](design-system/tokens/source.ts) to change
 generated tokens. Run `pnpm tokens:build` from `dashboard/` to regenerate them.
 
 [User preferences](src/lib/user-prefs.ts) resolve the chosen preset and contrast
 and set the document attributes and custom properties consumed by the stylesheets.
-The Appearance panel, command palette and shell shortcuts update the same
+The [theme picker](docs/themes.md), Appearance panel, command palette and shell shortcuts update the same
 preferences in `masc:user-prefs:v1`. The system preset follows
 `prefers-color-scheme`. On startup, `?theme=`, `?contrast=`, and `?lang=` accept the values
-listed in the preferences module and override the corresponding saved value.
+listed in the [theme catalogue](src/lib/appearance-names.ts) and the preferences module.
+They override the corresponding saved value.
 
 The paper-sepia preset uses the light base theme (`data-theme="light"`) and
 the palette override in `user-prefs.css`
 (`data-theme-preset="paper-sepia"`).
+
+The picture presets use the same light or dark base. The root also carries
+`data-dashboard-look` while artwork can be shown. High contrast and forced
+colors remove that attribute without changing the stored choice. Each
+`styles/looks/<id>/theme.css` gives existing design tokens new values.
+Keep the illustrations free of status and text. Dashboard themes and the
+Lanes scene picker have independent catalogues and preferences. They share
+font assets under `src/assets/fonts/`.
+
+## Styling a plug-in
+
+Theme sheets supply design tokens and style the shell and shared controls.
+Keep feature selectors, route names and plug-in imports out of them. A new
+view can use `.ap-card`, `.ap-card-title` and `.btn-primary` directly. A custom
+element can use the same inherited variables inside its shadow root.
+
+```css
+:host {
+  color: var(--fg-1);
+  background-color: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
+}
+h2 { font-family: var(--look-heading, inherit); }
+```
+
+For a full header background, use `var(--look-banner, var(--bg-2))` when
+the centre is clear or `var(--look-watermark, var(--bg-1))` behind text.
+Keep the fallbacks for colour-only themes and high contrast. A separate
+iframe document owns its styles. A plug-in can mount after a theme change
+and unmount without registering a theme or changing user preferences.
+
+## Browser check
+
+Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
+on a ref containing the probe. It builds that ref, launches Chromium with
+fixture responses, and uploads the desktop and phone captures under
+`dashboard-looks-<commit>`. Screenshots illustrate the run. Interaction,
+image loading, computed contrast and selection persistence are checked in
+[the browser scenario](e2e/theme-gallery.mjs).
+
+For a focused run against the Vite development server, run
+`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the
+shared Mac. The scenario starts and stops both local servers itself.

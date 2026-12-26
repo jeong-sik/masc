@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200" fill="none">
+  <defs>
+    <linearGradient id="stone" x2="0" y2="1">
+      <stop stop-color="#10081c"/><stop offset=".6" stop-color="#36183e"/><stop offset="1" stop-color="#120c21"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".4" y2="1">
+      <stop stop-color="#fff3ad"/><stop offset=".37" stop-color="#f5b451"/><stop offset=".69" stop-color="#b45136"/><stop offset="1" stop-color="#ffd377"/>
+    </linearGradient>
+    <linearGradient id="lapis" x2=".85" y2=".6">
+      <stop stop-color="#213688"/><stop offset=".31" stop-color="#6156ec"/><stop offset=".57" stop-color="#482e9c"/><stop offset="1" stop-color="#2dd4ff"/>
+    </linearGradient>
+    <linearGradient id="plum" x2="1" y2=".35">
+      <stop stop-color="#68175f"/><stop offset=".47" stop-color="#fa40ae"/><stop offset=".64" stop-color="#be37c4"/><stop offset="1" stop-color="#682097"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".6" y2=".95">
+      <stop stop-color="#104982"/><stop offset=".44" stop-color="#00c8cd"/><stop offset=".67" stop-color="#77ffd9"/><stop offset="1" stop-color="#064a82"/>
+    </linearGradient>
+    <radialGradient id="bloom">
+      <stop stop-color="#ffe7a3" stop-opacity=".62"/><stop offset=".38" stop-color="#f497ff" stop-opacity=".29"/>
+      <stop offset=".7" stop-color="#9653ff" stop-opacity=".25"/><stop offset="1" stop-color="#8a43f3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glint">
+      <stop stop-color="#fffedf"/><stop offset=".2" stop-color="#fff6b5" stop-opacity=".78"/><stop offset="1" stop-color="#ffc165" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="tile" width="44" height="64" patternUnits="userSpaceOnUse">
+      <path d="M22 0 44 32 22 64 0 32Z" fill="#382250" stroke="#130e21" stroke-width="3"/>
+      <path d="M22 3 41 32 22 61 3 32Z" stroke="#9663a0" stroke-opacity=".45"/>
+      <path d="M22 13 29 32 22 51 15 32Z" fill="#714092"/>
+      <circle cx="22" cy="32" r="3" fill="#c48b94"/>
+    </pattern>
+    <path id="spark" d="M0-12Q.8-.9 8 0Q.8.8 0 12Q-.8.8-8 0Q-.8-.9 0-12" fill="#fff8c9"/>
+    <g id="lancet" stroke="#100c21" stroke-width="3" stroke-linejoin="round">
+      <path d="M-36 212V89Q-36 46 0 18Q36 46 36 89V212" fill="#201331" stroke-width="7"/>
+      <path d="M-34 212V89Q-34 47 0 21Q34 47 34 89V212" stroke="url(#gold)" stroke-width="1.5"/>
+      <path d="M-29 212V89Q-29 49 0 30Q29 49 29 89V212" fill="url(#lapis)"/>
+      <path d="M-29 92 0 53 29 92 0 131Z" fill="url(#plum)"/>
+      <path d="M-29 154 0 131 29 154V178L0 201-29 178Z" fill="url(#sea)"/>
+      <path d="M-29 131 0 98 29 131 0 163Z" fill="url(#lapis)"/>
+      <path d="M0 30V212M-29 92H29M-29 131H29M-29 178H29"/>
+      <path d="M-8 92Q-8 70 0 62Q8 70 8 92L0 108Z" fill="url(#gold)"/>
+      <path d="M-21 208V102Q-21 63 0 46Q21 63 21 102V208" stroke="#f8caab" stroke-width="1.5" opacity=".62"/>
+      <path d="M-19 90 9 49 17 57-19 112ZM-28 155 26 81 28 92-28 176Z" fill="#d9f5ff" stroke="none" opacity=".19"/>
+      <circle cy="131" r="7" fill="url(#gold)"/>
+      <path d="M0 149 9 168 0 187-9 168Z" fill="url(#plum)"/>
+    </g>
+    <g id="aisle">
+      <path d="M-14 0V205H207V181Q198 46 98-6Z" fill="url(#tile)" stroke="#1a0a22" stroke-width="9"/>
+      <path d="M0 0H95Q187 51 193 163V202M92-5Q202 51 207 167V200" stroke="#ac7b70" stroke-width="2"/>
+      <use href="#lancet" transform="translate(14 14) scale(.93 1)"/>
+      <use href="#lancet" transform="translate(87 -17) scale(1.12)"/>
+      <use href="#lancet" transform="translate(157 44) scale(.72 .88)"/>
+      <path d="M48 200V73Q48 20 87-10Q126 20 126 73V200M125 200V130Q125 79 157 52" stroke="#12081f" stroke-width="8"/>
+      <path d="M48 200V73Q48 20 87-10Q126 20 126 73V200M125 200V130Q125 79 157 52" stroke="#ba8276" stroke-width="1.5"/>
+      <path d="m130 2 10 17 17 8-17 7-8 15-6-18-10-10 11-5Z" fill="url(#gold)" stroke="#240d22" stroke-width="2"/>
+      <path d="M175 0H240Q200 36 197 81Q194 37 175 0" fill="url(#lapis)" stroke="#100720" stroke-width="5"/>
+      <path d="M197 7 204 17 197 36 189 17Z" fill="url(#gold)"/>
+      <path d="M194 200V106Q194 30 267-6M184 200V106Q184 35 249-6" stroke="#100a1c" stroke-width="6"/>
+      <path d="M194 200V106Q194 30 267-6" stroke="#d89c68" stroke-width="2"/>
+    </g>
+    <g id="window">
+      <path d="M-22-78Q0-90 22-78L13-48H-13Z" stroke="#160d23" stroke-width="2.5"/>
+      <path d="M-14-73Q0-82 14-73L0-57Z" fill="#fff" fill-opacity=".15"/>
+      <path d="M0-65Q25-51 0-17Q-25-51 0-65Z" fill="url(#gold)" stroke="#18091c" stroke-width="3"/>
+      <path d="M0-57Q12-48 0-32Q-12-48 0-57Z" stroke="#341125" stroke-width="2"/>
+      <path d="M0-78V-65M-17-60-12-49M17-60 12-49" stroke="#160d23" stroke-width="2.5"/>
+      <path d="M0-56V-35L-4-46Z" fill="#fff6bd" opacity=".65"/>
+      <circle cy="-73" r="3" fill="#fefed4"/>
+    </g>
+    <g id="pair">
+      <use href="#window" fill="url(#sea)"/>
+      <use href="#window" transform="rotate(30)" fill="url(#plum)"/>
+      <path d="M13-55Q25-43 8-26Q2-46 13-55Z" fill="url(#lapis)" stroke="#18091c" stroke-width="2.5"/>
+      <circle cx="17.5" cy="-64" r="4" fill="#ffe79c" stroke="#18091c" stroke-width="2"/>
+      <path d="M39-40Q48-21 21-21Q24-39 39-40Z" fill="url(#lapis)" stroke="#18091c" stroke-width="2.5"/>
+      <circle cx="46.5" cy="-46.5" r="4" fill="#ffe79c" stroke="#18091c" stroke-width="2"/>
+    </g>
+    <g id="rays" stroke-linecap="round">
+      <path d="M-3 86C56 106 113 173 176 139S224 75 262 91" stroke="#f128bf" stroke-width="24" opacity=".18"/>
+      <path d="M-3 86C56 106 113 173 176 139S224 75 262 91" stroke="#ff4ab8" stroke-width="7"/>
+      <path d="M-3 84C56 104 113 171 176 137S224 73 262 89" stroke="#ffdafe" stroke-width="1.6"/>
+      <path d="M-4 131C57 179 139 198 197 143S227 109 267 111" stroke="#19dcff" stroke-width="14" opacity=".23"/>
+      <path d="M-4 131C57 179 139 198 197 143S227 109 267 111" stroke="#4ce7ff" stroke-width="3.5"/>
+      <path d="M-4 161C87 195 119 220 219 149Q242 135 268 134" stroke="#ffbf4f" stroke-width="4"/>
+      <path d="M-4 161C87 195 119 220 219 149Q242 135 268 134" stroke="#ffefb0" stroke-width="1.5"/>
+    </g>
+  </defs>
+
+  <rect width="600" height="200" fill="url(#stone)"/>
+  <rect x="180" width="240" height="200" fill="url(#tile)"/>
+  <use href="#aisle"/>
+  <use href="#aisle" transform="translate(600 0) scale(-1 1)"/>
+  <ellipse cx="300" cy="100" rx="350" ry="170" fill="url(#bloom)"/>
+  <use href="#rays"/>
+  <use href="#rays" transform="translate(600 213) scale(-1 -1)"/>
+  <g transform="translate(300 100)">
+    <circle r="100" fill="#140a23" stroke="#170f24" stroke-width="3"/>
+    <circle r="97" stroke="url(#gold)" stroke-width="3"/>
+    <circle r="91" stroke="#94589f" stroke-width="5" stroke-dasharray="17 3" pathLength="480"/>
+    <circle r="87" fill="url(#lapis)" stroke="#fdbb67" stroke-width="2"/>
+    <use href="#pair"/>
+    <use href="#pair" transform="rotate(60)"/>
+    <use href="#pair" transform="rotate(120)"/>
+    <use href="#pair" transform="rotate(180)"/>
+    <use href="#pair" transform="rotate(240)"/>
+    <use href="#pair" transform="rotate(300)"/>
+    <circle r="27" fill="url(#plum)" stroke="#170b25" stroke-width="4"/>
+    <circle r="23" stroke="#ffdd90" stroke-width="2"/>
+    <path d="M0-23 6-7 20-11 13 1 20 11 6 7 0 23-6 7-20 11-13 1-20-11-6-7Z" fill="#fff6bc" stroke="#421433" stroke-width="2"/>
+    <circle r="44" fill="url(#glint)" opacity=".76"/>
+    <circle r="5" fill="white"/>
+  </g>
+  <path d="M-10 30 183 0 300 100ZM610 139 598 185 300 100ZM21 200 300 100 192 200ZM433 0 300 100 590 0Z" fill="#fce3fe" opacity=".085"/>
+  <g fill="url(#glint)">
+    <circle cx="87" cy="74" r="28"/><circle cx="198" cy="122" r="18"/>
+    <circle cx="514" cy="141" r="19"/><circle cx="373" cy="53" r="24"/>
+  </g>
+  <use href="#spark" x="87" y="74"/><use href="#spark" x="198" y="122"/>
+  <use href="#spark" x="514" y="141"/><use href="#spark" x="373" y="53"/>
+  <use href="#spark" transform="translate(120 155) scale(.58)"/><use href="#spark" transform="translate(462 41) scale(.57)"/>
+  <use href="#spark" transform="translate(48 38) scale(.64)"/><use href="#spark" transform="translate(251 170) scale(.79)"/>
+  <use href="#spark" transform="translate(552 94) scale(.6)"/><use href="#spark" transform="translate(416 101) scale(.47)"/>
+</svg>

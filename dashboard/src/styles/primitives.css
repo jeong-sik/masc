@@ -363,6 +363,7 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
@@ -585,6 +586,7 @@
 }
 
 .qpeek-head {
+  background-image: var(--look-panel, none);
   display: flex;
   align-items: center;
   justify-content: space-between;

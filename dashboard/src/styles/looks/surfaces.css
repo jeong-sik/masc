@@ -1,0 +1,143 @@
+/* All interactive elements stay in their original layout. The rail picture
+   shares spare space with the navigation, so a short screen can shrink it to zero. */
+.dl-vignette {
+  display: none;
+}
+
+:root[data-dashboard-look] .ap-shell {
+  isolation: isolate;
+  background-image: var(--look-paper);
+}
+
+:root[data-dashboard-look] .ap-main {
+  background-color: var(--look-canvas);
+}
+
+/* The wide illustration sits behind the workspace, never over a document or
+   a canvas. The edge fades into the same paper at any aspect ratio. */
+:root[data-dashboard-look] .ap-stage::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 0 0 auto auto;
+  width: min(72%, 68rem);
+  aspect-ratio: 3 / 1;
+  background: var(--look-panorama) right top / cover no-repeat;
+  mask-image: linear-gradient(to left, black 24%, transparent 100%),
+    linear-gradient(black, transparent 99%);
+  mask-composite: intersect;
+  opacity: 0.26;
+}
+
+:root[data-dashboard-look] .dl-vignette {
+  display: block;
+  pointer-events: none;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 15rem;
+  margin-top: auto;
+  background: var(--look-vignette) center bottom / contain no-repeat;
+}
+
+:root[data-dashboard-look] :is(.ap-topbar, .ap-mobile-bar) {
+  background-image: var(--look-rule), var(--look-panel);
+  background-position: left bottom, center;
+  background-size: 100% var(--sp-0), cover, cover;
+  background-repeat: no-repeat;
+}
+
+:root[data-dashboard-look] .ap-mobile-bar {
+  background-position: left top, center;
+}
+
+:root[data-dashboard-look] :is(.ap-rail, .ap-mobile-subtabs, .ap-more-sheet, .ap-fast-panel, .ap-l2-bar) {
+  background-image: var(--look-panel);
+}
+
+:root[data-dashboard-look] .ap-shell:not([data-window-focused="false"])
+  :is(.ap-rail-item, .ap-subtab, .ap-mobile-tab).is-active {
+  background-image: var(--look-active);
+  color: var(--fg-1);
+}
+
+:root[data-dashboard-look] .dl-trigger .ap-icon {
+  color: var(--brass-1);
+}
+
+/* A transparent button lets the pattern cross its label. Keep the fill on
+   the control so tinted status buttons still have their own background. */
+:root[data-dashboard-look] .btn-ghost {
+  --button-ghost-bg: var(--bg-2);
+  --button-ghost-bg-hover: var(--bg-3);
+  --button-ghost-bg-pressed: var(--selection-bg);
+}
+
+:root[data-dashboard-look] :is(.dl-heading h2, .ap-workspace-title, .ap-card-title) {
+  font-family: var(--look-heading);
+}
+
+/* An optional canvas and two complete backgrounds. Each consumer decides
+   whether the middle of its header is clear or needs to carry text. */
+:root[data-dashboard-look] {
+  --look-canvas: transparent;
+  --look-banner:
+    linear-gradient(90deg, var(--bg-2) calc(50% - 6.25rem), transparent 50%, var(--bg-2) calc(50% + 6.25rem)),
+    var(--look-panorama) center / auto 120% no-repeat var(--bg-2);
+  --look-watermark:
+    linear-gradient(90deg, var(--bg-1) 31%, color-mix(in oklch, var(--bg-1) 82%, transparent) 50%, var(--bg-1) 71%),
+    var(--look-panorama) center / 50% auto no-repeat var(--bg-1);
+}
+
+/* Phones have no rail. Give the space left between the account and actions
+   to the picture. It can shrink to zero when status alerts need that space. */
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left:where(:not(:has(+ .ap-mobile-subtabs))) {
+  flex: 1 0 auto;
+  gap: 0;
+
+  &::after {
+    content: "";
+    flex: 1 1 0;
+    align-self: stretch;
+    max-width: calc(var(--topbar-h) * 3.5);
+    margin-inline: auto;
+    pointer-events: none;
+    background: var(--look-panorama) center / cover no-repeat;
+    mask-image: linear-gradient(to right, transparent, black 22% 78%, transparent);
+  }
+}
+
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-stage::before {
+  width: 100%;
+  opacity: 0.18;
+}
+
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+  --look-banner: var(--look-panel), var(--bg-2);
+  --look-watermark: var(--look-panel), var(--bg-1);
+}
+
+:root[data-dashboard-look] :is(.ap-card, .ap-popover, .ap-toast, .dl-gallery, .dl-heading) {
+  background-image: var(--look-panel);
+}
+
+:root[data-dashboard-look] :is(.ap-card, .ap-popover, .dl-gallery):not(:focus-within) {
+  box-shadow: var(--look-shadow);
+}
+
+:root[data-dashboard-look] :is(.ap-rail-brand, .ap-rail-footer) {
+  border-color: var(--line-2);
+}
+
+/* Paper and ink remain legible without translucency or the decorative layer. */
+@media (prefers-reduced-transparency: reduce), print {
+  :root[data-dashboard-look] .ap-stage::before,
+  :root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left::after,
+  :root[data-dashboard-look] .dl-vignette { display: none; }
+
+  :root[data-dashboard-look],
+  :root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+    --look-banner: initial;
+    --look-watermark: initial;
+  }
+}

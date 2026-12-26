@@ -37,6 +37,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-dashboard-look')
 })
 
 function exercisePreview(button: HTMLElement) {
@@ -276,6 +277,36 @@ describe('Pele 33-type diagram support & theme variables', () => {
     const errCard = await bad.findByTestId('pele-error-card', {}, { timeout: 10000 })
     expect(errCard.querySelector('[role="alert"]')).not.toBeNull()
     expect(errCard.querySelector('pre code')?.textContent).toContain('totally_unknown_directive')
+  })
+
+  it('repaints an open diagram when only the picture is hidden and restored', async () => {
+    const style = document.createElement('style')
+    style.textContent = `
+      .rich-code-card { --fg-1: #111111; }
+      html[data-dashboard-look="ink"] .rich-code-card { --fg-1: #203e54; }
+    `
+    document.head.append(style)
+    const root = document.documentElement
+    root.dataset.dashboardLook = 'ink'
+    try {
+      const view = render(html`
+        <${RichCodePreviewCard} kind="diagram" lang="mermaid" source=${'flowchart LR\n  A --> B'} />
+      `)
+      const image = await view.findByRole('img', {}, { timeout: 10000 })
+      const foreground = () => {
+        const url = image.getAttribute('src') ?? ''
+        const xml = decodeURIComponent(url.slice(url.indexOf(',') + 1))
+        const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').querySelector('svg')
+        return svg?.style.getPropertyValue('--pele-fg')
+      }
+      expect(foreground()).toBe('#203e54')
+      await act(async () => { delete root.dataset.dashboardLook })
+      expect(foreground()).toBe('#111111')
+      await act(async () => { root.dataset.dashboardLook = 'ink' })
+      expect(foreground()).toBe('#203e54')
+    } finally {
+      style.remove()
+    }
   })
 
   it('mounts and cleans up rich previews cleanly via enhanceRichCode', async () => {

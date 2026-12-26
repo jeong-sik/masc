@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="200" viewBox="0 0 180 200" fill="none">
+  <defs>
+    <radialGradient id="afterglow">
+      <stop stop-color="#f88954" stop-opacity=".72"/>
+      <stop offset=".62" stop-color="#cc5838" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#bf462a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="case" x1="0" y1="0" x2=".64" y2="1">
+      <stop stop-color="#856549"/>
+      <stop offset=".12" stop-color="#513b2d"/>
+      <stop offset=".48" stop-color="#312722"/>
+      <stop offset=".94" stop-color="#47362e"/>
+      <stop offset="1" stop-color="#2a211e"/>
+    </linearGradient>
+    <linearGradient id="lid" x2="1" y2=".15">
+      <stop stop-color="#edb767"/>
+      <stop offset=".28" stop-color="#9f714b"/>
+      <stop offset="1" stop-color="#593a2b"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".24" y2="1">
+      <stop stop-color="#51382f"/>
+      <stop offset=".26" stop-color="#2b1d1b"/>
+      <stop offset=".80" stop-color="#18161a"/>
+      <stop offset="1" stop-color="#24433d"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2="0" y2="1">
+      <stop stop-color="#201914"/>
+      <stop offset=".52" stop-color="#1b1917"/>
+      <stop offset=".87" stop-color="#503c2e"/>
+      <stop offset="1" stop-color="#947253"/>
+    </linearGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#071723"/>
+      <stop offset=".28" stop-color="#332037"/>
+      <stop offset=".60" stop-color="#fc632e"/>
+      <stop offset=".70" stop-color="#491d3c"/>
+      <stop offset="1" stop-color="#0b1523"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fffed4"/>
+      <stop offset=".44" stop-color="#ffda48"/>
+      <stop offset="1" stop-color="#ff7a32"/>
+    </linearGradient>
+    <radialGradient id="glass">
+      <stop offset=".46" stop-color="#0b0b16" stop-opacity="0"/>
+      <stop offset=".84" stop-color="#0c0a19" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#02070d" stop-opacity=".74"/>
+    </radialGradient>
+    <linearGradient id="shine" x2=".52" y2="1">
+      <stop stop-color="#f6eed4" stop-opacity=".43"/>
+      <stop offset=".78" stop-color="#98eee5" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="dial" x2="1" y2=".8">
+      <stop stop-color="#efcc92"/>
+      <stop offset=".36" stop-color="#b88b54"/>
+      <stop offset=".65" stop-color="#7b5238"/>
+      <stop offset="1" stop-color="#bd9058"/>
+    </linearGradient>
+    <pattern id="scan" width="3" height="3" patternUnits="userSpaceOnUse">
+      <path d="M0 2h3v1H0z" fill="#09080b" opacity=".35"/>
+    </pattern>
+    <pattern id="grille" width="4" height="13" patternUnits="userSpaceOnUse">
+      <path d="M1 0v13" stroke="#09090a" stroke-width="2"/>
+      <path d="M2.5 0v13" stroke="#8f6d4e"/>
+    </pattern>
+    <pattern id="vents" width="16" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 2.5h16" stroke="#79503a"/>
+      <path d="M0 1h16" stroke="#0c0909" stroke-width="2"/>
+    </pattern>
+    <path id="tube" d="M19 13Q66 8 113 13Q120 14 121 21Q124 51 121 81Q120 88 113 89Q66 94 19 89Q12 88 11 81Q8 51 11 21Q12 14 19 13Z"/>
+    <clipPath id="screen">
+      <use href="#tube"/>
+    </clipPath>
+    <clipPath id="slices">
+      <path d="M54 21h40v15H54zm0 16h40v4H54zm0 6h40v3H54zm0 5h40v2H54zm0 4h40v2H54zm0 4h40v1H54z"/>
+    </clipPath>
+    <g id="knob">
+      <circle cy="1" r="7.6" fill="#141211" stroke="#806145"/>
+      <circle r="6.1" fill="url(#dial)"/>
+      <circle r="4.6" fill="#493427" stroke="#f1b878" stroke-width=".6"/>
+      <path d="M0-5V-1" stroke="#fff0c5" stroke-width="1.5"/>
+    </g>
+    <path id="spark" d="M0-6 1-1 6 0 1 1 0 6-1 1-6 0-1-1Z" fill="currentColor"/>
+  </defs>
+
+  <ellipse cx="90" cy="96" rx="90" ry="96" fill="url(#afterglow)"/>
+  <ellipse cx="92" cy="166" rx="80" ry="14" fill="#070707" opacity=".62"/>
+  <use href="#spark" x="16" y="24" color="#73f9d8"/>
+  <use href="#spark" x="117" y="12" color="#ffd78c"/>
+  <use href="#spark" x="161" y="162" color="#ff9d49"/>
+
+  <!-- The pedestal and the coiled cable sit behind the front fascia. -->
+  <path d="M18 134 132 145 158 131V155L132 173 18 162Z" fill="#1d1715" stroke="#825035"/>
+  <path d="M19 159 131 170 157 153M131 170v-9" stroke="#775943"/>
+  <path d="M30 161v5l13 1v-5m61 7v5l13 1v-5" fill="#100e0d"/>
+  <path d="M158 128C184 127 174 153 149 157Q132 160 139 174C147 194 121 196 87 185S22 170 51 163Q72 159 89 171C100 179 80 189 47 186" stroke="#110d10" stroke-width="5" stroke-linecap="round"/>
+  <path d="M158 127C184 126 174 152 149 156Q132 159 139 173C147 193 121 195 87 184S22 169 51 162Q72 158 89 170C100 178 80 188 47 185" stroke="#ab623f" stroke-width="1.4"/>
+  <path d="M49 184 45 183 46 189 50 188Z" fill="#2d2521"/>
+  <path d="M46 182 30 179 29 187 45 189Z" fill="url(#dial)" stroke="#201813"/>
+  <path d="M30 181 22 180M29 185 21 184" stroke="#f7cf96" stroke-width="1.6"/>
+
+  <!-- Rear housing, top vents and the lit edge of the cabinet. -->
+  <path d="M11 37 36 20Q39 18 44 19L161 30Q168 31 168 39V141Q168 146 164 149L138 165Z" fill="url(#side)" stroke="#bd8056"/>
+  <path d="M11 37 36 20Q39 18 44 19L161 30Q165 30 167 34L137 52Z" fill="url(#lid)"/>
+  <path d="M15 35 38 21 159 32" stroke="#f9d299" stroke-opacity=".68"/>
+  <g transform="matrix(1 .09 -1.58 1 54 23)">
+    <rect width="81" height="11" rx="1" fill="url(#grille)" opacity=".82"/>
+  </g>
+  <g transform="matrix(1 -.6 0 1 146 57)">
+    <rect width="16" height="40" rx="2" fill="url(#vents)"/>
+    <rect y="66" width="16" height="20" rx="2" fill="url(#vents)"/>
+    <path d="M-4 56h25M-4 93h25" stroke="#8c644f" opacity=".54"/>
+    <path d="M-4 57h25M-4 94h25" stroke="#090a0d"/>
+  </g>
+  <path d="M167 37V140Q167 145 164 147L139 162" stroke="#6abbb6" stroke-opacity=".70" stroke-width="1.5"/>
+
+  <g transform="matrix(1 .09 0 1 8 35)">
+    <rect width="132" height="120" rx="7" fill="url(#case)" stroke="#c38f5a" stroke-width="1.3"/>
+    <rect x="2" y="2" width="128" height="116" rx="6" stroke="#1d1512"/>
+    <rect x="5" y="5" width="122" height="91" rx="10" fill="url(#bevel)" stroke="#0b0c0c"/>
+    <use href="#tube" stroke="#080b0e" stroke-width="4"/>
+
+    <!-- The same wireframe sunset, bent to the curve of a glass tube. -->
+    <g clip-path="url(#screen)">
+      <rect x="9" y="10" width="115" height="82" fill="url(#sky)"/>
+      <ellipse cx="74" cy="40" rx="49" ry="42" fill="url(#afterglow)"/>
+      <circle cx="74" cy="40" r="18.5" fill="url(#sun)" clip-path="url(#slices)"/>
+      <path d="M29 26h2v2h-2zm16-6h1v1h-1zm4 13h2v2h-2zm50-9h2v2h-2zm13 8h1v1h-1z" fill="#fff"/>
+      <use href="#spark" x="40" y="29" color="#fff6c1"/>
+      <use href="#spark" x="90" y="19" color="#ffd5b9"/>
+      <path d="M3 59Q68 57 125 59V94H3Z" fill="#10202e"/>
+      <path d="M21 61Q72 59 119 61M22 64Q72 62 120 64M10 69Q66 66 121 69M10 75Q66 72 121 75M10 83Q66 80 121 83M74 58 0 75M74 58 2 90M74 58 29 93M74 58 50 93M74 58 63 93M74 58V93M74 58 85 93M74 58 98 93M74 58 119 93M74 58 130 83M74 58 130 71" stroke="#46cfc2" stroke-opacity=".79" stroke-width=".75"/>
+      <path d="M49 58H95M61 60H89M61 63H87M59 68H88M63 74H82M65 82H80" stroke="#ffb256" stroke-width="1.5"/>
+      <path d="M8 43 17 46 34 33 42 42 47 40 68 58 33 66 8 79Z" fill="#13253c"/>
+      <path d="M8 43 17 46 34 33 42 42 47 40 68 58 33 66 8 79M8 63 17 46 24 53 34 33 36 52 47 40 54 55 68 58M8 63 24 53 36 52 54 55 33 66 24 53 8 79" stroke="#5af6e0"/>
+      <path d="M80 58 96 42 100 46 112 34 124 40V74L98 64Z" fill="#361c36"/>
+      <path d="M80 58 96 42 100 46 112 34 124 40M80 58 98 64 124 74M96 42 98 64 112 34 116 56 124 40M80 58 100 46 116 56 98 64M116 56 124 74" stroke="#ff8867"/>
+      <rect x="9" y="10" width="115" height="82" fill="url(#scan)"/>
+      <use href="#tube" fill="url(#glass)"/>
+      <path d="M9 43Q44 29 120 21V8H9ZM8 89 63 10H51L8 68Z" fill="url(#shine)" opacity=".62"/>
+      <path d="M14 45Q12 17 20 17Q35 15 57 15" stroke="#fff3d9" stroke-width="1.3" opacity=".58"/>
+    </g>
+    <path d="M8 99H124" stroke="#0c0d0d"/>
+    <path d="M8 100H124" stroke="#83664e" opacity=".60"/>
+    <rect x="10" y="103" width="43" height="11" rx="1" fill="url(#grille)"/>
+    <rect x="58" y="105" width="15" height="7" rx="1" fill="#120f0c" stroke="#865d43"/>
+    <rect x="60" y="106" width="9" height="5" rx="1" fill="#a75424"/>
+    <path d="M61 107H68" stroke="#ffbf69"/>
+    <use href="#knob" transform="translate(92 108) rotate(-38)"/>
+    <use href="#knob" transform="translate(113 108) rotate(17)"/>
+    <path d="M6 97V13Q6 6 14 6H106" stroke="#f8c781" stroke-opacity=".50"/>
+  </g>
+</svg>

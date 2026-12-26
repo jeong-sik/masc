@@ -59,10 +59,9 @@ import {
   userPrefs,
   activeContrast,
   activeTheme,
-  THEME_PRESETS,
-  type ThemePreset,
+  contrastHidesArtwork,
 } from '../lib/user-prefs'
-import { DENSITY_NAME, THEME_NAME } from '../lib/appearance-names'
+import { DENSITY_NAME, isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from '../lib/appearance-names'
 import {
   closeCommandPalette,
   commandPaletteOpen,
@@ -99,17 +98,16 @@ const GROUP_NAME = {
   Action: { ko: '실행', en: 'Action' },
 } as const satisfies Partial<Record<CommandGroup, BilingualCopy>>
 
-/** Other words a person may type for a theme. */
-const THEME_KEYWORDS: Readonly<Record<ThemePreset, readonly string[]>> = {
-  system: ['system', 'auto', 'os', '자동'],
-  dark: ['dark', 'slate', '다크'],
-  midnight: ['midnight', 'oled', 'black', '미드나잇'],
-  ash: ['ash', 'gray', 'grey', '애쉬'],
-  light: ['light', 'white', '라이트', '흰색'],
-  'paper-sepia': ['paper', 'sepia', '세피아'],
-}
-
 const menuName = (workspace: WorkspaceId): string => resolveCopy(WORKSPACE_NAV_BY_ID[workspace].labelCopy)
+
+function announceTheme(theme: ThemePreset): void {
+  const name = resolveCopy(THEMES[theme].name)
+  const hidden = isPictureTheme(theme) && contrastHidesArtwork.peek()
+  pushShellToast(resolveCopy({
+    ko: hidden ? `${name} 테마를 골랐습니다. 대비 설정에 따라 그림은 숨깁니다.` : `${name} 테마를 적용했습니다.`,
+    en: hidden ? `${name} selected. Contrast settings hide the artwork.` : `${name} theme applied.`,
+  }), 'info')
+}
 
 /** Every name on the menu that leads to a screen, in both languages: the menu, the tab and the screen itself. */
 function menuNames(entry: APlusRouteEntry): readonly string[] {
@@ -261,20 +259,19 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       keywords: ['theme', 'switch', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
       group: 'Theme',
       run: () => {
-        const next = toggleThemeMode()
-        pushShellToast(`테마 변경: ${THEME_NAME[next]}`, 'info')
+        announceTheme(toggleThemeMode())
       },
     },
     ...THEME_PRESETS.map((theme) => ({
       id: `theme:preset-${theme}`,
-      label: `테마: ${THEME_NAME[theme]}`,
+      label: `${resolveCopy({ ko: '테마', en: 'Theme' })} · ${resolveCopy(THEMES[theme].name)}`,
       category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', '테마', ...THEME_KEYWORDS[theme]],
+      keywords: ['theme', '테마', theme, THEMES[theme].name.ko, THEMES[theme].name.en, ...THEMES[theme].keywords],
       group: 'Theme' as const,
-      subtitle: currentPrefs.theme === theme ? '사용 중' : undefined,
+      subtitle: currentPrefs.theme === theme ? resolveCopy({ ko: '사용 중', en: 'Current' }) : undefined,
       run: () => {
         updateUserPrefs({ theme })
-        pushShellToast(`테마 변경: ${THEME_NAME[theme]}`, 'info')
+        announceTheme(theme)
       },
     })),
     {

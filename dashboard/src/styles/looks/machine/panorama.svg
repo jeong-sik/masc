@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" fill="none">
+  <defs>
+    <linearGradient id="desk" x2=".4" y2="1">
+      <stop stop-color="#ffcad1"/><stop offset=".5" stop-color="#f298b2"/><stop offset="1" stop-color="#db5784"/>
+    </linearGradient>
+    <linearGradient id="ivory" x2=".4" y2="1">
+      <stop stop-color="#fffef4"/><stop offset=".55" stop-color="#efe9dc"/><stop offset="1" stop-color="#d5cdb9"/>
+    </linearGradient>
+    <linearGradient id="steel" x1=".18" y1=".07" x2=".8" y2=".86">
+      <stop stop-color="#645e5a"/><stop offset=".19" stop-color="#ffffff"/><stop offset=".4" stop-color="#bfb5a5"/>
+      <stop offset=".66" stop-color="#797064"/><stop offset=".88" stop-color="#efe7d4"/><stop offset="1" stop-color="#90887b"/>
+    </linearGradient>
+    <linearGradient id="tomato" x2=".23" y2="1">
+      <stop stop-color="#ff7440"/><stop offset=".4" stop-color="#f4340e"/><stop offset="1" stop-color="#c21806"/>
+    </linearGradient>
+    <radialGradient id="amber" cx=".4" cy=".08" r=".87">
+      <stop stop-color="#fff08b"/><stop offset=".65" stop-color="#ffcc0b"/><stop offset="1" stop-color="#f59b00"/>
+    </radialGradient>
+    <radialGradient id="rubber" cx=".38" cy=".23" r=".72">
+      <stop stop-color="#57514b"/><stop offset=".74" stop-color="#302c2b"/><stop offset="1" stop-color="#151210"/>
+    </radialGradient>
+    <radialGradient id="shade">
+      <stop stop-color="#761238" stop-opacity=".8"/><stop offset="1" stop-color="#7b0d37" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="holes" patternUnits="userSpaceOnUse" width="9" height="9">
+      <circle cx="4" cy="5" r="2.2" fill="#fff"/><circle cx="4" cy="4" r="2.2" fill="#584b41"/>
+    </pattern>
+    <g id="screw">
+      <circle cy="1" r="6" fill="#fff"/><circle r="6" fill="url(#steel)" stroke="#756c5d"/>
+      <path d="m-3 2 6-4" stroke="#493e35" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g id="jack">
+      <circle cy="3" r="20" fill="#fff7e4"/>
+      <path d="M-20 0-10-18H10L20 0 10 18H-10Z" fill="url(#steel)" stroke="#6a5e4e"/>
+      <circle r="15" fill="#27201b" stroke="#fff1db" stroke-width="1.8"/>
+      <circle r="11" fill="#110d0c" stroke="#4e4236" stroke-width="2"/>
+    </g>
+    <g id="rotor">
+      <circle cy="7" r="52" fill="#3a170e" opacity=".21"/>
+      <circle cy="3" r="52" fill="#aa9f8c"/>
+      <circle r="52" fill="url(#ivory)" stroke="#fffdf0" stroke-width="2"/>
+      <circle r="44" fill="#241d1e" stroke="url(#steel)" stroke-width="3"/>
+      <circle r="38" stroke="#ffd05d" stroke-width="7" stroke-dasharray="2 5.46"/>
+      <circle r="29" fill="url(#rubber)" stroke="#060504" stroke-width="2"/>
+      <circle r="26.5" stroke="#fff0d2" stroke-opacity=".33"/>
+      <path d="M10-12 18-22" stroke="#ff673e" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g id="key">
+      <rect y="6" width="75" height="64" rx="13" fill="#796952"/>
+      <rect width="75" height="64" rx="13" fill="url(#ivory)" stroke="#fff" stroke-width="2"/>
+      <rect x="9" y="10" width="57" height="37" rx="7" fill="#e0daca" stroke="#fcf8ec" stroke-width="2"/>
+      <path d="M21 29H54" stroke="#6a6053" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <path id="orange" d="M164 42C228 157 372 187 444 47"/>
+    <path id="blue" d="M164 112C237 213 407 238 510 47"/>
+    <path id="green" d="M164 182C257 261 467 258 576 47"/>
+    <g id="plug">
+      <rect x="-10" y="-10" width="20" height="24" rx="9" fill="currentColor" stroke="#24170d" stroke-opacity=".4" stroke-width="2"/>
+      <path d="M-6-2V8" stroke="white" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+      <path d="M-9 12H9M-8 16H8" stroke="#3d0c03" stroke-opacity=".5" stroke-width="2"/>
+    </g>
+  </defs>
+
+  <path fill="url(#desk)" d="M0 0H720V240H0Z"/>
+  <ellipse cx="91" cy="164" rx="187" ry="171" fill="url(#shade)"/>
+  <ellipse cx="587" cy="157" rx="252" ry="203" fill="url(#shade)"/>
+  <ellipse cx="317" cy="89" rx="82" ry="60" fill="url(#shade)"/>
+  <use href="#rotor" x="302" y="61"/>
+
+  <!-- The clock lies between the two halves of the instrument. -->
+  <g transform="translate(-37 -18)">
+    <rect y="9" width="248" height="251" rx="23" fill="#a79d88"/>
+    <rect width="248" height="251" rx="23" fill="url(#ivory)" stroke="#fffef3" stroke-width="3"/>
+    <rect x="22" y="25" width="141" height="204" rx="15" fill="#998e78"/>
+    <rect x="20" y="22" width="141" height="202" rx="15" fill="url(#rubber)"/>
+    <rect x="30" y="33" width="120" height="79" rx="9" fill="url(#amber)" stroke="#130e0b" stroke-width="4"/>
+    <path d="M39 55H141M39 65H141M39 75H141M39 85H141M39 95H141" stroke="#79400f" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="70" cy="168" r="39" fill="#1d1410"/>
+    <circle cx="70" cy="165" r="32" fill="#760900"/>
+    <circle cx="70" cy="159" r="32" fill="url(#tomato)" stroke="#ff8450" stroke-width="1.5"/>
+    <path d="M51 144Q64 130 82 139" stroke="#ffa781" stroke-width="4" stroke-linecap="round"/>
+    <rect x="117" y="131" width="24" height="65" rx="6" fill="#070404"/>
+    <rect x="119" y="135" width="20" height="36" rx="5" fill="url(#steel)"/>
+    <path d="M123 142H135M123 147H135M123 152H135" stroke="#564e44" stroke-width="2"/>
+    <path d="M175 95H225M175 165H225" stroke="#b0a48c" stroke-width="2"/>
+    <use href="#screw" x="231" y="229"/>
+  </g>
+  <g transform="translate(401 -21)">
+    <rect y="8" width="363" height="249" rx="23" fill="#a69b85"/>
+    <rect width="363" height="249" rx="23" fill="url(#ivory)" stroke="#fffdf6" stroke-width="3"/>
+    <rect x="13" y="34" width="301" height="67" rx="14" fill="#bdb39f" stroke="#fff8ec" stroke-width="2"/>
+    <rect x="15" y="35" width="297" height="60" rx="13" fill="#fcf8ef"/>
+    <rect x="216" y="40" width="90" height="46" rx="8" fill="url(#holes)"/>
+    <rect x="17" y="111" width="274" height="111" rx="20" fill="#afa491" stroke="#fff8e9" stroke-width="2"/>
+    <rect x="22" y="117" width="264" height="95" rx="18" fill="url(#rubber)"/>
+    <use href="#key" x="34" y="129"/>
+    <use href="#key" x="116" y="129"/>
+    <rect x="198" y="135" width="75" height="64" rx="13" fill="#8b1606"/>
+    <rect x="198" y="129" width="75" height="64" rx="13" fill="url(#tomato)" stroke="#ff8059" stroke-width="2"/>
+    <path d="M235 146V174" stroke="#fff4df" stroke-width="6" stroke-linecap="round"/>
+    <use href="#screw" x="305" y="225"/>
+    <use href="#screw" x="304" y="114"/>
+  </g>
+
+  <use href="#jack" x="164" y="42"/><use href="#jack" x="444" y="47"/>
+  <use href="#jack" x="164" y="112"/><use href="#jack" x="510" y="47"/>
+  <use href="#jack" x="164" y="182"/><use href="#jack" x="576" y="47"/>
+  <g stroke-linecap="round">
+    <g stroke="#5e1227" stroke-opacity=".24" stroke-width="13" transform="translate(3 9)">
+      <use href="#orange"/><use href="#blue"/><use href="#green"/>
+    </g>
+    <g stroke-width="12">
+      <use href="#orange" stroke="#9b2802"/><use href="#blue" stroke="#151784"/><use href="#green" stroke="#075144"/>
+    </g>
+    <g stroke-width="10" transform="translate(0 -1)">
+      <use href="#orange" stroke="#ff5209"/><use href="#blue" stroke="#2f60fc"/><use href="#green" stroke="#00b68f"/>
+    </g>
+    <g stroke-width="3" transform="translate(-1 -3)">
+      <use href="#orange" stroke="#ffc994"/><use href="#blue" stroke="#9fccff"/><use href="#green" stroke="#90ffee"/>
+    </g>
+  </g>
+  <g color="#ff5b0a">
+    <use href="#plug" transform="translate(164 42) rotate(-31)"/>
+    <use href="#plug" transform="translate(444 47) rotate(29)"/>
+  </g>
+  <g color="#2859f5">
+    <use href="#plug" transform="translate(164 112) rotate(-36)"/>
+    <use href="#plug" transform="translate(510 47) rotate(29)"/>
+  </g>
+  <g color="#02ac85">
+    <use href="#plug" transform="translate(164 182) rotate(-48)"/>
+    <use href="#plug" transform="translate(576 47) rotate(27)"/>
+  </g>
+</svg>

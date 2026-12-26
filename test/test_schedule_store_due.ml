@@ -458,6 +458,56 @@ let test_repeated_clock_wakes_once () =
     (List.map (fun (wake : wake_record) -> wake.due_at) wakes |> List.sort Float.compare)
 ;;
 
+let with_missing_region f =
+  with_workspace @@ fun config ->
+  let stored = insert_ok config (make_request ~schedule_id:"regional" ()) in
+  let interval = insert_ok config
+      (make_request ~schedule_id:"elapsed" ~recurrence:(Interval { interval_sec = 60 }) ()) in
+  let state = read_state config in
+  let recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "Missing/Zone" } in
+  (* Move a previously admitted schedule to a host without its zone file. *)
+  write_attempt_fixture config
+    { state with version = state.version + 1; schedules = [ { stored with recurrence }; interval ] };
+  ignore (store_ok "mark due" (refresh_due config ~now:201.));
+  f config stored.schedule_id interval.schedule_id
+;;
+
+let test_unavailable_region_does_not_count_as_rescheduled () =
+  with_missing_region @@ fun config regional elapsed ->
+  let advance ids = store_ok "advance after signal"
+      (reschedule_due_recurring config ~now:203. ~schedule_ids:ids) in
+  let _, advanced = advance [ regional ] in
+  check int "a stop is not a new occurrence" 0 advanced;
+  check_status "a stop without any advance is committed" Failed
+    (current_candidate config ~schedule_id:regional).status;
+  let _, advanced = advance [ regional; elapsed ] in
+  check int "the unrelated interval still runs" 1 advanced;
+  let next = current_candidate config ~schedule_id:elapsed in
+  check_status "next occurrence is scheduled" Scheduled next.status;
+  check (float 0.) "next interval keeps the original anchor" 260. next.due_at
+;;
+
+let test_accepted_wake_survives_missing_region () =
+  with_missing_region @@ fun config schedule_id _ ->
+  let started = store_ok "start" (start_request config ~now:202. ~schedule_id) in
+  let detail = `Assoc [ "delivered", `Bool true ] in
+  let accept finished_at = store_ok "accept despite the missing next clock"
+      (accept_running config ~now:203. ~finished_at ~attempt:started.attempt ~detail ()) in
+  let stored = accept 204. in
+  check_status "only further repetition has failed" Failed stored.status;
+  let committed = read_state config in
+  ignore (accept 205.);
+  let after = read_state config in
+  check int "replay did not write again" committed.version after.version;
+  match after.wakes with
+  | [ wake ] ->
+    check bool "the original occurrence succeeded" true
+      (wake.status = Wake_succeeded && wake.settlement_kind = Some Accepted);
+    check (option (float 0.)) "original acceptance time" (Some 204.) wake.finished_at;
+    check (option json) "consumer receipt remains intact" (Some detail) wake.detail
+  | _ -> fail "expected just the accepted occurrence"
+;;
+
 let test_startup_recovery_returns_only_running_schedule_to_due () =
   with_workspace
   @@ fun config ->
@@ -1649,6 +1699,10 @@ let suites =
       ; test_case "reschedule due cron rows" `Quick
             test_reschedule_due_cron_advances_to_next_match
       ; test_case "a repeated wall time has one wake" `Quick test_repeated_clock_wakes_once
+      ; test_case "an unreadable region stops without counting a new occurrence" `Quick
+            test_unavailable_region_does_not_count_as_rescheduled
+      ; test_case "a missing region does not overwrite an accepted wake" `Quick
+            test_accepted_wake_survives_missing_region
       ; test_case "start and accept persist wake record" `Quick
             test_start_and_accept_persist_wake_record
       ; test_case "durable acceptance completes wake receipt" `Quick

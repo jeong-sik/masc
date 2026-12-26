@@ -528,31 +528,39 @@ let next_periodic_due_after ~period ~now ~anchor =
     Some (anchor +. (missed *. period))
 ;;
 
-let next_due_after ~now (request : schedule_request) =
+type rescheduling =
+  | Unchanged
+  | Rescheduled of schedule_request
+  | Repetition_stopped of schedule_request * Schedule_calendar.failure
+
+let reschedule_recurring ~now (request : schedule_request) =
+  let next = function
+    | Ok due_at -> Rescheduled { request with status = Scheduled; due_at }
+    | Error reason -> Repetition_stopped ({ request with status = Failed }, reason)
+  in
   match request.recurrence with
-  | One_shot -> None
+  | One_shot -> Unchanged
   | Interval { interval_sec } ->
     next_periodic_due_after
       ~period:(float_of_int interval_sec)
       ~now
       ~anchor:request.due_at
-  | (Daily _ | Cron _) as recurrence -> first_due_after ~now recurrence
+    |> Option.to_result ~none:Schedule_calendar.No_future_occurrence
+    |> next
+  | (Daily _ | Cron _) as recurrence -> next (calendar_occurrence ~now recurrence)
 ;;
 
-let reschedule_recurring ~now (request : schedule_request) =
-  match request.recurrence with
-  | One_shot -> None
-  | Daily _ | Cron _ | Interval _ ->
-    (match next_due_after ~now request with
-     | None -> Some { request with status = Failed }
-     | Some due_at -> Some { request with status = Scheduled; due_at })
+let next_due_after ~now request =
+  match reschedule_recurring ~now request with
+  | Rescheduled next -> Some next.due_at
+  | Unchanged | Repetition_stopped _ -> None
 ;;
 
 let reschedule_after_due_signal ~now (request : schedule_request) =
   match request.status with
   | Due -> reschedule_recurring ~now request
   | Scheduled | Running | Succeeded | Failed | Cancelled | Expired ->
-    None
+    Unchanged
 ;;
 
 let wake_settlement_kind_to_string = function

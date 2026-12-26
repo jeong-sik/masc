@@ -248,11 +248,17 @@ val next_periodic_due_after : period:float -> now:float -> anchor:float -> float
     [due_at]. *)
 
 val next_due_after : now:float -> schedule_request -> float option
-val reschedule_recurring : now:float -> schedule_request -> schedule_request option
-(** [None] for one-shot. A calendar that can no longer produce an instant
+
+type rescheduling =
+  | Unchanged
+  | Rescheduled of schedule_request
+  | Repetition_stopped of schedule_request * Schedule_calendar.failure
+
+val reschedule_recurring : now:float -> schedule_request -> rescheduling
+(** [Unchanged] for one-shot. A calendar that can no longer produce an instant
     fails its own schedule without invalidating the settled occurrence or
     leaving the same occurrence due for another delivery. *)
-val reschedule_after_due_signal : now:float -> schedule_request -> schedule_request option
+val reschedule_after_due_signal : now:float -> schedule_request -> rescheduling
 
 val payload_of_yojson : Yojson.Safe.t -> (payload, string) result
 val payload_to_yojson : payload -> Yojson.Safe.t

@@ -230,8 +230,14 @@ let test_missing_zone_does_not_lose_a_row () =
   | Ok row ->
     check bool "the saved region is preserved" true (row.recurrence = recurrence);
     match reschedule_after_due_signal ~now:row.due_at row with
-    | Some next -> check_status "no repeat delivery and no silent completion" Failed next.status
-    | None -> fail "the occurrence was left due"
+    | Repetition_stopped (next, Schedule_calendar.Unavailable_zone { timezone; reason }) ->
+      check_status "no repeat delivery and no silent completion" Failed next.status;
+      check string "the missing region is identified" "Missing/Zone" timezone;
+      check bool "the zone reader's failure survives settlement" true (String.trim reason <> "")
+    | Repetition_stopped (_, Schedule_calendar.No_future_occurrence) ->
+      fail "a missing clock was reported as an impossible date"
+    | Rescheduled _ -> fail "a substitute clock advanced the schedule"
+    | Unchanged -> fail "the occurrence was left due"
 ;;
 
 let test_cron_recurrence_next_due_weekdays () =

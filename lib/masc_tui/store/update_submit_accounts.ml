@@ -124,11 +124,8 @@ let create_keeper form =
         Error (Say.resolve form.m.lang reason)
   in
   let keeper_id = Keeper_id.Keeper_name.to_string keeper_name in
-  Form.close_and_post form
-    (Say.make
-       ~ko:("개인 Keeper 생성 중: " ^ keeper_id)
-       ~en:("Creating personal keeper: " ^ keeper_id))
-    (Cmd.Post_auth_keeper_create { keeper_id; instructions })
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_auth_keeper_create { keeper_id; instructions; modal_submission_id })
 
 let connect_model form ~keeper_id =
   let* runtime_id =

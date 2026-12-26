@@ -1110,10 +1110,10 @@ let modal_field_help ~key =
         (Say.make
            ~ko:
              (Printf.sprintf
-                "처음 만들 때만 지정합니다. 비우면 기본 지시문을 씁니다 (최대 %d바이트)"
+                "개인 대화는 Claude Code만 지원합니다. 비우면 기본값을 씁니다 (최대 %d바이트)."
                 max_bytes)
            ~en:
-             (Printf.sprintf "Set at creation only. Leave blank for the default (max %d bytes)"
+             (Printf.sprintf "Personal chat requires Claude Code. Leave blank for default (max %d bytes)."
                 max_bytes))
   | "ma_runtime_id" ->
       Some

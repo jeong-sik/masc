@@ -78,8 +78,30 @@ let auth_keepers ~now
         ~source:(Health.Source_runtime "personal_keepers")
         ~ko:"개인 Keeper 목록 조회" ~en:"Personal Keepers fetch" err m
 
-let auth_keeper_create ~now ~keeper_id
+(* A lost response can mean the Keeper already exists. Keep the original
+   name and instructions for an exact retry. An older reply cannot settle
+   a new submission, even when the person used the same name again. *)
+let settle_creation ~modal_submission_id result (m : Model.t) =
+  match m.inline_modal with
+  | Some modal
+    when modal.submitting && Int.equal modal.submission_id modal_submission_id
+         && Nav.equal_inline_action_kind modal.kind Nav.Ma_keeper_create_form ->
+      (match result with
+      | Ok _ ->
+          let nav =
+            if Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action modal.kind))
+            then { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
+            else m.nav
+          in
+          { m with nav; inline_modal = None }
+      | Error err ->
+          let error = Some (Msg.http_error_detail err) in
+          { m with inline_modal = Some { modal with submitting = false; error } })
+  | Some _ | None -> m
+
+let auth_keeper_create ~now ~keeper_id ~modal_submission_id
     (result : (Wire_personal_keepers.made_keeper, Msg.http_error) result) (m : Model.t) =
+  let m = settle_creation ~modal_submission_id result m in
   match result with
   | Ok made ->
       let toast =

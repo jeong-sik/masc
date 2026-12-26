@@ -41,13 +41,14 @@ let observed path ~was text event =
   let intervention = ref (Ok ()) in
   let fsync descriptor =
     let kind = (Unix.fstat descriptor).st_kind in
-    match event, kind with
-    | File_sync, Unix.S_REG | Directory_sync, Unix.S_DIR ->
-      raise (Unix.Unix_error (Unix.EIO, "fsync", path))
-    | Another other, Unix.S_REG ->
+    let fail () = raise (Unix.Unix_error (Unix.EIO, "fsync", path)) in
+    match event with
+    | File_sync when kind = Unix.S_REG -> fail ()
+    | Directory_sync when kind = Unix.S_DIR -> fail ()
+    | Another other when kind = Unix.S_REG ->
       Unix.fsync descriptor;
       intervention := Edit.save None path ~was other
-    | (File_sync | Directory_sync | Observe | Another _), _ -> Unix.fsync descriptor in
+    | File_sync | Directory_sync | Observe | Another _ -> Unix.fsync descriptor in
   let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes -> Edit.save (Some writes) path ~was text) in
   let* () = !intervention in
   let changed = match transfer with

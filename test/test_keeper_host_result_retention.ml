@@ -14,11 +14,11 @@ let with_workspace f =
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   f base_path
 
-let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
+let project_with_producer ?descriptor ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ?(effect_state = Keeper_tools_agent_core.Terminal_effect_open)
     ?(loading_plan = Host.All_on_demand) ?read_arrived ?(raw_trace_run = None)
     ~base_path ~stop ~terminal_error handler =
-  let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
+  let tool = Agent_core.Tool.create ?descriptor ~name:"CompleteEffect" ~description:"Complete an effect once"
       ~parameters:[{Agent_core.Types.name="input";description="original call data";
         param_type=String;required=false}] handler in
   let arrived_stimuli =
@@ -39,9 +39,9 @@ let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
   | Ok _ -> fail "one original tool required"
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let project ?result_scope ?hooks ?effect_state ?loading_plan ?read_arrived
+let project ?descriptor ?result_scope ?hooks ?effect_state ?loading_plan ?read_arrived
     ?raw_trace_run ~base_path ~stop ~terminal_error handler =
-  fst (project_with_producer ?result_scope ?hooks ?effect_state
+  fst (project_with_producer ?descriptor ?result_scope ?hooks ?effect_state
     ?loading_plan ?read_arrived ?raw_trace_run ~base_path ~stop ~terminal_error handler)
 
 let stop = Host.Terminal_tool_boundary {tool_name="CompleteEffect";outcome=Durable_stimulus_deferred}
@@ -274,7 +274,9 @@ let test_a_withdrawn_call_leaves_the_word_that_it_did_not_run () = with_workspac
     check int "and its effect counts" 1 !attempted;
     answer.content) in
   let pending = load base_path in
-  check int "the next turn gets both results" 2 (List.length (Outbox.receipt_ids pending));
+  check int "the next turn gets the result and the word" 2
+    (List.length (Outbox.receipt_ids pending));
+  check int "which is not taken for a result" 1 (List.length (Outbox.words pending));
   let context = String.concat "\n" (Outbox.developer_context pending) in
   List.iter
     (fun bytes ->
@@ -742,6 +744,64 @@ let receipt_files base_path =
   Sys.readdir directory |> Array.to_list |> List.sort String.compare
   |> List.map (fun name ->
     name, In_channel.with_open_bin (Filename.concat directory name) In_channel.input_all)
+
+(* The server stops, or a person stops the turn, while its calls are under way. The next
+   turn goes on from the list of how they ended. A call that is missing from that list is
+   the one that may have changed something. *)
+let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace (fun base_path ->
+  let exception Turn_ended in
+  let asked call = `Assoc ["input",`String call] in
+  let under_way = Eio.Stream.create max_int in
+  let never_ends () = Eio.Stream.add under_way (); Eio.Fiber.await_cancel () in
+  let hooks = {Agent_core.Hooks.empty with
+    pre_tool_use=Some (function
+      | PreToolUse {input;_} when input=asked "in review" -> never_ends ()
+      | _ -> Continue);
+    post_tool_use=Some (function
+      | PostToolUse {input;_} when input=asked "returned" -> never_ends ()
+      | _ -> Continue)} in
+  (match
+     Eio.Switch.run (fun result_scope ->
+       let tool = project ~result_scope:(Some result_scope) ~hooks ~base_path ~stop:None
+           ~terminal_error:(ref None)
+           (fun input -> if input=asked "running" then never_ends () else returned ()) in
+       let ask call = ignore (tool.call ~call_id:call (asked call)) in
+       ask "answered";
+       List.iter (fun call ->
+           Eio.Fiber.fork ~sw:result_scope (fun () -> ask call);
+           Eio.Stream.take under_way)
+         ["in review"; "running"; "returned"];
+       raise Turn_ended)
+   with
+   | () -> fail "the turn did not end"
+   | exception Turn_ended -> ());
+  let pending = load base_path in
+  let words = Outbox.words pending in
+  let told receipt_id =
+    let open Yojson.Safe.Util in
+    let receipt = Yojson.Safe.from_file
+        (Filename.concat (outbox_directory ~keeper_name base_path) (receipt_id ^ ".json")) in
+    let field = if List.mem receipt_id words then "no_result" else "content" in
+    receipt |> member "call_id" |> to_string,
+    receipt |> member "response" |> member field |> to_string in
+  check (list (pair string string)) "how each call of the turn ended"
+    [ "answered", marker
+    ; "in review", Tool_guidance.to_string Tool_guidance.Turn_ended_before_start
+    ; "returned", marker
+    ; "running", Keeper_transcript_unit.interrupted_tool_result_content ]
+    (List.sort Stdlib.compare (List.map told (Outbox.receipt_ids pending))))
+
+(* The client tells the model in the same turn that the call failed. *)
+let test_a_call_that_raises_for_itself_is_not_told_again () = with_workspace (fun base_path ->
+  let exception Own_failure in
+  let descriptor =
+    Agent_core.Tool.terminal_descriptor Agent_core.Tool_contract.Effect_outcome_unknown in
+  let tool = project ~descriptor ~base_path ~stop:None ~terminal_error:(ref None)
+      (fun _ -> raise Own_failure) in
+  (match tool.call ~call_id:"raises" (`Assoc []) with
+   | (_ : Host.dynamic_tool_result) -> fail "the tool's exception was lost"
+   | exception Own_failure -> ());
+  check (list string) "the next turn hears nothing of it" [] (Outbox.receipt_ids (load base_path)))
 
 let vendor_receipt ~call_id ~tool_name response =
   {Outbox.thread_id="carrier-thread"; turn_id="carrier-turn"; call_id; tool_name;
@@ -1631,6 +1691,8 @@ let () = run "Original official-client host result retention"
     test_case "cut multibyte result is retained and sendable" `Quick test_cut_multibyte_result_is_retained_and_sendable;
     test_case "disconnect before write preserves ordinary original" `Quick test_disconnect_before_write_retains_ordinary_original;
     test_case "a withdrawn call leaves the word that it did not run" `Quick test_a_withdrawn_call_leaves_the_word_that_it_did_not_run;
+    test_case "a call that the end of the turn interrupts is told" `Quick test_a_call_that_the_end_of_the_turn_interrupts_is_told;
+    test_case "a call that raises for itself is not told again" `Quick test_a_call_that_raises_for_itself_is_not_told_again;
     test_case "original is retained before later post-hook failure" `Quick test_post_hook_failure_preserves_original_before_substitution;
     test_case "retention failure prevents safe consumption claim" `Quick test_retention_failure_cannot_claim_safe_consumption;
     test_case "retention failure keeps the proven committed effect" `Quick test_retention_failure_keeps_proven_effect;

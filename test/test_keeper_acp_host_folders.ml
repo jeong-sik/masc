@@ -286,6 +286,7 @@ let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
       ?(tools = []) ?on_official_client_tool_boundary
       ?official_client_continuation ?official_task_reference
       ?(initial_messages = []) ?librarian_front ?on_carried_front ?on_model_input_window_observation
+      ?(within = fun turn -> turn ())
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ?posture host_switch =
   let config : Runtime_execution.acp_client =
     { driver
@@ -370,12 +371,12 @@ let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
              ~mono_clock:(Eio.Stdenv.mono_clock env)
              ~sw
              (fun () ->
-                turn ();
+                within turn;
                 Keeper_acp_host.evict_keeper ~keeper_name))
        | Turn_switch ->
          check bool "no root switch, so the turn makes its own host" true
            (Option.is_none (Eio_context.get_root_switch_opt ()));
-         turn ();
+         within turn;
          Keeper_acp_host.evict_keeper ~keeper_name)
 ;;
 
@@ -1559,6 +1560,51 @@ let test_stop_precedes_cancelled_result () =
       | _ -> fail "missing tool call or prompt cancellation"))
 ;;
 
+(* A person stops the turn while one of its tools runs. A pooled host runs that tool in its
+   own switch, so it does not end with the turn's. The Keeper's next turn can begin as soon
+   as this one is over, and by then it must be able to read which call was cut. *)
+let test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch () =
+  let module Outbox = Keeper_client_tool_outbox in
+  let keeper_name = "stopped-by-a-person-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let running, runs = Eio.Promise.create () in
+      let tool =
+        Agent_core.Tool.create ~name:"push" ~description:"Push a branch" ~parameters:[] (fun _ ->
+          Eio.Promise.resolve runs ();
+          (* Slow to stop, so a turn that does not wait for it is over first. *)
+          Fun.protect Eio.Fiber.await_cancel ~finally:(fun () ->
+            Eio.Cancel.protect (fun () -> Eio.Time.sleep (Eio.Stdenv.clock env) 0.5)))
+      in
+      let stopped turn =
+        (match
+           Eio.Switch.run (fun sw ->
+             Eio.Fiber.fork ~sw turn;
+             Eio.Promise.await running;
+             Eio.Switch.fail sw Keeper_registry_types.Operator_interrupt)
+         with
+         | () -> fail "the turn outlived its stop"
+         | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ());
+        match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only with
+        | Error detail -> fail detail
+        | Ok kept ->
+          check (list string) "the word is there when the turn is over" [ "push" ]
+            (List.filter_map
+               (fun receipt_id ->
+                  Option.map
+                    (fun (call : Outbox.Summary.t) -> call.tool_name)
+                    (Outbox.receipt_summary kept ~receipt_id))
+               (Outbox.words kept))
+      in
+      ignore
+        (Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+           run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+             ~posture:Runtime_native_tools.Native_none ~scenario:"stop" ~tools:[ tool ]
+             ~check_attempt:(fun _ -> fail "the stopped turn returned")
+             ~within:stopped host_switch)
+         : Runtime_acp_host_folders.close_outcome)))
+;;
+
 (* 2100-01-01, the reset the mock's "quota" scenario states: ahead of any clock
    this suite runs on, and far past the day a relative wait is kept to. *)
 let mock_quota_resets_at = 4102444800.
@@ -1772,6 +1818,8 @@ let () =
                 (test_a_continuation_carries_its_request host_switch)
             ; test_case "a continuation starts no other session" `Quick
                 (test_a_continuation_starts_no_other_session host_switch)
+            ; test_case "a stopped turn leaves word of the call it cut" `Quick
+                (test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
      @ [ "declared folders"

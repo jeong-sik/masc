@@ -121,7 +121,8 @@ type host =
   { entry : pool_entry
   ; pooled : bool  (** It stays for the Keeper's next turn. *)
   ; leave : unit -> unit
-      (** Ends it, for a turn after which nobody can go on with it. *)
+      (** Ends it, for a turn after which nobody can go on with it. No call of a pooled
+          host runs once this returns. The calls of another end with the turn's switch. *)
   }
 
 val with_host

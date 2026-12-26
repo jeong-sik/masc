@@ -1663,28 +1663,54 @@ type original_capture =
   | Original_retained of dynamic_tool_result * Keeper_client_tool_outbox.host_delivery
   | Original_unavailable of { original : dynamic_tool_result; detail : string }
 
-(* A retained receipt is a result of a vendor turn that ended, re-read on every
-   later request, so its text bodies go as markers from the ended-turn floor. *)
-let retain_original_result producer ~invocation_index ~call_id ~tool_name ~input
-    (original : dynamic_tool_result) =
+(* The end of a turn does not cut short what is being kept for the next one. *)
+let retaining keep =
   Eio.Cancel.protect (fun () ->
-    try
-      let* response = Keeper_client_tool_outbox.host_response producer
-          ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
-          ~success:original.success ~content:original.content
-          ~content_blocks:original.content_blocks in
-      Keeper_client_tool_outbox.retain_host_result_with_delivery producer
-        ~invocation_index ~call_id ~tool_name
-        ~arguments:(Keeper_client_tool_outbox.Known input) ~response
-    with exn ->
+    try keep () with
+    | exn ->
       if Keeper_operator_interrupt.is_operator_interrupt exn then raise exn;
       Llm_provider.Reserved_exn.reraise_if_reserved exn;
       Error (Printexc.to_string exn))
 ;;
 
-(* The client drops whatever answers a call that it took back. So the word that such
-   a call did not run waits for the Keeper's next turn, beside the results that this
-   turn could not receive. Nothing else depends on that word: a call that did not run
+(* A retained receipt is a result of a vendor turn that ended, re-read on every
+   later request, so its text bodies go as markers from the ended-turn floor. *)
+let retain_original_result producer ~invocation_index ~call_id ~tool_name ~input
+    (original : dynamic_tool_result) =
+  retaining (fun () ->
+    let* response = Keeper_client_tool_outbox.host_response producer
+        ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
+        ~success:original.success ~content:original.content
+        ~content_blocks:original.content_blocks in
+    Keeper_client_tool_outbox.retain_host_result_with_delivery producer
+      ~invocation_index ~call_id ~tool_name
+      ~arguments:(Keeper_client_tool_outbox.Known input) ~response)
+;;
+
+(* A call that ends without a result leaves word of how it ended for the Keeper's next
+   turn, beside the results that this turn could not receive. That turn reads the list
+   as all that was done, so a call that is missing from it reads as one never made. *)
+let tell_next_turn ~keeper_name ~result_producer ~invocation_index ~call_id ~tool_name
+    ~input word =
+  Option.iter
+    (fun producer ->
+       match
+         retaining (fun () ->
+           Keeper_client_tool_outbox.retain_word producer ~invocation_index ~call_id
+             ~tool_name ~arguments:(Keeper_client_tool_outbox.Known input) word)
+       with
+       | Ok () -> ()
+       | Error detail ->
+         Log.Keeper.warn
+           ~keeper_name
+           "the next turn is not told how a %s call ended: %s"
+           tool_name
+           detail)
+    result_producer
+;;
+
+(* The client drops whatever answers a call that it took back, so the next turn is told
+   that the call did not run. Nothing else depends on that word: a call that did not run
    leaves no effect to account for. *)
 let answer_withdrawn ~keeper_name ~result_producer ~next_dynamic_invocation_index
     (tool : dynamic_tool) =
@@ -1694,28 +1720,13 @@ let answer_withdrawn ~keeper_name ~result_producer ~next_dynamic_invocation_inde
         match Runtime_tool_withdrawal.start (fun () -> tool.call ~call_id input) with
         | Some result -> result
         | None ->
-          let result =
-            { success = false
-            ; content = Tool_guidance.to_string Tool_guidance.Withdrawn_before_start
-            ; content_blocks = None; abort_turn = None; on_response_sent = None
-            }
-          in
-          Option.iter
-            (fun producer ->
-               match
-                 retain_original_result producer
-                   ~invocation_index:(Atomic.fetch_and_add next_dynamic_invocation_index 1)
-                   ~call_id ~tool_name:tool.name ~input result
-               with
-               | Ok (_ : Keeper_client_tool_outbox.host_delivery) -> ()
-               | Error detail ->
-                 Log.Keeper.warn
-                   ~keeper_name
-                   "the next turn is not told that a withdrawn %s call did not run: %s"
-                   tool.name
-                   detail)
-            result_producer;
-          result)
+          let word = Tool_guidance.to_string Tool_guidance.Withdrawn_before_start in
+          tell_next_turn ~keeper_name ~result_producer
+            ~invocation_index:(Atomic.fetch_and_add next_dynamic_invocation_index 1)
+            ~call_id ~tool_name:tool.name ~input word;
+          { success = false; content = word; content_blocks = None; abort_turn = None
+          ; on_response_sent = None
+          })
   }
 ;;
 
@@ -1920,6 +1931,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
           | None -> Agent_core.Hooks.Continue
           | Some hook -> hook event in
         let execution_hooks = {hooks with post_tool_use=Some post_tool_use} in
+        let admitted = ref false in
         let execute () =
           let pre_tool_use =
             invoke_turn_hook
@@ -1974,6 +1986,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             record_terminal_error terminal_error detail;
             { success = false; content = detail; content_blocks = None; abort_turn = None; on_response_sent = None }
           | Agent_core.Agent_tool_pre_execution_gate.Admit ->
+            admitted := true;
             (* The client already chose this tool. Handing over the whole
                list would index every tool of the turn for one call. *)
             (match
@@ -2253,13 +2266,27 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             settled
         | exception exn -> (* Re-throws with the original backtrace below. *)
           let backtrace = Printexc.get_raw_backtrace () in
+          (* What runs the call ended under it: the server stops, a person stopped the
+             turn, or an ACP client is gone. A call that raises for itself is not such a
+             call: its client is told in this turn that it failed. *)
+          let interrupted = Eio.Fiber.is_cancelled () in
           Eio.Cancel.protect (fun () ->
             ignore
               (settle
                  { success = false
                  ; content = "dynamic tool call exited without an authoritative result"
                  ; content_blocks = None; abort_turn = None; on_response_sent = None
-                 }));
+                 });
+            match !captured_original with
+            | Original_unseen | Original_unavailable _ when interrupted ->
+              tell_next_turn ~keeper_name ~result_producer
+                ~invocation_index:(Agent_core.Tool_contract.Invocation.planned_index invocation)
+                ~call_id ~tool_name:tool.schema.name ~input
+                (* An admitted tool may have done all, part or nothing of its work. *)
+                (if !admitted
+                 then Keeper_transcript_unit.interrupted_tool_result_content
+                 else Tool_guidance.to_string Tool_guidance.Turn_ended_before_start)
+            | Original_unseen | Original_unavailable _ | Original_retained _ -> ());
           Printexc.raise_with_backtrace exn backtrace)
   }
 ;;

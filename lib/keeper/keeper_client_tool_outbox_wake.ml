@@ -98,7 +98,9 @@ let read_wakes ~base_path ~keeper_name ~prune =
         if pending != held then Atomic.set cell pending;
         pending)
   in
-  Ok { unowned; held }
+  (* Work can go on from a result. From word that a call has none it cannot, and the
+     person who stopped that call would see the stopped work start again. *)
+  Ok { unowned; held = Ids.union held (Ids.of_list (Outbox.words unowned)) }
 ;;
 
 let automatic_wakes ~base_path ~keeper_name =

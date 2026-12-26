@@ -715,7 +715,14 @@ let with_host ~env ~proc_mgr ~clock ~not_started launch run =
       acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock launch
       |> Result.map_error not_started
     in
-    run { entry; pooled = true; leave = (fun () -> evict_entry_if_same entry) }
+    (* A call that still runs does so in the host's switch, which ends now and does not
+       hold the turn. The turn waits for it, so what the call leaves for the next turn is
+       there when this one is over. *)
+    let leave () =
+      evict_entry_if_same entry;
+      Eio.Cancel.protect (fun () -> Runtime_official_client_mcp_http.await_calls entry.bridge)
+    in
+    run { entry; pooled = true; leave }
   | Some _ | None ->
     Eio.Switch.run (fun sw ->
       let* entry =

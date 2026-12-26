@@ -8,6 +8,7 @@ type t =
   | Mcp_outcome_unknown
   | Terminal_tool_completed
   | Withdrawn_before_start
+  | Turn_ended_before_start
   | Reject_verdict_requires_reason
   | Reject_verdict_flaws_unusable of { detail : string }
   | Approve_verdict_takes_no_flaws
@@ -27,6 +28,7 @@ let key = function
   | Mcp_outcome_unknown -> Prompt_names.tool_guidance_mcp_outcome_unknown
   | Terminal_tool_completed -> Prompt_names.tool_guidance_terminal_tool_completed
   | Withdrawn_before_start -> Prompt_names.tool_guidance_withdrawn_before_start
+  | Turn_ended_before_start -> Prompt_names.tool_guidance_turn_ended_before_start
   | Reject_verdict_requires_reason ->
     Prompt_names.tool_guidance_reject_verdict_requires_reason
   | Reject_verdict_flaws_unusable _ ->
@@ -44,6 +46,7 @@ let vars = function
   | Mcp_outcome_unknown -> []
   | Terminal_tool_completed -> []
   | Withdrawn_before_start -> []
+  | Turn_ended_before_start -> []
   | Reject_verdict_requires_reason -> []
   | Reject_verdict_flaws_unusable { detail } -> [ "detail", detail ]
   | Approve_verdict_takes_no_flaws -> []
@@ -64,6 +67,7 @@ let fallback t =
   | Mcp_outcome_unknown
   | Terminal_tool_completed
   | Withdrawn_before_start
+  | Turn_ended_before_start
   | Reject_verdict_requires_reason
   | Approve_verdict_takes_no_flaws -> key t
   | Reject_verdict_flaws_unusable { detail } -> "detail=" ^ detail

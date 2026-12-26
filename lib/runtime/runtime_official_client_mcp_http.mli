@@ -91,6 +91,10 @@ val await_host_stop : t -> Runtime_official_client_tool.host_stop
     outranks an earlier successful/deferred stop. Waiting holds no dispatch lock.
     A failed-write boundary never certifies response delivery or consumption. *)
 
+val await_calls : t -> unit
+(** Wait until each call admitted before now is over, whether it ran or only waited
+    in line. *)
+
 val client_phase : t -> Runtime_official_client_mcp.phase
 (** How far any client session has come on this bridge (RFC-0520 D1). Reports
     the furthest lifecycle phase reached across sessions. [Ready] means at

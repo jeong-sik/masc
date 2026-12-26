@@ -376,6 +376,11 @@ let await_host_stop t =
     | None, (Admission_open | Admission_draining) -> boundary_stop)
 ;;
 
+let await_calls t =
+  List.iter Eio.Promise.await
+    (Stdlib.Mutex.protect t.schedule_mutex (fun () -> t.pending_reservations))
+;;
+
 let message_request_id = function
   | `Assoc fields ->
     (match List.assoc_opt "id" fields with

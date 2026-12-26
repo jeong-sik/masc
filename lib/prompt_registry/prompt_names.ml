@@ -740,6 +740,7 @@ let tool_guidance_post_execution_hook_failed = "tool_guidance.post_execution_hoo
 let tool_guidance_mcp_outcome_unknown = "tool_guidance.mcp_outcome_unknown"
 let tool_guidance_terminal_tool_completed = "tool_guidance.terminal_tool_completed"
 let tool_guidance_withdrawn_before_start = "tool_guidance.withdrawn_before_start"
+let tool_guidance_turn_ended_before_start = "tool_guidance.turn_ended_before_start"
 
 let tool_guidance_reject_verdict_requires_reason =
   "tool_guidance.reject_verdict_requires_reason"

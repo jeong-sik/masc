@@ -520,6 +520,7 @@ val tool_guidance_post_execution_hook_failed : string
 val tool_guidance_mcp_outcome_unknown : string
 val tool_guidance_terminal_tool_completed : string
 val tool_guidance_withdrawn_before_start : string
+val tool_guidance_turn_ended_before_start : string
 val tool_guidance_reject_verdict_requires_reason : string
 val tool_guidance_reject_verdict_flaws_unusable : string
 val tool_guidance_approve_verdict_takes_no_flaws : string

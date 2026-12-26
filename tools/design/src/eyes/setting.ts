@@ -12,8 +12,8 @@ export interface Setting {
   readonly place: readonly [number, number, number, number, number, number]
 }
 
-/** Where the letters of a line lie, and how to set them again. Nothing for the second where a canvas cannot. */
-export interface Laid { readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly setting: Setting | undefined }
+/** Where the letters of a line lie, how much lies between two of its words, and how to set them again. Nothing for the last two where a canvas cannot. */
+export interface Laid { readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly space: number; readonly setting: Setting | undefined }
 
 /** What letters are drawn in, after everything half clear around them, and how much of it shows, from 0 to 1. */
 export interface Tint { readonly colour: string; readonly strength: number }
@@ -78,7 +78,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const [a, b, c, d] = turnOf(e).map(v => v * zoomOf(e)) as [number, number, number, number], lying = Math.abs(a) >= Math.abs(b), w = q.right - q.left, h = q.bottom - q.top
     // Letters that run downwards stand in the middle of their box, with room at both sides.
     const down = s.writingMode !== 'horizontal-tb', room = down && lying ? Math.max(0, w - sizeOf(e, s)) / 2 : 0
-    const whole = { ink: { x: tenth(q.left + room + scrollX), y: tenth(q.top + scrollY), w: tenth(w - 2 * room), h: tenth(h) }, setting: undefined }
+    const whole = { ink: { x: tenth(q.left + room + scrollX), y: tenth(q.top + scrollY), w: tenth(w - 2 * room), h: tenth(h) }, space: 0, setting: undefined }
     // Of the ways to write in capitals, the font of a canvas knows one.
     if (down || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
@@ -89,7 +89,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = sheet.measureText(words)
     const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`
     sheet.wordSpacing = gap
-    const m = sheet.measureText(words), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
+    const m = sheet.measureText(words), space = sheet.measureText(' ').width * Math.hypot(a, b), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
     sheet.wordSpacing = '0px'
     // The page sets some lines narrower or wider than a canvas does. The longer side of the box tells by how much.
     const fit = lying ? (w - Math.abs(c) * tall) / (Math.abs(a) * m.width) : (h - Math.abs(d) * tall) / (Math.abs(b) * m.width)
@@ -102,7 +102,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
       .flatMap(u => [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map(v => [x + lead[0] * u + c * v, y + lead[1] * u + d * v] as const))
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
     return {
-      ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) },
+      ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) }, space: tenth(space),
       setting: { sheet, words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] },
     }
   }

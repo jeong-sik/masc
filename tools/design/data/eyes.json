@@ -8,6 +8,8 @@
     "covered": { "kind": "covered", "text": "nothing lies over words", "high": [15, 100], "why": "ours: a stroke that is thinner than a pixel can miss up to 4% of its points" },
     "covered.word": { "kind": "covered", "text": "nothing lies over two letters that follow each other", "high": [50, 100], "why": "ours: with half of two letters gone the word is lost, however long its line is" },
     "outside": { "kind": "outside", "text": "words stay inside their box", "high": [15, 100], "why": "ours: in em; less is the overhang of a letter" },
+    "margin": { "kind": "margin", "text": "no line runs into a margin that the rest of the page keeps", "high": [25, 100], "why": "ours: in em; less is the overhang of a letter, or cannot be told from the end of a line" },
+    "columns": { "kind": "columns", "text": "columns stand further apart than words", "low": [125, 100], "why": "ours: in spaces between two words; with hardly more than one, two columns read as one line" },
     "overlap": { "kind": "overlap", "text": "words do not lie on other words", "high": [1, 100], "why": "ours: strokes may touch, and more than that cannot be read" },
     "tight": { "kind": "tight", "text": "the lines of a text do not run into each other", "high": [1, 100], "why": "ours: strokes may touch, and more than that cannot be read" },
     "contrast": { "kind": "contrast", "text": "words stand out from their ground by 4.5", "low": [45, 10], "why": "WCAG 2.2, 1.4.3" },
@@ -25,6 +27,7 @@
     "picture.named": { "kind": "picture", "text": "every picture says in words what it shows", "high": [0, 1], "why": "WCAG 2.2, 1.1.1" },
     "figure": { "kind": "figure", "text": "drawings and icons stand out by 3", "low": [3, 1], "why": "WCAG 2.2, 1.4.11" },
     "lone": { "kind": "lone", "text": "the last line of a heading is a third as wide as the others, or was broken off by hand", "low": [33, 100], "why": "ours: of 148 headings of some lines, those below looked like a mistake and those above did not" },
-    "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" }
+    "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" },
+    "seam": { "kind": "seam", "text": "surfaces touch, or stand clear of each other", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" }
   }
 }

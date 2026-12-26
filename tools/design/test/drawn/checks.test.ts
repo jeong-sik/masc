@@ -21,6 +21,11 @@ const menu = ['Bread', 'Shop', 'News', 'Way', 'Sign in'].map((word, i) => `<a st
 const codes = 'First set <code>oven</code> and mix <code>flour</code> with water, then <code>rest</code>, <code>bake</code> and, in the end, <code>cool</code>.'
 /** Something that stays on the screen while the page moves below it. */
 const bar = (style: string) => `<nav style="position:fixed;left:0;right:0;padding:18px;background:${PALE};border:solid ${DARK};${style}">Menu</nav>`
+/** Rows of two cells, with the first column as wide as its longest word. */
+const cells = (gap: number, ...rows: readonly (readonly [string, string])[]) =>
+  `<div style="display:grid;grid-template-columns:max-content 1fr;column-gap:${gap}px">${rows.flat().map(word => `<p style="margin:0">${word}</p>`).join('')}</div>`
+const lined = (word: string) => `<p style="margin:0;border-top:1px solid ${DARK}">${word}</p>`
+const surface = (style: string) => `<div style="width:200px;height:30px;${style}"></div>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 /** Cut to the height of its capitals, so that the letters are as far apart as their boxes in any font. */
 const capitals = (tag: string, style: string, words: string) => `<${tag} style="display:block;text-box:trim-both cap alphabetic;${style}">${words}</${tag}>`
@@ -123,6 +128,16 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
   ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],
     `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
+  ['two columns with less between them, beside the longest word, than between two words', ['columns'], cells(2, ['Monday', 'Rye'], ['Wednesday', 'Wheat'], ['Friday', 'Oats'])],
+  ['prices as close to their unit, and columns that stand apart', [],
+    ['$19', '$49', '$99'].map(price => `<p style="display:flex;gap:2px;margin:0"><b>${price}</b><span>a month</span></p>`).join('') + cells(16, ['Monday', 'Rye'], ['Wednesday', 'Wheat'], ['Friday', 'Oats'])],
+  ['a row that is wider than what the lines above it leave room for', ['margin'],
+    `${lined('Bread')}${lined('Coffee')}<p style="display:flex;justify-content:space-between;width:calc(100% + 12px);margin:0"><b>Open</b><b>from nine to six</b></p>`],
+  ['a text that is drawn into the margin on purpose, and one that leaves a room whose end nobody sees', [],
+    `${lined('Bread')}${lined('Coffee')}<p style="margin:0 -12px 0 0;text-align:right">Open from nine to six</p><p style="width:60px;white-space:nowrap">Closed on Monday</p>`],
+  ['a line of the page between two surfaces that nearly touch', ['seam'], surface(`background:${DARK}`) + surface('margin-top:1px;background:#b5532a')],
+  ['a line that is drawn between two surfaces, and one between each two of a row', [],
+    surface(`background:${DARK}`) + surface('height:1px;background:#6b7280') + surface('margin-bottom:20px;background:#b5532a') + row(1, 1, 1)],
   ['two cards in a box that shows one of them and nothing of the other', ['sideways'],
     `<div style="display:flex;overflow-x:auto">${['One', 'Two'].map(word => `<p style="flex:0 0 100%;box-sizing:border-box;padding:12px;background:#eadfce">${word}</p>`).join('')}</div>`],
   ['a text that is cut off at the side of a box that can be scrolled, in a page that cannot', [],

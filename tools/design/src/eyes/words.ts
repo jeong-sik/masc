@@ -63,6 +63,10 @@ export interface Line extends Writing {
   readonly lost: number
   /** The box that it stands in, where it sticks out of one, and how far in px. */
   readonly out: { readonly box: string; readonly by: number } | null
+  /** Where the room for it ends on the right, for each room that it runs out of, the nearest first. Nobody sees such an end unless the page shows it elsewhere. */
+  readonly past: readonly number[]
+  /** What lies between two of its words, in px. */
+  readonly space: number
 }
 export type Point = readonly [number, number]
 /** What is known of a line once it is set again. */
@@ -120,6 +124,18 @@ export function readWords(tools: Inside): Words {
     return is
   }
 
+  /** Where what is around the words ends the room for them, up to the next box with sides. Something that is placed freely, or pulled out of its place, keeps to nothing. */
+  const roomsOf = (e: Element): number[] => {
+    const ends: number[] = [], last = frameOf(e)
+    for (let a: Element | null = e; a?.parentElement && !(a instanceof SVGElement); a = a.parentElement) {
+      const s = style(a)
+      if (a !== document.body && /auto|scroll|hidden|clip/.test(s.overflowX)) break
+      if (!/^(inline|contents)/.test(s.display)) ends.push(a.getBoundingClientRect().right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight))
+      if (a === last || /absolute|fixed/.test(s.position) || parseFloat(s.left) || parseFloat(s.marginLeft) < 0 || parseFloat(s.marginRight) < 0 || [s.transform, s.translate].some(moved => moved !== 'none')) break
+    }
+    return ends
+  }
+
   // -- Text, line by line as it was set. --
   interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
   /** Of its last letter: where it begins, along the writing, and its lower side. */
@@ -166,6 +182,7 @@ export function readWords(tools: Inside): Words {
     families.set(family, first)
     const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)]
     const { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
+    const rooms = down || rolls || s.direction === 'rtl' ? [] : roomsOf(e)
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = isDrawn(e), idle = isIdle(e), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e)
@@ -177,7 +194,7 @@ export function readWords(tools: Inside): Words {
       if (last && isBeside && Math.min(last.y + last.h, y + h) - Math.max(last.y, y) > Math.min(last.h, h) * LEVEL) {
         last.x = Math.min(last.x, q.left); last.right = Math.max(last.right, q.right); last.chars += words.length; last.h = Math.max(last.h, h)
       } else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
-      const { ink: letters, setting } = layOf(e, s, words, q)
+      const { ink: letters, space, setting } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
       const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
       const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
@@ -193,7 +210,7 @@ export function readWords(tools: Inside): Words {
           ? brokenAt(own, q.to, host) : null,
         lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
-        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
+        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null, past: rooms.map(one => tenth(one + scrollX)).filter(one => right > one + 1), space,
       })
       block.chars += words.length
     })

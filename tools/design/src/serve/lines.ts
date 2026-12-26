@@ -26,7 +26,7 @@ function droppedKey(text: string): string {
 
 /** The lines that change a foundation, all of them or none. */
 export function readChanges(text: string, known: readonly { readonly key: string; readonly sort: Sort }[]): Change[] {
-  const sorts = new Map(known.map(k => [k.key, k.sort])), changes: Change[] = [], wrong: string[] = []
+  const sorts = new Map(known.map(k => [k.key, k.sort])), dropped = new Set<string>(), changes: Change[] = [], wrong: string[] = []
   let facet: Facet | undefined
   for (const { text: said, line } of linesIn(text)) {
     if (isFacet(said)) { facet = said; continue }
@@ -34,11 +34,14 @@ export function readChanges(text: string, known: readonly { readonly key: string
     // `drop = 8px` decides a name, unless it takes out a line that says "= 8px" and could not be read.
     if (what !== undefined && (!what.startsWith('=') || sorts.has(what))) {
       // A line that could not be read is known by all that it says.
-      changes.push({ drop: sorts.has(what) ? what : droppedKey(what) })
+      const key = sorts.has(what) ? what : droppedKey(what)
+      changes.push({ drop: key })
+      dropped.add(key)
       continue
     }
-    // A name that is there already stays under its heading.
-    const row = readRow(said, line, headingOf(sorts.get(said.split('=')[0]!.trim())) ?? facet)
+    // A name that is there already stays under its heading. Dropped and written again, it stands under the one that it is written under.
+    const name = said.split('=')[0]!.trim(), before = headingOf(sorts.get(name))
+    const row = readRow(said, line, dropped.has(name) ? facet ?? before : before ?? facet)
     if (row.wrong === undefined) changes.push({ set: lineOf(row) }); else wrong.push(`line ${line}, "${said}": ${row.wrong}`)
   }
   if (wrong.length) refuse('unreadable', ...wrong)

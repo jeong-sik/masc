@@ -284,15 +284,17 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
       Alcotest.(check bool) "unowned source is ignored" true
         Yojson.Safe.Util.(keeper |> member "context_source" = `Null);
       (* The workspace leaves both intervals at their shipped defaults. *)
-      let check_interval field key =
-        let expected = float_of_int (Shipped_runtime_toml.int key) in
-        Alcotest.(check (float 0.0)) field expected
-          Yojson.Safe.Util.(keeper |> member field |> to_float)
+      let check_intervals row ~keepalive_s ~snapshot_s =
+        let check field expected =
+          Alcotest.(check (float 0.0)) field (float_of_int expected)
+            Yojson.Safe.Util.(row |> member field |> to_float)
+        in
+        check "keeper_keepalive_interval_s" keepalive_s;
+        check "keeper_snapshot_interval_s" snapshot_s
       in
-      check_interval "keeper_keepalive_interval_s"
-        Env_config_keeper.KeeperKeepalive.interval_sec_toml_key;
-      check_interval "keeper_snapshot_interval_s"
-        Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key;
+      check_intervals keeper
+        ~keepalive_s:(Shipped_runtime_toml.int Env_config_keeper.KeeperKeepalive.interval_sec_toml_key)
+        ~snapshot_s:(Shipped_runtime_toml.int Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key);
       Alcotest.(check string) "missing owner remains explicit" "not_observed"
         Yojson.Safe.Util.(
           keeper
@@ -306,10 +308,17 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
           |> member "input_tokens"
           |> to_int);
       Keeper_registry.For_testing.clear ();
+      (* A row read from disk also follows the active settings. Distinct values
+         catch swapped fields even if both shipped defaults become equal. *)
+      let keepalive_s = 317 and snapshot_s = 89 in
       let persisted_json =
-        Operator_control.snapshot_json ~view:"summary"
-          ~include_keepers:true ~include_messages:false
-          config
+        Masc_test_deps.with_file_owned_values
+          [ Env_config_keeper.KeeperKeepalive.interval_sec_env, string_of_int keepalive_s
+          ; Env_config_keeper.KeeperRuntime.snapshot_sec_env, string_of_int snapshot_s
+          ]
+          (fun () ->
+            Operator_control.snapshot_json ~view:"summary"
+              ~include_keepers:true ~include_messages:false config)
       in
       let persisted_keeper =
         match
@@ -322,6 +331,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
         | Some keeper -> keeper
         | None -> Alcotest.fail "expected persisted keeper in snapshot"
       in
+      check_intervals persisted_keeper ~keepalive_s ~snapshot_s;
       Alcotest.(check bool)
         "persisted token counters do not imply an observed last-turn usage"
         true

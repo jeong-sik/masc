@@ -1,44 +1,14 @@
 // The installed companion uses the same workspace prefix and session as its Dashboard.
-import { createSseParser, isSseResponse } from '../../../dashboard/src/lib/sse-wire.mjs'
+import { checkRecipient, questionBody, readKeeperChat } from './score-chat.mjs'
 
 const actions = new Set(['request_arrangement', 'list_arrangements', 'get_arrangement', 'apply_arrangement', 'discard_arrangement'])
 const terminal = new Set(['Failed', 'Cancelled'])
-const accepted = new Set(['Queued', 'Running', 'Succeeded'])
 const stale = () => new Error('Music Lane 연결이 바뀌었습니다. 작업실을 다시 여세요.')
 
 async function operationIdFor({ project_id, request_id }) {
   const bytes = new TextEncoder().encode(JSON.stringify({ project_id, request_id }))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return 'music-arrange-' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
-}
-
-async function readAcceptance(response, keeper, operationId) {
-  if (!isSseResponse(response)) throw new Error('Keeper가 요청을 접수했는지 확인할 수 없습니다.')
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let received = false
-  const parse = createSseParser((_event, data) => {
-    const frame = JSON.parse(data)
-    if (frame.type === 'RUN_ERROR') throw new Error(frame.message || 'Keeper가 요청을 거절했습니다.')
-    if (frame.type !== 'RUN_STARTED' || !frame.metadata?.masc) return
-    const receipt = frame.metadata.masc
-    if (receipt.operationId !== operationId || frame.threadId !== 'keeper:' + keeper)
-      throw new Error('다른 Keeper 요청의 응답을 받았습니다.')
-    if (terminal.has(receipt.state)) throw new Error('Keeper 작업이 종료됐습니다. 새 편곡 요청을 만드세요.')
-    if (!accepted.has(receipt.state)) throw new Error('Keeper 요청 상태를 확인할 수 없습니다.')
-    received = true
-  }, { until: () => received })
-  try {
-    while (!received) {
-      const { value, done } = await reader.read()
-      parse(decoder.decode(value, { stream: !done }))
-      if (done && !received) throw new Error('Keeper 접수 결과를 확인하지 못했습니다. 같은 요청을 다시 전달하세요.')
-    }
-  } finally {
-    // The durable operation continues after the subscriber leaves.
-    void reader.cancel().catch(() => {})
-    reader.releaseLock()
-  }
 }
 
 export function bindArrangementPort(assetUrl, lifetime) {
@@ -86,6 +56,24 @@ export function bindArrangementPort(assetUrl, lifetime) {
       throw new Error('다른 편곡 요청의 응답을 받았습니다.')
     return reply.result
   }
+  async function chat(request, bound, headers, read) {
+    bound.throwIfAborted()
+    const response = await fetchAt('/api/v1/keepers/chat/stream', bound, { method: 'POST', headers: { ...headers, Accept: 'text/event-stream' },
+      body: JSON.stringify({ ...request, expected_workspace: workspace }) })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      throw new Error('Keeper 전달 실패 (HTTP ' + response.status + ')')
+    }
+    return readKeeperChat(response, request, read)
+  }
+  async function question(input, options) {
+    const bound = scope(options.signal)
+    const headers = await context(bound)
+    await checkRecipient(input, options, bound)
+    const reply = await chat(questionBody(input), bound, headers, { until: 'reply', onAccepted: options.onAccepted })
+    await checkRecipient(input, options, bound)
+    return reply
+  }
   async function notify(proposal, signal) {
     const { project_id, request_id } = proposal
     const current = await action('get_arrangement', { project_id, request_id }, signal)
@@ -97,13 +85,7 @@ export function bindArrangementPort(assetUrl, lifetime) {
     const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본과 지시를 읽어주세요. ' +
       ids + '\n원본이 오디오 트랙이면 music_read_waveform으로 그 구간의 소리를 읽을 수 있습니다. ' +
       '요청한 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
-    const response = await fetchAt('/api/v1/keepers/chat/stream', bound, { method: 'POST', headers: { ...headers, Accept: 'text/event-stream' },
-      body: JSON.stringify({ name: current.keeper, expected_workspace: workspace, request_id: operationId, message }) })
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {})
-      throw new Error('Keeper 전달 실패 (HTTP ' + response.status + ')')
-    }
-    await readAcceptance(response, current.keeper, operationId)
+    await chat({ name: current.keeper, request_id: operationId, message }, bound, headers, { until: 'acceptance' })
   }
   async function delivery(proposal, signal) {
     const bound = scope(signal)
@@ -120,5 +102,5 @@ export function bindArrangementPort(assetUrl, lifetime) {
     if (operation.state === 'Succeeded' || terminal.has(operation.state)) return 'ended'
     throw new Error('Keeper 작업 상태를 읽을 수 없습니다.')
   }
-  return { action, notify, delivery }
+  return { action, notify, delivery, question }
 }

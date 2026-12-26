@@ -1,0 +1,199 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { bindArrangementPort } from '../studio-web/arrangement-port.mjs'
+import { noteTarget, readKeeperChat } from '../studio-web/score-chat.mjs'
+import { sectionConversation } from '../studio-web/score-coach.mjs'
+
+const frames = JSON.parse(readFileSync(new URL('../../../apps/fixtures/keeper_chat/agui_frames.json', import.meta.url), 'utf8'))
+  .map(row => row.frame)
+const head = frames.find(frame => frame.type === 'RUN_STARTED' && frame.metadata?.masc.state === 'Queued')
+const done = frames.find(frame => frame.type === 'RUN_FINISHED' && frame.outcome.type === 'success')
+const cancelled = frames.find(frame => frame.type === 'RUN_FINISHED' && frame.outcome.type === 'cancelled')
+const failed = frames.find(frame => frame.type === 'RUN_ERROR')
+const delta = frames.find(frame => frame.type === 'TEXT_MESSAGE_CONTENT')
+const details = frames.find(frame => frame.name === 'masc.KEEPER_REPLY_DETAILS')
+const startTurn = frames.find(frame => frame.name === 'masc.KEEPER_TURN_STARTED')
+const endTurn = frames.find(frame => frame.name === 'masc.KEEPER_TURN_FINISHED')
+const headers = { 'Content-Type': 'text/event-stream' }
+const event = frame => 'data: ' + JSON.stringify(frame) + '\r\n\r\n'
+const stream = (...messages) => new Response(messages.map(event).join(''), { headers })
+const keeper = 'imp'
+const requestId = head.metadata.masc.operationId
+const request = { name: keeper, request_id: requestId }
+
+test('a queued question finishes with the server’s visible reply, across continuations and split SSE frames', async () => {
+  let write
+  const stream = new ReadableStream({ start(controller) { write = data => controller.enqueue(data) } })
+  const arrival = Promise.withResolvers()
+  const received = readKeeperChat(new Response(stream, { headers }), request, { until: 'reply', onAccepted: arrival.resolve })
+  const encode = text => new TextEncoder().encode(text)
+  write(encode('retry: 500\r\n\r\n' + event(head)))
+  assert.equal(await arrival.promise, 'Queued')
+  const checkpoint = { ...details, value: { ...details.value, turn_outcome: 'continuation_checkpoint' } }
+  const reply = '마지막 박에서 길게 잡아 보세요.'
+  const answer = { ...details, value: { ...details.value, reply } }
+  const response = [startTurn, delta, checkpoint, endTurn, startTurn, delta, answer, endTurn, done, failed].map(event).join('')
+  const split = encode(response.slice(0, response.indexOf(reply))).length + 1
+  write(encode(response).slice(0, split))
+  write(encode(response).slice(split))
+  assert.equal(await received, reply)
+})
+
+test('an acceptance, partial text, wrong run or unconfirmed turn cannot be a section answer', async () => {
+  const wrong = { ...details, metadata: { masc: { ...details.metadata.masc, runId: 'other-run' } } }
+  const approval = { ...details, value: { ...details.value, turn_outcome: 'external_effect_pending' } }
+  const otherQuestion = { ...head, metadata: { masc: { ...head.metadata.masc, operationId: 'other' } } }
+  for (const messages of [
+    [failed], [head], [head, delta, done], [head, details, endTurn], [head, details, cancelled],
+    [head, details, failed], [otherQuestion, details, done], [head, wrong, done], [head, approval, done],
+    [head, details, endTurn, startTurn, done], [head, details, { ...done, threadId: 'keeper:other' }],
+  ]) await assert.rejects(readKeeperChat(stream(...messages), request, { until: 'reply' }))
+})
+
+const song = { id: 'project-1', revision: 'r1', title: 'Untitled', source: { data: 'source-bytes' } }
+const track = { id: 'part-1', name: 'Guitar', notes: [{ pitch: 55, duration: 48, tick: 120 }] }
+const range = { startTick: 96, endTick: 192, firstBar: 2, lastBar: 2 }
+const target = noteTarget(song, track, range)
+const input = { requestId, keeper, target, text: '이 마디가 다음 후렴과 어떻게 이어지면 좋을까요?' }
+
+function studio(t) {
+  const origin = 'https://music.example', revision = 'a'.repeat(64)
+  const oldLocation = globalThis.location
+  globalThis.location = new URL(origin)
+  t.after(() => { if (oldLocation) globalThis.location = oldLocation; else delete globalThis.location })
+  const music = {
+    granted: true, saved: song.revision, workspace: { base_path: '/band', masc_root: '/band/.masc' },
+    sent: [], respond: () => stream(head, startTurn, details, endTurn, done),
+  }
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    switch (path) {
+      case '/ws/band/api/v1/music/capabilities':
+        return Response.json({ protocol: 1, installed: true, revision, workspace: music.workspace,
+          lanes: [{ instance_id: 'music', incarnation: '1' }] })
+      case '/ws/band/auth/session':
+        return Response.json({ user_id: 'musician', csrf_token: '***' })
+      case '/ws/band/api/v1/keepers/chat/stream':
+        assert.equal(init.method, 'POST')
+        assert.equal(init.credentials, 'same-origin')
+        assert.equal(init.headers['X-Masc-CSRF-Token'], '***')
+        music.sent.push(JSON.parse(init.body))
+        return music.respond()
+      default: throw new Error('Unexpected request to ' + path)
+    }
+  })
+  const access = {
+    async list(projectId, offset) {
+      assert.equal(projectId, song.id)
+      if (offset === 0 && music.granted) return { items: ['another'], next_offset: 1 }
+      if (offset === 1 && music.granted) return { items: [keeper], next_offset: null }
+      return { items: ['another'], next_offset: null }
+    },
+  }
+  const signal = new AbortController().signal
+  const arrangements = bindArrangementPort(origin + '/ws/band/api/v1/music/assets/' + revision + '/studio.mjs', signal)
+  const options = { access, revision: async id => { assert.equal(id, song.id); return { revision: music.saved } } }
+  return { music, arrangements, options }
+}
+
+test('send the exact music_read_notes input to a Keeper on page two after checking the active workspace', async t => {
+  const { music, arrangements, options } = studio(t)
+  assert.equal(await arrangements.question(input, options), details.value.reply)
+  const [body] = music.sent
+  assert.deepEqual(body.expected_workspace, music.workspace)
+  assert.equal(body.name, keeper)
+  assert.equal(body.message, input.text)
+  assert.equal(body.request_id, input.requestId)
+  assert.deepEqual(body.surface_context.fields, {
+    music_read_notes: { project_id: song.id, revision: song.revision, part_id: track.id, start_tick: range.startTick, end_tick: range.endTick },
+  })
+  music.granted = false
+  await assert.rejects(arrangements.question(input, options))
+  music.granted = true
+  music.saved = 'revision-from-another-editor'
+  await assert.rejects(arrangements.question(input, options))
+  music.saved = song.revision
+  music.workspace = { base_path: '/other', masc_root: '/other/.masc' }
+  await assert.rejects(arrangements.question(input, options))
+  assert.equal(music.sent.length, 1)
+})
+
+test('a grant or revision lost after dispatch prevents showing an outdated answer', async t => {
+  const { music, arrangements, options } = studio(t)
+  await assert.rejects(arrangements.question(input, { ...options, onAccepted() { music.granted = false } }))
+  music.granted = true
+  await assert.rejects(arrangements.question(input, { ...options, onAccepted() { music.saved = 'r2' } }))
+  assert.equal(music.sent.length, 2)
+})
+
+test('switching passage during the permission check stops the question before POST', async t => {
+  const { music, arrangements, options } = studio(t)
+  const reading = Promise.withResolvers(), release = Promise.withResolvers()
+  const chat = sectionConversation({ arrangements, access: options.access, active: () => true,
+    revision: async id => { reading.resolve(); await release.promise; return options.revision(id) },
+  }, () => {})
+  chat.select(target, keeper)
+  const question = chat.send(input.text)
+  await reading.promise
+  chat.select({ ...target, part_id: 'another' }, keeper)
+  release.resolve()
+  await question
+  assert.deepEqual(music.sent, [])
+  assert.deepEqual(chat.rows(), [])
+})
+
+test('after a cut response the same operation retrieves the settled reply without creating another question', async t => {
+  const { music, arrangements, options } = studio(t)
+  music.respond = () => {
+    const id = music.sent.at(-1).request_id, runId = 'keeper-operation-run-' + id
+    const receipt = { ...head, runId, metadata: { masc: { ...head.metadata.masc, operationId: id } } }
+    if (music.sent.length === 1) return stream(receipt)
+    receipt.metadata.masc.state = 'Succeeded'
+    return stream(receipt, { ...details, metadata: { masc: { ...details.metadata.masc, runId } } }, { ...done, runId })
+  }
+  const chat = sectionConversation({ arrangements, ...options, active: () => true }, () => {})
+  chat.select(target, keeper)
+  await chat.send(input.text)
+  assert.equal(chat.rows().at(-1).state, 'interrupted')
+  await chat.send()
+  assert.deepEqual(music.sent[1], music.sent[0])
+  assert.deepEqual(chat.rows().map(row => row.reply), [details.value.reply])
+})
+
+test('revisiting a passage reconnects its request without leaking late replies to a follow-up or another Keeper', async () => {
+  const attempts = []
+  const arrangements = { question(request, options) {
+    const result = Promise.withResolvers()
+    attempts.push({ request, ...options, ...result })
+    options.onAccepted()
+    return result.promise
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  chat.select(target, keeper)
+  const first = chat.send(input.text)
+  assert.equal(chat.rows().at(-1).state, 'waiting')
+  await chat.send(input.text)
+  assert.equal(attempts.length, 1)
+  chat.select({ ...target, start_tick: range.endTick, end_tick: range.endTick * 2 }, keeper)
+  assert.equal(attempts[0].signal.aborted, true)
+  assert.deepEqual(chat.rows(), [])
+  chat.select(target, keeper)
+  assert.equal(chat.rows().at(-1).state, 'interrupted')
+  const reconnect = chat.send()
+  assert.deepEqual(attempts[1].request, attempts[0].request)
+  attempts[1].resolve('답변')
+  await reconnect
+  attempts[0].resolve('늦은 응답')
+  await first
+  assert.equal(chat.rows().at(-1).reply, '답변')
+  const followUp = chat.send('리듬은 유지할까요?')
+  assert.notEqual(attempts[2].request.requestId, attempts[1].request.requestId)
+  attempts[2].resolve('후속 답변')
+  await followUp
+  chat.select(target, 'another')
+  assert.deepEqual(chat.rows(), [])
+  chat.select(target, keeper)
+  assert.deepEqual(chat.rows().map(row => row.reply), ['답변', '후속 답변'])
+  chat.select({ ...target, revision: 'r2' }, keeper)
+  assert.deepEqual(chat.rows(), [])
+})

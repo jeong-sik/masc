@@ -1,0 +1,82 @@
+.music-studio .ms-score-coach {
+  flex: none;
+  min-width: 0;
+  border-block-end: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.music-studio .ms-score-coach > summary {
+  display: list-item;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ms-score-coach [data-coach=scope] {
+  font-weight: 400;
+  margin-inline-start: 8px;
+  color: var(--brass-1);
+}
+
+.ms-coach-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px 12px;
+  gap: 7px;
+  line-height: 1.5;
+}
+
+.ms-coach-tools, .ms-coach-body form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ms-coach-tools > span {color: var(--fg-3); overflow-wrap: anywhere}
+.ms-coach-tools label {min-width: 0; max-width: 100%}
+.ms-coach-tools select {max-width: min(20rem, 50vw)}
+.music-studio .ms-coach-tools button, .music-studio .ms-coach-tools select {
+  padding-block: 3px;
+  min-height: 24px;
+}
+
+.ms-coach-body ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(18rem, 33dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ms-coach-body ol:empty {display: none}
+.ms-coach-body li {padding: 4px 10px; border-inline-start: 2px solid var(--selection-border); overflow-wrap: anywhere}
+.ms-coach-body p {white-space: pre-wrap}
+.ms-coach-body p:first-child {font-weight: 600; color: var(--fg-1)}
+.ms-coach-body p + p {padding-block: 5px; font-size: 13px; line-height: 1.6}
+.ms-coach-body li > span {color: var(--warn-fg)}
+
+.ms-coach-body textarea {
+  flex: 1 1 18rem;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 3rem;
+  resize: vertical;
+  padding: 7px 9px;
+  color: var(--fg-1);
+  background: var(--bg-0);
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}

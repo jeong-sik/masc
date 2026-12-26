@@ -12,14 +12,16 @@ type cleanup =
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
 (** The volumes that Keepers left, as the last report counted them. *)
+type observed_volumes =
+  { count : int
+  ; size_bytes : int  (** Leaves out [size_unknown] of the [count]. *)
+  ; size_unknown : int
+  }
+
 type left_volumes =
-  | Counted of
-      { count : int
-      ; size_bytes : int  (** Leaves out [size_unknown] of the [count]. *)
-      ; size_unknown : int
-      ; records_not_read : int
-          (** Keepers whose record was not read, so what they left is not counted. *)
-      }
+  | Counted of observed_volumes
+  | Partially_read of { records_not_read : int; observed : observed_volumes option }
+      (** The total is unknown, even if no volume was found in the readable records. *)
   | Not_read of string
 
 type row =

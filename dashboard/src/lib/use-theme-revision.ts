@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-const palette = ['data-theme', 'data-theme-preset', 'data-dashboard-look', 'data-contrast', 'data-accent']
+const palette = ['data-theme', 'data-theme-preset', 'data-dashboard-look', 'data-local-palette', 'data-contrast', 'data-accent']
 const documentStyle = [...palette, 'style']
 
 /** Canvas, exported SVG and sandboxed documents copy colours from CSS.

@@ -15,13 +15,18 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-lg, 14px);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   min-width: 0;
 }
 .lw-hero {
   display: grid;
   gap: var(--sp-3);
-  background: linear-gradient(128deg, color-mix(in oklch, var(--ok) 11%, var(--bg-1)), var(--bg-1));
+  background: var(--look-watermark, linear-gradient(128deg, color-mix(in oklch, var(--ok) 11%, var(--bg-1)), var(--bg-1)));
   border-color: color-mix(in oklch, var(--ok-fg) 26%, var(--line-1));
+}
+.lw-hero .lw-name, .lw-shell h2, .lw-guide h3 {
+  font-family: var(--look-heading, inherit);
 }
 .lw-shell :is(h2, h3, p, ol, ul), .lw-guide :is(h3, p, ul) { margin: 0; }
 .lw-shell h2 { font-size: clamp(20px, 5cqi, 28px); line-height: 1.35; letter-spacing: -.04em; }
@@ -68,6 +73,7 @@
   color: var(--fg-1);
   border-color: var(--line-2);
   background: var(--bg-1);
+  background-image: var(--look-active, none);
   font-weight: 700;
   box-shadow: 0 1px 3px #0001;
 }
@@ -240,12 +246,14 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   align-items: center;
   gap: var(--sp-2);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line-1);
 }
 .lw-preview-head b { margin-right: auto; }
 .lw-preview-head button { flex: none; }
 .lw-phone[aria-pressed="true"] { color: var(--ok-fg); background: var(--bg-2); }
+/* The frame shows an authored page. Keep the preview's own canvas intact. */
 .lw-preview-frame { height: 100%; width: 100%; margin-inline: auto; border: 0; background: white; }
 .lw-preview-frame[data-phone="true"] { max-width: 390px; }
 .lw-preview > p, .lw-preview-error { place-self: center; text-align: center; padding: var(--sp-3); }

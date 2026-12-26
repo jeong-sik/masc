@@ -147,24 +147,14 @@ export function resolveCssColorToRgba(rawColor: string | null | undefined, fallb
   return fallback
 }
 
-function isLightDocumentTheme(host: HTMLElement | null): boolean {
-  if (typeof document === 'undefined') return false
-  const themeAttr = host?.closest('[data-theme]')?.getAttribute('data-theme')
-    ?? document.documentElement.getAttribute('data-theme')
-  if (themeAttr === 'light') return true
-  if (themeAttr === 'dark') return false
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    try {
-      return window.matchMedia('(prefers-color-scheme: light)').matches
-    } catch {
-      return false
-    }
-  }
-  return false
+/** Dark is the dashboard default even if the system prefers light. */
+export function isLightHost(host: HTMLElement | null): boolean {
+  const owner = host?.closest('[data-theme]') ?? (typeof document === 'undefined' ? null : document.documentElement)
+  return owner?.getAttribute('data-theme') === 'light'
 }
 
 export function resolveAlphaTabThemePalette(host: HTMLElement | null): AlphaTabThemePalette {
-  const isLight = isLightDocumentTheme(host)
+  const isLight = isLightHost(host)
   const fallback = isLight ? LIGHT_FALLBACK_PALETTE : DARK_FALLBACK_PALETTE
   if (!host || typeof getComputedStyle !== 'function') return fallback
   const styles = getComputedStyle(host)
@@ -173,7 +163,7 @@ export function resolveAlphaTabThemePalette(host: HTMLElement | null): AlphaTabT
     secondaryGlyph: resolveCssColorToRgba(styles.getPropertyValue('--fg-2'), fallback.secondaryGlyph),
     staffLine: resolveCssColorToRgba(styles.getPropertyValue('--line-2'), fallback.staffLine),
     barSeparator: resolveCssColorToRgba(styles.getPropertyValue('--fg-3'), fallback.barSeparator),
-    barNumber: resolveCssColorToRgba(styles.getPropertyValue('--accent-brass-bright'), fallback.barNumber),
+    barNumber: resolveCssColorToRgba(styles.getPropertyValue('--brass-1'), fallback.barNumber),
     scoreInfo: resolveCssColorToRgba(styles.getPropertyValue('--fg-2'), fallback.scoreInfo),
     isLight,
   }

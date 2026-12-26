@@ -4,13 +4,14 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
-import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { graphqlOperation, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { makeExample } from '../src/test-support/model-settings.ts'
 import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
+import { routeQuery, routeResponse } from './theme-route-fixtures.mjs'
 
 const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
-const missingPortraits = new Set(names.map(name => `/api/v1/keepers/${name}/portrait.png`))
+export const missingPortraits = new Set(names.map(name => `/api/v1/keepers/${name}/portrait.png`))
 const instance = observerHeaders['x-masc-sse-instance-id']
 const keepers = names.map((name, index) => ({
   name, status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' },
@@ -46,7 +47,8 @@ const patchbay = {
 
 function query(url, init) {
   const data = fields => Response.json({ data: fields })
-  switch (graphqlOperation(url, init)) {
+  const request = parseGraphqlRequest(url, init)
+  switch (request?.op) {
     case 'ShellStateHostDiskQuery':
       return data({ hostDisk: {
         status: 'OK', healthStatus: 'HEALTHY', exhaustionTotal: 0,
@@ -63,6 +65,7 @@ function query(url, init) {
         usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' },
       } })
     case 'TaskSourcesPlanningQuery':
+    case 'InboxGoalConfirmationsQuery':
     case 'WorkflowsTabQuery':
       return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
     case 'PatchbayRelayQuery':
@@ -98,12 +101,11 @@ function query(url, init) {
     case 'FeedBoardPostsQuery':
     case 'BoardTabPostsQuery':
       return data({ boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [] } })
-    case 'LaneAddonsRelayQuery':
     case 'ScheduledAutomationPageQuery':
     case 'ScheduledAutomationDetailQuery':
       return previewFetch(url, init)
     default:
-      return quietPulseResponse(url, init)
+      return routeQuery(request) ?? quietPulseResponse(url, init)
   }
 }
 
@@ -160,26 +162,23 @@ async function answer(request, response, missing) {
     case '/api/v1/auth/whoami': return json({
       principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
     })
-    case '/api/v1/auth/sessions': {
-      const now = Date.now()
-      const hourMs = 60 * 60 * 1000
-      return json({
-        recorded_since_ms: now - hourMs,
-        sessions: [{
-          session_id: 'example-browser', current: true, status: 'open', client: 'Chromium',
-          issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
-        }],
-      })
-    }
-    case '/api/v1/auth/events':
+    case '/api/v1/models/metrics/stream':
+    case '/api/v1/tool-metrics/series/stream':
+    case '/api/v1/dashboard/logs/stream':
+    case '/api/v1/auth/events': {
       response.writeHead(200, observerHeaders)
       response.write(': connected\n\n')
+      // The complete route tour outlives the observer's first idle period.
+      const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
+      const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
+      response.once('close', () => clearInterval(timer))
       return
+    }
   }
   let body = ''
   for await (const chunk of request) body += chunk
   const init = { method: request.method, body: body || undefined }
-  const result = await (path === '/graphql' ? query(url, init) : previewFetch(url, init))
+  const result = await (path === '/graphql' ? query(url, init) : routeResponse(url, init, instance) ?? previewFetch(url, init))
   if (!result.ok) missing.add(graphqlOperation(url, init) ?? path)
   response.writeHead(result.status, { 'Content-Type': 'application/json' })
   response.end(await result.text())
@@ -197,6 +196,7 @@ export async function themeFixtures() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   return {
+    missing,
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {
       server.close()

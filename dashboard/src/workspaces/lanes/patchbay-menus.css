@@ -206,16 +206,17 @@
 }
 
 .pb-btn--primary {
-  background: var(--pb-orange);
-  border-color: var(--pb-orange);
-  color: var(--pb-chassis-bg);
+  background: var(--pb-primary, var(--pb-orange));
+  border-color: var(--pb-primary, var(--pb-orange));
+  color: var(--pb-primary-ink, var(--pb-chassis-bg));
   font-weight: 600;
 }
 
 .pb-btn--primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pb-orange) 88%, #000000);
-  border-color: color-mix(in srgb, var(--pb-orange) 88%, #000000);
-  color: var(--pb-chassis-bg);
+  --pb-hover-fill: var(--pb-primary-hover, color-mix(in srgb, var(--pb-orange) 88%, #000000));
+  background: var(--pb-hover-fill);
+  border-color: var(--pb-hover-fill);
+  color: var(--pb-primary-ink, var(--pb-chassis-bg));
 }
 
 .pb-btn--pulse {
@@ -243,7 +244,7 @@
 .pb-btn--danger-solid {
   background: var(--pb-orange);
   border-color: var(--pb-orange);
-  color: #ffffff;
+  color: var(--pb-danger-ink, #ffffff);
   font-weight: 600;
 }
 
@@ -298,6 +299,7 @@
 
 .pb-seg-item[aria-pressed="true"] {
   background: var(--pb-surface);
+  background-image: var(--look-active, none);
   color: var(--pb-ink);
   font-weight: 600;
   box-shadow: 0 1px 2px oklch(0 0 0 / 0.08);

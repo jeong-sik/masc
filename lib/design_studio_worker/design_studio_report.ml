@@ -87,20 +87,21 @@ let of_drawing detail (drawn : Protocol.drawn) =
   @ unbroken detail judged
   @ meant detail judged
 
+(* What came out as it was meant to stands behind what somebody has to act on. *)
 let since detail ~parent (since : Judge.since) (drawn : Protocol.drawn) =
   let judged = Judge.promises drawn in
   let part title lines = group title (some detail most_changes lines) in
   group ("broken now, and not in " ^ parent) (List.concat_map (broken detail) since.newly)
+  @ group ("still broken, as in " ^ parent) (List.concat_map (broken_still detail) since.still)
   @ group "to fix" drawn.lacking
-  @ drawn.notes
-  @ part "you changed" since.asked
-  @ part "so" since.followed
   @ (match since.unasked with
       | [] -> [ "also, not asked for: nothing" ]
       | lines -> part "also, not asked for" lines)
-  @ part "the same" since.same
-  @ group ("still broken, as in " ^ parent) (List.concat_map (broken_still detail) since.still)
+  @ drawn.notes
   @ in_a_line "kept again" detail (List.map (fun (judged : Judge.judged) -> judged.bound.promise) since.mended)
+  @ part "so" since.followed
+  @ part "you changed" since.asked
+  @ part "the same" since.same
   @ [ sizes drawn ]
   @ unbroken detail judged
   @ meant detail judged

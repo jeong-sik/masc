@@ -32,6 +32,9 @@ val some : string list -> string
 val clipped : string -> string
 (** For a line of a list. *)
 
+val pictured : string list -> string list
+(** A line that names the pictures beside the text, if there are any. *)
+
 (** Nothing was kept or changed. *)
 type refusal =
   | Wrong of string  (** Somebody can ask in another way. *)

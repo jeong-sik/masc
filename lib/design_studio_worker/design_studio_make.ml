@@ -28,8 +28,9 @@ let pictures (kit : Kit.t) address (drawn : Protocol.drawn) see =
   List.partition_map (fun (shown : Protocol.shown) ->
       match Drawings.file kit.drawings shown.glance with
       | Ok webp ->
-        let again = Tools.to_look ~frame:shown.frame [ address ] in
-        Either.Left { Reply.webp; instead = Printf.sprintf "The picture at %s finds no room here: %s" shown.frame again }
+        let instead = Printf.sprintf "The picture at %s finds no room here: %s" shown.frame
+            (Tools.to_look ~frame:shown.frame [ address ]) in
+        Either.Left (shown.frame, { Reply.webp; instead })
       | Error why -> Right (Printf.sprintf "The picture at %s %s." shown.frame why))
     (List.filter (fun (shown : Protocol.shown) -> List.mem shown.frame see) drawn.shown)
 
@@ -54,13 +55,13 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let first, pictures, unseen = match Account.drawn account with
     | Ok drawn ->
       let pictures, unseen = pictures kit address drawn see in
-      let seen = Printf.sprintf "Pictured: %s. %s" (String.concat ", " see) Account.columns in
-      first ^ ", and drawn.", pictures, (if pictures = [] then unseen else seen :: unseen)
+      first ^ ", and drawn.", pictures, unseen
     | Error Goes_on ->
       Printf.sprintf "%s. %s." first (String.capitalize_ascii (fst (Account.not_drawn address Goes_on))), [], []
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
       Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
-  { Reply.parts = Reply.Lines ((first :: others) @ remarks @ unseen) :: Account.short account; pictures }
+  let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
+  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures }
 
 (* -- The call. -- *)
 

@@ -130,8 +130,6 @@ let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =
 
 let drawn { made; _ } = Result.map (fun (made : Drawings.made) -> made.drawn) made
 
-let columns = "A long page is cut into columns, to be read from left to right."
-
 (* -- In words. -- *)
 
 let lacks (drawn : Protocol.drawn) ~called ~told = if drawn.whole then [] else

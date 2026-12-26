@@ -41,11 +41,8 @@ let told (kit : Kit.t) ~keeper (round : Rounds.t) ~is_put ~remarks =
     else
       Printf.sprintf "The answer goes to %s, who asked first. You can read it then: %s" round.who
         (Tools.to_read round.design ~what:Tools.Answers) in
-  let pictured = match pictures with
-    | [] -> []
-    | _ :: _ -> [ Printf.sprintf "Pictured: %s. %s" (String.concat ", " (List.map fst pictures)) Account.columns ] in
   let lines = (Printf.sprintf "Round %d of %s %s." round.round round.design is_put :: lie) @ (answer :: remarks) in
-  { Reply.parts = [ Lines (lines @ pictured @ unseen) ]; pictures = List.map snd pictures }
+  { Reply.parts = [ Lines (lines @ Reply.pictured (List.map fst pictures) @ unseen) ]; pictures = List.map snd pictures }
 
 (* -- Asking. -- *)
 

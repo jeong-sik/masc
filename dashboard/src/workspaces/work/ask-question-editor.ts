@@ -12,13 +12,14 @@ import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
 
-function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWords, onAnswer }: {
+function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWords, study, onAnswer }: {
   question: AskQuestionItem
   answer: AskAnswerDraft
   locked: boolean
   isOver: boolean
   missing: boolean
   choiceOrWords: boolean
+  study: boolean
   onAnswer: (change: Partial<AskAnswerDraft>) => void
 }) {
   const promptId = useId()
@@ -38,8 +39,10 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
   const hasChoices = q.choices.length > 0
   // A phone lists every choice as a row the thumb takes whole; a wider screen
   // keeps short choices as chips on one line.
-  const asRows = isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
-  const wordsHint = q.freeTextHint ?? (hasChoices ? '선택' : null)
+  const asRows = study || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
+  const wordsHint = q.freeTextHint ?? (hasChoices && !study ? '선택' : null)
+  const wordsLabel = study && hasChoices ? '보기 대신 직접 입력'
+    : choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'
   return html`
     <section className="wk-section" role="group" aria-labelledby=${promptId} data-answering tabIndex=${-1} data-question-id=${q.questionId} data-missing=${missing || undefined}>
       <div className="wk-section-head">
@@ -65,10 +68,10 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
           `
         : html`<div className="wk-chips">${q.choices.map((c) => choiceButton(c.choiceId, c.label))}</div>`)}
       <div className="wk-field">
-        <label htmlFor=${inputId}>${choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'}${wordsHint !== null && ` (${wordsHint})`}</label>
+        <label htmlFor=${inputId}>${wordsLabel}${wordsHint !== null && ` (${wordsHint})`}</label>
         <textarea
           id=${inputId}
-          rows=${2}
+          rows=${study && !hasChoices ? 4 : 2}
           className="wk-textarea wk-ask-words"
           aria-describedby=${promptId}
           disabled=${isSkipped || (locked && !isOver)}
@@ -104,7 +107,7 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
  * two (`choiceOrWords`), and putting down one takes the other away.
  */
 export function AskQuestionEditor({
-  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, onAnswer,
+  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, study = false, onAnswer,
 }: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft
@@ -112,6 +115,7 @@ export function AskQuestionEditor({
   isOver?: boolean
   missing?: readonly string[]
   choiceOrWords?: boolean
+  study?: boolean
   onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
 }) {
   return questions.map((q) => html`
@@ -123,6 +127,7 @@ export function AskQuestionEditor({
       isOver=${isOver}
       missing=${missing?.includes(q.questionId) ?? false}
       choiceOrWords=${choiceOrWords}
+      study=${study}
       onAnswer=${(change: Partial<AskAnswerDraft>) => onAnswer(q.questionId, change)}
     />
   `)

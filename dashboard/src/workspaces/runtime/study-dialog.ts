@@ -1,0 +1,132 @@
+import { useEffect, useId, useRef } from 'react'
+import { addonAsks, addonAskKey, loadAddonAsks } from '../../api/addon-asks'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { DialogOverlay } from '../../components/common/dialog'
+import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
+import { entityPath, ROUTE } from '../../routes/paths'
+import { AskQuestionEditor } from '../work/ask-question-editor'
+import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
+import { AddonAskCard } from './addon-asks'
+import { StudyFeedback } from './study-feedback'
+import { loadStudy, studyCacheKey, type StudyResults, type StudyTarget } from './study-results'
+import { closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studyWindow } from './study-session'
+import type { LaneAddonAskRow } from './types'
+
+function Round({ ask }: { ask: LaneAddonAskRow }) {
+  const { draft, index, sending, error } = progressOf(ask)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const current = currentQuestion(ask)
+  const read = addonAsks.value
+  const disabled = sending || !current || !canManageWorkspaceContent(authSession.value)
+  const answer = (id: string, value: AskAnswerDraft | null) => putAnswer(ask, id, value)
+  const submit = () => void sendRound(ask)
+  const move = (next: number) => {
+    goToQuestion(ask, next)
+    heading.current?.focus()
+  }
+  const question = ask.questions[index]
+  const answered = answersOf(ask.questions, draft)
+  const finished = answered.kind === 'complete'
+  const filled = finished ? ask.questions.length : ask.questions.length - answered.count
+  const missing = ask.questions.findIndex((q) => answersOf([q], draft).kind === 'missing')
+  const settled = read.kind === 'value' && !read.stale
+  const typed = question && answersOf([question], draft).kind === 'complete'
+  const next = index + 1 < ask.questions.length ? index + 1 : missing
+  if (!question) return html`<p role="alert">질문을 읽지 못했습니다.</p>`
+  return html`
+    ${error && html`<p className="study-error" role="alert">${error}</p>`}
+    ${!current && !sending && html`<div role="status" className="study-line">
+      ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
+      <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
+    </div>`}
+    ${!ask.study ? html`<${AddonAskCard} ask=${ask} draft=${draft} isAdmin=${true}
+      canAnswer=${!disabled} sending=${sending} onAnswer=${answer} onSubmit=${submit} />` : html`
+      <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
+        <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
+      </h3>
+      <nav className="study-steps" aria-label="문제 이동">
+        ${ask.questions.map((q, i) => html`
+          <button key=${q.questionId} type="button" disabled=${sending}
+            aria-current=${i === index ? 'step' : undefined}
+            aria-label=${`${i + 1}번 문제${draft.has(q.questionId) ? ' · 응답함' : ''}`}
+            data-done=${draft.has(q.questionId)} onClick=${() => move(i)}>${i + 1}</button>
+        `)}
+      </nav>
+      ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+      ${ask.keeper && html`<p>${ask.keeper.called
+        ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
+        : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
+      <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${disabled}
+        study=${true} onAnswer=${answer} />
+      <div className="study-line study-actions">
+        <button type="button" className="btn-ghost" disabled=${sending || index === 0}
+          onClick=${() => move(index - 1)}>이전</button>
+        <button type="button" className="btn-ghost" onClick=${closeStudy}>나중에 계속</button>
+        ${finished
+          ? html`<button type="button" className="btn-primary" disabled=${disabled} onClick=${submit}>
+            ${sending ? '기록 중…' : '제출하고 풀이 보기'}</button>`
+          : html`<button type="button" className="btn-primary" disabled=${!typed || sending}
+            onClick=${() => move(next)}>${next < index ? '남은 문제' : '다음 문제'} →</button>`}
+      </div>
+    `}
+  `
+}
+
+function Results({ target }: { target: StudyTarget }) {
+  const key = studyCacheKey(target)
+  const read = resourceCache.observe<StudyResults>(key).value
+  const reload = () => void loadStudy(target, 'manual')
+  useEffect(() => {
+    const epoch = currentSessionEpoch()
+    const refresh = () => {
+      if (!isEpochCurrent(epoch)) return
+      resourceCache.invalidateKey(key)
+      void loadStudy(target, 'sse')
+    }
+    const stop = subscribeObserverFrames(({ data }) => {
+      if (!isRecord(data) || data.type !== 'workspace_dataset_changed') return
+      if (data.dataset === 'lane_addons' && data.instance_id === target.address.instance_id) refresh()
+    })
+    const reconnected = subscribeObserverReconnect(refresh)
+    const resynced = subscribeObserverResync(refresh)
+    reload()
+    return () => { stop(); reconnected(); resynced() }
+  }, [key, target])
+  const open = addonAsks.value
+  const another = open.kind === 'value' && !open.stale
+    ? open.data.asks.find((row) => row.declaration_id === target.declarationId && row.ask_id !== target.askId && row.study)
+    : undefined
+  return html`
+    ${read.kind === 'value'
+      ? html`<${StudyFeedback} data=${read.data} askId=${target.askId} onLeave=${closeStudy} />`
+      : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
+        : html`<p className="study-error" role="alert">${read.kind === 'failed' ? read.error.message : '학습 기록을 확인하지 못했습니다.'}</p>`}
+    <div className="study-line study-actions">
+      <button type="button" className="btn-ghost" onClick=${reload}>${read.kind === 'value' && read.stale ? '갱신 중…' : '다시 읽기'}</button>
+      <a href=${`#${entityPath(ROUTE.lanesAddons, target.declarationId)}`} onClick=${closeStudy}>출제 설정</a>
+      ${another && html`<button type="button" className="btn-primary" onClick=${() => openQuestion(another)}>다음 묶음 풀기</button>`}
+    </div>
+  `
+}
+
+export function StudyDialog() {
+  const panel = studyWindow.value
+  const label = useId()
+  if (!panel || !canManageWorkspaceContent(authSession.value)) return null
+  const title = panel.kind === 'question' ? panel.ask.title : panel.target.title
+  return html`
+    <${DialogOverlay} labelledBy=${label} overlayClass="study-overlay" panelClass="study-panel ap-card" onClose=${closeStudy}>
+      <header className="study-line">
+        <h2 id=${label} className="ap-card-title">${title}${panel.kind === 'feedback' ? ' · 풀이' : ''}</h2>
+        <button type="button" className="btn-ghost" onClick=${closeStudy}>닫기</button>
+      </header>
+      ${panel.kind === 'question'
+        ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
+        : html`<${Results} key=${JSON.stringify([panel.target.declarationId, panel.target.askId])} target=${panel.target} />`}
+    <//>
+  `
+}

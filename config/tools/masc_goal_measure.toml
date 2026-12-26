@@ -35,3 +35,16 @@ description = """
 An Evidence Reference: artifact:<producer-root-relative-path>, note:<text>, \
 board:<post-id>, or task:<task-id>. A Task row does not establish \
 external acceptance or the Goal measurement. Any other form is rejected."""
+
+[[params]]
+name = "expected_workspace"
+type = "object"
+description = "Optional canonical workspace paths observed by the caller. A mismatch refuses the measurement before recording it."
+[[params.params]]
+name = "base_path"
+type = "string"
+required = true
+[[params.params]]
+name = "masc_root"
+type = "string"
+required = true

@@ -26,10 +26,16 @@ let step_changed settings (at : Models_edit.at) (spec : spec) =
         ~ko:(Printf.sprintf "%s 모델을 %s 모델로 정했습니다." (quoted name.ko) model.ko)
         ~en:(Printf.sprintf "%s now uses %s." where.en model.en)
   | In_order _ | In_job _ ->
-      let number = number settings at in
-      Say.make
-        ~ko:(Printf.sprintf "%s의 %d번을 %s 모델로 저장했습니다." where.ko number model.ko)
-        ~en:(Printf.sprintf "Saved number %d of %s as %s." number where.en model.en)
+      let number = number settings at and was = Models_words.model at.was in
+      if was = model then
+        Say.make
+          ~ko:(Printf.sprintf "%s의 %d번을 %s 모델로 저장했습니다." where.ko number model.ko)
+          ~en:(Printf.sprintf "Saved number %d of %s as %s." number where.en model.en)
+      else
+        Say.make
+          ~ko:
+            (Printf.sprintf "%s의 %d번을 바꿨습니다. %s → %s." where.ko number was.ko model.ko)
+          ~en:(Printf.sprintf "Changed number %d of %s: %s → %s." number where.en was.en model.en)
 
 let values_dropped settings (at : Models_edit.at) =
   let where = owner at.owner in

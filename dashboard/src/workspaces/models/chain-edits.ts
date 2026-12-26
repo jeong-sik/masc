@@ -170,10 +170,13 @@ export function moveStep(chain: ChainRef, at: StepAt, step: ModelStep, to: numbe
 export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: StepDraft): Edit {
   const where = chainWords(chain)
   const model = modelWords(draft)
+  const before = modelWords(was)
   return chainEdit(
     chain,
     {
-      says: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` },
+      says: before.ko === model.ko
+        ? { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` }
+        : { ko: `${where.ko}의 ${at.index + 1}번을 바꿨습니다. ${before.ko} → ${model.ko}.`, en: `Changed number ${at.index + 1} of ${where.en}: ${before.en} → ${model.en}.` },
       deed: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장한 것`, en: `saving number ${at.index + 1} of ${where.en} as ${model.en}` },
     },
     (steps, settings) => {

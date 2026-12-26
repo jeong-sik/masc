@@ -79,8 +79,9 @@ const stylesOf = (style: Tree.Element) => { const media = attributeOf(style, 'me
 
 // The names with a hyphen that a page has already, https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name.
 const ITS_OWN = new Set(['annotation-xml', 'color-profile', 'font-face', 'font-face-src', 'font-face-uri', 'font-face-format', 'font-face-name', 'missing-glyph'])
-// The pieces of a table, and those that hold others.
+// The pieces of a table and of a list, and those that hold others.
 const PIECES = new Set(['caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']), HOLDERS = new Set(['table', 'colgroup', 'thead', 'tbody', 'tfoot', 'tr'])
+const OPTIONS = new Set(['option', 'optgroup']), LISTS = new Set(['select', 'optgroup'])
 const isIn = (names: ReadonlySet<string>, node: Tree.Node | null) => !!node && isPlain(node) && names.has(node.tagName)
 
 const NOTHING_RUNS = 'Nothing runs in a design, so this is left out. What it did is still to be written, where somebody wants it.'
@@ -136,8 +137,11 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
     const { tree, needs } = read.get(name)!, inner = [...needs].find(n => whyNot(n) !== undefined)
     // The parser of a design lets a part stand between cells, and that of a browser puts it before the table.
     const between = (n: Tree.Node) => 'parentNode' in n && isIn(HOLDERS, n.parentNode) && isPlain(n) && !PIECES.has(n.tagName)
+    // It lets one stand between options too, as browsers do since these can be drawn. The older ones leave it out.
+    const listed = (n: Tree.Node) => 'parentNode' in n && isIn(LISTS, n.parentNode) && isElement(n) && (isPart(n) || slotOf(n) !== undefined)
     const why = !name.includes('-') || ITS_OWN.has(name) ? 'A page takes only a name with a hyphen for a new element, and some of those are its own already.'
       : tree.childNodes.some(n => isIn(PIECES, n)) || [...nodesOf(tree)].some(between) ? 'A browser lets no new element stand between the cells of a table.'
+      : tree.childNodes.some(n => isIn(OPTIONS, n)) || [...nodesOf(tree)].some(listed) ? 'Not every browser lets anything but options stand in a list.'
       : inner && `It is built from ${inner}, which cannot be an element.`
     answers.set(name, why)
     return why

@@ -80,6 +80,13 @@ test('a row of a table is a component and no element, and so is what is built fr
   assert.deepEqual([row.tag, cell.inside], ['tr', ['one']])
 })
 
+test('an option of a list is a component and no element, and so is a list that is given its options', () => {
+  const { elements, react } = made({ 'loaf-option': '<option value="{id}">{name}</option>', 'loaf-list': '<select><loaf-option id="1" name="rye"></loaf-option></select>', 'any-list': '<select><slot></slot></select>', 'two-loaves': '<select><option>rye</option></select>' })
+  assert.deepEqual([...elements.keys()], ['two-loaves'])
+  const [option] = run(react, 'LoafList', {}).inside as [Drawn]
+  assert.deepEqual([option.tag, option.props['value'], option.inside], ['option', '1', ['rye']])
+})
+
 test('white space between tags is left out of a component only where no style of the design draws it', () => {
   const LIST = '<ul class="a">\n  <li>rye</li>\n  <li>fig</li>\n</ul>'
   const words = (css: string) => [

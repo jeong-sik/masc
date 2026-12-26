@@ -23,6 +23,7 @@ export interface Feedback {
   readonly topic: string
   readonly prompt: string
   readonly choices: readonly string[]
+  readonly mode: 'single' | 'multi' | 'written' | 'unknown'
   readonly at: number
   readonly response: string
   readonly expected: readonly string[] | null
@@ -127,6 +128,7 @@ function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
     case 'rubric': expected = words(key, 'points'); break
     default: throw new Error('채점 기준을 확인할 수 없습니다.')
   }
+  const mode = text(question, 'mode')
   const last = array(f, 'judgments').at(-1)
   const verdict = verdictOf(text(f, kind === 'answer' ? 'verdict' : 'latest'))
   // The ledger keeps the original key even if an appeal overturned it.
@@ -141,6 +143,7 @@ function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
   return {
     item: text(f, 'item_id'), topic: text(f, 'topic'), prompt: text(question, 'prompt'),
     choices: [...choices.values()], at: number(row, 'observed_at'),
+    mode: key.kind === 'rubric' ? 'written' : mode === 'single' || mode === 'multi' ? mode : 'unknown',
     verdict, response, expected: teachKey ? expected : null,
     judgmentId: last === undefined ? null : text(record(last), 'request_id'),
     rationale: last === undefined ? null : text(record(last), 'rationale'),

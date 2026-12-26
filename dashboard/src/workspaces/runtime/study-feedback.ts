@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -36,11 +36,12 @@ function sourceLink({ kind, pin }: Citation): string | null {
   }
 }
 
-function AnswerNote({ entry, onLeave }: { entry: Feedback; onLeave: () => void }) {
+function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLeave: () => void; practice?: string }) {
   return html`
     <div className="study-note">
       <dl>
-        <dt>내 답</dt><dd>${entry.response}</dd>
+        ${practice && html`<dt>연습 답</dt><dd>${practice}</dd>`}
+        <dt>${practice === undefined ? '내 답' : '지난 답'}</dt><dd>${entry.response}</dd>
         ${entry.expected !== null && html`
           <dt>채점 기준</dt>
           <dd>${entry.expected.join(' · ')}</dd>
@@ -76,17 +77,56 @@ function attemptKey(card: Feedback) {
   return JSON.stringify([card.item, card.at, card.judgmentId, card.verdict])
 }
 
+// The rehearsal has no submission path. Moving on or revealing the card
+// unmounts these inputs, even with just one card left in the deck.
+function TryAgain({ card, canMove, onMove, reveal }: {
+  card: Feedback
+  canMove: boolean
+  onMove: (offset: number) => void
+  reveal: (answer: string) => void
+}) {
+  const [picked, setPicked] = useState<readonly number[]>([])
+  const [words, setWords] = useState('')
+  const choose = (index: number) => setPicked(current =>
+    current.includes(index) ? current.filter(i => i !== index)
+      : card.mode === 'single' ? [index] : [...current, index])
+  const answer = card.mode === 'written' ? words.trim()
+    : card.choices.filter((_, i) => picked.includes(i)).join(' · ')
+  return html`
+    ${card.mode === 'written' ? html`
+      <label>연습 답
+        <textarea className="study-notes" rows=${3} value=${words}
+          onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
+      </label>
+    ` : html`
+      <ol className="study-options" aria-label=${card.mode === 'multi' ? '여러 개 고르기' : '보기'}>
+        ${card.choices.map((label, i) => html`
+          <li key=${i}>${card.mode === 'unknown' ? label : html`
+            <button type="button" aria-pressed=${picked.includes(i)} onClick=${() => choose(i)}>${label}</button>
+          `}</li>
+        `)}
+      </ol>
+    `}
+    <p>${card.mode === 'multi' && '여러 개를 고를 수 있습니다. '}연습 답은 저장하거나 채점하지 않습니다.</p>
+    <div className="study-line">
+      <button type="button" className="btn-ghost" disabled=${!canMove} onClick=${() => onMove(-1)}>이전</button>
+      <button type="button" className="btn-primary" onClick=${() => reveal(answer)}>답과 근거 보기</button>
+      <button type="button" className="btn-ghost" disabled=${!canMove} onClick=${() => onMove(1)}>다음</button>
+    </div>
+  `
+}
+
 function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: () => void }) {
   const [learned, setLearned] = useState<ReadonlySet<string>>(() => new Set<string>())
   const [item, setItem] = useState<string | null>(null)
-  const [shown, setShown] = useState<string | null>(null)
+  const [shown, setShown] = useState<{ id: string; answer: string } | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const verdict = useRef<HTMLHeadingElement>(null)
   const pending = entries.filter(entry => !learned.has(attemptKey(entry)))
   const index = Math.max(0, pending.findIndex(entry => entry.item === item))
   const card = pending[index]
   const key = card ? attemptKey(card) : null
-  const revealed = shown !== null && shown === key
+  const revealed = shown !== null && shown.id === key
   const done = entries.length - pending.length
   useLayoutEffect(() => {
     const target = revealed ? verdict : heading
@@ -114,24 +154,18 @@ function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: (
       </div>
       <progress aria-label="이번 복습" value=${done} max=${entries.length} />
       <h3 tabIndex=${-1} ref=${heading} aria-live="polite">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</h3>
-      ${card ? html`
-        ${card.choices.length > 0 && html`
-          <ol className="study-options">${card.choices.map((label, i) => html`<li key=${i}>${label}</li>`)}</ol>
-        `}
+      ${card && key ? html`
         ${revealed ? html`
-          <h4 ref=${verdict} tabIndex=${-1}>최종 판정 · ${verdicts[card.verdict]}</h4>
-          <${AnswerNote} entry=${card} onLeave=${onLeave} />
-        ` : html`<p>답을 먼저 떠올려 보세요. 연습은 점수에 반영되지 않습니다.</p>`}
-        <div className="study-line">
-          ${revealed ? html`
+          <h4 ref=${verdict} tabIndex=${-1}>지난 판정 · ${verdicts[card.verdict]}</h4>
+          <${AnswerNote} entry=${card} onLeave=${onLeave} practice=${shown.answer} />
+          <div className="study-line">
             <button type="button" className="btn-ghost" onClick=${() => move(1)}>한 번 더</button>
             <button type="button" className="btn-primary" onClick=${remember}>기억났어요</button>
-          ` : html`
-            <button type="button" className="btn-ghost" disabled=${pending.length < 2} onClick=${() => move(-1)}>이전</button>
-            <button type="button" className="btn-primary" onClick=${() => setShown(key)}>답과 근거 보기</button>
-            <button type="button" className="btn-ghost" disabled=${pending.length < 2} onClick=${() => move(1)}>다음</button>
-          `}
-        </div>
+          </div>
+        ` : html`
+          <${TryAgain} key=${key} card=${card} canMove=${pending.length > 1} onMove=${move}
+            reveal=${(answer: string) => setShown({ id: key, answer })} />
+        `}
       ` : html`
         <p>점수는 그대로입니다. 다음 퀴즈에서 다시 맞히면 복습 목록에서 빠집니다.</p>
         <button type="button" className="btn-ghost" onClick=${restart}>다시 연습하기</button>

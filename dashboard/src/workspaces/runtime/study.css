@@ -173,15 +173,26 @@
   gap: var(--sp-1);
   padding: 0;
   margin: 0;
-  list-style-position: inside;
+  list-style: none;
 }
-.study-options li {
+.study-options button, .study-notes {
+  border: 1px solid var(--line-1);
   padding: var(--sp-2) var(--sp-3);
+  text-align: start;
+  width: 100%;
+  font: inherit;
   background-color: var(--bg-2);
   background-image: var(--look-panel, none);
   border-radius: var(--radius-md);
   color: var(--fg-1);
 }
+.study-options button { cursor: pointer; }
+.study-options button[aria-pressed="true"] {
+  border-color: var(--focus);
+  background-color: var(--selection-bg);
+  background-image: var(--look-active, none);
+}
+.study-options button[aria-pressed="true"]::before { content: '✓ '; }
 .study-topic-row { border-bottom: 1px solid var(--line-1); padding-block: var(--sp-2); color: var(--fg-2); }
 .study-panel p + h3 { margin-top: var(--sp-4); }
 .study-topic, .study-verdict { font-weight: 650; color: var(--warn-fg); }

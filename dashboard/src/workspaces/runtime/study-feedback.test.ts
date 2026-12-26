@@ -49,11 +49,18 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   press(/오답 복습/)
   const progress = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
   expect(progress.max).toBe(data.review.length)
-  expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Facts', 'Plans'])
+  expect(view.getAllByRole('listitem').map(item => within(item).getByRole('button').textContent)).toEqual(['Facts', 'Plans'])
+  press('Facts')
+  press('Plans')
+  expect(view.getByRole('button', { name: 'Facts', pressed: false })).toBeTruthy()
+  expect(view.getByRole('button', { name: 'Plans', pressed: true })).toBeTruthy()
   expect(view.queryByRole('button', { name: '기억났어요' })).toBeNull()
   expect(view.container.querySelector('blockquote')).toBeNull()
   press('답과 근거 보기')
   expect(document.activeElement).toBe(view.getByRole('heading', { level: 4 }))
+  expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('Plans')
+  expect(view.getByText('지난 답').nextElementSibling?.textContent).toBe('건너뜀')
+  expect(view.getByText('채점 기준').nextElementSibling?.textContent).toBe('Facts')
   expect(view.container.querySelector('blockquote')).toBeTruthy()
   press('한 번 더')
   expect(progress.value).toBe(0)
@@ -69,6 +76,39 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   expect(progress.value).toBe(0)
   expect(data.measures).toEqual(originalScores)
   expect(data.review).toHaveLength(3)
+})
+
+it('compares practice with a rubric or multiple selections locally and clears it on the next pass', () => {
+  const data = readStudyRows(rows, address)
+  const missed = data.review[0]
+  if (!missed) throw new Error('missing practice card')
+  const rubric = ['사실을 기록한다', '계획과 구분한다']
+  const essay = { ...missed, item: 'essay', mode: 'written' as const, choices: [], expected: rubric }
+  const multiple = { ...missed, mode: 'multi' as const, expected: ['Facts', 'Plans'] }
+  const request = vi.spyOn(globalThis, 'fetch')
+  try {
+    const deck = { ...data, review: [multiple, essay] }
+    const view = render(html`<${StudyFeedback} data=${deck} askId=${null} onLeave=${vi.fn()} />`)
+    const press = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+    press(/오답 복습/)
+    press('Plans')
+    press('Facts')
+    expect(view.getAllByRole('button', { pressed: true, name: /Plans|Facts/ })).toHaveLength(2)
+    press('답과 근거 보기')
+    expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('Facts · Plans')
+    press('기억났어요')
+    const scratch = () => within(view.container).getByRole<HTMLTextAreaElement>('textbox', { name: '연습 답' })
+    fireEvent.input(scratch(), { target: { value: '기억나는 근거' } })
+    expect(view.queryByText('채점 기준')).toBeNull()
+    press('답과 근거 보기')
+    expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('기억나는 근거')
+    expect(view.getByText('채점 기준').nextElementSibling?.textContent).toBe(rubric.join(' · '))
+    press('한 번 더')
+    expect(scratch().value).toBe('')
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    request.mockRestore()
+  }
 })
 
 it('restricts practice to the chosen topic and reopens an amended result with its solution hidden', () => {

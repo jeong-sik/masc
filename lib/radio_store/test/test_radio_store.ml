@@ -129,6 +129,70 @@ let test_added_on_the_air ~state ~file:_ =
     Alcotest.(check int) "two programmes" 2 (write (fun writing -> Channels.clear_timetable writing "main"));
     Alcotest.check on_air "as in the file again" [ "main", Some "sangsu" ] (hosts db 6))
 
+let test_listener_reply ~state ~file:_ =
+  let module Requests = Radio_store.Requests in
+  let module Command = Radio_store.Command in
+  let station = ok (Config.of_toml station) in
+  using state (fun db ->
+    let new_request () =
+      match ok (Database.transaction db (fun writing ->
+        Requests.add writing ~channel:"main" ~listener:"reader" ~query:"A song?"
+          ~note:"" ~at:1. ())) with
+      | Requests.Added kept -> kept.id
+      | Requests.Full -> Alcotest.fail "the test inbox is full"
+    in
+    let read id =
+      match ok (Requests.find db id) with
+      | Some kept -> kept
+      | None -> Alcotest.fail "the request disappeared"
+    in
+    let effects = ref 0 in
+    let answer id ~by ~at =
+      let args = `Assoc [ "request_id", `String id; "status", `String "replied" ] in
+      match Requests.reply args with
+      | Ok reply -> Requests.answer db station ~by ~now:(fun () -> at)
+          ~mark_effect:(fun () -> incr effects) reply
+      | Error _ -> Alcotest.fail "the reply input was rejected"
+    in
+    let refused label expected = function
+      | Error (Command.Refused { code; _ }) -> Alcotest.(check string) label expected code
+      | Error (Command.Failed reason) -> Alcotest.fail reason
+      | Ok _ -> Alcotest.failf "%s: the reply was accepted" label
+    in
+    let accepted = function
+      | Ok _ -> ()
+      | Error (Command.Refused { code; reason }) -> Alcotest.failf "%s: %s" code reason
+      | Error (Command.Failed reason) -> Alcotest.fail reason
+    in
+    let id = new_request () in
+    refused "a stranger is outside the roster" "unauthorized_participant"
+      (answer id ~by:(Some "stranger") ~at:3600.);
+    refused "the default host is off air" "refused" (answer id ~by:(Some "rin") ~at:3600.);
+    Alcotest.(check int) "neither refusal marks an effect" 0 !effects;
+    Alcotest.(check (option string)) "nobody handled the refused request" None (read id).handled_by;
+    accepted (answer id ~by:(Some "sangsu") ~at:3600.);
+    accepted (answer id ~by:None ~at:3601.);
+    let kept = read id in
+    Alcotest.(check string) "the reply is stored" "replied"
+      (Requests.state_to_string kept.request.rq_state);
+    Alcotest.(check (option string)) "a repeat preserves the first presenter" (Some "sangsu") kept.handled_by;
+    Alcotest.(check (float 0.)) "a repeat preserves the first write time" 3600. kept.updated_at;
+    Alcotest.(check int) "only the first reply marks an effect" 1 !effects;
+    let queued = new_request () in
+    ok (Database.transaction db (fun writing ->
+      ok (Database.change writing
+        "INSERT INTO segments(id, kind, status, duration, created_at) VALUES ('queued-reply', 'voice', 'queued', 2, 1)"
+        []) |> ignore;
+      Result.map ignore (Database.change writing
+        "UPDATE listener_requests SET reply_segment_id = 'queued-reply' WHERE id = ?" [ Db.text queued ])));
+    refused "a queued reply cannot be replaced" "already_handled"
+      (answer queued ~by:(Some "sangsu") ~at:3602.);
+    let kept = read queued in
+    Alcotest.(check string) "a queued reply is still pending" "pending"
+      (Requests.state_to_string kept.request.rq_state);
+    Alcotest.(check (option string)) "the queued segment is retained" (Some "queued-reply") kept.request.rq_reply;
+    Alcotest.(check int) "the queued refusal marks no effect" 1 !effects)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   Alcotest.run "radio store"
@@ -136,4 +200,5 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
-      "channels", [ case "added on the air" test_added_on_the_air ] ]
+      "channels", [ case "added on the air" test_added_on_the_air ];
+      "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]

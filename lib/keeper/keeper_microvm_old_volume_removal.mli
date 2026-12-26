@@ -22,9 +22,8 @@ type listing =
       (** Keepers whose record cannot be read, and why. The leftovers it names
           are not among [volumes]. *)
   ; still_marked_gone : (string * string) list
-      (** Keepers with a volume of a workspace that was said to be gone and is there
-          again, when that could not be written, and why. Once the workspace is out
-          of sight, the volume can be deleted. *)
+      (** Keepers whose missing-folder decision could not be withdrawn
+          after a folder returned or a claim ended, and why. *)
   }
 
 val read :

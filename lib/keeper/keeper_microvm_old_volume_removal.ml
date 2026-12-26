@@ -70,7 +70,7 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record k
     let* observed =
       Claims.read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
     in
-    let* departed, returned = Claims.departures ~base_path observed in
+    let* departed, withdraw = Claims.departures ~base_path observed in
     let failures =
       List.filter_map
         (fun entry ->
@@ -79,7 +79,7 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record k
            with
            | Ok () -> None
            | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail))
-        returned
+        withdraw
     in
     match failures with
     | [] -> Ok { Choice.paths = observed.claimed; departed }

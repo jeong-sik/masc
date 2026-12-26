@@ -256,13 +256,15 @@ it('keeps a route with multiple policies in the full editor instead of adding an
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
-it('keeps the unsaved recipient visible until the reader chooses to reload after access is withdrawn', async () => {
-  const t = setup()
+it('reloads the same patch by ID after losing edit access, even when another enabled patch has its name', async () => {
+  const first = doc({ ...patch, id: 'first', cables: [{ ...primary, fromJack: filed }] })
+  const t = setup({ ...snapshot, patches: [first, patch] })
   await t.open()
+  t.choose('편집할 Patch', patch.id)
   t.choose('초안 검토 담당자', solo)
   t.accept(reassigned)
   t.loadSnapshot.mockResolvedValue(ok({
-    ...snapshot, patches: [{ ...patch, access: { editable: false, deletable: false, owner: null } }],
+    ...snapshot, patches: [first, { ...patch, access: { editable: false, deletable: false, owner: null } }],
   }))
   t.save()
   await t.screen.findByRole('alert')
@@ -273,8 +275,88 @@ it('keeps the unsaved recipient visible until the reader chooses to reload after
   const saved = await t.screen.findByLabelText('초안 검토 담당자')
   expect(saved).toHaveProperty('value', team)
   expect(saved.closest('fieldset')).toHaveProperty('disabled', true)
+  expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('value', patch.id)
   expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('disabled', false)
   expect(t.savePatch).not.toHaveBeenCalled()
+})
+
+it('keeps the new-patch choice on reload even with an enabled patch on the installation', async () => {
+  const t = setup()
+  await t.open()
+  t.choose('편집할 Patch', '')
+  fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
+  expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', '')
+  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.savePatch).not.toHaveBeenCalled()
+})
+
+it('reads back the submitted ID after a lost create response without sending a second write', async () => {
+  const t = setup()
+  await t.open()
+  t.choose('편집할 Patch', '')
+  t.choose('추가할 신호', filed)
+  t.choose('추가할 담당자', solo)
+  const candidate = doc({
+    ...createEmptyPatch('atlas-1', '자료실 담당자'), cables: [newCable([], filed, solo)],
+    access: { editable: true, deletable: true, owner: null },
+  })
+  t.viewDraft.mockResolvedValue(ok({ kind: 'viewed', patch: candidate }))
+  t.savePatch.mockImplementation(async () => {
+    t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [patch, candidate] }))
+    throw new Error('lost reply')
+  })
+  t.save()
+  await t.screen.findByRole('alert')
+  expect(t.savePatch).toHaveBeenCalledWith(candidate.id, candidate.toml, true)
+  fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
+  expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', candidate.id)
+  expect(t.screen.getByLabelText('기록 완료 담당자')).toHaveProperty('value', solo)
+  expect(t.savePatch).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the selected ID through a failed read and checks fresh permissions on retry', async () => {
+  const second = doc({ ...patch, id: 'second', enabled: false })
+  const t = setup({ ...snapshot, patches: [patch, second] })
+  await t.open()
+  t.choose('편집할 Patch', second.id)
+  t.loadSnapshot.mockRejectedValueOnce(new Error('offline'))
+  t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [
+    patch, { ...second, access: { editable: false, deletable: false, owner: null } },
+  ] }))
+  const retry = () => fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
+  retry()
+  await t.screen.findByRole('alert')
+  retry()
+  expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', second.id)
+  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', true)
+  expect(t.savePatch).not.toHaveBeenCalled()
+})
+
+it('does not open a different patch on its own when the selected one no longer uses this installation', async () => {
+  const t = setup()
+  await t.open()
+  const replacement = doc({ ...patch, id: 'replacement' })
+  t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [doc({ ...patch, cables: [other] }), replacement] }))
+  fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
+  await t.screen.findByRole('alert')
+  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.screen.queryByRole('button', { name: '연결 저장' })).toBeNull()
+  fireEvent.click(t.screen.getByRole('button', { name: '목록 열기' }))
+  expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', replacement.id)
+  expect(t.savePatch).not.toHaveBeenCalled()
+})
+
+it('keeps the saved patch selected when the reader removes its last route for this installation', async () => {
+  const t = setup()
+  await t.open()
+  const disconnected = doc({ ...patch, cables: [other] })
+  t.accept(disconnected)
+  fireEvent.click(t.screen.getByRole('button', { name: '초안 검토 연결 해제' }))
+  t.save()
+  await t.screen.findByRole('status')
+  expect(t.savePatch).toHaveBeenCalledWith(patch.id, disconnected.toml, false, patch.revision)
+  expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('value', patch.id)
+  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
 })
 
 it.each(['changed patch', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft'] as const)(

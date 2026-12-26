@@ -120,15 +120,19 @@ export function targetProblem(draft: PatchbayPatch, cable: PatchbayCable, snapsh
   return fits.ok ? null : rejectReasonCode(fits.reason)
 }
 
+/** A write may have reached the server. Even a new patch must then be read
+ * by the submitted ID instead of opening another blank draft. */
+export type SaveNotice = { kind: 'refused' | 'reload' | 'read_back'; message: string }
+
 type SaveResult =
   | { kind: 'saved'; snapshot: PatchbaySnapshot }
-  | { kind: 'refused' | 'reload'; message: string }
+  | SaveNotice
   | { kind: 'cancelled' }
 
 const stale: SaveResult = { kind: 'reload', message: '설치, 담당자 또는 Patch가 변경되어 저장하지 않았습니다. 다시 읽어 주세요.' }
-const uncertain: SaveResult = { kind: 'reload', message: '저장 결과를 확인하지 못했습니다. 다시 읽어 현재 연결을 확인해 주세요.' }
+const uncertain: SaveResult = { kind: 'read_back', message: '저장 결과를 확인하지 못했습니다. 다시 읽어 현재 연결을 확인해 주세요.' }
 const recheck: SaveResult = {
-  kind: 'reload', message: 'Patch를 저장했지만 현재 설치와 담당자 연결을 확인할 수 없습니다. 다시 읽어 주세요.',
+  kind: 'read_back', message: 'Patch를 저장했지만 현재 설치와 담당자 연결을 확인할 수 없습니다. 다시 읽어 주세요.',
 }
 const cancelled: SaveResult = { kind: 'cancelled' }
 

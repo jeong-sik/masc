@@ -3,7 +3,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-answer'
 import { AskQuestionEditor } from '../work/ask-question-editor'
-import type { AskPlace, LaneAddonAskRow } from './types'
+import type { LaneAddonAskRow } from './types'
 
 /** [sending] while the answers are on their way: the card takes no other until they are recorded or refused. */
 export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScreen, onAnswer, onSubmit }: {

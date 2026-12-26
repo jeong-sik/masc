@@ -1,5 +1,7 @@
 (* See the interface. *)
 
+module Subject = Authz_records.Subject
+
 type request =
   { authorization : string list
   ; internal_token : string list
@@ -36,10 +38,14 @@ let unreadable_to_string = function
 
 let to_string = function
   | No_credential -> "no credential"
-  | Session _ -> "a browser session"
-  | Pat _ -> "a scoped PAT"
-  | Service_credential _ -> "a Service credential"
-  | Player_credential _ -> "a Player credential"
+  | Session cookie ->
+    Subject.to_string (Subject.Session (Authz_browser_session.Cookie.session_id cookie))
+  | Pat token -> Subject.to_string (Subject.Pat (Authz_credential_token.Pat.id token))
+  | Service_credential token ->
+    Subject.to_string
+      (Subject.Service_credential (Authz_credential_token.Service_credential.id token))
+  | Player_credential token ->
+    Subject.to_string (Subject.Player_credential (Authz_credential_token.Player_credential.id token))
   | Mcp_oauth_token -> "an MCP OAuth token"
   | Legacy_bearer -> "a legacy bearer"
   | Query_credential -> "a query credential"

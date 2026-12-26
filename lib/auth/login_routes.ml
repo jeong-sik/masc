@@ -41,6 +41,7 @@ type answer =
   { status : status
   ; headers : (string * string) list
   ; body : string
+  ; refusal : string option
   }
 
 type provider =
@@ -155,6 +156,7 @@ let refused_page ~nonce failure =
            ; "<li>계속 안 되면 이 서버 운영자에게 알려 주세요.</li>"
            ; "</ul>"
            ])
+  ; refusal = None
   }
 ;;
 
@@ -184,19 +186,43 @@ let completion_page ~nonce ~return_to ~cookie =
          ^ Printf.sprintf
              "\n<script %s>location.replace(document.getElementById(\"next\").getAttribute(\"href\"));</script>"
              (Csp_nonce.attribute nonce))
+  ; refusal = None
   }
+;;
+
+(* The server logs the sentence that the client reads. *)
+let refusal_of status fields =
+  match status with
+  | Unauthorized_401 | Forbidden_403 ->
+    (match List.assoc_opt "error" fields with
+     | Some (`String text) -> Some text
+     | Some _ | None -> None)
+  | Ok_200
+  | No_content_204
+  | See_other_303
+  | Bad_request_400
+  | Not_found_404
+  | Conflict_409
+  | Too_many_requests_429
+  | Internal_error_500
+  | Bad_gateway_502
+  | Service_unavailable_503
+  | Gateway_timeout_504 -> None
 ;;
 
 let json ?(cookies = []) status fields =
   { status
   ; headers = [ json_type; no_store ] @ List.map set_cookie cookies
   ; body = Yojson.Safe.to_string (`Assoc fields)
+  ; refusal = refusal_of status fields
   }
 ;;
 
+let unsigned text = { (json Unauthorized_401 [ "error", `String text ]) with refusal = None }
+
 let json_refused ?cookies failure text = json ?cookies (failure_status failure) [ "error", `String text ]
 
-let no_content = { status = No_content_204; headers = [ no_store ]; body = "" }
+let no_content = { status = No_content_204; headers = [ no_store ]; body = ""; refusal = None }
 
 let clearing_the_session answer =
   { answer with headers = answer.headers @ [ set_cookie Q.clear_session_cookie ] }
@@ -319,6 +345,7 @@ let start t provider ~origin ~session_cookie ~fields =
     ; headers =
         [ "location", authorization_url; set_cookie (Q.set_transaction_cookie sealed); no_store; no_referrer ]
     ; body = ""
+    ; refusal = None
     }
 ;;
 
@@ -342,8 +369,17 @@ let read_callback ~transaction_cookie ~query =
   | None, None | Some _, Some _ -> Error Bad_request
 ;;
 
-let transaction_failure = function
-  | T.Unknown | T.Other_flow | T.Expired | T.State_differs -> Unauthorized
+let provider_name = function
+  | Google -> "Google"
+  | Github -> "GitHub"
+;;
+
+(* The page of a refusal tells the person one sentence per status
+   ([failure_sentence]), so every 401 and every 403 of a sign-in reads the
+   same to them. The server log is where the operator reads which one it was. *)
+let not_finished ~provider reason =
+  Log.Auth.warn "login: the sign-in with %s did not finish: %s" (provider_name provider) reason;
+  Unauthorized
 ;;
 
 let google_failure = function
@@ -387,16 +423,11 @@ let login_failure refusal =
     | Authz_login.Not_written error -> not_written error)
 ;;
 
-(* The page of a refusal tells the person one sentence per status
-   ([failure_sentence]), so every 403 reads the same to them. The server log is
-   where the operator reads which refusal it was. *)
-let login_refused ~(provider : provider) refusal =
-  let name =
-    match provider with
-    | Google -> "Google"
-    | Github -> "GitHub"
-  in
-  Log.Auth.warn "login: the sign-in with %s was refused: %s" name (Authz_login.refusal_label refusal);
+let login_refused ~provider refusal =
+  Log.Auth.warn
+    "login: the sign-in with %s was refused: %s"
+    (provider_name provider)
+    (Authz_login.refusal_label refusal);
   login_failure refusal
 ;;
 
@@ -404,6 +435,8 @@ let user_of = function
   | Authz_login.Signed_in user_id -> user_id
   | Authz_login.Admitted { user_id; role = _; previously_deleted = _ } -> user_id
 ;;
+
+let ended_there = "the provider sent the person back with an error and no code"
 
 let complete t login sealed ~state returned =
   match login with
@@ -428,8 +461,9 @@ let complete t login sealed ~state returned =
          answer
      with
      | Ok { Google_login_flow.outcome; return_to; replaces } -> Ok (user_of outcome, return_to, replaces)
-     | Error (Google_login_flow.Transaction_refused error) -> Error (transaction_failure error)
-     | Error Google_login_flow.Refused_at_google -> Error Unauthorized
+     | Error (Google_login_flow.Transaction_refused error) ->
+       Error (not_finished ~provider:Google (T.open_error_to_string error))
+     | Error Google_login_flow.Refused_at_google -> Error (not_finished ~provider:Google ended_there)
      | Error (Google_login_flow.Exchange_failed error) ->
        Log.Auth.warn "login: the exchange with Google failed: %s" (Oidc_google_exchange.error_to_string error);
        Error (google_failure error)
@@ -454,8 +488,9 @@ let complete t login sealed ~state returned =
          answer
      with
      | Ok { Github_login_flow.outcome; return_to; replaces } -> Ok (user_of outcome, return_to, replaces)
-     | Error (Github_login_flow.Transaction_refused error) -> Error (transaction_failure error)
-     | Error Github_login_flow.Refused_at_github -> Error Unauthorized
+     | Error (Github_login_flow.Transaction_refused error) ->
+       Error (not_finished ~provider:Github (T.open_error_to_string error))
+     | Error Github_login_flow.Refused_at_github -> Error (not_finished ~provider:Github ended_there)
      | Error (Github_login_flow.Exchange_failed error) ->
        Log.Auth.warn "login: the exchange with GitHub failed: %s" (Github_oauth.error_to_string error);
        Error (github_failure error)
@@ -537,7 +572,7 @@ let logout t request =
      | Error refusal ->
        let cookies = if clears_the_cookie refusal then [ Q.clear_session_cookie ] else [] in
        json_refused ~cookies (request_failure refusal) (Q.refusal_to_string refusal)
-     | Ok Q.No_session -> json_refused Unauthorized no_session
+     | Ok Q.No_session -> unsigned no_session
      | Ok (Q.Session { cookie = _; signed_in = { Bs.user_id; session_id; expires_at_ms = _ } }) ->
        (match Bs.sign_out t.zone ~user_id session_id with
         | Ok () -> clearing_the_session no_content
@@ -550,7 +585,7 @@ let acting_in t request =
   | Ok trusted ->
     (match Q.check trusted ~now_ms:(ms_of (t.now ())) request with
      | Error refusal -> Error (json_refused (request_failure refusal) (Q.refusal_to_string refusal))
-     | Ok Q.No_session -> Error (json_refused Unauthorized no_session)
+     | Ok Q.No_session -> Error (unsigned no_session)
      | Ok (Q.Session { cookie; signed_in }) -> Ok (trusted, cookie, signed_in))
 ;;
 

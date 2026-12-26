@@ -147,6 +147,7 @@ let start t request ~body =
         ; headers =
             [ "content-type", "application/json"; no_store; "set-cookie", Q.set_transaction_cookie sealed ]
         ; body = Yojson.Safe.to_string (`Assoc [ "authorization_url", `String authorization_url ])
+        ; refusal = None
         }
   in
   Result.fold ~ok:Fun.id ~error:Fun.id (authorize ())
@@ -197,8 +198,7 @@ let browser_person (login : R.t) ~now_ms = function
 (* The page tells the person one sentence per failure; the log tells the
    operator which refusal it was. A transaction that does not open, or a
    person Slack did not sign in, is not logged: any request can bring one,
-   and the log would hold whatever a stranger sends (as Login_routes.callback
-   does). *)
+   and the log would hold whatever a stranger sends. *)
 let callback_failure error =
   (match error with
    | Flow.Refused_at_slack -> ()
@@ -266,7 +266,7 @@ let unlink t request ~body =
      | Error text -> refused R.Bad_request_400 text
      | Ok link_id ->
        (match Authz_slack_link.unlink t.login.R.zone ~person:user_id link_id with
-        | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+        | Ok () -> R.no_content
         | Error error ->
           (match Failure.of_link_error error with
            | Failure.Not_found ->
@@ -306,11 +306,7 @@ let ms_of_s seconds = Float.to_int (seconds *. 1000.)
 let after ~now lifetime = ms_of_s (Ptime.to_float_s now) + ms_of_s (Ptime.Span.to_float_s lifetime)
 
 let code_answer ~expires_at_ms text =
-  { R.status = R.Ok_200
-  ; headers = [ "content-type", "application/json"; no_store ]
-  ; body =
-      Yojson.Safe.to_string (`Assoc [ code_member, `String text; expires_at_ms_member, `Int expires_at_ms ])
-  }
+  R.json R.Ok_200 [ code_member, `String text; expires_at_ms_member, `Int expires_at_ms ]
 ;;
 
 (* The person comes from the session alone: the body names no one, so no

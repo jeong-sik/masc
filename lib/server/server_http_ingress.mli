@@ -56,10 +56,11 @@ val serve_table
     request-owner relay when the connection runs on the HTTP serving domain. *)
 
 val health_probe_exempt : path:string -> Httpun.Request.t -> bool
-(** Whether {!serve} leaves the request out of the client address limit and of
-    the agent bucket: [/health/live] and [/health/ready] always, and [/health]
-    while the request carries no credential header. A [/health] request that
-    carries one makes the server check it, so it is counted like any other
+(** Whether {!serve} and {!serve_table} leave the request out of the client
+    address limit, and {!serve} out of the agent bucket: [/health/live] and
+    [/health/ready] always, and [/health] while the request carries no
+    credential, in a header, a session cookie or the query. A [/health] request
+    that carries one makes the server check it, so it is counted like any other
     request. Every other path is counted. *)
 
 val is_webhook_tunnel_allowed_request : Httpun.Request.t -> bool

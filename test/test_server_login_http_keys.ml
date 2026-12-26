@@ -64,6 +64,78 @@ let a_pat_acts_until_it_is_revoked () =
       (whoami router (fresh_browser ()) ~headers:bearer ()))
 ;;
 
+(* The lines that [run] leaves in the server log about credentials. *)
+let auth_lines run =
+  let before =
+    match Log.Ring.recent ~limit:1 () with
+    | (entry : Log.Ring.entry) :: _ -> entry.seq
+    | [] -> -1
+  in
+  run ();
+  Log.Ring.recent ~limit:50 ~module_filter:"Auth" ~since_seq:before ()
+;;
+
+(* A client that goes on with a token after its end, and one that calls a tool
+   its token does not allow, are seen nowhere but in the server log. The line
+   names the token by id and holds no secret of it. A visitor who is not signed
+   in leaves no line. *)
+let a_refused_credential_is_logged () =
+  with_installation (fun t ->
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let csrf = csrf_of t admin in
+    let pat_id, token = issue_pat router admin ~csrf {|["read_state"]|} in
+    let leaves_one_line label ~route ~reason run =
+      match auth_lines run with
+      | [ (entry : Log.Ring.entry) ] ->
+        let text name =
+          match entry.details with
+          | `Assoc fields ->
+            (match List.assoc_opt name fields with
+             | Some (`String text) -> Some text
+             | Some _ | None -> None)
+          | _ -> None
+        in
+        Alcotest.(check (list (option string)))
+          (label ^ ": only the route and error class are named")
+          [ Some route; Some reason; None ]
+          (List.map text [ "route"; "reason"; "credential_id" ]);
+        (match split_once ~on:(pat_id ^ ".") token with
+         | None -> Alcotest.failf "the token of %s is not its id and a secret" pat_id
+         | Some ((_ : string), secret) ->
+           Alcotest.(check bool)
+             (label ^ ": the line does not hold the secret")
+             false
+             (contains ~sub:secret (entry.message ^ Yojson.Safe.to_string entry.details)))
+      | lines -> Alcotest.failf "%s: %d lines for one refusal" label (List.length lines)
+    in
+    leaves_one_line
+      "a tool the token does not allow"
+      ~route:"mcp_tool"
+      ~reason:"authorization"
+      (fun () ->
+        ignore (Test_server_login_http_mcp.tool_answer router token "masc_my_keepers" : string * string));
+    let revoked =
+      send admin router ~meth:"DELETE" ~path:("/api/v1/auth/pats/" ^ pat_id) ~headers:(changing ~csrf ())
+    in
+    Alcotest.(check int) ("revoked: " ^ revoked.body) 204 revoked.status;
+    let ask headers () = ignore (whoami router (fresh_browser ()) ~headers () : string) in
+    leaves_one_line
+      "a token after its end"
+      ~route:"whoami"
+      ~reason:"authentication"
+      (ask [ "Authorization", "Bearer " ^ token ]);
+    Alcotest.(check int)
+      "a visitor with no credential leaves no line"
+      0
+      (List.length (auth_lines (ask []))))
+;;
+
 (* The routes of a person's sign-ins over HTTP: each path reaches its own
    function, behind the checks of a browser session. What they answer in every
    case is [test_login_session_routes]. *)
@@ -1516,6 +1588,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
 let suites =
   [ ( "keys and members"
     , [ Alcotest.test_case "a PAT acts until it is revoked" `Quick a_pat_acts_until_it_is_revoked
+      ; Alcotest.test_case "a refused credential is logged" `Quick a_refused_credential_is_logged
       ; Alcotest.test_case "a person ends sign-ins" `Quick a_person_ends_sign_ins_over_http
       ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
       ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key

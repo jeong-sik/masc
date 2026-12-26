@@ -258,7 +258,7 @@ let with_multi_account_mcp_gate ~access request reqd ~on_authorized =
         | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
           Server_auth_context.respond
             reqd
-            (Server_auth_context.gate_error_answer Auth_gate.Credential_required))
+            (Auth_gate.answer Auth_gate.Credential_required))
 
 let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     request reqd =
@@ -299,11 +299,11 @@ let handle_unified_post_mcp
           let now_ms_val = now_ms () in
           (match Auth_gate.decide trusted ~now_ms:now_ms_val (mcp_profile_access profile) gate_req with
            | Error reason ->
-             Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+             Server_auth_context.respond reqd (Auth_gate.answer reason)
            | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
              Server_auth_context.respond
                reqd
-               (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+               (Auth_gate.answer Auth_gate.Credential_required)
            | Ok (Auth_gate.Authenticated caller) ->
              (* A streamed answer outlives this judgement, so the response judges
                 the request again ([Server_sse_response]). *)

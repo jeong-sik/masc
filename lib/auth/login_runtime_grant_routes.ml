@@ -304,6 +304,6 @@ let revoke (t : R.t) request ~runtime_id ~grant_id =
   | Error answer -> answer
   | Ok (user_id, grant_id) ->
     (match Authz_runtime_grant.revoke t.R.zone ~user_id ~grant_id with
-     | Ok () -> { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }
+     | Ok () -> R.no_content
      | Error error -> failed error)
 ;;

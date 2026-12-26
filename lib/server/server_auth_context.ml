@@ -79,11 +79,14 @@ let can_read_keeper_sandbox ~state caller ~keeper =
   check_keeper_access ~state ~caller ~scope:Sandbox_or_stop ~keeper
 ;;
 
+let authorization_header_name = "authorization"
+let internal_token_header_name = "x-masc-internal-token"
+
 let strip_single_user_auth_headers (request : Httpun.Request.t) =
   let should_strip_header name =
     let lower = String.lowercase_ascii name in
-    String.equal lower "authorization"
-    || String.equal lower "x-masc-internal-token"
+    String.equal lower authorization_header_name
+    || String.equal lower internal_token_header_name
     || String.equal lower "x-masc-agent"
     || String.equal lower "x-masc-agent-name"
     || String.equal lower "x-gate-agent"
@@ -135,26 +138,76 @@ let request_carries_any_query_token (request : Httpun.Request.t) =
     String.equal lower "token" || String.equal lower "access_token")
 ;;
 
-let respond reqd { Login_routes.status; headers; body } =
+let session_cookie_values (request : Httpun.Request.t) =
+  Httpun.Headers.get_multi request.headers "cookie"
+  |> List.concat_map (fun raw ->
+    Cohttp.Header.init_with "cookie" raw |> Cohttp.Cookie.Cookie_hdr.extract)
+  |> List.filter_map (fun (name, value) ->
+    match String.equal name Authz_browser_request.session_cookie, String.trim value with
+    | false, (_ : string) | true, "" -> None
+    | true, value -> Some value)
+;;
+
+let presented ~query_credential (request : Httpun.Request.t) =
+  { Authz_credential_presentation.authorization =
+      Httpun.Headers.get_multi request.headers authorization_header_name
+  ; internal_token = Httpun.Headers.get_multi request.headers internal_token_header_name
+  ; session_cookies = session_cookie_values request
+  ; query_credential
+  }
+;;
+
+(* Select fixed labels before logging to any sink. Paths may contain resource
+   ids, and authentication errors may carry provider or storage diagnostics. *)
+let log_refusal ~protocol ~path ~status =
+  let protocol = match protocol with
+    | "h1" -> "h1" | "h2" -> "h2" | "mcp" -> "mcp" | _ -> "other" in
+  let route =
+    if String.equal protocol "mcp" then "mcp_tool"
+    else match path with
+      | "/auth/github/callback" -> "github_callback"
+      | "/auth/oidc/callback" -> "oidc_callback"
+      | "/auth/session" -> "login_session"
+      | "/auth/logout" -> "logout"
+      | "/api/v1/keeper/chat" -> "keeper_chat"
+      | "/api/v1/auth/whoami" -> "whoami"
+      | "/mcp" -> "mcp"
+      | path when String.starts_with ~prefix:"/api/v1/auth/" path -> "account_api"
+      | path when String.starts_with ~prefix:"/auth/" path -> "login"
+      | _ -> "other_http" in
+  let reason = match status with
+    | 401 -> "authentication"
+    | 403 -> "authorization"
+    | 503 -> "unavailable"
+    | _ -> "request_rejected" in
+  Log.Auth.emit Log.Warn
+    ~details:(`Assoc
+      [ "protocol", `String protocol; "route", `String route; "status", `Int status
+      ; "reason", `String reason ])
+    ~category:Log.Routine
+    (Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol route status)
+;;
+
+let respond reqd { Login_routes.status; headers; body; refusal } =
+  let status = Login_routes.status_code status in
+  Option.iter
+    (fun _ ->
+      let request = Http_reqd.request reqd in
+      log_refusal
+        ~protocol:(Transport_metrics.http_protocol_to_string (Http_reqd.protocol reqd))
+        ~path:(Http_server_eio.Request.path request)
+        ~status)
+    refusal;
   let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
   Http_reqd.respond_with_string
     reqd
     (Httpun.Response.create
        ~headers:(Httpun.Headers.of_list headers)
-       (Httpun.Status.of_code (Login_routes.status_code status)))
+       (Httpun.Status.of_code status))
     body
 ;;
 
 let refused status text = Login_routes.json status [ "error", `String text ]
-
-let gate_error_answer reason =
-  let status =
-    if Auth_gate.is_unauthenticated reason
-    then Login_routes.Unauthorized_401
-    else Login_routes.Forbidden_403
-  in
-  refused status (Auth_gate.reason_to_string reason)
-;;
 
 let multi_account_binding_active ~permission binding =
   match Runtime_account_access.current_multi_account_zone () with

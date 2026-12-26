@@ -58,17 +58,9 @@ let cookie request name = Server_routes_http_common.get_cookie_value request nam
 
 (* Every value of a session cookie, over every [Cookie] field, so that two of
    them are several credentials; [cookie] gives only the first. *)
-let session_cookie_values (request : Httpun.Request.t) =
-  Httpun.Headers.get_multi request.headers "cookie"
-  |> List.concat_map (fun raw ->
-    Cohttp.Header.init_with "cookie" raw |> Cohttp.Cookie.Cookie_hdr.extract)
-  |> List.filter_map (fun (name, value) ->
-    match String.equal name Q.session_cookie, String.trim value with
-    | false, (_ : string) | true, "" -> None
-    | true, value -> Some value)
+let session_cookies request =
+  Q.session_cookies_of_values (Server_auth_context.session_cookie_values request)
 ;;
-
-let session_cookies request = Q.session_cookies_of_values (session_cookie_values request)
 
 let browser_request ~request_authority request =
   { Q.method_ = method_of request

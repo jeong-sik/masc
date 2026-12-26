@@ -44,6 +44,7 @@ let page ?(google = false) ~nonce ~title ~body ~script () =
            ; "</main>"
            ; Printf.sprintf "<script %s>%s</script>" (Csp_nonce.attribute nonce) script
            ])
+  ; refusal = None
   }
 ;;
 
@@ -523,12 +524,6 @@ let binding_json = function
     `Assoc [ "kind", `String "player_credential"; "id", `String (Player_credential_id.to_string id) ]
 ;;
 
-let refused reason =
-  R.json
-    (if Auth_gate.is_unauthenticated reason then R.Unauthorized_401 else R.Forbidden_403)
-    [ "error", `String (Auth_gate.reason_to_string reason) ]
-;;
-
 (* How a person signs in, by the name of the provider alone: nothing of the
    identity the provider gave. A service signs in nowhere, so it has none. *)
 let identity_provider_members (trusted : Authz_zone.trusted) = function
@@ -560,8 +555,8 @@ let whoami trusted ~now_ms request =
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
     (* [Read_auth] needs a credential, so [decide] answers neither of these
        for it; were it to, no one is signed in. *)
-    refused Auth_gate.Credential_required
-  | Error reason -> refused reason
+    Auth_gate.answer Auth_gate.Credential_required
+  | Error reason -> Auth_gate.answer reason
 ;;
 
 type person =
@@ -573,7 +568,7 @@ type person =
    token that authenticated the request, if one did. *)
 let authenticated_human trusted ~now_ms access ~service_refused request =
   match Auth_gate.decide trusted ~now_ms access request with
-  | Error reason -> Error (refused reason)
+  | Error reason -> Error (Auth_gate.answer reason)
   | Ok
       (Auth_gate.Authenticated
          { Auth_gate.principal = Principal.Human user_id
@@ -586,10 +581,10 @@ let authenticated_human trusted ~now_ms access ~service_refused request =
   | Ok (Auth_gate.Authenticated { Auth_gate.principal = Principal.Service service_id; _ }) ->
     (* [decide] refuses a service on these kinds; were it not to, it still
        owns nothing. *)
-    Error (refused (service_refused service_id))
+    Error (Auth_gate.answer (service_refused service_id))
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
     (* These kinds need a credential, so [decide] answers neither. *)
-    Error (refused Auth_gate.Credential_required)
+    Error (Auth_gate.answer Auth_gate.Credential_required)
 ;;
 
 (* The human a [Manage_own_*] route lets through. *)
@@ -642,11 +637,11 @@ let keeper_owner trusted ~now_ms request =
    [Mutation.savePatch] and [Mutation.deletePatch] by [CanBroadcast]. *)
 let holder permission trusted ~now_ms request =
   match Auth_gate.decide trusted ~now_ms (Route_access.Permission permission) request with
-  | Error reason -> Error (refused reason)
+  | Error reason -> Error (Auth_gate.answer reason)
   | Ok (Auth_gate.Authenticated who) -> Ok who
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
     (* [Permission] needs a credential, so [decide] answers neither. *)
-    Error (refused Auth_gate.Credential_required)
+    Error (Auth_gate.answer Auth_gate.Credential_required)
 ;;
 
 let patch_reader trusted ~now_ms request = holder Masc_domain.CanReadState trusted ~now_ms request
@@ -677,8 +672,8 @@ let keeper_conversation_reader trusted ~now_ms request =
       | Ok (Auth_gate.Authenticated (_ : Auth_gate.authenticated)) -> Ok person
       | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
         (* [Read_auth] needs a credential, so [decide] answers neither. *)
-        Error (refused Auth_gate.Credential_required)
-      | Error reason -> Error (refused reason))
+        Error (Auth_gate.answer Auth_gate.Credential_required)
+      | Error reason -> Error (Auth_gate.answer reason))
 ;;
 
 module V = Provider_accounts_view

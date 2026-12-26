@@ -67,7 +67,6 @@ let error_member = "error"
 
 (* ---- answers ---- *)
 
-let no_store = "cache-control", "no-store"
 let refused status text = R.json status [ error_member, `String text ]
 
 let not_allowed engine_name =
@@ -456,7 +455,7 @@ let withdraw t request ~invitation_id ~query =
   | Error answer -> answer
   | Ok (author, owner_link, _, engine_name, id) ->
     if Slack_guest_codes.withdraw t.codes ~now:(t.login.R.now ()) ~author ~owner_link ~engine_name id
-    then { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+    then R.no_content
     else refused R.Not_found_404 "the Slack invitation is no longer available"
 ;;
 
@@ -507,7 +506,7 @@ let revoke t request ~grant_id ~query =
                (Ok ())
                (other_grants_of_account state engine_name grant_id (team_id, slack_user_id))
            with
-           | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+           | Ok () -> R.no_content
            | Error error -> older_grants_left error))
      | Some { Gs.subject = E.By_code _ | E.Person _ | E.Channel _; _ } | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))
 ;;

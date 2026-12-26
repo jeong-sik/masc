@@ -120,6 +120,37 @@ let reason_to_string = function
     "the scope of the PAT does not allow " ^ Effect.to_string Effect.Manage_own_keeper
 ;;
 
+let answer reason =
+  let text = reason_to_string reason in
+  match reason with
+  | Credential_required -> Login_routes.unsigned text
+  | Several_credentials
+  | Query_credential
+  | Unreadable _
+  | Legacy_credential_forbidden
+  | Mcp_oauth_token_not_bound
+  | Session_refused _
+  | Pat_refused _
+  | Service_credential_refused _
+  | Player_credential_refused _
+  | Permission_denied _
+  | Permission_set_lacks _
+  | Pat_admin_permission _
+  | Pat_scope_lacks _
+  | Unregistered_tool _
+  | Service_owns_no_provider _
+  | Player_owns_no_provider
+  | Pat_scope_lacks_own_provider
+  | Service_owns_no_keeper _
+  | Player_owns_no_keeper
+  | Pat_scope_lacks_own_keeper ->
+    Login_routes.json
+      (if is_unauthenticated reason
+       then Login_routes.Unauthorized_401
+       else Login_routes.Forbidden_403)
+      [ "error", `String text ]
+;;
+
 type request =
   { credentials : Presentation.request
   ; method_ : Authz_browser_request.method_

@@ -75,21 +75,22 @@ let marker_obstacles = function
 ;;
 
 (* A workspace may be named in either list, or in both. *)
-let workspaces ~here ~standing_here ~standing_of_other { Choice.paths; departed } =
-  (* One that said it left may have chosen the volume again since. *)
-  let standing_of_departed path =
-    match standing_of_other path with
-    | (Uses_it | Unverified _) as standing -> standing
-    | Not_answered | Folder_missing | Left -> Left
-  in
+let workspaces ~base_path ~standing_here ~standing_of_other { Choice.paths; departed } =
   List.sort_uniq String.compare (paths @ departed)
   |> List.map (fun path ->
+    let left = mem path departed in
     let standing =
-      if String.equal path here
-      then standing_here ~departed:(mem path departed)
-      else if mem path departed
-      then standing_of_departed path
-      else standing_of_other path
+      match Record.at_path ~base_path path with
+      (* The old path may still point to this folder after a move. Its
+         claim keeps its own name and cannot be declared missing. *)
+      | Record.This_folder -> standing_here ~departed:left
+      | Record.No_folder -> if left then Left else Folder_missing
+      | Record.Not_known detail -> Unverified detail
+      | Record.Another_folder ->
+        (* One that said it left may have chosen the volume again since. *)
+        (match standing_of_other path with
+         | (Uses_it | Unverified _) as current -> current
+         | (Not_answered | Folder_missing | Left) as current -> if left then Left else current)
     in
     path, standing)
 ;;
@@ -139,7 +140,7 @@ let older_work ~base_path ~volume ~record ~keeper_here ~users ~claims ~standing_
        }
      | Ok read ->
        let workspaces =
-         workspaces ~here:(Record.workspace_of ~base_path) ~standing_here ~standing_of_other read
+         workspaces ~base_path ~standing_here ~standing_of_other read
        in
        let of_marker = marker_obstacles workspaces in
        { volume; kind = Older_work; workspaces; obstacles = of_record @ of_marker })

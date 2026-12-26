@@ -41,6 +41,9 @@ Slack 앱 하나가 Keeper 하나가 됩니다. 앱에 DM을 보내거나 채널
 | `usergroups:read` | 앱을 열 때 그룹 멘션의 이름(`@handle`)을 읽습니다. 읽은 이름은 같은 base path의 앱이 함께 씁니다. 어느 앱도 읽지 못한 그룹은 ID로 남습니다 |
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올립니다 |
 
+`im:read`, `channels:read`, `groups:read`, `mpim:read`는 글이 가는 대화를 누가 읽는지 승인 심판에게 알려 줄 때도
+씁니다. 권한이 없으면 심판은 채널 ID만 보고 정하고, Slack이 거절한 까닭은 서버 로그에 남습니다.
+
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.
 메시지 탭에 보이는 추천 질문은 매니페스트의 `suggested_prompts`에 적힌 문구입니다. 바꾸려면 Slack 앱 설정에서 고치세요.

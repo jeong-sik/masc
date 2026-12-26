@@ -22,7 +22,8 @@ val post :
   base_path:string -> keeper_name:string -> Keeper_surface_post.delivery_target -> look
 
 val slack : keeper_name:string -> channel_id:string -> look
-(** Asks Slack with the Keeper's own app. *)
+(** Asks Slack with the Keeper's own app. If Slack does not answer, or the app may
+    not read the conversation, the judge is told nothing and the log says why. *)
 
 val discord : base_path:string -> channel_id:string -> look
 (** The names that the host saw. Discord is not asked. *)
@@ -55,7 +56,6 @@ type t =
   | Document of { open_link : bool option }
       (** Whether its link opens for somebody who has no account here. *)
   | Slack of slack_conversation
-  | Slack_unchecked of string  (** Why Slack could not tell. *)
   | Discord of
       { server : string option
       ; name : string option

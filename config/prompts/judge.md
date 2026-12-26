@@ -259,7 +259,7 @@ Return exactly one JSON object matching this canonical JSON Schema. Do not add f
   보는 채널), `public_channel`(워크스페이스 사람이면 누구나 보는 채널)입니다.
   `with_owner`는 한 사람과 나누는 대화의 상대가 이 Keeper의 주인인지입니다.
   `members`는 들어와 있는 계정 수입니다. `other_organizations`가 `true`이면 다른
-  조직 사람도 봅니다. `unchecked`는 호스트가 확인하지 못한 까닭입니다.
+  조직 사람도 봅니다.
 - `discord`: Discord 채널입니다. 그 채널을 누가 볼 수 있는지는 호스트가
   모릅니다.
 

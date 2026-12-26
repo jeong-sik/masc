@@ -3,6 +3,9 @@
 - If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
   stays as it is and does not say what the places mean. Put `{{destination}}` in it where the judge
   should read that.
+- To find out who can read a Slack conversation, a Keeper's Slack app needs `channels:read`,
+  `groups:read`, `im:read` and `mpim:read`. The manifest in the Slack app guide asks for them. With
+  an app that has fewer, the model decides as before, and the server log says why Slack refused.
 
 ### Fixed
 
@@ -13,5 +16,5 @@
   owner from one that a whole workspace reads, and stopped messages that the owner had asked for.
   For Slack the server asks which kind of conversation it is, how many accounts are in it and
   whether another organization reads it. What Slack does not say is left out and is not told as a
-  "no". MASC does not know who can read a Discord channel, so it tells only the names of the Discord
-  server and the channel.
+  "no". If Slack does not answer or refuses, no place is told. MASC does not know who can read a
+  Discord channel, so it tells only the names of the Discord server and the channel.

@@ -15,7 +15,6 @@ type t =
   | Speakers
   | Document of { open_link : bool option }
   | Slack of slack_conversation
-  | Slack_unchecked of string
   | Discord of
       { server : string option
       ; name : string option
@@ -46,8 +45,6 @@ let to_yojson told =
       ; known "other_organizations" yes_or_no other_organizations
       ; known "with_owner" yes_or_no with_owner
       ]
-  | Slack_unchecked why ->
-    at Keeper_surface_post.slack_label [ [ "unchecked", `String why ] ]
   | Discord { server; name } ->
     at Keeper_surface_post.discord_label [ text "server" server; text "name" name ]
 ;;
@@ -99,6 +96,10 @@ let told it = Some (to_yojson it)
 let masc () = told Masc
 let speakers () = told Speakers
 
+(* A judge that read why Slack could not say asked a person about calls that it
+   lets run when it reads nothing (6 of 24, measured on 2026-12-26). An app that
+   may not read its channels never gets an answer, so the reason is for the
+   operator. *)
 let slack ~keeper_name ~channel_id () =
   let answer =
     let open Result.Syntax in
@@ -112,10 +113,15 @@ let slack ~keeper_name ~channel_id () =
       ()
     |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
   in
-  told
-    (match answer with
-     | Ok said -> Slack (slack_conversation ~owner:(registered_owner ~keeper_name) said)
-     | Error why -> Slack_unchecked why)
+  match answer with
+  | Ok said -> told (Slack (slack_conversation ~owner:(registered_owner ~keeper_name) said))
+  | Error why ->
+    Log.Keeper.warn
+      ~keeper_name
+      "a judge is not told who reads the Slack conversation %s: %s"
+      channel_id
+      why;
+    None
 ;;
 
 let discord ~base_path ~channel_id () =

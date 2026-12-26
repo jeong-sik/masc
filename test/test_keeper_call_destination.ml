@@ -258,8 +258,9 @@ let test_only_words_said_aloud_are_heard () =
     is "a clip that nobody plays" None "keeper_voice_clip" words)
 ;;
 
-(* The judge decides all the same, so it hears why the host could not tell. *)
-let test_slack_that_cannot_be_asked_says_why () =
+(* The judge decides as for any place that the host knows nothing about. The warning
+   also shows that both calls would have asked Slack. *)
+let test_slack_that_cannot_be_asked_tells_no_place () =
   with_keeper (fun config meta ->
     let bot : Slack_app.bot_identity =
       { bot_user_id = "UBOT"
@@ -289,11 +290,16 @@ let test_slack_that_cannot_be_asked_says_why () =
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
     List.iter
       (fun (label, look) ->
-         match look () with
-         | Some (`Assoc [ ("place", `String "slack"); ("unchecked", `String why) ]) ->
-           check bool (label ^ ": why") false (String.equal (String.trim why) "")
-         | Some told -> failf "%s: the judge hears %s" label (Yojson.Safe.to_string told)
-         | None -> failf "%s: the judge hears nothing" label)
+         let newest = (Log.Ring.bounds ()).total - 1 in
+         check (option json) (label ^ ": the judge is told no place") None (look ());
+         let warnings =
+           Log.Ring.recent ~min_level:(Log.level_to_int Log.Warn) ~since_seq:newest ()
+         in
+         check bool (label ^ ": the operator can read why") true
+           (List.exists
+              (fun (entry : Log.Ring.entry) ->
+                 Option.equal String.equal entry.keeper_name (Some keeper_name))
+              warnings))
       looks)
 ;;
 
@@ -320,8 +326,8 @@ let test_the_text_explains_every_name () =
     | Slack { kind = Some Audience.Direct_message; _ } -> Some (conversation Group_message)
     | Slack { kind = Some Audience.Group_message; _ } -> Some (conversation Private_channel)
     | Slack { kind = Some Audience.Private_channel; _ } -> Some (conversation Public_channel)
-    | Slack { kind = Some Audience.Public_channel | None; _ } -> Some (Slack_unchecked "why")
-    | Slack_unchecked _ -> Some (Discord { server = Some "s"; name = Some "n" })
+    | Slack { kind = Some Audience.Public_channel | None; _ } ->
+      Some (Discord { server = Some "s"; name = Some "n" })
     | Discord _ -> None
   in
   let rec from place = place :: Option.fold ~none:[] ~some:from (after place) in
@@ -359,8 +365,8 @@ let () =
             test_a_question_goes_where_its_answer_comes_back
         ; test_case "only words said aloud are heard" `Quick
             test_only_words_said_aloud_are_heard
-        ; test_case "Slack that cannot be asked says why" `Quick
-            test_slack_that_cannot_be_asked_says_why
+        ; test_case "Slack that cannot be asked tells no place" `Quick
+            test_slack_that_cannot_be_asked_tells_no_place
         ] )
     ; ( "to the judge"
       , [ test_case "the text explains every name" `Quick test_the_text_explains_every_name ] )

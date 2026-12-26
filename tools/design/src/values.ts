@@ -18,8 +18,10 @@ export type Values = ReadonlyMap<string, Settled>
 
 function combine(op: '+' | '-' | '*' | '/', a: Value, b: Value): Value {
   if (a.kind !== 'number' || b.kind !== 'number') return refuse('only numbers can be calculated with')
-  const each = (f: (x: number, y: number) => number, unit: Unit): Span =>
-    ({ kind: 'number', unit, narrow: f(a.narrow, b.narrow), wide: f(a.wide, b.wide) })
+  const each = (f: (x: number, y: number) => number, unit: Unit): Span => {
+    const narrow = f(a.narrow, b.narrow), wide = f(a.wide, b.wide)
+    return Number.isFinite(narrow) && Number.isFinite(wide) ? { kind: 'number', unit, narrow, wide } : refuse('this comes to a number that is too large')
+  }
   switch (op) {
     case '+': case '-': {
       // Zero has every unit; it is also what a minus sign starts from.
@@ -39,7 +41,8 @@ function combine(op: '+' | '-' | '*' | '/', a: Value, b: Value): Value {
 
 const asShare = (value: Value): number => {
   if (value.kind !== 'number' || value.narrow !== value.wide) return refuse('a share is one number')
-  return value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
+  const share = value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
+  return share >= 0 && share <= 1 ? share : refuse('a share runs from 0% to 100%')
 }
 const MOST_CONTRAST = 21
 const asRatio = (value: Value): number => {
@@ -72,7 +75,11 @@ function compute(expression: Expression, look: (name: string) => Value): Value {
           return { kind: 'colour', colour: contrast(other, ground) > contrast(one, ground) ? other : one }
         }
         case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asGround(second!), asRatio(third!)) }
-        case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
+        case 'shadow': {
+          const blur = asLength(third!)
+          if (blur.narrow < 0 || blur.wide < 0) return refuse('the third length of shadow is its blur, which is not below 0')
+          return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur, colour: asColour(fourth!) }
+        }
       }
     }
   }
@@ -112,6 +119,8 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
   for (const { line, measure, of } of foundation.promises) {
     for (const [at, wanted] of of.entries()) {
       const value = values.get(wanted)
+      // A line that came to nothing is told above.
+      if (!value && written.has(wanted)) continue
       if (!value) problems.push({ line, why: `no line decides ${wanted}, which this promise names` })
       else if (value.light.kind !== 'colour') problems.push({ line, why: `${wanted} is not a colour` })
       // The first colour of a contrast stands on the second. What lies below any other is written nowhere.

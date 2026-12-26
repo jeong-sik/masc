@@ -51,9 +51,10 @@ export function tokens(text: string): Token[] {
     if (range) found.push({ kind: 'mark', text: '..' })
     else if (hex) found.push({ kind: 'hex', text: hex })
     else if (number !== undefined) {
-      const known = UNITS.find(u => u === unit)
+      const known = UNITS.find(u => u === unit), value = Number(number)
       if (known === undefined) return refuse(`"${unit}" is not a unit. Use one of ${UNITS.filter(Boolean).join(', ')}`)
-      found.push({ kind: 'number', value: Number(number), unit: known })
+      if (!Number.isFinite(value)) return refuse('a number is too large to calculate with')
+      found.push({ kind: 'number', value, unit: known })
     } else if (word) found.push({ kind: 'word', text: word })
     else if (quoted !== undefined) found.push({ kind: 'text', text: quoted })
     else if (mark) found.push({ kind: 'mark', text: mark })
@@ -127,22 +128,25 @@ class Reader {
     return { kind: 'value', value: { kind: 'face', families } }
   }
 
-  private plain(): number {
+  /** A number, with what one of it comes to in each unit that it can have. */
+  private plain(units: Partial<Record<Unit, number>> = { '': 1 }): number {
     const minus = this.takes('-')
     const token = this.next()
     if (token.kind !== 'number') return refuse('expected a number')
-    const value = token.unit === '%' ? token.value / 100 : token.value
-    return minus ? -value : value
+    const one = units[token.unit] ?? refuse(`${token.value}${token.unit} does not fit here. A plain number does`)
+    return minus ? -token.value * one : token.value * one
   }
 
   private call(name: string): Expression {
     this.wants('(')
     if (name === 'oklch') {
-      const [l, c, h] = [this.plain(), this.plain(), this.plain()]
-      const a = this.takes('/') ? this.plain() : 1
+      // The units are those of CSS, where all of the chroma is 0.4.
+      const l = this.plain({ '': 1, '%': 0.01 }), c = this.plain({ '': 1, '%': 0.004 }), h = this.plain({ '': 1, deg: 1 })
+      const a = this.takes('/') ? this.plain({ '': 1, '%': 0.01 }) : 1
       this.wants(')')
       if (l < 0 || l > 1) return refuse('the lightness of oklch runs from 0 to 1')
       if (c < 0) return refuse('the chroma of oklch is not below 0')
+      if (a < 0 || a > 1) return refuse('what stands after "/" in oklch runs from 0, where nothing is seen, to 1')
       return { kind: 'value', value: { kind: 'colour', colour: { l, c, h: ((h % 360) + 360) % 360, a } } }
     }
     if (name === 'curve') {
@@ -151,6 +155,7 @@ class Reader {
       this.wants(')')
       const [a, b, c, d] = points
       if (points.length !== 4 || a === undefined || b === undefined || c === undefined || d === undefined) return refuse('curve takes four numbers')
+      if ([a, c].some(time => time < 0 || time > 1)) return refuse('the first and the third number of curve are times, and run from 0 to 1')
       return { kind: 'value', value: { kind: 'curve', points: [a, b, c, d] } }
     }
     if (isCall(name)) {

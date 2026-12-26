@@ -563,6 +563,50 @@ async function viewOnly(page, id) {
   record({ label: id + '-no-source', opened: item.thing, overflow: missing.overflow })
 }
 
+async function liveQuestion(page, engine) {
+  for (const [width, height] of [[1304, 730], [1040, 504]]) {
+    await page.setViewportSize({width, height})
+    await page.evaluate(() => window.probe.show('btop', 4, 2))
+    const ask = page.locator('#stage .ask').first()
+    const first = await ask.elementHandle()
+    for (const [step, partial] of [[0, false], [1, true], [2, false]]) {
+      await page.evaluate(partial => window.probe.refreshAsk(partial), partial)
+      const state = await first.evaluate(element => {
+        const root = element.getRootNode()
+        const box = e => {
+          const {x,y,width,height,right,bottom} = e.getBoundingClientRect()
+          return {x,y,width,height,right,bottom}
+        }
+        const day = root.querySelector('.day'), next = root.querySelectorAll('.ask')[1]
+        const meta = Array.from(element.querySelectorAll('.do > span'), box)
+        return { present: element.isConnected, card: box(element), next: box(next),
+          permission:element.querySelector('.pill').textContent, count:element.querySelector('.questions').textContent,
+          age:element.querySelector('.age').textContent, total:day.querySelector('b').textContent,
+          slots:window.probe.slots, start:box(day), edge:Math.max(...meta.map(r => r.right)), meta }
+      })
+      record({ label: 'terminal-' + engine + '-' + width + '-' + step, ...state })
+      assert.ok(state.present)
+      assert.equal(state.permission, partial ? '읽기' : '답하기')
+      assert.equal(state.count, partial ? '' : '질문 2개')
+      assert.equal(state.age, partial ? '' : '2분째')
+      assert.equal(state.total, partial ? '3+' : '5')
+      assert.ok(state.edge <= state.next.x, 'question overlaps the next one')
+      if (engine === 'chromium') await page.screenshot({path:join(out,'terminal-' + width + '-' + step + '.png')})
+      await page.mouse.move(state.start.x + (width - 2 * state.start.x) / (2 * state.slots), state.start.y + 3)
+      await page.evaluate(() => window.probe.settle())
+      const halfHour = await page.locator('#stage .then-time b').textContent()
+      assert.equal(halfHour, state.total)
+      record({label:'terminal-time-' + engine + '-' + width + '-' + step, halfHour})
+      await page.mouse.move(0, 0)
+    }
+    const box = await ask.boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    const shot = await page.evaluate(() => window.probe.measure())
+    assert.deepEqual(shot.opening, [{kind:'ask',id:'ask-0'}])
+    assert.deepEqual(shot.moves, [])
+  }
+}
+
 async function run(engine, url, tab) {
   const browser = await engine.launch(engine === chromium ? { args: ['--enable-unsafe-swiftshader'] } : {})
   try {
@@ -583,6 +627,8 @@ async function run(engine, url, tab) {
     })
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
+    try { await isolated(browser, url, page => liveQuestion(page, engine.name())) }
+    catch (error) { report.failures.push(engine.name() + ' question: ' + error.message); console.error(error) }
     if (engine !== chromium) return
     const heading = '.lk-card[data-kind="flow"] .lk-head'
     const solid = heading + ' { background-color: oklch(var(--glass)) !important }'

@@ -5,6 +5,7 @@ import { LOOKS, type LookId } from '../src/flow-views/catalogue'
 import { NOW, sample } from '../src/flow-views/kit/scenes.test-fixture'
 import type { Drawing, LookHand, Thing } from '../src/flow-views/look'
 import { openStage } from '../src/flow-views/open-stage'
+import { DAY_SLOTS } from '../src/flow-views/scene'
 
 const wax = ['ivory', 'mint', 'lavender', 'rose', 'sky', 'butter'] as const
 const colours = ['#ffdc91', '#60d6be', '#ae8aec', '#fa867f', '#78b9f3', '#f6af44']
@@ -139,4 +140,19 @@ async function reveal(thing: Thing) {
   await settle()
   return drawing?.box(thing) ?? null
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle, reveal } })
+async function refreshAsk(partial: boolean) {
+  const s = facts.peek()
+  // Supply and withdraw the same permission on the same question while a
+  // late delivery report for the second flow arrives. No stage reset.
+  facts.value = { ...s,
+    asks: s.asks?.map((a, i) => i ? a : { ...a, canAnswer: !partial, questionCount: partial ? 1 : 2,
+      askedAt: partial ? null : NOW - 120 }) ?? null,
+    flows: s.flows?.map((f, i) => {
+      const delivered = i ? (partial ? null : 2) : 3
+      const day = delivered === null ? null : Array.from({ length: DAY_SLOTS }, (_, j) => j === 0 ? delivered : 0)
+      return { ...f, delivered, day }
+    }) ?? null,
+  }
+  await settle()
+}
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle, reveal, refreshAsk, slots: DAY_SLOTS } })

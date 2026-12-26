@@ -126,7 +126,7 @@ function measure() {
     ...(s.flows ?? []).map(f => ({ kind: 'flow', id: f.id } as const)),
     ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
   ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
-  return { boxes, errors, opening, moves, frameTimes, overflow: document.documentElement.scrollWidth - innerWidth,
+  return { boxes, errors, opening, moves, frameTimes, pointed: lit.peek(), overflow: document.documentElement.scrollWidth - innerWidth,
     stage: [stage.clientWidth, stage.clientHeight], editable,
     originalWritable: s.flows?.some(f => f.canChange), extraStyles: document.adoptedStyleSheets.length - globalStyles }
 }

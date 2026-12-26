@@ -140,6 +140,20 @@ async function exercise(page, id, width, height, keepers, flows) {
   const area = await page.evaluate(thing => window.probe.reveal(thing), last.thing)
   const y = area.y + area.height / 2
   assert.ok(y >= 0 && y < height)
+  if (width === 1040 && area.y !== last.box.y) {
+    await page.evaluate(async () => {
+      const root = document.querySelector('#stage').firstElementChild.shadowRoot
+      root.querySelector('.scroll').scrollTop = 0
+      await window.probe.settle()
+    })
+    await page.mouse.move(area.x + area.width / 2, y)
+    const before = await page.evaluate(() => window.probe.measure().pointed)
+    assert.notDeepEqual(before, last.thing)
+    await page.evaluate(thing => window.probe.reveal(thing), last.thing)
+    const after = await page.evaluate(() => window.probe.measure().pointed)
+    record({ label: label + '-still-pointer', before, after, target: last.thing })
+    assert.deepEqual(after, last.thing)
+  }
   await page.mouse.click(area.x + area.width / 2, y)
   assert.deepEqual(await page.evaluate(() => window.probe.measure().opening.at(-1)), last.thing)
   if (area.y !== last.box.y) await page.screenshot({ path: join(out, label + '-end.png') })
@@ -364,17 +378,24 @@ async function examineBelow(page, card, phase) {
     let n=0, x0=canvas.width, y0=canvas.height, x1=-1, y1=-1
     for (let j=0;j<height;j++) for (let i=0;i<canvas.width;i++) {
       const start = 4*(j*canvas.width+i)
-      if (data[start] || data[start+1] || data[start+2] || data[start+3]!==255) continue
+      if (data[start+3] === 255) continue
       n++
       x0=Math.min(i,x0); x1=Math.max(i,x1); y0=Math.min(j+row,y0); y1=Math.max(j+row,y1)
     }
     return { n, rect: n ? [x0,y0,x1+1,y1+1] : null }
   }, { png: png.toString('base64'), rect: rects })
   record({ label: 'below-' + phase, ...rects, pixels })
+  return pixels
 }
 
 async function checkCards(page, engine, variant) {
   await page.setViewportSize({ width: 1460, height: 932 })
+  if (variant?.context) await page.evaluate(options => {
+    const get = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function(kind, params) {
+      return get.call(this, kind, kind === 'webgl2' ? { ...params, ...options } : params)
+    }
+  }, variant.context)
   if (variant?.css) await page.evaluate(css => {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync(css)
@@ -418,8 +439,9 @@ async function checkCards(page, engine, variant) {
   await older.hover()
   await settled(older.locator('b'))
   if (variant) {
-    await examineBelow(page, glass, variant.name)
+    const pixels = await examineBelow(page, glass, variant.name)
     if (variant.name === 'trace') {
+      assert.equal(pixels.n, 0, 'transparent pixels below the composited glass card')
       await page.mouse.move(1, 1)
       await settled(older.locator('b'))
       await examineBelow(page, glass, 'unhover')
@@ -552,19 +574,19 @@ async function run(engine, url, tab) {
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     if (engine !== chromium) return
-    for (const [name, css] of [
+    for (const [name, css, context] of [
       ['trace', ''],
-      ['no-scroll-animation', '.lk-card > .lk-foot::before { content: none !important }'],
-      ['no-sticky', '.lk-card > .lk-foot { position: relative !important; bottom: auto !important }'],
-      ['no-transform', '.lk-card { transform: none !important; left: 317px !important; top: 84px !important }'],
-      ['no-shadow', '.lk-card { box-shadow: none !important }'],
-      ['no-canvas', '.lk-stage { opacity: 0 !important }'],
-      ['no-arrival', '.lk-card { animation: none !important }'],
-      ['separate', '.lk-card { isolation: isolate !important }'],
-      ['clip', '.lk-card { overflow: clip !important }'],
-      ['no-gradient', '.lk-card > .lk-foot { background: transparent !important }'],
+      ['opaque-original', '', {alpha:false}],
+      ['preserve', '', {preserveDrawingBuffer:true}],
+      ['opaque-preserve', '', {alpha:false,preserveDrawingBuffer:true}],
+      ['stage-isolated', '.lk-stage { isolation: isolate !important }'],
+      ['stage-clipped', '.lk-stage { clip-path: inset(0) !important }'],
+      ['card-contained', '.lk-card { contain: paint !important }'],
+      ['card-backing', '.lk-card { will-change: transform !important }'],
+      ['no-footer', '.lk-card > .lk-foot { visibility: hidden !important }'],
+      ['no-card', '.lk-card { opacity: 0 !important }'],
     ]) {
-      try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name(), {name, css})) }
+      try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name(), {name, css, context})) }
       catch (error) { report.failures.push('below ' + name + ': ' + error.message); console.error(error) }
     }
     try {

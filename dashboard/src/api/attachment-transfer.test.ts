@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
+import {
+  downloadAttachment, downloadDocumentRenditionPdf, fetchAttachmentBlob,
+  fetchDocumentPageBlob, uploadAttachment,
+} from './attachments'
+
+const id = 'att_' + 'a'.repeat(64)
+const file = { id, attachment_id: id, url: '/api/v1/attachments/' + id, filename: 'scan.pdf', mime_type: 'application/pdf' }
+const bytes = new Uint8Array([1, 2, 3])
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  authSession.value = makeSignedInSession()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  resetAuthStateForTests()
+})
+
+describe('Attachment session ownership', () => {
+  it.each(['preview', 'thumbnail', 'download', 'page', 'pdf'] as const)(
+    'stops a %s when the session changes while reading a successful body', async kind => {
+      const response = new Response(bytes, { headers: { 'Content-Type': 'image/png' } })
+      const read = vi.spyOn(response, 'arrayBuffer').mockImplementation(async () => {
+        bumpSessionEpoch()
+        // A transport may already have buffered the complete response.
+        return bytes.slice().buffer
+      })
+      const fetchImpl = vi.fn<typeof fetch>(async () => response)
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      const create = vi.fn(() => 'blob:discarded')
+      vi.stubGlobal('URL', class extends URL { static createObjectURL = create })
+
+      const options = { fetchImpl }
+      const run = () => {
+        switch (kind) {
+          case 'preview': return fetchAttachmentBlob(file.url, options)
+          case 'thumbnail': return fetchAttachmentBlob(file.url, { ...options, maxPx: 320, requireRasterImage: true })
+          case 'download': return downloadAttachment(file, options)
+          case 'page': return fetchDocumentPageBlob(file, 1, options)
+          case 'pdf': return downloadDocumentRenditionPdf(file, options)
+        }
+      }
+      expect(await run()).toMatchObject({ ok: false, error: { kind: 'epoch_stale', retryable: false } })
+      expect(read).toHaveBeenCalledOnce()
+      expect(fetchImpl.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+      expect(click).not.toHaveBeenCalled()
+      expect(create).not.toHaveBeenCalled()
+    },
+  )
+
+  it('cancels a caller separately from a failed stream and releases the subscription', async () => {
+    const controller = new AbortController()
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      const response = new Response(bytes)
+      vi.spyOn(response, 'arrayBuffer').mockImplementation(async () => {
+        controller.abort()
+        throw new Error('stream closed')
+      })
+      return response
+    })
+    const signal = controller.signal
+    expect(await fetchAttachmentBlob(file.url, { fetchImpl, signal })).toMatchObject({ error: { kind: 'aborted' } })
+    expect(await fetchAttachmentBlob(file.url, { fetchImpl, signal })).toMatchObject({ error: { kind: 'aborted' } })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+    expect(await fetchAttachmentBlob(file.url, { fetchImpl })).toMatchObject({
+      ok: false, error: { kind: 'network', retryable: true },
+    })
+    const finished = fetchImpl.mock.calls[1]![1]!.signal!
+    bumpSessionEpoch()
+    expect(finished.aborted).toBe(false)
+  })
+
+  it('keeps the raster restriction and the document error without starting a player', async () => {
+    const nonImage = async () => new Response(bytes, { headers: { 'Content-Type': 'audio/mpeg' } })
+    expect(await fetchDocumentPageBlob(file, 1, { fetchImpl: nonImage })).toMatchObject({
+      ok: false, error: { kind: 'validation', code: 'non_raster_mime' },
+    })
+    expect(await fetchAttachmentBlob(file.url, { requireRasterImage: true, fetchImpl: nonImage })).toMatchObject({
+      ok: false, error: { kind: 'validation', code: 'non_raster_mime' },
+    })
+    const blocked = async () => Response.json({ error: { code: 'encrypted_document' } }, { status: 422 })
+    expect(await downloadDocumentRenditionPdf(file, { fetchImpl: blocked })).toMatchObject({
+      ok: false, error: { status: 422, code: 'encrypted_document' },
+    })
+  })
+
+  it('does not adopt a previous session’s upload receipt or report that it finished', async () => {
+    const response = Response.json({ ok: true, data: {
+      ...file, sha256: id.slice(4), kind: 'document', bytes: bytes.length,
+    } })
+    const read = vi.spyOn(response, 'json').mockImplementation(async () => {
+      bumpSessionEpoch()
+      return JSON.parse(await response.text())
+    })
+    const fetchImpl = vi.fn<typeof fetch>(async (_, init) =>
+      init?.method === 'POST' ? response : Response.json({ data: { max_bytes: 8, max_video_bytes: 8 } }))
+    const onProgress = vi.fn()
+    const uploaded = await uploadAttachment(new File([bytes], file.filename, { type: file.mime_type }), { fetchImpl, onProgress })
+    expect(read).toHaveBeenCalledOnce()
+    expect(uploaded).toMatchObject({ ok: false, error: { kind: 'epoch_stale', retryable: false } })
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(onProgress).not.toHaveBeenCalledWith(100)
+  })
+})

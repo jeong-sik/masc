@@ -1562,7 +1562,7 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
     (output_to_json { rows = []; coverage = [query_coverage ~last:maximum
       ~rows_complete:false ~coverage_complete:false ~readable:false] })) in
   if max_bytes <= reserve then Error (Printf.sprintf
-    "this instance's package allows a reply of %d bytes ([resources] max_reply_bytes) and reading its evidence takes more than %d; raise the limit in the package's manifest and attach it again"
+    "this instance's package allows a reply of %d bytes ([resources] max_reply_bytes) and reading its evidence takes more than %d; raise the limit in the package's manifest, and an instance attached after that can answer"
     max_bytes reserve)
   else
     let read seq = Result.bind

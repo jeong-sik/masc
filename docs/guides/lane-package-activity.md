@@ -83,8 +83,9 @@ set `[resources] max_reply_bytes` too low for the line that says what was read.
 A `slice` of every instance then has one coverage line for it, with the reason
 and `complete: false`, beside the evidence of the others. A `slice` that names
 that instance is refused with the same reason. Raise the limit in the package's
-manifest and attach it again. The old instance keeps its line as long as its
-record is there.
+manifest. The instance of an enabled declaration is then replaced without
+another step; an instance attached by hand has to be attached again. The old
+instance keeps its line as long as its record is there.
 
 To release a held installation, repair the record by adding what its issue
 names as missing, or move the file away. Move only a detached file: the

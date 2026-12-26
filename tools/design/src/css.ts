@@ -26,10 +26,7 @@ const quoted = (family: string) => (/^[a-z-]+$/.test(family) ? family : `"${fami
 
 export function cssValue(value: Value, screen: Span): string {
   switch (value.kind) {
-    case 'number':
-      if (value.narrow === value.wide) return `${plain(value.narrow)}${value.unit}`
-      // CSS has no length per screen width for a bare number, so it takes the wide one.
-      return value.unit === 'px' ? fluid(value, screen) : `${plain(value.wide)}${value.unit}`
+    case 'number': return value.narrow === value.wide ? `${plain(value.narrow)}${value.unit}` : fluid(value, screen)
     case 'colour': return cssColour(value.colour)
     case 'face': return value.families.map(quoted).join(', ')
     case 'curve': return `cubic-bezier(${value.points.map(plain).join(', ')})`

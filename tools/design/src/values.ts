@@ -98,6 +98,7 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
       const follows = namesIn(d.value).some(n => values.get(n)?.dark)
       const dark = d.dark ? compute(d.dark, from('dark')) : follows ? compute(d.value, from('dark')) : undefined
       if (dark && dark.kind !== light.kind) refuse('the light and the dark value are of different kinds')
+      if ([light, dark].some(value => value?.kind === 'number' && value.unit !== 'px' && value.narrow !== value.wide)) refuse('only a length in px can change with the screen. Write one number, or make a length of it, such as text.size * (2.4..3.6)')
       values.set(name, { light, dark, facet: d.facet, needs: needsOf(d), text: d.text })
     } catch (problem) {
       if (!(problem instanceof Refusal)) throw problem

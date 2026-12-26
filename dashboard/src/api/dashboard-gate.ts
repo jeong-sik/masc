@@ -110,11 +110,10 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
 
 /** What the connector timeline shows of the Gate. */
 export interface GateTimeline {
-  /** The requests that wait. Null when the server could not read them. */
+  /** The requests that wait. Null when unavailable or malformed. */
   readonly queue: readonly KeeperApprovalQueueItem[] | null
   /** The decisions of the last `windowMinutes`. `partial`: a cap on rows came
-   *  first, so older ones in that time are missing. Null when the server could
-   *  not read them. */
+   *  first, so older ones in that time are missing. Null when unavailable or malformed. */
   readonly resolved: {
     readonly rows: readonly KeeperResolvedApprovalItem[]
     readonly windowMinutes: number
@@ -133,12 +132,10 @@ export function decodeGateTimeline(raw: Record<string, unknown>): GateTimeline {
     return accepted
   }
   const { approval_queue: waiting, recent_resolved: decided, recent_resolved_page: page } = raw
-  if (waiting !== null && !Array.isArray(waiting)) throw new Error('Malformed Gate queue')
-  const queue = waiting && accept(waiting, normalizeKeeperApprovalQueueItem)
-  if (decided === null && page === null) return { queue, resolved: null, rowsLeftOut }
+  const queue = Array.isArray(waiting) ? accept(waiting, normalizeKeeperApprovalQueueItem) : null
   if (!Array.isArray(decided) || !isRecord(page) || !isCount(page.window_minutes)
     || typeof page.truncated !== 'boolean' || typeof page.scan_exhausted !== 'boolean') {
-    throw new Error('Malformed Gate history')
+    return { queue, resolved: null, rowsLeftOut }
   }
   const rows = accept(decided, normalizeKeeperResolvedApprovalItem)
   return {

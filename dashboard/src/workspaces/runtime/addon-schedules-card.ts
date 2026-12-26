@@ -16,6 +16,7 @@ import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
   holdLabel,
   isActiveScheduleStatus,
+  laneSchedulePagePath,
   runStatus,
   scheduleKey,
   scheduleRepeatLabel,
@@ -25,7 +26,9 @@ import {
   type ScheduleProjection,
   type ScheduleRow,
 } from '../work/schedule-observation'
-import { fetchScheduledAutomationPage } from '../work/schedule-relay'
+import { loadSchedulePage, schedulePageKey, SCHEDULE_READS } from '../work/schedule-read'
+import { useFollowedReads } from '../../core/followed-reads'
+import { sessionEpoch } from '../../core/auth'
 import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '../work/schedule-when'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
 import { describePlan, starterPlan, storedPlan, studyAction, StudyPlanFields, studyTime, type StudyPlan } from './study-plan'
@@ -117,12 +120,6 @@ const TONE_COLOR: Readonly<Record<ScheduleLabel[1], string>> = {
   err: 'var(--err-fg)',
 }
 
-type LoadState =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'loaded'; readonly projection: ScheduleProjection }
-
 type ActiveForm =
   | { readonly kind: 'create'; readonly time: WhenEdit; readonly copiedFrom?: string }
   | { readonly kind: 'edit'; readonly row: ScheduleRow; readonly time: WhenEdit | null }
@@ -146,8 +143,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
   const study = studyZone !== undefined
   const [open, setOpen] = useState(study)
   const [plan, setPlan] = useState<StudyPlan | null>(null)
-  const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
-  const [refreshing, setRefreshing] = useState(false)
+  const url = laneSchedulePagePath(installationId)
+  const read = resourceCache.observeKeepingLastValue<ScheduleProjection>(schedulePageKey(url)).value
+  const projection = read.kind === 'value' ? read.data : null
+  const refreshing = read.kind === 'loading' || (read.kind === 'value' && read.stale && !read.refreshError)
+  const failure = read.kind === 'failed' ? read.error.message : read.kind === 'value' ? read.refreshError?.message
+    : read.kind === 'loading' ? null : read.reason ?? '예약을 확인하지 못했습니다.'
   const [form, setForm] = useState<ActiveForm | null>(null)
   const [scheduleId, setScheduleId] = useState('')
   const [actionText, setActionText] = useState('')
@@ -156,8 +157,6 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
   const [busy, setBusy] = useState(false)
 
   const mountedRef = useRef(true)
-  const hasLoadedRef = useRef(false)
-  const loadAbortRef = useRef<AbortController | null>(null)
   const mutationInFlightRef = useRef(false)
   const mutationReqIdRef = useRef(0)
 
@@ -165,42 +164,18 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      loadAbortRef.current?.abort()
     }
   }, [])
 
-  const loadSchedules = async () => {
-    loadAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    loadAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    hasLoadedRef.current = true
-    setRefreshing(true)
-    setLoadState((prev) => (prev.kind === 'idle' || prev.kind === 'failed' ? { kind: 'loading' } : prev))
-    const res = await fetchScheduledAutomationPage(
-      { activeOnly: false, payloadTarget: 'lane:' + installationId, cursor: null },
-      { signal: ctrl.signal },
-    )
-    if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-    setRefreshing(false)
-    if (!res.ok) {
-      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      hasLoadedRef.current = false
-      setLoadState({ kind: 'failed', message: res.error.message })
-      return
-    }
-    setLoadState({ kind: 'loaded', projection: res.value })
-  }
-
+  const follow = study || open
+  const epoch = sessionEpoch.value
   useEffect(() => {
-    if (study && !hasLoadedRef.current) void loadSchedules()
-  }, [study, installationId])
-
-  const handleToggle = (event: SyntheticEvent) => {
-    const nextOpen = (event.currentTarget as HTMLDetailsElement).open
-    setOpen(nextOpen)
-    if (nextOpen && !hasLoadedRef.current) void loadSchedules()
-  }
+    if (follow) void loadSchedulePage(url, 'mount')
+  }, [url, epoch, follow])
+  useFollowedReads(SCHEDULE_READS, () => {
+    if (follow) void loadSchedulePage(url, 'sse')
+  })
+  const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open)
 
   const openCreate = () => {
     if (!canAdmin || busy) return
@@ -280,7 +255,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
       pushShellToast(successToast, 'success')
       resourceCache.invalidateTopic('schedules')
       onChanged?.()
-      void loadSchedules()
+      void loadSchedulePage(url, 'manual')
     } finally {
       if (mutationReqIdRef.current === reqId) {
         mutationInFlightRef.current = false
@@ -289,8 +264,16 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     }
   }
 
+  const availableRows = projection?.state === 'available' ? projection.rows : []
+  const existing = form?.kind === 'edit' || form?.kind === 'cancel' ? form.row : null
+  const changed = existing !== null && read.kind === 'value' && projection?.state === 'available'
+    && !availableRows.some(row => row.scheduleId === existing.scheduleId
+      && row.scheduleInstanceId === existing.scheduleInstanceId && row.editedAt === existing.editedAt
+      && (form?.kind === 'edit' ? canEditLaneSchedule(row) : row.status === 'scheduled' || row.status === 'due'))
+  const unavailable = existing !== null && (read.kind !== 'value' || read.stale || projection?.state !== 'available' || changed)
+
   const submitForm = () => {
-    if (!canAdmin || busy || form === null) return
+    if (!canAdmin || busy || unavailable || form === null) return
     if (form.kind === 'cancel') {
       const built = buildLaneScheduleCancelBody(form.row, cancelReason)
       if (!built.ok) {
@@ -324,8 +307,6 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     }
   }
 
-  const projection = loadState.kind === 'loaded' ? loadState.projection : null
-  const availableRows = projection?.state === 'available' ? projection.rows : []
   const scheduledStudy = study && availableRows.some((row) =>
     isActiveScheduleStatus(row.status) && row.definition?.kind === 'lane' && storedPlan(row.definition.action))
   const summaryCount = projection?.state === 'available' ? ` (${availableRows.length})` : ''
@@ -370,13 +351,14 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                 className="btn-ghost"
                 data-testid="addon-schedule-refresh-btn"
                 disabled=${refreshing || busy}
-                onClick=${() => void loadSchedules()}
+                onClick=${() => void loadSchedulePage(url, 'manual')}
               >
                 ${refreshing ? '불러오는 중…' : '새로고침'}
               </button>
             </div>
           </div>
 
+          ${changed && html`<p role="alert">예약이 바뀌었습니다. 목록에서 현재 예약을 다시 선택하세요.</p>`}
           ${canAdmin && form !== null && (form.kind === 'create' || form.kind === 'edit') && html`
             <form
               key=${form.kind === 'edit' ? form.row.scheduleId : 'new'}
@@ -461,7 +443,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                   type="submit"
                   className="btn-primary"
                   data-testid="addon-schedule-submit-btn"
-                  disabled=${busy}
+                  disabled=${busy || unavailable}
                 >
                   ${busy ? '저장 중…' : form.kind === 'create' ? '예약 등록' : '변경 저장'}
                 </button>
@@ -505,7 +487,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                   className="btn-primary"
                   data-testid="addon-schedule-cancel-confirm-btn"
                   style=${{ background: 'var(--err-fg)' }}
-                  disabled=${busy}
+                  disabled=${busy || unavailable}
                   onClick=${submitForm}
                 >
                   ${busy ? '취소 중…' : '예약 취소 확인'}
@@ -514,12 +496,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
             </div>
           `}
 
-          ${loadState.kind === 'loading' && html`
+          ${read.kind === 'loading' && html`
             <div className="dtable-absent" data-testid="addon-schedules-loading">예약 불러오는 중…</div>
           `}
-          ${loadState.kind === 'failed' && html`
+          ${failure && html`
             <div role="alert" className="ap-error" data-testid="addon-schedules-error">
-              예약 조회 실패: ${loadState.message}
+              예약 조회 실패 · ${failure}
             </div>
           `}
           ${projection?.state === 'unavailable' && html`

@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -213,6 +215,47 @@ describe('AddonSchedulesCard', () => {
       installation_id: 'quiz', action: { kind: 'compose', questions: 4, mode: 'quick', initial_window_hours: 72 },
       recurrence_kind: 'cron', recurrence_timezone: 'Asia/Seoul',
     } })
+  })
+
+  it('follows a cancellation in another tab without replacing the study settings being edited', async () => {
+    let changes!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
+    resetObserverStateForTests()
+    const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+    let active = true
+    const writes: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlRequest(input, init)?.op !== 'ScheduledAutomationPageQuery') {
+        writes.push(String(input))
+        return jsonRes({}, 400)
+      }
+      const row = wireScheduleRow({ status: active ? 'scheduled' : 'cancelled' })
+      return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(row)],
+        { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+    }) as typeof fetch
+    try {
+      await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+      const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="UTC" />`)
+      fireEvent.click(await view.findByLabelText('sched-1 수정'))
+      const form = within(view.container)
+      const count = form.getByLabelText<HTMLInputElement>('문제 수')
+      fireEvent.input(count, { target: { value: '6' } })
+      active = false
+      const notice = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+        topic: 'scheduled_automation', scope: 'workspace', ts_unix: 1235 }
+      changes.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(notice)}\n\n`))
+      await view.findByText(/예약이 바뀌었습니다/)
+      expect(view.queryByLabelText('sched-1 수정')).toBeNull()
+      expect(form.getByLabelText<HTMLInputElement>('문제 수').value).toBe('6')
+      expect(form.getByRole<HTMLButtonElement>('button', { name: '변경 저장' }).disabled).toBe(true)
+      fireEvent.submit(view.getByTestId('addon-schedule-form'))
+      expect(writes).toEqual([])
+    } finally {
+      changes.close()
+      await observer
+      stopObserverStream()
+      resetObserverStateForTests()
+    }
   })
 
   it('copies an automated study request to a new operator schedule only after confirmation', async () => {

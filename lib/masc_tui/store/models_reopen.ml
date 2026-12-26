@@ -23,15 +23,14 @@ let cost remedies : Models_panel.cost option =
   in
   match List.filter_map emptied remedies, List.filter_map lost remedies with
   | (_ :: _ as orders), _ -> Some (Whole_orders orders)
-  | [], (_ :: _ as steps) -> Some (Steps { steps; cursor = 0 })
+  | [], (_ :: _ as steps) -> Some (Steps { steps; cursor = 0; is_changed = true })
   | [], [] -> None
 
 let after ~is_of_now refusals (panel : Models_panel.t) =
   let remedies = List.filter_map Models_refusal.remedy refusals in
   match panel, cost remedies with
   | Disconnect { account; cost = _ }, Some cost ->
-      let cost = if is_of_now then cost else Not_asked in
-      Asking (Disconnect { account; cost })
+      Asking (if is_of_now then Disconnect { account; cost } else panel)
   | Disconnect _, None
   | ( ( Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
       | Check _ | Remove_login _ )

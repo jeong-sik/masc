@@ -262,14 +262,17 @@ let disconnect_title settings ~account =
   Say.make ~ko:(account.ko ^ " 계정의 연결을 끊으시겠습니까?")
     ~en:(Printf.sprintf "Disconnect %s?" account.en)
 
-(* Every list with a step that calls the account, each once. *)
-let called_from settings account =
+(* Every list with a step that calls the account, each once. Of those that lose a step
+   with it the steps are listed. *)
+let called_from settings account ~without =
+  let told = List.map fst (Models_disconnected.by_list settings without) in
   let calls (step : step) =
     List.exists (fun (call : call) -> String.equal call.account account) step.calls
   in
   List.fold_left
     (fun owners (owner, _, step) ->
-      if calls step && not (List.mem owner owners) then owners @ [ owner ] else owners)
+      if calls step && not (List.mem owner (told @ owners)) then owners @ [ owner ]
+      else owners)
     [] (Models_edit.every_step settings)
 
 let for_good settings account =
@@ -287,8 +290,11 @@ let for_good settings account =
           "This cannot be undone. The saved login remains on this machine and can be reconnected \
            under “Connect a model account”."
   | Some (New_key | Its_environment) | None ->
-      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요."
-        ~en:"This cannot be undone. To use it again, reconnect it."
+      Models_sentence.calm
+        ~ko:"되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요. 파일에 저장된 키는 지우지 않습니다."
+        ~en:
+          "This cannot be undone. To use it again, reconnect it. A key that is kept in a file is \
+           not deleted."
 
 let left_empty steps =
   let is_of_a_job : Wire_models_write.lone_step -> bool = function
@@ -303,8 +309,8 @@ let left_empty steps =
     [
       (if List.exists is_of_a_job steps then
          [
-           Models_sentence.calm ~ko:"단계가 모두 제거된 작업은 기본 순서를 따릅니다."
-             ~en:"Jobs with no remaining steps follow the default order.";
+           Models_sentence.calm ~ko:"모델이 모두 빠진 작업은 기본 순서를 따릅니다."
+             ~en:"Jobs with no remaining model follow the default order.";
          ]
        else []);
       (if List.exists is_of_a_seat steps then
@@ -321,27 +327,36 @@ let most_names = 6
 (* That it is for good comes first, so there is always room for it. *)
 let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t list =
   function
-  | Not_asked ->
-      let called =
-        match List.map Models_words.owner (called_from settings account) with
-        | [] -> Models_sentence.calm ~ko:"사용하는 곳이 없습니다." ~en:"Not used anywhere."
-        | _ :: _ as callers ->
-            let callers = Models_words.places ~most:most_names callers in
-            Models_sentence.calm
-              ~ko:(Printf.sprintf "사용처: %s." callers.ko)
-              ~en:(Printf.sprintf "Used by: %s." callers.en)
+  | Steps { steps; _ } ->
+      let callers = List.map Models_words.owner (called_from settings account ~without:steps) in
+      let named = Models_words.places ~most:most_names callers in
+      let used =
+        match steps, callers with
+        | [], [] -> [ Models_sentence.calm ~ko:"사용하는 곳이 없습니다." ~en:"Not used anywhere." ]
+        | [], _ :: _ ->
+            [
+              Models_sentence.calm
+                ~ko:(Printf.sprintf "사용처: %s." named.ko)
+                ~en:(Printf.sprintf "Used by: %s." named.en);
+            ]
+        | _ :: _, _ ->
+            let count = List.length steps in
+            Models_sentence.urgent
+              ~ko:(Printf.sprintf "이 계정으로만 부르는 모델도 아래 %d곳에서 함께 빠집니다." count)
+              ~en:
+                (Printf.sprintf
+                   "Models that only this account answers are removed too, from %d %s below." count
+                   (if count = 1 then "place" else "places"))
+            ::
+            (if callers = [] then []
+             else
+               [
+                 Models_sentence.calm
+                   ~ko:(Printf.sprintf "그 밖의 사용처: %s." named.ko)
+                   ~en:(Printf.sprintf "Also used by: %s." named.en);
+               ])
       in
-      [ for_good settings account; called ]
-  | Steps { steps; cursor = _ } ->
-      let count = List.length steps in
-      [
-        for_good settings account;
-        Models_sentence.urgent
-          ~ko:(Printf.sprintf "이 계정만 사용하는 단계도 함께 제거합니다. 총 %d개입니다." count)
-          ~en:
-            (Printf.sprintf "Steps that rely only on this account will also be removed (%d total)."
-               count);
-      ]
+      for_good settings account :: used
   | Whole_orders orders ->
       let names = Models_words.joined orders in
       [

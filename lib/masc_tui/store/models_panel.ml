@@ -9,8 +9,7 @@ type 'a finder = { subject : 'a; query : string; chosen : string option }
 type does = Save of Models_edit.t | Write of Models_value.t | Remove of string
 
 type cost =
-  | Not_asked
-  | Steps of { steps : lone_step list; cursor : int }
+  | Steps of { steps : lone_step list; cursor : int; is_changed : bool }
   | Whole_orders of string list
 
 type t =
@@ -132,6 +131,15 @@ let write settings value =
   let now = Models_value.now settings value in
   Value { value; text = now; opened_with = now }
 
+let cost settings account ~is_changed =
+  let steps = Models_disconnected.only_of settings account in
+  match Models_disconnected.emptied settings steps with
+  | [] -> Steps { steps; cursor = 0; is_changed }
+  | _ :: _ as orders -> Whole_orders orders
+
+let disconnect settings account =
+  Disconnect { account; cost = cost settings account ~is_changed:false }
+
 let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   let still_there =
     List.filter (fun name ->
@@ -144,9 +152,12 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
       Keepers { finder with subject = { finder.subject with marked } }
   | Orders ({ subject = Keepers_go names; _ } as finder) ->
       Orders { finder with subject = Keepers_go (still_there names) }
-  (* Other steps can call only this account by now, so the question starts over. *)
-  | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
-      Disconnect { account; cost = Not_asked }
+  (* Other steps can call only this account by now, and nobody has agreed to those. *)
+  | Disconnect { account; cost = stood } when not (String.equal before.revision after.revision)
+    -> (
+      match stood, cost after account ~is_changed:true with
+      | Steps { steps; _ }, Steps { steps = now; _ } when steps = now -> panel
+      | (Steps _ | Whole_orders _), now -> Disconnect { account; cost = now })
   | Find finder -> Find (Models_find.follow ~before ~after finder)
   | Orders { subject = Users_go _; _ }
   | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _

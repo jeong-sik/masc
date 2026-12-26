@@ -346,6 +346,7 @@ let test_registered_cluster_model_projections_are_explicit () =
     ; "masc_wiki_update"
     ; "masc_wiki_list"
     ; "masc_get_metrics"
+    ; "masc_batch_add_tasks"
     ];
   List.iter
     (fun name ->
@@ -385,7 +386,6 @@ let test_registered_cluster_model_projections_are_explicit () =
     ; "masc_tasks", "keeper_tasks_list"
       (* #29681: the keeper_* twin is what the model sees. *)
     ; "masc_add_task", "keeper_task_create"
-    ; "masc_batch_add_tasks", "keeper_task_create"
     ; "masc_transition", "keeper_task_claim"
     ; "masc_update_priority", "keeper_task_claim"
     ]

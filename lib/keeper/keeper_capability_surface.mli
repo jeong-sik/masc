@@ -71,7 +71,10 @@ val create_with_policy
     ["keeper_fork"; "masc_keeper_delegate"]) the keeper's profile
     refuses; matching descriptors are neither listed to the model nor present
     in the dispatch bundle built from {!descriptors}, and their inventory row
-    reads [Denied_by_profile]. A name that matches no model-visible descriptor
+    reads [Denied_by_profile]. Denying [keeper_task_create] also excludes
+    [masc_batch_add_tasks], which can create a single task. Denying only the
+    batch tool leaves single creation available.
+    A name that matches no model-visible descriptor
     is refused where the profile loads. A keeper with no selection passes
     [[]]: the argument is mandatory because an optional here would sit in
     front of only labelled arguments, which OCaml never erases. *)

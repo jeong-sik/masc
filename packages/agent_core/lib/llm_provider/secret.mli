@@ -34,6 +34,11 @@ val identity : t -> identity option
 
 val equal_identity : identity -> identity -> bool
 
+(** What processes that share the capacity of one credential call it when they
+    speak to each other: a digest of the digest, so neither the secret nor its
+    identity can be read from it. Not for logs. *)
+val shared_name : identity -> string
+
 (** Canonical short redacted observation of an opaque secret identity. The
     parser and renderer share the same closed lowercase-hex grammar as the
     identity-derived value; arbitrary strings and full digests are rejected. *)

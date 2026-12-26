@@ -11,7 +11,8 @@
     A declared [admission_account] identifies shared upstream capacity across
     keys, URLs, and wire protocols. Each capped request also respects its
     physical [(kind, base_url, api-key identity)] scheduler, including when
-    an older binding still uses that scheduler. Both scopes are process-local.
+    an older binding still uses that scheduler. One process counts both scopes;
+    others borrow from it ({!borrow_from}).
 
     No declaration ([max_concurrent_requests = None]) means no admission:
     dispatch behavior is unchanged. AGENT_CORE never selects a limit from provider
@@ -243,6 +244,26 @@ val release_seat : seat -> unit
 val seat_is_of_endpoint : seat -> Provider_config.t -> bool
 
 (** Point-in-time scheduler snapshot for [config]'s endpoint identity, or
-    [None] when no dispatch has declared admission for it yet.
-    Diagnostics only. *)
+    [None] when no dispatch has declared admission for it yet, or when
+    another process counts its permits. Diagnostics only. *)
 val snapshot_for : config:Provider_config.t -> Slot_scheduler.snapshot option
+
+(** {2 Permits counted by another process} *)
+
+val borrow_from
+  :  (Provider_admission_state.key -> Provider_admission_state.allowance -> Slot_scheduler.lender)
+  -> unit
+(** From now on every permit of this process is borrowed, and none can be
+    counted here ({!Slot_scheduler.hold_elsewhere}). The lender gets the
+    allowance the request declares; the allowance the counting process
+    published governs. Which scheduler a request queues on, and in which
+    class, is decided as in a process that counts its own.
+    @raise Invalid_argument if a permit was counted here before. *)
+
+val lend
+  :  Provider_admission_state.key
+  -> declared:Provider_admission_state.allowance
+  -> Slot_scheduler.t * string option
+(** The scheduler of a pool a borrowing process names, in the process that
+    counts, and the conflict {!with_admission} raises before it takes a
+    permit. *)

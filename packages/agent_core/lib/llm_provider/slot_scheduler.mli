@@ -55,6 +55,54 @@ val create : max_slots:int -> priority_run_limit:int option -> t
     @raise Invalid_argument if [max_slots < 1] or [limit < 1]. *)
 val reconfigure : t -> max_slots:int -> priority_run_limit:int option -> unit
 
+(** {2 Slots shared by several processes}
+
+    One process counts the slots. Each other process {e borrows}: its
+    schedulers ask that process for every slot, so all requests stand in one
+    queue, in the order of this module. *)
+
+exception Slots_held_elsewhere
+(** This process borrows its slots, and was asked to count some itself. *)
+
+val hold_elsewhere : unit -> unit
+(** From now on {!create} raises {!Slots_held_elsewhere} in this process.
+    @raise Invalid_argument if a scheduler was created before. *)
+
+(** The first thing the lender says of a request. *)
+type answer =
+  | Lent
+  | Queued  (** It is in line; [settled] says how that ends. *)
+  | Refused of exn  (** Nothing is lent. The request raises this. *)
+
+type loan =
+  { answer : answer Eio.Promise.t
+  ; settled : (unit, exn) result Eio.Promise.t
+        (** Resolved after [Queued] only: the slot, or a refusal. *)
+  ; leave : unit -> [ `Left_queue | `Owns_slot ]
+        (** The request gives up. [`Owns_slot] when the slot was lent before
+            that; it is then given back with [give_back]. *)
+  }
+
+(** The slots of one scheduler that another process counts. *)
+type lender =
+  { ask : Admission_class.t -> loan
+  ; ask_free : unit -> bool  (** {!try_acquire}. It may wait for the answer. *)
+  ; give_back : unit -> unit  (** Slots are alike: any one that is held. *)
+  }
+
+val borrowed : lender -> t
+
+val hold_back_grants : unit -> unit -> unit
+(** For the process that counts, before its first scheduler: another process
+    may hold slots this one has not counted yet. Until the returned function
+    runs, every scheduler grants nothing: {!try_acquire} is [false] and
+    requests line up. It then grants to the waiters in their order.
+    @raise Invalid_argument if a scheduler was created before. *)
+
+val count_held : t -> unit
+(** Count a slot that another process already holds, even above the allowance.
+    {!release} gives it back. *)
+
 (** How a wait for a slot ended. *)
 type wait_end =
   | Wait_granted
@@ -81,7 +129,8 @@ val with_permit
     cell and starts it at [Before_any_wait]; the wait writes
     [Waiting_for_permit] as it begins and [Wait_settled_at now] as it ends,
     however it ends (granted, expired, cancelled), [now] read on the wait's
-    clock. A slot granted at once is no wait and writes nothing. Only a
+    clock. A slot granted at once is no wait and writes nothing, but a borrowed
+    slot is always waited for. Only a
     bounded wait writes, so a caller that stands its own watchdog down while
     [Waiting_for_permit] never does so for a wait nothing else ends, and
     [Wait_settled_at] is the instant that watchdog counts from again. A
@@ -147,5 +196,9 @@ type snapshot =
 
 (** Non-blocking point-in-time capacity snapshot. After a lowered
     {!reconfigure}, [active] can exceed [max_slots] until holders return
-    slots; [available] is then 0. *)
+    slots; [available] is then 0.
+    @raise Slots_held_elsewhere for a borrowed scheduler. *)
 val snapshot : t -> snapshot
+
+(** {!snapshot}, or [None] when another process counts the slots. *)
+val snapshot_here : t -> snapshot option

@@ -12,6 +12,20 @@ type account_seats =
 let published_seats : account_seats String_map.t Atomic.t = Atomic.make String_map.empty
 let publish_mutex = Stdlib.Mutex.create ()
 
+(* Set once, in a process whose seats another process counts. *)
+let lenders : (string -> Slot_scheduler.lender) option Atomic.t = Atomic.make None
+
+let borrow_from lender_of =
+  Slot_scheduler.hold_elsewhere ();
+  Atomic.set lenders (Some lender_of)
+;;
+
+let new_scheduler account number =
+  match Atomic.get lenders with
+  | Some lender_of -> Slot_scheduler.borrowed (lender_of account)
+  | None -> Slot_scheduler.create ~max_slots:number ~priority_run_limit:None
+;;
+
 let publish numbers =
   Stdlib.Mutex.protect publish_mutex (fun () ->
     let next =
@@ -20,17 +34,18 @@ let publish numbers =
            match String_map.find_opt account seats with
            | Some existing when Int.equal existing.number number -> seats
            | Some existing ->
-             Slot_scheduler.reconfigure
-               existing.scheduler
-               ~max_slots:number
-               ~priority_run_limit:None;
+             (* The process that counts the seats publishes its own number. *)
+             if Option.is_none (Atomic.get lenders)
+             then
+               Slot_scheduler.reconfigure
+                 existing.scheduler
+                 ~max_slots:number
+                 ~priority_run_limit:None;
              String_map.add account { existing with number } seats
            | None ->
              String_map.add
                account
-               { scheduler = Slot_scheduler.create ~max_slots:number ~priority_run_limit:None
-               ; number
-               }
+               { scheduler = new_scheduler account number; number }
                seats)
         (Atomic.get published_seats)
         numbers

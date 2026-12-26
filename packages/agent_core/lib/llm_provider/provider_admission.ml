@@ -40,22 +40,40 @@ let allowance_to_string (allowance : State.allowance) =
    have no precedence between them, so neither may run under the other's.
    The disagreement is a configuration error, raised here: before the permit
    is taken and therefore before any provider I/O. *)
-let reject_conflict (config : Provider_config.t) = function
-  | None -> ()
-  | Some (conflict : State.conflict) ->
-    invalid_arg
-      (Printf.sprintf
-         "Provider_admission: conflicting admission allowances for %s %s: one \
-          config declares %s, another declares %s. Configs sharing admission \
-          capacity must agree on its allowance."
-         (Provider_config.string_of_provider_kind config.kind)
-         (Complete_common.sanitize_url_for_log config.base_url)
-         (allowance_to_string conflict.authoritative)
-         (allowance_to_string conflict.declared))
+let conflict_to_string ~kind ~base_url (conflict : State.conflict) =
+  Printf.sprintf
+    "Provider_admission: conflicting admission allowances for %s %s: one \
+     config declares %s, another declares %s. Configs sharing admission \
+     capacity must agree on its allowance."
+    kind
+    (Complete_common.sanitize_url_for_log base_url)
+    (allowance_to_string conflict.authoritative)
+    (allowance_to_string conflict.declared)
 ;;
 
-let new_scheduler (allowance : State.allowance) =
-  Slot_scheduler.create ~max_slots:allowance.max ~priority_run_limit:allowance.priority_run_limit
+let reject_conflict (config : Provider_config.t) =
+  Option.iter (fun conflict ->
+    invalid_arg
+      (conflict_to_string
+         ~kind:(Provider_config.string_of_provider_kind config.kind)
+         ~base_url:config.base_url
+         conflict))
+;;
+
+(* Set once, in a process whose permits another process counts. *)
+let lenders : (State.key -> State.allowance -> Slot_scheduler.lender) option Atomic.t =
+  Atomic.make None
+
+let borrow_from lender_of =
+  Slot_scheduler.hold_elsewhere ();
+  Atomic.set lenders (Some lender_of)
+;;
+
+let new_scheduler key (allowance : State.allowance) =
+  match Atomic.get lenders with
+  | Some lender_of -> Slot_scheduler.borrowed (lender_of key allowance)
+  | None ->
+    Slot_scheduler.create ~max_slots:allowance.max ~priority_run_limit:allowance.priority_run_limit
 ;;
 
 (* max >= 1 and a declared run limit >= 1 are enforced by
@@ -153,15 +171,18 @@ let allowances_of_configs labelled =
    the allowance the registry records. *)
 let publish (published : published_allowances) =
   let prepared = List.map (fun (key, allowance) ->
-    key, allowance, new_scheduler allowance) published in
+    key, allowance, new_scheduler key allowance) published in
   Stdlib.Mutex.protect state_mutex (fun () ->
     state := List.fold_left (fun current (key, (allowance : State.allowance), candidate) ->
       let next, change = State.publish key ~declared:allowance ~candidate current in
       (match change with
        | State.Published_new _ | State.Published_unchanged _ -> ()
        | State.Published_changed scheduler ->
-         Slot_scheduler.reconfigure scheduler ~max_slots:allowance.max
-           ~priority_run_limit:allowance.priority_run_limit);
+         (* The process that counts the permits publishes its own allowance. *)
+         if Option.is_none (Atomic.get lenders)
+         then
+           Slot_scheduler.reconfigure scheduler ~max_slots:allowance.max
+             ~priority_run_limit:allowance.priority_run_limit);
       next) !state prepared)
 ;;
 
@@ -235,14 +256,16 @@ type pool =
   ; endpoint : Slot_scheduler.t option
   }
 
+let resolve_in key ~declared current =
+  match State.resolve_existing key ~declared current with
+  | Some existing -> existing
+  | None -> State.install key ~declared ~candidate:(new_scheduler key declared) current
+;;
+
 let pool_for (config : Provider_config.t) ~max =
   let allowance = allowance_of_config config ~max in
   let resolve key current =
-    let next, resolution =
-      match State.resolve_existing key ~declared:allowance current with
-      | Some existing -> existing
-      | None -> State.install key ~declared:allowance ~candidate:(new_scheduler allowance) current
-    in
+    let next, resolution = resolve_in key ~declared:allowance current in
     reject_conflict config resolution.conflict;
     next, resolution.scheduler
   in
@@ -265,6 +288,23 @@ let pool_for (config : Provider_config.t) ~max =
     else choose ()
   in
   choose ()
+;;
+
+let lend key ~declared =
+  let rec resolve () =
+    let original = Stdlib.Mutex.protect state_mutex (fun () -> !state) in
+    let next, resolution = resolve_in key ~declared original in
+    if next == original || Stdlib.Mutex.protect state_mutex (fun () ->
+      if !state != original then false else (state := next; true))
+    then (
+      ( resolution.scheduler
+      , Option.map
+          (fun (conflict : State.conflict) ->
+             conflict_to_string ~kind:conflict.kind ~base_url:conflict.base_url conflict)
+          resolution.conflict ))
+    else resolve ()
+  in
+  resolve ()
 ;;
 
 (* Queue on the account first: that is where every key sharing it meets, so
@@ -628,7 +668,13 @@ let ask_now (owner, source) =
             ; reported_endpoint
             ; waited_since = None
             } )
-      else if Slot_scheduler.try_acquire endpoint
+      else if
+        (* Borrowing the endpoint can wait, and be cancelled while it does. *)
+        match Slot_scheduler.try_acquire endpoint with
+        | taken -> taken
+        | exception exn ->
+          Slot_scheduler.release pool.primary;
+          raise exn
       then Ok (owner, held pool)
       else (
         Slot_scheduler.release pool.primary;
@@ -688,5 +734,5 @@ let seat_is_of_endpoint seat (config : Provider_config.t) =
 let snapshot_for ~(config : Provider_config.t) =
   let key = key_of_config config in
   let snapshot = Stdlib.Mutex.protect state_mutex (fun () -> !state) in
-  State.find_scheduler key snapshot |> Option.map Slot_scheduler.snapshot
+  Option.bind (State.find_scheduler key snapshot) Slot_scheduler.snapshot_here
 ;;

@@ -22,10 +22,60 @@ type waiter =
   ; admission_class : Admission_class.t
   }
 
-type t =
+(* While grants are held back the laws run on an allowance of 0: nobody is
+   granted a slot, waiters line up in their order, and a slot that comes back
+   is handed to nobody. [max_slots] and [priority_run_limit] keep what the
+   scheduler was given. *)
+type own =
   { mutable seats : waiter Seat_order_laws.seats
+  ; mutable max_slots : int
+  ; mutable priority_run_limit : int option
+  ; mutable held_back : bool
   ; mutex : Stdlib.Mutex.t
   }
+
+type answer =
+  | Lent
+  | Queued
+  | Refused of exn
+
+type loan =
+  { answer : answer Eio.Promise.t
+  ; settled : (unit, exn) result Eio.Promise.t
+  ; leave : unit -> [ `Left_queue | `Owns_slot ]
+  }
+
+type lender =
+  { ask : Admission_class.t -> loan
+  ; ask_free : unit -> bool
+  ; give_back : unit -> unit
+  }
+
+type t =
+  | Own of own
+  | Borrowed of lender
+
+exception Slots_held_elsewhere
+
+(* Where the slots of this process are counted. *)
+type counting =
+  | Not_started
+  | Granting
+  | Holding_back of own list
+  | Elsewhere
+
+let counting = ref Not_started
+let counting_mutex = Stdlib.Mutex.create ()
+
+let hold_elsewhere () =
+  Stdlib.Mutex.protect counting_mutex (fun () ->
+    match !counting with
+    | Not_started | Elsewhere -> counting := Elsewhere
+    | Granting | Holding_back _ ->
+      invalid_arg "Slot_scheduler.hold_elsewhere: this process already counts slots")
+;;
+
+let borrowed lender = Borrowed lender
 
 let check_allowance ~caller ~max_slots ~priority_run_limit =
   if max_slots < 1
@@ -44,9 +94,25 @@ let check_allowance ~caller ~max_slots ~priority_run_limit =
 
 let create ~max_slots ~priority_run_limit =
   check_allowance ~caller:"create" ~max_slots ~priority_run_limit;
-  { seats = Seat_order_laws.open_seats max_slots priority_run_limit
-  ; mutex = Stdlib.Mutex.create ()
-  }
+  let scheduler ~held_back =
+    { seats =
+        Seat_order_laws.open_seats (if held_back then 0 else max_slots) priority_run_limit
+    ; max_slots
+    ; priority_run_limit
+    ; held_back
+    ; mutex = Stdlib.Mutex.create ()
+    }
+  in
+  Stdlib.Mutex.protect counting_mutex (fun () ->
+    match !counting with
+    | Elsewhere -> raise Slots_held_elsewhere
+    | Not_started | Granting ->
+      counting := Granting;
+      Own (scheduler ~held_back:false)
+    | Holding_back others ->
+      let own = scheduler ~held_back:true in
+      counting := Holding_back (own :: others);
+      Own own)
 ;;
 
 (* Takes a free slot, or joins the line of its class. *)
@@ -69,29 +135,72 @@ let claim waiter = Atomic.compare_and_set waiter.state Waiting Granted
 
 let wake waiter = Eio.Promise.resolve waiter.resolver ()
 
-let release_slot t =
-  let next =
-    Stdlib.Mutex.protect t.mutex (fun () ->
-      if t.seats.Seat_order_laws.held <= 0
-      then invalid_arg "Slot_scheduler.release_slot: active count underflow";
-      let next, seats = Seat_order_laws.give_back claim t.seats in
-      t.seats <- seats;
-      next)
+let release_slot = function
+  | Borrowed lender -> lender.give_back ()
+  | Own t ->
+    let next =
+      Stdlib.Mutex.protect t.mutex (fun () ->
+        if t.seats.Seat_order_laws.held <= 0
+        then invalid_arg "Slot_scheduler.release_slot: active count underflow";
+        let next, seats = Seat_order_laws.give_back claim t.seats in
+        t.seats <- seats;
+        next)
+    in
+    Option.iter wake next
+;;
+
+(* Under [t.mutex]. Returns the waiters to wake once it is released. *)
+let apply_allowance t =
+  let allowed = if t.held_back then 0 else t.max_slots in
+  let granted, seats =
+    Seat_order_laws.set_allowance claim allowed t.priority_run_limit t.seats
   in
-  Option.iter wake next
+  t.seats <- seats;
+  granted
 ;;
 
 let reconfigure t ~max_slots ~priority_run_limit =
   check_allowance ~caller:"reconfigure" ~max_slots ~priority_run_limit;
-  let granted =
-    Stdlib.Mutex.protect t.mutex (fun () ->
-      let granted, seats =
-        Seat_order_laws.set_allowance claim max_slots priority_run_limit t.seats
-      in
-      t.seats <- seats;
-      granted)
-  in
-  List.iter wake granted
+  match t with
+  | Borrowed _ -> raise Slots_held_elsewhere
+  | Own t ->
+    let granted =
+      Stdlib.Mutex.protect t.mutex (fun () ->
+        t.max_slots <- max_slots;
+        t.priority_run_limit <- priority_run_limit;
+        apply_allowance t)
+    in
+    List.iter wake granted
+;;
+
+let hold_back_grants () =
+  Stdlib.Mutex.protect counting_mutex (fun () ->
+    match !counting with
+    | Not_started -> counting := Holding_back []
+    | Granting | Holding_back _ | Elsewhere ->
+      invalid_arg "Slot_scheduler.hold_back_grants: this process already counts slots");
+  fun () ->
+    let schedulers =
+      Stdlib.Mutex.protect counting_mutex (fun () ->
+        match !counting with
+        | Holding_back schedulers ->
+          counting := Granting;
+          schedulers
+        | Not_started | Granting | Elsewhere -> [])
+    in
+    List.iter
+      (fun t ->
+         Stdlib.Mutex.protect t.mutex (fun () ->
+           t.held_back <- false;
+           apply_allowance t)
+         |> List.iter wake)
+      schedulers
+;;
+
+let count_held = function
+  | Borrowed _ -> raise Slots_held_elsewhere
+  | Own t ->
+    Stdlib.Mutex.protect t.mutex (fun () -> t.seats <- Seat_order_laws.take_free_seat t.seats)
 ;;
 
 (* Whether a waiter whose wait has ended owns a slot is decided by its state
@@ -120,20 +229,58 @@ type wait_end =
   | Wait_granted
   | Wait_expired
 
+(* One request that has no slot yet: how to wait for it and how to give up.
+   [wait] runs [on_queue] once the request is known to be in line. *)
+type ticket =
+  { wait : on_queue:(unit -> unit) -> unit
+  ; leave : unit -> [ `Left_queue | `Owns_slot ]
+  }
+
+let request t ~admission_class =
+  match t with
+  | Own own ->
+    (match request_slot own ~admission_class with
+     | `Got_slot -> `Got_slot
+     | `Wait (promise, waiter) ->
+       `Wait
+         { wait =
+             (fun ~on_queue ->
+               on_queue ();
+               Eio.Promise.await promise)
+         ; leave = (fun () -> leave_or_own own waiter)
+         })
+  | Borrowed lender ->
+    let loan = lender.ask admission_class in
+    `Wait
+      { wait =
+          (fun ~on_queue ->
+            match Eio.Promise.await loan.answer with
+            | Lent -> ()
+            | Refused exn -> raise exn
+            | Queued ->
+              on_queue ();
+              (match Eio.Promise.await loan.settled with
+               | Ok () -> ()
+               | Error exn -> raise exn))
+      ; leave = loan.leave
+      }
+;;
+
 (* [on_queue] runs inside the arm that leaves the queue on any exception, so
    a raising observer cannot strand the waiter. The finisher it returns is
    handed back for [with_permit] to run under the slot's release. *)
 let acquire ?on_queue t ~admission_class =
-  match request_slot t ~admission_class with
+  match request t ~admission_class with
   | `Got_slot -> None
-  | `Wait (promise, waiter) ->
+  | `Wait ticket ->
+    let finish = ref None in
     (try
-       let finish = Option.map (fun on_queue -> on_queue ()) on_queue in
-       Eio.Promise.await promise;
-       finish
+       ticket.wait ~on_queue:(fun () ->
+         finish := Option.map (fun on_queue -> on_queue ()) on_queue);
+       !finish
      with
      | exn ->
-       (match leave_or_own t waiter with
+       (match ticket.leave () with
         | `Left_queue -> ()
         | `Owns_slot ->
           (* The slot was transferred to this waiter before the exception.
@@ -151,16 +298,17 @@ type permit_wait =
    deadline already passed asks for no slot. A wait that happens is written
    to the caller's [wait] cell as it begins and as it ends, however it ends,
    with the instant it ended on [clock]; a slot granted at once is no wait
-   and writes nothing. An [Atomic.set] neither raises nor blocks, so the
+   and writes nothing; one that has to be borrowed is always waited for. An
+   [Atomic.set] neither raises nor blocks, so the
    caller's cell cannot cost the wait its slot or its place in the queue. *)
 let acquire_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t =
   let remaining = deadline_at -. Eio.Time.now clock in
   if Float.compare remaining 0.0 <= 0
   then Error `Permit_wait_expired
   else (
-    match request_slot t ~admission_class with
+    match request t ~admission_class with
     | `Got_slot -> Ok None
-    | `Wait (promise, waiter) ->
+    | `Wait ticket ->
       let note state = Option.iter (fun cell -> Atomic.set cell state) wait in
       note Waiting_for_permit;
       (* Set inside the bounded wait, so a raising [on_queue] reaches the arm
@@ -171,12 +319,13 @@ let acquire_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t =
         (fun () ->
            match
              Eio.Time.with_timeout clock remaining (fun () ->
-               finish := Option.map (fun on_queue -> on_queue ()) on_queue;
-               Ok (Eio.Promise.await promise))
+               Ok
+                 (ticket.wait ~on_queue:(fun () ->
+                    finish := Option.map (fun on_queue -> on_queue ()) on_queue)))
            with
            | Ok () -> Ok !finish
            | Error `Timeout ->
-             (match leave_or_own t waiter with
+             (match ticket.leave () with
               | `Left_queue ->
                 Option.iter (fun finish -> finish Wait_expired) !finish;
                 Error `Permit_wait_expired
@@ -185,7 +334,7 @@ let acquire_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t =
                    is over and the slot is this caller's. *)
                 Ok !finish)
            | exception exn ->
-             (match leave_or_own t waiter with
+             (match ticket.leave () with
               | `Left_queue -> ()
               | `Owns_slot -> release_slot t);
              raise exn))
@@ -218,11 +367,13 @@ let with_permit_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t f =
 (* A slot is free here on the terms [request_slot] takes one at once, so a
    request taken here never passes a waiter. Nothing is queued when there is
    none. *)
-let try_acquire t =
-  Stdlib.Mutex.protect t.mutex (fun () ->
-    let free = Seat_order_laws.seat_is_free t.seats in
-    if free then t.seats <- Seat_order_laws.take_free_seat t.seats;
-    free)
+let try_acquire = function
+  | Borrowed lender -> lender.ask_free ()
+  | Own t ->
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      let free = Seat_order_laws.seat_is_free t.seats in
+      if free then t.seats <- Seat_order_laws.take_free_seat t.seats;
+      free)
 ;;
 
 (* The wait's finisher runs as the slot is granted. A raise from it hands the
@@ -247,13 +398,22 @@ type snapshot =
   ; queue_length : int
   }
 
+let snapshot_here = function
+  | Borrowed _ -> None
+  | Own t ->
+    let seats, max_slots =
+      Stdlib.Mutex.protect t.mutex (fun () -> t.seats, t.max_slots)
+    in
+    Some
+      { max_slots
+      ; active = seats.Seat_order_laws.held
+      ; available = Int.max 0 (seats.allowance - seats.held)
+      ; queue_length = Seat_order_laws.waiting_count seats
+      }
+;;
+
 let snapshot t =
-  let { Seat_order_laws.allowance; held; _ } as seats =
-    Stdlib.Mutex.protect t.mutex (fun () -> t.seats)
-  in
-  { max_slots = allowance
-  ; active = held
-  ; available = Int.max 0 (allowance - held)
-  ; queue_length = Seat_order_laws.waiting_count seats
-  }
+  match snapshot_here t with
+  | Some snapshot -> snapshot
+  | None -> raise Slots_held_elsewhere
 ;;

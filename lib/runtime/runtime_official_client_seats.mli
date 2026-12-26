@@ -16,3 +16,9 @@ val publish : (string * int) list -> unit
 
 val scheduler : provider_id:string -> Llm_provider.Slot_scheduler.t option
 (** The account's scheduler, or [None] when no publish named the account. *)
+
+val borrow_from : (string -> Llm_provider.Slot_scheduler.lender) -> unit
+(** From now on the seats of each account, given by its provider id, are
+    borrowed from the process that counts them. A number published here says
+    only that the account has seats.
+    @raise Invalid_argument if this process counted slots before. *)

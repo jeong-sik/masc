@@ -538,6 +538,12 @@
  (modules test_slot_scheduler_priority)
  (libraries agent_core_test_deps llm_provider alcotest eio.mock))
 
+; Slots that another process holds or counts.
+(test
+ (name test_slot_scheduler_held_elsewhere)
+ (modules test_slot_scheduler_held_elsewhere)
+ (libraries agent_core_test_deps llm_provider alcotest eio.mock))
+
 ; Changing a scheduler's allowance while slots are held and waiters queue.
 (test
  (name test_slot_scheduler_reconfigure)

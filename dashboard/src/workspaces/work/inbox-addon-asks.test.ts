@@ -55,7 +55,7 @@ afterEach(() => {
 })
 
 it('opens the exact design board from the shell without reading observations or offering a blind answer', async () => {
-  render(html`<${StudyHost} />`)
+  renderInShell(html`<${StudyHost} />`)
   const link = await screen.findByRole('link', { name: '그림 보고 고르기' })
   expect(link.getAttribute('href')).toBe(`#${designAskLink('studio', 'slow-bread:3')}`)
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull()

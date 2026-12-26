@@ -38,11 +38,11 @@ export function StudyHost() {
         </span>
         ${open.length > 1 && html`<a href=${`#${inboxItemPath('addon_ask', addonAskKey(ask))}`}>전체 ${open.length}</a>`}
         <button type="button" className="btn-ghost" onClick=${() => deferQuestion(ask)}>나중에</button>
-        ${board ? html`
-          <a className="btn-primary" aria-disabled=${!fresh} href=${fresh ? `#${board.path}` : undefined}>${board.label}</a>
+        ${board && fresh ? html`
+          <a className="btn-primary" href=${`#${board.path}`}>${board.label}</a>
         ` : html`
           <button type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending} onClick=${() => openQuestion(ask)}>
-            ${studyButton(ask)}
+            ${board ? board.label : studyButton(ask)}
           </button>
         `}
       </div>

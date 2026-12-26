@@ -206,19 +206,7 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
       }
     }
   }
-  // A review row can name the first response while the judgment graded
-  // the last. Use the response and lesson from that exact attempt.
-  const judged = new Map<string, Feedback>()
-  const identity = (entry: Feedback) => JSON.stringify([entry.item, entry.judgmentId])
-  for (const entry of answers) {
-    if (entry.judgmentId !== null) judged.set(identity(entry), entry)
-  }
-  const cards = review.map(entry => {
-    const attempt = entry.judgmentId === null ? undefined : judged.get(identity(entry))
-    if (!attempt) return entry
-    return { ...entry, response: attempt.response, expected: attempt.expected, explanation: attempt.explanation }
-  })
-  return { rounds, answers: answers.sort((a, b) => b.at - a.at), review: cards, measures, periods,
+  return { rounds, answers: answers.sort((a, b) => b.at - a.at), review, measures, periods,
     topics: topics.sort((a, b) => b.open - a.open || b.misses - a.misses), latestSession }
 }
 

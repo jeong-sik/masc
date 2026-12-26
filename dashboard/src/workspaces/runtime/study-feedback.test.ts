@@ -28,6 +28,9 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(results.review.find(item => item.item === 'twice-judged')).toMatchObject({
     verdict: 'incorrect', response: 'Facts', expected: null, explanation: null, rationale: 'facts only',
   })
+  expect(results.review.find(item => item.item === 'twice')).toMatchObject({
+    verdict: 'incorrect', response: 'Plans', expected: ['Facts'],
+  })
   const amended = rows.map((row) => {
     if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
     return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }
@@ -81,6 +84,8 @@ it('restricts practice to the chosen topic and reopens an amended result with it
   press('기억났어요')
   expect(progress.value).toBe(1)
   press('답과 근거 보기')
+  expect(view.getByText('Plans', { selector: 'dd' })).toBeTruthy()
+  expect(view.getByText('Facts', { selector: 'dd' })).toBeTruthy()
   const updated = { ...data, review: data.review.map(card => ({ ...card, judgmentId: 'amended' })) }
   view.rerender(html`<${StudyFeedback} data=${updated} askId=${null} onLeave=${leave} />`)
   expect(progress.value).toBe(0)

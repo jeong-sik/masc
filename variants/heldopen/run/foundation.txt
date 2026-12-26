@@ -1,0 +1,4 @@
+foundation usual-rows "rows that many pages have, to see where their words are cut"
+screen = 390px..1440px
+colour
+  paper = #ffffff   because the rows are looked at, not the colours

@@ -75,7 +75,7 @@ val declared_root_write_gate_input :
   mode:Keeper_tool_write_mode.t ->
   content_source:Keeper_write_content.t ->
   content:string ->
-  patch:Keeper_tool_filesystem_remote_write.patch_request option ->
+  patch:Keeper_tool_patch.operation option ->
   Yojson.Safe.t
 (** The [filesystem_write] Gate input for a write to an endpoint path under a
     declared root (#38593). Its effect names the operation as a host write

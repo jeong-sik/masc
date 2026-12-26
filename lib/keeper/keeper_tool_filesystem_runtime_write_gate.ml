@@ -146,25 +146,9 @@ let file_write_gate_input
       ~requested_target
       ~content
       ?content_source
-      ?old_string
-      ?new_string
-      ?replace_all
-      ?insert_before_line
-      ?insert_text
+      ?patch
       ()
   =
-  let optional_string name = function
-    | None -> []
-    | Some value -> [ name, `String value ]
-  in
-  let optional_bool name = function
-    | None -> []
-    | Some value -> [ name, `Bool value ]
-  in
-  let optional_int name = function
-    | None -> []
-    | Some value -> [ name, `Int value ]
-  in
   `Assoc
     ([ "effect", effect_json
      ; "requested_target", `String requested_target
@@ -172,11 +156,7 @@ let file_write_gate_input
      @ Keeper_write_content.fields (match content_source with
          | Some source -> source
          | None -> Keeper_write_content.Text content)
-     @ optional_string "old_string" old_string
-     @ optional_string "new_string" new_string
-     @ optional_bool "replace_all" replace_all
-     @ optional_int "insert_before_line" insert_before_line
-     @ optional_string "insert_text" insert_text)
+     @ Option.fold ~none:[] ~some:Keeper_tool_patch.args_of_operation patch)
 ;;
 
 let decide_file_write
@@ -244,7 +224,7 @@ let declared_root_write_gate_input
       ~mode
       ~content_source
       ~content
-      ~(patch : Keeper_tool_filesystem_remote_write.patch_request option)
+      ~(patch : Keeper_tool_patch.operation option)
   =
   let effect_json =
     `Assoc
@@ -258,9 +238,7 @@ let declared_root_write_gate_input
   in
   match patch with
   | None -> file_write_gate_input ~effect_json ~requested_target ~content ~content_source ()
-  | Some { old_string; new_string; replace_all } ->
-    file_write_gate_input ~effect_json ~requested_target ~content ~old_string ~new_string
-      ~replace_all ()
+  | Some patch -> file_write_gate_input ~effect_json ~requested_target ~content ~patch ()
 ;;
 
 let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate_grant

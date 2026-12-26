@@ -10,19 +10,13 @@
     {!declared_root_writes} whether such a path is written and, if so, which
     Gate decides it. *)
 
-type patch_request =
-  { old_string : string
-  ; new_string : string
-  ; replace_all : bool
-  }
-
 type authorize_declared_root =
   endpoint:Exec_ssh_endpoint.t
   -> requested_target:string
   -> mode:Keeper_tool_write_mode.t
   -> content_source:Keeper_write_content.t
   -> content:string
-  -> patch:patch_request option
+  -> patch:Keeper_tool_patch.operation option
   -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
@@ -40,7 +34,10 @@ type declared_root_writes =
   | Replay_declared_root of
       { endpoint_matches : Exec_ssh_endpoint.t -> bool
       ; patch_source_matches :
-          endpoint:Exec_ssh_endpoint.t -> requested_target:string -> patch:patch_request -> bool
+          endpoint:Exec_ssh_endpoint.t
+          -> requested_target:string
+          -> patch:Keeper_tool_patch.operation
+          -> bool
       ; authorize : authorize_declared_root
       }
       (** Execute only the approved declared-root effect. The Keeper-tree

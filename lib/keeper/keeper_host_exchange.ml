@@ -32,6 +32,33 @@ let valid_component name =
 
 let valid_leaf name = valid_component name && not (Fs_compat.is_unpublished_write_name name)
 
+(* Git starts the programs that the settings of a repository name. A file
+   [.git] leads git to the settings of another folder, and a file [HEAD] makes
+   its own folder a repository. A volume may ignore letter case, and HFS+ also
+   ignores the invisible letters below, as git does when it checks a name. *)
+let steers_git name =
+  let visible = Buffer.create (String.length name) in
+  let rec read index =
+    if index < String.length name
+    then (
+      let decoded = String.get_utf_8_uchar name index in
+      let letter = Uchar.utf_decode_uchar decoded in
+      (match Uchar.to_int letter with
+       | 0x200C | 0x200D | 0x200E | 0x200F | 0x202A | 0x202B | 0x202C | 0x202D | 0x202E
+       | 0x206A | 0x206B | 0x206C | 0x206D | 0x206E | 0x206F | 0xFEFF -> ()
+       | _ -> Buffer.add_utf_8_uchar visible letter);
+      read (index + Uchar.utf_decode_length decoded))
+  in
+  read 0;
+  match String.lowercase_ascii (Buffer.contents visible) with
+  | ".git" | "head" -> true
+  | _ -> false
+
+let is_repository dir =
+  match Eio.Path.kind ~follow:false Eio.Path.(dir / "HEAD") with
+  | `Regular_file | `Symbolic_link | `Unknown -> true
+  | `Not_found | `Directory | `Fifo | `Socket | `Character_special | `Block_device -> false
+
 let error_code = function
   | Storage_error Keeper_storage.Denied -> "not_allowed"
   | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
@@ -45,7 +72,9 @@ let error_code = function
 ;;
 
 let error_message = function
-  | Invalid_name -> "Choose one file name. Use directory for a shared subfolder."
+  | Invalid_name ->
+      "Choose one file name. Use directory for a shared subfolder. A file named .git or HEAD \
+       cannot be written, nor any file in a folder where git keeps a repository, such as project/.git."
   | Unavailable -> "The host folder is unavailable. Check its owner and permissions on the host."
   | Unsupported_file ->
       "The file is missing or unsupported. Check the folder and file name. \
@@ -178,8 +207,9 @@ let owned_directory (st : Eio.File.Stat.t) =
   st.kind = `Directory && st.uid = Int64.of_int (Unix.geteuid ()) && st.perm land 0o022 = 0
 
 (* Open one directory at a time. Compare each held capability with the
-   no-follow observation, including the registration at the root. *)
-let with_shared_dir ~root_dir ~stat directory ~detached use =
+   no-follow observation, including the registration at the root. A write stays
+   out of every folder in which git keeps a repository. *)
+let with_shared_dir ~access ~root_dir ~stat directory ~detached use =
   match Fs_compat.get_fs_opt () with
   | None -> Error Unavailable
   | Some fs ->
@@ -195,6 +225,10 @@ let with_shared_dir ~root_dir ~stat directory ~detached use =
           let held = Eio.Path.stat ~follow:true dir in
           if not (owned_directory held && held.dev = dev && held.ino = ino)
           then Error Unavailable else
+          let* () = match access with
+            | Keeper_storage.Read_write when is_repository dir -> Error Invalid_name
+            | Read_write | Read -> Ok ()
+          in
           let* result = match rest with
             | [] -> use fs dir held
             | name :: tail ->
@@ -213,7 +247,7 @@ let with_shared_dir ~root_dir ~stat directory ~detached use =
 let shared_incoming (binding : Keeper_storage.binding) directory ~max_bytes =
   match binding.target with
   | Keeper_storage.Local_target { directory = root_dir; stat } ->
-      with_shared_dir ~root_dir ~stat directory ~detached:Unavailable @@ fun _ dir _ ->
+      with_shared_dir ~access:Read ~root_dir ~stat directory ~detached:Unavailable @@ fun _ dir _ ->
       let classify name acc =
         if not (valid_leaf name) then acc else
         let skip () = {acc with unavailable = name :: acc.unavailable} in
@@ -287,6 +321,7 @@ let send_private t ~name ~content =
       with_private_child state dirname @@ fun exchange ->
       with_private_child exchange t.keeper @@ fun room ->
       with_private_child room "from-keeper" @@ fun outbox ->
+      if is_repository outbox then Error Invalid_name else
       let held = Eio.Path.stat ~follow:true outbox in
       let directory = Filename.concat t.directory "from-keeper" in
       let existing () =
@@ -303,7 +338,7 @@ let send_private t ~name ~content =
     with Eio.Io _ -> Error Unavailable
 
 let send folder ~name ~content =
-  if not (valid_leaf name) then Error Invalid_name else
+  if not (valid_leaf name) || steers_git name then Error Invalid_name else
   match folder with
   | Exchange t -> send_private t ~name ~content
   | Storage {binding = {access = Read; _}; _} -> Error (Storage_error Denied)
@@ -320,7 +355,8 @@ let send folder ~name ~content =
               even for distinct new names. Wait on that same identity, without
               creating a sidecar in the shared folder or holding it open. *)
            let* fs, parent =
-             with_shared_dir ~root_dir ~stat directory ~detached:Unavailable (fun fs _ held -> Ok (fs, held))
+             with_shared_dir ~access:Read_write ~root_dir ~stat directory ~detached:Unavailable
+               (fun fs _ held -> Ok (fs, held))
            in
            let key = Filename.concat Filename.dir_sep
                (Printf.sprintf "keeper-storage:%Ld:%Ld" parent.dev parent.ino) in
@@ -331,7 +367,8 @@ let send folder ~name ~content =
              let with_outbox write =
                (* Resolve again after both waits. A sync client may have moved
                   the directory or put another one under the same name. *)
-               with_shared_dir ~root_dir ~stat directory ~detached:Publication_uncertain @@ fun _ outbox held ->
+               with_shared_dir ~access:Read_write ~root_dir ~stat directory ~detached:Publication_uncertain
+               @@ fun _ outbox held ->
                if held.dev = parent.dev && held.ino = parent.ino then write outbox
                else Error Unavailable
              in

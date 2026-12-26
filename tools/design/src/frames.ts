@@ -2,7 +2,7 @@
 // a screen that wide, "1080x1350" a poster, card or slide of that size.
 import type { Frame } from './eyes/look.ts'
 
-const WRITTEN = /^(\d{2,4})(?:x(\d{2,5}))?( dark)?$/
+const WRITTEN = /^([1-9]\d{1,3})(?:x([1-9]\d{1,4}))?( dark)?$/
 const PHONE = 700, PHONE_HEIGHT = 844, DESK_HEIGHT = 900
 
 export function readFrame(text: string): Frame | undefined {

@@ -1,10 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, mkdir, copyFile, symlink, rename, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, readdir, mkdir, copyFile, symlink, rename, rm } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+
+test('the installed revision follows a change to a stylesheet imported by the Studio page', async t => {
+  const repo = fileURLToPath(new URL('../../../', import.meta.url))
+  const root = await mkdtemp(join(tmpdir(), 'masc-music-revision-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const copy = async path => {
+    const to = join(root, path)
+    await mkdir(dirname(to), { recursive: true })
+    await copyFile(join(repo, path), to)
+  }
+  const script = 'scripts/install-alphatex.sh'
+  for (const path of [script, 'tools/vst/host.py', 'tools/vst/requirements.lock', 'dashboard/src/lib/sse-wire.mjs',
+    'tools/alphatex/package.json', 'tools/alphatex/pnpm-lock.yaml', 'tools/alphatex/pnpm-workspace.yaml',
+    'tools/alphatex/native/Info.plist']) await copy(path)
+  for (const folder of ['tools/alphatex', 'tools/alphatex/native', 'tools/alphatex/studio-web']) {
+    for (const file of await readdir(join(repo, folder), { withFileTypes: true })) {
+      if (file.isFile() && /\.(mjs|py|swift|css)$/.test(file.name)) await copy(join(folder, file.name))
+    }
+  }
+  const revision = folder => {
+    const result = spawnSync('sh', [join(folder, script), '--revision'], { encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  const installed = revision(repo)
+  assert.equal(revision(root), installed)
+  await appendFile(join(root, 'tools/alphatex/studio-web/score-surface.css'), '\n.ms-sheet { color: navy }\n')
+  assert.notEqual(revision(root), installed)
+})
 
 // Exercise copied runtime modules, rather than a checkout import or a text
 // assertion that a particular filename appears in the installer.

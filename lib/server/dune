@@ -296,11 +296,11 @@
   ../../tools/alphatex/pnpm-lock.yaml
   ../../tools/alphatex/pnpm-workspace.yaml
   ../../tools/alphatex/native/Info.plist
-  ../../tools/alphatex/studio-web/studio.css
   (glob_files ../../tools/alphatex/*.mjs)
   (glob_files ../../tools/alphatex/*.py)
   (glob_files ../../tools/alphatex/native/*.swift)
   (glob_files ../../tools/alphatex/studio-web/*.mjs)
+  (glob_files ../../tools/alphatex/studio-web/*.css)
   ../../tools/vst/host.py
   ../../tools/vst/requirements.lock
   ../../dashboard/src/lib/sse-wire.mjs)

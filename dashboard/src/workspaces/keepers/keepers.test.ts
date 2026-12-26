@@ -73,7 +73,7 @@ import {
   formatContextDetail,
   observeRosterContextPct,
 } from './keeper-roster-view'
-import { APPROVAL_WORDS, decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { APPROVAL_WORDS, decodeToolApprovalModes, toolApprovalModeOf } from './keeper-tool-approval-modes'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
@@ -5016,6 +5016,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper({ phase, paused, keepalive_running: false, status: 'offline', health: 'offline' })
     const writes: { path: string; body: unknown }[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (graphqlOperation(String(input), init) === 'KeeperToolApprovalModesQuery') {
+        return Response.json({
+          data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
+        })
+      }
       if (init?.method === 'POST') {
         writes.push({ path: String(input), body: JSON.parse(String(init.body)) })
       }
@@ -5025,14 +5030,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(
       html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refreshed} onDeleted=${vi.fn()} />`,
     )
+    // Even when no action is offered, let the header's mount read finish.
+    await waitFor(() => expect(toolApprovalModeOf(keeper.name)).toBe('auto'))
+    expect(writes).toEqual([])
+    expect(refreshed).not.toHaveBeenCalled()
     const actions = ['start', 'resume', 'pause'] as const
     const offered = actions.filter(kind => view.queryByRole('button', { name: resolveCopy(KEEPER_ACTION[kind]) }) !== null)
     expect(offered).toEqual(action === null ? [] : [action])
-    if (action === null) {
-      expect(writes).toEqual([])
-      expect(refreshed).not.toHaveBeenCalled()
-      return
-    }
+    if (action === null) return
     fireEvent.click(view.getByRole('button', { name: resolveCopy(KEEPER_ACTION[action]) }))
     await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1))
     const path = `/api/v1/keepers/${encodeURIComponent(keeper.name)}`

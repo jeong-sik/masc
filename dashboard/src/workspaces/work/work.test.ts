@@ -4907,7 +4907,7 @@ describe('workspaces/work', () => {
     })
   })
 
-  it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
+  it('Task and schedule rows switch the active pane from the list to detail', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4947,6 +4947,11 @@ describe('workspaces/work', () => {
     // The first task is selected on load, and the list is what a reader gets.
     expect(paneNames()).toEqual(['Task 목록', 'Task 상세'])
     expect(shownPane()).toBe('master')
+    expect(firstRow().textContent).toContain('First task')
+
+    firstRow().click()
+    await flushUi(2)
+    expect(shownPane()).toBe('detail')
 
     // Switching tabs starts on the list even when the first schedule is already selected.
     await openWorkTab('schedules')

@@ -166,6 +166,25 @@ line keeps the removed fact with the operator's name and reason, and unscoped
 journal, activity, and search projections omit it as they omit current personal
 facts.
 
+The correction boundary (`POST /api/v1/keepers/:name/memory/corrections`) has
+the access rule of the batch cleanup. It accepts exactly `plan_id`, `memory_id`,
+and `claim`, and replaces the text of one ordinary fact. It is one direct
+`Supersede` by the operator who asked, on the trace `plan_id`. One commit adds
+the corrected fact and removes the old one as `Superseded_by` it, so the log
+keeps both texts. The category stays, and so does the basis of an observed
+fact. A derived fact becomes observed, because a person states it now. Facts
+that rested on the old text leave in the same commit, and the answer names
+them.
+
+The answer is `corrected`, or `already_corrected` when the old fact is gone and
+the claim is current, so a request whose answer was lost can be sent again. A
+fact that is not current answers 409 with `code=memory_fact_not_current`. A
+claim that is the text of a fact resting on the corrected one answers 409 with
+`code=memory_claim_rests_on_fact`, because Memory would lose both. The text the
+fact already has and a personal identity answer 400. A snapshot that cannot be
+read answers 503 with `code=snapshot_unreadable`. A write the Memory writer does
+not take answers `code=memory_unwritable`, with the identity in `memory_id`.
+
 `GET /api/v1/keepers/:name/memory/personal` is the operator's private read of
 every account's personal facts. It needs an Admin bearer token behind the
 private operator wrapper, refuses a read bound to another workspace, and
@@ -200,8 +219,8 @@ owning `<keeper_name>.memory-log.jsonl` and `<keeper_name>.memory-current.json`.
 Model calls propose structured operations (`Librarian_answer`); the writer
 validates and applies them deterministically, appends one commit line to
 `<keeper_name>.memory-log.jsonl`, and atomically rewrites the current snapshot.
-Direct writes (`keeper_memory_write`, `keeper_memory_retract`, and operator
-cleanup) go through the same single writer. Unmentioned facts are retained
+Direct writes (`keeper_memory_write`, `keeper_memory_retract`, and an operator's
+cleanup and corrections) go through the same single writer. Unmentioned facts are retained
 subject to derivation support; derived facts whose premises disappear are
 removed as `Support_lost` and recorded in `change.invalidated`. No priority
 score, recency rule, or silent eviction heuristic decides which memories

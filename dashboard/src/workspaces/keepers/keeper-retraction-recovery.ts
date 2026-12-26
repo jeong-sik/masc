@@ -7,25 +7,26 @@ export type RetractionRecovery =
   | { readonly kind: 'append_unconfirmed' }
   | { readonly kind: 'snapshot_pending'; readonly revision: number; readonly commitSeq: number }
 
-const common = [
-  'ok', 'code', 'unwritable', 'keeper', 'plan_id', 'stopped_at_memory_id',
-  'retractions', 'effect_disposition', 'what_committed',
+const shared = [
+  'ok', 'code', 'unwritable', 'keeper', 'plan_id', 'effect_disposition', 'what_committed',
 ]
 
 function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-// Both forms post a single fact. The status alone carries no evidence.
-export function readRetractionRecovery(
-  error: ApiError, keeper: string, planId: string, memoryId: string,
+// The status alone carries no evidence. `own` names the fields only this
+// write's receipt has, and `namesFact` holds them to the fact it was sent for.
+function readRecovery(
+  error: ApiError, keeper: string, planId: string,
+  own: readonly string[], namesFact: (row: Record<string, unknown>) => boolean,
 ): RetractionRecovery | null {
   const row = error.body
   if (error.kind !== 'server' || error.status !== 503 || !isRecord(row)
     || row.ok !== false || row.code !== 'memory_unwritable'
-    || row.keeper !== keeper || row.plan_id !== planId || row.stopped_at_memory_id !== memoryId
-    || !Array.isArray(row.retractions) || row.retractions.length !== 0
+    || row.keeper !== keeper || row.plan_id !== planId || !namesFact(row)
     || typeof row.what_committed !== 'string' || row.what_committed.trim() === '') return null
+  const common = [...shared, ...own]
   const exact = (names: readonly string[]) =>
     names.length === Object.keys(row).length && names.every(key => Object.hasOwn(row, key))
   if (row.unwritable === 'append_unconfirmed' && row.effect_disposition === 'effect_outcome_unknown'
@@ -37,10 +38,25 @@ export function readRetractionRecovery(
   return null
 }
 
+// Both retraction forms post a single fact.
+export function readRetractionRecovery(
+  error: ApiError, keeper: string, planId: string, memoryId: string,
+): RetractionRecovery | null {
+  return readRecovery(error, keeper, planId, ['stopped_at_memory_id', 'retractions'], row =>
+    row.stopped_at_memory_id === memoryId && Array.isArray(row.retractions) && row.retractions.length === 0)
+}
+
+export function readCorrectionRecovery(
+  error: ApiError, keeper: string, planId: string, memoryId: string,
+): RetractionRecovery | null {
+  return readRecovery(error, keeper, planId, ['memory_id'], row => row.memory_id === memoryId)
+}
+
+// One receipt stands for a retraction or a correction.
 export function recoveryMessage(receipt: RetractionRecovery): string {
   return receipt.kind === 'snapshot_pending'
-    ? `저널 ${receipt.commitSeq}에 철회가 기록됐습니다. 다시 철회하지 마세요. 스냅샷 버전 ${receipt.revision} 복구 후 다시 읽으세요.`
-    : '철회 여부를 확인하지 못했습니다. 저장소를 복구한 뒤 저널에서 결과를 확인하세요.'
+    ? `저널 ${receipt.commitSeq}에 변경이 기록됐습니다. 같은 요청을 다시 보내지 마세요. 스냅샷 버전 ${receipt.revision} 복구 후 다시 읽으세요.`
+    : '변경이 기록됐는지 확인하지 못했습니다. 저장소를 복구한 뒤 저널에서 결과를 확인하세요.'
 }
 
 // The two forms have separate GETs. Refreshing one cannot make the other
@@ -49,6 +65,7 @@ type View = 'personal' | 'ordinary'
 
 // A POST belongs to the session, even if the submitting tab unmounts.
 // Claim synchronously, then install recovery evidence before releasing.
+// A correction writes to the same Memory, so it takes the same ticket.
 const inFlight = signal<ReadonlyMap<string, symbol>>(new Map())
 
 export function retractionInFlight(keeper: string) {

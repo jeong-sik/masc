@@ -1,0 +1,335 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeeperMemoryFactsGqlUrl,
+  isKeeperMemoryInternalsGqlUrl,
+  isKeeperMemoryJournalGqlUrl,
+  keeperMemoryFactsFromLegacy,
+  keeperMemoryInternalsFromLegacy,
+  keeperMemoryJournalFromLegacy,
+} from '../../test-support/keeper-memory-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import { postKeeperMemoryCorrection } from './keeper-memory-actions-api'
+import { KeeperMemoryTab } from './keeper-memory-tab'
+import { requireRecovery } from './keeper-retraction-recovery'
+
+const KEEPER = 'sample-keeper'
+const VERIFY = '저널 확인 후 일반 기억 다시 읽기'
+const digest = (hex: string) => `sha256:${hex.repeat(64)}`
+
+interface Correction { readonly plan_id: string; readonly memory_id: string; readonly claim: string }
+/** What the server holds. A test moves it on when its server commits. */
+interface Memory { revision: number; facts: readonly unknown[] }
+
+const fact = (hex: string, claim: string, basis?: unknown) => ({
+  memory_id: digest(hex), claim, category: 'lesson', first_seen: 100, last_seen: 300, basis,
+})
+
+/** One derivation for each list of premises. */
+const drawnFrom = (...derivations: string[][]) => ({
+  kind: 'derived',
+  derivations: derivations.map((premises, index) => ({ rule_id: `rule-${index}`, premise_ids: premises.map(digest) })),
+})
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+const corrected = ({ plan_id, memory_id }: Correction) => json({
+  ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: digest('b'), outcome: 'corrected',
+  revision: 8, removed_memory_ids: [memory_id], support_invalidations: [],
+})
+
+/** Returns the corrections the page sent. `answer` is told how many that makes. */
+function serve(
+  memory: Memory,
+  answer: (correction: Correction, count: number) => Response | Promise<Response>,
+  captures: unknown = {},
+) {
+  const sent: Correction[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith(`/keepers/${KEEPER}/memory/corrections`)) {
+      const correction = JSON.parse(String(init?.body)) as Correction
+      sent.push(correction)
+      return answer(correction, sent.length)
+    }
+    if (isKeeperMemoryFactsGqlUrl(url)) {
+      return json(keeperMemoryFactsFromLegacy({
+        ordinary: { present: true, revision: memory.revision, facts: memory.facts }, source_bound: { present: false },
+      }, KEEPER))
+    }
+    if (isKeeperMemoryJournalGqlUrl(url)) return json(keeperMemoryJournalFromLegacy({ returned: 0, entries: [] }, KEEPER))
+    if (isKeeperMemoryInternalsGqlUrl(url)) return json(keeperMemoryInternalsFromLegacy({}, KEEPER))
+    if (url.includes('/prompt-captures')) return json(captures)
+    return json({})
+  }))
+  return sent
+}
+
+const openTab = () =>
+  render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
+
+async function openForm(claim: string) {
+  const view = openTab()
+  fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
+  const table = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
+  const correct = async (held: string) => {
+    const row = (await table.findByText(held)).closest('tr')
+    fireEvent.click(within(row!).getByRole('button', { name: '고치기' }))
+  }
+  await correct(claim)
+  const form = () => within(view.getByRole('dialog', { name: '기억 고치기' }))
+  const field = () => form().getByLabelText('기억 내용') as HTMLTextAreaElement
+  return {
+    view,
+    table,
+    correct,
+    form,
+    field,
+    type: (text: string) => { fireEvent.input(field(), { target: { value: text } }) },
+    button: (name: string | RegExp) => form().getByRole('button', { name }) as HTMLButtonElement,
+    closed: () => waitFor(() => expect(view.queryByRole('dialog')).toBeNull()),
+  }
+}
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  resourceCache.clearAll()
+  authSession.value = makeSignedInSession({ role: 'admin' })
+})
+
+afterEach(() => {
+  cleanup()
+  // A write in flight and a pending recovery belong to the session.
+  bumpSessionEpoch()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('correcting a memory', () => {
+  it('sends the typed text once, closes and shows what Memory holds now', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const sent = serve(memory, async (correction) => {
+      await held
+      memory.revision = 8
+      memory.facts = [fact('b', correction.claim)]
+      return corrected(correction)
+    })
+    const page = await openForm('The key is in the vault.')
+    expect(page.field().value).toBe('The key is in the vault.')
+    expect(page.button('저장').disabled).toBe(true)
+
+    page.type('  The key is in the team vault.\n')
+    const save = page.button('저장')
+    await act(async () => { save.click(); save.click() })
+    await waitFor(() => expect(sent).toHaveLength(1))
+    release()
+
+    await page.closed()
+    await page.table.findByText('The key is in the team vault.')
+    expect(page.table.queryByText('The key is in the vault.')).toBeNull()
+    expect(sent).toEqual([
+      { plan_id: expect.any(String), memory_id: digest('a'), claim: 'The key is in the team vault.' },
+    ])
+  })
+
+  it('opens on the memory that is being read', async () => {
+    const entry = {
+      turn_ref: 'run#3', trace_id: 'run', absolute_turn: 3, captured_at: 100, ordinary_memory_ids: [digest('b')],
+      block_count: 0, total_block_bytes: 0, assembled_bytes: 0, has_assembled: false,
+      has_system_prompt: false, system_prompt_bytes: 0, blocks: [],
+    }
+    serve(
+      { revision: 7, facts: [fact('a', 'Not in that turn.'), fact('b', 'Read in turn 3.')] },
+      corrected,
+      { schema: 'masc.prompt-capture-index.v1', keeper: KEEPER, count: 1, skipped_rows: 0, entries: [entry] },
+    )
+    const view = openTab()
+    const reader = within(view.getByRole('region', { name: '기억과 대화' }))
+    fireEvent.click(await reader.findByRole('button', { name: '고치기' }))
+    const field = within(view.getByRole('dialog', { name: '기억 고치기' })).getByLabelText('기억 내용')
+    expect((field as HTMLTextAreaElement).value).toBe('Read in turn 3.')
+  })
+
+  it('names the memories that leave with the old text, and no other', async () => {
+    serve({
+      revision: 7,
+      facts: [
+        fact('a', 'Builds run on the old host.'),
+        fact('b', 'Caches live on the old host.', drawnFrom(['a'])),
+        fact('c', 'Cache cleanup runs there.', drawnFrom(['b'])),
+        fact('d', 'Builds are slow on Mondays.', drawnFrom(['a'], ['e'])),
+        fact('e', 'Monday builds were timed.'),
+      ],
+    }, corrected)
+    const page = await openForm('Builds run on the old host.')
+    expect(page.form().getAllByRole('listitem').map((item) => item.textContent).sort())
+      .toEqual(['Cache cleanup runs there.', 'Caches live on the old host.'])
+  })
+
+  it('repeats the same request after a lost answer', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
+    const sent = serve(memory, (correction, count) => {
+      if (count === 1) {
+        memory.revision = 8
+        memory.facts = [fact('b', correction.claim)]
+        throw new TypeError('connection reset')
+      }
+      const { plan_id, memory_id } = correction
+      return json({
+        ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: digest('b'), outcome: 'already_corrected',
+      })
+    })
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is in the team vault.')
+    fireEvent.click(page.button('저장'))
+    await page.form().findByRole('alert')
+    expect(page.field().value).toBe('The key is in the team vault.')
+
+    fireEvent.click(page.button('저장'))
+    await page.closed()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+  })
+
+  it('sends nothing more until the recovery of a committed correction was read', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
+    const sent = serve(memory, ({ plan_id, memory_id }) => json({
+      ok: false, code: 'memory_unwritable', unwritable: 'snapshot_pending', keeper: KEEPER, plan_id, memory_id,
+      effect_disposition: 'proven_post_effect', what_committed: 'diagnostic only', commit_seq: 9, revision: 8,
+    }, 503))
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is in the team vault.')
+    fireEvent.click(page.button('저장'))
+    await page.form().findByRole('alert')
+    expect(page.field().value).toBe('The key is in the team vault.')
+    expect(page.button('저장').disabled).toBe(true)
+    await page.view.findByRole('button', { name: VERIFY })
+
+    fireEvent.click(page.button('그만두기'))
+    fireEvent.click(page.view.getByRole('button', { name: '기억 읽기로' }))
+    const verify = page.view.getByRole('button', { name: VERIFY })
+    expect(page.view.queryByRole('button', { name: 'The key is in the vault.' })).toBeNull()
+
+    memory.revision = 8
+    memory.facts = [fact('b', 'The key is in the team vault.')]
+    fireEvent.click(verify)
+    await page.view.findByRole('button', { name: 'The key is in the team vault.' })
+    expect(page.view.queryByRole('button', { name: VERIFY })).toBeNull()
+    expect(sent).toHaveLength(1)
+  })
+
+  it('says why it cannot save when a retraction sent earlier needs recovery', async () => {
+    const sent = serve({ revision: 7, facts: [fact('a', 'The key is in the vault.')] }, corrected)
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is in the team vault.')
+    expect(page.form().queryByRole('alert')).toBeNull()
+
+    act(() => { requireRecovery(KEEPER, { kind: 'append_unconfirmed' }) })
+    await page.form().findByRole('alert')
+    fireEvent.click(page.button('저장'))
+    expect(page.field().value).toBe('The key is in the team vault.')
+    expect(sent).toHaveLength(0)
+  })
+
+  it('keeps the typed text and stops when the memory changed meanwhile', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
+    serve(memory, () => {
+      memory.revision = 8
+      memory.facts = [fact('c', 'The key was rotated.')]
+      return json({ error: 'memory is not current', code: 'memory_fact_not_current' }, 409)
+    })
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is in the team vault.')
+    fireEvent.click(page.button('저장'))
+    await page.form().findByRole('alert')
+    await page.table.findByText('The key was rotated.')
+    expect(page.field().value).toBe('The key is in the team vault.')
+    expect(page.button('저장').disabled).toBe(true)
+  })
+
+  it('saves another text after a refused one', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'Builds run on the old host.')] }
+    const sent = serve(memory, (correction, count) => count === 1
+      ? json({ error: 'claim is the text of a memory that rests on this one', code: 'memory_claim_rests_on_fact' }, 409)
+      : corrected(correction))
+    const page = await openForm('Builds run on the old host.')
+    page.type('Caches live on the old host.')
+    fireEvent.click(page.button('저장'))
+    await page.form().findByRole('alert')
+    page.type('Builds run on the new host.')
+    fireEvent.click(page.button('저장'))
+    await page.closed()
+    expect(sent.map(({ claim }) => claim)).toEqual(['Caches live on the old host.', 'Builds run on the new host.'])
+  })
+
+  it('finishes a save whose form was closed and leaves the next form open', async () => {
+    const other = fact('d', 'Tests run at night.')
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.'), other] }
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const sent = serve(memory, async (correction) => {
+      await held
+      memory.revision = 8
+      memory.facts = [fact('b', correction.claim), other]
+      return corrected(correction)
+    })
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is in the team vault.')
+    fireEvent.click(page.button('저장'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    fireEvent.click(page.button('닫기'))
+    await page.correct('Tests run at night.')
+    release()
+
+    await page.table.findByText('The key is in the team vault.')
+    expect(page.field().value).toBe('Tests run at night.')
+  })
+
+  it('closes on Escape only while nothing was typed', async () => {
+    serve({ revision: 7, facts: [fact('a', 'The key is in the vault.')] }, corrected)
+    const page = await openForm('The key is in the vault.')
+    page.type('The key is')
+    fireEvent.keyDown(page.field(), { key: 'Escape' })
+    expect(page.field().value).toBe('The key is')
+    page.type('The key is in the vault.')
+    fireEvent.keyDown(page.field(), { key: 'Escape' })
+    await page.closed()
+  })
+})
+
+describe('the answer to a correction', () => {
+  const ask = (response: Response) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response))
+    return postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: digest('a'), claim: 'A new text.' })
+  }
+
+  it('stays open when nothing says what became of the write', async () => {
+    for (const response of [
+      new Response('Internal Server Error', { status: 500 }),
+      json({ ok: true, keeper: 'another-keeper' }),
+      json({
+        ok: false, code: 'memory_unwritable', unwritable: 'snapshot_pending', effect_disposition: 'proven_post_effect',
+      }, 503),
+    ]) expect(await ask(response)).toEqual({ kind: 'unanswered' })
+  })
+
+  it('is a refusal when the server says why it wrote nothing', async () => {
+    for (const response of [
+      json({
+        ok: false, code: 'memory_unwritable', unwritable: 'keeper_not_registered',
+        keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'),
+      }, 503),
+      json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503),
+      json({ error: 'claim is the text this memory already has', code: 'invalid_request' }, 400),
+    ]) expect((await ask(response)).kind).toBe('refused')
+  })
+})

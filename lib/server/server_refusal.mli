@@ -175,6 +175,11 @@ module Code : sig
     | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
+    | Memory_claim_rests_on_fact
+        (** The text a correction gives is a memory derived from the one it
+            corrects. *)
+    | Memory_fact_not_current
+        (** The memory a correction names is no longer current. *)
     | Memory_unwritable
     | Snapshot_conflict
     | Source_reference_not_current

@@ -172,6 +172,8 @@ module Code = struct
     | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
+    | Memory_claim_rests_on_fact
+    | Memory_fact_not_current
     | Memory_unwritable
     | Snapshot_conflict
     | Source_reference_not_current
@@ -499,6 +501,8 @@ module Code = struct
     | Invalid_expected_snapshot_sha256 -> "invalid_expected_snapshot_sha256"
     | Invalid_keeper_name -> "invalid_keeper_name"
     | Invalid_source_reference -> "invalid_source_reference"
+    | Memory_claim_rests_on_fact -> "memory_claim_rests_on_fact"
+    | Memory_fact_not_current -> "memory_fact_not_current"
     | Memory_unwritable -> "memory_unwritable"
     | Snapshot_conflict -> "snapshot_conflict"
     | Source_reference_not_current -> "source_reference_not_current"
@@ -806,7 +810,10 @@ module Code = struct
     | Invalid_keeper_name
     | Invalid_source_reference -> `Bad_request
     | Working_context_not_found -> `Not_found
-    | Snapshot_conflict | Source_reference_not_current -> `Conflict
+    | Memory_claim_rests_on_fact
+    | Memory_fact_not_current
+    | Snapshot_conflict
+    | Source_reference_not_current -> `Conflict
     | Memory_unwritable | Working_context_store_unavailable -> `Service_unavailable
 
   let memory_act_default_status : memory_act -> Httpun.Status.t = function

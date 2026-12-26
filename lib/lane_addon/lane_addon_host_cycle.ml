@@ -462,31 +462,62 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
      | Error _ -> ());
     result)
 
+type study_address = string * Lane_addon_presentation.study
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;
-  study : (string * Lane_addon_presentation.study) option;
+  study : study_address option;
 }
 
-let installation_questions ~config ~access =
+let with_operator_questions ~config ~access ~hidden read =
   (* A log survives removal and reuse of its declaration id. No event
      records the audience at the time the question was posed. A replacement
      declaration therefore cannot authorize access to the log. *)
   match access with
-  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok []
+  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok hidden
   | Operator_configuration ->
-    Eio_context.run_on_owner_domain (fun () ->
-      let m = Lane_addon_instance.manager config in
-      let store = m.Lane_addon_instance.store in
-      let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
-      let live = Lane_addon_instance.entries m in
-      let study_for id =
-        match List.filter (fun (entry : Lane_addon_instance.entry) ->
-            match entry.configuration with
-            | Some owner -> String.equal owner.id id && not entry.stopping
-                && Lane_addon_visibility.can_read access entry.visibility
-            | None -> false) live with
-        | [entry] -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
-        | [] | _ :: _ :: _ -> None in
-      Ok (List.map (fun (declaration_id, rows) ->
-          {declaration_id; rows; study = study_for declaration_id}) groups))
+    Eio_context.run_on_owner_domain (fun () -> read (Lane_addon_instance.manager config))
+
+let study_for ~access live declaration_id =
+  let belongs (entry : Lane_addon_instance.entry) =
+    match entry.configuration with
+    | Some owner -> String.equal owner.id declaration_id
+        && Lane_addon_visibility.can_read access entry.visibility
+    | None -> false in
+  match List.filter belongs live with
+  | [] | _ :: _ :: _ -> None
+  | [entry] ->
+    match Lane_addon_instance.readiness entry with
+    | Ready _ -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
+    | Unready _ | Gone -> None
+
+let installation_questions ~config ~access =
+  with_operator_questions ~config ~access ~hidden:[] (fun m ->
+    let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows m.store) in
+    let live = Lane_addon_instance.entries m in
+    Ok (List.map (fun (declaration_id, rows) ->
+        {declaration_id; rows; study = study_for ~access live declaration_id}) groups))
+
+type study_status =
+  | Installation of study_address option
+  | Missing_question
+  | Open_question
+  | Withdrawn_question
+  | Answered_question of study_address option
+
+let installation_study ~config ~access ~declaration_id ~ask_id =
+  with_operator_questions ~config ~access ~hidden:Missing_question (fun m ->
+    (* Read the worker after any log I/O. A replacement may have taken
+       over while the owner domain was free to handle another request. *)
+    let current () = study_for ~access (Lane_addon_instance.entries m) declaration_id in
+    match ask_id with
+    | None -> Ok (Installation (current ()))
+    | Some id ->
+      let* question = Lane_addon_instance.offload (fun () ->
+        let* rows = Lane_addon_asks.rows m.store ~declaration_id in
+        Ok (List.assoc_opt id rows)) in
+      Ok (match question with
+        | None -> Missing_question
+        | Some (_, Keeper_ask.Open) -> Open_question
+        | Some (_, Keeper_ask.Withdrawn_because _) -> Withdrawn_question
+        | Some (_, Keeper_ask.Answered_by _) -> Answered_question (current ())))

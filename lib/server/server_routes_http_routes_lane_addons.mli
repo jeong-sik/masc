@@ -117,8 +117,10 @@ val asks_payload :
     false. *)
 
 val handle_asks : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-(** The list route after its read gate. It takes [include_resolved] and the
-    {!live_workspace_precondition} pair, and refuses any other parameter. *)
+(** After the [CanAdmin] gate, return the list above or accept [declaration_id]
+    with optional [ask_id] for just the study address and resolution state.
+    The scoped response never includes question or answer bodies. Both forms
+    accept the {!live_workspace_precondition} pair. *)
 
 val handle_ask_answer :
   principal:Authz_types.Principal.t -> pat_binding:Authz_types.Pat_binding.t ->

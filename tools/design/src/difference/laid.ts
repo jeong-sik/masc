@@ -111,12 +111,34 @@ export function paired(before: readonly Remembered[], after: readonly Remembered
 export const ROOTS = ['html', 'body']
 const SIDES = ['is', 'was'] as const
 
+/**
+ * What holds each of these marks. One can stand at several places, as where a
+ * part shows a slot twice or a browser opens an element again, and then two can
+ * hold each other. The last one on such a way stands in the page itself, so
+ * that whoever goes from one to what holds it comes to an end.
+ */
+function holders(within: ReadonlyMap<string, string | undefined>): ReadonlyMap<string, string> {
+  const held = new Map<string, string>(), met = new Set<string>()
+  for (const mark of within.keys()) {
+    const way = new Set<string>()
+    let at: string | undefined = mark
+    while (at !== undefined && !met.has(at)) {
+      const above: string | undefined = within.get(at)
+      met.add(at)
+      way.add(at)
+      if (above !== undefined && !way.has(above)) held.set(at, above)
+      at = above
+    }
+  }
+  return held
+}
+
 export function laid(before: Remembered, after: Remembered, { to, typed }: Paired): Laid {
   const side = ({ nodes, worn: { looks, dresses }, lined }: Remembered) => {
-    const placed = new Map(nodes.map(n => [n.mark, n]))
+    const placed = new Map(nodes.map(n => [n.mark, n])), held = holders(new Map(Object.entries(looks).map(([mark, look]) => [mark, (placed.get(mark) ?? look.bare)?.within])))
     return new Map(Object.entries(looks).map(([mark, look]): [string, One] => {
-      const node = placed.get(mark), { tag, within } = node ?? look.bare ?? { tag: mark, within: undefined }
-      return [mark, { mark, tag, within, look, dress: dresses[look.dress]!, node, lined: lined[mark] }]
+      const node = placed.get(mark), { tag } = node ?? look.bare ?? { tag: mark }
+      return [mark, { mark, tag, within: held.get(mark), look, dress: dresses[look.dress]!, node, lined: lined[mark] }]
     }))
   }
   const olds = side(before), news = side(after), from = new Map([...to].map(([b, a]) => [a, b])), rooted = ({ mark }: One) => ROOTS.includes(mark)

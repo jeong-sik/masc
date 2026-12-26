@@ -11,7 +11,8 @@ let name_flag =
 
 let instructions_flag =
   let doc =
-    "What this Keeper is for, written verbatim into its TOML declaration."
+    "What this Keeper is for. Required for a new Keeper. Leave empty on an \
+     update to keep its existing instructions."
   in
   Arg.(value & opt string "" & info [ "instructions" ] ~docv:"TEXT" ~doc)
 

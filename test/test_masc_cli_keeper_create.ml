@@ -355,9 +355,25 @@ let test_render_pairs_text_with_an_exit_code () =
   check int "an unreachable server exits one" 1 (code (C.Unreachable "no"))
 ;;
 
+let fill_in_stem entries =
+  let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string C.form_stem) in
+  let replace (key, value) =
+    match List.assoc_opt key entries with
+    | Some text -> key, `String text
+    | None -> key, value
+  in
+  Yojson.Safe.to_string (`Assoc (List.map replace fields))
+;;
+
 (* A form with no name has nothing to address the route with, and the route
    puts the name in the path. *)
 let test_form_without_a_name_is_refused () =
+  let fields = [ "network_mode", "none"; "instructions", "Read the release." ] in
+  check bool "the template cannot pick an existing Keeper" true
+    (Result.is_error (C.declaration_of_form (fill_in_stem fields)));
+  (match C.declaration_of_form (fill_in_stem (("name", "scout") :: fields)) with
+   | Ok (_, target) -> check string "the operator selects the target" "scout" target
+   | Error message -> fail message);
   match
     C.declaration_of_form
       {json|{"sandbox_profile":"docker","network_mode":"inherit"}|json}
@@ -396,7 +412,7 @@ let test_form_without_a_network_mode_is_refused () =
            Keeper_types_profile_sandbox.valid_network_mode_strings)
     [ ( "a form whose network_mode line was deleted"
       , {json|{"name":"scout","sandbox_profile":"docker"}|json} )
-    ; "the stem itself, whose network_mode is blank", C.form_stem
+    ; "a named Keeper still needs an explicit network choice", fill_in_stem [ "name", "scout" ]
     ]
 ;;
 

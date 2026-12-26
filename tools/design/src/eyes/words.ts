@@ -10,6 +10,8 @@ export interface Line {
   readonly row: number
   /** The place of its block. */
   readonly at: string
+  /** That of the element that holds its words. */
+  readonly by: string
   readonly chars: number
   readonly text: string
   /** As it is drawn: a drawing that is shown at half its size halves its letters. */
@@ -161,7 +163,7 @@ export function readWords(tools: Inside): Words {
     const { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
+    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to), h = q.bottom - q.top, y = q.top + scrollY
       // A raised figure or a smaller word goes on with the last row, beside its end. The next line of a text does not, nor does the next of its columns.
@@ -176,7 +178,7 @@ export function readWords(tools: Inside): Words {
       const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
       settings.push(setting); windows.push(open)
       lines.push({
-        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, row: block.rows.length - 1, at,
+        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, row: block.rows.length - 1, at, by,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,

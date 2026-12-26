@@ -2,7 +2,7 @@
 // own runs there, and no timer does: it only reads.
 import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
-import { inside, type Meant } from './inside.ts'
+import { inside } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
@@ -10,7 +10,7 @@ import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Words } from './words.ts'
 
 export type { Area, Box, Control, Figure } from './boxes.ts'
-export type { Meant, Rect } from './inside.ts'
+export type { Rect } from './inside.ts'
 export type { Meeting } from './meetings.ts'
 export type { Block, Line, Point } from './words.ts'
 
@@ -29,8 +29,10 @@ export interface Facts extends Boxes {
   readonly behind: Pattern | undefined
   readonly lines: readonly Line[]
   readonly meetings: readonly Meeting[]
-  /** By the place that a fault names. */
-  readonly meant: Readonly<Record<string, Meant>>
+  /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
+  readonly meant: Readonly<Record<string, readonly string[]>>
+  /** The places where they wrote it. */
+  readonly marked: readonly string[]
   readonly blocks: readonly Block[]
   readonly families: Words['families']
   /** What stands on the page and is in none of the above. */
@@ -47,7 +49,8 @@ export function readPage(mark: string): Facts {
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), meetings, blocks: words.blocks, families: words.families,
     ...boxes, low: Math.max(boxes.low, ...words.lines.filter(l => l.within).map(l => l.view.y + l.view.h)),
-    unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])], meant: tools.meant,
+    unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
+    marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }
 }
 readPage.uses = [inside, setting, readWords, readMeetings, readBoxes, readUnread, patternOf]

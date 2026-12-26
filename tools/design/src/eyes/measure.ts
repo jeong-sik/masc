@@ -1,14 +1,14 @@
 // Measures a drawing for all that every drawing promises. Nothing is judged:
 // every place is handed on with its number.
-import { type Check, CHECKS, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
+import { type Check, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
+import { whyMeant } from './meant.ts'
 import { isBelow, measureWords } from './reading.ts'
 import { measureThings } from './things.ts'
 import { inParts, type Share } from '../share.ts'
 
 export function measure(sight: Sight): Measured[] {
   const { facts, frame, lines, blank } = sight, found: Measured[] = []
-  const kinds = new Map(CHECKS.map(({ check, kind }) => [check, kind]))
-  const meantAt = (check: Check, place: string) => { const said = facts.meant[place]; return said?.kinds.includes(kinds.get(check)!) ? said.why : undefined }
+  const meantAt = (check: Check, place: string) => whyMeant(check, facts.meant[place])
   const note: Notes = Object.assign((check: Check, value: Share, say: string, place: string | undefined, like: string | undefined = place) => {
     const meant = place === undefined ? undefined : meantAt(check, place)
     found.push({ check, value, say, ...(like === undefined ? {} : { like }), ...(meant === undefined ? {} : { meant }) })

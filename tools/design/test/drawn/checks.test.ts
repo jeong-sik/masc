@@ -139,3 +139,14 @@ test('a page that is too wide names the text that makes it so, and not code that
     assert.deepEqual(facts.spilling, ['e4'])
   } finally { await browser.close() }
 })
+
+test('what an author means holds for a part of a line too, and beside what a box around it means', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured, unread } = await see(browser, `<section data-meant="tiny: a stamp"><p data-meant="contrast: pale ink" style="font-size:9px;color:#d8d0c4">A stamp in the corner</p></section>
+      <p>Words with a <span data-meant="Contrast: as if from far away" style="color:#d8d0c4">pale part</span></p><p data-meant="contrast, just so">More words</p>`)
+    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    assert.deepEqual(broken.map(m => m.meant).toSorted(), ['a stamp', 'as if from far away', 'pale ink'])
+    assert.ok(unread.some(u => u.why === 'meant'))
+  } finally { await browser.close() }
+})

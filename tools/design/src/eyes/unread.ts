@@ -2,6 +2,7 @@
 // wrong with it has to know what that was not said of.
 import type { Lettered } from './ink.ts'
 import type { Inside } from './inside.ts'
+import { meantIn } from './meant.ts'
 import type { Facts } from './page.ts'
 import { isInked } from './reading.ts'
 
@@ -13,6 +14,7 @@ const SAYS = [
   ['written', 'words that a style writes'],
   ['framed', 'what a frame shows'],
   ['rest', 'the words after the first 6000 lines'],
+  ['meant', 'what data-meant says without a kind of fault and a reason, as in data-meant="contrast: why"'],
 ] as const
 
 /** Something that was passed over: a line, or an element. */
@@ -37,9 +39,10 @@ const whyNot = (l: Lettered): Unread['why'] | undefined => {
   return l.covered === null ? 'over' : undefined
 }
 /** What a reading had to leave out. */
-export const unreadOf = ({ figures }: Pick<Facts, 'figures'>, lines: readonly Lettered[]): Unread[] => [
+export const unreadOf = ({ figures, marked, meant }: Pick<Facts, 'figures' | 'marked' | 'meant'>, lines: readonly Lettered[]): Unread[] => [
   ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
   ...lines.filter(l => !l.drawn).flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
+  ...marked.filter(at => !meantIn(meant[at]?.[0] ?? '')).map((at): Unread => ({ why: 'meant', at })),
 ]
 
 const MOST = 3

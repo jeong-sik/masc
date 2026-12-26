@@ -6,9 +6,6 @@ export type Paint = readonly [red: number, green: number, blue: number, alpha: n
 /** In page coordinates, in CSS pixels. */
 export interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 
-/** What an author did against a rule, knowing it, and why. */
-export interface Meant { readonly kinds: readonly string[]; readonly why: string }
-
 export type Inside = ReturnType<typeof inside>
 
 export function inside(mark: string) {
@@ -157,7 +154,8 @@ export function inside(mark: string) {
   /** A field of a form can be named "children", and hides those of the form from whoever asks the form. */
   const kids = (e: Element): HTMLCollection => Reflect.get(Element.prototype, 'children', e)
 
-  const meant: Record<string, Meant> = {}
+  /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
+  const meant: Record<string, string[]> = {}
   const nameOf = (e: Element): string => {
     // A marked element is named by its mark, which reading and editing take.
     const marked = e.closest(`[${mark}]`)
@@ -173,8 +171,9 @@ export function inside(mark: string) {
     return parts.join(' > ') || 'body'
   }
   const placeOf = (e: Element): string => {
-    const at = nameOf(e), said = e.closest('[data-meant]')?.getAttribute('data-meant')?.match(/^([\w\s,]+):\s*(\S[^]*)$/)
-    if (said) meant[at] = { kinds: said[1]!.split(/[\s,]+/).filter(Boolean), why: said[2]!.trim() }
+    const at = nameOf(e), said: string[] = []
+    for (let p = e.closest('[data-meant]'); p; p = p.parentElement?.closest('[data-meant]') ?? null) said.push(p.getAttribute('data-meant')!)
+    if (said.length) meant[at] = [...new Set([...said, ...(meant[at] ?? [])])]
     return at
   }
 

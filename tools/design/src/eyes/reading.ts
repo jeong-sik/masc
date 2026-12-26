@@ -70,9 +70,9 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number) => string) => {
     let well = false
     const known = all.flatMap(l => { const by = of(l); return by === null ? [] : [{ l, by }] })
-    for (const [place, here] of Map.groupBy(known, one => at(one.l))) {
+    for (const here of Map.groupBy(known, ({ l }) => JSON.stringify([at(l), note.meantAt(check, l.by)])).values()) {
       const { l, by } = most(here, one => one.by), value = inParts(by, fine)
-      if (value[0] > 0) note(check, value, say(l, by), place); else well = true
+      if (value[0] > 0) note(check, value, say(l, by), l.by, at(l)); else well = true
     }
     if (well) note(check, [0, 1], '', undefined)
   }
@@ -83,14 +83,15 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.
-  const on = new Map<string, { say: string; part: number }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
+  const on = new Map<string, { say: string; part: number; asked: Line; at: string }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
   for (const { upper, lower, deep, part } of meetings) {
     const a = lines[upper]!, b = lines[lower]!
     // Letters of one row that touch are set close, and no line height clears them.
     if ([a, b].some(l => l.behind || isGround(l) || isCovered(l)) || (a.block === b.block && a.row === b.row)) continue
     if (a.block !== b.block) {
-      const before = on.get(at(b))
-      if (!before || part > before.part) on.set(at(b), { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part })
+      // Either of them can be meant to lie so.
+      const asked = [b, a].find(l => note.meantAt('overlap', l.by) !== undefined) ?? b, key = JSON.stringify([at(b), note.meantAt('overlap', asked.by)]), before = on.get(key)
+      if (!before || part > before.part) on.set(key, { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part, asked, at: at(b) })
       continue
     }
     const { lead } = blocks[b.block]!, before = tight.get(b.block), places = (before?.places ?? 0) + 1
@@ -99,7 +100,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     const say = `"${a.text}" and "${b.text}"; ${lead === null ? 'they need' : `line height ${lead} is too small, they need`} ${needs}`
     tight.set(b.block, { ...(before && before.needs >= needs ? before : { say, needs }), places, part: Math.max(before?.part ?? 0, part) })
   }
-  for (const [place, { say, part }] of on) note('overlap', inParts(part, THOUSANDTHS), say, place)
+  for (const { say, part, asked, at } of on.values()) note('overlap', inParts(part, THOUSANDTHS), say, asked.by, at)
   const again = lines.filter(l => l.area > 0)
   if (again.length) note('overlap', [0, 1], '', undefined)
   for (const [block, { say, places, part }] of tight) { const place = blocks[block]!.at; note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place) }
@@ -107,30 +108,33 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
   const read = seen.filter(l => !isCovered(l) && !l.idle), room = (l: Line) => l.size * l.size * l.chars
-  for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', at(l))])).values()) {
+  for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
     const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows
     const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
-    note(check, inParts(have, MILLIONTHS), say, at(l), `${l.shows} on ${l.under}`)
+    note(check, inParts(have, MILLIONTHS), say, l.by, `${l.shows} on ${l.under}`)
   }
 
   const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)
-  for (const [why, here] of Map.groupBy(own, l => note.meantAt('cut', at(l)))) {
+  for (const [why, here] of Map.groupBy(own, l => note.meantAt('cut', l.by))) {
     const cut = here.filter(l => l.cut), first = cut.find(l => !l.kept) ?? cut[0]
     if (!first) { note('cut', [0, 1], '', undefined); continue }
     const those = cut.length > 1 ? `${cut.length} lines end` : 'a line ends', way = first.kept ? 'the word is wider than its line, so set it smaller or break it by hand' : 'set word-break: keep-all'
-    note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : at(first))
+    note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : first.by)
   }
-  for (const same of Map.groupBy(words, l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', at(l))])).values()) {
+  for (const same of Map.groupBy(words, l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', l.by)])).values()) {
     const l = same[0]!, hangul = HANGUL.test(l.text)
-    note(hangul ? 'tiny.hangul' : 'tiny', inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${same.reduce((n, s) => n + s.chars, 0)} characters in all`, at(l), `${l.size}px`)
+    note(hangul ? 'tiny.hangul' : 'tiny', inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${same.reduce((n, s) => n + s.chars, 0)} characters in all`, l.by, `${l.size}px`)
   }
 
   // A headline may be set to the side of the screen, or past it, on purpose.
   const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
-  if (aside.length) { const { l, gap } = most(aside, one => -one.gap); note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, at(l)) }
-  const touching = Map.groupBy(words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), t => t.box)
-  for (const [box, [first, ...more]] of touching) note('touch', [more.length + 1, words.length], `"${first!.l.text}" touches the side of ${box.at}${more.length ? `, and ${more.length} more there` : ''}`, at(first!.l))
+  for (const here of Map.groupBy(aside, ({ l }) => note.meantAt('edge', l.by)).values()) {
+    const { l, gap } = most(here, one => -one.gap)
+    note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))
+  }
+  const touching = Map.groupBy(words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)]))
+  for (const [first, ...more] of touching.values()) if (first) note('touch', [more.length + 1, words.length], `"${first.l.text}" touches the side of ${first.box.at}${more.length ? `, and ${more.length} more there` : ''}`, first.l.by, at(first.l))
   if (words.length) note('touch', [0, 1], '', undefined)
 
   for (const here of Map.groupBy(blocks.filter(b => b.loose !== null), b => note.meantAt('loose', b.at)).values()) {

@@ -8,10 +8,6 @@
 
 open Keeper_tools_agent_core_handler_telemetry
 
-type prepared_file =
-  | Prepared_edit of Keeper_tool_filesystem_runtime.prepared_edit
-  | Prepared_write of Keeper_tool_filesystem_runtime.prepared_write
-
 let make_keeper_tool_handler
       ~capability_surface
       ~(name : string)
@@ -52,18 +48,12 @@ let make_keeper_tool_handler
     | Some d -> d.Keeper_tool_descriptor.runtime_handler = expected
     | None -> false
   in
-  let prepared_edit, prepared_write =
-    match prepared_file with
-    | None -> None, None
-    | Some (Prepared_edit edit) ->
-      if has_handler Keeper_tool_descriptor.Tool_edit_file
-      then Some edit, None
-      else invalid_arg "prepared Edit requires its canonical Edit descriptor"
-    | Some (Prepared_write write) ->
-      if has_handler Keeper_tool_descriptor.Tool_write_file
-      then None, Some write
-      else invalid_arg "prepared Write requires its canonical Write descriptor"
-  in
+  if
+    Option.is_some prepared_file
+    && not
+         (has_handler Keeper_tool_descriptor.Tool_edit_file
+          || has_handler Keeper_tool_descriptor.Tool_write_file)
+  then invalid_arg "a prepared file requires the canonical Edit or Write descriptor";
   let input_schema =
     match descriptor with
     | None -> input_schema
@@ -231,8 +221,7 @@ let make_keeper_tool_handler
                 ~ctx_snapshot
                 ~keeper_turn_id:call_keeper_turn_id
                 ?source_context:call_source_context
-                ?prepared_edit
-                ?prepared_write
+                ?prepared_file
                 ?turn_sandbox_factory
                 ?sw
                 ?clock

@@ -277,8 +277,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
           Keeper_publication_recovery_availability.turn_context)
       ~(ctx_work : working_context)
       ?source_context
-      ?prepared_edit
-      ?prepared_write
+      ?prepared_file
       ?turn_sandbox_factory
       ?sw
       ?clock
@@ -338,7 +337,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
         ~capability_surface
         ()
     in
-    (match Keeper_tool_runtime.handle ?prepared_edit ?prepared_write context ~descriptor ~args:input with
+    (match Keeper_tool_runtime.handle ?prepared_file context ~descriptor ~args:input with
      | Some execution -> execution
      | None ->
        descriptor_route_invariant_error
@@ -367,8 +366,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
           Keeper_publication_recovery_availability.turn_context)
       ~(ctx_work : working_context)
       ?source_context
-      ?prepared_edit
-      ?prepared_write
+      ?prepared_file
       ?turn_sandbox_factory
       (* Optional Eio resources threaded to Keeper_tool_runtime.context for
          Eio-bound descriptor handlers. *)
@@ -435,8 +433,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
            Descriptor_route
              ( descriptor
              , Keeper_tool_runtime.handle
-                 ?prepared_edit
-                 ?prepared_write
+                 ?prepared_file
                  keeper_tool_runtime_context
                  ~descriptor
                  ~args:translated_args )

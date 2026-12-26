@@ -7,14 +7,6 @@
 
     @since P1 extraction *)
 
-type prepared_file =
-  | Prepared_edit of Keeper_tool_filesystem_runtime.prepared_edit
-  | Prepared_write of Keeper_tool_filesystem_runtime.prepared_write
-(** One file operation the bundle has already opened ahead of the SDK batch.
-    The handler consumes it through [?prepared_file]. The consumer still
-    checks current confinement and owner, and the value supplies no
-    authorization or replay evidence. *)
-
 (** Build the per-tool handler closure used by both internal and
     alias tool entries. The closure dispatches on [capability_surface], the
     Tool authority frozen for the turn, via
@@ -42,9 +34,9 @@ type prepared_file =
     is read once at invocation entry and passed unchanged through dispatch.
     That same snapshot supplies the turn id when available. Callers without
     source context retain [keeper_turn_id] attribution without inventing a
-    source Task. [prepared_file] selects the owned
-    file capability consumer ({!prepared_file}) and requires its matching
-    canonical Edit or Write descriptor. Its consumer still checks current
+    source Task. [prepared_file] is the file the bundle opened for this call
+    ahead of the SDK batch, and requires the canonical Edit or Write
+    descriptor. Its consumer still checks current
     confinement and owner; it supplies no authorization or replay evidence.
     Omission uses ordinary dispatch. A prepared call supplies its original
     [source_context] snapshot. *)
@@ -61,7 +53,7 @@ val make_keeper_tool_handler
   -> ctx_snapshot:Keeper_types.working_context
   -> keeper_turn_id:(unit -> int option)
   -> ?source_context:(unit -> Keeper_tool_call_log_context.turn_context option)
-  -> ?prepared_file:prepared_file
+  -> ?prepared_file:Keeper_tool_filesystem_runtime.prepared_file
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?continuation_channel:Keeper_continuation_channel.t

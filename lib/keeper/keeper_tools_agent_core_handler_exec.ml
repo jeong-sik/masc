@@ -57,8 +57,7 @@ let execute_with_observers
       ~(ctx_snapshot : Keeper_types.working_context)
       ~(keeper_turn_id : int option)
       ?source_context
-      ?prepared_edit
-      ?prepared_write
+      ?prepared_file
       ?turn_sandbox_factory
       ?sw
       ?clock
@@ -104,8 +103,7 @@ let execute_with_observers
         ~publication_recovery
         ~ctx_work:ctx_snapshot
         ?source_context
-        ?prepared_edit
-        ?prepared_write
+        ?prepared_file
         ?turn_sandbox_factory
         ?sw
         ?clock
@@ -132,8 +130,7 @@ let execute_with_observers
         ~publication_recovery
         ~ctx_work:ctx_snapshot
         ?source_context
-        ?prepared_edit
-        ?prepared_write
+        ?prepared_file
         ?turn_sandbox_factory
         ?sw
         ?clock

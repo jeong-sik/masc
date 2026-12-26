@@ -6,6 +6,7 @@
     another machine by [Keeper_tool_filesystem_remote_write].
     [Keeper_tool_filesystem_runtime_test_seams] holds the keys that
     [For_testing] binds. *)
+open Result.Syntax
 open Keeper_tool_shared_runtime
 open Keeper_tool_read_window
 open Keeper_tool_filesystem_guidance
@@ -79,129 +80,141 @@ module For_testing = struct
   ;;
 end
 
-let prepared_edit_scopes = Keeper_prepared_file.scopes
-
-let prepared_write_scopes = Keeper_prepared_file.Write.scopes
-
-let prepare_write ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
-  let selected = match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile,
-                       Keeper_tool_write_mode.of_args args with
-    | Shared_mount, Ok Overwrite -> Some (Overwrite, Keeper_alerting_path.Lexical_entry)
-    | Shared_mount, Ok Append -> Some (Append, Keeper_alerting_path.Follow_referent)
-    | Endpoint_owned, _ | Shared_mount, (Ok Patch | Error _) -> None in
-  match selected with
-  | None -> Ok None
-  | Some (operation, endpoint) ->
-      let path = Safe_ops.json_string ~default:"" "path" args in
-      (match resolve_keeper_confined_write_path ~config ~meta ~endpoint ~raw_path:path with
-       | Error (refusal : Keeper_alerting_path.path_refusal) -> Error refusal.message
-       | Ok confined -> Keeper_prepared_file.Write.prepare ~sw ~operation ~config ~meta ~args ~confined)
-
-let edit_preparation_error_to_execution = function
-  | Edit_path_refused refusal ->
-    Keeper_tool_execution.failure ~class_:refusal.failure_class (error_json refusal.message)
-  | Edit_resource_unavailable message ->
-    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure (error_json message)
+let prepared_file_scopes = function
+  | Prepared_edit edit -> Keeper_prepared_file.scopes edit
+  | Prepared_write write -> Keeper_prepared_file.Write.scopes write
 ;;
 
-let prepare_edit ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
-  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile,
-        Keeper_tool_write_mode.of_args args with
-  | Shared_mount, Ok Patch ->
-    let path = Safe_ops.json_string ~default:"" "path" args in
-    (match resolve_keeper_confined_write_path ~config ~meta
-        ~endpoint:Keeper_alerting_path.Follow_referent ~raw_path:path with
-     | Error (refusal : Keeper_alerting_path.path_refusal) ->
-       Error (Edit_path_refused refusal)
-     | Ok confined ->
-       Keeper_prepared_file.prepare ~sw ~config ~meta ~args ~confined
-       |> Result.map_error (fun message -> Edit_resource_unavailable message))
-  | Endpoint_owned, _ | Shared_mount, (Ok (Overwrite | Append) | Error _) -> Ok None
+let prepare_file ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
+  let at endpoint prepare =
+    let raw_path = Safe_ops.json_string ~default:"" "path" args in
+    match resolve_keeper_confined_write_path ~config ~meta ~endpoint ~raw_path with
+    | Error refusal -> Error (File_path_refused refusal)
+    | Ok confined ->
+      prepare ~confined |> Result.map_error (fun detail -> File_unavailable detail)
+  in
+  let edit ~confined =
+    Keeper_prepared_file.prepare ~sw ~config ~meta ~args ~confined
+    |> Result.map (Option.map (fun edit -> Prepared_edit edit))
+  in
+  let write operation ~confined =
+    Keeper_prepared_file.Write.prepare ~sw ~operation ~config ~meta ~args ~confined
+    |> Result.map (Option.map (fun write -> Prepared_write write))
+  in
+  match
+    ( Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile
+    , Keeper_tool_write_mode.of_args args )
+  with
+  | Endpoint_owned, _ | Shared_mount, Error _ -> Ok None
+  | Shared_mount, Ok Patch -> at Keeper_alerting_path.Follow_referent edit
+  | Shared_mount, Ok Overwrite -> at Keeper_alerting_path.Lexical_entry (write Overwrite)
+  | Shared_mount, Ok Append -> at Keeper_alerting_path.Follow_referent (write Append)
 ;;
 
 let refused message =
   Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection (error_json message)
 ;;
 
-(* A blank path is told before a bad mode, and a bad mode before a patch that
-   names nothing. *)
-let write_on_this_host caller ~prepared_edit ~prepared_write ~args ~source bytes =
-  let raw_path = Safe_ops.json_string ~default:"" "path" args in
-  if String.trim raw_path = ""
-  then refused (fs_guidance_text Path_required)
-  else (
-    let content bytes = { Keeper_host_write_content.source; bytes } in
-    match Keeper_tool_write_mode.of_args args, bytes with
-    (* Absent, non-string and unknown modes are all rejected; see
-       [Keeper_tool_write_mode.of_args] for why there is no default. *)
-    | Error mode, (Some _ | None) -> refused (Keeper_tool_write_mode.rejection_message mode)
-    | Ok Overwrite, Some bytes ->
-      Keeper_host_write_content.overwrite
-        caller
-        ~raw_path
-        ~prepared:prepared_write
-        ~args
-        (content bytes)
-    | Ok Append, Some bytes ->
-      Keeper_host_write_content.append
-        caller
-        ~raw_path
-        ~prepared:prepared_write
-        ~args
-        (content bytes)
-    | Ok (Overwrite | Append), None ->
-      Keeper_write_content.failure Keeper_write_content.content_required
-    | Ok Patch, (Some _ | None) ->
-      (match Keeper_tool_patch.operation_of_args args with
-       | None -> refused (fs_guidance_text Patch_requires_old_string)
-       | Some operation ->
-         Keeper_host_write_edit.patch
-           caller
-           ~raw_path
-           ~prepared:prepared_edit
-           ~args
-           operation))
+(* A prepared file is good for the call it was prepared for. *)
+let prepared_for_another_call () =
+  Keeper_tool_execution.failure
+    ~class_:Tool_result.Runtime_failure
+    (error_json "a prepared file cannot be used by another tree or write mode")
 ;;
 
-let handle_file_write_with_outcome ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta)
-    ~publication_recovery ?continuation_channel ?gate_context ?gate_grant ?replay_gate_input
-    ?prepared_edit ?prepared_write ~args () =
-  let tree = Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile in
-  let prepared_supported = match tree, Keeper_tool_write_mode.of_args args with
-    | Shared_mount, Ok Patch -> true
-    | Endpoint_owned, _ | Shared_mount, (Ok (Overwrite | Append) | Error _) -> false in
-  let prepared_write_supported = match tree, Keeper_tool_write_mode.of_args args with
-    | Shared_mount, Ok (Overwrite | Append) -> true
-    | Endpoint_owned, _ | Shared_mount, (Ok Patch | Error _) -> false in
-  if Option.is_some prepared_write
-     && (Option.is_some prepared_edit || not prepared_write_supported) then
-    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
-      (error_json "prepared Write cannot execute with another resource, tree or write mode")
-  else if Option.is_some prepared_edit && not prepared_supported then
-    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
-      (error_json "prepared Edit cannot execute with another tree or write mode")
-  else
-  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
-  | Keeper_types_profile_sandbox.Endpoint_owned ->
+let write_on_this_host (caller : Keeper_host_write_place.caller) ~prepared_file ~args =
+  let* () =
+    Keeper_tool_call_endpoint.host_tree_write ~meta:caller.meta ~args
+    |> Result.map_error (fun { Keeper_tool_call_endpoint.class_; detail } ->
+      Keeper_tool_execution.failure
+        ~class_
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (error_json detail))
+  in
+  let* source =
+    Keeper_write_content.of_args args |> Result.map_error Keeper_write_content.failure
+  in
+  let* bytes =
+    Keeper_write_content.bytes ~config:caller.config source
+    |> Result.map_error Keeper_write_content.failure
+  in
+  let raw_path = Safe_ops.json_string ~default:"" "path" args in
+  let* () =
+    if String.trim raw_path = ""
+    then Error (refused (fs_guidance_text Path_required))
+    else Ok ()
+  in
+  (* Absent, non-string and unknown modes are all rejected; see
+     [Keeper_tool_write_mode.of_args] for why there is no default. *)
+  let* mode =
+    Keeper_tool_write_mode.of_args args
+    |> Result.map_error (fun mode -> refused (Keeper_tool_write_mode.rejection_message mode))
+  in
+  let prepared_write () =
+    match prepared_file with
+    | None -> Ok None
+    | Some (Prepared_write write) -> Ok (Some write)
+    | Some (Prepared_edit _) -> Error (prepared_for_another_call ())
+  in
+  let prepared_edit () =
+    match prepared_file with
+    | None -> Ok None
+    | Some (Prepared_edit edit) -> Ok (Some edit)
+    | Some (Prepared_write _) -> Error (prepared_for_another_call ())
+  in
+  match mode, bytes with
+  | Overwrite, Some bytes ->
+    let* prepared = prepared_write () in
+    Ok (Keeper_host_write_content.overwrite caller ~raw_path ~prepared ~args { source; bytes })
+  | Append, Some bytes ->
+    let* prepared = prepared_write () in
+    Ok (Keeper_host_write_content.append caller ~raw_path ~prepared ~args { source; bytes })
+  | (Overwrite | Append), None ->
+    Error (Keeper_write_content.failure Keeper_write_content.content_required)
+  | Patch, (Some _ | None) ->
+    let* prepared = prepared_edit () in
+    (match Keeper_tool_patch.operation_of_args args with
+     | None -> Error (refused (fs_guidance_text Patch_requires_old_string))
+     | Some operation ->
+       Ok (Keeper_host_write_edit.patch caller ~raw_path ~prepared ~args operation))
+;;
+
+let handle_file_write_with_outcome
+      ~turn_sandbox_factory
+      ~config
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~publication_recovery
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ?replay_gate_input
+      ?prepared_file
+      ~args
+      ()
+  =
+  match
+    Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile, prepared_file
+  with
+  | Endpoint_owned, Some (Prepared_edit _ | Prepared_write _) -> prepared_for_another_call ()
+  | Endpoint_owned, None ->
     Keeper_tool_filesystem_remote_write.handle
       ~declared_root_writes:
-        (declared_root_writes ~config ~meta ?continuation_channel ?gate_context
-           ?gate_grant ?replay_gate_input ())
-      ~turn_sandbox_factory ~config ~meta ~args
-  | Keeper_types_profile_sandbox.Shared_mount ->
-  match Keeper_tool_call_endpoint.host_tree_write ~meta ~args with
-  | Error { Keeper_tool_call_endpoint.class_; detail } ->
-    Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect
-      (error_json detail)
-  | Ok () ->
-  match Keeper_write_content.of_args args with
-  | Error error -> Keeper_write_content.failure error
-  | Ok source ->
-    (match Keeper_write_content.bytes ~config source with
-     | Error error -> Keeper_write_content.failure error
-     | Ok bytes ->
+        (declared_root_writes
+           ~config
+           ~meta
+           ?continuation_channel
+           ?gate_context
+           ?gate_grant
+           ?replay_gate_input
+           ())
+      ~turn_sandbox_factory
+      ~config
+      ~meta
+      ~args
+  | Shared_mount, prepared_file ->
+    (match
        write_on_this_host
-         { Keeper_host_write_place.config
+         { config
          ; meta
          ; turn_sandbox_factory
          ; publication_recovery
@@ -209,8 +222,8 @@ let handle_file_write_with_outcome ~turn_sandbox_factory ~config ~(meta : Keeper
          ; gate_context
          ; gate_grant
          }
-         ~prepared_edit
-         ~prepared_write
+         ~prepared_file
          ~args
-         ~source
-         bytes)
+     with
+     | Ok execution | Error execution -> execution)
+;;

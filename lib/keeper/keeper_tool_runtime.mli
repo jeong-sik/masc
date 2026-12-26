@@ -71,8 +71,7 @@ type context =
 val descriptor_for_internal : string -> Keeper_tool_descriptor.t option
 
 val handle :
-  ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit ->
-  ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write ->
+  ?prepared_file:Keeper_tool_filesystem_runtime.prepared_file ->
   context ->
   descriptor:Keeper_tool_descriptor.t ->
   args:Yojson.Safe.t ->

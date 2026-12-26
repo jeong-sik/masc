@@ -13,6 +13,13 @@ test('what is wrong in the text of a part is told once, by its place there', () 
   for (const line of lines) assert.match(line, /\bweek-list\/e2\b/)
 })
 
+test('where nothing has a mark, as in a drawing, a fault is told by the name of the part', () => {
+  const lines = told('<svg><foreignObject><day-card tone="red"></day-card></foreignObject></svg>', { 'day-card': '<p><slot>Thu</p>' })
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.match(lines[0]!, /\btone on day-card\b/)
+  assert.match(lines[1]!, /\bday-card\/e2\b/)
+})
+
 test('the same fault in several places is one line, which names them all', () => {
   const lines = told('<day-box class="a"></day-box>'.repeat(3), { 'day-box': '<div>Thu</div>' })
   assert.equal(lines.length, 1, lines.join('\n'))

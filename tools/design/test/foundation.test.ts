@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { contrast, fromHex, toHex } from '../src/colour.ts'
 import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
+import { unnamed } from '../src/names.ts'
 import { settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
 
@@ -85,6 +86,11 @@ test('two names that would be one custom property are not both taken', () => {
   const read = readFoundation('foundation a\ncolour\n  ink.soft = #333333\n  ink-soft = #cccccc\n  ink.soft = #999999')
   assert.ok(!read.ok)
   assert.deepEqual(read.problems.map(p => p.line), [4, 5])
+})
+
+test('a custom property that nothing decides is told, whatever script its name is in', () => {
+  const sheet = '<style>:root { --먹: #222 } .card--wide:hover { color: var(--먹) }</style><p style="color: var(--바탕); margin: var(--wide)">'
+  assert.deepEqual(unnamed(sheet, undefined), ['--바탕', '--wide'])
 })
 
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {

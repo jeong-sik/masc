@@ -37,6 +37,8 @@ function announce(postId: string) {
   })
 }
 
+const creation = 'BoardPostComposerCreateMutation'
+
 /** Holds the answers to one operation until the function it gives is called. */
 function hold(operation: string): () => Promise<void> {
   let release = () => {}
@@ -603,13 +605,41 @@ describe('files', () => {
   const chip = (status: string) => waitFor(() =>
     expect(post().getByTestId('attachment-chip').getAttribute('data-status')).toBe(status))
 
+  const uploaded = () => Response.json({ ok: true, data: {
+    id: attachmentId, attachment_id: attachmentId, sha256, url: `/api/v1/attachments/${attachmentId}`,
+    mime_type: 'image/png', kind: 'image', bytes: 8, filename: 'shot.png', origin: 'user_upload',
+  } }, { status: 201 })
+
+  it('keeps an attachment-only edit on the list when the previous post succeeds', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    uploads(uploaded)
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'Sketch')
+    write(list().getByPlaceholderText(/Markdown/), 'Same words')
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    const send = () => list().getByRole('button', { name: '게시' })
+    await waitFor(() => expect(send().hasAttribute('disabled')).toBe(false))
+    const release = hold(creation)
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(1))
+    press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    expect(screen.getByRole('button', { name: '게시글 목록', pressed: true })).toBeTruthy()
+    await release()
+    await list().findByText('Sketch')
+    expect(list().queryByTestId('attachment-chip')).toBeNull()
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([
+      { input: { body: 'Same words', attachmentIds: [attachmentId] } },
+      { input: { body: 'Same words', attachmentIds: [] } },
+    ]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+  })
+
   it('go with the comment they were added to', async () => {
     openBoard([fakePost('p-1')])
     await screen.findByText('Body of p-1')
-    uploads(() => Response.json({ ok: true, data: {
-      id: attachmentId, attachment_id: attachmentId, sha256, url: `/api/v1/attachments/${attachmentId}`,
-      mime_type: 'image/png', kind: 'image', bytes: 8, filename: 'shot.png', origin: 'user_upload',
-    } }, { status: 201 }))
+    uploads(uploaded)
     attach()
     await chip('ready')
     write(post().getByRole('textbox'), 'With a file')
@@ -649,7 +679,6 @@ describe('files', () => {
 })
 
 describe('a new post', () => {
-  const creation = 'BoardPostComposerCreateMutation'
   const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
   const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
   const openForm = () => press(list().getByRole('button', { name: /새 글/ }))

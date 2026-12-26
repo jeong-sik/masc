@@ -1,13 +1,19 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let saved_text_in_force (p : Wire_prompts.prompt_item) =
+  match p.saved with
+  | Some { held_back_reason = None; _ } as saved -> saved
+  | Some { held_back_reason = Some _; _ } | None -> None
+
 let prompt_urgency_rank (p : Wire_prompts.prompt_item) =
   match p.source with
   | Prompts_graphql_t.MISSING -> 0
-  | Prompts_graphql_t.(OVERRIDE | FILE) ->
-      if p.has_override && p.override_default_moved then 1
-      else if p.has_override then 2
-      else 3
+  | Prompts_graphql_t.(OVERRIDE | FILE) -> (
+      match saved_text_in_force p with
+      | Some { default_moved = true; _ } -> 1
+      | Some { default_moved = false; _ } -> 2
+      | None -> 3)
 
 let focus_prompts ~pp_customized_only ~filter_query
     (cat : Wire_prompts.prompts_catalog) =
@@ -41,6 +47,21 @@ let filtered_prompts t =
       fst
         (focus_prompts ~pp_customized_only:t.Runtime_state.pp_customized_only
            ~filter_query:t.Runtime_state.filter_query cat)
+
+let find_prompt ~key t =
+  Option.bind (Observed.to_option t.Runtime_state.prompts_catalog)
+    (fun (cat : Wire_prompts.prompts_catalog) ->
+      List.find_opt
+        (fun (p : Wire_prompts.prompt_item) -> String.equal p.key key)
+        cat.prompts)
+
+let find_saved_text ~key t =
+  Option.bind (Observed.to_option t.Runtime_state.prompts_catalog)
+    (fun (cat : Wire_prompts.prompts_catalog) ->
+      List.filter_map (fun (p : Wire_prompts.prompt_item) -> p.saved) cat.prompts
+      @ cat.held_back
+      |> List.find_opt (fun (saved : Wire_prompts.saved_text) ->
+             String.equal saved.key key))
 
 let selected_prompt_item t =
   let xs = filtered_prompts t in

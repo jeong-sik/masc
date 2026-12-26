@@ -58,7 +58,15 @@ open Keeper_tool_shared_runtime
      kernel is asked again right before the rename, so a file that lost its
      name while the bytes were arriving is not reported as written. A name
      taken between that answer and the rename is not seen: a shell renames by
-     name, so what took it becomes the target and the write counts as done.
+     name, so what took it becomes the target and the write counts as done;
+   - before its last look at the target the script takes a lock on the
+     directory it is in, by descriptor 6, and holds it to its end. Every write
+     of masc on that machine takes the same one, whichever name or server it
+     came by, so none of them changes a file between the check of an edit and
+     its rename. The kernel frees the lock when the script ends, however that
+     ends. A command that is no write of masc takes no lock: what it puts there
+     between the check and the rename is lost, because a shell has no rename
+     that compares.
    A refusal of the path exits {!declared_root_escape_exit}. No declared root,
    or a directory on the way, that cannot be resolved exits
    {!declared_root_unresolved_exit}. A file here that lost its name to
@@ -87,7 +95,7 @@ let step_functions ~outside =
   [ "refuse() { printf '%s\\n' \"$1\" >&2; exit " ^ escape ^ "; }"
   ; "unresolved() { printf '%s\\n' \"$1\" >&2; exit " ^ unresolved ^ "; }"
   ; "changed() { printf '%s\\n' \"$1\" >&2; exit " ^ changed ^ "; }"
-  ; "drop() { code=$?; if is_here 3 \"${w#./}\"; then rm -f \"$w\"; fi; exit \"$code\"; }"
+  ; "drop() { code=${1:-$?}; if is_here 3 \"${w#./}\"; then rm -f \"$w\"; fi; exit \"$code\"; }"
   ; "check_here() {"
   ; "  p=$(pwd -P && echo .); p=${p%??}"
   ; "  under_root \"$p\" \"$@\" || refuse \"" ^ outside ^ "\""
@@ -113,6 +121,7 @@ let enter_target_directory =
   ; "  cd -P \"./$part\""
   ; "  check_here \"$@\""
   ; "done"
+  ; "exec 6< ."
   ]
 ;;
 
@@ -188,21 +197,26 @@ let keeper_folder_prelude ~follow_link =
    filesystem; a replaced file keeps its mode, and a new one, or one put in
    place of a link, gets 0644 regardless of umask. A payload killed between
    [mktemp] and [mv] leaves [.masc-write.*] beside the target; it is named so
-   a person can tell whose it is. *)
-let replace_target =
-  "\nw=$(mktemp ./.masc-write.XXXXXX); hold; cat > /proc/self/fd/3 || drop; \
+   a person can tell whose it is. The bytes are all there before the lock is
+   asked for, so a slow connection keeps no other write waiting. [check] is the
+   last look at the target before the rename. *)
+let replace_target ~check =
+  "\nw=$(mktemp ./.masc-write.XXXXXX); hold; cat > /proc/self/fd/3 || drop; flock 6 || drop; \
    if [ -e \"./$b\" ] && [ ! -L \"./$b\" ]; then m=$(stat -L -c %a \"./$b\") || drop; \
    else m=0644; fi; \
-   chmod \"$m\" /proc/self/fd/3 || drop; held; mv -f -T \"$w\" \"./$b\" || drop"
+   chmod \"$m\" /proc/self/fd/3 || drop; "
+  ^ check
+  ^ "held; mv -f -T \"$w\" \"./$b\" || drop"
 ;;
 
 (* Append never opens the target by name for writing: [>>] would follow a
    link put at [./name] after the prelude's check, and would write into an
    inode that a hard link shares with a file outside the roots. It opens the
    target for reading and goes on only when the kernel says the descriptor is
-   the file of that name here. *)
+   the file of that name here. It has the lock before that, so no edit puts
+   another file in the place of the one the text goes to. *)
 let open_target =
-  "\nm=0644; exec 4< /dev/null; \
+  "\nflock 6; m=0644; exec 4< /dev/null; \
    if [ -e \"./$b\" ]; then exec 4< \"./$b\"; \
    if ! is_here 4 \"$b\"; then \
    [ ! -L \"./$b\" ] || refuse target_is_symbolic_link; changed target_replaced; fi; \
@@ -240,7 +254,7 @@ let append_in_place =
 
 (* A patch writes back a whole file made from the bytes this host received, so
    the endpoint replaces the file only while it holds those bytes. The name is
-   opened a second time here: another command may have put other bytes or another
+   opened a second time here: another write may have put other bytes or another
    file there since the read. The read's exit code does not say that all of its
    bytes arrived, only that [cat] ended there; a read that lost its end fails
    this check too. *)
@@ -248,7 +262,7 @@ let patch_source_changed_exit = 4
 
 let patch_source_check ~source =
   Printf.sprintf
-    "\ns=$(sha256sum < \"./$b\"); [ \"${s%%%% *}\" = %s ] || exit %d"
+    "s=$(sha256sum < \"./$b\") || drop; [ \"${s%%%% *}\" = %s ] || drop %d; "
     (Agent_core_sha256.to_hex source) patch_source_changed_exit
 ;;
 
@@ -262,9 +276,10 @@ type content_mode =
 let write_argv ~mode ~root ~remote_path =
   let script =
     match mode with
-    | Replace_whole -> keeper_folder_prelude ~follow_link:false ^ replace_target
+    | Replace_whole -> keeper_folder_prelude ~follow_link:false ^ replace_target ~check:""
     | Replace_source { source } ->
-      keeper_folder_prelude ~follow_link:true ^ patch_source_check ~source ^ replace_target
+      keeper_folder_prelude ~follow_link:true
+      ^ replace_target ~check:(patch_source_check ~source)
     | Append_tail ->
       keeper_folder_prelude ~follow_link:true ^ open_target ^ append_in_place ^ append_to_a_copy
   in
@@ -274,9 +289,9 @@ let write_argv ~mode ~root ~remote_path =
 let declared_root_write_argv ~mode ~endpoint_path ~roots =
   let script =
     match mode with
-    | Replace_whole -> declared_root_prelude ^ replace_target
+    | Replace_whole -> declared_root_prelude ^ replace_target ~check:""
     | Replace_source { source } ->
-      declared_root_prelude ^ patch_source_check ~source ^ replace_target
+      declared_root_prelude ^ replace_target ~check:(patch_source_check ~source)
     | Append_tail -> declared_root_prelude ^ open_target ^ append_to_a_copy
   in
   [ "sh"; "-c"; script; script_name; endpoint_path ] @ roots

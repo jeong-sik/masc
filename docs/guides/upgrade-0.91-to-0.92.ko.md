@@ -483,8 +483,8 @@ SSH나 microVM 샌드박스를 쓰는 Keeper가 없으면 이 절은 건너뜁�
 인자로 다시 실행합니다. 받을 파일과 명령은 [SSH endpoint 운영서](../operations/ssh-endpoints-runbook.md)의 2절과
 3절에 있습니다. 엔드포인트의 설정과 Keeper의 폴더는 그대로 남습니다. microVM의 shim은 설치기가 서버와 함께 바꿉니다.
 
-Write와 Edit는 이제 엔드포인트와 microVM 안의 `mv -T`, `readlink -f`, `stat -c`, `sha256sum`을 씁니다. 모두 GNU
-coreutils에 있습니다.
+Write와 Edit는 이제 엔드포인트와 microVM 안의 `mv -T`, `readlink -f`, `stat -c`, `sha256sum`, `flock`을 씁니다. 앞의 넷은
+GNU coreutils에, `flock`은 util-linux에 있습니다.
 
 **등록한 저장소의 주소에 비밀번호나 토큰을 적었으면 새로 발급해 바꾸고 옛것을 폐기합니다.** 0.91.0은 체크아웃 목록을
 만들 때 그 주소를 샌드박스 안의 프로그램에 그대로 넘겨서, 같은 샌드박스에서 도는 다른 프로그램이 볼 수 있었습니다.

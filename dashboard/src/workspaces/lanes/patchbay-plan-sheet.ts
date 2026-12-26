@@ -224,7 +224,7 @@ function PlanSheet(props: SheetProps) {
               <p className="pb-plan-answer">${turn.change.note}</p>
             </section>
           `}
-          <${ConnectionChanges} ...${turn.change} groups=${groups} />
+          <${ConnectionChanges} before=${draft ?? turn.change.patch} ...${turn.change} groups=${groups} />
           <p className="pb-plan-note">${turn.change.patch.enabled
             ? '켜진 초안입니다. 저장하면 이후 신호부터 변경한 연결을 사용합니다.'
             : '꺼진 초안입니다. 신호를 받으려면 랙에서 켜고 저장하세요.'}</p>

@@ -25,6 +25,8 @@ export function cablesWithActivity(
       waiting: read?.waiting,
       turns: read?.turns,
       undelivered: read?.undelivered,
+      recentDeliveries: read?.recentDeliveries,
+      fromJackProduced: read?.fromJackProduced,
     }
   })
 }

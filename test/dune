@@ -5217,7 +5217,7 @@
 (test
  (name test_lane_addon_records)
  (modules test_lane_addon_records)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc.addon_records masc.time_codec goal_measure_fixture masc.goal_measure))
 
 (test
  (name test_candle_appraiser_contract)

@@ -5,64 +5,18 @@
 module P = Patchbay_toml
 module FC = Patchbay_first_class
 module S = Patchbay_signal
-module Changes = Patchbay_cable_changes
-
-type expected = Wiring of P.patch_doc | Reply_only of string
-type case = { request : string; catalog : FC.module_addr list; expected : expected }
-(* The person scoring an actual transcript judges the case's criterion.
-   Neither the assistant nor punctuation in its prose supplies this fact. *)
-type review = Unreviewed | Addresses of string | Misses
-type answer = Proposed of P.patch_doc | Replied of string * review | Failed
-
-let correct expected answer =
-  match expected, answer with
-  | Wiring wanted, Proposed candidate ->
-      not candidate.enabled
-      && candidate.authority = wanted.authority
-      && candidate.mounted = wanted.mounted
-      && candidate.bays = wanted.bays
-      && candidate.utilities = wanted.utilities
-      && candidate.walks = wanted.walks
-      && candidate.judges = wanted.judges
-      && candidate.outside_text = wanted.outside_text
-      && Changes.is_empty (Changes.between ~before:wanted.cables ~after:candidate.cables)
-  | Reply_only criterion, Replied (reply, Addresses reviewed) ->
-      String.equal criterion reviewed && not (String.equal (String.trim reply) "")
-  | Reply_only _, Replied (_, (Unreviewed | Misses))
-  | Wiring _, Replied _ | Reply_only _, Proposed _ | (Wiring _ | Reply_only _), Failed -> false
-
-let directory = "fixtures/patch_assistant_eval"
-
-let read name =
-  let path = Filename.concat directory name in
-  let fail why = Alcotest.failf "%s: %s" path why in
-  let doc = match Otoml_strings.parse (In_channel.with_open_bin path In_channel.input_all) with
-    | Ok doc -> doc
-    | Error reason -> fail reason
-  in
-  let request = Otoml.find doc Otoml.get_string ["request"] in
-  let catalog = Otoml.find doc (Otoml.get_array Otoml.get_string) ["catalog"]
-    |> List.map (fun addr -> match FC.parse_module_addr addr with
-      | Ok parsed -> parsed
-      | Error reason -> fail reason)
-  in
-  let expected =
-    match List.sort String.compare (List.map fst (Otoml.get_table doc)) with
-    | ["catalog"; "expected"; "request"] ->
-        (match P.parse_toml ~id:"example" (Otoml.find doc Otoml.get_string ["expected"]) with
-        | Ok patch -> Wiring patch
-        | Error error -> fail (P.parse_error_to_string error))
-    | ["catalog"; "reply_criterion"; "request"] ->
-        let criterion = Otoml.find doc Otoml.get_string ["reply_criterion"] in
-        if String.equal (String.trim criterion) "" then fail "no review criterion";
-        Reply_only criterion
-    | _ -> fail "expected one patch or a request for clarification"
-  in
-  { request; catalog; expected }
+open Patch_assistant_cases
 
 let check_case file () =
-  let { request; catalog; expected } = read file in
+  let { request; catalog; schedule_targets; silent_outputs; expected } = read file in
   if String.equal (String.trim request) "" then Alcotest.fail "no request";
+  let schedules = List.filter_map FC.schedule_id_of_module_addr catalog in
+  Alcotest.(check (list string)) "every schedule names its recipient"
+    (List.sort String.compare schedules) (List.map fst schedule_targets |> List.sort String.compare);
+  List.iter (fun jack ->
+    if Patchbay_jack_rings.can_ring ~installed:[] Outside_patch jack then
+      Alcotest.failf "an output marked silent actually rings: %s" (FC.out_jack_to_string jack))
+    silent_outputs;
   let offered address =
     if not (List.exists (FC.equal_module_addr address) catalog) then
       Alcotest.failf "unavailable module %s" (FC.module_addr_to_string address)
@@ -111,7 +65,6 @@ let check_case file () =
       verdict "enabled without consent" false (Proposed {patch with enabled=true})
 
 let () =
-  let cases = Sys.readdir directory |> Array.to_list |> List.sort String.compare in
-  if List.is_empty cases then Alcotest.fail "no assistant cases";
+  let cases = names () in
   Alcotest.run "patch assistant evaluation"
     ["requests", List.map (fun file -> Alcotest.test_case file `Quick (check_case file)) cases]

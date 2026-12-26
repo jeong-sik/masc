@@ -190,6 +190,17 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   assert.deepEqual(await counted(SHOP.replace('<aside>Since 1987</aside>', '<nav>Rye</nav><footer>Fig</footer>')), ['3', '4', '2'])
 })
 
+test('a line that speaks for several elements tells what each of them did', PATIENT, async t => {
+  // One of them becomes higher, one wider, and two do both, each in a way of its own.
+  const html = `<style>
+i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--day)} .wide{width:var(--day)}
+.flat{width:calc(var(--day)*2);height:calc(200px - var(--day))} .slim{width:calc(200px - var(--day));height:var(--day)}
+</style><main><i class="tall"></i><i class="wide"></i><i class="flat"></i><i class="slim"></i></main>`
+  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
+  const { followed } = await after({ foundation: SPACES.replace('day = 60px', 'day = 90px') }), sizes = followed.filter(c => c.key.endsWith(' size'))
+  assert.deepEqual(sizes.map(({ say }) => [/wide/.test(say), /tall/.test(say)]), [[true, true]])
+})
+
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {
   const picture = `data:image/png;base64,${'A'.repeat(5000)}needle`
   const html = `<style>/* needle */ main{background:url(${picture})}</style><main><img src="${picture}" alt="a loaf"><loaf-card photo="${picture}"></loaf-card></main>`

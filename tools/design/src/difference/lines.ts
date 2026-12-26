@@ -34,13 +34,14 @@ function went(steps: readonly number[], on: string, back: string): string[] {
   return [`${way} by ${between(steps)}`]
 }
 
+/** Of several elements some can be as wide as they were, and others as high. Those have no step here. */
 function grew(steps: readonly (Step | undefined)[], side: string, more: string, less: string): string[] {
-  const [one] = steps, by = steps.map(delta)
+  const own = steps.flatMap(s => (s ? [s] : [])), all = own.length === steps.length, by = own.map(delta), [one] = own
   if (!one) return []
   // Those that were alike and are alike are told by what they are.
-  if (steps.every(s => s && step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
+  if (all && own.every(s => step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
   const way = by.every(n => n > 0) ? more : by.every(n => n < 0) ? less : `${more} or ${less}`
-  return [`${between(by)} ${way}`]
+  return [`${all ? '' : 'some '}${between(by)} ${way}`]
 }
 
 function said(whats: readonly What[]): string {

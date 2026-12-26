@@ -237,11 +237,28 @@ export interface ProvisionWebhookKeyReceipt {
   readonly bindingId: string
 }
 
+/** One complete JSON value from the test form. Keep its spelling because
+ *  parsing and re-encoding 5e4 or 50000.0 would turn it into an integer. */
+class PokePayload {
+  constructor(readonly json: string) {}
+}
+
+export function parsePokePayload(typed: string): Result<PokePayload | undefined, string> {
+  const json = typed.trim()
+  if (json === '') return ok(undefined)
+  try {
+    JSON.parse(json)
+    return ok(new PokePayload(json))
+  } catch {
+    return err('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
+  }
+}
+
 export interface PokeWebhookRequest {
   readonly expectedSourceRevision: string
   readonly installationId: string
   readonly bindingId: string
-  readonly payload?: unknown
+  readonly payload?: PokePayload | Readonly<Record<string, unknown>>
 }
 
 /** A test signal is retained as one, with no delivery ID: only its event names it. */
@@ -1161,12 +1178,15 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
 export function pokeInboundWebhook(
   req: PokeWebhookRequest,
 ): Promise<Result<PokeWebhookReceipt, ApiError>> {
-  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, {
+  const target = {
     installation_id: req.installationId,
     binding_id: req.bindingId,
     expected_source_revision: req.expectedSourceRevision,
-    ...(req.payload !== undefined ? { payload: req.payload } : {}),
-  }, {
+  }
+  const body = req.payload instanceof PokePayload
+    ? `${JSON.stringify(target).slice(0, -1)},"payload":${req.payload.json}}`
+    : { ...target, payload: req.payload }
+  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, body, {
     decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),
   })
 }

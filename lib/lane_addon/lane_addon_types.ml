@@ -97,7 +97,7 @@ type package = {
   shared_storage : bool; host_request_listing : host_request_listing;
 }
 let host_requests_tool = "lane_host_requests"
-let operator_tool = "lane_operator"
+let operator_tool = Lane_addon_call_context.operator_tool
 let host_result_tool = "lane_host_result"
 let exact_protocol = 1
 let uses_host_requests package = package.exact_outputs <> [] || package.operator_asks

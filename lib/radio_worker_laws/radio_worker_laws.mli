@@ -1,0 +1,40 @@
+
+type caller =
+| Operator
+| Keeper
+| Unverified
+
+type desk =
+| Settings
+| Voices
+| Listeners
+| Shifts
+| Request_reply
+
+type admission =
+| Invalid_caller
+| Busy
+| Unknown_tool
+| Operator_only
+| Unexpected_delivery
+| Receive of desk
+
+val private_desk : desk -> bool
+
+val offered : bool -> bool -> bool -> desk option -> admission
+
+val ask : caller -> bool -> bool -> desk option -> admission
+
+type edit =
+| No_edit
+| Preview
+| Save
+
+type observation =
+| Reads_only
+| Observe
+| Reload
+
+val after_edit : edit -> observation
+
+val after_call : desk -> edit -> observation

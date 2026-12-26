@@ -34,7 +34,8 @@ let request asked =
     if values = [] then Error "the request changes no setting" else Ok (Save { revision; values })
   | _ -> Error "the action must be status or save"
 
-let reads_only = function Status -> true | Save _ -> false
+let edit = function Status -> Radio_worker_laws.No_edit | Save _ -> Radio_worker_laws.Save
+let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_worker_laws.Reads_only
 
 let stale = "The station's settings changed meanwhile. Read them again before you save."
 
@@ -56,12 +57,15 @@ let status text =
   let+ settings = Edit.settings text in
   `Assoc [ "revision", `String (revision text); "settings", `List (List.map shown settings) ]
 
-let answer writes path = function
+let answer ?(fits = Fun.const true) writes path = function
   | Status -> Result.bind (read path) status
   | Save { revision = seen; values } ->
     let* was = read path in
     if not (String.equal (revision was) seen) then Error stale
     else
       let* text = Edit.change was values in
-      let* () = Edit.save writes path ~was text in
-      status text
+      let* page = status text in
+      if not (fits page) then Error "the station's settings do not fit in one answer"
+      else
+        let+ () = Edit.save writes path ~was text in
+        page

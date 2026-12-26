@@ -74,9 +74,12 @@ let request asked =
     Preview_result id
   | _ -> Error "the action must be status, save, preview or preview_result"
 
-let reads_only = function
-  | Status | Preview_result _ -> true
-  | Save _ | Preview _ -> false
+let edit = function
+  | Status | Preview_result _ -> Radio_worker_laws.No_edit
+  | Save _ -> Radio_worker_laws.Save
+  | Preview _ -> Radio_worker_laws.Preview
+
+let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_worker_laws.Reads_only
 
 (* -- The station and the numbers at one moment. -- *)
 
@@ -216,7 +219,7 @@ let for_speaker t ~revision ~speaker =
   let+ () = known now speaker in
   now
 
-let save t writes ~revision ~speaker profile =
+let save t writes ~fits ~revision ~speaker profile =
   let* now = for_speaker t ~revision ~speaker in
   let* speech = Config.speech now.station.local_voices "the profile" profile in
   let* (_ : unit list) = Masc_result_list.map (numbered now speaker) (speech.models @ speech.backchannel_models) in
@@ -224,6 +227,7 @@ let save t writes ~revision ~speaker profile =
   let* after = with_text t now.numbers text in
   (* An answer that is too large is refused before anything is written. *)
   let* answer = status t after in
+  let* () = if fits answer then Ok () else Error "the voices of this station do not fit in one answer" in
   let* numbers = t.voices.numbers () in
   if numbers <> now.numbers then Error Station.stale
   else
@@ -260,7 +264,7 @@ let hear t now route line = match read_aloud t now route line with
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception error -> Failed ("unexpected " ^ Printexc.exn_slot_name error)
 
-let preview t writes ~revision ~speaker { route; words; allow_paid; short } =
+let preview t writes ~fits ~revision ~speaker { route; words; allow_paid; short } =
   let* now = for_speaker t ~revision ~speaker in
   let* route = Config.route now.station.local_voices "the voice" route in
   let* () = numbered now speaker route in
@@ -272,6 +276,8 @@ let preview t writes ~revision ~speaker { route; words; allow_paid; short } =
   let line : Reading.line =
     { speaker; words; about = ""; language = now.station.language; timing = if short then Backchannel else Reply } in
   let preview = { id = Random_id.hex ~bytes:32; heard = Pending } in
+  let receipt = `Assoc [ "preview_id", text preview.id; "state", text "pending" ] in
+  let* () = if fits receipt then Ok () else Error "the preview id does not fit in one answer" in
   Addon_records.Writes.perform (Some writes) (fun ~fsync:_ ->
     t.preview <- Some preview;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
@@ -280,7 +286,7 @@ let preview t writes ~revision ~speaker { route; words; allow_paid; short } =
       (* Another one may have taken its place. *)
       if Option.fold ~none:false ~some:(( == ) preview) t.preview then t.preview <- None;
       `Stop_daemon);
-    Ok (`Assoc [ "preview_id", text preview.id; "state", text "pending" ]))
+    Ok receipt)
 
 let preview_result t id = match t.preview with
   | Some preview when String.equal preview.id id ->
@@ -291,8 +297,8 @@ let preview_result t id = match t.preview with
       | Failed why -> [ "state", text "failed"; "message", text ("Nothing was read: " ^ why) ]))
   | Some _ | None -> Error "there is no such preview, or not any more"
 
-let answer t writes = function
+let answer ?(fits = Fun.const true) t writes = function
   | Status -> Result.bind (now t) (status t)
-  | Save { revision; speaker; profile } -> save t writes ~revision ~speaker profile
-  | Preview { revision; speaker; wanted } -> preview t writes ~revision ~speaker wanted
+  | Save { revision; speaker; profile } -> save t writes ~fits ~revision ~speaker profile
+  | Preview { revision; speaker; wanted } -> preview t writes ~fits ~revision ~speaker wanted
   | Preview_result id -> preview_result t id

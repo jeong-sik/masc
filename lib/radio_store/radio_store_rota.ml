@@ -244,9 +244,21 @@ let change db (station : Config.t) ~by ~now change id note =
      | Cannot why -> turned_down why
      | Becomes status -> Result.map one (failed (Shifts.move db id status ~by ~note ~at:now)))
 
-let answer db station ~by ~mic ~returns ~now = function
-  | Day { channel; host; date } -> list db station ~by ~now:(now ()) channel host date
+let run db ~station ~by ~mic ~returns ~now = function
+  | Day { channel; host; date } ->
+    Radio_store_command.read db (fun reading ->
+      let* current = station reading in
+      list reading current ~by ~now:(now ()) channel host date)
   | Book { channel; host; index; date; note } ->
-    in_one_piece db ~now (fun db ~now -> book db station ~by ~mic ~returns ~now channel host index date note)
+    in_one_piece db ~now (fun writing ~now ->
+      let* current = station (Database.reading writing) in
+      book writing current ~by ~mic ~returns ~now channel host index date note)
   | Change { change = to_do; id; note } ->
-    in_one_piece db ~now (fun db ~now -> change db station ~by ~now to_do id note)
+    in_one_piece db ~now (fun writing ~now ->
+      let* current = station (Database.reading writing) in
+      change writing current ~by ~now to_do id note)
+
+let answer db station = run db ~station:(fun _ -> Ok station)
+
+let invoke db ~load ~by =
+  run db ~station:(fun reading -> Presenters.for_participant reading ~load ~by) ~by

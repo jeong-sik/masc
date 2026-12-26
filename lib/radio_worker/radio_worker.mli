@@ -1,0 +1,27 @@
+(** The radio's private MASC control ports. These handlers are for a trusted
+    host connection only. The caller cannot select an identity in tool arguments. *)
+
+type t
+
+val create :
+  Eio_unix.Stdenv.base -> sw:Eio.Switch.t ->
+  db:Radio_store.Database.t -> station:string ->
+  voices:Radio_voices.Reading.voices -> live:Radio_voices_laws.choice option ->
+  audience:(unit -> Radio_store.Audience.t) -> now:(unit -> float) ->
+  mic:(string -> string) -> returns:(string -> string option) ->
+  settings_changed:(unit -> unit) -> max_reply_bytes:int -> t
+(** A worker holds one voice desk across calls. [station] names station.toml.
+    The roster is read again under the lock that protects a change to the
+    radio's records. [settings_changed] tells the station to reload a saved
+    file. A preview has no such effect. *)
+
+val call :
+  t -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
+  string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
+(** Handle [lane_operator] and [lane_call] on the host's serialized connection.
+    These desks cover settings, voices, listener counts, shift bookings and
+    replies to listener requests. They cannot consume a webhook grant. A
+    direct call to an exported name grants no authority.
+
+    [previous_pending] is the controller's report about the preceding
+    operation. [id] is the actual JSON-RPC id used to measure a reply. *)

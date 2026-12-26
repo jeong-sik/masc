@@ -34,6 +34,12 @@ val require_participant :
   Radio_station.Config.t -> by:string option -> (unit, Radio_store_command.trouble) result
 (** Check the station roster before looking up any listener data. *)
 
+val for_participant :
+  Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) -> by:string option ->
+  (Radio_station.Config.t, Radio_store_command.trouble) result
+(** Load the settings, include current channels and check the participant
+    inside the transaction that is about to use them. *)
+
 val require_authority :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
   by:string option -> at:float -> (unit, Radio_store_command.trouble) result

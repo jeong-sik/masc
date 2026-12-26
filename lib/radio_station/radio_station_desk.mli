@@ -8,12 +8,16 @@ val request : Yojson.Safe.t -> (request, string) result
     and the new [values]: each a [key] with one of [boolean], [integer] and
     [text]. *)
 
+val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
-val answer : Addon_records.Writes.t option -> string -> request -> (Yojson.Safe.t, string) result
+val answer :
+  ?fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
+  (Yojson.Safe.t, string) result
 (** From the [station.toml] at this path: its revision, and every setting that
     {!Radio_station_edit.settings} gives. Nothing is saved when the file has
-    another revision than the page showed. *)
+    another revision than the page showed, or when the saved page would
+    exceed the worker's reply limit. *)
 
 val stale : string
 (** What the operator is told then. *)

@@ -1313,12 +1313,33 @@ let run_autonomous_turn ~base_path ~keeper_name run =
     |> Result.map_error (fun error -> Command_rejected error)
 ;;
 
+(* The files of a Keeper belong to the process that holds it. So the process of
+   an idle one ends, the Owner that is opened here runs [f], and the process
+   starts again when [f] has returned. *)
+let rec with_owner_at_rest ?(defer_to_chat = false) ~base_path ~keeper_name ~not_found ~rejected f =
+  match find_seat ~purpose:Admission ~base_path ~keeper_name with
+  | Error error -> Error (not_found error)
+  | Ok (Here owner) -> f owner
+  | Ok (Elsewhere process) ->
+    let over, resume = Eio.Promise.create () in
+    Fun.protect ~finally:(Eio.Promise.resolve resume) (fun () ->
+      match process.rest ~defer_to_chat ~over with
+      | Ok block -> Ok (`Busy block)
+      | Error Ended_without_it ->
+        Eio.Promise.await process.given_back;
+        with_owner_at_rest ~defer_to_chat ~base_path ~keeper_name ~not_found ~rejected f
+      | Error (Rejected error) -> Error (rejected error)
+      | Error (Not_taken detail) ->
+        Error (not_found (Own_process_refused { keeper_name; detail })))
+;;
+
 let run_maintenance_if_idle ?(defer_to_chat = false) ~base_path ~keeper_name run =
-  match get ~base_path ~keeper_name with
-  | Error error -> Error (Command_lookup_failed error)
-  | Ok owner ->
-    Keeper_owner.run_maintenance_if_idle ~defer_to_chat owner run
-    |> Result.map_error (fun error -> Command_rejected error)
+  let rejected error = Command_rejected error in
+  with_owner_at_rest ~defer_to_chat ~base_path ~keeper_name ~rejected
+    ~not_found:(fun error -> Command_lookup_failed error)
+    (fun owner ->
+       Keeper_owner.run_maintenance_if_idle ~defer_to_chat owner run
+       |> Result.map_error rejected)
 ;;
 
 let refresh_registry_projection ?lifecycle_token entry meta =
@@ -1562,11 +1583,12 @@ let settle_lost_receipt ~base_path ~keeper_name ~request_id ~retain =
   with_owner_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.settle_lost_receipt owner ~request_id ~retain)
 let respond_direct_input_wait ~base_path ~keeper_name ~net ~operation_id ~observed ~response =
-  match get ~base_path ~keeper_name with
-  | Error error -> Error (Response_owner_lookup_failed error)
-  | Ok owner ->
-    Keeper_owner.respond_direct_input_wait owner ~net ~operation_id ~observed ~response
-    |> Result.map_error (fun error -> Response_owner_failed error)
+  with_owner_at_rest ~base_path ~keeper_name
+    ~not_found:(fun error -> Response_owner_lookup_failed error)
+    ~rejected:(fun error -> Response_owner_failed (Response_owner_error error))
+    (fun owner ->
+       Keeper_owner.respond_direct_input_wait owner ~net ~operation_id ~observed ~response
+       |> Result.map_error (fun error -> Response_owner_failed error))
 let direct_input_wait ~base_path ~keeper_name ~operation_id =
   with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.direct_input_wait owner ~operation_id)

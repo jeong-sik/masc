@@ -89,10 +89,20 @@ type observation =
 type ending =
   | Ended  (** Nothing holds the Keeper any more. *)
   | Place_changed  (** Its process ended, and the Keeper runs in the server now. *)
+  | Rests_until of unit Eio.Promise.t list
+      (** Its process ended for work that the server does on an idle Keeper, and
+          the next one starts when each of these is resolved. *)
 
 type t =
   { command : 'a. 'a command -> ('a, refusal) result
       (** Waits for a process that starts. *)
+  ; rest :
+      defer_to_chat:bool
+      -> over:unit Eio.Promise.t
+      -> (Keeper_turn_slot.autonomous_block, refusal) result
+      (** Ask an idle Keeper's process to end, and to start again when [over]
+          is resolved. Answers what keeps it, or [Ended_without_it] when the
+          process is ending. *)
   ; deliver_stimulus : Keeper_stimulus_delivery.t
   ; wake : unit -> unit
   ; observation : unit -> observation option

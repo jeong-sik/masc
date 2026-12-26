@@ -156,15 +156,8 @@ let play ~base_path ~keeper_name =
       Eio.Fiber.fork ~sw (fun () -> do_as_told text)
     | Lending message -> Borrowing.receive borrowing message
     | Stop -> exit 0
-    | Command_owner
-        { request = _
-        ; command =
-            ( Submit_interactive_operation _ | Edit_queued_operation _
-            | Move_queued_operation_to_end _ | Cancel_queued_operation _ | Run_next_operation _
-            | Pause_observed_turn _ | Pause_running_operation _ | Wake_operation_drain
-            | Apply_meta _ )
-        }
-    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Board_answer _ -> ()
+    | Command_owner { request = _; command = _ }
+    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Rest _ | Board_answer _ -> ()
   in
   (* As a [masc] ends without its workspace. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->

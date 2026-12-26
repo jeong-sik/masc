@@ -19,6 +19,11 @@ type request =
       { command : Wire.owner_command
       ; answer : Wire.owner_outcome option Eio.Promise.u
       }
+  | Rest of
+      { defer_to_chat : bool
+      ; over : unit Eio.Promise.t
+      ; answer : Wire.rest_refusal option Eio.Promise.u
+      }
 
 module Requests = Map.Make (Int)
 
@@ -71,6 +76,7 @@ type t =
   ; mutable next_request : Wire.request_id
   ; mutable requests : request Requests.t
         (** Those without an answer, in the order they were made. *)
+  ; rest_asked : Eio.Condition.t
   ; stop_asked : unit Eio.Promise.t
   ; ask_stop : unit Eio.Promise.u
   ; finished : Own.ending Eio.Promise.t
@@ -94,6 +100,7 @@ let say t message = Option.iter (fun channel -> Channel.send channel message) t.
 let message_of_request request : request -> Wire.to_keeper = function
   | Stimulus { admission; stimulus; answer = _ } -> Deliver_stimulus { request; admission; stimulus }
   | Command { command; answer = _ } -> Command_owner { request; command }
+  | Rest { defer_to_chat; over = _; answer = _ } -> Rest { request; defer_to_chat }
 ;;
 
 let resolve promise value = ignore (Eio.Promise.try_resolve promise value : bool)
@@ -118,9 +125,10 @@ let keep_or_refuse (request : request) =
       { command =
           ( Submit_operation _ | Submit_interactive_operation _ | Edit_queued_operation _
           | Wake_operation_drain | Take_tool_results
-          | Apply_meta (Pause _ | Resume _) )
+          | Apply_meta (Pause _ | Resume _ | Update_profile _) )
       ; answer = _
-      } -> true
+      }
+  | Rest _ -> true
   | Stimulus { admission = Verdict; answer; stimulus = _ } ->
     resolve answer (Some (Keeper_stimulus_delivery.Storage_error away));
     false
@@ -141,7 +149,8 @@ let refuse_all t =
   Requests.iter
     (fun _ -> function
        | Stimulus { answer; _ } -> resolve answer None
-       | Command { answer; _ } -> resolve answer None)
+       | Command { answer; _ } -> resolve answer None
+       | Rest { answer; _ } -> resolve answer None)
     t.requests;
   t.requests <- Requests.empty
 ;;
@@ -180,6 +189,18 @@ let command : type a. t -> a Own.command -> (a, Own.refusal) result =
      | Some outcome -> Owner_wire.answer_of_wire command outcome)
 ;;
 
+let rest t ~defer_to_chat ~over =
+  if is_finished t
+  then Error Own.Ended_without_it
+  else (
+    let answered, answer = Eio.Promise.create () in
+    ask t (Rest { defer_to_chat; over; answer });
+    Eio.Condition.broadcast t.rest_asked;
+    match Eio.Promise.await answered with
+    | None -> Error Own.Ended_without_it
+    | Some refusal -> Owner_wire.rest_refusal_of_wire refusal)
+;;
+
 let take_answer t id outcome =
   match Requests.find_opt id t.requests, outcome with
   | Some (Stimulus { answer; _ }), `Stimulus outcome ->
@@ -198,7 +219,16 @@ let take_answer t id outcome =
          ( Operation_rejected _ | Owner_store_unavailable _ | Owner_store_fenced _
          | Not_taken _ )
      | Done _ -> answered ())
-  | (Some (Stimulus _ | Command _) | None), (`Stimulus _ | `Command _) ->
+  | Some (Rest { answer; _ }), `Rest refusal ->
+    (match (refusal : Wire.rest_refusal) with
+     | Owner_refused Owner_ending -> ()
+     | Owner_refused
+         ( Operation_rejected _ | Owner_store_unavailable _ | Owner_store_fenced _
+         | Not_taken _ )
+     | Turn_runs _ | Admission_paused | Shutdown_requested _ ->
+       t.requests <- Requests.remove id t.requests;
+       resolve answer (Some refusal))
+  | (Some (Stimulus _ | Command _ | Rest _) | None), (`Stimulus _ | `Command _ | `Rest _) ->
     Log.Server.warn "keeper process %s: an answer to request %d, which is not waiting"
       t.keeper_name id
 ;;
@@ -396,6 +426,7 @@ let take_message t ~sw ~calls channel : Wire.to_server -> unit = function
   | Broadcast { about; event } -> broadcast t ~about event
   | Stimulus_answer { request; outcome } -> take_answer t request (`Stimulus outcome)
   | Owner_answer { request; outcome } -> take_answer t request (`Command outcome)
+  | Rest_refused { request; refusal } -> take_answer t request (`Rest refusal)
   | Call_server { call_id; call } -> take_call t ~sw ~calls ~call_id call
   | Read_board { read_id; read } ->
     Eio.Fiber.fork ~sw (fun () ->
@@ -522,29 +553,52 @@ type next =
   | Start
   | End_with of Own.ending
 
+let rests_asked t =
+  Requests.fold
+    (fun _ request overs ->
+       match request with
+       | Rest { over; _ } -> over :: overs
+       | Stimulus _ | Command _ -> overs)
+    t.requests
+    []
+;;
+
+let start_where_it_belongs t =
+  match operator_standing t with
+  | Not_known reason -> raise (Fault (Not_run reason))
+  | Not_operators _ -> End_with Place_changed
+  | Operators ->
+    (match Own.place_of ~keeper_name:t.keeper_name with
+     | In_the_server _ -> End_with Place_changed
+     | In_a_process_of_its_own ->
+       (match Keeper_meta_store.read_effective_meta t.config t.keeper_name with
+        | Ok (Some { paused = false; _ }) -> Start
+        | Ok (Some { paused = true; _ } | None) -> End_with Ended
+        | Error detail -> raise (Fault (Not_run detail))))
+;;
+
 let next t =
   if Eio.Promise.is_resolved t.stop_asked
   then End_with Ended
   else (
-    match operator_standing t with
-    | Not_known reason -> raise (Fault (Not_run reason))
-    | Not_operators _ -> End_with Place_changed
-    | Operators ->
-      (match Own.place_of ~keeper_name:t.keeper_name with
-       | In_the_server _ -> End_with Place_changed
-       | In_a_process_of_its_own ->
-         (match Keeper_meta_store.read_effective_meta t.config t.keeper_name with
-          | Ok (Some { paused = false; _ }) -> Start
-          | Ok (Some { paused = true; _ } | None) -> End_with Ended
-          | Error detail -> raise (Fault (Not_run detail)))))
+    match rests_asked t with
+    | [] -> start_where_it_belongs t
+    | overs -> End_with (Rests_until overs))
 ;;
 
 let retry_seconds () = float_of_int File_setting.(read keeper_retry_sec)
 
+(* Until something asks that no process start. *)
 let wait t ~clock seconds =
-  Eio.Fiber.first
-    (fun () -> Eio.Time.sleep clock seconds)
-    (fun () -> Eio.Promise.await t.stop_asked)
+  Eio.Fiber.any
+    [ (fun () -> Eio.Time.sleep clock seconds)
+    ; (fun () -> Eio.Promise.await t.stop_asked)
+    ; (fun () ->
+        Eio.Condition.loop_no_mutex t.rest_asked (fun () ->
+          match rests_asked t with
+          | [] -> None
+          | _ :: _ -> Some ()))
+    ]
 ;;
 
 (* Only a turn that ended adds to it, and the Keeper's file keeps it. *)
@@ -681,6 +735,7 @@ let create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed =
   ; last_run = None
   ; next_request = 0
   ; requests = Requests.empty
+  ; rest_asked = Eio.Condition.create ()
   ; stop_asked
   ; ask_stop
   ; finished
@@ -715,6 +770,7 @@ let install ~clock ~net ~executable ~lending ~end_all_but =
     let t = create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed in
     let given_back, give_back = Eio.Promise.create () in
     { command = (fun asked -> command t asked)
+    ; rest = (fun ~defer_to_chat ~over -> rest t ~defer_to_chat ~over)
     ; deliver_stimulus = deliver_stimulus t
     ; wake = (fun () -> wake t)
     ; observation = (fun () -> observation t)

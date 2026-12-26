@@ -594,7 +594,7 @@ let play ~base_path ~keeper_name =
     let receive : Wire.to_keeper -> unit = function
       | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
       | Stop -> exit 0
-      | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Board_answer _ | Lending _ -> ()
+      | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Rest _ | Board_answer _ | Lending _ -> ()
     in
     let hello () =
       started link;
@@ -615,8 +615,8 @@ let play ~base_path ~keeper_name =
       Channel.send channel (Call_server { call_id; call = unknown_tool 1 });
       let dies : Wire.to_keeper -> unit = function
         | Call_answer _ -> exit 1
-        | Stop | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Board_answer _
-        | Lending _ -> ()
+        | Stop | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Rest _
+        | Board_answer _ | Lending _ -> ()
       in
       ignore (Channel.run channel ~receive:dies : Channel.closed)))
   else if String.equal keeper_name floods

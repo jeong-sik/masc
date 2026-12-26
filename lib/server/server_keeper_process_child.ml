@@ -149,8 +149,12 @@ type delivery =
       ; command : Wire.owner_command
       }
   | Wake_up
+  | Rest_now of
+      { request : Wire.request_id
+      ; defer_to_chat : bool
+      }
 
-let take_delivery t = function
+let take_delivery t ~end_to_rest = function
   | Stimulus { request; admission; stimulus } ->
     Link.say t.link (Stimulus_answer { request; outcome = take_stimulus t ~admission stimulus })
   | Command { request; command } ->
@@ -162,6 +166,13 @@ let take_delivery t = function
     Keeper_keepalive.process_directive ~base_path:t.base_path ~agent_name:t.keeper_name Wakeup;
     Keeper_board_attention_worker_wake.request_after_resume ~base_path:t.base_path
       ~keeper_name:t.keeper_name
+  | Rest_now { request; defer_to_chat } ->
+    (* No turn starts and nothing more is taken in until the process is gone. *)
+    Owner_wire.rest ~base_path:t.base_path ~keeper_name:t.keeper_name ~defer_to_chat
+      ~resting:(fun () ->
+        end_to_rest ();
+        Eio.Fiber.await_cancel ())
+    |> Option.iter (fun refusal -> Link.say t.link (Rest_refused { request; refusal }))
 ;;
 
 (* {1 What the Keeper asks the server} *)
@@ -386,6 +397,7 @@ let observe_changes t =
 
 type ending =
   | Asked_to_stop
+  | Asked_to_rest
   | No_common_wire of string
   | Keeper_ended of Keeper_registry.done_resolution
 
@@ -450,6 +462,8 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
       Eio.Stream.add deliveries (Stimulus { request; admission; stimulus })
     | Command_owner { request; command } -> Eio.Stream.add deliveries (Command { request; command })
     | Wake -> Eio.Stream.add deliveries Wake_up
+    | Rest { request; defer_to_chat } ->
+      Eio.Stream.add deliveries (Rest_now { request; defer_to_chat })
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
     | Board_answer { read_id; answer } -> Link.board_read link ~read_id answer
     | Lending message -> Borrowing.receive borrowing message
@@ -484,7 +498,9 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
   Gc.compact ();
   Eio.Promise.resolve set_ready t;
   let rec take_deliveries () =
-    take_delivery t (Eio.Stream.take deliveries);
+    take_delivery t
+      ~end_to_rest:(fun () -> ask_to_end end_request Asked_to_rest)
+      (Eio.Stream.take deliveries);
     take_deliveries ()
   in
   (* Beside the Keeper and not on [sw]: a process that is asked to stop reports
@@ -519,7 +535,7 @@ let stop_keeper ~base_path =
 exception Ended
 
 let exit_code = function
-  | Asked_to_stop | Keeper_ended `Stopped -> 0
+  | Asked_to_stop | Asked_to_rest | Keeper_ended `Stopped -> 0
   | No_common_wire detail ->
     Log.Keeper.info "keeper process: it ends: %s" detail;
     0

@@ -106,9 +106,14 @@ type observation =
 type ending =
   | Ended
   | Place_changed
+  | Rests_until of unit Eio.Promise.t list
 
 type t =
   { command : 'a. 'a command -> ('a, refusal) result
+  ; rest :
+      defer_to_chat:bool
+      -> over:unit Eio.Promise.t
+      -> (Keeper_turn_slot.autonomous_block, refusal) result
   ; deliver_stimulus : Keeper_stimulus_delivery.t
   ; wake : unit -> unit
   ; observation : unit -> observation option

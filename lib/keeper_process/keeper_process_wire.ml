@@ -52,6 +52,27 @@ type interrupt_target =
   | Operation of string
 [@@deriving yojson]
 
+type profile =
+  { instructions : string
+  ; sandbox_profile : string
+  ; sandbox_image : string option
+  ; microvm_backend : string option
+  ; microvm_memory : string option
+  ; microvm_cpus : int option
+  ; network_mode : string
+  ; mention_targets : string list
+  ; board_interests : string list
+  ; max_context_override : int option
+  ; activation_mode : string
+  ; telemetry_feedback_enabled : bool option
+  ; telemetry_feedback_window_hours : int option
+  ; always_allow : bool option
+  ; voice_always_allow : bool option
+  ; masc_tools_enabled : bool option
+  ; updated_at : string
+  }
+[@@deriving yojson]
+
 type meta_command =
   | Pause of
       { reason : Yojson.Safe.t
@@ -59,6 +80,7 @@ type meta_command =
       }
   | Resume of { updated_at : string }
   | Reset_latch of { updated_at : string }
+  | Update_profile of profile
   | Set_current_task of
       { task_id : string option
       ; updated_at : string
@@ -350,6 +372,13 @@ type about =
   | Operators
 [@@deriving yojson]
 
+type rest_refusal =
+  | Turn_runs of turn_in_flight option
+  | Admission_paused
+  | Shutdown_requested of string
+  | Owner_refused of owner_refusal
+[@@deriving yojson]
+
 type to_keeper =
   | Standing of { person_runtimes : string list }
       (** What the server's authorization log says that this process does not
@@ -366,6 +395,12 @@ type to_keeper =
       ; command : owner_command
       }
   | Wake  (** Look at the queue now. *)
+  | Rest of
+      { request : request_id
+      ; defer_to_chat : bool
+      }
+      (** End when nothing runs, which is the answer. The server then works on
+          the Keeper's files. *)
   | Call_answer of
       { call_id : call_id
       ; answer : call_answer
@@ -398,6 +433,10 @@ type to_server =
   | Owner_answer of
       { request : request_id
       ; outcome : owner_outcome
+      }
+  | Rest_refused of
+      { request : request_id
+      ; refusal : rest_refusal
       }
   | Projection of projection
   | Meta_committed  (** The Keeper's meta file changed. *)

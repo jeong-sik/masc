@@ -904,6 +904,16 @@ let interrupt_current_turn (process : Keeper_own_process.t)
   | Error (Rejected error) -> failed (Keeper_owner_error.error_to_string error)
 ;;
 
+(* [ready] is asked now and after each wake of the Keeper. *)
+let await_wake keeper_name ready =
+  let raised = Eio.Condition.create () in
+  let unsubscribe =
+    Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper ->
+      if String.equal keeper keeper_name then Eio.Condition.broadcast raised)
+  in
+  Fun.protect ~finally:unsubscribe (fun () -> Eio.Condition.loop_no_mutex raised ready)
+;;
+
 (* The lane of such a Keeper: its process runs for as long as the lane does. A
    server that ends leaves the process running; a lane that ends for any other
    reason ends the process and takes the Keeper back. *)
@@ -945,20 +955,12 @@ let run_own_process (host : Keeper_own_process.host) ~(ctx : _ context)
        | Registration_closed -> `Stop_daemon
      in
      Eio.Fiber.fork_daemon ~sw:lane pass);
-  let raised = Eio.Condition.create () in
-  let unsubscribe =
-    Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper ->
-      if String.equal keeper keeper_name then Eio.Condition.broadcast raised)
-  in
   let rec pass_wakes () =
-    Eio.Condition.loop_no_mutex raised (fun () ->
-      if Keeper_wake_flag.take wakeup then Some () else None);
+    await_wake keeper_name (fun () -> if Keeper_wake_flag.take wakeup then Some () else None);
     if Atomic.get stop then process.end_ () else process.wake ();
     pass_wakes ()
   in
-  match
-    Fun.protect ~finally:unsubscribe (fun () -> Eio.Fiber.first process.await pass_wakes)
-  with
+  match Eio.Fiber.first process.await pass_wakes with
   | ending ->
     take_back ();
     ending
@@ -981,7 +983,12 @@ let rec run_where_it_belongs ~ctx ~(entry : Keeper_registry.registry_entry) ~sto
   | Some host ->
     (match run_own_process host ~ctx ~entry ~stop ~wakeup with
      | Ended -> ()
-     | Place_changed -> run_where_it_belongs ~ctx ~entry ~stop ~wakeup ~here)
+     | Place_changed -> run_where_it_belongs ~ctx ~entry ~stop ~wakeup ~here
+     | Rests_until overs ->
+       Eio.Fiber.first
+         (fun () -> List.iter Eio.Promise.await overs)
+         (fun () -> await_wake entry.name (fun () -> if Atomic.get stop then Some () else None));
+       if not (Atomic.get stop) then run_where_it_belongs ~ctx ~entry ~stop ~wakeup ~here)
 ;;
 
 let rec start_keepalive

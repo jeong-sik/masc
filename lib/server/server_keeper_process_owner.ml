@@ -28,6 +28,107 @@ let target_to_wire : Slot.interrupt_target -> Wire.interrupt_target = function
   | Direct_operation operation_id -> Operation (id operation_id)
 ;;
 
+let profile_to_wire
+  ({ instructions
+   ; sandbox_profile
+   ; sandbox_image
+   ; microvm_backend
+   ; microvm_memory
+   ; microvm_cpus
+   ; network_mode
+   ; mention_targets
+   ; board_interests
+   ; max_context_override
+   ; activation_mode
+   ; telemetry_feedback_enabled
+   ; telemetry_feedback_window_hours
+   ; always_allow
+   ; voice_always_allow
+   ; masc_tools_enabled
+   ; updated_at
+   } :
+    Keeper_owner_reducer.profile_update)
+  : Wire.profile
+  =
+  { instructions
+  ; sandbox_profile = Keeper_types_profile.sandbox_profile_to_string sandbox_profile
+  ; sandbox_image
+  ; microvm_backend = Option.map Keeper_microvm_backend.to_string microvm_backend
+  ; microvm_memory = Option.map Keeper_microvm_guest_size.memory_argv microvm_memory
+  ; microvm_cpus = Option.map Keeper_microvm_guest_size.cpus_count microvm_cpus
+  ; network_mode = Keeper_types_profile.network_mode_to_string network_mode
+  ; activation_mode = Keeper_activation_mode.to_string activation_mode
+  ; mention_targets
+  ; board_interests
+  ; max_context_override
+  ; telemetry_feedback_enabled
+  ; telemetry_feedback_window_hours
+  ; always_allow
+  ; voice_always_allow
+  ; masc_tools_enabled
+  ; updated_at
+  }
+;;
+
+let known what parse text =
+  Option.to_result (parse text) ~none:(Printf.sprintf "%S is no %s" text what)
+;;
+
+let profile_of_wire
+  ({ instructions
+   ; sandbox_profile
+   ; sandbox_image
+   ; microvm_backend
+   ; microvm_memory
+   ; microvm_cpus
+   ; network_mode
+   ; mention_targets
+   ; board_interests
+   ; max_context_override
+   ; activation_mode
+   ; telemetry_feedback_enabled
+   ; telemetry_feedback_window_hours
+   ; always_allow
+   ; voice_always_allow
+   ; masc_tools_enabled
+   ; updated_at
+   } :
+    Wire.profile)
+  =
+  let* sandbox_profile =
+    known "sandbox profile" Keeper_types_profile.sandbox_profile_of_string sandbox_profile
+  in
+  let* microvm_backend =
+    optional (known "microVM backend" Keeper_microvm_backend.of_string) microvm_backend
+  in
+  let* microvm_memory = optional Keeper_microvm_guest_size.memory_of_string microvm_memory in
+  let* microvm_cpus = optional Keeper_microvm_guest_size.cpus_of_int microvm_cpus in
+  let* network_mode =
+    known "network mode" Keeper_types_profile.network_mode_of_string network_mode
+  in
+  let+ activation_mode =
+    known "activation mode" Keeper_activation_mode.of_string activation_mode
+  in
+  { Keeper_owner_reducer.instructions
+  ; sandbox_profile
+  ; sandbox_image
+  ; microvm_backend
+  ; microvm_memory
+  ; microvm_cpus
+  ; network_mode
+  ; activation_mode
+  ; mention_targets
+  ; board_interests
+  ; max_context_override
+  ; telemetry_feedback_enabled
+  ; telemetry_feedback_window_hours
+  ; always_allow
+  ; voice_always_allow
+  ; masc_tools_enabled
+  ; updated_at
+  }
+;;
+
 let meta_to_wire : Keeper_owner_reducer.meta_command -> (Wire.meta_command, string) result
   = function
   | Pause { reason; updated_at } ->
@@ -41,7 +142,7 @@ let meta_to_wire : Keeper_owner_reducer.meta_command -> (Wire.meta_command, stri
   | Create _ -> Error "a Keeper that runs is not created"
   | Delete_if_snapshot _ -> Error "a Keeper that runs is not deleted"
   | Retain_shutdown_latch _ -> Error "a Keeper that runs has no shutdown latch to keep"
-  | Update_profile _ -> Error "the profile changes when the Keeper is stopped"
+  | Update_profile profile -> Ok (Update_profile (profile_to_wire profile))
   | Commit_turn_runtime _ | Allocate_turn _ -> Error "only the process that runs a turn records it"
 ;;
 
@@ -316,6 +417,9 @@ let meta_of_wire (command : Wire.meta_command)
   | Set_current_task { task_id; updated_at } ->
     let+ task_id = optional Keeper_id.Task_id.of_string task_id in
     Keeper_owner_reducer.Set_current_task { task_id; updated_at }
+  | Update_profile profile ->
+    let+ profile = profile_of_wire profile in
+    Keeper_owner_reducer.Update_profile profile
 ;;
 
 let target_of_wire (target : Wire.interrupt_target)
@@ -340,7 +444,7 @@ let show_in_lane ~base_path ~keeper_name (command : Wire.meta_command) =
   match command with
   | Pause _ -> show true
   | Resume _ -> show false
-  | Reset_latch _ | Set_current_task _ -> ()
+  | Reset_latch _ | Set_current_task _ | Update_profile _ -> ()
 ;;
 
 let run_command ~base_path ~keeper_name (command : Wire.owner_command) : Wire.owner_outcome =
@@ -428,6 +532,19 @@ let run_command ~base_path ~keeper_name (command : Wire.owner_command) : Wire.ow
 
 (* {1 What the process says of itself} *)
 
+let turn_to_wire ({ lane; started_at; interrupt_token } : Slot.turn_in_flight)
+  : Wire.turn_in_flight
+  =
+  { lane =
+      (match lane with
+       | Autonomous -> Autonomous
+       | Chat_operation -> Chat_operation
+       | Maintenance -> Maintenance)
+  ; started_at
+  ; interrupt_token = Keeper_interrupt_token.to_string interrupt_token
+  }
+;;
+
 let observation_to_wire
       ({ phase
        ; conditions
@@ -450,17 +567,7 @@ let observation_to_wire
       ; drain_complete = conditions.drain_complete
       }
   ; turn_in_flight =
-      Option.map
-        (fun ({ lane; started_at; interrupt_token } : Slot.turn_in_flight) : Wire.turn_in_flight ->
-           { lane =
-               (match lane with
-                | Autonomous -> Autonomous
-                | Chat_operation -> Chat_operation
-                | Maintenance -> Maintenance)
-           ; started_at
-           ; interrupt_token = Keeper_interrupt_token.to_string interrupt_token
-           })
-        turn_in_flight
+      Option.map turn_to_wire turn_in_flight
   ; operations =
       { queued_count = operations.queued_count
       ; oldest_queued_created_at = operations.oldest_queued_created_at
@@ -475,6 +582,18 @@ let observation_to_wire
   ; chat_control_token
   ; meta_write_unsettled
   ; pending_stimuli
+  }
+;;
+
+let turn_of_wire ({ lane; started_at; interrupt_token } : Wire.turn_in_flight) =
+  let+ interrupt_token = Keeper_interrupt_token.of_string interrupt_token in
+  { Slot.lane =
+      (match lane with
+       | Autonomous -> Slot.Autonomous
+       | Chat_operation -> Chat_operation
+       | Maintenance -> Maintenance)
+  ; started_at
+  ; interrupt_token
   }
 ;;
 
@@ -494,18 +613,7 @@ let observation_of_wire
     |> Option.to_result ~none:(Printf.sprintf "%S is no phase" phase)
   in
   let* turn_in_flight =
-    optional
-      (fun ({ lane; started_at; interrupt_token } : Wire.turn_in_flight) ->
-         let+ interrupt_token = Keeper_interrupt_token.of_string interrupt_token in
-         { Slot.lane =
-             (match lane with
-              | Autonomous -> Slot.Autonomous
-              | Chat_operation -> Chat_operation
-              | Maintenance -> Maintenance)
-         ; started_at
-         ; interrupt_token
-         })
-      turn_in_flight
+    optional turn_of_wire turn_in_flight
   in
   let+ running_operation_id = optional Operation_id.of_string operations.running_operation_id in
   { Own.phase
@@ -532,6 +640,39 @@ let observation_of_wire
   ; chat_control_token
   ; meta_write_unsettled
   }
+;;
+
+(* {1 Rest} *)
+
+let rest ~base_path ~keeper_name ~defer_to_chat ~resting : Wire.rest_refusal option =
+  match
+    Keeper_owner_registry.run_maintenance_if_idle ~defer_to_chat ~base_path ~keeper_name resting
+  with
+  | Ok (`Ran ()) -> None
+  | Ok (`Busy (Turn_busy turn)) -> Some (Turn_runs (Option.map turn_to_wire turn))
+  | Ok (`Busy Admission_paused) -> Some Admission_paused
+  | Ok (`Busy (Shutdown_requested operation_id)) ->
+    Some (Shutdown_requested (Keeper_shutdown_types.Operation_id.to_string operation_id))
+  | Error error -> Some (Owner_refused (refusal_to_wire error))
+;;
+
+let rest_refusal_of_wire (refusal : Wire.rest_refusal) =
+  let block parsed =
+    match parsed with
+    | Ok block -> Ok block
+    | Error detail -> Error (Own.Not_taken ("why it does not rest does not decode: " ^ detail))
+  in
+  match refusal with
+  | Turn_runs turn ->
+    block
+      (let+ turn = optional turn_of_wire turn in
+       Slot.Turn_busy turn)
+  | Admission_paused -> Ok Slot.Admission_paused
+  | Shutdown_requested text ->
+    block
+      (let+ operation_id = Keeper_shutdown_types.Operation_id.of_string text in
+       Slot.Shutdown_requested operation_id)
+  | Owner_refused refusal -> Error (refusal_of_wire refusal)
 ;;
 
 (* {1 Stimuli} *)

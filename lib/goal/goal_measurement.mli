@@ -125,8 +125,9 @@ val record_json :
   ?observe_commit:(receipt -> unit) ->
   Workspace_utils.config -> actor:Goal_event_row.caller -> Yojson.Safe.t ->
   (receipt, error) result
-(** Strict four-field request decoder for the [masc_goal_measure] tool. The
-    tool's entry point supplies the actor its credential acts for. *)
+(** Decode the four measurement fields after [masc_goal_measure] has checked
+    and removed the optional workspace precondition. The caller supplies the
+    actor its credential acts for. *)
 
 val filename : string
 (** The measurement snapshot below [<base>/.masc]. *)

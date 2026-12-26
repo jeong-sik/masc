@@ -83,6 +83,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         Config_store.empty with
         active_tab = m.config.active_tab;
         preferences;
+        saved_board_sort = m.config.saved_board_sort;
         live_theme_fallback = m.config.live_theme_fallback;
         live_lang_fallback = m.config.live_lang_fallback;
       }
@@ -97,13 +98,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       let infra =
         if Rbac.is_allowed session Rbac.Infra_operator_read then m.infra
         else
-          {
-            m.infra with
-            sandboxes = Observed.unreported;
-            logs = [];
-            logs_loaded = false;
-            last_log_seq = None;
-          }
+          Infra_store.forget_logs { m.infra with sandboxes = Observed.unreported }
       in
       if allow_admin then infra
       else Infra_store.clear_lsp { infra with repo_activity = None }

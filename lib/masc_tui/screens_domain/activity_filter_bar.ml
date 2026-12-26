@@ -25,7 +25,7 @@ let chosen ~lang ~logs ~events (infra : Infra_store.t) =
     if not (shows_logs infra.source_filter) then ""
     else
       " · "
-      ^ Option.fold infra.log_level_filter ~some:level_text
+      ^ Option.fold (Infra_store.log_level infra) ~some:level_text
           ~none:(Say.resolve lang (Say.make ~ko:"전체" ~en:"ALL"))
   in
   pill ~glyph:Glyph.Live_healthy Theme.Status_active
@@ -60,7 +60,8 @@ let levels (infra : Infra_store.t) =
         let text, tone = Timeline_text.level_badge level in
         pill tone text
           ~active:
-            (Option.exists (Wire_infra.equal_log_level level) infra.log_level_filter))
+            (Option.exists (Wire_infra.equal_log_level level)
+               (Infra_store.log_level infra)))
       Wire_infra.[ Log_error; Log_warn; Log_info; Log_debug ]
 
 let stream_gap (infra : Infra_store.t) =

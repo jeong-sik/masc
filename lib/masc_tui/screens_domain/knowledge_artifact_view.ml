@@ -76,19 +76,14 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     match art_opt with
     | None -> None
     | Some a ->
-        let eff_rev =
-          match detail_opt with
-          | Some d -> d.artifact.revision
-          | None -> a.revision
-        in
         let revision =
           match detail_opt with
           | Some d when d.revisions <> [] ->
-              Printf.sprintf "r%d/%d" eff_rev (List.length d.revisions)
-          | Some _ | None -> Printf.sprintf "r%d" eff_rev
+              Printf.sprintf "r%d/%d" a.revision (List.length d.revisions)
+          | Some _ | None -> Printf.sprintf "r%d" a.revision
         in
         let chk_s =
-          match Knowledge_documents_store.artifact_check_for ~id:a.id ~revision:eff_rev k with
+          match Knowledge_documents_store.artifact_check_for ~id:a.id ~revision:a.revision k with
           | Some c when c.checked -> Glyph.to_utf8 Glyph.Check_mark ^ " "
           | Some _ | None -> ""
         in
@@ -136,17 +131,13 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let content = H.pad_content ~bp inner in
         H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang k.artifacts
     | Some a ->
-        let eff_art =
-          match detail_opt with Some d -> d.artifact | None -> a
-        in
         let pad_x = H.pad_x ~bp inner in
         let title_s =
-          if String.trim eff_art.title <> "" then eff_art.title else eff_art.id
+          if String.trim a.title <> "" then a.title else a.id
         in
         let band_h = if inner.h >= 7 then 2 else 1 in
-        let eff_rev = eff_art.revision in
         let check_opt =
-          Knowledge_documents_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
+          Knowledge_documents_store.artifact_check_for ~id:a.id ~revision:a.revision k
         in
         let check_label =
           match (check_opt, Observed.to_option k.artifact_checks) with
@@ -170,7 +161,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         let sub_s =
           String.concat " · "
-            ([ eff_art.id; eff_art.body.mime ]
+            ([ a.id; a.body.mime ]
              @ List.filter_map Fun.id [ check_label; share_label ])
         in
         Card.draw_section_band ~pad_x grid
@@ -178,7 +169,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           ~theme ~left_title:title_s
           ~right_meta:
             (Format_val.format_value Format_val.Bytes
-               (float_of_int eff_art.body.bytes))
+               (float_of_int a.body.bytes))
           ?subtitle:(if band_h >= 2 then Some sub_s else None)
           ();
         let content =
@@ -192,11 +183,11 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           (* Compact metadata strip *)
           if !y < bot then begin
             let prod_s =
-              if String.trim eff_art.author <> "" then eff_art.author else "—"
+              if String.trim a.author <> "" then a.author else "—"
             in
             let meta_line =
               Printf.sprintf "SHA:%s · %s"
-                (H.short_hash ~len:10 eff_art.body.sha256)
+                (H.short_hash ~len:10 a.body.sha256)
                 prod_s
             in
             ignore
@@ -280,11 +271,13 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
        pills);
   Knowledge_doc_tabs_view.draw_doc_tab_strip ~grid ~rect:doc_tabs ~theme ~lang
     ~tab:Nav.Knowledge_artifacts k;
-  let sel_art = Knowledge_documents_store.selected_artifact k in
+  let shown = Knowledge_documents_store.shown_artifact k in
+  (* draw_body clamps against the rows and history it is about to paint. *)
+  let scroll = k.detail_scroll_offset in
   if zoomed then
     draw_rich_artifact_pane ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~k
-      ~scroll:k.detail_scroll_offset ~show_published_fallback:true
-      ~focused:(Pane_focus.body_has_focus model) sel_art
+      ~scroll ~show_published_fallback:true
+      ~focused:(Pane_focus.body_has_focus model) shown
   else
     let left_inner =
       Card.draw ~cache grid ~rect:panes.list ~theme
@@ -380,5 +373,5 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             ~theme ~lang obs
     end;
     draw_rich_artifact_pane ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~k
-      ~scroll:k.detail_scroll_offset ~show_published_fallback:false
-      ~focused:(Pane_focus.pane_focused model 1) sel_art
+      ~scroll ~show_published_fallback:false
+      ~focused:(Pane_focus.pane_focused model 1) shown

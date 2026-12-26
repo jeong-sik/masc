@@ -62,6 +62,7 @@ type t = {
   active_tab : Nav.settings_tab;
   target : Wire_config.config_target;
   preferences : Wire_config.tui_preferences Observed.t;
+  saved_board_sort : Wire_board.board_sort option;
   schema : Wire_config.config_schema Observed.t;
   field_meta : Wire_config.field_entity_meta String_map.t;
   search_query : string;
@@ -112,6 +113,7 @@ let empty =
     active_tab = Nav.Settings_general_ui;
     target = Wire_config.Target_runtime;
     preferences = Observed.unreported;
+    saved_board_sort = None;
     schema = Observed.unreported;
     field_meta = String_map.empty;
     search_query = "";
@@ -869,6 +871,8 @@ let apply_preferences ~observed_at preferences t =
     t with
     preferences =
       Observed.settle (Observed.answer ~observed_at preferences) t.preferences;
+    saved_board_sort =
+      Option.bind preferences.Wire_config.board_sort Wire_board.board_sort_of_string;
     schema;
   }
 
@@ -1410,10 +1414,16 @@ let apply_tui_pref_op ~observed_at ~full_key op t =
     if String.equal full_key "tui.language" then prefs.language
     else t.live_lang_fallback
   in
+  let saved_board_sort =
+    if String.equal full_key "tui.board_sort" then
+      Option.bind prefs.board_sort Wire_board.board_sort_of_string
+    else t.saved_board_sort
+  in
   let next =
     {
       t with
       preferences = Observed.settle (Observed.answer ~observed_at prefs) t.preferences;
+      saved_board_sort;
       live_theme_fallback;
       live_lang_fallback;
     }

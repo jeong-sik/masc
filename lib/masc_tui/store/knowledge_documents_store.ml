@@ -1125,6 +1125,27 @@ let artifact_observation_for_entry (a : Wire_artifacts.artifact_entry) t =
 let artifact_detail_for_entry a t =
   Observed.to_option (artifact_observation_for_entry a t)
 
+let shown_artifact t =
+  Option.map
+    (fun (listed : Wire_artifacts.artifact_entry) ->
+      match artifact_detail_for_entry listed t with
+      | Some detail -> detail.artifact
+      | None -> listed)
+    (selected_artifact t)
+
+let artifact_revision_to_read (a : Wire_artifacts.artifact_entry) t =
+  match t.Knowledge_state.pending_artifact_revision with
+  | Some (id, revision) when String.equal id a.id -> revision
+  | Some _ | None -> (
+      match artifact_detail_for_entry a t with
+      | Some detail
+        when List.exists
+               (fun (r : Wire_artifacts.artifact_revision_summary) ->
+                 r.revision > detail.artifact.revision)
+               detail.revisions ->
+          Some detail.artifact.revision
+      | Some _ | None -> None)
+
 let artifact_detail_failure_for_entry a t =
   match artifact_observation_for_entry a t with
   | Observed.Failed { reason; _ } -> Some reason

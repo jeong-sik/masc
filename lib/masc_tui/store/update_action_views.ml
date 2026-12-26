@@ -341,11 +341,10 @@ let toggle_expand ~now (m : Model.t) =
                   (next, [])
               | Nav.Infra_activity_logs
                 when not (Model.is_zoomed_active m) ->
-                  ( {
-                      m with
-                      infra = Infra_store.cycle_log_level_filter m.infra;
-                    }
-                  , [] )
+                  let next =
+                    { m with infra = Infra_store.cycle_log_level_filter m.infra }
+                  in
+                  (next, View_fetches.level_logs_fetches next)
               | Nav.Infra_activity_logs -> (m, [])
               | Nav.Infra_code
                 when m.nav.pane_index = 0

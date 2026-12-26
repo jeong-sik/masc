@@ -770,6 +770,89 @@ let test_queue_drawer_walks_all_http_pages () =
      @ [start alpha; after alpha 100; after alpha 104; start stalled; after stalled 1])
     (List.rev !seen)
 
+let publish_hub bus event =
+  Hub_messages.decode_hub_event_msgs ~epoch:Epoch.initial
+    ~observed_at:Clock.Mono.zero event
+  |> Hub_messages.publish_hub_messages bus
+
+(* How many notices a screen that comes back finds let go, and what it knows
+   once it took all that waited. *)
+let take_waiting bus =
+  List.fold_left
+    (fun (dropped, m) item ->
+      let dropped, msg =
+        match item with
+        | Ui_bus.Snapshot (_, msg) | Ui_bus.Stream_event msg -> dropped, msg
+        | Ui_bus.Stream_gap n -> dropped + n, Msg.Stream_gap n
+      in
+      dropped, fst (Update.step ~now:Clock.Mono.zero m msg))
+    (0, Model.initial ~auth_session:Rbac.admin_session ())
+    (Ui_bus.drain bus)
+
+(* Nothing says again which server a handshake named, nor what the fleet's
+   stream told. More notices than the bus holds must not push them out. *)
+let test_what_is_told_once_outlives_a_burst () =
+  let module Fleet = Masc_tui_protocol.Wire_fleet_stream in
+  let module Observer = Masc_tui_protocol.Wire_observer in
+  let bus = Executor_bus.create_bus ~stream_capacity:1 () in
+  let publish = publish_hub bus in
+  let notice =
+    Sse_hub.Observer_delivery
+      { cursor = None;
+        decoded = Observer.Event (Observer.Dataset_changed { dataset = `Goals; keeper = None }) }
+  in
+  publish (Sse_hub.Observer_handshake
+    { handshake = { instance_id = "new-owner"; replay = Sse_wire.Fresh };
+      identity = None; needs_cold_resync = true });
+  publish (Sse_hub.Fleet_event
+    (Fleet.Fleet_degraded
+       { revision = 1; degradation = { since_unix = 0.; reason = "no reading" } }));
+  publish notice;
+  publish notice;
+  let dropped, after = take_waiting bus in
+  Alcotest.(check int) "only a notice is let go" 1 dropped;
+  Alcotest.(check (option string)) "the server the handshake named is known"
+    (Some "new-owner") after.server_identity.observer_instance_id;
+  Alcotest.(check bool) "what the fleet's stream told is known" true
+    (Option.is_some after.fleet.fleet_degradation)
+
+(* While the screen is away, its queue holds what the fleet's stream told and
+   what became of that stream. *)
+let test_a_waiting_reading_is_as_old_as_its_stream () =
+  let module Fleet = Masc_tui_protocol.Wire_fleet_stream in
+  let reading : Fleet.fleet_stream_reading =
+    { status = "ok"; operator_action_required = false; bootable_count = 1;
+      running_count = 1; executable_count = 1; failing_count = 0;
+      recovering_count = 0; paused_count = 0; proactive_interval_sec = None }
+  in
+  let told =
+    Sse_hub.Fleet_event
+      (Fleet.Fleet_snapshot
+         { schema = 1; revision = 1; measured_at_unix = 0.; reading; degraded = None })
+  in
+  let stream_is freshness =
+    Sse_hub.Freshness { stream = Sse_hub.Stream_spec.Fleet; freshness }
+  in
+  let live = stream_is (Health.Live { last_event_ns = Clock.Mono.zero; revision = 1 }) in
+  let lost =
+    stream_is
+      (Health.Reconnecting
+         { last_live_ns = Some Clock.Mono.zero; attempt = 1; reason = Health.Stream_eof })
+  in
+  List.iter
+    (fun (while_, events, old) ->
+      let bus = Executor_bus.create_bus () in
+      List.iter (publish_hub bus) events;
+      let _, m = take_waiting bus in
+      Alcotest.(check bool) ("the reading is old: " ^ while_) old
+        (Observed.is_stale m.fleet.fleet_reading))
+    [
+      ("its connection holds", [ live; told ], false);
+      ("its connection was lost", [ live; told; lost ], true);
+      ("the next one has told nothing yet", [ live; told; lost; live ], true);
+      ("the next one told", [ live; told; lost; live; told ], false);
+    ]
+
 let test_bus_key_hash_and_stream_frames () =
   (* Logs cursors coalesce within their subscription generation. *)
   let older = Epoch.initial in
@@ -1560,6 +1643,10 @@ let suites =
   [ ( "reads_across_refreshes"
     , [ Alcotest.test_case "bus_key hash invariant, batch log stream & health readiness"
             `Quick test_bus_key_hash_and_stream_frames
+      ; Alcotest.test_case "what is told once outlives a burst of notices"
+            `Quick test_what_is_told_once_outlives_a_burst
+      ; Alcotest.test_case "a waiting reading is as old as its stream"
+            `Quick test_a_waiting_reading_is_as_old_as_its_stream
       ; Alcotest.test_case "ordered daily and named tool series receipts before drain"
             `Quick test_tool_series_receipts_share_stream_order
       ; Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"

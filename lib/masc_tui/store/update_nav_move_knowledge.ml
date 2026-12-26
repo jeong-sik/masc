@@ -86,10 +86,7 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
             then
               [
                 Cmd.Http_get
-                  {
-                    epoch = m.epoch;
-                    req = Cmd.Get_artifact_detail { id = a.id; revision = Some a.revision };
-                  };
+                  { epoch = m.epoch; req = View_fetches.artifact_detail_req a next0 };
               ]
             else []
           in

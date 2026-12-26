@@ -15,7 +15,9 @@ val decode_hub_event_msgs :
   Sse_hub.hub_event ->
   (hub_delivery * Msg.t) list
 (** Pure projection from a {!Sse_hub.hub_event} into zero or more bus items.
-    A workspace mismatch is a retained receipt and triggers a re-handshake. A
+    What nothing says again is a retained receipt: a workspace mismatch, which
+    triggers a re-handshake, an observer handshake and a fleet event. The state
+    of the fleet's stream is one too, in its order among those events. A
     [/api/v1/dashboard/logs/stream] frame ([{"reset": ..., "entries": [...]}])
     becomes one [Sse_log_frame]. A view-stream frame that cannot be applied
     becomes an undecodable observer delivery. *)

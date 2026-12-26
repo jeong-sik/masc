@@ -1829,6 +1829,169 @@ let test_unknown_topic_reads_the_rail_on_every_screen () =
         rail)
     [ ("Keepers", Nav.Keepers); ("Pulse", Nav.Pulse) ]
 
+let tell_fleet (m : Model.t) =
+  let reading : Wire_fleet_stream.fleet_stream_reading =
+    {
+      status = "ok";
+      operator_action_required = false;
+      bootable_count = 1;
+      running_count = 1;
+      executable_count = 1;
+      failing_count = 0;
+      recovering_count = 0;
+      paused_count = 0;
+      proactive_interval_sec = None;
+    }
+  in
+  let told =
+    Wire_fleet_stream.Fleet_snapshot
+      { schema = 1; revision = 1; measured_at_unix = 0.; reading; degraded = None }
+  in
+  fst
+    (Update.step ~now:t0 m
+       (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_fleet told }))
+
+(* The UI bus lets its oldest notices go while the screen is away, such as
+   behind an editor, and says only how many. Nobody knows what they announced:
+   an approval may wait among them. *)
+let test_dropped_notices_reread_every_screen () =
+  let settled, _ =
+    receive (on_workspace Nav.Knowledge) (Msg.Reply_tool_approvals (Ok []))
+  in
+  let settled, _ =
+    receive settled
+      (roster_response t0 (roster_body ~total:1 [ keeper_record "alpha" "old" ]))
+  in
+  let settled =
+    { settled with
+      runtime =
+        Runtime_connectors_store.apply_connectors ~observed_at:t0 [] settled.runtime }
+    |> tell_fleet
+  in
+  let after, cmds = Update.step ~now:t0 settled (Msg.Stream_gap 3) in
+  List.iter
+    (fun (what, req) ->
+      Alcotest.(check bool) (what ^ " every screen draws are read again") true
+        (Cmd.reads req cmds))
+    [
+      ("the approvals", Cmd.Get_tool_approvals);
+      ("the Keepers", Cmd.Get_keepers_roster);
+      ("the disks", Cmd.Get_sandboxes);
+    ];
+  Alcotest.(check bool) "a screen that is not shown reads nothing yet" false
+    (Cmd.reads Cmd.Get_connectors cmds);
+  Alcotest.(check bool) "and reads again when it opens" true
+    (Observed.is_stale after.runtime.connectors);
+  Alcotest.(check bool) "the fleet's reading, which no read asks for, still stands"
+    false
+    (Observed.is_stale after.fleet.fleet_reading)
+
+(* Nobody asked for this reading, so it keeps to what the reader has open. *)
+let test_dropped_notices_read_what_is_open () =
+  let reads req m = Cmd.reads req (snd (Update.step ~now:t0 m (Msg.Stream_gap 1))) in
+  let entry revision : Wire_artifacts.artifact_entry =
+    { id = "report"; revision; title = "Report"; summary = ""; author = "alpha";
+      created_at_unix = 0.; body = { sha256 = "sha"; bytes = 0; mime = "text/plain" } }
+  in
+  let row revision : Wire_artifacts.artifact_revision_summary =
+    { revision; title = "Report"; summary = ""; format = `Markdown; author = "alpha";
+      created_at_unix = None; sha256 = "sha"; bytes = 0; mime_type = "text/plain";
+      preview = None; task_id = None; goal_id = None }
+  in
+  (* The list names a third revision, which was not there when the reader opened
+     this one. The server may have a fourth by now. *)
+  let on_revision revision =
+    let detail : Wire_artifacts.published_artifact_detail =
+      { artifact = entry revision; content = ""; revisions = [ row 1; row 2 ];
+        sharing = None }
+    in
+    let m = on_workspace Nav.Knowledge in
+    let knowledge =
+      Knowledge_store.set_tab Nav.Knowledge_artifacts m.knowledge
+      |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ entry 3 ]
+      |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail
+    in
+    { m with knowledge }
+  in
+  let stepping_to revision (m : Model.t) =
+    let knowledge =
+      Knowledge_documents_store.set_pending_artifact_revision
+        (Some ("report", Some revision)) m.knowledge
+    in
+    { m with knowledge }
+  in
+  let detail revision = Cmd.Get_artifact_detail { id = "report"; revision } in
+  Alcotest.(check bool) "an earlier revision the reader went back to" true
+    (reads (detail (Some 1)) (on_revision 1));
+  Alcotest.(check bool) "an earlier revision still on its way" true
+    (reads (detail (Some 1)) (stepping_to 1 (on_revision 2)));
+  Alcotest.(check bool) "the newest one, whatever the list says" true
+    (reads (detail None) (on_revision 2));
+  let scope = Wire_infra.Ws_project and path = "lib/a.ml" in
+  let file : Wire_infra.workspace_file_content =
+    { path; content = "let a = 1"; revision = "1" }
+  in
+  let m = on_workspace Nav.Infra in
+  let infra =
+    Infra_store.set_tab Nav.Infra_code m.infra
+    |> Infra_store.set_code_active_file (Some path)
+    |> Infra_store.apply_workspace_file ~observed_at:t0 ~scope ~path file
+  in
+  Alcotest.(check bool) "the file in the Code tab" true
+    (reads (Cmd.Get_workspace_file { scope; path }) { m with infra })
+
+(* A reader stepped back to an earlier page of a turn's record. The newer page
+   they left can be old when they return to it. *)
+let test_a_page_left_behind_is_read_again () =
+  let keeper = "alpha" in
+  let flow : Wire_turn_records.turn_flow =
+    { keeper; trace_id = "trace"; turn_id = 1;
+      intake = Wire_turn_records.Intake_not_recorded "";
+      outcomes = Wire_turn_records.Outcomes_unavailable "";
+      older_cursor = None; events = [] }
+  in
+  let left = Observed.settle (Observed.answer ~observed_at:t0 ("turn", flow)) Observed.unreported in
+  let state =
+    { Keeper_context_store.empty_keeper_state with newer_flow_pages = [ (None, left) ] }
+  in
+  let returned =
+    { Keeper_context_store.empty with
+      by_keeper = Keeper_context_store.String_map.singleton keeper state }
+    |> Keeper_context_store.mark_keeper_context_stale ~keeper
+    |> Keeper_context_store.move_flow_page ~keeper ~older:false
+    |> Keeper_context_store.get_keeper ~keeper
+  in
+  Alcotest.(check bool) "the page is there" true (Observed.is_value returned.turn_flow);
+  Alcotest.(check bool) "and is read again" true (Observed.is_stale returned.turn_flow)
+
+(* The server tells the fleet's reading once per connection, and then only when
+   it changes. While that connection holds nothing would come to settle a stale
+   reading, and once it closes the reading may be old. *)
+let test_the_fleet_reading_is_as_old_as_its_stream () =
+  let is_stale (m : Model.t) = Observed.is_stale m.fleet.fleet_reading in
+  let stream_is freshness (m : Model.t) =
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Sse_freshness
+            { epoch = m.epoch; stream = Subscriptions.Stream_fleet; freshness }))
+  in
+  let live = Health.Live { last_event_ns = t0; revision = 1 } in
+  let told = on_workspace Nav.Pulse |> stream_is live |> tell_fleet in
+  let refreshed, _ = Update.execute_action ~now:t0 told Keymap.Refresh in
+  Alcotest.(check bool) "reading the screen again leaves it" false (is_stale refreshed);
+  let quiet = Health.Stale { last_live_ns = t0; age_sec = 60. } in
+  Alcotest.(check bool) "a quiet stream leaves it" false
+    (is_stale (told |> stream_is quiet |> stream_is live));
+  let lost =
+    Health.Reconnecting { last_live_ns = Some t0; attempt = 1; reason = Health.Stream_eof }
+  in
+  let reopened = told |> stream_is lost |> stream_is live in
+  Alcotest.(check bool) "a stream that was lost makes it old" true (is_stale reopened);
+  Alcotest.(check bool) "and the next one settles it" false
+    (is_stale (tell_fleet reopened));
+  let restarted, _ = Update.step ~now:t0 told (Msg.Server_start_result (Ok ())) in
+  Alcotest.(check bool) "a new handshake makes it old" true (is_stale restarted)
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1943,6 +2106,15 @@ let () =
             test_unknown_topic_rereads_the_screen_and_records_the_name_once;
           Alcotest.test_case "read the rail's lists on every screen" `Quick
             test_unknown_topic_reads_the_rail_on_every_screen ] );
+      ( "dropped notices",
+        [ Alcotest.test_case "re-read the screen and outdate the hidden ones" `Quick
+            test_dropped_notices_reread_every_screen;
+          Alcotest.test_case "read again what is open, as it is open" `Quick
+            test_dropped_notices_read_what_is_open;
+          Alcotest.test_case "a page left behind is read again" `Quick
+            test_a_page_left_behind_is_read_again;
+          Alcotest.test_case "the fleet's reading is as old as its stream" `Quick
+            test_the_fleet_reading_is_as_old_as_its_stream ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

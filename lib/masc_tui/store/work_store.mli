@@ -445,6 +445,10 @@ val harness_verdicts_list : t -> Wire_verification.harness_verdict_row list
 val toggle_verification_view : t -> t
 val mark_stale_all : t -> t
 
+val close_opened : t -> t
+(** Close the wardrobe with what is tried on in it, the memory scene and the
+    receipt book. *)
+
 val equal_verification_dive_tab :
   verification_dive_tab -> verification_dive_tab -> bool
 val cycle_verification_dive_tab : t -> t

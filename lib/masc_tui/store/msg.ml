@@ -766,7 +766,10 @@ type http_reply =
       repo_id : string;
       result : (Wire_infra.repository_activity, http_error) result;
     }
-  | Reply_system_logs of (Wire_infra.system_log_entry list, http_error) result
+  | Reply_system_logs of {
+      level : Wire_infra.log_level option;
+      result : (Wire_infra.system_log_entry list, http_error) result;
+    }
   | Reply_tui_preferences of (Wire_config.tui_preferences, http_error) result
   | Reply_config_schema of {
       target : Wire_config.config_target;

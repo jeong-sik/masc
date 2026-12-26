@@ -235,12 +235,7 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
             if changed && not loaded_matches then
               [
                 Cmd.Http_get
-                  {
-                    epoch = next.epoch;
-                    req =
-                      Cmd.Get_artifact_detail
-                        { id = a.id; revision = Some a.revision };
-                  };
+                  { epoch = next.epoch; req = View_fetches.artifact_detail_req a next };
               ]
               |> Rbac_policy.filter_cmds next.auth_session
             else []

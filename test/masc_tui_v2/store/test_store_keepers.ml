@@ -578,6 +578,10 @@ let test_shop_receipts_follow_the_buyer () =
   let _, after_denial = settle_with denied_notified denied_generation (Error (http_error 403)) in
   Alcotest.(check int) "an access denial is not retried by the deferred event" 0
     (List.length (asking (Cmd.flatten after_denial)));
+  let missed, missed_cmds = Update.step ~now:t1 browsed (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a missed notice reads the open book again and leaves what is open" true
+    (List.length (asking (Cmd.flatten missed_cmds)) = 1
+     && selected missed = selected browsed && missed.work.preview_item = Some item);
   let closed, _ = press browsed "%" in
   let reopened, next_generation = open_book closed in
   Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true

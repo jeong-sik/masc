@@ -48,6 +48,7 @@ val repository_activity :
 
 val system_logs :
   now:Clock.Mono.t ->
+  level:Wire_infra.log_level option ->
   (Wire_infra.system_log_entry list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

@@ -574,17 +574,11 @@ function mapWorldMemoryData(
             status: 'current',
             text: asNonEmptyString(digest.text),
             sourceIdsCount: digest.factCount,
-            error: null,
-            buildingTarget: null,
-            buildingRemaining: null,
           }
         : {
             status: 'missing',
             text: null,
             sourceIdsCount: 0,
-            error: null,
-            buildingTarget: null,
-            buildingRemaining: null,
           },
       writersMode,
       writersErrorCount: data.writers?.errorCount ?? 0,
@@ -1578,16 +1572,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <h3 className="kn-section-title">브리핑</h3>
             <div className="kn-chips">
               <span className="kn-badge">출처 ${world.briefing.sourceIdsCount}</span>
-              ${world.briefing.buildingTarget !== null && html`
-                <span className="kn-badge kn-badge--info">
-                  ${world.briefing.buildingRemaining === null
-                    ? '브리핑 생성 중'
-                    : `브리핑 생성 중 · ${world.briefing.buildingTarget - world.briefing.buildingRemaining}/${world.briefing.buildingTarget}`}
-                </span>
-              `}
             </div>
           </div>
-          ${world.briefing.error && html`<div className="kn-notice kn-notice--err">${world.briefing.error}</div>`}
           ${world.briefing.text
             ? html`<${MarkdownContent} class="kn-body-md" text=${world.briefing.text} />`
             : html`<span className="dtable-absent">브리핑이 아직 생성되지 않았습니다.</span>`}

@@ -166,7 +166,7 @@ type t =
   | TurnLogOpenCloseFailures    (* counter: the open messages a turn left were not closed, by the end of a turn that made no closing save or by a process start for the turn the process had left open; the next save that closes takes them *)
   | HistoryFragmentFailures     (* counter: a history line (a turn's message or tool observation) was not built or not written *)
   | WorkingStateNotCarried      (* counter: an official client left the Librarian working state out, because carried in front of the range it would have displaced atoms it does not cover *)
-  | WorkspaceMemoryBriefingBytes (* gauge: briefing summary bytes observed at the keeper turn boundary *)
+  | WorkspaceMemoryBriefingBytes (* gauge: World Memory digest bytes observed at the keeper turn boundary *)
   | WorkspaceMemoryLedgerClaims  (* gauge: classified ledger claim count observed at the keeper turn boundary *)
   | LibrarianLateAnswers        (* counter: Librarian answers that arrived after their ask had stopped being the writer's current one, by keeper; none is committed *)
   | LibrarianRoomOutcomes       (* counter: how each Librarian question that makes room ended, by keeper and outcome; only an answer that changes Memory or the working state writes a line *)

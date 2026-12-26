@@ -149,22 +149,9 @@ let parse_keeper_name keeper =
       , Printf.sprintf "Invalid keeper name: %S (%s)" keeper msg )
 ;;
 
-let briefing_to_json = function
-  | Error detail -> `Assoc [ "status", `String "unavailable"; "detail", `String detail ]
-  | Ok Workspace_memory_briefing.Missing -> `Assoc [ "status", `String "pending" ]
-  | Ok (Workspace_memory_briefing.Current summary) ->
-    `Assoc
-      [ "status", `String "current"
-      ; "text", `String summary.text
-      ; "source_ids", `List (List.map (fun id -> `String id) summary.source_ids)
-      ]
-  | Ok (Workspace_memory_briefing.Stale summary) ->
-    `Assoc
-      [ "status", `String "stale"
-      ; "text", `String summary.text
-      ; "source_ids", `List (List.map (fun id -> `String id) summary.source_ids)
-      ]
-;;
+(* The briefing of the claims resource is the World Memory digest. The World
+   store has not rendered one yet, or there is no World store. *)
+let no_digest_yet = `Assoc [ "status", `String "pending" ]
 
 let authorize_world_memory_log_reader (sender : Request_principal.t) =
   match sender.role with
@@ -221,7 +208,7 @@ let reads_fact_ref ~sender (fact_ref : Workspace_memory_ledger.fact_ref) =
 ;;
 
 (* The curator's log entry about one classified fact carries its reference; an
-   entry about a claim, a conflict or the briefing carries none. *)
+   entry about a claim or a conflict carries none. *)
 let reads_ledger_change ~sender (entry : Workspace_memory_log.change_entry) =
   match Json_util.assoc_member_opt "fact" entry.payload with
   | None -> true
@@ -258,7 +245,7 @@ let read_world_memory_mvcc_claims_json ~sender ~base_path =
     in
     let digest_json =
       match digest_opt with
-      | None -> `Assoc [ "status", `String "pending" ]
+      | None -> no_digest_yet
       | Some d ->
         `Assoc
           [ "status", `String "current"
@@ -366,15 +353,15 @@ let read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path =
          ])
 ;;
 
-let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~briefing_template ~base_path () =
-  match Workspace_memory_ledger.observe_with_briefing_template ~briefing_template ~base_path with
+let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~base_path () =
+  match Workspace_memory_ledger.observe_curator ~base_path with
   | Workspace_memory_ledger.Missing ->
     Ok
       (`Assoc
         [ "status", `String "missing"
         ; "claims", `List []
         ; "conflicts", `List []
-        ; "briefing", `Assoc [ "status", `String "missing" ]
+        ; "briefing", no_digest_yet
         ])
   | Workspace_memory_ledger.Unavailable detail ->
     Error (Mcp_error_code.Internal_error, detail)
@@ -385,7 +372,7 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~briefing_template 
        if not (String.equal (Workspace_memory_ledger.sha256 ledger) descriptor.ledger_sha256)
        then
          if attempt < 2 then
-           read_world_memory_claims_json ~attempt:(attempt + 1) ~sender ~briefing_template ~base_path ()
+           read_world_memory_claims_json ~attempt:(attempt + 1) ~sender ~base_path ()
          else
            Error (Mcp_error_code.Internal_error, "workspace ledger changed during the read")
        else
@@ -443,7 +430,7 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~briefing_template 
              ; "excluded_count", `Int descriptor.excluded_count
              ; "claims", `List claims_json
              ; "conflicts", `List conflicts_json
-             ; "briefing", briefing_to_json descriptor.briefing
+             ; "briefing", no_digest_yet
              ]))
 ;;
 
@@ -1532,11 +1519,8 @@ let handle_read_resource_eio ~sender state id params =
               read_world_resource ~base_path
                 ~world:(fun () -> read_world_memory_mvcc_claims_json ~sender ~base_path)
                 ~curator:(fun () ->
-                  let briefing_template =
-                    (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
-                  in
                   run_blocking_resource_result (fun () ->
-                    read_world_memory_claims_json ~sender ~briefing_template ~base_path ()))
+                    read_world_memory_claims_json ~sender ~base_path ()))
           | World_memory_digest ->
               (match read_world_memory_digest_json ~base_path:config.base_path with
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))

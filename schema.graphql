@@ -1435,6 +1435,13 @@ type DeletePatchSuccess {
   id: String!
 }
 
+input DeletePromptOverrideInput {
+  expectedRevision: String!
+  overrideId: ID!
+}
+
+union DeletePromptOverrideResult = PromptOverrideDeleted | PromptOverrideMoved | PromptOverrideRefused
+
 input EditBoardPostInput {
   body: String!
   expectedAuthorRevision: String!
@@ -5260,6 +5267,8 @@ type Mutation {
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
   deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
   confirmGoal(input: ConfirmGoalInput!): ConfirmGoalResult!
+  savePromptOverride(input: SavePromptOverrideInput!): SavePromptOverrideResult!
+  deletePromptOverride(input: DeletePromptOverrideInput!): DeletePromptOverrideResult!
 }
 
 interface Node {
@@ -6180,14 +6189,9 @@ type PresetsListing {
 }
 
 type PromptAuthoringIssue {
-  code: PromptAuthoringIssueCode!
   field: String!
   value: String!
   sourceFile: String!
-}
-
-enum PromptAuthoringIssueCode {
-  INVALID_OPERATOR_SURFACE
 }
 
 enum PromptBlockDestination {
@@ -6224,37 +6228,67 @@ type PromptCaptureIndexEntry {
 
 type PromptCatalog {
   prompts: [PromptItem!]!
-  heldBack: [PromptHeldBack!]!
+  heldBack: [PromptOverride]!
 }
 
-type PromptHeldBack {
-  key: String!
-  bytes: Int!
-  reason: String!
+type PromptCuratorRefresh {
+  state: PromptCuratorRefreshState!
+  detail: String
 }
 
-type PromptItem {
+enum PromptCuratorRefreshState {
+  QUEUED
+  NO_OWNER
+  UNAVAILABLE
+}
+
+type PromptItem implements Node {
+  id: ID!
   key: String!
-  overrideDefaultMoved: Boolean!
   category: String!
   operatorSurface: PromptOperatorSurface!
   authoringIssues: [PromptAuthoringIssue!]!
   description: String!
   effective: String!
-  fileValue: String
-  overrideValue: String
-  filePath: String
-  fileExists: Boolean!
   source: PromptSource!
-  hasOverride: Boolean!
-  charCount: Int!
-  requiredFile: Boolean!
+  fileValue: String
+  filePath: String
+  override: PromptOverride
+  revision: String!
   templateVariables: [String!]!
 }
 
 enum PromptOperatorSurface {
   PRIMARY
   FRAGMENT
+}
+
+type PromptOverride implements Node {
+  id: ID!
+  key: String!
+  value: String!
+  heldBackReason: String
+  defaultMoved: Boolean!
+  revision: String!
+}
+
+type PromptOverrideDeleted {
+  deletedId: ID!
+  prompt: PromptItem
+  curatorRefresh: PromptCuratorRefresh
+}
+
+type PromptOverrideMoved {
+  prompt: PromptItem
+}
+
+type PromptOverrideRefused {
+  reason: String!
+}
+
+type PromptOverrideSaved {
+  prompt: PromptItem
+  curatorRefresh: PromptCuratorRefresh
 }
 
 enum PromptSource {
@@ -7357,6 +7391,14 @@ union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchStorage
 type SavePatchSuccess {
   patch: PatchbayPatch!
 }
+
+input SavePromptOverrideInput {
+  expectedRevision: String!
+  promptId: ID!
+  value: String!
+}
+
+union SavePromptOverrideResult = PromptOverrideMoved | PromptOverrideRefused | PromptOverrideSaved
 
 type SaveWikiPageConflict {
   message: String!

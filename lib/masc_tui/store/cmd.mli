@@ -589,8 +589,7 @@ type post_request =
     }
   | Post_skills_refresh
   | Post_prompt_override of {
-      key : string;
-      value : string option;
+      write : Wire_prompts.write;
       modal_submission_id : int option;
     }
   | Post_preset_save of { name : string; description : string }

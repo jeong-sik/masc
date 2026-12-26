@@ -2,13 +2,8 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 
 (* ------------------------------------------------------------------------- *)
-(* Prompt catalog: every registered prompt with the text it resolves to       *)
+(* Prompt catalog: every registered prompt and what an operator saved over it *)
 (* ------------------------------------------------------------------------- *)
-
-type prompt_catalog = {
-  pc_prompts : Prompt_registry.listed_prompt list;
-  pc_held_back : (Prompt_override_persistence.entry * string) list;
-}
 
 let prompt_operator_surface_name = function
   | Prompt_registry_types.Primary -> "PRIMARY"
@@ -39,20 +34,10 @@ let prompt_source_typ =
          ; Prompt_registry_types.Missing
          ])
 
-let prompt_authoring_issue_code_typ =
-  Schema.enum "PromptAuthoringIssueCode"
-    ~values:[ Schema.enum_value "INVALID_OPERATOR_SURFACE" ~value:() ]
-
 let prompt_authoring_issue_typ =
   Schema.obj "PromptAuthoringIssue"
     ~fields:
-      [ Schema.field "code"
-          ~typ:(Schema.non_null prompt_authoring_issue_code_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (issue : Prompt_registry_types.authoring_issue) ->
-            match issue with
-            | Prompt_registry_types.Invalid_operator_surface _ -> ())
-      ; Schema.field "field"
+      [ Schema.field "field"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (issue : Prompt_registry_types.authoring_issue) ->
@@ -76,116 +61,113 @@ let prompt_authoring_issue_typ =
                 source_file)
       ]
 
+let prompt_override_typ =
+  Schema.obj "PromptOverride"
+    ~doc:
+      "The text an operator saved for a prompt key. It outlives the prompt: a \
+       server keeps a text it cannot use, and says why."
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) ->
+            Graphql_node_ref.(encode (Prompt (Override o.entry.key))))
+      ; Schema.field "key"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) -> o.entry.key)
+      ; Schema.field "value"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) -> o.entry.value)
+      ; Schema.field "heldBackReason" ~typ:Schema.string
+          ~doc:"Why this server does not use the text. Null when it is in force."
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) -> o.held_back)
+      ; Schema.field "defaultMoved"
+          ~typ:(Schema.non_null Schema.bool)
+          ~doc:
+            "The default, or the variables the prompt declares, changed after \
+             the text was written. A text in force still applies."
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) ->
+            o.default_moved)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.string)
+          ~doc:"PromptItem.revision for this key, whether or not a prompt has it."
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Prompt_registry.saved_override) -> o.revision)
+      ]
+
 let prompt_item_typ =
   Schema.obj "PromptItem"
     ~fields:
-      [ Schema.field "key"
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
+            Graphql_node_ref.(encode (Prompt (Item p.key))))
+      ; Schema.field "key"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.key)
-      ; Schema.field "overrideDefaultMoved"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~doc:
-            "True only with an override in force whose default has changed \
-             since it was written. The override still applies."
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.override_default_moved)
+          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) -> p.key)
       ; Schema.field "category"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.category)
+          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) -> p.meta.category)
       ; Schema.field "operatorSurface"
           ~typ:(Schema.non_null prompt_operator_surface_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.operator_surface)
+            p.meta.operator_surface)
       ; Schema.field "authoringIssues"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null prompt_authoring_issue_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.authoring_issues)
+            p.meta.authoring_issues)
       ; Schema.field "description"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.description)
+            p.meta.description)
       ; Schema.field "effective"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.effective)
-      ; Schema.field "fileValue" ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.file_value)
-      ; Schema.field "overrideValue" ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.override_value)
-      ; Schema.field "filePath" ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.file_path)
-      ; Schema.field "fileExists"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.file_exists)
+            p.resolution.effective)
       ; Schema.field "source"
           ~typ:(Schema.non_null prompt_source_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.source)
-      ; Schema.field "hasOverride"
-          ~typ:(Schema.non_null Schema.bool)
+            p.resolution.source)
+      ; Schema.field "fileValue" ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.has_override)
-      ; Schema.field "charCount"
-          ~typ:(Schema.non_null Schema.int)
+            p.resolution.file_value)
+      ; Schema.field "filePath" ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            String.length
-              p.Prompt_registry.resolution.Prompt_registry.effective)
-      ; Schema.field "requiredFile"
-          ~typ:(Schema.non_null Schema.bool)
+            p.resolution.file_path)
+      ; Schema.field "override" ~typ:prompt_override_typ
+          ~doc:"What is saved for this prompt, in force or held back."
           ~args:Arg.[]
-          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.required_file)
+          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) -> p.saved)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.string)
+          ~doc:
+            "Names the saved text and the default under it, as read here. A \
+             savePromptOverride or deletePromptOverride that sends it back \
+             changes nothing once either of them is another text."
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Prompt_registry.listed_prompt) -> p.revision)
       ; Schema.field "templateVariables"
           ~typ:
             (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.meta.Prompt_registry.template_variables)
-      ]
-
-let prompt_held_back_typ =
-  Schema.obj "PromptHeldBack"
-    ~doc:
-      "A saved override that is on disk and not in force, with the reason."
-    ~fields:
-      [ Schema.field "key"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:
-            (fun _ ((entry : Prompt_override_persistence.entry), _reason) ->
-              entry.Prompt_override_persistence.key)
-      ; Schema.field "bytes"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:
-            (fun _ ((entry : Prompt_override_persistence.entry), _reason) ->
-              String.length entry.Prompt_override_persistence.value)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_entry, reason) -> reason)
+            p.meta.template_variables)
       ]
 
 let prompt_catalog_typ =
@@ -194,12 +176,15 @@ let prompt_catalog_typ =
       [ Schema.field "prompts"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null prompt_item_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (c : prompt_catalog) -> c.pc_prompts)
+          ~resolve:(fun _ (c : Prompt_registry.catalog) -> c.prompts)
       ; Schema.field "heldBack"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null prompt_held_back_typ)))
+          ~typ:(Schema.non_null (Schema.list prompt_override_typ))
+          ~doc:
+            "The saved texts this server does not use, those of a key no \
+             prompt has included."
           ~args:Arg.[]
-          ~resolve:(fun _ (c : prompt_catalog) -> c.pc_held_back)
+          ~resolve:(fun _ (c : Prompt_registry.catalog) ->
+            List.map Option.some c.held_back)
       ]
 
 (* The lightweight index of a Keeper's captured prompts: which turns were

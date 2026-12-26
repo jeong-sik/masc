@@ -8,10 +8,11 @@ open Masc_tui_protocol
 val prompt :
   now:Clock.Mono.t ->
   modal_submission_id:int option ->
-  key:string ->
-  cleared:bool ->
-  (unit, Msg.http_error) result ->
+  write:Wire_prompts.write ->
+  (Wire_prompts.write_outcome, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
+(** A save over a prompt that has changed keeps its form open. The next save
+    from that form is over the prompt as the server answered with it. *)
 
 val skill :
   now:Clock.Mono.t ->

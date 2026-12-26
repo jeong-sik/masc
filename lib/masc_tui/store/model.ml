@@ -159,6 +159,7 @@ type inline_modal_state = {
   skill_preview_id : int option;
   note_prefill_id : int option;
   goal_standing : Wire_goal_confirmation.standing option;
+  prompt_as_read : Wire_prompts.prompt_item option;
   error : string option;
 }
 

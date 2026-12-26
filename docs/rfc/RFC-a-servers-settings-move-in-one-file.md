@@ -41,7 +41,7 @@ Keeper 선언은 그룹 파일이 있어야 저장된다. `commit_declaration` �
 | `Identity_overrides` | `config/identity-overrides/*.toml` | 새로 만든다 |
 | `Groups` | `config/groups/*.toml` | GraphQL 그룹 저장이 하는 검사와 잠금 |
 | `Runtime` | `config/runtime.toml` | 원문 저장 화면과 같은 두 검사(§4.3) |
-| `Prompt_overrides` | `prompt_overrides.json` | `Prompt_registry.set_override_persisted` |
+| `Prompt_overrides` | `prompt_overrides.json` | `Prompt_registry.set_override_persisted_if_current` |
 | `Skills` | `skills/<id>/` 의 모든 파일 | `Builtin_skill_package.publish_operators`. 폴더째 바꾸고, 있던 폴더는 백업 자리로 옮긴다 |
 | `Keepers` | `config/keepers/<name>.toml` | `commit_declaration` |
 | `Patches` | `config/patches/*.toml` | `Patchbay_patch_store.save` |

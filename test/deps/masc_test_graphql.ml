@@ -36,6 +36,7 @@ let sources
   ; keeper_turn_census
   ; board_reader
   ; reads_attachment
+  ; refresh_curator = (fun ~base_path:(_ : string) -> Workspace_memory_refresh.No_owner)
   ; authz_state
   ; observer_instance_id
   }

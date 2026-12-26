@@ -142,14 +142,27 @@ let listed key =
     (Prompt_registry.list_prompt_items ())
 
 let override_default_moved_in_catalog key =
-  Option.map
-    (fun (item : Prompt_registry.listed_prompt) -> item.override_default_moved)
-    (listed key)
+  Option.bind (listed key) (fun (item : Prompt_registry.listed_prompt) ->
+      Option.map
+        (fun (saved : Prompt_registry.saved_override) -> saved.default_moved)
+        item.saved)
 
 let held_back_reason key =
-  Prompt_registry.held_back_overrides ()
-  |> List.find_map (fun ((entry : Prompt_override_persistence.entry), reason) ->
-         if String.equal entry.key key then Some reason else None)
+  (Prompt_registry.catalog ()).held_back
+  |> List.find_map (fun (saved : Prompt_registry.saved_override) ->
+         if String.equal saved.entry.key key then saved.held_back else None)
+
+(* What an operator does: read the prompt, then write over what was read. *)
+let write_over_read ~dir key value =
+  let prompt = Option.get (Prompt_registry.find_prompt key) in
+  match
+    Prompt_registry.write_override ~base_path:dir ~revision:prompt.revision key
+      value
+  with
+  | Ok Prompt_registry.Written -> Ok ()
+  | Ok Prompt_registry.Moved ->
+      Alcotest.fail "nobody else wrote this prompt"
+  | Error error -> Error error
 
 (* ── Fragment-group slots (#32780, #32814) ───────────────────────────
 
@@ -958,8 +971,8 @@ let () =
                 (override_default_moved_in_catalog "keeper.reply_guidelines");
               (* Saving the key again binds it to the default as it is now. *)
               (match
-                 Prompt_registry.set_override_persisted ~base_path:dir
-                   "keeper.reply_guidelines" override_text
+                 write_over_read ~dir "keeper.reply_guidelines"
+                   (Some override_text)
                with
               | Ok () -> ()
               | Error _ -> fail "re-saving the same text did not persist");
@@ -1074,8 +1087,9 @@ let () =
                 (List.length (Prompt_registry.quarantined_entries ()));
               let reason_before_write = held_back_reason "test.templated" in
               (* Now touch some entirely unrelated prompt. *)
-              (match Prompt_registry.set_override_persisted ~base_path:dir
-                       "test.plain" "an unrelated override" with
+              (match
+                 write_over_read ~dir "test.plain" (Some "an unrelated override")
+               with
                | Ok () -> ()
                | Error _ -> fail "the unrelated override did not save");
               check string "the unrelated override is in force" "override"
@@ -1136,6 +1150,53 @@ let () =
                 (List.length (Prompt_registry.quarantined_entries ()));
               check (list string) "with nothing left in the file on disk" []
                 (saved_keys_on_disk dir));
+          (* A release can drop a prompt an operator wrote over. The text is
+             still theirs: it is listed, it can be dropped, and it cannot be
+             written again, since nothing would read it. *)
+          test_case "a saved text of a key no prompt has is listed and can be dropped"
+            `Quick (fun () ->
+              with_registry @@ fun ~dir ~prompts_dir:_ ->
+              let masc_dir = Filename.concat dir ".masc" in
+              Unix.mkdir masc_dir 0o755;
+              (match
+                 Prompt_override_persistence.save ~path:(prompt_overrides_path dir)
+                   [ { Prompt_override_persistence.key = "test.dropped"
+                     ; value = "what the operator wrote"
+                     ; authored_against = "the default of then"
+                     ; template_variables = []
+                     } ]
+               with
+              | Ok () -> ()
+              | Error error -> fail (Prompt_override_persistence.error_to_string error));
+              Prompt_registry.restore_overrides dir;
+              check bool "no prompt has the key" true
+                (Option.is_none (Prompt_registry.find_prompt "test.dropped"));
+              check bool "the catalog says why it is not used" true
+                (Option.is_some (held_back_reason "test.dropped"));
+              let saved =
+                Option.get (Prompt_registry.find_saved_override "test.dropped")
+              in
+              check string "with the text itself" "what the operator wrote"
+                saved.entry.value;
+              let write value =
+                Prompt_registry.write_override ~base_path:dir
+                  ~revision:saved.revision "test.dropped" value
+              in
+              (match write (Some "another text") with
+              | Error (Prompt_registry.Validation_error _) -> ()
+              | Error (Prompt_registry.Persistence_error message) -> fail message
+              | Ok (Prompt_registry.Written | Prompt_registry.Moved) ->
+                  fail "a text was saved for a key no prompt has");
+              (match write None with
+              | Ok Prompt_registry.Written -> ()
+              | Ok Prompt_registry.Moved -> fail "nobody else wrote this key"
+              | Error
+                  ( Prompt_registry.Validation_error message
+                  | Prompt_registry.Persistence_error message ) ->
+                  fail message);
+              check bool "and it is gone" true
+                (Option.is_none (Prompt_registry.find_saved_override "test.dropped"));
+              check (list string) "from the file too" [] (saved_keys_on_disk dir));
           test_case "malformed versioned envelopes fail closed observably" `Quick
             (fun () ->
               with_registry @@ fun ~dir ~prompts_dir:_ ->
@@ -1185,8 +1246,8 @@ let () =
                | Error message -> fail message);
               write_file (Filename.concat dir ".masc") "not a directory";
               (match
-                 Prompt_registry.set_override_persisted ~base_path:dir
-                   "keeper.reply_guidelines" "new override"
+                 write_over_read ~dir "keeper.reply_guidelines"
+                   (Some "new override")
                with
               | Error (Prompt_registry.Persistence_error _) -> ()
               | Error (Prompt_registry.Validation_error message) ->

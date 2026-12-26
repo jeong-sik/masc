@@ -17,5 +17,5 @@ val preview_skill : Form.t -> Model.t * Cmd.t list
 val create_skill : Form.t -> Form.sent
 val save_skill : Form.t -> reference:string -> Form.sent
 val delete_skill : Form.t -> reference:string -> Form.sent
-val override_prompt : Form.t -> key:string -> Form.sent
+val override_prompt : Form.t -> Form.sent
 val create_preset : Form.t -> Form.sent

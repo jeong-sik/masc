@@ -87,7 +87,7 @@ let submit (form : Form.t) =
   | Nav.Skill_edit_form { reference } -> Runtime.save_skill form ~reference
   | Nav.Skill_delete_confirm { reference } ->
       Runtime.delete_skill form ~reference
-  | Nav.Prompt_override_form { key } -> Runtime.override_prompt form ~key
+  | Nav.Prompt_override_form _ -> Runtime.override_prompt form
   | Nav.Preset_create_form -> Runtime.create_preset form
 
 let submit_inline_modal ~now (m : Model.t) =

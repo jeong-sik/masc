@@ -271,7 +271,9 @@ describe('AddonSchedulesCard', () => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
       return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'study-new' } }, 201)
     }) as typeof fetch
-    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
+    const onChanged = vi.fn()
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true}
+      studySchedule=${studySchedule} onChanged=${onChanged} />`)
     const copy = await view.findByLabelText('sched-1 설정으로 새 예약')
     expect(view.getByText('실행 계정 확인')).toBeTruthy()
     expect(view.queryByLabelText('sched-1 수정')).toBeNull()
@@ -285,8 +287,10 @@ describe('AddonSchedulesCard', () => {
     const submit = view.getByTestId('addon-schedule-submit-btn')
     await act(async () => fireEvent.click(submit))
     expect(calls).toEqual([])
+    expect(onChanged).not.toHaveBeenCalled()
     fireEvent.input(id, { target: { value: '' } })
     await act(async () => fireEvent.click(submit))
+    expect(onChanged).toHaveBeenCalledOnce()
     expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: {
       installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
       recurrence_kind: 'interval', recurrence_interval_sec: 3600, due_at_iso: expect.any(String),

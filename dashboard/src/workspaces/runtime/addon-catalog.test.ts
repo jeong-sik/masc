@@ -376,17 +376,22 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
+  const quizPackage = {
+    manifest_path: '/pkg/quiz/lane.toml', id: 'operator-quiz',
+    title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz',
+  }
   it.each([
     { name: 'music-studio', args: ['--project-root', '/data/music'] },
     { name: 'trpg-table', args: [] },
   ])('isolates the Quiz grants from the $name starter settings in both directions', async ({ name, args }) => {
-    const writes = serveCatalogPackage({
+    const { writes } = serveCatalogPackages({
       id: name, title: name, revision: '1', carried: name, manifest_path: `/pkg/${name}/lane.toml`,
       registration: { run_id: name, arguments: args },
-    })
+    }, quizPackage)
     const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
-    fireEvent.click(await view.findByTestId('addon-catalog-create-declaration'))
+    const entry = (await view.findByText(name, { selector: '.la-package strong' })).closest<HTMLElement>('.la-package')!
+    fireEvent.click(within(entry).getByRole('button', { name: '등록 설정' }))
     const select = (value: string) => fireEvent.change(view.getByLabelText('내장 패키지'), { target: { value } })
     const draft = () => parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value)
     const starter = draft()
@@ -450,9 +455,9 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   it('offers records only for the built-in quiz and never gives another package its grants', async () => {
-    serveCatalogPackages({ manifest_path: '/pkg/lane.toml', id: 'operator-quiz',
-      title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz' },
-    { id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml' })
+    serveCatalogPackages(quizPackage, {
+      id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml',
+    })
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const view = within(container)
     fireEvent.click(await view.findByTestId('addon-new-declaration-btn'))

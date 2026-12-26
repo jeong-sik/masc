@@ -121,6 +121,7 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
       case 'after': return e.to
       case 'first': return inside().from
       case 'last': return inside().to
+      default: return refuse(`"${String(where)}" is not a place; use "before", "after", "first" or "last"`)
     }
   }
   if ('put' in edit) { const of = element(edit.of), at = place(edit.where, of); return { text: of.text, changes: [{ from: at, to: at, text: edit.put }] } }

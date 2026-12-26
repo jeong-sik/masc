@@ -118,7 +118,7 @@ it('keeps a temporarily closed draft and shows the saved counts before sending',
   fireEvent.click(view.getByRole('button', { name: '닫기' }))
   fireEvent.click(await view.findByRole('button', { name: '+ 새 Task' }))
   fireEvent.click(view.getByText('완료 조건 2개 · 필요한 증거 1개'))
-  expect(view.getByLabelText<HTMLTextAreaElement>('필요한 증거').value).toBe('표')
+  expect(view.getByLabelText('필요한 증거')).toHaveProperty('value', '표')
   fireEvent.click(view.getByRole('button', { name: '생성' }))
   await waitFor(() => expect(view.queryByLabelText('제목')).toBeNull())
   expect(writes).toEqual([{ ...base, contract: {

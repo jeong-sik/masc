@@ -17,6 +17,16 @@ export interface Marks {
 
 const NO_MARKS: Marks = { which: null, because: [], words: '' }
 
+/** What the person says with a mark. It is said of several drafts, or of the only one. */
+export function sayingOf(kind: Which['kind'], { order }: Round): string {
+  const single = order.length === 1
+  switch (kind) {
+    case 'this': return single ? '이대로 좋습니다' : '이것'
+    case 'alike': return '비슷합니다'
+    case 'none': return single ? '다시 그려 주세요' : '다 별로입니다'
+  }
+}
+
 /** Words alone are an answer too. */
 export const saysSomething = ({ which, words }: Marks) => which !== null || words.trim() !== ''
 

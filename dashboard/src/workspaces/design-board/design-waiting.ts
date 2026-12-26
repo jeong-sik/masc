@@ -1,30 +1,17 @@
-/** 「볼 것」: the questions that wait for a person. */
+/** 「볼 것」: the questions that wait for a person, and below them every design there is. */
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designBoardPath, designQuestionLink, entityPath, ROUTE } from '../../routes/paths'
+import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
-import type { Card, Round, Shot } from './design-answers'
+import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
-import { frameLike, framesOf, picturesIn, shotOf } from './design-frames'
-import type { Shelf } from './design-pictures'
+import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
+import { Leaf, useNear } from './design-leaf'
 
 /** The frame in which the question opens: its pictures are here by then. */
 const firstFrame = (round: Round) => frameLike(framesOf(round), window.innerWidth)
-
-/** One draft, as wide as its share of the bundle. The question names the link, so the picture has no name of its own. */
-function Leaf({ shelf, shot }: { shelf: Shelf; shot: Shot | undefined }) {
-  const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
-  return html`
-    <span
-      className="db-leaf" data-coming=${picture?.kind === 'coming' || undefined}
-      style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
-    >
-      ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
-      ${picture?.kind === 'failed' && html`<span>${picture.say}</span>`}
-    </span>`
-}
 
 /** The drafts of one question, clipped together, the way they come to a meeting. */
 function Bundle({ board, round, card }: { board: Board; round: Round; card: Card | undefined }) {
@@ -43,19 +30,38 @@ function Bundle({ board, round, card }: { board: Board; round: Round; card: Card
     </a>`
 }
 
+/** A design by its last draft. */
+function Kept({ board: { installationId, shelf }, card: { design, brief, drafts, last, releases, at } }: { board: Board; card: Card }) {
+  const newest = [...releases].sort((one, other) => other.localeCompare(one, 'en', { numeric: true }))[0]
+  return html`
+    <a className="db-bundle" href=${`#${designStoryLink(installationId, design)}`}>
+      <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(last)} /></span>
+      <strong>${design}</strong>
+      <span className="db-quiet">
+        ${brief !== '' && html`<span>${brief}</span>`}
+        <span>시안 ${drafts}개 · ${formatRelativeTime(at)}</span>
+        ${newest !== undefined && html`<span>${newest} 내보냄</span>`}
+      </span>
+    </a>`
+}
+
 export function DesignWaiting({ board }: { board: Board }) {
   const { installationId, store, shelf, counter } = board
   const front = store.front.value
   const trouble = front.kind === 'failed' ? front.say : front.kind === 'known' ? front.trouble : undefined
   const known = front.kind === 'known' ? front.value : undefined
   const waiting = known?.waiting.filter(counter.waits) ?? []
+  const designs = known?.designs ?? []
+  const table = useRef<HTMLDivElement>(null)
 
   useEffect(() => store.watchFront(), [store])
-  const pictures = waiting.flatMap(round => picturesIn(round, [firstFrame(round)])).join()
-  useEffect(() => (pictures === '' ? undefined : shelf.want(pictures.split(','))), [shelf, pictures])
+  // Those of the questions come whether they are in view or not: whoever opens one finds them there.
+  const near = useNear(table, designs.flatMap(({ last }) => faceOf(last)?.picture ?? []))
+  const pictures = [...waiting.flatMap(round => picturesIn(round, [firstFrame(round)])), ...near]
+  useEffect(() => shelf.want(pictures), [shelf, pictures.join()])
 
   return html`
-    <div className="db-table">
+    <div ref=${table} className="db-table">
       <header className="db-title">
         <a className="db-sign db-out" href=${`#${entityPath(ROUTE.lanesAddons, installationId)}`} aria-label="플러그인 보기" title="플러그인 보기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
@@ -70,6 +76,11 @@ export function DesignWaiting({ board }: { board: Board }) {
       <div className="db-bundles">
         ${waiting.map(round => html`<${Bundle} key=${round.ask} board=${board} round=${round} card=${known?.cards[round.design]} />`)}
       </div>
+      ${designs.length > 0 && html`
+        <h2>디자인</h2>
+        <div className="db-designs">
+          ${designs.map(card => html`<${Kept} key=${card.design} board=${board} card=${card} />`)}
+        </div>`}
     </div>`
 }
 

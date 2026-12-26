@@ -56,6 +56,15 @@
   line-height: 1.5;
 }
 
+.db-asked a {
+  display: inline-block;
+  padding-block: var(--sp-1);
+  color: var(--db-on-mat);
+  font-weight: 600;
+  text-decoration: underline 2px;
+  text-underline-offset: 4px;
+}
+
 .db-lying {
   position: relative;
 }

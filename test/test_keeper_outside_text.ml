@@ -1319,10 +1319,11 @@ let test_the_judge_is_told_where_a_held_call_goes () =
   is "a person" (Some (`Assoc said)) (held_call "Another plan")
 ;;
 
-(* The judge of a waiting call reads its row: what the tool says of itself, and
-   what the calls before it gave back. *)
+(* The judge of a waiting call reads its row: what the calls before it gave back, and
+   what the tool says of itself where the host may not know what the call does. *)
 let test_the_row_holds_the_tools_own_words () =
-  with_session ~persist:true ~mode:Keeper_gate_mode.Always_allow
+  with_session ~persist:true ~ask:{|"runs_code", "writes_outside"|}
+    ~mode:Keeper_gate_mode.Always_allow
   @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let module Queue = Keeper_approval_queue in
   let module Evidence = Keeper_gate_causal_context in
@@ -1349,11 +1350,12 @@ let test_the_row_holds_the_tools_own_words () =
     ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"review fixture")
     ~gate_context ~on_gate_deferred:(fun approval_id -> waiting := Some approval_id) () in
   Fun.protect ~finally:bundle.cleanup @@ fun () ->
-  let decision =
-    Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
-      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
-  in
-  let row =
+  let row_of ~tool_name ~input =
+    waiting := None;
+    let decision =
+      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+        (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+    in
     match decision, !waiting with
     | Block _, Some id ->
       (match
@@ -1365,16 +1367,23 @@ let test_the_row_holds_the_tools_own_words () =
        | None -> fail "the waiting call is gone")
     | _ -> fail "the call waits for the judge"
   in
-  let called =
-    List.find (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name tool_name)
-      bundle.tools
+  let writes_outside = "masc_lane_detach" in
+  let own_words =
+    (List.find (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name writes_outside)
+       bundle.tools).schema.description
   in
   let open Yojson.Safe.Util in
-  check string "the tool's own words" called.schema.description
-    (row |> member "tool_description" |> to_string);
-  check (list string) "what the call before gave back" ["the page of the day"]
-    (row |> member "completed_tool_calls" |> to_list
-     |> List.map (fun call -> call |> member "returned" |> to_string))
+  List.iter
+    (fun (what, tool_name, input, described) ->
+       let row = row_of ~tool_name ~input in
+       check (option string) (what ^ ": the tool's own words") described
+         (row |> member "tool_description" |> to_string_option);
+       check (list string) (what ^ ": what the call before gave back") ["the page of the day"]
+         (row |> member "completed_tool_calls" |> to_list
+          |> List.map (fun call -> call |> member "returned" |> to_string)))
+    [ "a write outside", writes_outside, `Assoc ["instance_id", `String "radio-1"], Some own_words
+    ; "a command", tool_name, input, None
+    ]
 ;;
 
 (* Approvals that arrive together open one turn. Each call finds its own among

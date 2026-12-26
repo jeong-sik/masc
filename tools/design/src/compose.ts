@@ -32,7 +32,7 @@ interface Holder { readonly at: string; readonly tag: string }
 export interface Composed {
   /** The page to draw. Its elements carry their marks, and its fonts are brought when it is known which words they set. */
   readonly drawn: string
-  /** The same page as it leaves, with these rules for its fonts. */
+  /** The same page as it leaves, with these rules for its fonts, and sealed. */
   readonly leaving: (fonts: string) => string
   readonly parts: Expanded
   readonly misplaced: readonly Misplaced[]
@@ -57,12 +57,16 @@ const isStyles = (node: Tree.Node): node is Tree.TextNode => isText(node) && !!n
 
 // They run, or hold what a script would draw.
 const RUNNING = new Set(['script', 'noscript', 'template'])
+// They only call at other places ahead of time.
+const AHEAD = /\b(?:preconnect|dns-prefetch|prefetch|preload|modulepreload|prerender)\b/i
+/** Whoever opens the page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. */
+const SEALED = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
 const ADDRESSES = new Set(['href', 'src', 'action', 'formaction', 'data'])
 const FONT_SERVICE = /^\s*(?:https?:)?\/\/fonts\.(?:googleapis|gstatic)\.com\b/i
 // An address of the service has semicolons in it, so the rule ends after its quotes.
 const FONT_IMPORT = /@import\s+(?:url\(\s*)?(?:"(?:https?:)?\/\/fonts\.googleapis\.com[^"]*"|'(?:https?:)?\/\/fonts\.googleapis\.com[^']*'|(?:https?:)?\/\/fonts\.googleapis\.com[^)\s]*)\s*\)?[^;]*;\s*/gi
 
-/** Takes out what runs, and tells it. Takes out what the page brings along itself, and says nothing: its letters are in it, and it is written in UTF-8. */
+/** Takes out what runs, also in the frames that are written out in it, and tells it. Says nothing of what draws nothing: the page has its letters in it and is written in UTF-8. */
 function still(page: Tree.Document): string[] {
   const out: string[] = []
   const stays = (node: Tree.ChildNode): boolean => {
@@ -70,15 +74,23 @@ function still(page: Tree.Document): string[] {
     const { tagName: name } = node, rule = name === 'meta' ? attributeOf(node, 'http-equiv')?.toLowerCase() : undefined
     const runs = RUNNING.has(name) ? name : rule === 'refresh' || rule === 'content-security-policy' ? `meta ${rule}` : undefined
     if (runs) out.push(runs)
-    return !runs && rule !== 'content-type' && !(name === 'meta' && attributeOf(node, 'charset') !== undefined) && !(name === 'link' && FONT_SERVICE.test(attributeOf(node, 'href') ?? ''))
+    return !runs && rule !== 'content-type' && !(name === 'meta' && attributeOf(node, 'charset') !== undefined) &&
+      !(name === 'link' && (FONT_SERVICE.test(attributeOf(node, 'href') ?? '') || AHEAD.test(attributeOf(node, 'rel') ?? '')))
   }
   for (const node of nodesOf(page)) {
     if ('childNodes' in node) node.childNodes = node.childNodes.filter(stays)
     if (isStyles(node)) node.value = node.value.replace(FONT_IMPORT, '')
-    if (isElement(node)) node.attrs = node.attrs.filter(({ name, value }) => {
+    if (!isElement(node)) continue
+    const at = attributeOf(node, MARK) ?? node.tagName
+    node.attrs = node.attrs.filter(({ name, value }) => {
       const runs = /^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && /^\s*javascript:/i.test(value.replace(/[\t\n\r]/g, '')))
-      if (runs) out.push(`${name} of ${attributeOf(node, MARK) ?? node.tagName}`)
+      if (runs) out.push(`${name} of ${at}`)
       return !runs
+    }).map(one => {
+      if (one.name !== 'srcdoc') return one
+      const frame = pageOf(one.value), inside = still(frame)
+      out.push(...inside.map(what => `${what} in ${at}`))
+      return inside.length ? { ...one, value: written(frame) } : one
     })
   }
   return [...Map.groupBy(out, what => what)].map(([what, { length }]) => (length > 1 ? `${length}x ${what}` : what))
@@ -137,5 +149,7 @@ export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
 
   const misplaced = misplacedIn(page), missing = picture(page, assets), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith('data-design-'))
+  // While it is drawn, what it asks for is refused one by one, so that its author can hear of it.
+  head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
   return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, stilled, missing }
 }

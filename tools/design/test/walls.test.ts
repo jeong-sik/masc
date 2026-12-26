@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { startBrowser } from '../src/eyes/browser.ts'
+import { compose } from '../src/compose.ts'
+import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
 import { browser, drawing, start } from './program.ts'
 
@@ -37,6 +38,8 @@ async function heard() {
   return { port, calls: () => calls, close: () => { ear.close(); other.close() } }
 }
 
+/** In ms. A call over UDP, or one of a frame, is not made at once. */
+const SOON = 2000
 /** Colours the frame that it runs in, and calls at a port in the two ways that a page has. */
 const calling = (port: number) => `document.documentElement.style.background='#f00';new Image().src='http://127.0.0.1:${port}/';` +
   `const c=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${port}'}]});c.createDataChannel('x');c.createOffer().then(o=>c.setLocalDescription(o));void 0`
@@ -49,6 +52,26 @@ function framed(script: string): string {
   const frames = ['', 'sandbox', 'sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin"'].flatMap(rules => from.map(what => `<iframe width="200" height="90" ${rules} ${what}></iframe>`))
   const others = addresses.flatMap(a => [`<object width="200" height="90" data="${a}"></object>`, `<embed width="200" height="90" src="${a}">`])
   return `<!doctype html><p>안녕</p>${[...frames, ...others].join('\n')}`
+}
+
+/** Opens a page as a person does, where scripts can run. Tells its title, and what it asks for. */
+async function opened(eyes: Browser, html: string) {
+  const page = await eyes.open(), asked: string[] = []
+  let given = false
+  page.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const [first, { url }] = [!given, request as { url: string }]
+    given = true
+    if (!first) asked.push(url)
+    void (first ? page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: Buffer.from(html).toString('base64') })
+      : page.call('Fetch.failRequest', { requestId, errorReason: 'Aborted' })).catch(() => undefined)
+  })
+  await page.call('Emulation.setScriptExecutionDisabled', { value: false })
+  await page.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+  await page.call('Page.navigate', { url: 'http://page.invalid/' })
+  await setTimeout(SOON)
+  const title = await page.run(() => document.title)
+  await page.close()
+  return { title, asked }
 }
 
 test('a page reaches no address and no file, and runs no script', { ...drawing, timeout: 300_000 }, async t => {
@@ -71,17 +94,27 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
 })
 
 test('no frame of a page runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
-  const ear = await heard(), eyes = await startBrowser(browser!), SOON = 2000
+  const ear = await heard(), eyes = await startBrowser(browser!)
   t.after(async () => { ear.close(); await eyes.close() })
   const page = await draw(eyes, framed(calling(ear.port))), { palette } = await page.see({ width: 390, height: 844, fixed: false, dark: false })
-  // A call over UDP is not made at once.
   await setTimeout(SOON)
   await page.close()
   assert.ok(!palette.some(p => p.hex === '#ff0000'), 'a script ran and coloured its frame')
   assert.equal(ear.calls(), 0)
 })
 
-test('the browser runs in its sandbox and gets nothing of what the server was given',{ ...drawing, timeout: 300_000 }, async t => {
+test('whoever opens a page that left sees it run nothing and ask for nothing', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!), at = 'http://127.0.0.1:9'
+  t.after(() => eyes.close())
+  const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`, sealed = compose({ html, lang: 'ko', css: '', parts: [], assets: new Map() }).leaving('')
+  assert.deepEqual(await opened(eyes, sealed), { title: '느린빵', asked: [] })
+  // The same page asks and runs without its rule, so this would show.
+  const { title, asked } = await opened(eyes, html)
+  assert.equal(title, 'ran')
+  assert.ok(asked.length > 0)
+})
+
+test('the browser runs in its sandbox and gets nothing of what the server was given', { ...drawing, timeout: 300_000 }, async t => {
   const { hello, told, draft, pid } = await start(t, undefined, { ...process.env, GIVEN_TO_THE_SERVER: 'never-tell-4711' })
   await hello()
   await told({ ask: 'draw', draft: await draft('<p>안녕'), frames: ['390'], brief: '' })

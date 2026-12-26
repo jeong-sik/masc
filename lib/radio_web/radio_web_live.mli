@@ -5,6 +5,9 @@ type listener
 
 val create : unit -> t
 
+val most : int
+(** The maximum number of simultaneous live listeners. *)
+
 val count : t -> int
 
 type refusal = Client_full | Station_full

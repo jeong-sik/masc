@@ -191,11 +191,15 @@ let awaiting_headers clock connection =
     | Error `Timeout -> if Eio.Promise.is_resolved begun then `Stop_daemon else raise Too_slow);
   start
 
-let serve clock t ~max_connections ~max_line_bytes socket =
+let serve clock t ~max_connections ~max_header_bytes socket =
+  if max_connections <= Radio_web_live.most then
+    invalid_arg "The radio needs connections for ordinary pages even when every live seat is taken";
   let disk = Eio.Semaphore.make readers in
   let handle socket peer =
     Eio.Switch.run (fun connection ->
-      let input = Eio.Buf_read.of_flow ~max_size:max_line_bytes socket in
+      (* Cohttp.Request.read consumes zero bytes on Partial. The request
+         line and all fields must fit together before the callback runs. *)
+      let input = Eio.Buf_read.of_flow ~max_size:max_header_bytes socket in
       let waiting = ref (awaiting_headers clock connection) in
       let next () = waiting := awaiting_headers clock connection in
       let callback _ request body =

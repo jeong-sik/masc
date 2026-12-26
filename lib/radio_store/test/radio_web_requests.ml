@@ -109,13 +109,18 @@ let serve db scene =
     let stopped, stop = Eio.Promise.create () in
     let page = pages scene live own (Visits.create ()) stop in
     let behind_cloudflare () = (config ()).trust_cf_headers in
+    let max_connections = Live.most + 16 and max_header_bytes = 8192 in
     let server = { Server.door; policy; behind_cloudflare; page; warn } in
     Eio.Switch.run (fun sw ->
       let socket = Eio.Net.listen net ~sw ~backlog:64 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
       (match Eio.Net.listening_addr socket with
-       | `Tcp (_, port) -> print_endline (Yojson.Safe.to_string (`Assoc [ "listening", `Int port ]))
+       | `Tcp (_, port) ->
+         let ready = `Assoc [ "listening", `Int port; "max_header_bytes", `Int max_header_bytes ] in
+         print_endline (Yojson.Safe.to_string ready)
        | `Unix _ -> failwith "the test server needs a TCP socket");
-      Eio.Fiber.first (fun () -> Server.serve clock server ~max_connections:16 ~max_line_bytes:8192 socket) (fun () -> Eio.Promise.await stopped));
+      Eio.Fiber.first
+        (fun () -> Server.serve clock server ~max_connections ~max_header_bytes socket)
+        (fun () -> Eio.Promise.await stopped));
     Ok (names (List.rev !warned)))
 
 let act db request =

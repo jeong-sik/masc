@@ -143,6 +143,7 @@ class Stations:
     settings: Path
     python: int
     ocaml: int
+    max_header_bytes: int
     host: str
 
     async def both(self, method: str, target: str, headers: Headers = [], body: bytes = b"", *,
@@ -214,7 +215,7 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
             server.stdin.close()
             ready = json.loads(await asyncio.wait_for(server.stdout.readline(), PATIENCE))
             test.assertIn("listening", ready)
-            both = Stations(test, air, settings, runner.addresses[0][1], ready["listening"],
+            both = Stations(test, air, settings, runner.addresses[0][1], ready["listening"], ready["max_header_bytes"],
                             origin.partition("://")[2])
             try:
                 yield both
@@ -453,13 +454,27 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                     if reuse:
                         reply = await asyncio.wait_for(page_of(reader, only_head=False), PATIENCE)
                         self.assertEqual(reply.status, 200)
-                    self.assertEqual(await asyncio.wait_for(reader.read(), PATIENCE), b"")
+                    try:
+                        first_byte = await asyncio.wait_for(reader.read(1), PATIENCE)
+                    except ConnectionResetError:
+                        # Closing with unread input can reset the peer.
+                        return
+                    self.assertEqual(first_byte, b"")
                 finally:
                     writer.close()
 
             current = written("GET", "/mark.svg", [("Host", both.host)])
-            await asyncio.gather(closed(current[:-2]), closed(current, reuse=True),
-                                 closed(b"GET /mark.svg HTTP/1.1\r\nX-Padding: " + b"a" * 8192))
+            # No individual field is near the cap. Include the final CRLF.
+            fields = [f"X-Pad-{i}: ".encode() for i in range(32)]
+            size = len(current) + sum(len(name) + 2 for name in fields)
+            length, extra = divmod(both.max_header_bytes - size, len(fields))
+            block = b"".join(name + b"a" * (length + (i < extra)) + b"\r\n" for i, name in enumerate(fields))
+            exact = current[:-2] + block + b"\r\n"
+            self.assertEqual((await ask(both.ocaml, exact)).status, 200)
+            over = exact[:-4] + b"b\r\n\r\n"
+            await asyncio.gather(closed(current[:-2]), closed(current, reuse=True), closed(over),
+                                 closed(current + over, reuse=True),
+                                 closed(b"GET /mark.svg HTTP/1.1\r\nX-Padding: " + b"a" * both.max_header_bytes))
             self.assertEqual((await both.both("GET", "/mark.svg")).status, 200)
 
     async def test_the_same_parts_of_a_recording(self) -> None:

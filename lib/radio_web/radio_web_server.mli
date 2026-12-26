@@ -24,9 +24,11 @@ type t = {
 }
 
 val serve :
-  _ Eio.Time.clock -> t -> max_connections:int -> max_line_bytes:int -> _ Eio.Net.listening_socket -> 'a
-(** The station supplies its connection budget and input line bound.
-    The initial and subsequent request headers each have five seconds.
+  _ Eio.Time.clock -> t -> max_connections:int -> max_header_bytes:int -> _ Eio.Net.listening_socket -> 'a
+(** [max_connections] must exceed {!Radio_web_live.most} so that ordinary
+    pages still have connections when every live seat is taken.
+    [max_header_bytes] covers the request line, all headers and their final
+    empty line together. Each such block has five seconds, even on reuse.
     At most 4,096 body bytes are taken from a listener, within five seconds. One who
     takes nothing for fifteen seconds is cut off. What a page raises is told to
     [warn], and the listener hears only that something went wrong. *)

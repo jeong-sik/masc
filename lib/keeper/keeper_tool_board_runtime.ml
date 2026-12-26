@@ -118,8 +118,21 @@ type on_board =
   Yojson.Safe.t ->
   Tool_result.result
 
+(* Whose call it is is said here, by the meta, and not by the arguments: they
+   can come from the Keeper's own process. *)
 let run_on_board ~(meta : keeper_meta) ~turn_ref ~result_projection board_name args =
   let name = Tool_name.Board_name.to_string board_name in
+  let args = bind_board_identity ~keeper_name:meta.name board_name args in
+  let args =
+    match board_name with
+    | Tool_name.Board_name.Board_post ->
+      ensure_masc_board_post_args ~author:meta.name ~source:name args
+    | Tool_name.Board_name.Board_post_get | Board_list | Board_post_update | Board_comment
+    | Board_vote | Board_stats | Board_search | Board_comment_vote | Board_reaction
+    | Board_hearths | Board_delete | Board_cleanup | Board_close | Board_reopen
+    | Board_sub_board_create | Board_sub_board_list | Board_sub_board_get
+    | Board_sub_board_update | Board_sub_board_delete -> args
+  in
   let post_origin =
     match board_name with
     | Tool_name.Board_name.Board_post ->
@@ -190,17 +203,7 @@ let handle_board_name_with_outcome
       keeper_source
       author
       (Yojson.Safe.pretty_to_string args);
-    let board_args =
-      ensure_masc_board_post_args
-        ~author
-        ~source:keeper_source
-        (bind_board_identity
-           ~keeper_name:author
-           Tool_name.Board_name.Board_post
-           args)
-    in
-    Log.Keeper.debug "board_args: %s" (Yojson.Safe.pretty_to_string board_args);
-    let result = run Tool_name.Board_name.Board_post board_args in
+    let result = run Tool_name.Board_name.Board_post args in
     let disposition = Tool_result.string_of_disposition result in
     let msg = Tool_result.message result in
     Log.Keeper.info
@@ -222,7 +225,7 @@ let handle_board_name_with_outcome
   | Tool_name.Board_name.Board_list -> dispatch_board_list args
   | (Tool_name.Board_name.Board_post_update | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_vote | Tool_name.Board_name.Board_stats | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_comment_vote | Tool_name.Board_name.Board_reaction | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_delete | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get | Tool_name.Board_name.Board_sub_board_update | Tool_name.Board_name.Board_sub_board_delete) as board_name -> dispatch_board
       board_name
-      (bind_board_identity ~keeper_name:meta.name board_name args)
+      args
 ;;
 
 let handle_board_tool_with_outcome

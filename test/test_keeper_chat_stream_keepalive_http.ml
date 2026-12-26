@@ -433,6 +433,134 @@ tools-support = true
   Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
 ;;
 
+let up_status name wire =
+  let raw = Buffer.contents wire.bytes in
+  let status = Scanf.sscanf raw "HTTP/1.1 %d" Fun.id in
+  let delimiter = "\r\n\r\n" in
+  let offset =
+    match String_util.find_substring raw delimiter with
+    | Some pos -> pos + String.length delimiter
+    | None -> fail "no HTTP response body"
+  in
+  let open Yojson.Safe.Util in
+  let body = Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset)) in
+  let detail = member "detail" body in
+  (match status with
+   | 200 ->
+     check bool "created" true (member "ok" body |> to_bool);
+     check string "created the requested Keeper" name (member "name" detail |> to_string)
+   | 409 ->
+     check bool "refused" false (member "ok" body |> to_bool);
+     check string "refused this name" name (member "name" body |> to_string);
+     check string "typed conflict" Keeper_turn_up.name_conflict_code (member "code" detail |> to_string)
+   | _ -> ());
+  status
+;;
+
+let with_up f =
+  with_server ~installed:false ~queue_runner:Unready_server_runner
+    (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
+       Masc_test_deps.with_workspace base_path @@ fun () ->
+       with_ready_runtime ~base_path @@ fun () ->
+       let up name controls =
+         let fields =
+           [ "instructions", `String "Review the submitted work."
+           ; "sandbox_profile", `String "docker"; "sandbox_image", `String "base"
+           ; "network_mode", `String "none"; "activation_mode", `String "on_demand" ]
+         in
+         let wire = post ~sw ~clock ~router ~headers:(("Connection", "close") :: headers)
+             ~path:("/api/v1/keepers/" ^ name ^ "/up") ~accept:"application/json"
+             (`Assoc (controls @ fields)) in
+         await_on ~real_clock clock "the up response" (fun () -> wire.ended);
+         up_status name wire
+       in
+       f (Workspace_utils.default_config base_path) up)
+;;
+
+let create_only = [ "create_only", `Bool true ]
+
+let check_unregistered config name =
+  check bool "no operator grant" true
+    (Runtime_account_access.engine_keeper_admission name = Runtime_account_access.Unregistered_keeper);
+  check bool "the next sweep cannot start it" false
+    (List.mem name (Keeper_meta_store.keepalive_keeper_names config))
+;;
+
+let test_create_only_preserves_a_dormant_declaration () =
+  with_up @@ fun config up ->
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path
+      ~base_path:config.Workspace.base_path keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let declaration = {|[keeper]
+instructions = "Keep the first instructions."
+sandbox_profile = "docker"
+sandbox_image = "base"
+activation_mode = "on_demand"
+|} in
+  Out_channel.with_open_bin path (fun oc -> output_string oc declaration);
+  check bool "a discoverable declaration" true
+    (List.mem keeper_name (Keeper_meta_store.configured_keeper_names config));
+  check_unregistered config keeper_name;
+  check int "create-only refuses the name" 409 (up keeper_name create_only);
+  check_unregistered config keeper_name;
+  check string "original declaration" declaration (Fs_compat.load_file path);
+  check bool "no snapshot" true
+    (require_ok Fun.id (Keeper_meta_store.read_meta_presence config keeper_name) =
+     Keeper_meta_store.Meta_absent);
+  check int "an ordinary up can adopt it" 200 (up keeper_name []);
+  check bool "now the scan can start it" true
+    (List.mem keeper_name (Keeper_meta_store.keepalive_keeper_names config))
+;;
+
+let test_create_only_requires_unambiguous_input () =
+  with_up @@ fun config up ->
+  List.iter (fun fields ->
+    check int "reject a malformed control" 400 (up keeper_name fields);
+    check_unregistered config keeper_name)
+    [ [ "create_only", `String "true" ]
+    ; ("create_only", `Bool false) :: create_only
+    ; create_only @ create_only ];
+  check int "a free name can be created" 200 (up keeper_name create_only);
+  check bool "the grant is visible" true
+    (Runtime_account_access.engine_keeper_admission keeper_name =
+     Runtime_account_access.Registered_operator_keeper);
+  let identity () =
+    match require_ok Fun.id (Keeper_meta_store.read_meta config keeper_name) with
+    | None -> fail "no snapshot after creation"
+    | Some meta -> Keeper_id.Trace_id.to_string meta.runtime.trace_id
+  in
+  let before = identity () in
+  check int "a retry conflicts" 409 (up keeper_name create_only);
+  check string "a retry preserves the original trace" before (identity ())
+;;
+
+let test_create_only_preserves_orphan_snapshots () =
+  with_up @@ fun config up ->
+  let name = "snapshot-only" in
+  let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String name; "trace_id", `String "snapshot-trace" ])) in
+  require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
+  let refuse name status =
+    let path = Keeper_types_profile.keeper_meta_path config name in
+    let before = Fs_compat.load_file path in
+    check int "creation refused" status (up name create_only);
+    check_unregistered config name;
+    check string "snapshot preserved" before (Fs_compat.load_file path)
+  in
+  refuse name 409;
+  let invalid name bytes status =
+    let path = Keeper_types_profile.keeper_meta_path config name in
+    Out_channel.with_open_bin path (fun oc -> output_string oc bytes);
+    refuse name status
+  in
+  invalid "wrong-schema" "{}" 409;
+  invalid "broken-json" "{" 409;
+  let blocked = "not-a-file" in
+  Fs_compat.mkdir_p (Keeper_types_profile.keeper_meta_path config blocked);
+  check int "an unverifiable path is not free" 503 (up blocked create_only);
+  check_unregistered config blocked
+;;
+
 let test_first_chat_after_create () =
   with_server ~installed:false ~queue_runner:Unready_server_runner
     (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
@@ -493,6 +621,12 @@ let () =
             test_a_queue_cancel_ends_the_open_stream_at_once
         ; test_case "dashboard create accepts the first chat before the first supervisor sweep" `Quick
             test_first_chat_after_create
+        ; test_case "a refused create cannot enable boot of a dormant declaration" `Quick
+            test_create_only_preserves_a_dormant_declaration
+        ; test_case "only an unambiguous request registers a new name" `Quick
+            test_create_only_requires_unambiguous_input
+        ; test_case "a snapshot without a declaration is not a free name" `Quick
+            test_create_only_preserves_orphan_snapshots
         ] )
     ]
 ;;

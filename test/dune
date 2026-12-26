@@ -3897,6 +3897,7 @@
  (libraries
   alcotest
   masc
+  masc.tool_types
   masc_cli_keeper_create
   masc_keeper_types_profile_sandbox
   yojson))

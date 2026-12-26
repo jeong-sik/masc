@@ -6,7 +6,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
   let norm = Keymap.replay_ime_event norm in
   match norm.key with
   | Keymap.Input.Char "J" when Update_key_text.is_printable_key norm ->
-      let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
+      let max_scroll = Incident_drawer.max_scroll m in
       Some
         ( {
             m with
@@ -15,7 +15,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
           }
         , [] )
   | Keymap.Input.Char "K" when Update_key_text.is_printable_key norm ->
-      let max_scroll = Infra_scroll_limits.incidents_detail_max_scroll m in
+      let max_scroll = Incident_drawer.max_scroll m in
       Some
         ( {
             m with

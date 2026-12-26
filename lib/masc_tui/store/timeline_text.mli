@@ -4,6 +4,11 @@
 
 open Masc_tui_core
 
+val level_badge : Masc_tui_protocol.Wire_infra.log_level -> string * Theme.status_token
+
+val time_of_day : tz_offset_sec:int -> string -> string
+(** [HH:MM:SS] of an RFC 3339 time, in the reader's zone. *)
+
 val message : Infra_store.timeline_entry -> string
 
 val copied : Infra_store.timeline_entry -> string

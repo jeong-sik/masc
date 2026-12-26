@@ -4,9 +4,10 @@ import { followReads, noticeNamesFor } from '../core/observer-notice'
 import { authSession, canManageWorkspaceContent } from '../core/auth'
 import { subscribeObserverResync } from '../core/observer'
 import { asNonEmptyString } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
 import type { AskChoiceItem, AskQuestionItem } from '../workspaces/work/types'
-import type { LaneAddonAskRow, LaneAddonAsksResponse, StudyLanes } from '../workspaces/runtime/types'
+import type { LaneAddonAskRow, LaneAddonAsksResponse, StudyAddress, StudyLanes } from '../workspaces/runtime/types'
 import {
   expectNullableStringField,
   expectRequiredNumberField,
@@ -149,6 +150,23 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
       }
     }),
   }
+}
+
+/** A dropped POST receipt or a worker change can be reconciled with an
+ *  answered ask. Neither an empty inbox nor a withdrawn ask proves a grade. */
+export function findStudyAnswer(declarationId: string, askId: string, signal?: AbortSignal) {
+  const route = `${ASK_PATH}?include_resolved=true`
+  return apiGet<StudyAddress | null>(route, {
+    ...(signal && { signal }), cache: 'no-store',
+    decode: raw => {
+      const entries = expectRequiredArrayField(expectWireRecord(raw, route), 'asks', route)
+      const matches = entries.filter(ask => isRecord(ask) && ask.declaration_id === declarationId && ask.ask_id === askId)
+      const row = matches[0]
+      if (matches.length !== 1 || !isRecord(row) || !isRecord(row.resolution)
+        || row.resolution.state !== 'answered' || !isRecord(row.study)) return null
+      return { ...decodeStudyLanes(row.study), instance_id: expectRequiredStringField(row.study, 'instance_id', route) }
+    },
+  })
 }
 
 /** Two installations of one package may ask under the same id. */

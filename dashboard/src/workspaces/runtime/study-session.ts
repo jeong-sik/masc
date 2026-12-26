@@ -1,9 +1,9 @@
 import { batch, signal } from '@preact/signals-react'
-import { addonAsks, addonAskKey, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, findStudyAnswer, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { answersOf, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from '../work/ask-answer'
-import type { LaneAddonAskRow } from './types'
+import type { LaneAddonAskRow, StudyAddress } from './types'
 import type { StudyTarget } from './study-results'
 
 type StudyWindow =
@@ -80,6 +80,43 @@ export function currentQuestion(ask: LaneAddonAskRow): LaneAddonAskRow | undefin
   return read.data.asks.find((row) => row.declaration_id === ask.declaration_id && row.ask_id === ask.ask_id)
 }
 
+function viewing(ask: LaneAddonAskRow) {
+  const active = studyWindow.peek()
+  return active?.kind === 'question' && addonAskKey(active.ask) === addonAskKey(ask)
+}
+
+function forgetDraft(ask: LaneAddonAskRow) {
+  const remaining = new Map(progress.peek())
+  remaining.delete(addonAskKey(ask))
+  progress.value = remaining
+}
+
+function showRecorded(ask: LaneAddonAskRow, address: StudyAddress) {
+  const target = { declarationId: ask.declaration_id, title: ask.title, askId: ask.ask_id, address }
+  lastStudy.value = target
+  if (viewing(ask)) openFeedback(target)
+}
+
+/** Reconcile a closed question without sending its draft a second time.
+ *  The answer could also have come from the terminal. */
+export async function checkClosedRound(ask: LaneAddonAskRow) {
+  if (!ask.study || !canManageWorkspaceContent(authSession.peek()) || progressOf(ask).sending) return
+  const epoch = currentSessionEpoch()
+  change(ask, { sending: true })
+  const reply = await findStudyAnswer(ask.declaration_id, ask.ask_id)
+  if (!isEpochCurrent(epoch)) return
+  batch(() => {
+    if (reply.ok && reply.value) {
+      forgetDraft(ask)
+      showRecorded(ask, reply.value)
+    } else {
+      change(ask, { sending: false, error: reply.ok
+        ? '확인할 수 있는 풀이가 없습니다. 질문이 철회됐거나 출제 워커가 멈췄을 수 있습니다.'
+        : reply.error.message })
+    }
+  })
+}
+
 export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string | null) => void) {
   const epoch = currentSessionEpoch()
   const now = progressOf(ask)
@@ -90,28 +127,27 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
   change(ask, { sending: true, error: null })
   const reply = await submitAddonAnswers(current, complete.answers)
   if (!isEpochCurrent(epoch)) return
-  const active = studyWindow.peek()
-  const stillHere = active?.kind === 'question' && addonAskKey(active.ask) === addonAskKey(ask)
   if (!reply.ok) {
-    change(ask, { sending: false, error: reply.error.message })
-    if (!stillHere) pushShellToast(reply.error.message, 'error')
-    void loadAddonAsks('manual')
+    change(ask, { error: reply.error.message })
+    if (!viewing(ask)) pushShellToast(reply.error.message, 'error')
+    const fresh = await loadAddonAsks('manual')
+    if (!isEpochCurrent(epoch)) return
+    change(ask, { sending: false })
+    if (current.study && fresh.kind === 'value' && !fresh.stale && !currentQuestion(ask)) {
+      await checkClosedRound(current)
+    }
     return
   }
   batch(() => {
-    const remaining = new Map(progress.peek())
-    remaining.delete(addonAskKey(ask))
-    progress.value = remaining
+    forgetDraft(ask)
     const notice = reply.value === null ? null
       : `답을 기록했지만 Keeper ${reply.value.keeper}에게 전하지 못했습니다. ${reply.value.detail}`
     onRecorded?.(notice)
     if (notice !== null) pushShellToast(notice, 'error')
     if (current.study) {
-      const target = { declarationId: current.declaration_id, title: current.title, askId: current.ask_id, address: current.study }
-      lastStudy.value = target
-      if (stillHere) openFeedback(target)
+      showRecorded(current, current.study)
     } else {
-      if (stillHere) closeStudy()
+      if (viewing(ask)) closeStudy()
       if (reply.value === null) pushShellToast('답을 기록했습니다.', 'success')
     }
     void loadAddonAsks('manual')

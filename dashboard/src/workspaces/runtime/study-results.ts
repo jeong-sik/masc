@@ -1,7 +1,7 @@
 /** Read the published rows of exactly one installation. Scores belong to the
  *  package: a pending judgment and a void question never acquire a client grade. */
 import { apiGet } from '../../core/transport'
-import { decodeStudyLanes } from '../../api/addon-asks'
+import { findStudyAnswer } from '../../api/addon-asks'
 import { isRecord } from '../../lib/type-guards'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
@@ -243,17 +243,6 @@ function snapshot(declarationId: string, address: StudyAddress, signal: AbortSig
   } })
 }
 
-// A worker can be replaced while the operator is writing. Follow an
-// answered question only when the host binds this exact pair again.
-function resolvedAddress(raw: unknown, target: StudyTarget): StudyAddress | null {
-  const matches = array(record(raw), 'asks').filter((ask) => isRecord(ask) &&
-    ask.declaration_id === target.declarationId && ask.ask_id === target.askId)
-  const row = matches[0]
-  if (matches.length !== 1 || !isRecord(row) || !isRecord(row.resolution)
-    || row.resolution.state !== 'answered' || !isRecord(row.study)) return null
-  return { ...decodeStudyLanes(row.study), instance_id: text(row.study, 'instance_id') }
-}
-
 export function loadStudy(target: StudyTarget, reason: FetchReason) {
   const key = studyCacheKey(target)
   const cached = resourceCache.peek<StudySnapshot>(key)
@@ -262,9 +251,7 @@ export function loadStudy(target: StudyTarget, reason: FetchReason) {
     const first = await snapshot(target.declarationId, address, signal)
     if (first.ok || signal.aborted || target.askId === null) return first
     if (!(first.error.cause instanceof WorkerChanged) && first.error.status !== 404 && first.error.status !== 400) return first
-    const lookup = await apiGet<StudyAddress | null>('/api/v1/lane-addons/asks?include_resolved=true', {
-      signal, cache: 'no-store', decode: raw => resolvedAddress(raw, target),
-    })
+    const lookup = await findStudyAnswer(target.declarationId, target.askId, signal)
     if (!lookup.ok || signal.aborted || !lookup.value || lookup.value.instance_id === address.instance_id) return first
     return snapshot(target.declarationId, lookup.value, signal)
   }, { reason })

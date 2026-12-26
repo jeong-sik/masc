@@ -13,7 +13,7 @@ import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, type StudySnapshot, type StudyTarget } from './study-results'
-import { closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studyWindow } from './study-session'
+import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
 function Round({ ask }: { ask: LaneAddonAskRow }) {
@@ -44,6 +44,8 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     ${ask.study && error && html`<p className="study-error" role="alert">${error}</p>`}
     ${!current && !sending && (settled || read.kind === 'failed') && html`<div role="status" className="study-line">
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
+      ${settled && ask.study && html`<button type="button" className="btn-primary"
+        onClick=${() => void checkClosedRound(ask)}>저장된 풀이 확인</button>`}
       <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
     </div>`}
     ${!ask.study ? html`<${AddonAskCard} ask=${ask}
@@ -71,7 +73,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
         <button type="button" className="btn-ghost" onClick=${closeStudy}>나중에 계속</button>
         ${finished
           ? html`<button type="button" className="btn-primary" disabled=${disabled} onClick=${submit}>
-            ${sending ? '기록 중…' : '제출하고 풀이 보기'}</button>`
+            ${sending ? '기록 확인 중…' : '제출하고 풀이 보기'}</button>`
           : html`<button type="button" className="btn-primary" disabled=${!typed || sending}
             onClick=${() => move(next)}>${next < index ? '남은 문제' : '다음 문제'} →</button>`}
       </div>

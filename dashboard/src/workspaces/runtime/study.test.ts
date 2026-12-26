@@ -49,6 +49,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 describe('an operator in another workspace tab', () => {
   const originalFetch = globalThis.fetch
   let open: readonly unknown[]
+  let history: readonly unknown[]
   let sent: unknown[]
   let record: () => Response
   let graded: boolean
@@ -64,6 +65,7 @@ describe('an operator in another workspace tab', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
     open = [quiz]
+    history = []
     sent = []
     reads = 0
     nextList = null
@@ -80,6 +82,7 @@ describe('an operator in another workspace tab', () => {
         return record()
       }
       if (path === '/api/v1/lane-addons/asks') return nextList ?? json({ asks: open })
+      if (path === '/api/v1/lane-addons/asks?include_resolved=true') return json({ asks: history })
       if (path === '/api/v1/lane-addons?instance_id=live-7') {
         reads++
         return json({ instances: [changed ? { ...instance, configuration: { id: 'other' } } : instance], rows: graded ? rows : [] })
@@ -266,6 +269,36 @@ describe('an operator in another workspace tab', () => {
     expect(studyWindow.value).toBeNull()
     expect(view.queryByRole('dialog')).toBeNull()
     expect(sent).toEqual([])
+  })
+
+  it.each(['answered', 'withdrawn', 'unobserved'])('checks a missing receipt against the exact %s question without replaying the POST', async state => {
+    const one = { ...quiz, questions: [quiz.questions[1]] }
+    open = [one]
+    graded = true
+    const answered = { ...one, resolution: { state: 'answered' } }
+    record = () => {
+      open = []
+      const other = { ...answered, declaration_id: 'other' }
+      history = state === 'unobserved' ? [other] : [other, { ...one, resolution: { state } }]
+      return json({ message: 'response lost' }, 503)
+    }
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const round = within(await view.findByRole('dialog'))
+    fireEvent.input(round.getByRole('textbox'), { target: { value: '내 답' } })
+    fireEvent.click(round.getByRole('button', { name: '제출하고 풀이 보기' }))
+    if (state !== 'answered') {
+      await view.findByText(/확인할 수 있는 풀이가 없습니다/)
+      expect(sent).toHaveLength(1)
+      expect(reads).toBe(0)
+      expect(progressOf(decoded).draft.size).toBe(1)
+      if (state === 'withdrawn') return
+      history = [answered]
+      fireEvent.click(view.getByRole('button', { name: '저장된 풀이 확인' }))
+    }
+    await view.findByRole('status', { name: '이번 회차' })
+    expect(sent).toHaveLength(1)
+    expect(progressOf(decoded).draft.size).toBe(0)
   })
 
   it('keeps a refused draft, rejects a receipt for another installation, and refuses another installation’s grade', async () => {

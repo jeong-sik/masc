@@ -181,6 +181,62 @@ let read ~config ~meta args =
     ~args
 ;;
 
+(* Six Read calls from one model response used to race to create the
+   Keeper's container. A new turn gets a new factory, but the same guest. *)
+let test_parallel_read_across_turns () =
+  if not (Env_config_core.real_docker_allowed_under_test ()) then Alcotest.skip ();
+  setup @@ fun ~config ~meta ~playground ->
+  let module Docker = Masc.Keeper_sandbox_runtime in
+  let module Factory = Masc.Keeper_sandbox_factory in
+  let inventory () =
+    let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
+    match Docker.list_containers ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+            ~container_kind:Docker.persistent_container_kind ~timeout_sec () with
+    | Ok rows -> rows
+    | Error detail -> Alcotest.fail detail
+  in
+  let batch_width = 6 in
+  let turn version =
+    Eio.Switch.run @@ fun sw ->
+    let factory = Factory.create ~config ~meta () in
+    Eio.Switch.on_release sw (fun () -> Factory.cleanup factory);
+    let read path =
+      let args = Keeper_tool_descriptor.translate_input ~public:"Read"
+        (`Assoc ["file_path", `String path]) in
+      handle_read_file ~turn_sandbox_factory:(Some factory) ~config ~meta ~args
+    in
+    let start, release = Eio.Promise.create () in
+    let pending = List.init batch_width (fun i ->
+      let path = Printf.sprintf "repos/masc/document-%d.txt" i in
+      let content = Printf.sprintf "%s file %d\n" version i in
+      write_file (Filename.concat playground path) content;
+      let job = Eio.Fiber.fork_promise ~sw (fun () ->
+        Eio.Promise.await start;
+        read path) in
+      path, content, job)
+    in
+    Eio.Promise.resolve release ();
+    List.iter (fun (path, expected, job) ->
+      let raw = Eio.Promise.await_exn job in
+      if not (parse_ok raw) then Alcotest.failf "%s %s: %s" version path raw;
+      Alcotest.(check (option string)) path (Some expected) (parse_string "content" raw);
+      let visible = Filename.concat (Keeper_sandbox.container_root meta.name) path in
+      Alcotest.(check (option string)) "mounted path" (Some visible) (parse_string "path" raw))
+      pending;
+    Alcotest.(check bool) "a missing file cannot reuse another answer" false
+      (parse_ok (read "repos/masc/absent.txt"));
+    match inventory () with
+    | [ { id; running = Some true; _ } ] when id <> "" -> id
+    | rows -> Alcotest.failf "%s expected one running container, found %d" version (List.length rows)
+  in
+  Alcotest.(check bool) "no guest before the first batch" true (inventory () = []);
+  Masc_test_deps.with_fixture_sandbox ~config ~meta (fun () ->
+    let first = turn "cold" in
+    let next = turn "warm" in
+    Alcotest.(check string) "next turn adopted the same Docker ID" first next);
+  Alcotest.(check bool) "fixture left no guest" true (inventory () = [])
+;;
+
 (* The live regression, end to end through the descriptor wire contract: a
    model sends Read {file_path, limit:200} meaning 200 lines. Before the fix
    the translation produced max_bytes=200 -> clamp 512 bytes. *)
@@ -951,6 +1007,8 @@ let () =
         ; Alcotest.test_case "non-object Read arguments are rejected" `Quick
             test_non_object_read_arguments_are_rejected
         ; Alcotest.test_case "wire limit means lines" `Quick test_wire_limit_means_lines
+        ; Alcotest.test_case "six cold Reads and six next-turn Reads share a live Docker guest"
+            `Quick test_parallel_read_across_turns
         ; Alcotest.test_case "Read can bind a line window to the whole file" `Quick
             test_read_observes_one_whole_file_while_returning_its_window
         ; Alcotest.test_case "Read refuses unavailable or malformed source requests" `Quick

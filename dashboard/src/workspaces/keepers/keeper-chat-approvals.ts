@@ -18,14 +18,13 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { batch } from '@preact/signals-react'
-import { toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
+import { decisionFailureText } from '../../api/keeper-tool-approvals'
 import { mapRelayApprovalQueuePhase, readDashboardGateRaw, readRelaySummaryStatusData } from '../../api/dashboard-gate-read'
 import { proseHoldsSecret } from '../../components/primitives/structured-payload'
 import { TargetLockedAction, type TargetLockState } from '../../components/primitives/target-locked-action'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
-import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
@@ -172,18 +171,6 @@ type Decision =
   | { readonly kind: 'approve' }
   | { readonly kind: 'deny'; readonly reason: string }
 
-/** Whether the decision may stand although it was not confirmed: no readable answer came back, or the server failed
- *  after it had saved the decision (`Delivery_failed` in keeper_approval_queue_resolve.ml). A server that is still
- *  starting, or that says why it refused, has taken nothing. */
-const leavesOutcomeOpen = (error: ApiError): boolean =>
-  error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode'
-  || (error.kind === 'server' && error.code !== SERVER_BOOTING_CODE && toolApprovalRefusalMessage(error) === null)
-
-const failureText = (label: string, message: string, error: ApiError | undefined): string =>
-  error && leavesOutcomeOpen(error)
-    ? `${label} 결과를 확인하지 못했습니다. 카드가 남아 있으면 다시 결정하세요: ${message}`
-    : `${label} 실패: ${message}`
-
 async function decideGate(item: PendingGateItem, tool: string, decision: Decision): Promise<boolean> {
   const epoch = currentSessionEpoch()
   const wire = decision.kind === 'approve' ? 'approve' : 'reject'
@@ -207,7 +194,7 @@ async function decideGate(item: PendingGateItem, tool: string, decision: Decisio
       unrecorded || decision.kind === 'deny' ? 'warning' : 'success',
     )
   } else {
-    pushShellToast(failureText(label, res.error.message, res.error), 'error')
+    pushShellToast(decisionFailureText(label, res.error), 'error')
   }
   // A refusal can mean that someone else answered first, so the list is read again either way.
   void refreshPendingHitl(undefined, { sources: ['gate'] })
@@ -216,7 +203,7 @@ async function decideGate(item: PendingGateItem, tool: string, decision: Decisio
 
 async function decideTool(item: PendingApprovalItem, decision: Decision): Promise<boolean> {
   const res = await submitFastToolApproval(item, decision.kind)
-  if (!res.ok) pushShellToast(failureText(decision.kind === 'approve' ? '승인' : '거절', res.message, res.error), 'error')
+  if (!res.ok) pushShellToast(res.message, res.tone)
   return res.ok
 }
 

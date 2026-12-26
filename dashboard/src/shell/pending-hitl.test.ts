@@ -1,15 +1,17 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
-  hitlSourceStatus,
   historicalIncidents,
+  hitlLoading,
+  hitlSourceStatus,
   pendingApprovals,
   refreshPendingHitl,
   resetShellStateForTests,
   shellToasts,
   submitFastToolApproval,
 } from './shell-state'
+import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { authSession, resetAuthStateForTests } from '../core/auth'
 import { h } from '../lib/html'
@@ -19,8 +21,7 @@ import {
   gqlKeeperAsksListData,
   isDashboardGateQueueRead,
 } from '../test-support/gate-graphql'
-import { graphqlOperation } from '../test-support/graphql-request'
-import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 import { stillClock } from '../test-support/still-clock'
 
 const item = {
@@ -34,7 +35,7 @@ const item = {
   askedAt: 1700000000,
   timeoutSec: 600,
   workspaceId: 'default', pushedToOperator: null,
-  revision: '1', viewerCanAnswer: true,
+  revision: 'ap-1:1700000000', viewerCanAnswer: true,
 }
 
 afterEach(() => {
@@ -91,17 +92,18 @@ describe('pending approvals in the Shell', () => {
     expect(hitlSourceStatus.value.gate.kind).toBe('failed')
 
     pendingApprovals.value = [item]
-    const unconfirmedFetch = vi.fn(async () =>
-      new Response(JSON.stringify({ settled: false, remembered: false }), { status: 200, headers: { 'content-type': 'application/json' } }),
-    )
-    const badReceipt = await submitFastToolApproval(item, 'approve', unconfirmedFetch as unknown as typeof fetch)
+    const badReceipt = await submitFastToolApproval(item, 'approve', async input =>
+      isKeeperToolApprovalsRead(String(input))
+        ? Response.json({ data: {} })
+        : Response.json({ settled: false, remembered: false }))
     expect(badReceipt.ok).toBe(false)
-    expect(pendingApprovals.value).toHaveLength(1)
+    await vi.waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
+    expect(pendingApprovals.value).toEqual([item])
 
     const refused = await submitFastToolApproval(item, 'deny', async () =>
       Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 }))
     expect(refused.ok).toBe(false)
-    expect(refused.message).toContain('권한이 없습니다')
+    expect(refused).toMatchObject({ ok: false, tone: 'error' })
     expect(pendingApprovals.value).toEqual([item])
 
     const rememberedFetch = vi.fn(async () =>
@@ -112,12 +114,17 @@ describe('pending approvals in the Shell', () => {
     expect(pendingApprovals.value).toHaveLength(0)
   })
 
-  it('takes another decision on the line once the first got no answer in time, and does not call that a failure', async () => {
+  it.each([false, true])('checks the queue after a timeout and accepts a new press only if still pending (%s)', async stillPending => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let sent = 0
-    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') sent += 1
-      return new Promise<Response>(() => {})
+    const reads: boolean[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent += 1
+        return sent === 1 ? new Promise<Response>(() => {}) : Response.json({ settled: true })
+      }
+      reads.push(isKeeperToolApprovalsRead(String(input)))
+      return Response.json({ data: keeperToolApprovalsData(stillPending ? [{ ...item, keeperName: item.keeper }] : []) })
     })
     const clock = stillClock()
     pendingApprovals.value = [item]
@@ -131,38 +138,82 @@ describe('pending approvals in the Shell', () => {
     await wait(DEFAULT_POST_TIMEOUT_MS - 1)
     await pressY()
     expect(sent).toBe(1)
+    expect(reads).toEqual([])
     await wait(1)
-    expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('실패')])).toEqual([['error', false]])
-    expect(pendingApprovals.value).toEqual([item])
+    expect(sent).toBe(1)
+    expect(reads).toEqual([true])
+    expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['warning'])
+    expect(historicalIncidents.value[0]).toMatchObject({
+      source: 'approvals', severity: 'warn', detail: shellToasts.value[0]?.message,
+    })
+    expect(pendingApprovals.value).toEqual(stillPending ? [item] : [])
     await pressY()
-    expect(sent).toBe(2)
+    expect(sent).toBe(stillPending ? 2 : 1)
   })
 
-  it('looks once whether a decision without an answer was taken, and tells the same of it everywhere', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    const sent: string[] = []
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        sent.push('decision')
-        return new Promise<Response>(() => {})
-      }
-      const read = graphqlOperation(input, init)
-      if (read === null) return new Response(null, { status: 404 })
-      sent.push(read)
-      // The server took the decision, and its answer was lost.
-      return Response.json({ data: keeperToolApprovalsData([]) })
-    })
-    const clock = stillClock()
+  it.each([false, true])('ignores an older read shared with Inbox after a possible save (observer notice: %s)', async notice => {
+    authSession.value = makeSignedInSession()
     pendingApprovals.value = [item]
-    const { container } = render(h(FastApprovalStrip, {}))
-    clock.pass(1_000)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await act(async () => { fireEvent.keyDown(document.body, { key: 'y', code: 'KeyY' }) })
-    await act(() => vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS))
-    vi.useRealTimers()
+    let releaseOlder!: () => void
+    let releaseRecheck!: () => void
+    const older = new Promise<void>(resolve => { releaseOlder = resolve })
+    const recheck = new Promise<void>(resolve => { releaseRecheck = resolve })
+    let posts = 0
+    let reads = 0
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (init?.method === 'POST') {
+        posts += 1
+        return Response.json({ error: 'delivery failed' }, { status: 503 })
+      }
+      if (!isKeeperToolApprovalsRead(String(input))) throw new Error('unexpected read')
+      reads += 1
+      if (reads === 1) {
+        await older
+        return Response.json({ data: keeperToolApprovalsData([{ approvalId: item.approvalId }]) })
+      }
+      if (reads === 2) await recheck
+      return Response.json({ data: keeperToolApprovalsData() })
+    }
+    const shell = refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    await vi.waitFor(() => expect(reads).toBe(1))
+    const inbox = readKeeperToolApprovals({ fetchImpl })
+    try {
+      const result = await submitFastToolApproval(item, 'deny', fetchImpl)
+      expect(result.ok).toBe(false)
+      expect(historicalIncidents.value[0]).toMatchObject({
+        source: 'approvals', severity: 'warn', detail: result.message,
+      })
+      await vi.waitFor(() => expect(reads).toBe(2))
+      expect(pendingApprovals.value).toEqual([item])
+      const frame = notice ? refreshPendingHitl(fetchImpl, { sources: ['approvals'] }) : undefined
+      releaseRecheck()
+      await vi.waitFor(() => expect(hitlLoading.value).toBe(false))
+      await frame
+      expect(pendingApprovals.value).toEqual([])
+    } finally {
+      releaseRecheck()
+      releaseOlder()
+      await Promise.all([shell, inbox])
+    }
+    expect(hitlLoading.value).toBe(false)
+    expect(pendingApprovals.value).toEqual([])
+    expect(reads).toBe(notice ? 3 : 2)
+    expect(posts).toBe(1)
+  })
 
-    await waitFor(() => expect(container.querySelector('[data-testid="fast-approval-strip"]')).toBeNull())
-    expect(sent).toEqual(['decision', 'KeeperToolApprovalsQuery'])
-    expect(historicalIncidents.value.map((incident) => incident.detail)).toEqual(shellToasts.value.map((toast) => toast.message))
+  it('records an explicit refusal without resending or rechecking the decision', async () => {
+    authSession.value = makeSignedInSession()
+    pendingApprovals.value = [item]
+    const methods: (string | undefined)[] = []
+    const result = await submitFastToolApproval(item, 'deny', async (_input, init) => {
+      methods.push(init?.method)
+      return Response.json({ code: 'tool_approval_review_pending', error: 'pending' }, { status: 503 })
+    })
+    expect(result.ok).toBe(false)
+    expect(historicalIncidents.value[0]).toMatchObject({
+      source: 'approvals', severity: 'error', detail: result.message,
+    })
+    expect(pendingApprovals.value).toEqual([item])
+    expect(methods).toEqual(['POST'])
   })
 })

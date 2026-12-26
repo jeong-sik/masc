@@ -19,7 +19,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { decisionFailureText } from '../api/keeper-tool-approvals'
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
@@ -110,9 +109,7 @@ export function FastApprovalStrip(): ReactElement | null {
     setSubmittingId(approvalId)
     void submitFastToolApproval(approval, decision)
       .then((res) => {
-        if (res.ok) return
-        const label = decision === 'approve' ? '승인' : '거절'
-        pushShellToast(res.error ? decisionFailureText(label, res.error) : `${label} 실패: ${res.message}`, 'error')
+        if (!res.ok) pushShellToast(res.message, res.tone)
       })
       .finally(() => {
         if (submittingRef.current === approvalId) {

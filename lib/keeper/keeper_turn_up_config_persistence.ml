@@ -769,11 +769,7 @@ let persist_with_publication_using ?write_manifest ~with_lock ~restore_snapshot
     in
     group, write
   in
-  let instructions_result =
-    if String.trim meta.instructions = ""
-    then Error "keeper instructions are required"
-    else Ok ()
-  in
+  let instructions_result = validate_keeper_instructions (Some meta.instructions) in
   persist_manifest_with_publication_using ~plan_manifest ~with_lock
     ~restore_snapshot ~restore_runtime ~read_revision
     ~expected_revision ~base_path:config.base_path

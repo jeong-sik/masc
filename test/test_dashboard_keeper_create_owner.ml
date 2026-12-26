@@ -53,8 +53,10 @@ let set table key value : Yojson.Safe.t =
 
 let set_keeper key value = set "keeper" key value
 
-(* What the dashboard's create dialog sends for a Keeper that boots. *)
-let bootable = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
+let role = "Read the change.\n  Record \"why\" before deciding."
+let instructions = set_keeper "instructions" role
+let docker = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
+let bootable = instructions :: docker
 
 let create ?(changes = bootable) ~config ~caller ~dry_run name =
   Patch.config_patch_json
@@ -106,6 +108,15 @@ let definition_path ~config name =
 
 let definition_exists ~config name = Sys.file_exists (definition_path ~config name)
 
+let check_role_at_boot ~config name expected =
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+          ~base_path:config.Workspace.base_path name with
+  | Error error -> Alcotest.fail error.detail
+  | Ok profile ->
+    Alcotest.(check (option string)) "boot reads the operator's instructions"
+      (Some expected) profile.instructions
+;;
+
 let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-made" in
@@ -118,7 +129,36 @@ let test_a_created_keeper_is_an_operator_keeper () =
       "the log names the created Keeper an operator Keeper"
       "operator"
       (owner_label fx name);
-    Alcotest.(check bool) "the definition is written" true (definition_exists ~config name))
+    check_role_at_boot ~config name role)
+;;
+
+let test_a_role_edit_does_not_break_boot () =
+  with_fixture (fun ~config fx ->
+    let name = "role-edit" in
+    let caller = Some (admin_caller fx) in
+    Alcotest.(check int) "created" 200 (status_of (create ~config ~caller ~dry_run:false name));
+    let path = definition_path ~config name in
+    let original = Fs_compat.load_file path in
+    let edit change =
+      Patch.config_patch_json ~config ~actor:"dashboard-test" ~caller
+        ~body_str:(Yojson.Safe.to_string
+          (`Assoc
+             [ "target", `String ("keeper:" ^ name)
+             ; "expected_sha256", `String (Server_dashboard_http_v2_envelope.sha256_hex original)
+             ; "dry_run", `Bool false
+             ; "changes", `List [ change ]
+             ]))
+        ()
+      |> status_of
+    in
+    let remove = `Assoc [ "op", `String "remove"; "table", `String "keeper";
+                          "key", `String "instructions" ] in
+    Alcotest.(check int) "refuses removal" 422 (edit remove);
+    Alcotest.(check int) "refuses a placeholder" 422 (edit (set_keeper "instructions" "OPERATOR_TODO"));
+    let replacement = "Check the release." in
+    Alcotest.(check int) "accepts a new role at the same revision" 200
+      (edit (set_keeper "instructions" replacement));
+    check_role_at_boot ~config name replacement)
 ;;
 
 let test_a_person_keepers_name_is_refused () =
@@ -198,30 +238,39 @@ let test_a_refused_create_records_no_owner () =
     Alcotest.(check string) "the refused create records no owner" "none" (owner_label fx name))
 ;;
 
-(* A Keeper made from the dashboard starts on its first boot. A create boot
-   would refuse is refused before it records an owner or writes a file: no
-   profile, a container profile without an image, remote_ssh without its
-   endpoint. remote_ssh starts no container, so it needs no image. A microvm
-   without an image is refused on every host: where the host has no microvm
-   runtime, for that first. *)
+(* Reject incomplete definitions before the patch records an owner or writes
+   a file. Each refusal supplies the other facts boot requires. *)
 let test_a_create_boot_would_refuse_is_refused () =
   with_fixture (fun ~config fx ->
     let caller = Some (admin_caller fx) in
-    let refused name changes =
-      Alcotest.(check int)
-        (name ^ ": refused as invalid")
-        422
-        (status_of (create ~changes ~config ~caller ~dry_run:false name));
+    let refused ?field name changes =
+      List.iter
+        (fun dry_run ->
+          let response = create ~changes ~config ~caller ~dry_run name in
+          Alcotest.(check int) (name ^ ": refused as invalid") 422
+            (status_of response);
+          match field, response with
+          | Some expected, Error (_, body) ->
+            let open Yojson.Safe.Util in
+            Alcotest.(check string) "the editor can identify the rejected field" expected
+              (body |> member "error" |> member "field" |> to_string)
+          | Some _, Ok _ -> Alcotest.fail "an invalid declaration was accepted"
+          | None, _ -> ())
+        [ true; false ];
       Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
       Alcotest.(check bool) (name ^ ": no file") false (definition_exists ~config name)
     in
-    refused "no-profile" [];
-    refused "docker-no-image" [ set_keeper "sandbox_profile" "docker" ];
-    refused "microvm-no-image" [ set_keeper "sandbox_profile" "microvm" ];
+    let invalid_role = refused ~field:"keeper.instructions" in
+    invalid_role "no-role" docker;
+    invalid_role "blank-role" (set_keeper "instructions" " \n\t " :: docker);
+    invalid_role "placeholder-role" (set_keeper "instructions" "OPERATOR_TODO" :: docker);
+    refused "no-profile" [ instructions ];
+    refused "docker-no-image" [ instructions; set_keeper "sandbox_profile" "docker" ];
+    refused "microvm-no-image" [ instructions; set_keeper "sandbox_profile" "microvm" ];
     refused
       "docker-blank-image"
-      [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" " " ];
-    refused "remote-no-endpoint" [ set_keeper "sandbox_profile" "remote_ssh" ];
+      [ instructions; set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" " " ];
+    refused "remote-no-endpoint" [ instructions; set_keeper "sandbox_profile" "remote_ssh" ];
     let name = "remote-made" in
     Alcotest.(check int)
       "remote_ssh is created with its endpoint and no image"
@@ -229,7 +278,8 @@ let test_a_create_boot_would_refuse_is_refused () =
       (status_of
          (create
             ~changes:
-              [ set_keeper "sandbox_profile" "remote_ssh"
+              [ instructions
+              ; set_keeper "sandbox_profile" "remote_ssh"
               ; set_keeper "remote_endpoint" "lab"
               ]
             ~config
@@ -352,7 +402,7 @@ remote_root = "/work"
     offered Config_schema_projection.Target_keeper_create "keeper.remote_endpoint" [ "builder" ];
     let name = "on-the-desk" in
     let caller = Some (admin_caller fx) in
-    let changes = [ set_keeper "group" "editors"; set_keeper "sandbox_profile" "remote_ssh";
+    let changes = [ instructions; set_keeper "group" "editors"; set_keeper "sandbox_profile" "remote_ssh";
                     set_keeper "remote_endpoint" "builder" ] in
     Alcotest.(check int) "the chosen names are accepted" 200
       (status_of (create ~changes ~config ~caller ~dry_run:false name));
@@ -480,6 +530,10 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "only a usable role can replace the saved instructions"
+            `Quick
+            test_a_role_edit_does_not_break_boot
         ; Alcotest.test_case
             "a person's Keeper name is refused"
             `Quick

@@ -52,6 +52,10 @@ val keeper_profile_defaults_materializable_for_name :
 val profile_defaults_of_toml :
   Keeper_toml_loader.toml_doc -> (keeper_profile_defaults, string) result
 
+val validate_keeper_instructions : string option -> (unit, string) result
+(** Creation and boot require the same instructions. The text itself, including
+    line breaks and indentation, stays as the operator wrote it. *)
+
 val detect_unknown_keeper_toml_keys : Keeper_toml_loader.toml_doc -> string list
 
 type keeper_toml_error_kind =

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchConfigSchemaApi, postConfigPatchApi, type ConfigFieldSpec } from '../../api/config-schema'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { err, ok } from '../../lib/result'
@@ -25,8 +25,16 @@ function field(table: string, key: string, kind: ConfigFieldSpec['kind'], defaul
 }
 
 const order = field('runtime.assignments', 'runtime', { type: 'runtime_target', values: ['main', 'review'] }, null)
+const instructions = field('keeper', 'instructions', { type: 'text' }, '')
+const profile = field('keeper', 'sandbox_profile', { type: 'enum', values: ['docker', 'microvm', 'remote_ssh'] }, null)
+const image = field('keeper', 'sandbox_image', { type: 'enum', values: ['base', 'ocaml'] }, null)
+const role = '변경 내용을 읽고\n  "위험"과 이유를 알려 주세요.'
+const set = (f: ConfigFieldSpec, value: string) =>
+  ({ op: 'set_string', table: f.table, key: f.key, full_key: f.full_key, value })
+const withRole = set(instructions, role)
+const docker = [set(profile, 'docker'), set(image, 'base')]
 
-function schema(fields: readonly ConfigFieldSpec[]) {
+function schema(fields: readonly ConfigFieldSpec[] = [instructions, profile, image, order]) {
   vi.mocked(fetchConfigSchemaApi).mockResolvedValue(ok({
     target: 'keeper_create', file_exists: false, file_sha256: 'new',
     categories: [{ id: 'keeper', title: 'Keeper', field_count: fields.length, fields }],
@@ -38,10 +46,15 @@ function form() {
   const view = render(html`<${CreateKeeperModal} onCreated=${onCreated} onClose=${vi.fn()} />`)
   fireEvent.input(view.getByLabelText('이름'), { target: { value: 'keeper-alpha' } })
   const create = () => fireEvent.click(view.getByRole('button', { name: '만들기' }))
-  return { view, create, onCreated }
+  const enterRole = () => fireEvent.input(view.getByLabelText('개별 지시문'), { target: { value: role } })
+  const chooseDocker = async () => {
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'docker' } })
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+  }
+  return { view, create, onCreated, enterRole, chooseDocker }
 }
 
-describe('Keeper creation asks for a name', () => {
+describe('Keeper creation asks for a name and a role', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })))
@@ -60,26 +73,23 @@ describe('Keeper creation asks for a name', () => {
     resetRelayEnvironmentForTest()
   })
 
-  it('asks only for the name, follows the default order, and sends another one when it is picked', async () => {
+  it('sends the role in the same request as the environment, with or without a chosen order', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) =>
       Response.json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: makeExample() } } : {})))
     schema([
       field('keeper', 'name', { type: 'string' }, null),
-      order,
+      instructions, profile, image, order,
       field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
-      field('keeper', 'instructions', { type: 'text' }, ''),
       field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null, max_exclusive: false } }, 32768),
     ])
-    const { view, create, onCreated } = form()
+    const { view, create, onCreated, chooseDocker, enterRole } = form()
     expect(await view.findByText('기본 순서를 따름 (main)')).toBeTruthy()
-    expect(view.getAllByRole('textbox')).toEqual([view.getByLabelText('이름')])
-    expect(view.queryByRole('combobox')).toBeNull()
-    expect(view.queryByText('review')).toBeNull()
-
+    await chooseDocker()
+    enterRole()
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
-    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [] }))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [withRole, ...docker] }))
 
     fireEvent.click(view.getByRole('button', { name: '다른 순서로 바꾸기' }))
     fireEvent.click(view.getByText('review'))
@@ -89,15 +99,74 @@ describe('Keeper creation asks for a name', () => {
     expect(onCreated).toHaveBeenLastCalledWith('keeper-alpha')
     expect(postConfigPatchApi).toHaveBeenLastCalledWith({
       target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
-      changes: [{ op: 'set_string', table: order.table, key: order.key, full_key: order.full_key, value: 'review' }],
+      changes: [set(order, 'review'), withRole, ...docker],
     })
+  })
+
+  it('keeps the chosen environment while the operator supplies missing instructions', async () => {
+    schema()
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    const input = view.getByLabelText('개별 지시문')
+    for (const value of ['', '  \n\t ']) {
+      fireEvent.input(input, { target: { value } })
+      create()
+      expect(postConfigPatchApi).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(input)
+      expect(input.getAttribute('aria-describedby')).toBe(view.getByRole('alert').id)
+    }
+    enterRole()
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({ changes: [withRole, ...docker] }))
+  })
+
+  it('does not offer an incomplete write when the server cannot save instructions', async () => {
+    schema([profile, image, { ...instructions, writable: false }])
+    const { view, create } = form()
+    await view.findByRole('alert')
+    create()
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+  })
+
+  it('ties the server refusal to the instructions and lets the operator correct them', async () => {
+    schema()
+    vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
+      kind: 'validation', status: 422, code: 'validation_failed', retryable: false,
+      field: instructions.full_key, message: 'The server refusal can be translated.',
+    }))
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    const input = view.getByLabelText('개별 지시문')
+    fireEvent.input(input, { target: { value: 'OPERATOR_TODO' } })
+    create()
+    const alert = await view.findByRole('alert')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id)
+    expect(onCreated).not.toHaveBeenCalled()
+    enterRole()
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+  })
+
+  it('does not open a Keeper from a previous session when its write finishes late', async () => {
+    schema()
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    enterRole()
+    create()
+    expect(postConfigPatchApi).toHaveBeenCalledOnce()
+    bumpSessionEpoch()
+    await waitFor(() => expect(view.getByRole('button', { name: '만들기' }).hasAttribute('disabled')).toBe(false))
+    expect(onCreated).not.toHaveBeenCalled()
   })
 
   it('says that there is no default order yet, and offers the orders there are', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) =>
       Response.json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: makeExample({ defaultOrder: null }) } } : {})))
-    schema([order])
+    schema()
     const { view } = form()
     expect(await view.findByText('아직 기본 순서가 없습니다. 모델 화면에서 먼저 정하세요.')).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: '순서 고르기' }))
@@ -106,7 +175,7 @@ describe('Keeper creation asks for a name', () => {
   })
 
   it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {
-    schema([order])
+    schema()
     const { view, create } = form()
     const name = view.getByLabelText('이름')
     await view.findByText('기본 모델 순서를 따릅니다.')
@@ -123,11 +192,13 @@ describe('Keeper creation asks for a name', () => {
   })
 
   it('shows an apply rejection next to the action that submitted it', async () => {
-    schema([order])
+    schema()
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
       kind: 'server', message: 'keeper already exists', status: 409, code: null, retryable: false,
     }))
-    const { view, create, onCreated } = form()
+    const { view, create, onCreated, chooseDocker, enterRole } = form()
+    await chooseDocker()
+    enterRole()
     const apply = view.getByRole('button', { name: '만들기' })
     await waitFor(() => expect(apply.hasAttribute('disabled')).toBe(false))
     create()
@@ -135,17 +206,19 @@ describe('Keeper creation asks for a name', () => {
     expect(alert.textContent).toContain('keeper already exists')
     expect(document.activeElement).toBe(alert)
     expect(apply.parentElement?.previousElementSibling).toBe(alert)
+    expect((view.getByLabelText('개별 지시문') as HTMLTextAreaElement).value).toBe(role)
     expect(onCreated).not.toHaveBeenCalled()
   })
 
   it.each([false, true])('keeps keyboard focus inside while creating and respects movement before failure (%s)', async (moved) => {
-    schema([order])
+    schema()
     let reject!: () => void
     vi.mocked(postConfigPatchApi).mockImplementationOnce(() => new Promise((resolve) => {
       reject = () => resolve(err({ kind: 'server', message: 'name taken', status: 409, code: null, retryable: false }))
     }))
-    const { view, create } = form()
-    await view.findByText('기본 모델 순서를 따릅니다.')
+    const { view, create, chooseDocker, enterRole } = form()
+    await chooseDocker()
+    enterRole()
     const close = view.getByRole('button', { name: '닫기' })
     const button = view.getByRole('button', { name: '만들기' })
     button.focus()
@@ -174,12 +247,8 @@ describe('Keeper creation asks for a name', () => {
 })
 
 describe('Keeper creation asks where its commands run', () => {
-  const profile = field('keeper', 'sandbox_profile', { type: 'enum', values: ['docker', 'microvm', 'remote_ssh'] }, 'docker')
-  const image = field('keeper', 'sandbox_image', { type: 'enum', values: ['base', 'ocaml'] }, null)
   const endpoint = field('keeper', 'remote_endpoint', { type: 'string' }, null)
   const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata'] }, null)
-  const set = (f: ConfigFieldSpec, value: string) =>
-    ({ op: 'set_string', table: f.table, key: f.key, full_key: f.full_key, value })
 
   beforeEach(() => {
     vi.resetAllMocks()
@@ -197,9 +266,10 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it('picks nothing for the operator and asks for an image only for a container profile', async () => {
-    schema([order, profile, image])
-    const { view, create, onCreated } = form()
+    schema()
+    const { view, create, onCreated, enterRole } = form()
     const picker = await view.findByRole('combobox', { name: '실행 환경' }) as HTMLSelectElement
+    enterRole()
     expect(picker.value).toBe('')
     expect(view.queryByRole('combobox', { name: '샌드박스 이미지' })).toBeNull()
 
@@ -219,15 +289,16 @@ describe('Keeper creation asks where its commands run', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith({
       target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
-      changes: [set(profile, 'docker'), set(image, 'ocaml')],
+      changes: [withRole, set(profile, 'docker'), set(image, 'ocaml')],
     })
   })
 
   it.each(['line', 'list'])('asks remote SSH for its endpoint (%s) and sends no image', async (source) => {
     const connection = source === 'list' ? field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'build'] }, null) : endpoint
-    schema([profile, image, connection, backend])
-    const { view, create, onCreated } = form()
+    schema([instructions, profile, image, connection, backend])
+    const { view, create, onCreated, enterRole } = form()
     const picker = await view.findByRole('combobox', { name: '실행 환경' })
+    enterRole()
     fireEvent.change(picker, { target: { value: 'docker' } })
     fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
     fireEvent.change(picker, { target: { value: 'remote_ssh' } })
@@ -245,40 +316,42 @@ describe('Keeper creation asks where its commands run', () => {
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [set(profile, 'remote_ssh'), set(endpoint, 'lab')],
+      changes: [withRole, set(profile, 'remote_ssh'), set(endpoint, 'lab')],
     }))
   })
 
   it('lets microVM leave its runtime to the host and sends one only when picked', async () => {
-    schema([profile, image, endpoint, backend])
-    const { view, create, onCreated } = form()
+    schema([instructions, profile, image, endpoint, backend])
+    const { view, create, onCreated, enterRole } = form()
     fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
+    enterRole()
     fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
     const runtimePicker = view.getByRole('combobox', { name: 'microVM 런타임' }) as HTMLSelectElement
     expect(runtimePicker.value).toBe('')
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [set(profile, 'microvm'), set(image, 'base')],
+      changes: [withRole, set(profile, 'microvm'), set(image, 'base')],
     }))
     fireEvent.change(runtimePicker, { target: { value: 'nerdctl_kata' } })
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [set(profile, 'microvm'), set(image, 'base'), set(backend, 'nerdctl_kata')],
+      changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(backend, 'nerdctl_kata')],
     }))
   })
 
   it('takes a typed image name when the server sends a line instead of its list', async () => {
     const line = field('keeper', 'sandbox_image', { type: 'string' }, null)
-    schema([profile, line])
-    const { view, create, onCreated } = form()
+    schema([instructions, profile, line])
+    const { view, create, onCreated, enterRole } = form()
     fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'docker' } })
+    enterRole()
     fireEvent.input(view.getByLabelText('샌드박스 이미지'), { target: { value: ' base ' } })
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [set(profile, 'docker'), set(line, 'base')],
+      changes: [withRole, ...docker],
     }))
   })
 })

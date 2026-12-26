@@ -142,34 +142,26 @@ let declaration_not_found ~expected_path name =
         Printf.sprintf "keeper %s has no declaration at %s" name expected_path
     }
 
-let load_keeper_instructions ~toml_path _name defaults =
-  let reject detail =
+let validate_keeper_instructions instructions =
+  match String_util.option_trim instructions with
+  | None -> Error "keeper TOML must set a non-empty keeper.instructions"
+  | Some value when string_has_operator_todo_placeholder value ->
+    Error
+      (Printf.sprintf
+         "keeper.instructions contains %s placeholder text"
+         operator_todo_placeholder_marker)
+  | Some _ -> Ok ()
+;;
+
+let load_keeper_instructions ~toml_path defaults =
+  match validate_keeper_instructions defaults.instructions with
+  | Ok () -> Ok defaults
+  | Error detail ->
     Error
       { keeper_path = toml_path
       ; failing_path = toml_path
       ; kind = Parse_error
       ; detail
-      }
-  in
-  match defaults.instructions with
-  | Some value when String.trim value = "" ->
-    reject "keeper TOML must set a non-empty keeper.instructions"
-  | Some value when string_has_operator_todo_placeholder value ->
-    reject
-      (Printf.sprintf
-         "keeper.instructions contains %s placeholder text"
-         operator_todo_placeholder_marker)
-  | Some _ -> Ok defaults
-  | None ->
-    (* The TOML is the whole setup. An external instructions file was the
-       Persona system's loader (#19978); Persona was hard cut in #27048 and
-       the file path outlived it. A keeper with no [keeper.instructions] is
-       not configured. *)
-    Error
-      { keeper_path = toml_path
-      ; failing_path = toml_path
-      ; kind = Parse_error
-      ; detail = "keeper TOML must set a non-empty keeper.instructions"
       }
 
 (* Runtime lookup is by filename, while discovery uses keeper.name. A
@@ -203,7 +195,7 @@ let keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults =
   else
     Ok
       { declared_group = defaults.group
-      ; profile_defaults = load_keeper_instructions ~toml_path keeper_name defaults
+      ; profile_defaults = load_keeper_instructions ~toml_path defaults
       }
 
 let load_keeper_instructions_for_file ~toml_path ~file_name keeper_name defaults =

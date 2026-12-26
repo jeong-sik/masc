@@ -98,10 +98,64 @@ let test_current_contract_shape_decodes () =
   | Ok None -> fail "current contract object must decode to Some"
   | Error detail -> fail (Printf.sprintf "current contract must decode: %s" detail)
 
+let test_creation_keeps_only_the_stated_criteria () =
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.init_eio_clock env;
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
+  ignore (Masc.Workspace.init config ~agent_name:None);
+  let name = "masc_add_task" in
+  let schema =
+    match List.find_opt (fun (s : Masc_domain.tool_schema) -> String.equal s.name name)
+            Masc.Task.Schemas.schemas with
+    | Some s -> s.input_schema
+    | None -> fail "task creation is not published"
+  in
+  let ctx : Masc.Task.Tool.context = { config; agent_name = "user"; sw = None } in
+  let create title contract =
+    let args = `Assoc (["title", `String title; "priority", `Int 3; "description", `String "통계와 첨부"] @ contract) in
+    match Masc.Tool_input_validation.validate_args ~schema ~name ~args () with
+    | Error result -> result
+    | Ok args ->
+      (match Masc.Task.Tool.dispatch ctx ~name ~args with
+       | Some result -> result
+       | None -> fail "task creation did not dispatch")
+  in
+  let saved title contract =
+    match create title contract with
+    | Tool_result.Completed result ->
+      let task_id = Yojson.Safe.Util.(member "task_id" result.data |> to_string) in
+      let task = Masc.Workspace.get_tasks_raw config
+        |> List.find_opt (fun (t : Masc_domain.task) -> String.equal t.id task_id) in
+      (match task with
+       | None -> fail "task id was returned before the task could be read"
+       | Some task -> task.contract)
+    | (Tool_result.Failed _ | Tool_result.Deferred _) as result -> fail (Tool_result.message result)
+  in
+  let stated fields = ["contract", `Assoc fields] in
+  let completion = "completion_contract", `List [`String "숫자 일치"; `String "누락, 중복 없음"] in
+  let evidence = "required_evidence", `List [`String "표"; `String "원자료"] in
+  check bool "no title-derived criteria" true (Option.is_none (saved "no criteria" []));
+  let check_fields title fields expected_completion expected_evidence =
+    match saved title (stated fields) with
+    | None -> fail "supplied conditions were lost"
+    | Some c ->
+      check (list string) "completion" expected_completion c.completion_contract;
+      check (list string) "evidence" expected_evidence c.required_evidence
+  in
+  check_fields "월간 보고" [completion; evidence] ["숫자 일치"; "누락, 중복 없음"] ["표"; "원자료"];
+  check_fields "completion only" [completion] ["숫자 일치"; "누락, 중복 없음"] [];
+  check_fields "evidence only" [evidence] [] ["표"; "원자료"];
+  (match create "wrong type" (stated [completion; "required_evidence", `List [`Int 7]]) with
+   | Tool_result.Failed { class_ = (Tool_result.Workflow_rejection | Tool_result.Policy_rejection); _ } -> ()
+   | _ -> fail "invalid evidence was not refused before writing");
+  check int "only the four accepted tasks exist" 4 (List.length (Masc.Workspace.get_tasks_raw config))
+
 let () =
   run "Task.Args"
     [ ( "parse_task_contract"
       , [ test_case "omitted -> Ok None (regression)" `Quick test_omitted_contract
+        ; test_case "criteria reach the stored task through the public tool" `Quick
+            test_creation_keeps_only_the_stated_criteria
         ; test_case "explicit null -> Ok None" `Quick test_explicit_null_contract
         ; test_case "object -> Ok (Some _)" `Quick test_object_contract
         ; test_case "wrong type -> Error" `Quick test_wrong_type_contract

@@ -178,10 +178,22 @@ let test_wire_work () =
          (parse_json
             {|{
               "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
+              "contract": { "completion_contract": ["설치, 재실행 성공"] },
               "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
             }|}))
   in
   ignore (expect_err "already linked refused" (Wire_tasks.check_goal_link_assignable task_linked) : string);
+  (match task_linked.contract with
+   | Some { completion_contract; required_evidence = [] } ->
+       Alcotest.(check (list string)) "criteria in the task row"
+         [ "설치, 재실행 성공" ] completion_contract
+   | Some _ | None -> Alcotest.fail "An omitted evidence list needs no entries");
+  ignore
+    (expect_err "malformed task evidence"
+       (Wire_tasks.decode_task
+          (parse_json
+             {|{"id":"task-12","title":"Verify","priority":2,"status":"todo",
+                "contract":{"required_evidence":[false]}}|})) : string);
   (* A row's unanswered rejection. Absent and null are none; the commit time
      and the delivery are read; any other shape does not decode. *)
   Alcotest.(check bool) "a row without the field carries no rejection" true
@@ -1413,8 +1425,9 @@ let test_live_round1_wire_payloads () =
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
   (* Live GraphQL Query.tasks + linked_task_count enrichment *)
-  let live_tasks_graphql_json =
+  let live_tasks_graphql_json contract =
     parse_json
+      (Printf.sprintf
       {|{
         "data": {
           "tasks": {
@@ -1428,6 +1441,7 @@ let test_live_round1_wire_payloads () =
                 "createdAt": "2026-11-22T01:00:00Z",
                 "lastTransitionAt": "2026-11-22T05:00:00Z",
                 "goalId": "g-count",
+                "contract": %s,
                 "lifecycle": {
                   "__typename": "TaskInProgress",
                   "assigneeName": "visual-polish-1",
@@ -1443,6 +1457,7 @@ let test_live_round1_wire_payloads () =
                 "createdAt": "2026-11-22T02:00:00Z",
                 "lastTransitionAt": "2026-11-22T02:00:00Z",
                 "goalId": null,
+                "contract": null,
                 "lifecycle": {
                   "__typename": "TaskTodo",
                   "todo": true
@@ -1452,13 +1467,26 @@ let test_live_round1_wire_payloads () =
             ]
           }
         }
-      }|}
+      }|} contract)
   in
   let tasks =
     expect_ok "live GraphQL tasks"
-      (Wire_tasks.decode_tasks_graphql live_tasks_graphql_json)
+      (Wire_tasks.decode_tasks_graphql
+         (live_tasks_graphql_json
+            {|{"completionContract":["PTY 재시도"],"requiredEvidence":["stderr","입력, 응답"]}|}))
   in
-  Alcotest.(check int) "2 live tasks decoded" 2 (List.length tasks);
+  (match tasks with
+   | [ { contract = Some criteria; _ }; { contract = None; _ } ] ->
+       Alcotest.(check (list string)) "linked task criteria" [ "PTY 재시도" ]
+         criteria.completion_contract;
+       Alcotest.(check (list string)) "linked task evidence" [ "stderr"; "입력, 응답" ]
+         criteria.required_evidence
+   | _ -> Alcotest.fail "Expected a task with criteria followed by a task without them");
+  ignore
+    (expect_err "malformed GraphQL task criteria"
+       (Wire_tasks.decode_tasks_graphql
+          (live_tasks_graphql_json {|{"completionContract":[false],"requiredEvidence":[]}|}))
+      : string);
   let enriched = Wire_planning.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
   Alcotest.(check int) "enriched has 2 tasks" 2 (List.length enriched.tasks);
   let g0_e = List.nth enriched.goals 0 in

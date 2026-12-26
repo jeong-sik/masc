@@ -58,7 +58,7 @@ let read_first_existing candidates =
       Alcotest.failf "file not found in candidates: %s"
         (String.concat ", " candidates)
 
-let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
+let make_task ~id ~title ?(description = "") ?(priority = 2) ?contract ~created_at
     task_status : Masc_domain.task =
   {
     id;
@@ -70,7 +70,7 @@ let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
     created_at;
     created_by = None;
     predecessor_task_id = None;
-    contract = None;
+    contract;
     handoff_context = None;
     cycle_count = 0;
     flaw_rejections = [];
@@ -172,13 +172,21 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   let done_at = seconds_ago 120.0 in
   let cancelled_at = seconds_ago 60.0 in
   let long_ago = seconds_ago (3.0 *. 86_400.0) in
+  let stated : Masc_domain.task_contract =
+    {
+      completion_contract = [ "로그인, 로그아웃 성공"; "다시 로그인 성공" ];
+      required_evidence = [ "화면 캡처"; "요청 ID" ];
+      inspect_gate_evidence = [];
+      verify_gate_evidence = [ "automated review" ];
+    }
+  in
   let seeded =
     [ make_task ~id:"t-old" ~title:"Ended days ago" ~priority:3
         ~created_at:"2026-12-01T00:00:00Z"
         (Masc_domain.Done
            { assignee = "keeper-d"; completed_at = long_ago; notes = None })
     ; make_task ~id:"t-todo" ~title:"Todo item" ~description:"" ~priority:1
-        ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
+        ~contract:stated ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
     ; make_task ~id:"t-claim" ~title:"Claimed item" ~description:"Details here"
         ~priority:2 ~created_at:"2026-12-01T00:00:02Z"
         (Masc_domain.Claimed
@@ -248,6 +256,13 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
     List.find (fun (t : Wire_tasks.task) -> String.equal t.id tid) decoded
   in
   let r_todo = find "t-todo" in
+  (match r_todo.contract with
+   | None -> Alcotest.fail "Todo task lost the author's requirements"
+   | Some read ->
+       Alcotest.(check (list string)) "criteria before the first submission"
+         stated.completion_contract read.completion_contract;
+       Alcotest.(check (list string)) "only the author's evidence requirements"
+         stated.required_evidence read.required_evidence);
   Alcotest.(check (option string)) "blank description -> None" None
     r_todo.description;
   (match r_todo.goal_link with
@@ -263,6 +278,8 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   Alcotest.(check bool) "t-todo no unanswered_rejection" true
     (Option.is_none r_todo.unanswered_rejection);
   let r_claim = find "t-claim" in
+  Alcotest.(check bool) "another task has no authored criteria" true
+    (Option.is_none r_claim.contract);
   Alcotest.(check (option string)) "nonblank description" (Some "Details here")
     r_claim.description;
   (match r_claim.goal_link with

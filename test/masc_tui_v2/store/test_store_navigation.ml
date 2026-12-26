@@ -739,6 +739,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       priority = 1;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

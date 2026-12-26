@@ -421,10 +421,13 @@ type post_request =
       hostname : string option;
     }
   | Post_task_create of {
+      modal_submission_id : int;
       title : string;
       priority : int;
       description : string option;
       goal_id : string option;
+      completion_contract : string list;
+      required_evidence : string list;
       expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_transition of {

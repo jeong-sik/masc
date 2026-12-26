@@ -27,6 +27,7 @@ import {
   type UnansweredRejection,
 } from './types'
 import { asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
+import { isStringArray } from '../../lib/type-guards'
 import { decodeFailed } from '../../core/transport'
 
 const taskSourcesGoalFragment = graphql`
@@ -50,6 +51,10 @@ const taskSourcesTaskFragment = graphql`
     createdAt
     lastTransitionAt
     goalId
+    contract {
+      completionContract
+      requiredEvidence
+    }
     lifecycle {
       __typename
       ... on TaskTodo {
@@ -352,6 +357,14 @@ function mapRelayTaskHandoff(raw: RelayTask['handoff']): StoredHandoff {
   }
 }
 
+function mapTaskCriteria(contract: RelayTask['contract']): TaskItem['criteria'] {
+  if (contract === null) return null
+  if (!contract || !isStringArray(contract.completionContract) || !isStringArray(contract.requiredEvidence)) {
+    return { kind: 'unreadable' }
+  }
+  return { kind: 'read', completion: contract.completionContract, evidence: contract.requiredEvidence }
+}
+
 function mapRelayTask(raw: RelayTask): TaskItem | null {
   if (!raw || typeof raw !== 'object') return null
   const id = asNonEmptyString(raw.taskId)
@@ -366,6 +379,7 @@ function mapRelayTask(raw: RelayTask): TaskItem | null {
     status: lifecycle.status,
     assignee: lifecycle.assignee,
     goalId: asNonEmptyString(raw.goalId),
+    criteria: mapTaskCriteria(raw.contract),
     verificationId: lifecycle.verificationId,
     createdAt: asNonEmptyString(raw.createdAt),
     updatedAt: asNonEmptyString(raw.lastTransitionAt),

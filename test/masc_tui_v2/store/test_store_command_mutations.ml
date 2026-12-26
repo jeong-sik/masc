@@ -194,6 +194,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             verification_id = "ver-100";
           };
       goal_link = Wire_tasks.Linked "goal-100";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

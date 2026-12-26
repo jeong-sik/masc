@@ -11,8 +11,9 @@ import { RoutedScreen } from '../test-support/routed-screen'
 import { BoardTab } from './knowledge/board-tab'
 import { TasksTab } from './work/tasks-tab'
 
+const TASK = { what: 'a Task', tab: TasksTab, subroute: 'tasks', open: '+ 새 Task', send: '생성', path: '/mcp' }
 const FORMS = [
-  { what: 'a Task', tab: TasksTab, subroute: 'tasks', open: '+ 새 Task', send: '생성', path: '/mcp' },
+  TASK,
   { what: 'a post', tab: BoardTab, subroute: 'board', open: '+ 새 글', send: '게시', path: '/api/v1/tools/masc_board_post' },
 ]
 
@@ -72,6 +73,17 @@ const LEAVES = [
   { how: 'closed', leave: (_view: RenderResult, cancel: HTMLElement) => { fireEvent.click(cancel) } },
   { how: 'left', leave: (view: RenderResult) => { view.unmount() } },
 ]
+
+it('reports a late refusal outside the newly opened Task draft', async () => {
+  const { view, form } = await sent(TASK)
+  fireEvent.click(form.getByRole('button', { name: '취소' }))
+  fireEvent.click(await view.findByRole('button', { name: TASK.open }))
+  refuse!()
+  await waitFor(() => expect(shellToasts.peek().map(toast => toast.message).join()).toContain('the store is closed'))
+  const next = within(view.getByRole('button', { name: TASK.send }).closest('form')!)
+  expect(next.queryByRole('alert')).toBeNull()
+  expect(next.getByLabelText<HTMLInputElement>('제목').value).toBe('')
+})
 
 it.each(FORMS.flatMap((which) => LEAVES.map((leave) => ({ ...which, ...leave }))))(
   'tells that $what was not made after its form was $how', async ({ leave, ...which }) => {

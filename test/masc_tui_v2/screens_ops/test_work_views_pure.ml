@@ -45,6 +45,7 @@ let task ?(status = Wire_tasks.Todo) ?(goal_link = Wire_tasks.Unlinked) () =
   ; priority = 3
   ; status
   ; goal_link
+  ; contract = None
   ; created_at = None
   ; updated_at = None
   ; unanswered_rejection = None

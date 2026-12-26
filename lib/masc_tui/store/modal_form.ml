@@ -411,6 +411,20 @@ let inline_modal_for kind =
             required = false;
             secret = false;
           };
+          {
+            Model.key = "task_completion_contract";
+            label = Say.make ~ko:"완료 조건" ~en:"Completion criteria";
+            value = "";
+            required = false;
+            secret = false;
+          };
+          {
+            Model.key = "task_required_evidence";
+            label = Say.make ~ko:"필요한 증거" ~en:"Required evidence";
+            value = "";
+            required = false;
+            secret = false;
+          };
         ]
     | Nav.Task_transition_form _ ->
         [
@@ -970,6 +984,7 @@ let modal_field_multiline (field : Model.modal_form_field) =
   match field.Model.key with
   | "prompt" | "reason" | "notes" | "note" | "body" | "content" | "text"
   | "task_description" | "task_notes" | "goal_procedure" | "proposal_procedure"
+  | "task_completion_contract" | "task_required_evidence"
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
@@ -995,6 +1010,10 @@ let modal_field_help ~key =
   | "task_priority" | "goal_priority" ->
       Some
         (Say.make ~ko:"1 (최고) ~ 5 (최저)" ~en:"Integer 1 (highest) to 5 (lowest)")
+  | "task_completion_contract" | "task_required_evidence" ->
+      Some
+        (Say.make ~ko:"선택 입력입니다. 한 줄에 한 항목씩 적으세요."
+           ~en:"Optional. Enter one item per line.")
   | "task_action" ->
       Some
         (Say.make

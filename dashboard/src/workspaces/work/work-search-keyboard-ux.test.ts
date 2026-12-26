@@ -33,6 +33,7 @@ function gqlTaskRow(id: string, title: string, assignee: string, goalId: string 
   return {
     id: btoa(`Task:${id}`),
     taskId: id,
+    contract: null,
     title,
     description: '',
     priority: 2,
@@ -415,7 +416,8 @@ describe('work search and keyboard UX', () => {
               currentTasks: [
                 gqlTaskRow('task-1', 'Alpha Task', 'alice'),
                 gqlTaskRow('task-2', 'Beta Task', 'bob'),
-                gqlTaskRow('task-3', 'Gamma Task', 'carol'),
+                { ...gqlTaskRow('task-3', 'Gamma Task', 'carol'),
+                  contract: { completionContract: ['기록을 다시 읽는다'], requiredEvidence: ['저장 결과', '조회 결과'] } },
               ],
               backlog: { todo: 0, claimed: 0, inProgress: 3, awaitingVerification: 0, done: 0, cancelled: 0 },
             },
@@ -452,8 +454,12 @@ describe('work search and keyboard UX', () => {
 
     dispatchWindowKey({ key: 'End' })
     await waitFor(() => expect(selectedTitle()).toBe('Gamma Task'))
+    const criteria = await view.findByRole('region', { name: '등록할 때 정한 기준' })
+    expect(Array.from(criteria.querySelectorAll('li'), item => item.textContent))
+      .toEqual(['기록을 다시 읽는다', '저장 결과', '조회 결과'])
     dispatchWindowKey({ key: 'Home' })
     await waitFor(() => expect(selectedTitle()).toBe('Alpha Task'))
+    expect(view.queryByRole('region', { name: '등록할 때 정한 기준' })).toBeNull()
   })
 
   it('GoalsTab: `/` focuses search standalone, Escape clears non-empty then blurs, Home/End move selection', async () => {

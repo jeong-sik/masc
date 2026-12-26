@@ -44,6 +44,7 @@ let task ?(description = long_text) status : Wire_tasks.task =
     priority = 1;
     status;
     goal_link = Wire_tasks.Linked "goal";
+    contract = None;
     created_at = None;
     updated_at = None;
     unanswered_rejection = None;
@@ -280,6 +281,119 @@ let test_zoomed_task () =
   check ~pane_of:(fun _ -> 0) verified;
   check ~pane_of:(fun _ -> 1) (work ~description:"short" ~status:awaiting_verification
     ~verifications:[ rejected_at_length ] ())
+
+let test_literal_task_requirements () =
+  let criteria : Wire_tasks.task_contract =
+    {
+      completion_contract = [ "파일 이름 패턴 *test*"; "> 인용"; "명령 `ls`"; "```" ];
+      required_evidence =
+        [ "- [proof]: report.csv"; "board:p-proof"; "https://example.test/raw.csv";
+          "[결과](https://example.test/report)" ];
+    }
+  in
+  let guide = "https://example.test/guide" in
+  let row =
+    { (task ~description:("[안내](" ^ guide ^ ")") Wire_tasks.Todo) with
+      contract = Some criteria }
+  in
+  let work =
+    Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ row ] }
+      Work_store.empty
+  in
+  let m = model Nav.Work_tasks work ~cols:120 ~rows:32 in
+  let bp = Surface_frame.ui_bp m and inner = Surface_frame.ui_body_rect m in
+  let theme = Theme.of_preset m.theme_preset in
+  let check = function
+    | None -> Alcotest.fail "Missing task content"
+    | Some description ->
+        let lines = Task_detail_layout.description_lines ~theme description in
+        let literals =
+          List.concat_map (fun (line : Markdown.rendered_line) -> line.spans) lines
+          |> List.filter_map (fun (span : Markdown.styled_span) ->
+                 match span.hyperlink with None -> Some span.text | Some _ -> None)
+        in
+        List.iter
+          (fun input ->
+            if not (List.mem input literals) then
+              Alcotest.failf "Requirement was interpreted as markup: %S" input)
+          (criteria.completion_contract @ criteria.required_evidence);
+        Alcotest.(check (list string)) "only the description creates a link"
+          [ guide ] (List.map fst (Markdown.link_first_lines lines))
+  in
+  check (Task_detail_layout.of_task ~lang:m.lang ~bp inner work row).description;
+  check (Task_dive_layout.of_task ~lang:m.lang ~bp inner work row).description
+
+let test_selected_task_requirements () =
+  let criteria : Wire_tasks.task_contract =
+    {
+      completion_contract = [ "contract" ];
+      required_evidence = "artifact" :: List.init 60 (Printf.sprintf "trace-%d");
+    }
+  in
+  let first =
+    { (task awaiting_verification) with description = None; contract = Some criteria }
+  in
+  let plain = { (task Wire_tasks.Todo) with id = "plain"; description = None } in
+  let request =
+    { (verification Wire_verification.Review_running) with
+      required_artifacts = [ "artifact"; "review-log" ];
+      submitted_evidence = Wire_verification.Submitted [ "artifact" ];
+    }
+  in
+  let work =
+    Work_store.empty
+    |> Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ first; plain ] }
+    |> Work_store.apply_verifications ~coverage ~observed_at:at [ request ]
+  in
+  let selected m =
+    match Work_dive_panes.subject (zoomed m) with
+    | Some (Work_dive_panes.Task row as subject) ->
+        let expected =
+          Option.fold row.contract ~none:`Null ~some:Wire_tasks.task_contract_json
+        in
+        (match Work_dive_panes.raw_json subject with
+         | `Assoc fields ->
+             Alcotest.(check bool) "raw criteria belong to the open task" true
+               (List.assoc_opt "contract" fields = Some expected)
+         | _ -> Alcotest.fail "Expected a task object");
+        row
+    | Some (Work_dive_panes.Goal _ | Work_dive_panes.Verification _) | None ->
+        Alcotest.fail "Expected a selected task"
+  in
+  let m = model Nav.Work_tasks work ~cols:120 ~rows:32 in
+  let row = selected m in
+  Alcotest.(check bool) "the task retains its original requirements" true
+    (row.contract = Some criteria);
+  let end_of_detail = press Keymap.End (focus 1 m) in
+  Alcotest.(check bool) "requirements scroll even without a description" true
+    (end_of_detail.work.detail_scroll_offset > 0);
+  let dive = zoomed m in
+  let end_of_task = press Keymap.End (focus 0 dive) in
+  Alcotest.(check bool) "Dive can reach the remaining requirements" true
+    (end_of_task.work.task_dive_desc_scroll > 0);
+  let layout =
+    Task_dive_layout.of_task ~lang:dive.lang ~bp:(Surface_frame.ui_bp dive)
+      (Surface_frame.ui_body_rect dive) dive.work row
+  in
+  (match layout.verification with
+   | None -> Alcotest.fail "Expected the linked submission"
+   | Some { request = shown; _ } ->
+       Alcotest.(check (list string)) "no repeated completion criteria" []
+         shown.completion_contract;
+       Alcotest.(check (list string)) "extra verification requirements remain"
+         [ "review-log" ] shown.required_artifacts;
+       Alcotest.(check bool) "a requested artifact can also have been submitted" true
+         (shown.submitted_evidence = request.submitted_evidence));
+  Alcotest.(check bool) "opening verification still finds the full receipt" true
+    (Work_store.verification_for_task ~task:row dive.work = Some request);
+  let next = press Keymap.Down (focus 0 end_of_detail) in
+  let next_row = selected next in
+  Alcotest.(check string) "selection moved" plain.id next_row.id;
+  Alcotest.(check bool) "the next task inherits no requirements" true
+    (Option.is_none next_row.contract);
+  Alcotest.(check int) "the previous task's scroll is cleared" 0 next.work.detail_scroll_offset;
+  Alcotest.(check int) "nothing from the previous task remains to scroll" 0
+    (Work_scroll_limits.work_detail_max_scroll next)
 
 let test_open_verification () =
   check_pane ~view:inspecting
@@ -738,5 +852,9 @@ let () =
             test_zoomed_goal_lists;
           Alcotest.test_case "the last Task leaves none in its place" `Quick
             test_zoomed_task_leaves;
+          Alcotest.test_case "creation requirements follow task selection and stay distinct from submissions"
+            `Quick test_selected_task_requirements;
+          Alcotest.test_case "task requirements stay literal beside a Markdown description"
+            `Quick test_literal_task_requirements;
         ] );
     ]

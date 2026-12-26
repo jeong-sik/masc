@@ -395,6 +395,7 @@ let test_ux_sweep_12_fixes () =
       status;
       priority = 1;
       goal_link = Wire_tasks.Linked gid;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

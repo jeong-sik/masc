@@ -26,6 +26,7 @@ let task ?created_at id status : Wire_tasks.task =
     priority = 1;
     status;
     goal_link = Wire_tasks.Unlinked;
+    contract = None;
     created_at;
     updated_at = None;
     unanswered_rejection = None;

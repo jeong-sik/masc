@@ -21,6 +21,7 @@ val json_of_goal : Wire_goals.goal -> Yojson.Safe.t
 
 val json_of_task : Wire_tasks.task -> Yojson.Safe.t
 (** The full [status] variant (state, assignee, timestamps, verification id,
-    completion notes) and the goal link as [goal_id], null when unlinked. *)
+    completion notes), [goal_id] and the author's [contract]. Both optional
+    fields are null when absent. *)
 
 val json_of_verification : Wire_verification.verification_request -> Yojson.Safe.t

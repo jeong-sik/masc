@@ -147,6 +147,7 @@ function makeTask(id: string, title: string, status: TaskItem['status'], assigne
     cancelledBy: null,
     cancelReason: null,
     unansweredRejection: null,
+    criteria: null,
     flawRejections: { kind: 'read', rows: [] },
     handoff: { kind: 'absent' },
   }
@@ -928,6 +929,7 @@ function graphqlTaskRow(row: unknown) {
     goalId: typeof rec.goal_id === 'string' ? rec.goal_id : null,
     lifecycle,
     unansweredRejection: null,
+    contract: null,
     flawRejections: [],
     handoff: null,
   }

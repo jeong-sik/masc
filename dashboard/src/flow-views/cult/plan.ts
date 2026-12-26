@@ -84,7 +84,7 @@ function fitFloor(hall: Hall, moons: readonly Moon[]): Hall {
 }
 
 export function planOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, held: Held | null, measure: Measure, candleOf: (keeper: string) => Candle | null, steady = false): { readonly plan: Plan; readonly held: Held } {
-  const next = hallOf(scene, size, unix, held, steady), { at } = next
+  const next = hallOf(scene, size, unix, held, measure, steady), { at } = next
   const moons = moonsOf(next.hall, scene.flows ?? [], measure), hall = fitFloor(next.hall, moons), { lines } = hall
   const floor = floorOf(hall, next.wide, at), known = new Map(scene.keepers.map((k) => [k.name, k]))
   const seats = [...floor, ...hall.seats.slice(hall.floor)], overhead = hall.seats.filter((seat) => seat.place === 'gallery')

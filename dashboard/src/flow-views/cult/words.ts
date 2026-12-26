@@ -6,7 +6,7 @@ import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../k
 import type { Thing } from '../look'
 import { runningCount } from '../../lib/keeper-activity'
 import { activityCount, type FlowScene } from '../scene'
-import { fontAt, type Face } from './fonts'
+import { fontAt, NAME_SIZES, NAME_SPACE, type Face } from './fonts'
 import { wordsAt } from './letters'
 import { hallHasTitles } from './moons'
 import { boxOf, nameSizes, TAG, type Letter, type Plan, type Share, type Soul } from './plan'
@@ -192,7 +192,7 @@ function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure,
       const gallery = seat.place === 'gallery'
       if (gallery || crypt?.names === true) {
         const got = brought.get(name), tone: readonly [string, string] = [HEAD, sleeps ? (gallery ? '#dcc0a6' : '#cbae9e') : '#ffd9a0']
-        const { lines: text, clipped } = nameLines(name, seat.w - 3, { head: 12, tail: gallery ? 15 : 14 }, tone, measure, gallery ? 2 : 1)
+        const { lines: text, clipped } = nameLines(name, seat.w - NAME_SPACE, NAME_SIZES[seat.place], tone, measure, gallery ? 2 : 1)
         const replacesHead = time !== null && !gallery && text.length >= 2
         if (!clipped && !replacesHead) completeNames.add(name)
         if (time !== null) {

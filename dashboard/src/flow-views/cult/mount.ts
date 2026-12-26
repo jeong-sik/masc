@@ -129,7 +129,7 @@ export function mount(stage: LookStage): Drawing {
       if (learned) { sprites.forget(scale); stoneIs = ''; frontIs = ''; backIs = '' }
       // It is built in four frames, so that none of them holds the page: who stands where, the plan, the hall with its words, and those who stand there.
       if (held === null) {
-        held = hallOf(next, room, unix, null)
+        held = hallOf(next, room, unix, null, measure)
         stage.wake()
         return true
       }

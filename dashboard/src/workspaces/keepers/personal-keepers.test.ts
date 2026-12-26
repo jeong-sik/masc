@@ -40,6 +40,7 @@ import {
   fetchPersonalConversationApi,
   fetchPersonalKeepersApi,
   fetchPersonalProviderAccountsApi,
+  PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES,
   PERSONAL_KEEPER_MESSAGE_MAX_BYTES,
   sendPersonalKeeperTurnApi,
   setPersonalKeeperReadersApi,
@@ -342,7 +343,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       authSession.value = denied
       expect((await fetchPersonalKeepersApi()).ok).toBe(false)
       expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
-      expect((await createPersonalKeeperApi('alpha')).ok).toBe(false)
+      expect((await createPersonalKeeperApi('alpha', 'Private role')).ok).toBe(false)
       expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
       expect((await setPersonalKeeperReadersApi('alpha', 'shared_pool')).ok).toBe(false)
       expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
@@ -613,6 +614,14 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // 7. Create a new personal keeper with initial runtime
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'worker-bot' } })
+    const role = view.getByLabelText('개별 지시문')
+    const prefix = '제안서를 검토합니다.\n  금액은 원으로 적습니다.'
+    const room = PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES - new TextEncoder().encode(prefix).length
+    const instructions = prefix + 'x'.repeat(room)
+    fireEvent.input(role, { target: { value: instructions + 'x' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')).toBe(false)
+    fireEvent.input(role, { target: { value: instructions } })
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
@@ -620,7 +629,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat?scope=personal')
     })
-    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers' && r.body === '{"keeper_id":"worker-bot"}')).toBe(true)
+    const made = seenRequests.find((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')
+    expect(JSON.parse(made?.body ?? 'null')).toEqual({ keeper_id: 'worker-bot', instructions })
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet"}')).toBe(true)
 
     // 8. ZERO single-user 404 endpoints were ever called
@@ -1508,6 +1518,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
 
   it('flags hidden/blocked assigned runtimes as warn (재연결 필요) and emits a single toast when create succeeds but initial assign fails', async () => {
     authSession.value = makeMaSession('worker')
+    const creations: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -1528,6 +1539,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
+        creations.push(JSON.parse(String(init?.body)))
         return jsonResponse({ keeper_id: 'fresh-bot', record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
@@ -1551,6 +1563,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // Create keeper succeeds, optional initial assign fails -> exactly 1 non-contradictory toast
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'fresh-bot' } })
+    fireEvent.input(view.getByLabelText('개별 지시문'), { target: { value: ' \n\t' } })
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
@@ -1559,6 +1572,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(shellToasts.value).toHaveLength(1)
     })
+    expect(creations).toEqual([{ keeper_id: 'fresh-bot' }])
     expect(shellToasts.value[0]?.tone).toBe('info')
     expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
   })

@@ -74,7 +74,9 @@ import {
   fetchPersonalKeepersApi,
   fetchPersonalProviderAccountsApi,
   formatPersonalKeeperError,
+  PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES,
   setPersonalKeeperReadersApi,
+  utf8ByteLength,
   validatePersonalKeeperName,
   type PersonalKeeper,
   type PersonalKeeperObserverSignal,
@@ -997,6 +999,9 @@ interface CreatePersonalKeeperModalProps {
 function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const id = useId()
   const [keeperName, setKeeperName] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const instructionBytes = utf8ByteLength(instructions)
+  const tooLong = instructionBytes > PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES
   const [runtimeId, setRuntimeId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1037,7 +1042,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (busy || !isSignedInAccountMember(authSession.peek())) return
+    if (busy || tooLong || !isSignedInAccountMember(authSession.peek())) return
     const check = validatePersonalKeeperName(keeperName)
     if (!check.ok) {
       setNameError(check.error)
@@ -1057,7 +1062,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     setBusy(true)
     setError(null)
 
-    const madeRes = await createPersonalKeeperApi(check.value, ctrl.signal)
+    const madeRes = await createPersonalKeeperApi(check.value, instructions, ctrl.signal)
     if (
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
@@ -1175,6 +1180,29 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
             </select>
           </label>
 
+          <label className="kp-kv-box kp-personal-instructions">
+            <span className="kp-kv-k">${resolveCopy({ ko: '개별 지시문 (선택)', en: 'Instructions (optional)' })}</span>
+            <textarea
+              className="kp-textarea"
+              rows=${3}
+              aria-label=${resolveCopy({ ko: '개별 지시문', en: 'Instructions' })}
+              aria-describedby=${`${id}-instructions-hint`}
+              aria-invalid=${tooLong || undefined}
+              disabled=${busy}
+              value=${instructions}
+              onInput=${(e: SyntheticEvent) => {
+                setInstructions((e.currentTarget as HTMLTextAreaElement).value)
+                if (error) setError(null)
+              }}
+            />
+            <span id=${`${id}-instructions-hint`} className="kp-roster-sub">
+              ${tooLong
+                ? resolveCopy({ ko: '지시문을 줄여 주세요.', en: 'Shorten the instructions.' })
+                : resolveCopy({ ko: '맡길 일을 적으세요. 만든 뒤에는 바꿀 수 없습니다.', en: 'Describe the job. Instructions are fixed at creation.' })}
+              ${instructionBytes} / ${PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES} B
+            </span>
+          </label>
+
           ${props.menu.kind === 'empty' && !menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. ${resolveCopy({ ko: '모델은 만든 뒤에 연결합니다.', en: 'Connect a model after making the Keeper.' })}</div>
           `}
@@ -1205,7 +1233,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
             type="submit"
             className="btn-primary"
             data-testid="ma-create-keeper-submit"
-            disabled=${busy}
+            disabled=${busy || tooLong}
           >
             ${busy ? html`<${InlineSpinner} size="xs" /> 생성 중…` : '개인 Keeper 생성'}
           </button>

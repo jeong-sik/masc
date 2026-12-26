@@ -338,6 +338,21 @@ let names record ~volume =
     || List.exists (fun row -> String.equal row.left_volume volume) leftovers
 ;;
 
+let require_listed_work_volumes ~base_path ~keeper_name ~listed record =
+  let unaccounted volume =
+    Keeper_sandbox_microvm_work_volume.is_recorded_only_work_volume_name
+      ~base_path ~keeper_name volume
+    && not (names record ~volume)
+  in
+  match List.find_opt unaccounted listed with
+  | None -> Ok ()
+  | Some volume ->
+    Error
+      (Printf.sprintf
+         "volume %s has no entry in %s. Check the Keeper's volume record before using or removing its work volumes"
+         volume (path ~base_path ~keeper_name))
+;;
+
 (* The first version of the record drops every later field when it writes, and
    does not start on a copy. It never touches this second file, whose name no
    Keeper's record can have: that ends in [.json]. *)
@@ -421,15 +436,28 @@ let read_file path =
 
 let load ~base_path ~keeper_name =
   let open Result.Syntax in
-  let* written = read_file (path ~base_path ~keeper_name) in
+  let primary = path ~base_path ~keeper_name in
+  let* written = read_file primary in
   match written with
   | None ->
-    let kept_path = kept_path ~base_path ~keeper_name in
-    let* kept = read_file kept_path in
-    (match kept with
-     | None -> Ok None
-     | Some _ ->
-       Error ("microvm_volume_record_unreadable: primary record is missing; retained ownership record: " ^ kept_path))
+    (* [store] publishes the primary last and removes it last. A lone
+       preservation file can be a pending write or a lost primary. It cannot
+       authorize using the default volume, or a new removal mark over it. *)
+    let absent file =
+      match Unix.lstat file with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+      | exception Unix.Unix_error (error, _, _) ->
+        Error (Printf.sprintf "microvm_volume_record_unreadable: %s: %s" file
+                 (Unix.error_message error))
+      | _ ->
+        Error
+          (Printf.sprintf
+             "microvm_volume_record_unreadable: %s was absent at open but %s exists. Check both records before continuing"
+             primary file)
+    in
+    let* () = absent (kept_path ~base_path ~keeper_name) in
+    let+ () = absent primary in
+    None
   | Some (record, false) -> Ok (Some record)
   | Some (written, true) ->
     let* kept = read_file (kept_path ~base_path ~keeper_name) in

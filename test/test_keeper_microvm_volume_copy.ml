@@ -624,6 +624,21 @@ let try_remove ?sandbox_image ~run machine =
 
 let remove machine = ok (try_remove ~run:(run machine) machine)
 
+let boot machine =
+  let module Asking = Masc.Keeper_microvm_volume_asking in
+  Asking.for_boot
+    { Asking.run = run machine
+    ; run_helper = run_helper machine
+    ; available_bytes = (fun _ -> Ok machine.free)
+    ; in_background = (fun _ -> Alcotest.fail "boot started copying without a decision")
+    ; timeout_sec = 5.0
+    ; base_path = machine.base_path
+    ; keeper_name
+    ; created_at
+    ; image = "image"
+    }
+;;
+
 let test_removal_needs_the_marked_record () =
   with_machine ~volumes:[] (fun machine ->
     let base_path = machine.base_path in
@@ -661,17 +676,26 @@ let test_removal_needs_the_marked_record () =
     refused "the mark disappeared during the listing" (try_remove ~run:lose_mark machine);
     let kept = path ^ ".kept" in
     let preserved = read kept in
-    let decision =
-      Choice.decide ~base_path ~keeper_name ~created_at ~record:(Record.load ~base_path ~keeper_name)
-        ~listed:(Ok machine.volumes)
-        ~legacy_claims:(fun () -> Alcotest.fail "the older volume was inspected")
-    in
-    (match decision with
-     | Choice.Unknown _ -> ()
-     | _ -> Alcotest.fail "boot accepted a retained record without its primary");
-    refused "a retry cannot replace the missing primary" (try_remove ~run:(run machine) machine);
-    Alcotest.(check string) "the retained ownership record is unchanged" preserved (read kept);
+    refused "a lone preservation file is not an empty record" (Record.load ~base_path ~keeper_name);
+    refused "a reboot cannot fall back to the original" (boot machine);
+    refused "a second teardown cannot mark an empty record" (try_remove ~run:(run machine) machine);
+    Alcotest.(check bool) "the missing primary was not reconstructed" false (Sys.file_exists path);
+    Alcotest.(check string) "the preservation file was not overwritten" preserved (read kept);
+    (* Even without either file, only a record can explain the numbered volume. *)
+    Sys.remove kept;
+    refused "boot notices the unaccounted volume" (boot machine);
+    refused "a fresh removal mark still cannot identify the owner" (try_remove ~run:(run machine) machine);
+    refused "the empty mark is no authority to boot" (boot machine);
     write path saved;
+    let replace_mark ~timeout_sec argv =
+      let answer = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "list"; "--all"; "--format"; "json" ] -> write path saved
+       | _ -> ());
+      answer
+    in
+    refused "the mark changed during the owner check" (try_remove ~run:replace_mark machine);
+    Alcotest.(check string) "the replacement survives" saved (read path);
     remove machine;
     Alcotest.(check (list string)) "the restored record selects the new volume" [ current ]
       machine.deleted;

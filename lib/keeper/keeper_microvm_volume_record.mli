@@ -82,7 +82,8 @@ val workspace_of : base_path:string -> string
 val path : base_path:string -> keeper_name:string -> string
 
 val load : base_path:string -> keeper_name:string -> (t option, string) result
-(** [Ok None] only when the file is missing.
+(** [Ok None] only when both files are absent. A lone [.kept] is evidence
+    of a write, never enough to reconstruct the last committed decision.
 
     The first version of the record starts a Keeper on another volume than its
     copy and drops the fields it does not know. After such a version ran, the
@@ -109,6 +110,13 @@ val of_this_folder : base_path:string -> t option -> t option
 
 val names : t option -> volume:string -> bool
 (** Whether the record knows of [volume], whatever it says about it. *)
+
+val require_listed_work_volumes :
+  base_path:string -> keeper_name:string -> listed:string list -> t option ->
+  (unit, string) result
+(** Every numbered work volume and copy in this workspace's listing must
+    appear in its record. Otherwise the default may be a preserved original.
+    Use the local record returned by {!of_this_folder}. *)
 
 val left_by_removed_keeper : t option -> volume:string -> bool
 

@@ -10,6 +10,8 @@
   (progn
    (echo "let text = {sql|")
    (cat schema.sql)
+   (echo "|sql}\nlet broadcast = {sql|")
+   (cat broadcast.sql)
    (echo "|sql}\n"))))
 
 (library

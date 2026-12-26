@@ -20,6 +20,11 @@ val open_ : state:string -> (t, string) result
 
 val close : t -> unit
 
+val open_for_playout : state:string -> (t, string) result
+(** Use full synchronization for decisions which must survive a stop
+    sent to a second owner. [Radio_store.Stage.open_] also recovers
+    incomplete handoffs before exposing the station. *)
+
 val snapshot : t -> (t -> ('a, string) result) -> ('a, string) result
 (** One consistent view across several queries. It acquires no writer lock. *)
 

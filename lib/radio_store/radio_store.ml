@@ -3,6 +3,7 @@ module Fields = Radio_store_fields
 module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Channels = Radio_store_channels
+module Stage = Radio_store_stage
 module Programmes = Radio_store_programmes
 module Tracks = Radio_store_tracks
 module Recordings = Radio_store_recordings

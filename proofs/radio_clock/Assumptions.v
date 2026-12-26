@@ -52,3 +52,7 @@ Print Assumptions only_the_waiting_listener_can_reserve.
 Print Assumptions an_opening_waits_for_a_listener.
 Print Assumptions the_previous_sound_has_ended.
 Print Assumptions a_world_keeps_the_booking.
+
+Print Assumptions a_still_picture_leaves_the_microphone_free.
+Print Assumptions a_hidden_video_alone_does_not_hold_the_microphone.
+Print Assumptions the_stage_holds_only_an_audible_source.

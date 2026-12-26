@@ -182,10 +182,21 @@ let user_info_for_display t ~user_id =
     | Some Fetch_failed -> None
     | None -> Some (fetch_and_store t ~user_id)
 
-let display_label t ~user_id =
+type display = { workspace : string option; label : string option }
+
+let display_of_profile ~team_id ~user_id (profile : Slack_rest_client.user_info_ok option) =
+  match profile with
+  | Some info
+    when String.equal user_id info.user_id
+         && (Option.is_none team_id || Option.equal String.equal team_id info.team_id) ->
+    { workspace = info.team_id; label = label_of_user_info info }
+  | Some _ | None -> { workspace = team_id; label = None }
+;;
+
+let display_profile t ~user_id =
   match user_info_for_display t ~user_id with
   | None -> None
-  | Some (Ok info) -> label_of_user_info info
+  | Some (Ok info) -> Some info
   | Some (Error error) ->
     Log.Server.warn
       "slack users.info failed for %s (raw id will render until retry \
@@ -193,6 +204,10 @@ let display_label t ~user_id =
       user_id t.config.failure_ttl_sec
       (Format.asprintf "%a" Slack_rest_client.pp_error error);
     None
+
+let display_label ?team_id t ~user_id =
+  (display_of_profile ~team_id ~user_id (display_profile t ~user_id)).label
+;;
 
 type self = Connector_self_mention.t =
   | Bot_user_id_unknown
@@ -203,7 +218,7 @@ type self = Connector_self_mention.t =
    adds only the user names. An unresolvable mention keeps its exact wire
    form: lossless, never a guessed name. *)
 let render_text directory ~self ?(known_keeper_of_bot = fun _ -> None)
-    ?(remembered = fun ~user_id:_ looked_up -> looked_up)
+    ?(remembered = fun ~team_id:_ ~user_id:_ looked_up -> looked_up)
     ?(usergroup = fun ~usergroup_id:_ -> None) ~channel text =
   let keeper_label ~user_id =
     match Connector_self_mention.label self ~user_id with
@@ -217,4 +232,6 @@ let render_text directory ~self ?(known_keeper_of_bot = fun _ -> None)
       (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
       written
     | None, None ->
-      remembered ~user_id (Option.bind directory (fun t -> display_label t ~user_id)))
+      let profile = Option.bind directory (fun t -> display_profile t ~user_id) in
+      let display = display_of_profile ~team_id:None ~user_id profile in
+      remembered ~team_id:display.workspace ~user_id display.label)

@@ -11,7 +11,6 @@ open Alcotest
 open Masc
 module F = Masc_test_rbac_fixture
 module Gw = Slack_gateway_state
-module State = Channel_gate_slack_state
 
 let keeper = "luna"
 let channel = "C123"
@@ -302,9 +301,8 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
     ; kept
     ; remembered =
-        (fun id ->
-          Keeper_connector_names.recall ~base_dir ~connector:State.channel
-            ~scope:Keeper_connector_names.Person ~id)
+        (fun user_id ->
+          Keeper_connector_names.slack_person_name ~base_dir ~team_id:(Some team) ~user_id None)
     ; marked
     }
 ;;

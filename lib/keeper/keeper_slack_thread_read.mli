@@ -65,7 +65,7 @@ val result_fields :
   channel_id:string ->
   thread_ts:Slack_ts.t ->
   writer:(Slack_rest_client.history_message -> string) ->
-  ?user_name:(user_id:string -> string option) ->
+  ?user_name:(team_id:string option -> user_id:string -> string option) ->
   ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->
@@ -82,13 +82,14 @@ val result_fields :
     with files lists each one's [id], [name], [mimetype] and [size], and a
     message with reactions each one's [name], [count] and [users]. A channel
     mention Slack left without a label reads by the name [channel] gives, an
-    unlabelled user mention falls back to [user_name], and an unlabelled group
+    unlabelled user mention asks [user_name] with no workspace of its own
+    (the writer's workspace is only for the author), and an unlabelled group
     mention reads by the handle [usergroup] gives. *)
 
 val channel_result_fields :
   channel_id:string ->
   writer:(Slack_rest_client.history_message -> string) ->
-  ?user_name:(user_id:string -> string option) ->
+  ?user_name:(team_id:string option -> user_id:string -> string option) ->
   ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.channel_messages_ok ->

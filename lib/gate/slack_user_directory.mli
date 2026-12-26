@@ -59,7 +59,16 @@ val user_info_for_display :
     fresh failure once. [None] means an empty ID or a failure still inside
     this directory's failure TTL. *)
 
-val display_label : t -> user_id:string -> string option
+type display = { workspace : string option; label : string option }
+
+val display_of_profile :
+  team_id:string option -> user_id:string -> Slack_rest_client.user_info_ok option -> display
+(** Resolve a display profile against an optional writer workspace.
+    An unknown or mismatched account cannot supply a label for a known
+    sender. A mention without a workspace can only learn it from the
+    matching profile. Only for rendering, never to admit a writer. *)
+
+val display_label : ?team_id:string -> t -> user_id:string -> string option
 (** The user's display label by Slack's documented precedence
     ([profile.display_name], then [profile.real_name], then the legacy
     handle). [None] when the lookup failed or no name is usable — callers
@@ -83,7 +92,7 @@ val render_text :
   t option ->
   self:self ->
   ?known_keeper_of_bot:(string -> string option) ->
-  ?remembered:(user_id:string -> string option -> string option) ->
+  ?remembered:(team_id:string option -> user_id:string -> string option -> string option) ->
   ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   string ->
@@ -95,9 +104,8 @@ val render_text :
     other open Keeper apps' bots to their Keeper names (RFC
     a-keeper-has-its-own-slack-app §3.4), before falling back to Slack's
     supplied label or [users.info]. Without a directory [users.info] is not
-    asked. [remembered] is given what it answered for a mention, [None] when
-    it named nobody, and returns the name to write: the host keeps the names
-    it saw there and reads one back when there is no answer. [usergroup]
+    asked. [remembered] is given the workspace and label of the mentioned
+    user, both absent when no profile identified the account. [usergroup]
     names a group mention Slack left unlabelled. A mention whose id cannot be
     resolved keeps its wire form. *)
 

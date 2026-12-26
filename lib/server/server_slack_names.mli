@@ -1,7 +1,8 @@
 (** Names in a Slack event: the writer and their workspace, mentions, channels, and user groups. *)
 
 val resolved_user_name :
-  ?user_directory:Slack_user_directory.t -> user_id:string -> string option -> string option
+  ?user_directory:Slack_user_directory.t -> team_id:string option ->
+  user_id:string -> string option -> string option
 
 val resolve_event_identity :
   ?user_directory:Slack_user_directory.t -> Slack_gateway_state.slack_event ->
@@ -10,8 +11,6 @@ val resolve_event_identity :
     applied by both submit lanes. [<@U…>] mentions are rendered later,
     where the bot's own mention is named as the app's Keeper (issue
     #28401). *)
-
-val remembered_user_name : base_dir:string -> user_id:string -> string option -> string option
 
 val render_text :
   app:Server_slack_gateway_app.gateway_app -> base_dir:string ->

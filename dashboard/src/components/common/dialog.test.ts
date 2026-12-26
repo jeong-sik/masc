@@ -105,7 +105,7 @@ describe('DialogOverlay behavior', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('click on the overlay (outside panel) invokes onClose', async () => {
+  it('closes on a press beside the panel, and not on a text selection that ends there', async () => {
     const onClose = vi.fn()
     render(
       html`<${DialogOverlay}
@@ -119,10 +119,13 @@ describe('DialogOverlay behavior', () => {
     )
     await flushUi()
     const overlay = container.querySelector('.overlay') as HTMLElement
+    // The browser clicks the element that holds both ends of a selection.
+    expect(fireEvent.pointerDown(container.querySelector('h2')!)).toBe(true)
+    overlay.click()
+    expect(onClose).not.toHaveBeenCalled()
     // The owner may refuse to close (for example during a save). Do not
     // blur a control on the earlier pointerdown, even if the click is lost.
     expect(fireEvent.pointerDown(overlay)).toBe(false)
-    expect(fireEvent.pointerDown(container.querySelector('h2')!)).toBe(true)
     expect(onClose).not.toHaveBeenCalled()
     overlay.click()
     expect(onClose).toHaveBeenCalledTimes(1)

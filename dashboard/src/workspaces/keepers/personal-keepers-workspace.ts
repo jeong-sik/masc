@@ -14,6 +14,7 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
@@ -1015,6 +1016,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   onCloseRef.current = props.onClose
   const menu = menuWords(props.menu)
 
+  const backdrop = useBackdropPress(props.onClose)
   useFocusScope({
     containerRef: modalRef,
     active: true,
@@ -1131,9 +1133,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
       aria-modal="true"
       aria-label="새 개인 Keeper 생성"
       data-testid="ma-create-keeper-modal"
-      onClick=${(e: ReactMouseEvent) => {
-        if (e.target === e.currentTarget) props.onClose()
-      }}
+      ...${backdrop}
     >
       <form className="kp-modal kp-create-form" noValidate onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
         <div className="kp-card-head">

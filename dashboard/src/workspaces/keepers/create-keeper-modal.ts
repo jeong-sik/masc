@@ -1,3 +1,4 @@
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { html } from '../../lib/html'
 import {
@@ -6,7 +7,6 @@ import {
   useRef,
   useState,
   type SyntheticEvent,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
@@ -198,6 +198,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
 
+  const backdrop = useBackdropPress(props.onClose)
   useFocusScope({
     containerRef: modalRef,
     active: true,
@@ -341,9 +342,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label=${DIALOG_TITLE}
-      onClick=${(e: ReactMouseEvent) => {
-        if (e.target === e.currentTarget) props.onClose()
-      }}
+      ...${backdrop}
     >
       <form
         className="kp-modal kp-create-form"

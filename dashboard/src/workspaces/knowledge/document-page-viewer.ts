@@ -19,7 +19,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import './document-page-viewer.css'
 import type { DraftImportResult, PublishedArtifactSummary } from '../../api/artifact-drafts'
@@ -52,6 +51,7 @@ import {
   isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -943,6 +943,7 @@ export function DocumentPageViewerModal({
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
 
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const backdrop = useBackdropPress(onClose)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const slotElementsRef = useRef<Map<number, HTMLElement>>(new Map())
   const prefetchPagesRef = useRef<Set<number>>(new Set([1]))
@@ -1193,9 +1194,7 @@ export function DocumentPageViewerModal({
     <div
       className="dpv-overlay"
       data-testid="document-page-viewer-overlay"
-      onClick=${(event: ReactMouseEvent) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
+      ...${backdrop}
     >
       <div
         className="dpv-dialog"

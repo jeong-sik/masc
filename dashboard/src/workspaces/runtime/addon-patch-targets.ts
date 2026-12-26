@@ -60,6 +60,7 @@ interface Editor {
 function RoutingEditor({
   module, source, transport = defaultPatchbayTransport, outputLabels, epoch, reload,
 }: PanelProps & { readonly reload: () => void }) {
+  const readOnlyNote = useId()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [addFrom, setAddFrom] = useState('')
   const [saving, setSaving] = useState(false)
@@ -119,7 +120,8 @@ function RoutingEditor({
   const locked = saving || notice?.kind === 'reload'
   // Keep the picker available so readers can inspect this route and switch
   // to a patch they can edit. Only new patches have no stored decision.
-  const routesLocked = locked || held || (base !== null && !base.access?.editable)
+  const readOnly = base !== null && !base.access?.editable
+  const routesLocked = locked || held || readOnly
   const repeated = new Set(managed.map(c => c.fromJack)).size < managed.length
   const policy = deliveryRule(base, addFrom)
 
@@ -193,6 +195,7 @@ function RoutingEditor({
       <p>신호를 개인에게 보내거나 팀에서 한 명을 배정합니다. 담당자를 바꿔도 도구 권한은 그대로입니다.</p>
       <div className="apt-bar">
         ${patches.length > 0 ? html`<select aria-label="편집할 Patch" value=${base?.id ?? ''} disabled=${dirty || locked}
+          aria-describedby=${readOnly ? readOnlyNote : undefined}
           onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
             const id = e.currentTarget.value
             select(snapshot, patches.find(p => p.id === id) ?? null)
@@ -204,7 +207,12 @@ function RoutingEditor({
         </select>` : html`<strong>새 Patch · ${draft.name}</strong>`}
         ${link}
       </div>
-      ${held && html`<p role="alert" className="apt-error">Patchbay에 저장 전인 편집이 있습니다. 그곳에서 먼저 마무리해 주세요.</p>`}
+      ${readOnly && html`
+        <p id=${readOnlyNote} role="note">
+          이 패치의 연결은 볼 수만 있습니다. 담당자를 바꾸려면 편집할 수 있는 패치를 고르거나 새로 만드세요.
+        </p>
+      `}
+      ${!readOnly && held && html`<p role="alert" className="apt-error">Patchbay에 저장 전인 편집이 있습니다. 그곳에서 먼저 마무리해 주세요.</p>`}
       <fieldset disabled=${routesLocked} className="apt-routes">
         ${managed.map(c => {
           const id = outputs.get(c.fromJack)!

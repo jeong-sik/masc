@@ -704,6 +704,13 @@ export function TasksTab(props: TasksTabProps) {
     void loadTaskSources('manual')
   }
 
+  const discardTaskDraft = () => {
+    taskDescMedia.reset()
+    setDraft(blankTask)
+    setCreateError(null)
+    setShowCreateTask(false)
+  }
+
   const handleCreateTask = async (e: SyntheticEvent) => {
     e.preventDefault()
     if (!canWriteWorkspaceContent(authSession.peek()) || busyAction !== null) return
@@ -716,6 +723,7 @@ export function TasksTab(props: TasksTabProps) {
       setCreateError('Task 제목을 입력하세요.')
       return
     }
+    const submittedForm = createForm.current
     setBusyAction('create-task')
     setCreateError(null)
     const res = await callMcpToolViaCore('masc_add_task', args)
@@ -724,13 +732,13 @@ export function TasksTab(props: TasksTabProps) {
     if (!res.ok) {
       const message = `Task 생성 실패: ${res.error.message}`
       // The form can be closed, or its screen left, before the server answers.
-      if (createForm.current) setCreateError(message)
+      if (createForm.current && createForm.current === submittedForm) setCreateError(message)
       else pushShellToast(message, 'error')
       return
     }
     taskDescMedia.reset()
     setDraft({ ...blankTask, priority: draft.priority })
-    setShowCreateTask(false)
+    if (createForm.current === submittedForm) setShowCreateTask(false)
     pushShellToast(`Task "${args.title}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
@@ -958,7 +966,7 @@ export function TasksTab(props: TasksTabProps) {
               ${taskDescMedia.uploading ? '업로드 중…' : '이미지 첨부'}
             </button>
             <button type="submit" className="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>${busyAction === 'create-task' ? '생성 중…' : '생성'}</button>
-            <button type="button" className="btn-ghost" onClick=${() => { taskDescMedia.reset(); setShowCreateTask(false) }}>취소</button>
+            <button type="button" className="btn-ghost" onClick=${discardTaskDraft}>취소</button>
           </div>
         </form>
       `}

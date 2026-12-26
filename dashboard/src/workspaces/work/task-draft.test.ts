@@ -61,7 +61,7 @@ async function openDraft({ rejectFirst = false } = {}) {
 const base = { title: '월간 보고', description: '통계와 첨부', priority: 3 }
 
 it.each([
-  { completion: ' \n ', evidence: '\t', request: base },
+  { completion: ' \n\u3000 \u00a0', evidence: '\t\ufeff', request: base },
   { completion: '집계 완료', evidence: '', request: { ...base, contract: { completion_contract: ['집계 완료'] } } },
   { completion: '', evidence: '원본, 사본\n\n화면', request: { ...base, contract: { required_evidence: ['원본, 사본', '화면'] } } },
 ])('sends only the stated requirements for $completion and $evidence', async ({ completion, evidence, request }) => {
@@ -73,7 +73,39 @@ it.each([
   expect(writes).toEqual([request])
 })
 
-it('keeps the refused text, sends an edited draft once and clears both fields only on success', async () => {
+it('discards a cancelled draft and its error before sending a new title without hidden requirements', async () => {
+  const { view, form, type, writes } = await openDraft()
+  type('제목', '  ')
+  type('완료 조건', '지난달 집계')
+  type('필요한 증거', '표')
+  fireEvent.click(form.getByRole('button', { name: '생성' }))
+  expect(form.getByRole('alert').textContent).toContain('제목')
+  fireEvent.click(form.getByRole('button', { name: '취소' }))
+  fireEvent.click(await view.findByRole('button', { name: '+ 새 Task' }))
+  const next = within(view.getByRole('button', { name: '생성' }).closest('form')!)
+  expect(next.queryByRole('alert')).toBeNull()
+  fireEvent.input(next.getByLabelText('제목'), { target: { value: '새 일' } })
+  fireEvent.click(next.getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(view.queryByLabelText('제목')).toBeNull())
+  expect(writes).toEqual([{ title: '새 일', description: '', priority: 2 }])
+})
+
+it('keeps a temporarily closed draft and shows the saved counts before sending', async () => {
+  const { view, type, writes } = await openDraft()
+  type('완료 조건', '지난달 집계\n \n지난주 집계')
+  type('필요한 증거', '표')
+  fireEvent.click(view.getByRole('button', { name: '닫기' }))
+  fireEvent.click(await view.findByRole('button', { name: '+ 새 Task' }))
+  fireEvent.click(view.getByText('완료 조건 2개 · 필요한 증거 1개'))
+  expect(view.getByLabelText<HTMLTextAreaElement>('필요한 증거').value).toBe('표')
+  fireEvent.click(view.getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(view.queryByLabelText('제목')).toBeNull())
+  expect(writes).toEqual([{ ...base, contract: {
+    completion_contract: ['지난달 집계', '지난주 집계'], required_evidence: ['표'],
+  } }])
+})
+
+it('keeps the refused text, sends an edited draft once and clears both fields on success', async () => {
   const { view, form, type, writes, open } = await openDraft({ rejectFirst: true })
   type('완료 조건', '  숫자 일치  \n\n누락, 중복 없음')
   type('필요한 증거', '표')

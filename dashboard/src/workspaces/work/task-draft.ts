@@ -49,6 +49,8 @@ interface FieldProps {
 }
 
 export function TaskTextFields({ draft, change, media, busy, submit }: FieldProps) {
+  const completionCount = lines(draft.completion).length
+  const evidenceCount = lines(draft.evidence).length
   const field = (key: 'title' | 'completion' | 'evidence') => ({
     value: draft[key],
     onInput: (e: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => change({ [key]: e.currentTarget.value }),
@@ -106,7 +108,9 @@ export function TaskTextFields({ draft, change, media, busy, submit }: FieldProp
       `}
     </div>
     <details>
-      <summary>완료 조건과 필요한 증거 (선택)</summary>
+      <summary>${completionCount || evidenceCount
+        ? `완료 조건 ${completionCount}개 · 필요한 증거 ${evidenceCount}개`
+        : '완료 조건과 필요한 증거 (선택)'}</summary>
       <p id="task-criteria-help" className="wk-muted-sm">한 줄에 하나씩 적으세요. Task를 만든 뒤에는 바꿀 수 없습니다.</p>
       <div className="wk-field">
         <label htmlFor="new-task-completion">완료 조건</label>

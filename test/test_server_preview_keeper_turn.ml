@@ -1143,9 +1143,17 @@ let test_turn () =
           "her Keeper with no Runtime"
           (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
-        (* The name she chose makes no folder, so a Keeper she made before
-           [base] was kept from new Keepers is still hers to ask. *)
-        keeper zone alice "base" ();
+        (* The owner has this id in the log. The create route refuses it
+           for a new Keeper, so seed the existing record directly. *)
+        (match
+           Authz_keeper.make zone ~user_id:alice.person.user_id
+             ~keeper_id:(get (Keeper_id.of_string "base"))
+             ~turn_scope:Authorization_scope.all
+             ~draw:(fun () -> "policy-base")
+             ~draw_engine_name:(fun () -> "kp-policy-base")
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
         check_reply
           "her Keeper of a name that no new Keeper can have"
           (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})

@@ -42,13 +42,13 @@ let approval_to_string : Agent_core.Hooks.tool_approval -> string = function
 
 let approval = testable (Fmt.of_to_string approval_to_string) ( = )
 
-let with_gate ?(redact_text = Fun.id) ~timeout_sec f =
+let with_gate ?(redact_text = Fun.id) ?(occurrence_for = Fun.const None) ~timeout_sec f =
   Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let registry = Registry.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text ~registry
+        Gate.create ~occurrence_for ~origin:Gate.Non_slack ~redact_text ~registry
           ~late_approvals:(Masc.Keeper_late_approval.create ())
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some timeout_sec)
@@ -229,7 +229,14 @@ let test_the_listing_carries_what_the_gate_published () =
      read while the wait is open, so it is taken here before the answer. A
      secret in the call is masked in both: the gate redacts the three texts
      once and gives both the same values. *)
-  with_gate ~redact_text:mask_for_approval ~timeout_sec:5.0
+  let source : Events.tool_stream_occurrence =
+    { stream_scope = 7; block_index = 3; provider_message_id = None }
+  in
+  let occurrence_for invocation =
+    let module I = Agent_core.Tool_contract.Invocation in
+    if I.turn invocation = 1 && I.planned_index invocation = 0 then Some source else None
+  in
+  with_gate ~occurrence_for ~redact_text:mask_for_approval ~timeout_sec:5.0
     (fun ~clock ~registry ~events ~gate ->
       let listed = ref [] in
       let answer =
@@ -266,7 +273,8 @@ let test_the_listing_carries_what_the_gate_published () =
       check texts "the published request carries the same three texts" !listed
         (drain events []
          |> List.filter_map (function
-              | Events.Tool_approval_requested { args; question; because; _ } ->
+              | Events.Tool_approval_requested { occurrence; args; question; because; _ } ->
+                  check bool "redaction preserves the planned occurrence" true (occurrence = Some source);
                   Some (args, question, because)
               | _ -> None)))
 
@@ -315,7 +323,7 @@ let test_unbounded_wait_stays_open_without_timer () =
       let events = Events.create () in
       let wait_sec = ref None in
       let gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry
+        Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry
           ~late_approvals:late
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> !wait_sec)

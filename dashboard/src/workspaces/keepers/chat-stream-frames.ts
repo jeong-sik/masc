@@ -74,6 +74,7 @@ export interface StreamKeeperChatCallbacks {
   }) => void
   readonly onToolApprovalRequested?: (info: {
     readonly approvalId: string
+    readonly streamKey?: string
     readonly toolCallId?: string
     readonly toolName: string
     readonly args?: string

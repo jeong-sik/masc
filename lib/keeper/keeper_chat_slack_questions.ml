@@ -176,6 +176,7 @@ let settle t ~approval_id (outcome : Keeper_chat_events.approval_settlement) =
        | Keeper_chat_events.Remembered_approve
        | Keeper_chat_events.Remembered_deny
        | Keeper_chat_events.Remembered_withheld
+       | Keeper_chat_events.Stopped_after_approval _
        | Keeper_chat_events.Displaced
        | Keeper_chat_events.Cancelled
        | Keeper_chat_events.Failed -> Slack_tool_approval.take_prompt ~approval_id)

@@ -51,7 +51,7 @@ let with_gate f =
       let late = Late.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
+        Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05)
       in
@@ -394,7 +394,7 @@ let test_slack_answer_requires_the_original_registration_after_restart () =
   with_slack_owner @@ fun ~bot:_ ~registration:original ~reviewer ->
   let replacement = String.make 64 'b' in
   let gate store origin =
-    Gate.create ~origin ~registry:(Registry.create ()) ~late_approvals:store
+    Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry:(Registry.create ()) ~late_approvals:store
       ~redact_text:Fun.id ~publish:(Events.publish events)
       ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.01)
   in
@@ -540,7 +540,7 @@ let test_spent_decision ~phase ~answer () =
     end
   in
   let origin = Gate.Slack { registration = Some registration; authorize } in
-  let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
+  let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
       ~publish:(Events.publish events) ~clock ~base_path ~keeper_name:keeper
       ~timeout_sec:(fun () -> Some 0.05) in
   let run () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input:args) in
@@ -578,40 +578,94 @@ let test_spent_decision ~phase ~answer () =
     (List.for_all (fun row -> row |> member "approval_id" |> to_string <> approval_id) rows)
 
 let test_slack_permission_changes_during_approval () =
-  Eio_main.run @@ fun env ->
-  let clock = Eio.Stdenv.clock env and tool_name = "Edit" and input = edit_input "lib/a.ml" in
-  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
-  let run remembered =
-    let allowed = ref true and registry = Registry.create () and late = Late.create () in
-    let origin = Gate.Slack {registration = Some registration; authorize = (fun () -> !allowed)} in
-    if remembered then begin
-      Late.note_timed_out late ~base_path:workspace ~keeper_name:keeper
-        ~tool_call_id:"old" ~approval_id:"old" ~tool_name ~args:input
+  let module A = Masc.External_activity in
+  let tool_name = "Edit" and input = edit_input "lib/a.ml" in
+  let run source change =
+    with_journal @@ fun ~clock ~journal:_ ~make ~remove:_ ~base_path ->
+    with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
+    let allowed = ref true and registry = Registry.create () and late = make () in
+    let checking, wake = Eio.Promise.create () in
+    let authorize () =
+      if !allowed then true
+      else if change = `Fail then raise Exit
+      else if change = `Cancel then begin
+        Eio.Promise.resolve wake ();
+        Eio.Fiber.await_cancel ()
+      end
+      else false
+    in
+    let origin = Gate.Slack {registration = Some registration; authorize} in
+    if source = Events.Stored_answer then begin
+      let approval_id = Random_id.uuid_v7 () in
+      Late.note_timed_out late ~base_path ~keeper_name:keeper
+        ~tool_call_id:"old" ~approval_id ~tool_name ~args:input
         ~slack_registration:registration ~slack_owner_registration:registration ();
       check remember_outcome "the owner records the original decision"
         (Late.Remembered {tool_name})
-        (Late.remember_late late ~base_path:workspace ~keeper_name:keeper
-          ~tool_call_id:"old" ~approval_id:"old" ~reviewer ~actor:"slack:U0OWNER" Registry.Approve ())
+        (Late.remember_late late ~base_path ~keeper_name:keeper
+          ~tool_call_id:"old" ~approval_id ~reviewer ~actor:"slack:U0OWNER" Registry.Approve ())
     end;
+    let opened = ref None and seen = ref [] in
     let publish = function
       | Events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
-        if remembered then allowed := false
-        else check bool "the live waiter was settled" true
-            (Registry.settle registry ~base_path:workspace ~keeper_name:keeper
-              ~reviewer ~tool_call_id ~approval_id Registry.Approve)
-      | Events.Tool_approval_settled _ -> allowed := false
+        opened := Some approval_id;
+        if source = Events.Live_answer then
+          check bool "the live waiter was settled" true
+            (Registry.settle registry ~base_path ~keeper_name:keeper
+              ~reviewer ~tool_call_id ~approval_id Registry.Approve);
+        if change = `Before then allowed := false
+      | Events.Tool_approval_settled { approval_id; outcome; _ } ->
+        seen := (approval_id, outcome) :: !seen;
+        if outcome = Events.approved source then begin
+          allowed := false;
+          if change = `Timeout then
+            Slack_apps.upsert_keeper_app ~keeper_name:keeper
+              (Slack_apps.Starting { bot_token = "xoxb-fixture" })
+        end
       | _ -> ()
     in
-    let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
-        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05) in
-    check approval "a revoked approval cannot reach the tool" Agent_core.Hooks.Denied
-      (gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input));
+    let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
+        ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05) in
+    let call () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input) in
+    let reason =
+      match change with
+      | `Timeout ->
+        check approval "the permission check expired" Agent_core.Hooks.Timed_out (call ());
+        Events.Recheck_timed_out
+      | `Fail ->
+        check_raises "verification failure propagates" Exit (fun () -> ignore (call ()));
+        Events.Recheck_failed
+      | `Cancel ->
+        let cancelled = ref false in
+        Eio.Fiber.first
+          (fun () ->
+            match call () with
+            | _ -> fail "verification was not cancelled"
+            | exception (Eio.Cancel.Cancelled _ as exn) -> cancelled := true; raise exn)
+          (fun () -> Eio.Promise.await checking);
+        check bool "cancellation propagates even after approval" true !cancelled;
+        Events.Recheck_cancelled
+      | `Before | `After ->
+        check approval "a revoked approval cannot reach the tool" Agent_core.Hooks.Denied (call ());
+        Events.Recheck_denied
+    in
+    let id = Option.get !opened and stop = Events.Stopped_after_approval (source, reason) in
+    let prior = if change = `Before then [] else [id, Events.approved source] in
+    check bool "stop refines only the same approval, without another question" true
+      (!seen = (id, stop) :: prior && Registry.pending registry = []);
     check bool "the revoked decision is never reinserted" true
-      (Late.take late ~base_path:workspace ~keeper_name:keeper ~tool_name
-         ~args:input ~slack_registration:registration () = None)
+      (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name
+         ~args:input ~slack_registration:registration () = None);
+    let open Yojson.Safe.Util in
+    let readers = [Option.get (A.keeper keeper)] in
+    let rows = Result.get_ok (A.settlements ~base_path ~readers ~before:None) |> member "entries" |> to_list in
+    check (list (pair string string)) "history shows one stopped decision for this request"
+      [id, Events.approval_settlement_to_string stop]
+      (List.map (fun row -> row |> member "approval_id" |> to_string, row |> member "outcome" |> to_string) rows)
   in
-  run true;
-  run false
+  run Events.Stored_answer `Before;
+  List.iter (fun source -> List.iter (run source) [`After; `Timeout; `Fail; `Cancel])
+    [Events.Live_answer; Events.Stored_answer]
 
 let test_an_ask_that_timed_out_long_ago_cannot_be_answered () =
   with_gate (fun ~clock:_ ~late ~events:_ ~gate:_ ->
@@ -730,7 +784,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       (* Same store, another keeper's gate: the identity carries the keeper
          name, so the identical call from somebody else is asked about. *)
       let other_gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
+        Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
           ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(fun () -> Some 0.05)
       in
@@ -1423,7 +1477,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let registry = Registry.create () in
       let attempted = Events.create () in
       let held_during_publication = ref [] in
-      let gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
+      let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
         ~publish:(fun event ->
           Events.publish attempted event;
           held_during_publication :=
@@ -1455,7 +1509,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       check (list string) "publication failure neither reinserts nor acknowledges the decision"
         ["note_timed_out"; "remember_late"; "consume"; "deliver"] ops;
       let events = Events.create () in
-      let retry_gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
+      let retry_gate = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
         ~timeout_sec:(fun () -> Some 0.05) in
       let retry = retry_gate.Gate.tool_approval

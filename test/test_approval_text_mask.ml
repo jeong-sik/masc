@@ -325,7 +325,7 @@ let test_every_place_shows_the_next_line () =
   (match
      Events.public_content ~redact_text
        (Events.Tool_approval_requested
-          { tool_call_id = "c"; approval_id = "a"; tool_call_name = "Execute"; args
+          { occurrence = None; tool_call_id = "c"; approval_id = "a"; tool_call_name = "Execute"; args
           ; question = "Run curl -H 'Cookie: abc' h; ./run.sh?"; because = "" })
    with
    | Events.Tool_approval_requested event ->

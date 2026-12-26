@@ -224,6 +224,7 @@ let approval_gate turn ~clock ~continuation_channel =
     ~create:(fun () ->
       let keeper_name = keeper_name turn in
       Keeper_tool_approval_gate.create
+        ~occurrence_for:(Keeper_turn_stream.tool_occurrence turn.stream)
         ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())

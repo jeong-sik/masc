@@ -342,16 +342,16 @@ let keeper_chat_event_to_json event =
          "completion", Runtime_native_tools.completion_to_json completion ]
        @ json_opt "tool_call_id" (Option.map (fun value -> `String value) tool.tool_call_id)
        @ json_opt "tool_call_name" (Option.map (fun value -> `String value) tool.tool_call_name))
-  | Tool_approval_requested { tool_call_id; approval_id; tool_call_name; args; question; because } ->
+  | Tool_approval_requested { occurrence; tool_call_id; approval_id; tool_call_name; args; question; because } ->
     type_tag
       "tool_approval_requested"
-      [ "approval_id", `String approval_id
+      ([ "approval_id", `String approval_id
       ; "tool_call_id", `String tool_call_id
       ; "tool_call_name", `String tool_call_name
       ; "args", `String args
       ; "question", `String question
       ; "because", `String because
-      ]
+      ] @ json_opt "occurrence" (Option.map occurrence_to_json occurrence))
   | Tool_approval_settled { tool_call_id; approval_id; outcome } ->
     type_tag
       "tool_approval_settled"
@@ -656,13 +656,19 @@ let keeper_chat_event_of_json json =
         | Some value -> Runtime_native_tools.completion_of_json value in
       Ok (Native_tool_end (tool, completion))
     | "tool_approval_requested" ->
+      let* occurrence =
+        match List.assoc_opt "occurrence" fields with
+        | None -> Ok None
+        | Some value -> Result.map Option.some (occurrence_of_json value)
+      in
       let* approval_id = optional_identity ~label:tag "approval_id" fields in
       let* approval_id =
         Option.to_result ~none:(tag ^ ": missing approval_id") approval_id
       in
       Ok
         (Tool_approval_requested
-           { approval_id
+           { occurrence
+           ; approval_id
            ; tool_call_id = json |> member "tool_call_id" |> to_string
            ; tool_call_name = json |> member "tool_call_name" |> to_string
            ; args = json |> member "args" |> to_string

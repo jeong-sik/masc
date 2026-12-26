@@ -184,21 +184,30 @@ let test_parallel_duplicate_ids_join_by_planned_occurrence () =
     (start ~index:1 ~tool_id:(Some "call-duplicate") ~tool_name:(Some "Write"));
   A.on_event t (stop ~index:1);
   A.on_event t (stop ~index:0);
+  let approval index = A.planned_occurrence t ~tool_call_id:"call-duplicate" ~turn:0 ~planned_index:index in
+  check bool "an unsealed plan cannot associate an approval" true (Result.is_error (approval 0));
   seal_turn t [ 0; 1 ];
+  let before = A.to_tool_calls t in
+  let first = Result.get_ok (approval 0) and second = Result.get_ok (approval 1) in
+  check bool "same provider id has distinct approval coordinates" true (first <> second);
+  check bool "missing and conflicting coordinates never match a card" true
+    (Result.is_error (approval 2)
+     && Result.is_error (A.planned_occurrence t ~tool_call_id:"other" ~turn:0 ~planned_index:0));
+  check (list tool_call) "locating approvals does not record executions" before (A.to_tool_calls t);
   (* The second call may finish first. Planned occurrence, not provider id,
      selects its exact row. *)
   (match
-     record_execution_id ~planned_index:1 t ~tool_call_id:"call-duplicate"
+     A.record_execution_id ~planned_index:1 ~turn:0 t ~tool_call_id:"call-duplicate"
        ~execution_id:(Ids.Execution_id.of_string "exec-second")
    with
-   | Ok () -> ()
+   | Ok row -> check bool "only the second approval receives the first result" true (row = second)
    | Error detail -> fail detail);
   let first_execution = Ids.Execution_id.of_string "exec-first" in
   (match
-     record_execution_id ~planned_index:0 t ~tool_call_id:"call-duplicate"
+     A.record_execution_id ~planned_index:0 ~turn:0 t ~tool_call_id:"call-duplicate"
        ~execution_id:first_execution
    with
-   | Ok () -> ()
+   | Ok row -> check bool "the first approval receives its own result" true (row = first)
    | Error detail -> fail detail);
   check (list tool_call) "duplicate provider ids retain exact executions"
     [ { call_id = "call-duplicate"

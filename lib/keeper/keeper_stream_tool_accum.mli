@@ -102,6 +102,12 @@ val close_turn_without_sources : t -> turn:int -> (unit, string) result
     receipt remain delivery-only; Agent Core execution callbacks still fail
     explicitly rather than selecting by provider id or inferred ordinal. *)
 
+val planned_occurrence :
+  t -> tool_call_id:string -> turn:int -> planned_index:int ->
+  (Keeper_chat_events.tool_stream_occurrence, string) result
+(** Read the exact source of an admitted call without committing an execution.
+    Uses the same turn, plan, quarantine and correlation checks as the result. *)
+
 val record_execution_id :
   t ->
   tool_call_id:string ->

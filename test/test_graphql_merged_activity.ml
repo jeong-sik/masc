@@ -170,19 +170,30 @@ let test_only_an_approved_settlement_is_info () =
       ; (Answered_deny, "WARN")
       ; (Remembered_deny, "WARN")
       ; (Remembered_withheld, "WARN")
+      ; (Stopped_after_approval (Live_answer, Recheck_denied), "WARN")
+      ; (Stopped_after_approval (Stored_answer, Recheck_timed_out), "WARN")
+      ; (Stopped_after_approval (Live_answer, Recheck_cancelled), "WARN")
+      ; (Stopped_after_approval (Stored_answer, Recheck_failed), "WARN")
       ; (Timed_out, "WARN")
       ; (Displaced, "WARN")
       ; (Cancelled, "WARN")
       ; (Failed, "WARN")
       ]
   in
-  List.iter
-    (fun (settlement, _) ->
-      External_activity.observe_settlement ~base_path
-        ~owner:(External_activity.Keeper { name = keeper; principal })
-        ~approval_id:(word settlement) ~tool:"github_get_pr_info" ~asked_at:1.
-        ~at:2. settlement)
-    expected;
+  let observe ?(asked_at = 1.) ?(tool = "github_get_pr_info") for_request outcome =
+    External_activity.observe_settlement ~base_path
+      ~owner:(External_activity.Keeper { name = keeper; principal })
+      ~approval_id:(word for_request) ~tool ~asked_at ~at:2. outcome
+  in
+  List.iter (fun (settlement, _) -> observe settlement settlement) expected;
+  (* The log can replay out of order. A stale answer may not undo a
+     stop, and a mismatched correction may not change an approval. *)
+  let stop = Keeper_chat_events.Stopped_after_approval (Live_answer, Recheck_denied) in
+  observe stop Answered_approve;
+  observe Remembered_approve stop;
+  observe Answered_deny stop;
+  observe ~asked_at:0. Answered_approve stop;
+  observe ~tool:"other" Answered_approve stop;
   let res =
     exec_ok ~config ~reads_keeper:(fun _ -> true) ~authz_state
       (Printf.sprintf

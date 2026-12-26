@@ -652,14 +652,18 @@ export function findToolCallIndex(
   }
   if (id) {
     if (sk) {
-      // Only match by provider toolCallId when stream scopes don't conflict —
-      // prevents sequential IDs (`call_0`) from colliding across tool rounds.
-      const byId = list.findIndex(
-        (t) => t.id === id && (!t.streamKey || t.streamKey === sk),
-      )
-      if (byId >= 0) return byId
+      // Only one unscoped, non-approval row can adopt a stream key.
+      // Reused provider ids cannot order parallel results.
+      let candidate = -1
+      for (let i = 0; i < list.length; i += 1) {
+        const cur = list[i]!
+        if (cur.id !== id || cur.streamKey || cur.approval) continue
+        if (candidate >= 0) return -1
+        candidate = i
+      }
+      return candidate
     } else {
-      // Without a streamKey (e.g. approval events), scan backwards preferring
+      // Without a streamKey (e.g. attachment events), scan backwards preferring
       // an in-flight card over an earlier already-settled round with the same
       // sequential provider ID (`call_0`).
       let latestMatch = -1

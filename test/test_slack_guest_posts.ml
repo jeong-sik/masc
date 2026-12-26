@@ -395,7 +395,7 @@ let approval ~clock ~late_approvals keeper conversation ~answer =
     | _ -> ()
   in
   let gate =
-    Approval.create ~origin:(Approval.origin_of_channel ~keeper_name conversation)
+    Approval.create ~occurrence_for:(Fun.const None) ~origin:(Approval.origin_of_channel ~keeper_name conversation)
       ~registry ~late_approvals ~publish ~redact_text:Fun.id ~clock ~base_path ~keeper_name
       ~timeout_sec:(fun () -> Some 0.)
   in
@@ -495,7 +495,8 @@ let guest_late_approval_rechecks_the_grant_on_retry () =
       None)
     in
     check bool "revocation while publishing the retry cancels the effect" true
-      (result = (Agent_core.Hooks.Denied, Some Keeper_chat_events.Cancelled)))
+      (result = (Agent_core.Hooks.Denied,
+                 Some (Keeper_chat_events.Stopped_after_approval (Stored_answer, Recheck_denied)))))
 ;;
 
 (* The external effect Gate is independent from the tool question above.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A local install puts one build into the prefix and declares its browser Add-on."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -1136,6 +1137,43 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/masc_exec_ssh_bootstrap.exe",
                                          "./bin/masc_addon_worker.exe",
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
+
+    def test_dune_local_shares_the_host_even_with_an_install_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            home = root / "home"
+            tools = home / ".local/bin"
+            tools.mkdir(parents=True)
+            env = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(home),
+                       MASC_DUNE_LOCK_HELD="1", MASC_OPAM_READ_LEASE_HELD="1",
+                       MASC_SKIP_DEPS_CHECK="1", MASC_SKIP_OCAML_VERSION_CHECK="1")
+            child = root / "launched"
+            executable(root / "dune", 'run >> launched\nprintf "%s\\n" "$@" > argv\nexit 17')
+            gate = executable(tools / "agent-check", 'request >> requests\nexit 75')
+
+            def invoke(*args: str, **settings: str) -> int:
+                return subprocess.run(
+                    ["bash", str(REPO / "scripts/dune-local.sh"), *args],
+                    cwd=root, env={**env, **settings}, capture_output=True, timeout=10,
+                ).returncode
+
+            self.assertEqual(invoke("build", MASC_DUNE_DRY_RUN="1"), 0)
+            with (root / "worktree.lock").open("wb") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.assertEqual(invoke("build", MASC_DUNE_LOCK_HELD="0",
+                                        DUNE_LOCAL_LOCK=held.name), 75)
+            self.assertFalse((root / "requests").exists())
+            for command in ("build", "test", "runtest", "exec"):
+                self.assertEqual(invoke("--root", ".", command), 75)
+            self.assertFalse(child.exists())
+
+            gate.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 64\nshift\nexec "$@"\n')
+            args = ["build", "--root", ".", "target with spaces"]
+            self.assertEqual(invoke(*args), 17)
+            self.assertEqual((root / "argv").read_text().splitlines(), args)
+            gate.write_text("#!/bin/sh\nexit 75\n")
+            self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="github-hosted"), 17)
+            self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="self-hosted"), 75)
 
     def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):
         # A free host lock cannot rule out an active build in the Docker VM.

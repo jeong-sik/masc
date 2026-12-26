@@ -160,6 +160,68 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
 })
 
+it('plays the TAB entry on its chosen string, loops the duplicated bar and saves the same notes after a change of view', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const guitar = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [] }
+  const { host, field, files, asked, command } = await studio({ id: 'guitar', title: 'Etude', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [guitar] }, 'Guitar')
+  const tool = (id: string) => host.querySelector<HTMLButtonElement>('[data-tool=' + id + ']')!
+  const key = (key: string) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  field('scoreView').click()
+  key('ArrowDown')
+  key('5')
+  key('Enter')
+  key('r')
+  key('7')
+  key('Enter')
+  field('profile').value = 'score'
+  field('profile').dispatchEvent(new Event('change'))
+  tool('duplicate').click()
+  tool('loop').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => n.pitch)).toEqual([64, 66, 64, 66]))
+  expect(asked.find(order => order.how === 'play')).toMatchObject({
+    tick: 1920, wish: { repeat: { startTick: 1920, endTick: 3840 } },
+  })
+  field('stop').click()
+  field('rollView').click()
+  tool('octDown').click()
+  field('undo').click()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', revision: 'r1',
+    parts: [expect.objectContaining({ id: 'lead', notes: [
+      expect.objectContaining({ tick: 0, pitch: 64 }), expect.objectContaining({ tick: 240, pitch: 66 }),
+      expect.objectContaining({ tick: 1920, pitch: 64 }), expect.objectContaining({ tick: 2160, pitch: 66 }),
+    ] })],
+    sheet: expect.objectContaining({ staves: [expect.objectContaining({
+      id: 'lead', positions: expect.arrayContaining([expect.objectContaining({ string: 2 })]),
+    })] }),
+  })))
+})
+
+it('keeps the draft unchanged on an impossible fret and inserts the next note from the fretboard with the capo', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [] }
+  const { host, field, heard } = await studio({ id: 'study', title: 'Study', revision: 'r1', kind: 'phrase', midi,
+    ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part] }, 'Guitar')
+  field('scoreView').click()
+  for (const key of ['2', '5', 'Enter']) field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  expect(field('save').disabled).toBe(true)
+  const tuning = host.querySelector<HTMLDetailsElement>('[data-tool=settings]')!
+  tuning.open = true
+  const capo = host.querySelector<HTMLInputElement>('[data-tool=capo]')!
+  await vi.waitFor(() => expect(capo.value).toBe('0'))
+  capo.value = '2'
+  host.querySelector<HTMLFormElement>('[data-tool=stringsForm]')!.requestSubmit()
+  host.querySelector<HTMLDetailsElement>('.ms-composition')!.open = true
+  const played = () => host.querySelector<HTMLButtonElement>('[data-string="2"][data-fret="3"]')
+  await vi.waitFor(() => expect(played()).toBeTruthy())
+  host.querySelector<HTMLButtonElement>('[data-compose=write]')!.click()
+  played()!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([64]))
+})
+
 it('plays with Space wherever the last click was, but not from a text or a button that Tab went to', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { host, field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

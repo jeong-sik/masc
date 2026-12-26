@@ -46,6 +46,24 @@ test('the packaged command opens a Guitar Pro score', async t => {
 test('the packaged command answers a request it refuses', async t => {
   const { command } = await packaged(t)
   assert.equal(command({ op: 'no-such-command' }).ok, false)
+  assert.equal(command({ op: 'new', instrument: 'unknown', title: 'Not created' }).ok, false)
+  assert.deepEqual(value(command({ op: 'list' })).projects, [])
+})
+
+test('Studio without node_modules exports a draft, opens it as GP and keeps the source separate', async t => {
+  const { command } = await packaged(t)
+  const first = value(command({ op: 'new', title: '기타 / 1', instrument: 'guitar' }))
+  const note = { id: 'a', pitch: 64, tick: 0, duration: first.ppq, velocity: 80 }
+  const parts = [{ ...first.parts[0], notes: [note] }]
+  const file = value(command({ op: 'export', id: first.id, revision: first.revision, format: 'gp', parts }))
+  assert.equal(file.name, '기타 - 1.gp')
+  const copy = value(command({ op: 'import', ...file }))
+  assert.equal(copy.kind, 'gp')
+  assert.deepEqual(copy.tracks.flatMap(track => track.notes.map(n => [n.pitch, n.tick, n.duration])), [[64, 0, copy.ppq]])
+  assert.equal(value(command({ op: 'export', id: copy.id, format: 'original' })).data, file.data)
+  const saved = value(command({ op: 'open', id: first.id }))
+  assert.equal(saved.revision, first.revision)
+  assert.deepEqual(saved.parts[0].notes, [])
 })
 
 test("the packaged worker's program reads the songs that the command wrote", async t => {

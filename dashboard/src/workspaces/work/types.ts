@@ -1,3 +1,4 @@
+import type { LaneAddonAskRow } from '../runtime/types'
 import type { PortraitSlot } from '../../lib/keeper-portrait'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
@@ -1028,6 +1029,7 @@ export interface OpenInboxRequest {
  *  and null when its row carries no time to count from. */
 export type InboxEntry =
   | { readonly kind: 'tool_approval'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ToolApprovalWait }
+  | { readonly kind: 'addon_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: LaneAddonAskRow }
   | { readonly kind: 'keeper_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: KeeperAskItem }
   | { readonly kind: 'addon_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: LaneAddonAskRow }
   | { readonly kind: 'channel_gate'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: GatePendingItem }

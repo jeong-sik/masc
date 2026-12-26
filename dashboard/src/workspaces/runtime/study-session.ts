@@ -31,6 +31,12 @@ sessionEpoch.subscribe(() => {
 })
 
 export function openQuestion(ask: LaneAddonAskRow) {
+  const key = addonAskKey(ask)
+  if (deferredAsks.peek().has(key)) {
+    const next = new Set(deferredAsks.peek())
+    next.delete(key)
+    deferredAsks.value = next
+  }
   studyWindow.value = { kind: 'question', ask }
 }
 

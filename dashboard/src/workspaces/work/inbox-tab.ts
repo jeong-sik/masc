@@ -1,9 +1,8 @@
 /**
  * `2 Work > Unified Inbox` Tab (`inbox-tab.ts`)
  *
- * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper Asks,
- *   the questions of installed Add-ons, Channel Gate, Goal Confirmations and failed schedule dispatches,
- *   with the 24h decisions log (`DataTable`). An Add-on's question is answered where its row leads.
+ * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper and Add-on Asks,
+ *   Channel Gate, Goal Confirmations and failed schedule dispatches, with the 24h decisions log (`DataTable`).
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
  * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
  *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
@@ -16,6 +15,8 @@
  */
 
 import { html } from '../../lib/html'
+import { ADDON_ASKS_KEY, addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../../api/addon-asks'
+import { StudyInvite } from '../runtime/study-invite'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { useSettled } from '../../lib/settled-press'
@@ -46,6 +47,7 @@ import {
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   isEpochCurrent,
   sessionEpoch,
   type AuthSession,
@@ -143,6 +145,7 @@ type InboxFilter = 'all' | InboxSource | 'audit'
 const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'addon_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
 // One array for every render: the load and the effects below are keyed on which sources a
 // session may read, and a new empty array each render would start them again without end.
+const memberInboxSources = allInboxSources.filter((source) => source !== 'addon_ask')
 const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
 
@@ -579,6 +582,7 @@ async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalI
  * server's `tool_approval_waits` or `keeper_asks` notice follows every change, the Shell's decisions included.
  */
 const inboxReads = {
+  addon_ask: { key: ADDON_ASKS_KEY, label: 'Add-on 질문' },
   tool_approval: {
     key: 'work:inbox:tool-approvals',
     label: '도구 승인',
@@ -663,7 +667,7 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
 const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
   tool_approval: ['tool_approvals'],
   keeper_ask: ['keeper_asks'],
-  addon_ask: ['lane_addon_asks'],
+  addon_ask: [], // One shared watchAddonAsks subscription with the shell and installation view.
   channel_gate: ['gate_queue', 'gate_policy'],
   goal_confirmation: ['goals'],
   schedule_failure: ['schedules'],
@@ -704,9 +708,25 @@ function inboxEntryId(entry: InboxEntry): string {
   }
 }
 
+function inboxSummary(entry: InboxEntry) {
+  switch (entry.kind) {
+    case 'tool_approval':
+      return { badgeLabel: '도구 승인', title: `${entry.item.tool} — ${entry.item.question || '도구 실행 승인'}`, keeper: entry.item.keeper }
+    case 'keeper_ask':
+      return { badgeLabel: 'Keeper 질문', title: entry.item.questions[0]?.header ?? entry.item.askId, keeper: entry.item.keeper }
+    case 'addon_ask':
+      return { badgeLabel: entry.item.study ? '퀴즈' : 'Add-on 질문', title: entry.item.title, keeper: null }
+    case 'channel_gate':
+      return { badgeLabel: '채널 Gate', title: `${heldToolName(entry.item)} · ${gateRowPhase(entry.item).label}`, keeper: entry.item.keeper }
+    case 'goal_confirmation':
+      return { badgeLabel: 'Goal 확인', title: entry.goal.title, keeper: 'verifier' }
+    case 'schedule_failure':
+      return { badgeLabel: '예약 실패', title: `${entry.item.scheduleId} — ${entry.item.error}`, keeper: 'schedule_runner' }
+  }
+}
+
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
-  // The Add-ons tab and the screens of the Add-ons show the same questions from the same entry.
-  if (source === 'addon_ask') return readLaneAddonAsks(reason)
+  if (source === 'addon_ask') return loadAddonAsks(reason)
   const read = inboxReads[source]
   // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
   // list read again when the Inbox opens.
@@ -742,6 +762,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'keeper_ask':
       return entry.item.viewerCanAnswer
     case 'addon_ask':
+      return canManageWorkspaceContent(session)
     case 'channel_gate':
     case 'goal_confirmation':
     case 'schedule_failure':
@@ -776,6 +797,12 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.argsPreview,
         'tool approval',
         '도구 승인',
+      ], normalizedSearch)
+    case 'addon_ask':
+      return matchesSearchText([
+        entry.item.title, entry.item.ask_id, entry.item.declaration_id, entry.item.context, entry.item.keeper?.name,
+        'Add-on 질문', entry.item.study && '퀴즈',
+        ...entry.item.questions.flatMap((q) => [q.header, q.prompt, ...q.choices.map((choice) => choice.label)]),
       ], normalizedSearch)
     case 'keeper_ask':
       return matchesSearchText([
@@ -860,8 +887,8 @@ const GATE_REJECT_REASON_ID = 'gate-reject-reason'
 /** What the Inbox says over an item that left its list while it was open. */
 function overText(entry: InboxEntry, decisions: readonly GateResolvedAuditRow[]): string {
   switch (entry.kind) {
-    case 'keeper_ask':
-    case 'addon_ask': return ASK_OVER
+    case 'addon_ask':
+    case 'keeper_ask': return ASK_OVER
     case 'schedule_failure': return '이제 목록에 없는 실패입니다.'
     case 'channel_gate': return decisions.some(({ id }) => id === entry.item.id)
       ? '이미 끝난 요청입니다. 결과는 「24시간 결정」에 있습니다.'
@@ -891,24 +918,27 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const canDecideAdmin = canAccessAdmin(session)
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
-  const availableSources = canReadMember ? allInboxSources : noInboxSources
+  const operator = canManageWorkspaceContent(session)
+  const availableSources = operator ? allInboxSources : canReadMember ? memberInboxSources : noInboxSources
+  const addonObs = addonAsks.value
   const approvalsObs = resourceCache.observeKeepingLastValue<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observeKeepingLastValue<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
   const addonAsksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(inboxReads.addon_ask.key).value
   const gateObs = resourceCache.observeKeepingLastValue<InboxGatePayload>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observeKeepingLastValue<GoalItem[]>(inboxReads.goal_confirmation.key).value
   const scheduleFailuresObs = resourceCache.observeKeepingLastValue<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
-  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, addon_ask: addonAsksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
+  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, addon_ask: addonObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
   const lateReads = {
     tool_approval: useLateRead(approvalsObs),
     keeper_ask: useLateRead(asksObs),
-    addon_ask: useLateRead(addonAsksObs),
+    addon_ask: useLateRead(addonObs),
     channel_gate: useLateRead(gateObs),
     goal_confirmation: useLateRead(goalsObs),
     schedule_failure: useLateRead(scheduleFailuresObs),
   }
   const gate = canReadMember && gateObs.kind === 'value' ? gateObs.data : null
   const approvals = canReadMember && approvalsObs.kind === 'value' ? approvalsObs.data : emptyRows
+  const installationAsks = operator && addonObs.kind === 'value' ? addonObs.data.asks : emptyRows
   const asks = canReadMember && asksObs.kind === 'value' ? asksObs.data : emptyRows
   const addonAsks = canReadMember && addonAsksObs.kind === 'value' ? addonAsksObs.data.asks : emptyRows
   const placeOfAddonAsk = useAddonAskPlaces(addonAsks)
@@ -919,14 +949,15 @@ export function InboxTab(props: WorkspaceViewProps) {
   const current: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isCurrent(approvalsObs),
     keeper_ask: canReadMember && isCurrent(asksObs),
-    addon_ask: canReadMember && isCurrent(addonAsksObs),
+    addon_ask: operator && isCurrent(addonObs),
     channel_gate: canReadMember && isCurrent(gateObs, gate?.queueError),
     goal_confirmation: canReadMember && isCurrent(goalsObs),
     schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
-  const linkedSource = canReadMember && props.entityId ? linkedInboxSource(props.route.query.source) : null
+  const sourceFromLink = props.entityId ? linkedInboxSource(props.route.query.source) : null
+  const linkedSource = sourceFromLink && availableSources.includes(sourceFromLink) ? sourceFromLink : null
   const linkedKey = linkedSource ? `${keyPrefixBySource[linkedSource]}:${props.entityId}` : null
   const filter = linkedSource ?? requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
@@ -945,7 +976,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     stale: {
       tool_approval: isStaleValue(approvalsObs),
       keeper_ask: isStaleValue(asksObs),
-      addon_ask: isStaleValue(addonAsksObs),
+      addon_ask: isStaleValue(addonObs),
       channel_gate: isStaleValue(gateObs),
       goal_confirmation: isStaleValue(goalsObs),
       schedule_failure: isStaleValue(scheduleFailuresObs),
@@ -956,7 +987,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const shown: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isShown(approvalsObs, doubted('tool_approval', approvalsObs)),
     keeper_ask: canReadMember && isShown(asksObs, doubted('keeper_ask', asksObs)),
-    addon_ask: canReadMember && isShown(addonAsksObs, doubted('addon_ask', addonAsksObs)),
+    addon_ask: operator && isShown(addonObs, doubted('addon_ask', addonObs)),
     channel_gate: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.queueError),
     goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs)),
     schedule_failure: canReadMember && isShown(scheduleFailuresObs, doubted('schedule_failure', scheduleFailuresObs)),
@@ -1019,7 +1050,8 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [loadInbox])
   useEffect(() => {
     if (filterCurrent) markViewSynced()
-  }, [filter, filterCurrent, approvalsObs, asksObs, addonAsksObs, gateObs, goalsObs])
+  }, [filter, filterCurrent, approvalsObs, asksObs, addonObs, gateObs, goalsObs])
+  useEffect(() => operator ? watchAddonAsks() : undefined, [operator, epoch])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -1070,7 +1102,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     for (const item of asks) {
       list.push({ kind: 'keeper_ask', key: `ask:${item.askId}`, waitingSinceMs: waitingSinceAskedAt(item.askedAt), item })
     }
-    for (const item of addonAsks) {
+    for (const item of installationAsks) {
       list.push({ kind: 'addon_ask', key: `addon:${addonAskKey(item)}`, waitingSinceMs: waitingSinceAskedAt(item.asked_at), item })
     }
     for (const item of gates) {
@@ -1086,7 +1118,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       })
     }
     return orderByWait(list)
-  }, [approvals, asks, addonAsks, gates, goals, scheduleFailures, gateReadAtMs])
+  }, [approvals, asks, installationAsks, gates, goals, scheduleFailures, gateReadAtMs])
   const recorded = recordedAsks.value
   const entries = useMemo(
     () => readEntries.filter((entry) => !decided.has(entry.key) && !(entry.kind === 'keeper_ask' && recorded.has(entry.item.askId))),
@@ -1489,7 +1521,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'all', label: '전체 대기', count: entries.length, ready: allShown },
     { id: 'tool_approval', label: '도구 승인', count: countOf('tool_approval'), ready: shown.tool_approval },
     { id: 'keeper_ask', label: 'Keeper 질문', count: countOf('keeper_ask'), ready: shown.keeper_ask },
-    { id: 'addon_ask', label: 'Add-on 질문', count: countOf('addon_ask'), ready: shown.addon_ask },
+    ...(operator ? [{ id: 'addon_ask' as const, label: 'Add-on 질문', count: countOf('addon_ask'), ready: shown.addon_ask }] : []),
     { id: 'channel_gate', label: '채널 게이트', count: countOf('channel_gate'), ready: shown.channel_gate },
     { id: 'goal_confirmation', label: '목표 확정', count: countOf('goal_confirmation'), ready: shown.goal_confirmation },
     { id: 'schedule_failure', label: '예약 실패', count: countOf('schedule_failure'), ready: shown.schedule_failure },
@@ -1642,36 +1674,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ? '검색 조건에 맞는 항목이 없습니다.'
           : '처리가 필요한 항목이 없습니다.'}</span></div>`}
         renderItem=${(entry: InboxEntry) => {
-          if (entry.kind === 'addon_ask') {
-            return html`<${AddonAskRow} entry=${entry} place=${placeOfAddonAsk(entry.item)} selected=${selectedKey === entry.key} onGo=${props.onNavigate} />`
-          }
-          const badgeLabel = entry.kind === 'tool_approval'
-            ? '도구 승인'
-            : entry.kind === 'keeper_ask'
-              ? 'Keeper 질문'
-              : entry.kind === 'channel_gate'
-                ? '채널 Gate'
-                : entry.kind === 'goal_confirmation'
-                  ? 'Goal 확인'
-                  : '예약 실패'
-          const title = entry.kind === 'tool_approval'
-            ? `${entry.item.tool} — ${entry.item.question || '도구 실행 승인'}`
-            : entry.kind === 'keeper_ask'
-              ? entry.item.questions[0]?.header ?? entry.item.askId
-              : entry.kind === 'channel_gate'
-                ? `${heldToolName(entry.item)} · ${gateRowPhase(entry.item).label}`
-                : entry.kind === 'goal_confirmation'
-                  ? entry.goal.title
-                  : `${entry.item.scheduleId} — ${entry.item.error}`
-          const keeper = entry.kind === 'tool_approval'
-            ? entry.item.keeper
-            : entry.kind === 'keeper_ask'
-              ? entry.item.keeper
-              : entry.kind === 'channel_gate'
-                ? entry.item.keeper
-                : entry.kind === 'goal_confirmation'
-                  ? 'verifier'
-                  : 'schedule_runner'
+          const { badgeLabel, title, keeper } = inboxSummary(entry)
           return html`
             <button
               type="button"
@@ -1685,7 +1688,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
               </div>
               <div className="wk-row-meta">
-                <${KeeperBadge} id=${keeper} />
+                ${entry.kind === 'addon_ask' ? entry.item.declaration_id : html`<${KeeperBadge} id=${keeper} />`}
                 <${QueueWait} entry=${entry} />
               </div>
             </button>
@@ -1749,12 +1752,9 @@ export function InboxTab(props: WorkspaceViewProps) {
             <//>`}
           `}
 
-          ${selectedEntry.kind === 'addon_ask' && html`
-            <${AddonAskDetail}
-              ask=${selectedEntry.item} place=${placeOfAddonAsk(selectedEntry.item)} headingRef=${headingRef} isOver=${isOver}
-            />
+          ${operator && selectedEntry.kind === 'addon_ask' && html`
+            <${StudyInvite} ask=${selectedEntry.item} headingRef=${headingRef} disabled=${actionDisabled || isOver || !current.addon_ask} />
           `}
-
           ${selectedEntry.kind === 'keeper_ask' && html`
             <${InboxAsk}
               key=${selectedEntry.key}

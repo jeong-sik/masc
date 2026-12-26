@@ -66,6 +66,7 @@ import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonAskCard } from './addon-asks'
+import { StudyInvite } from './study-invite'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -2036,7 +2037,37 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
-      ${!asksOfAddress && asksPanel}
+      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
+        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
+          <div className="wka-h">
+            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
+          </div>
+          ${scopedAsks.visible.map((ask) => {
+            const key = addonAskKey(ask)
+            if (ask.study && isAdmin) return html`
+              <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
+            `
+            return html`
+              <${AddonAskCard}
+                key=${key}
+                ask=${ask}
+                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
+                isAdmin=${isAdmin}
+                canAnswer=${canAdminAddons}
+                sending=${sendingAsks.has(key)}
+                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
+                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+              />
+            `
+          })}
+          ${scopedAsks.otherCount > 0 && html`
+            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
+            </div>
+          `}
+        </div>
+      `}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>

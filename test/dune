@@ -3709,14 +3709,22 @@
 
 (test
  (name test_keeper_vision_tool)
- (modules test_keeper_vision_tool)
- (libraries browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
+ (modules
+   test_keeper_vision_tool
+   test_keeper_vision_tool_browser
+   test_keeper_vision_tool_eviction
+   test_keeper_vision_tool_failover
+   test_keeper_vision_tool_fixture
+   test_keeper_vision_tool_native_image
+   test_keeper_vision_tool_request
+   test_keeper_vision_tool_standing)
+ (libraries alcotest browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
  (deps ../bin/masc_native_addon_launcher.exe (source_tree %{workspace_root}/config/prompts)))
 
 (rule
  (alias runtest-browser-native-screenshot)
  (deps ../bin/masc_native_addon_launcher.exe)
- (action (run %{exe:test_keeper_vision_tool.exe} --browser-screenshot)))
+ (action (run %{exe:test_keeper_vision_tool.exe} test "browser screenshot")))
 
 (test
  (name test_keeper_image_dimensions)

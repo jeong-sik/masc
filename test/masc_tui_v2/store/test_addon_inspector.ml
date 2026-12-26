@@ -338,9 +338,14 @@ let test_inactive_removal () =
   let file = {disabled with source_path = "/config/choice.toml"; source_revision = revision} in
   let identity = Wire_addon_impact.target file in
   let initial_read session = fst (load (initial session) [file; active]) in
-  let reader, _ = press (initial_read Rbac.worker_session) "x" in
-  Alcotest.(check bool) "a reader cannot open file removal" true (Option.is_none reader.inline_modal);
+  List.iter (fun key ->
+    let reader, _ = press (initial_read Rbac.worker_session) key in
+    Alcotest.(check bool) "a reader cannot open file removal" true (Option.is_none reader.inline_modal))
+    ["x"; "d"];
   let opening, reads = press (initial_read Rbac.admin_session) "x" in
+  let by_delete, _ = press (initial_read Rbac.admin_session) "d" in
+  Alcotest.(check bool) "the two shortcuts refer to the same selected file" true
+    (Nav.equal_inline_action_kind (modal opening).kind (modal by_delete).kind);
   Alcotest.(check bool) "opening only refreshes the selected connections" true
     (has opening (Cmd.Get_addon_impact identity) reads && not (modal opening).submitting);
   let submit screen text =
@@ -355,7 +360,9 @@ let test_inactive_removal () =
   let shown, _ = reply opening (Msg.Reply_addon_impact
     {target = identity; started_at = now; result = Ok {complete = true; items = []}}) in
   refused shown "active";
-  refused {shown with auth_session = Rbac.worker_session} file.id;
+  let demoted, posts = submit {shown with auth_session = Rbac.worker_session} file.id in
+  Alcotest.(check bool) "losing administrator access closes the form without a request" true
+    (posts = [] && Option.is_none demoted.inline_modal && Option.is_none demoted.nav.overlay);
   let replacement, _ = load shown [{file with source_revision = String.make 64 'e'}; active] in
   refused replacement file.id;
   let reactivated, _ = load shown [{file with enabled = true; application_kind = Starting}; active] in

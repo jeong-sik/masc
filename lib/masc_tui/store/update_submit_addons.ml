@@ -28,8 +28,6 @@ let attach (form : Form.t) =
 let detach (form : Form.t) ~target =
   let say ko en = Say.resolve form.m.lang (Say.make ~ko ~en) in
   let id = Nav.addon_removal_id target in
-  let* () = Form.require (Rbac.is_allowed form.m.auth_session Rbac.Admin_only)
-      (say "관리자만 등록을 해제할 수 있습니다." "Only an administrator can remove this Add-on.") in
   let* () = Form.require (String.equal (Form.text form "confirm_addon_detach") id)
       (say ("확인하려면 " ^ id ^ " 입력") ("Type " ^ id ^ " to confirm.")) in
   let* () = match target with

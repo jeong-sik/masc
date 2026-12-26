@@ -66,8 +66,9 @@ let string text : Yojson.Safe.t = `String text
 let tells played line = Eio.Stream.add played.says (Ok (Yojson.Safe.to_string (`Assoc line)))
 let answers played id answer = tells played [ "id", `Int id; "ok", answer ]
 
-let refuses played id why =
-  tells played [ "id", `Int id; "no", `Assoc [ "why", string why; "say", `List [ string ("it says " ^ why) ] ] ]
+let refuses ?say played id why =
+  let say = Option.value say ~default:("it says " ^ why) in
+  tells played [ "id", `Int id; "no", `Assoc [ "why", string why; "say", `List [ string say ] ] ]
 
 let ends played = Eio.Stream.add played.says (Error "it ended")
 

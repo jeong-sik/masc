@@ -72,6 +72,8 @@ let meant detail judged =
   group "meant by its author" (List.concat_map (fun (judged : Judge.judged) ->
       some detail most_places (List.map one judged.meant)) judged)
 
+(* What the engine noted breaks nothing, and still it stands before what is in
+   order: that a page has a large empty place is seen here or in the picture. *)
 let of_drawing detail (drawn : Protocol.drawn) =
   let judged = Judge.promises drawn in
   let of_the_house = List.filter (fun (judged : Judge.judged) -> judged.bound.house) judged in
@@ -80,25 +82,26 @@ let of_drawing detail (drawn : Protocol.drawn) =
   let of_its_own = broken own in
   [ sizes drawn ]
   @ group (Printf.sprintf "promises: %d of %d broken" (List.length of_its_own) (List.length own)) of_its_own
-  @ unbroken detail judged
   @ group "to fix" (broken of_the_house @ drawn.lacking)
-  @ meant detail judged
   @ drawn.notes
+  @ unbroken detail judged
+  @ meant detail judged
 
+(* What came out as it was meant to stands behind what somebody has to act on. *)
 let since detail ~parent (since : Judge.since) (drawn : Protocol.drawn) =
   let judged = Judge.promises drawn in
   let part title lines = group title (some detail most_changes lines) in
   group ("broken now, and not in " ^ parent) (List.concat_map (broken detail) since.newly)
-  @ part "you changed" since.asked
-  @ part "so" since.followed
+  @ group ("still broken, as in " ^ parent) (List.concat_map (broken_still detail) since.still)
+  @ group "to fix" drawn.lacking
   @ (match since.unasked with
       | [] -> [ "also, not asked for: nothing" ]
       | lines -> part "also, not asked for" lines)
-  @ part "the same" since.same
-  @ group ("still broken, as in " ^ parent) (List.concat_map (broken_still detail) since.still)
+  @ drawn.notes
   @ in_a_line "kept again" detail (List.map (fun (judged : Judge.judged) -> judged.bound.promise) since.mended)
+  @ part "so" since.followed
+  @ part "you changed" since.asked
+  @ part "the same" since.same
   @ [ sizes drawn ]
   @ unbroken detail judged
-  @ group "to fix" drawn.lacking
   @ meant detail judged
-  @ drawn.notes

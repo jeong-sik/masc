@@ -17,4 +17,5 @@ val has : t -> string -> bool
 
 val get : t -> string -> (string, string) result
 (** Bytes that are gone, or that are not what their name says, are an [Error].
-    It goes on after a word for them: "the page [is gone]". *)
+    It goes on after a word for them: "the page [is gone]". A Keeper may read it,
+    so what the disk says, which names folders of this machine, is in the log. *)

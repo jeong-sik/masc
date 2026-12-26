@@ -11,6 +11,7 @@ type detail =
 val of_drawing : detail -> Protocol.drawn -> string list
 
 val since : detail -> parent:string -> Judge.since -> Protocol.drawn -> string list
-(** What an edit did: what it broke, what came out otherwise and why, what is
-    the same, and what became of the promises that were broken before. Then how
-    the drawing is now. The text names the draft before. *)
+(** What an edit broke, what is still broken, what the page lacks, and what came
+    out otherwise that nobody asked for. Then what the engine noted, and what the
+    edit did as it was meant to. Then how the drawing is now. The text names the
+    draft before. *)

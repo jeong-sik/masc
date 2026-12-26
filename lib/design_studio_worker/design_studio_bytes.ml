@@ -34,4 +34,6 @@ let get kept wanted =
   | Ok (Some bytes) when String.equal (name bytes) wanted -> Ok bytes
   | Ok (Some _) -> Error "is not what was said"
   | Ok None -> Error "is gone"
-  | Error why -> Error ("cannot be read: " ^ why)
+  | Error why ->
+    prerr_endline ("Design Studio cannot read bytes: " ^ why);
+    Error "cannot be read"

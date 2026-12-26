@@ -78,7 +78,8 @@ let longest_note = 200
 let note = let+ note = may "note" (told "Why this draft, for whoever reads the list" (at_most longest_note)) in
   Option.value note ~default:""
 
-let see words = may "see" (told words (many text))
+let in_columns = "A long page is cut into columns, to be read from left to right"
+let see words = may "see" (told (Printf.sprintf "%s. %s" words in_columns) (many text))
 
 (* The call is known by everything else. *)
 let known_by fields =
@@ -224,7 +225,7 @@ let exports = [
             Changes nothing." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
-            Changes nothing. The answer is one picture and a line for what is on it." };
+            Changes nothing. The answer is one picture and a line for what is on it. " ^ in_columns ^ "." };
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
             The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \

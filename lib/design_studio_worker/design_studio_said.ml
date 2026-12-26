@@ -2,6 +2,7 @@ module Address = Design_studio_address
 module Foundation = Design_studio_foundation
 module Pins = Design_studio_pins
 module Question = Design_studio_question
+module Reply = Design_studio_reply
 module Rounds = Design_studio_rounds
 
 let as_they_lie (round : Rounds.t) = match round.lot with
@@ -30,8 +31,7 @@ let with_words line words =
   if String.equal words "" then [ line ^ "." ] else (line ^ ":") :: inside (String.split_on_char '\n' words)
 
 let reached_nobody why =
-  Printf.sprintf "reached nobody, since masc says: %s. Only the operator can mend that, so tell them."
-    (Address.one_line why)
+  Printf.sprintf "reached nobody, since masc says: %s. %s" (Address.one_line why) Reply.for_the_operator
 
 let came_of (round : Rounds.t) = match round.state with
   | Rounds.Open -> [ "Nobody has answered yet." ]

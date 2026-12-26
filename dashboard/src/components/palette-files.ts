@@ -1,0 +1,120 @@
+import { useRef, useState, type ChangeEvent } from 'react'
+import { resolveCopy, type BilingualCopy } from '../lib/copy'
+import { html } from '../lib/html'
+import type { LocalPalette, PaletteError } from '../lib/local-palettes'
+import { installPalette, removePalette, userPrefs } from '../lib/user-prefs'
+
+const EXAMPLE: LocalPalette = {
+  id: 'lagoon', name: '산호초', base: 'glass', background: '#071d22', panel: '#0d3036',
+  text: '#e5fff7', accent: '#7cf6e7', action: '#ffc98a',
+}
+
+const ERRORS: Record<PaletteError, BilingualCopy> = {
+  format: { ko: '예제 파일의 항목과 여섯 자리 색상 코드(#RRGGBB)를 확인하세요.', en: 'Check the example fields and use six-digit hex colours (#RRGGBB).' },
+  contrast: { ko: '글자와 강조색이 배경이나 패널에 묻힙니다. 밝기 차이와 바탕 테마를 확인하세요.', en: 'Check the base theme and the contrast on both surfaces.' },
+  duplicate: { ko: '같은 ID의 팔레트가 있습니다. 파일의 ID를 바꾸세요.', en: 'This palette ID is in use. Change the ID in the file.' },
+  read: { ko: '파일을 읽을 수 없습니다.', en: 'Cannot read this file.' },
+  size: { ko: '16 KB 이하의 JSON 파일을 선택하세요.', en: 'Choose a JSON file up to 16 KB.' },
+}
+
+// The schema carries only a name, an identifier and six short strings. Limit
+// the file before decoding it so choosing a large attachment cannot block UI.
+const MAX_FILE_BYTES = 16 * 1024
+
+function download(palette: LocalPalette): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(palette, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `masc-${palette.id}.json`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export function PaletteFiles() {
+  const [problem, setProblem] = useState<PaletteError | null>(null)
+  const [remove, setRemove] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const pending = useRef<File | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const palettes = userPrefs.value.palettes
+  const pick = resolveCopy({ ko: '팔레트 가져오기', en: 'Import palette' })
+  async function read(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    pending.current = file
+    setProblem(null)
+    setNotice('')
+    setRemove(null)
+    if (file.size > MAX_FILE_BYTES) return setProblem('size')
+    let contents: string
+    try {
+      contents = await file.text()
+    } catch {
+      if (pending.current === file && input.isConnected) setProblem('read')
+      return
+    }
+    if (pending.current !== file || !input.isConnected) return
+    pending.current = null
+    let raw: unknown
+    try {
+      raw = JSON.parse(contents)
+    } catch {
+      return setProblem('format')
+    }
+    const result = installPalette(raw)
+    if (!result.ok) return setProblem(result.error)
+    const name = result.value.name
+    setNotice(resolveCopy({ ko: `${name} 팔레트를 골랐습니다.`, en: `Selected ${name}.` }))
+  }
+
+  const discard = (palette: LocalPalette) => {
+    pending.current = null
+    removePalette(palette)
+    setRemove(null)
+    setProblem(null)
+    setNotice(resolveCopy({ ko: `${palette.name} 팔레트를 삭제했습니다.`, en: `Removed ${palette.name}.` }))
+    fileInput.current?.focus()
+  }
+
+  return html`
+    <details className="dl-files">
+      <summary>${resolveCopy({ ko: '내 팔레트', en: 'My palettes' })}</summary>
+      <div className="dl-files-row">
+        <label>${pick}
+          <input type="file" ref=${fileInput} accept=".json,application/json" onChange=${read} />
+        </label>
+        <button type="button" className="btn-ghost" onClick=${() => download(EXAMPLE)}>
+          ${resolveCopy({ ko: '예제 받기', en: 'Download example' })}
+        </button>
+      </div>
+      <p className="ap-muted">${resolveCopy({
+        ko: '예제 JSON의 이름과 색을 바꿔 불러오세요. 이 브라우저에만 저장합니다.',
+        en: 'Edit the name and colours in the example JSON. Palettes stay in this browser.',
+      })}</p>
+      ${problem && html`<p role="alert" className="ap-error">${resolveCopy(ERRORS[problem])}</p>`}
+      <span role="status">${notice}</span>
+      ${palettes.map(p => html`
+        <div className="dl-files-row" key=${p.id}>
+          <span className="dl-file-name">${p.name} <small className="ap-muted">${p.id}</small></span>
+          <button type="button" className="btn-ghost" onClick=${() => download(p)}>
+            ${resolveCopy({ ko: '내보내기', en: 'Export' })}
+          </button>
+          ${remove === p.id ? html`
+            <button type="button" className="btn-ghost" onClick=${() => setRemove(null)}>
+              ${resolveCopy({ ko: '취소', en: 'Cancel' })}
+            </button>
+            <button type="button" className="btn-primary ap-danger-solid" onClick=${() => discard(p)}>
+              ${resolveCopy({ ko: '삭제 확인', en: 'Confirm removal' })}
+            </button>
+          ` : html`
+            <button type="button" className="btn-ghost" onClick=${() => setRemove(p.id)}>
+              ${resolveCopy({ ko: '삭제', en: 'Remove' })}
+            </button>
+          `}
+        </div>
+      `)}
+    </details>
+  `
+}

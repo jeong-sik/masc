@@ -1,0 +1,77 @@
+/* The local file supplies colours only. The base theme supplies the
+   illustrations and fonts, and the dashboard keeps semantic status hues. */
+:root[data-local-palette] {
+  --bg-0: var(--palette-background);
+  --bg-1: var(--palette-panel);
+  --bg-2: color-mix(in srgb, var(--bg-1) 97%, var(--palette-text));
+  --bg-3: color-mix(in srgb, var(--bg-1) 93%, var(--palette-text));
+  --bg-4: color-mix(in srgb, var(--bg-1) 88%, var(--palette-text));
+  --line-1: color-mix(in srgb, var(--bg-1) 76%, var(--palette-text));
+  --line-2: color-mix(in srgb, var(--bg-1) 61%, var(--palette-text));
+  --line-3: color-mix(in srgb, var(--bg-1) 47%, var(--palette-text));
+  --fg-1: var(--palette-text);
+  --fg-2: color-mix(in srgb, var(--fg-1) 94%, var(--bg-1));
+  --fg-3: color-mix(in srgb, var(--fg-1) 88%, var(--bg-1));
+  --fg-4: color-mix(in srgb, var(--fg-1) 78%, var(--bg-1));
+  --cta-bg: var(--palette-action);
+  --cta-fg: var(--palette-panel);
+  --cta-bg-hover: color-mix(in srgb, var(--cta-bg) 84%, var(--fg-1));
+  --look-active: linear-gradient(115deg, color-mix(in srgb, var(--brass-1) 14%, var(--bg-1)), var(--bg-2));
+  --look-rule: linear-gradient(90deg, var(--brass-1), var(--cta-bg), var(--brass-1));
+}
+
+:root[data-local-palette][data-accent="brass"] {
+  --brass-1: var(--palette-accent);
+  --brass-2: color-mix(in srgb, var(--brass-1) 86%, var(--bg-1));
+  --brass-3: color-mix(in srgb, var(--brass-1) 73%, var(--bg-1));
+  --focus: var(--brass-1);
+}
+
+.dl-local-grid .up-swatch-label, .dl-file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dl-files {
+  margin-block-start: var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+}
+
+.dl-files summary {
+  width: fit-content;
+  padding-block: var(--sp-2);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.dl-files-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+
+.dl-files-row label, .dl-file-name {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.dl-files input {
+  display: block;
+  max-width: 100%;
+  margin-block-start: var(--sp-1);
+  font: inherit;
+  color: inherit;
+}
+
+.dl-files input::file-selector-button {
+  cursor: pointer;
+  margin-inline-end: var(--sp-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--button-radius);
+  padding: var(--sp-2) var(--sp-3);
+}

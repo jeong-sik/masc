@@ -1238,37 +1238,19 @@ let parse_submission ~id content =
                               "patches declaring %s must set [patch].operator_authority = true"
                               operator_parts))
                     else
-                      match
-                        Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
-                          Result.bind (check_placed_walks ~walks ~mounted ~bays) (fun () ->
-                            Result.map_error (fun msg -> Invalid_schema msg)
-                              (Patchbay_fusion_wiring.check ~utilities ~cables)))
-                      with
-                      | Error _ as err -> err
-                      | Ok () -> (
-                          match
-                            Patchbay_signal.validate_graph ~patch_id:valid_id
-                              ~utilities ~walks:(walk_ids walks) ~cables
-                          with
-                          | Error errs -> Error (Invalid_graph errs)
-                          | Ok () ->
-                              Ok
-                                {
-                                  id = valid_id;
-                                  name;
-                                  description;
-                                  enabled;
-                                  authority;
-                                  archetype;
-                                  cover;
-                                  mounted;
-                                  bays;
-                                  utilities;
-                                  walks;
-                                  judges;
-                                  outside_text;
-                                  cables;
-                                })))
+                      let* () = check_placed_utilities ~utilities ~mounted ~bays in
+                      let* () = check_placed_walks ~walks ~mounted ~bays in
+                      let placed = mounted @ List.concat_map
+                        (fun (bay : Patchbay_bay_layout.bay_pin) -> bay.modules) bays in
+                      let* () = Patchbay_fusion_wiring.check ~utilities ~cables ~placed
+                        |> Result.map_error (fun msg -> Invalid_schema msg) in
+                      let* () =
+                        Patchbay_signal.validate_graph ~patch_id:valid_id
+                          ~utilities ~walks:(walk_ids walks) ~cables
+                        |> Result.map_error (fun errs -> Invalid_graph errs)
+                      in
+                      Ok { id = valid_id; name; description; enabled; authority; archetype;
+                           cover; mounted; bays; utilities; walks; judges; outside_text; cables }))
             | (key, value) :: rest -> (
                 match key with
                 | "patch" -> (

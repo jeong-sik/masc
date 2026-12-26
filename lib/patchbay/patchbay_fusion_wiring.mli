@@ -2,7 +2,9 @@
 type utilities = (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list
 
 val presets : utilities:utilities -> Patchbay_first_class.slug list
-val check : utilities:utilities -> cables:Patchbay_signal.cable list -> (unit, string) result
+val check :
+  utilities:utilities -> cables:Patchbay_signal.cable list ->
+  placed:Patchbay_first_class.module_addr list -> (unit, string) result
 
 type t
 

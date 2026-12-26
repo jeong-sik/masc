@@ -232,12 +232,18 @@ let load_snapshot ~(config : Workspace_utils.config)
   in
   let scan, rules = Patchbay_toml.scan_with_rules ~config_root in
   let patch_docs = scan.active_patches in
+  (* The seat instructions are in both the TOML and the structured fields.
+     Project them only to the operator, including on a saved copy. *)
+  let panel_visible (doc : Patchbay_toml.patch_doc) =
+    Graphql_refused_files.is_operator_access access
+    || List.is_empty (Patchbay_fusion_wiring.presets ~utilities:doc.utilities)
+  in
   let refused_patches = List.map Graphql_refused_files.refused_file_of_patch scan.refused_patches in
   let patches =
     List.map
       (Graphql_patch_view.project_patch ~installed ~all_patches:patch_docs ~passages
          ~loop_of:(Graphql_patch_view.loops_among ~config patch_docs))
-      patch_docs
+      (List.filter panel_visible patch_docs)
   in
   let valid_group_ids =
     List.fold_left
@@ -321,12 +327,9 @@ let load_snapshot ~(config : Workspace_utils.config)
     }
   in
   let templates =
-    if Graphql_refused_files.is_operator_access access then Graphql_patch_view.shipped_template_views
-    else
-      List.filter (fun (view : Graphql_patch_view.template_view) ->
-          let utilities = view.template_patch.patch_doc.utilities in
-          List.is_empty (Patchbay_fusion_wiring.presets ~utilities))
-        Graphql_patch_view.shipped_template_views
+    List.filter (fun (view : Graphql_patch_view.template_view) ->
+        panel_visible view.template_patch.patch_doc)
+      Graphql_patch_view.shipped_template_views
   in
   {
     groups;

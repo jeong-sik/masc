@@ -116,6 +116,41 @@ afterEach(() => {
   resetRouterForTests()
 })
 
+it('uses the linked definition for notes and drops an unfinished note on selection change', async () => {
+  page = { requests: [first, linked] }
+  const view = open()
+  const toggle = await view.findByRole('button', { name: '예약 메모 보기' })
+  expect(writes).toEqual([])
+  write = () => Response.json({
+    jsonrpc: '2.0', id: writes.at(-1)?.id,
+    result: { content: [{ type: 'text', text: JSON.stringify({
+      status: 'ok', schedule_id: 'agenda', total_count: 0, limit: 50,
+      next_before_note_id: null, has_more_older: false, notes: [],
+    }) }] },
+  })
+  fireEvent.click(toggle)
+  await view.findByText('남긴 메모가 없습니다.')
+  expect(writes).toMatchObject([{ params: {
+    name: 'masc_schedule_notes_list',
+    arguments: { schedule_id: 'agenda', expected_schedule_instance_id: 'expected' },
+  } }])
+  const input = view.getByRole('textbox', { name: '새 메모' })
+  fireEvent.change(input, { target: { value: 'For the meeting only' } })
+  act(() => { resourceCache.invalidateTopic('schedules') })
+  fireEvent.submit(input.closest('form')!)
+  expect(writes).toHaveLength(1)
+  fireEvent.click(view.getByRole('button', { name: /First row/ }))
+  await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('First row'))
+  fireEvent.click(await view.findByRole('button', { name: '예약 메모 보기' }))
+  await waitFor(() => expect(writes).toHaveLength(2))
+  expect(writes[1]).toMatchObject({ params: {
+    name: 'masc_schedule_notes_list',
+    arguments: { schedule_id: 'plan', expected_schedule_instance_id: 'first' },
+  } })
+  expect((view.getByRole('textbox', { name: '새 메모' }) as HTMLTextAreaElement).value).toBe('')
+  expect(view.queryByText('남긴 메모가 없습니다.')).toBeNull()
+})
+
 it('says how a row repeats in words, and nothing for a one-shot', async () => {
   page = {
     requests: [

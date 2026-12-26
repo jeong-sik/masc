@@ -5,6 +5,7 @@ import {
   readCorrectionRecovery, readRetractionRecovery, recoveryMessage, type RetractionRecovery,
 } from './keeper-retraction-recovery'
 import { type ApiError, apiMutate } from '../../core/transport'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import type { MemoryActPayload } from './types'
 import { isRecord } from '../../lib/type-guards'
@@ -133,6 +134,7 @@ export async function postKeeperMemoryCorrection(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/corrections`,
     correction,
     {
+      timeoutMs: DEFAULT_POST_TIMEOUT_MS,
       decode: (raw) => {
         if (isRecord(raw) && raw.ok === true && raw.keeper === keeper
           && raw.plan_id === correction.plan_id && raw.memory_id === correction.memory_id) {

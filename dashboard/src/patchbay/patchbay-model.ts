@@ -636,6 +636,7 @@ export type JackRejectReason =
   | 'incompatible_module_port'
   | 'invalid_quorum'
   | 'undeclared_utility'
+  | 'undeclared_panel'
   | 'undeclared_switch_branch'
   | 'duplicate_cable'
   | 'combinational_cycle'
@@ -1010,7 +1011,7 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       // never collide with each other or with shared add-on vertices.
       return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
     case 'fusion':
-      return { kind: 'fusion', key: `f:${addr.id}` }
+      return { kind: 'fusion', key: `f:${scope.length}:${scope}:${addr.id}` }
     case 'walk':
       // A walk is the patch's own, as a utility is, and runs without a Keeper turn.
       return { kind: 'walk', key: `w:${scope.length}:${scope}:${addr.id}` }
@@ -1228,6 +1229,11 @@ export function canConnectJacks(
 
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
+  for (const address of [from.owner, to.target]) {
+    if (address.kind === 'fusion' && !utilities.some((u) => isFusionSeat(u) && u.fusionPreset === address.id)) {
+      return { ok: false, reason: 'undeclared_panel' }
+    }
+  }
   const sourceSeat = from.owner.kind === 'utility' ? utilById.get(from.owner.id) : undefined
   const targetSeat = to.target.kind === 'utility' ? utilById.get(to.target.id) : undefined
   if (isFusionSeat(sourceSeat) || isFusionSeat(targetSeat)) {
@@ -1340,6 +1346,8 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return '합동 인원 1명 이상'
     case 'undeclared_utility':
       return '미등록 제어 모듈'
+    case 'undeclared_panel':
+      return '이 패치에 없는 패널'
     case 'undeclared_switch_branch':
       return '미등록 분기'
     case 'duplicate_cable':
@@ -1643,7 +1651,13 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
   const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
-  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+  const removed = cleared.utilities.find((u) => u.id === utilityId)
+  const next = { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+  // Removing the last seat removes its panel's external jacks as well.
+  if (isFusionSeat(removed) && !next.utilities.some((u) => isFusionSeat(u) && u.fusionPreset === removed.fusionPreset)) {
+    return withoutModule(next, moduleAddrKey({ kind: 'fusion', id: removed.fusionPreset }))
+  }
+  return next
 }
 
 /**

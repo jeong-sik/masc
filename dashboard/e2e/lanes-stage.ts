@@ -43,6 +43,7 @@ async function face(i: number) {
 }
 
 const lit = signal<Thing | null>(null)
+const wall = signal(NOW)
 const facts = signal(sample(59, 17))
 const opening: Thing[] = []
 const moves: unknown[] = []
@@ -73,6 +74,7 @@ async function show(id: LookId, count: number, routes: number, group = false, vi
   end?.abort()
   end = new AbortController()
   lit.value = null
+  wall.value = NOW
   opening.length = moves.length = errors.length = frameTimes.length = requests.length = 0
   facts.value = sample(count, routes)
   if (missing) facts.value = { ...facts.peek(), flows: null }
@@ -115,7 +117,7 @@ async function show(id: LookId, count: number, routes: number, group = false, vi
       return active
     } }
   } }, {
-    scene: facts, lit, still: signal(still), clock: signal(NOW), hand: viewOnly ? { point: hand.point, open: hand.open } : hand, signal: end.signal,
+    scene: facts, lit, still: signal(still), clock: wall, hand: viewOnly ? { point: hand.point, open: hand.open } : hand, signal: end.signal,
     faces: { loaded: signal(new Map(keepers.map((k, i) => [k.name, faces[i % faces.length]!]))), want() {} },
     candles: signal(bodies), onFail: error => {
       errors.push(error instanceof Error ? error.stack ?? error.message : String(error))
@@ -157,4 +159,10 @@ async function refreshAsk(partial: boolean) {
   }
   await settle()
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, slots: DAY_SLOTS } })
+async function advanceClock() {
+  const before = frameTimes.length
+  wall.value++
+  await settle()
+  return frameTimes.length - before
+}
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, advanceClock, slots: DAY_SLOTS } })

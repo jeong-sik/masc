@@ -16,7 +16,7 @@ export async function saveGallery(browser, out, m, entries) {
  const order=[...mood,...data.filter(d=>!mood.includes(d))]
  const zero = m.results.filter(r=>r.label?.endsWith('-quiet'))
  const direct = m.results.filter(r=>r.label?.endsWith('-direct'))
- if(mood.length!==2||zero.length!==4||direct.length!==2||zero.some(x=>x.requests.some(Boolean)||x.outside.length||x.overlaps.length)||direct.some(d=>d.gpu.length||d.overflow||d.saved!=='dusk'))throw Error('Ambient measurements incomplete')
+ if(mood.length!==2||zero.length!==4||direct.length!==2||zero.some(x=>x.ticks!==0||x.requests.some(Boolean)||x.outside.length||x.overlaps.length)||direct.some(d=>d.gpu.length||d.overflow||d.saved!=='dusk'))throw Error('Ambient measurements incomplete')
  const url='https://github.com/jeong-sik/masc/actions/runs/'+run
  const report=`<!doctype html>
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>흐름 그림 ${data.length}종 · 브라우저 실측</title>
@@ -29,7 +29,7 @@ export async function saveGallery(browser, out, m, entries) {
 <nav aria-label="그림">${order.map(t=>`<button data-id="${t.id}">${t.name}</button>`).join('')}</nav>
 <div class="actions" role="group" aria-label="화면 크기와 조작"><button data-view="1600-59">1600 × 900</button><button data-view="1040-140">1040 × 504</button><button data-view="1040-140-end">아래로 스크롤</button><button data-view="1304-4">Keeper 4명</button><button data-view="1304-0">비어 있는 장면</button><button data-view="keeper-card">키보드로 연 카드</button><button data-view="chromium-focus">포커스 · Chromium</button><button data-view="webkit-focus">포커스 · WebKit</button></div>
 <div class="grid"><figure><a id="source" href=""><img id="large" alt=""></a><figcaption id="caption" aria-live="polite"></figcaption></figure><aside><h2 id="current"></h2><dl id="stats"></dl><p id="extra" class="sub"></p></aside></div>
-<section><h2>여백과 잔광</h2><p class="sub">채워진 점은 실행 중인 Keeper, 빈 원은 진행 중인 턴이 없는 Keeper입니다. 모델이 쉬고 있으면 두 줄, 멈췄으면 네모, 상태를 읽지 못했으면 물음표가 보입니다. 이름을 가리키거나 키보드로 선택하면 상태를 글자로 읽을 수 있습니다.</p><p class="sub">Chromium과 WebKit에서 두 보기를 직접 선택하는 동안 WebGL 호출은 0건이었습니다. 1304 × 730에서 움직임 줄이기를 끄고 Keeper 하나를 가리켰을 때 두 보기 모두 스스로 요청한 후속 프레임, 글자 겹침, 화면 밖 글자가 각각 0건이었습니다.</p></section><section><h2>한 화면에 보이는 대상</h2><p class="sub">Keeper, 흐름, 질문의 선택 영역이 모두 들어오는 경우만 세었습니다. 1600px에서는 59명·흐름 17개·질문 2개, 1040px에서는 140명·흐름 45개·질문 2개를 배치했습니다. 아래로 더 이어지는 그림은 끝에 있는 Keeper까지 내려가 직접 열었습니다.</p>
+<section><h2>여백과 잔광</h2><p class="sub">채워진 점은 실행 중인 Keeper, 빈 원은 진행 중인 턴이 없는 Keeper입니다. 모델이 쉬고 있으면 두 줄, 멈췄으면 네모, 상태를 읽지 못했으면 물음표가 보입니다. 이름을 가리키거나 키보드로 선택하면 상태를 글자로 읽을 수 있습니다.</p><p class="sub">Chromium과 WebKit에서 두 보기를 직접 선택하는 동안 WebGL 호출은 0건이었습니다. 1304 × 730에서 움직임 줄이기를 끄고 Keeper 하나를 가리켰을 때 두 보기 모두 스스로 요청한 후속 프레임, 글자 겹침, 화면 밖 글자가 각각 0건이었습니다. 두 브라우저에서 시간을 1초 진행해도 화면이 그대로일 때는 다시 그리지 않았습니다.</p></section><section><h2>한 화면에 보이는 대상</h2><p class="sub">Keeper, 흐름, 질문의 선택 영역이 모두 들어오는 경우만 세었습니다. 1600px에서는 59명·흐름 17개·질문 2개, 1040px에서는 140명·흐름 45개·질문 2개를 배치했습니다. 아래로 더 이어지는 그림은 끝에 있는 Keeper까지 내려가 직접 열었습니다.</p>
 <div class="scroll"><table><thead><tr><th>그림</th><th>1600 × 900</th><th>1040 × 504</th><th>끝 항목까지 이동</th><th>가로 넘침</th><th>키보드로 연 카드</th></tr></thead>
 <tbody>${data.map(d=>`<tr><td>${d.name}</td><td>${d.wide}</td><td>${d.small}</td><td>${d.scroll===undefined?'한 화면':d.scroll+' px'}</td><td>${d.overflow} px</td><td>${d.card}</td></tr>`).join('')}</tbody></table></div></section>
 <section><h2>동작과 실패 상황</h2>
@@ -48,7 +48,7 @@ byId('source').href=src;byId('large').src=src;byId('large').alt=title;byId('capt
 const stats=[['1600px에서 보임',d.wide],['1040px에서 보임',d.small],['가로 넘침',d.overflow+' px'],['카드 크기',d.card],['키보드로 선택',d.actual],['단독 화면에서 선택',d.viewer]];
 if(d.scroll!==undefined)stats.push(['아래로 이동',d.scroll+' px'],['이동 후 선택',d.who]);
 const list=byId('stats');list.replaceChildren();for(const [key,value] of stats){const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=key;b.textContent=value;list.append(a,b)}
-byId('extra').textContent=d.scroll===undefined?'긴 장면의 모든 선택 영역이 화면 안에 들어왔습니다.':'높이 504px인 그림에서 y='+d.release+'px에 놓았을 때 연결 요청은 '+d.writes+'건이었습니다.';
+byId('extra').textContent=d.scroll===undefined?'긴 장면의 모든 선택 영역이 화면 안에 들어왔습니다.':'높이 504px인 그림에서 y='+Math.round(d.release)+'px에 놓았을 때 연결 요청은 '+d.writes+'건이었습니다.';
 }
 document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{picture=data.find(v=>v.id===b.dataset.id);draw()});
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;draw()});draw()

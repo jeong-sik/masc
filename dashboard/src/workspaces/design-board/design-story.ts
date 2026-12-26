@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink } from '../../routes/paths'
 import type { Draft, Facet, Release, Round } from './design-answers'
 import type { Board } from './design-board'
-import { faceOf, frameLike, framesOf, shotOf } from './design-frames'
+import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear } from './design-leaf'
 import { sayingOf } from './design-marks'
@@ -44,14 +44,14 @@ const placeOf = (design: string, address: string) =>
 function Drawn({ board, design: { design, drafts }, draft }: { board: Board; design: Design; draft: Draft }) {
   const { shelf, pins } = board
   const from = drafts.find(({ n }) => n === draft.from)
+  const missing = whyNoPicture(draft)
   const words = pins.of(design).filter(word => word.draft === draft.n && word.way.kind === 'kept')
   return html`
     <li className="db-drawn">
       <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(draft)} /></span>
       <div>
         <h2>시안 <b>${draft.n}</b></h2>
-        ${draft.state === 'drawing' && html`<p>그리는 중입니다.</p>`}
-        ${draft.state === 'not_drawn' && html`<p>그리지 못했습니다. ${draft.why}</p>`}
+        ${missing !== null && html`<p>${missing}</p>`}
         ${draft.note !== '' && html`<p>${draft.note}</p>`}
         ${draft.from !== null && html`
           <p className="db-from">

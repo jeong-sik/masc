@@ -30,6 +30,17 @@ export const frameLike = <T extends { readonly width: number }>(frames: readonly
 export const faceOf = ({ shots }: Draft): Shot | undefined =>
   frameLike([...shots].sort((one, other) => one.width - other.width), window.innerWidth)
 
+/** `null` when the draft has one. */
+export function whyNoPicture({ state, why = '' }: Draft): string | null {
+  switch (state) {
+    case 'drawn': return null
+    case 'drawing': return '그리는 중입니다.'
+    case 'not_drawn': return `그리지 못했습니다. ${why}`
+    // It may have had one that somebody removed.
+    case 'never_drawn': return `지금은 그림이 없습니다. ${why}`
+  }
+}
+
 /** The pictures of these frames, all drafts of one frame before those of the next. */
 export const picturesIn = (round: Round, frames: readonly (Frame | undefined)[]): readonly string[] =>
   frames.flatMap(frame => round.order.flatMap(draft => (frame && shotOf(round, draft, frame.name)?.picture) ?? []))

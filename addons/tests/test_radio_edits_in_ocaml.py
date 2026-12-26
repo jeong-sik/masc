@@ -222,10 +222,28 @@ class EditsInOcaml(unittest.TestCase):
             wanted = changed(document, values)
             with self.subTest(number, text=text, values=values, refused=answer.get("refused")):
                 self.assertEqual(shown, {"ok": settings_of(document)})
-                after = answer.get("ok")
-                self.assertEqual(tomllib.loads(after) if isinstance(after, str) else None, wanted)
-                if isinstance(after, str):
+                if wanted is None:
+                    self.assertIn("refused", answer)
+                    self.assertNotIn("ok", answer)
+                else:
+                    after = answer["ok"]
+                    self.assertEqual(tomllib.loads(after), wanted)
                     self.assertEqual([note for note in re.findall("# note [0-9]+;", text) if note not in after], [])
+
+    def test_a_settings_batch_is_validated_as_a_whole(self) -> None:
+        source = ('[station]\nname = "첫 방송"\ntimezone = "Asia/Seoul"\n'
+                  '[participants]\nhosts = ["dj"]\n')
+        same = {"name": "첫 방송", "timezone": "Asia/Seoul"}
+        both = {"name": "다음 방송", "timezone": "America/New_York"}
+        invalid = [both | {"timezone": "No/Such_Zone"}, both | {"timezone": True}, both | {"absent": 1}]
+        kept, saved, *refused = records.ask(self.folder(), [
+            ["change settings", source, values] for values in (same, both, *invalid)])
+        self.assertEqual(kept, {"ok": source})
+        self.assertEqual(tomllib.loads(saved["ok"]), {"station": both, "participants": {"hosts": ["dj"]}})
+        for values, answer in zip(invalid, refused, strict=True):
+            with self.subTest(values=values):
+                self.assertIn("refused", answer)
+                self.assertNotIn("ok", answer)
 
     def test_a_speaker_changes_and_nobody_else(self) -> None:
         files = self.files(82_000, SPEAKERS)
@@ -249,7 +267,8 @@ class EditsInOcaml(unittest.TestCase):
                 after = answer.get("ok")
                 match kind:
                     case "refused":
-                        self.assertIsNone(after)
+                        self.assertIn("refused", answer)
+                        self.assertNotIn("ok", answer)
                     case "the same":
                         self.assertEqual(after, text)
                     case _:

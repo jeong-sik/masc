@@ -79,7 +79,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
         ?? next.patches[0]
         ?? null
-      if (asked !== null && matched?.id !== asked) {
+      if (asked !== null && !next.patches.some((patch) => patch.id === asked)) {
         pushShellToast(
           matched
             ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${matched.id}).`

@@ -36,7 +36,7 @@ import type { GoalItem } from '../work/types'
 import { resolvePatchIdentity } from './lane-identity'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
-import { ApprovalRules } from './patchbay-approval-rules'
+import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -209,6 +209,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
+  const ruleKey = JSON.stringify([epoch, presetId, draftId])
+  const ruleEntry = useApprovalEntry(
+    ruleKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
+  )
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -267,7 +271,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const presetSheet = usePresetSheetState(saving)
   const exits = useRackExits({ desk, sandbox, focus, forms, view, writes, resetPresetSheet: presetSheet.reset })
   const { pendingMove, dropMove, exitPreset, exitWalkthrough } = exits
-  const latest: LatestRack = { draft, pendingMove, hasFormInput: forms.hasInput, patches }
+  const leavePreset = () => { if (!forms.keepRule()) exitPreset() }
+  const latest: LatestRack = {
+    draft, pendingMove, hasFormInput: forms.hasInput, hasPendingRule: forms.hasPendingRule, patches,
+  }
   const latestRef = useRef(latest)
   latestRef.current = latest
   const landing = useSnapshotLanding({
@@ -275,7 +282,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     desk,
     sandbox,
     writes,
-    awaitsFirstLoad: restored !== undefined && props.initialSnapshot === undefined,
+    awaitsFirstLoad: restored !== undefined && restored.pending?.patchEdited !== false
+      && props.initialSnapshot === undefined,
     askedPatchIdRef,
     editsOnRack,
     holdsInput: forms.hasInput,
@@ -305,7 +313,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onDelivered: sync.readNow,
   })
 
-  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, askedPatchIdRef })
+  useKeptEdits({
+    practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending,
+    snapshot, requestedPatchId: props.requestedPatchId,
+  })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
     yields: menu.name !== null || forms.creatingKeeper,
@@ -316,7 +327,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     forms,
     walkFormOpen,
     practising: practice !== null,
-    leaveSandbox: presetId !== null ? exitPreset : walkthroughId !== null ? exitWalkthrough : null,
+    leaveSandbox: presetId !== null ? leavePreset : walkthroughId !== null ? exitWalkthrough : null,
     fullscreen,
     closeFullscreen,
   })
@@ -369,7 +380,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const viewOnly = target?.block != null
   const shown = useRackMode({
     shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
-    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
+    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
   const viewing = shown.mode === 'view'
@@ -588,6 +599,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
   const switchMode = (next: RackMode) => {
     if (next === 'view') {
+      if (forms.keepRule()) return
       dropCable()
       menu.close()
       desk.dropDelete()
@@ -909,7 +921,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               }
             : null}
           saving=${saving}
-          onRevert=${editsOnRack ? () => exits.ask({ kind: 'revert' }) : null}
+          onRevert=${editsOnRack ? () => { if (!forms.keepRule()) exits.ask({ kind: 'revert' }) } : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           onDelete=${rights.canDelete && (!viewing || viewOnly)
@@ -1015,8 +1027,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ? {
               saving,
               applyRef: applyPresetRef,
-              onApply: canWrite && !viewing ? () => { if (!saving) presetSheet.open() } : null,
-              onExit: exitPreset,
+              onApply: canWrite && !viewing ? () => { if (!saving && !forms.keepRule()) presetSheet.open() } : null,
+              onExit: leavePreset,
             }
           : null}
       />
@@ -1090,7 +1102,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
         <${ApprovalRules}
-          key=${draft.id}
+          key=${ruleKey}
+          entry=${ruleEntry}
+          pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}

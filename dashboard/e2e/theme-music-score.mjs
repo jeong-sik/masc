@@ -2,16 +2,17 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
+import { checkStudioCanvases } from './theme-music-canvases.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
 // modules and styles without a project, player or model connection.
 const base = '/music-score-preview/'
-const assets = new URL('../../tools/alphatex/', import.meta.url)
+const assets = new URL('../../', import.meta.url)
 const font = import.meta.resolve('@coderline/alphatab/font/Bravura.woff2')
 async function serveScore(route) {
   const path = new URL(route.request().url()).pathname.slice(base.length)
-  if (path === 'Bravura.woff2') return route.fulfill({ path: fileURLToPath(font), contentType: 'font/woff2' })
-  if (!/^(studio-web\/)?[a-z-]+\.(css|mjs)$/.test(path)) return route.abort()
+  if (path === 'tools/alphatex/Bravura.woff2') return route.fulfill({ path: fileURLToPath(font), contentType: 'font/woff2' })
+  if (path !== 'dashboard/src/lib/sse-wire.mjs' && !/^tools\/alphatex\/(studio-web\/)?[a-z-]+\.(css|mjs)$/.test(path)) return route.abort()
   return route.fulfill({ path: fileURLToPath(new URL(path, assets)),
     contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript' })
 }
@@ -87,8 +88,9 @@ function sample({ paper, selected }) {
 }
 
 export async function checkMusicScore(page, choose, directory, size) {
-  const url = new URL(base, page.url()).href
-  await page.route(url + '**', serveScore)
+  const prefix = new URL(base, page.url()).href
+  const url = prefix + 'tools/alphatex/'
+  await page.route(prefix + '**', serveScore)
   const sheet = await page.addStyleTag({ url: url + 'studio-web/studio.css' })
   const score = await page.evaluateHandle(mount, url)
   const read = async () => {
@@ -130,6 +132,8 @@ export async function checkMusicScore(page, choose, directory, size) {
     assert.equal(restored.stroke, null)
     assert.deepEqual(restored.actual, restored.expected)
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
+    await choose('dark')
+    await checkStudioCanvases(page, url, size)
   } finally {
     await score.evaluate(({ host, surface, face }) => {
       surface.destroy()
@@ -138,7 +142,6 @@ export async function checkMusicScore(page, choose, directory, size) {
     })
     await score.dispose()
     await sheet.evaluate(el => el.remove())
-    await page.unroute(url + '**', serveScore)
+    await page.unroute(prefix + '**', serveScore)
   }
-  await choose('dark')
 }

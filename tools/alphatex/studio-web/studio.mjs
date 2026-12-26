@@ -2018,20 +2018,25 @@ export function mountStudio(host, bridge) {
   resize.observe(ui.score)
   function repaintTheme() {
     if (!active()) return
-    colors = studioPalette(host)
+    // One preference update can set the palette ID and all its inline
+    // colours together. Read the result once, after the DOM writes.
+    const next = studioPalette(host)
+    if (Object.keys(next).every(key => key === 'tracks'
+      ? next.tracks.every((value, i) => value === colors.tracks[i])
+      : next[key] === colors[key])) return
+    colors = next
     arrangement.repaint()
     roll.repaint()
     waveEditor?.repaint()
     cubaseView?.repaint()
     drawScore()
   }
-  // A system contrast change can hide a picture while the preset stays
-  // selected. Unrelated Dashboard preferences can reassign the same values.
-  const theme = new MutationObserver(changes => {
-    if (changes.some(change => change.oldValue !== change.target.getAttribute(change.attributeName))) repaintTheme()
-  })
+  // A second tab can replace the colours of the same palette. A contrast
+  // change can hide just the picture. Neither needs to change the preset.
+  const theme = new MutationObserver(repaintTheme)
   theme.observe(document.documentElement, {
-    attributeOldValue: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-dashboard-look', 'data-accent', 'data-contrast'],
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-theme-preset', 'data-dashboard-look', 'data-local-palette', 'data-accent', 'data-contrast', 'style'],
   })
   const contrast = window.matchMedia?.('(prefers-contrast: more)')
   contrast?.addEventListener('change', repaintTheme)

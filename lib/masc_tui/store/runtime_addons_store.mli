@@ -13,10 +13,13 @@ val lane_addon_asks_list : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_ro
 
 val open_lane_addon_asks : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row list
 
-val filtered_addon_instances : Runtime_state.t -> Wire_lane_addons.addon_instance list
+val apply_history :
+  observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
 
-val declaration_for_addon :
-  Wire_lane_addons.addon_instance -> Runtime_state.t -> Wire_lane_addons.addon_declaration option
+val selected_open_asks : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row list
+
+val inspected_instance : Runtime_state.t -> Wire_lane_addons.addon_instance option
+(** The instance being read, which can be a retained record. *)
 
 val selected_addon_instance : Runtime_state.t -> Wire_lane_addons.addon_instance option
 
@@ -40,7 +43,7 @@ val apply_machine_screen :
 (** Records a screen read's answer. [Some] names the view whose next read
     starts now, because a frame was announced during this one. *)
 
-val toggle_addon_catalog_mode : Runtime_state.t -> Runtime_state.t
+val set_view : Runtime_state.addon_view -> Runtime_state.t -> Runtime_state.t
 
 val apply_addon_package_catalog :
   observed_at:Clock.Mono.t -> Wire_lane_addon_packages.addon_package_catalog -> Runtime_state.t -> Runtime_state.t

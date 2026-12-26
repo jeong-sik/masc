@@ -1,12 +1,24 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let apply_lane_addons ~observed_at snap t =
-  {
-    t with
-    Runtime_state.lane_addons =
-      Observed.settle (Observed.answer ~observed_at snap) t.Runtime_state.lane_addons;
-  }
+let apply_lane_addons ~observed_at snap (t : Runtime_state.t) =
+  let lane_addons = Observed.settle (Observed.answer ~observed_at snap) t.lane_addons in
+  let next = { t with lane_addons } in
+  match t.addon_view with
+  | History | Catalog -> next
+  | Installations | Browser | Logs -> Runtime_addon_rows.selection_after ~before:t next
+
+let apply_history ~observed_at (snap : Wire_lane_addons.lane_addons_snapshot) (t : Runtime_state.t) =
+  let retained = List.filter
+      (fun (inst : Wire_lane_addons.addon_instance) ->
+        match inst.runtime_presence with Addon_retained -> true | Addon_live -> false)
+      snap.instances
+  in
+  let addon_history = Observed.settle (Observed.answer ~observed_at retained) t.addon_history in
+  let next = { t with addon_history } in
+  match t.addon_view with
+  | History -> Runtime_addon_rows.selection_after ~before:t next
+  | Installations | Catalog | Browser | Logs -> next
 
 let apply_lane_addon_asks ~observed_at asks t =
   {
@@ -28,40 +40,24 @@ let open_lane_addon_asks t =
       | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
     (lane_addon_asks_list t)
 
-let filtered_addon_instances t =
-  let items =
-    match Observed.to_option t.Runtime_state.lane_addons with
-    | Some snap -> snap.instances
-    | None -> []
-  in
-  let q = String.trim t.Runtime_state.filter_query in
-  if String.equal q "" then items
-  else
-    List.filter
-      (fun (inst : Wire_lane_addons.addon_instance) ->
-        Text_util.contains_ci ~needle:q inst.title
-        || Text_util.contains_ci ~needle:q inst.addon_id
-        || Text_util.contains_ci ~needle:q inst.instance_id
-        || (match inst.execution_kind with
-            | Some k -> Text_util.contains_ci ~needle:q k
-            | None -> false)
-        || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
-      items
+let selected_open_asks t =
+  match Runtime_addon_rows.declaration t with
+  | None -> []
+  | Some declaration ->
+      List.filter (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
+        String.equal ask.declaration_id declaration.id) (open_lane_addon_asks t)
 
-let declaration_for_addon (inst : Wire_lane_addons.addon_instance) t =
-  match Observed.to_option t.Runtime_state.lane_addons with
-  | None -> None
-  | Some snap ->
-      List.find_opt
-        (fun (d : Wire_lane_addons.addon_declaration) ->
-          Option.equal String.equal d.instance_id (Some inst.instance_id)
-          || Option.equal String.equal inst.config_declaration_id (Some d.id)
-          || String.equal d.id inst.addon_id)
-        snap.declarations
+let inspected_instance t =
+  Option.bind (Runtime_addon_rows.selected t) Runtime_addon_rows.worker
 
-let selected_addon_instance t =
-  let items = filtered_addon_instances t in
-  List.nth_opt items (Text_util.clamp_index (List.length items) t.Runtime_state.addon_selected_index)
+let selected_addon_instance (t : Runtime_state.t) =
+  match t.addon_view with
+  | History | Catalog | Logs | Browser -> None
+  | Installations -> (
+      match Runtime_addon_rows.selected t with
+      | Some (Installation ({ enabled = true; _ }, instance)) -> instance
+      | Some (Worker instance) -> Some instance
+      | Some (Installation ({ enabled = false; _ }, _) | Record _ | Issue _) | None -> None)
 
 let selected_live_machine t =
   match selected_addon_instance t with
@@ -88,9 +84,12 @@ let close_machine_view ?(restore_selection = false) t =
   match t.Runtime_state.machine_view with
   | Some view when restore_selection ->
       let addon_selected_index =
-        filtered_addon_instances t
-        |> List.find_index (fun (row : Wire_lane_addons.addon_instance) ->
-               String.equal row.instance_id view.Runtime_state.instance_id)
+        Runtime_addon_rows.rows t
+        |> List.find_index (fun row ->
+               Option.exists
+                 (fun (inst : Wire_lane_addons.addon_instance) ->
+                   String.equal inst.instance_id view.Runtime_state.instance_id)
+                 (Runtime_addon_rows.worker row))
         |> Option.value ~default:t.Runtime_state.addon_selected_index
       in
       { t with Runtime_state.machine_view = None; addon_selected_index }
@@ -135,13 +134,16 @@ let apply_machine_screen ~subscription result t =
       ({ t with Runtime_state.machine_view = Some { view with Runtime_state.screen; screen_read } }, read)
   | Some _ | None -> t, None
 
-let toggle_addon_catalog_mode t =
-  {
-    t with
-    Runtime_state.addon_catalog_mode = not t.Runtime_state.addon_catalog_mode;
+let set_view addon_view (t : Runtime_state.t) =
+  let changed_list = t.addon_view = History || addon_view = Runtime_state.History in
+  { t with
+    addon_view;
+    addon_detail = None;
+    addon_selected_index = (if changed_list then 0 else t.addon_selected_index);
+    addon_scroll_offset = (if changed_list then 0 else t.addon_scroll_offset);
     addon_catalog_selected_index = 0;
     addon_catalog_scroll_offset = 0;
-  }
+    detail_scroll_offset = 0 }
 
 let apply_addon_package_catalog ~observed_at cat t =
   let len = List.length cat.Wire_lane_addon_packages.entries in

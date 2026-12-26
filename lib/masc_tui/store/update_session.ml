@@ -158,7 +158,18 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         }
     in
     let r2 =
-      { r2 with tools_dashboard = empty.tools_dashboard; tool_usage = empty.tool_usage
+      { r2 with
+        lane_addons = empty.lane_addons; lane_addon_asks = empty.lane_addon_asks;
+        addon_view = empty.addon_view; addon_history = empty.addon_history;
+        addon_detail = None; addon_package_catalog = empty.addon_package_catalog;
+        addon_package_preview = empty.addon_package_preview;
+        addon_last_action_receipt = empty.addon_last_action_receipt;
+        addon_slice = empty.addon_slice; addon_declaration_doc = empty.addon_declaration_doc;
+        pending_addon_decl_path = None; addon_selected_index = 0; addon_scroll_offset = 0;
+        browser_lane = empty.browser_lane; browser_tabs = empty.browser_tabs;
+        browser_scene = empty.browser_scene; browser_screenshot = empty.browser_screenshot;
+        browser_last_receipt = empty.browser_last_receipt;
+        tools_dashboard = empty.tools_dashboard; tool_usage = empty.tool_usage
       ; tool_quality = empty.tool_quality; tool_quality_absent = empty.tool_quality_absent
       ; gate_tool_events = empty.gate_tool_events; gate_tool_events_absent = empty.gate_tool_events_absent
       ; keeper_waiting_inventory = empty.keeper_waiting_inventory

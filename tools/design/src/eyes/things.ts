@@ -1,12 +1,12 @@
 // What a drawing holds besides words: what is pressed and typed into,
 // pictures, drawings, and the spaces between things of one kind.
 import { inParts } from '../share.ts'
-import { HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
+import { HUNDREDTHS, limitLow, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import type { Control } from './page.ts'
 import { ratio } from './reading.ts'
 
 // WCAG 2.2: 2.5.8, the smallest thing to press, unless nothing else is near.
-const PRESS = 24
+const PRESS = limitLow('control'), FIELD_CONTRAST = limitLow('field'), FIGURE_CONTRAST = limitLow('figure')
 
 /** A circle as wide as the least size, around a small control, has to be free of the others. */
 function crowded(c: Control, all: readonly Control[]): boolean {
@@ -28,14 +28,14 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   for (const { at, field, line, fill, on } of controls) {
     if (!field || !on || (!line && !fill)) continue
     const best = Math.max(...[line, fill].flatMap(c => (c ? [ratio(c, on)] : [])))
-    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${line ?? fill} on ${on}, contrast ${best.toFixed(2)}, needs 3`, at, `${line} ${fill} ${on}`)
+    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${line ?? fill} on ${on}, contrast ${best.toFixed(2)}, needs ${FIELD_CONTRAST}`, at, `${line} ${fill} ${on}`)
   }
 
   for (const p of pictures) if (p.broken) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
   if (pictures.some(p => !p.broken)) note('picture', [0, 1], '', undefined)
   for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)
   if (pictures.some(p => p.named)) note('picture.named', [0, 1], '', undefined)
-  for (const { at, strongest, colour, on } of figures) note('figure', inParts(strongest, MILLIONTHS), `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${strongest.toFixed(2)}, needs 3`, at)
+  for (const { at, strongest, colour, on } of figures) note('figure', inParts(strongest, MILLIONTHS), `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${strongest.toFixed(2)}, needs ${FIGURE_CONTRAST}`, at)
 
   for (const { at, marks, down, gaps } of facts.runs) {
     const usual = gaps.toSorted((a, b) => a - b)[gaps.length >> 1]!, i = gaps.reduce((far, gap, k) => (Math.abs(gap - usual) > Math.abs(gaps[far]! - usual) ? k : far), 0)

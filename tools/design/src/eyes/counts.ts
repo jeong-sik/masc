@@ -12,7 +12,7 @@ export interface Counts {
   readonly hues: readonly number[]
   readonly radius: number
   readonly shadows: number
-  readonly smallest: number
+  readonly smallest: number | null
   /** Characters in a line of running text; null when there is none. */
   readonly line: number | null
   readonly lead: number | null
@@ -72,7 +72,7 @@ export function countsOf(facts: Facts, palette: readonly Patch[], screens: numbe
     hues: hues.sort((a, b) => b.weight - a.weight).map(h => Math.round(h.at)),
     radius: Math.max(0, ...corners),
     shadows: facts.boxes.filter(b => b.shadow).length,
-    smallest: lines.length ? Math.min(...lines.map(l => l.size)) : 0,
+    smallest: lines.length ? Math.min(...lines.map(l => l.size)) : null,
     line: middle(running.map(b => { const full = b.rows.slice(0, -1); return Math.round(full.reduce((n, r) => n + r.chars, 0) / full.length) })),
     lead: middle(running.flatMap(b => (b.lead === null ? [] : [b.lead]))),
     edges: edges.sort((a, b) => a - b),

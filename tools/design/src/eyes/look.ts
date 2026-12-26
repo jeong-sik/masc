@@ -2,7 +2,7 @@
 // picture, and the facts read from the page and from its pixels.
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import type { Measured } from './checks.ts'
+import type { Measured, Unmeasured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
 import { figured } from './figures.ts'
 import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
@@ -38,6 +38,8 @@ export interface Seen {
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
+  /** Lines that a check could not measure, with count and reason. */
+  readonly unmeasured: readonly Unmeasured[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -132,7 +134,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      const { measured, unmeasured } = measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame })
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, facts.height / frame.height), measured, unmeasured }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

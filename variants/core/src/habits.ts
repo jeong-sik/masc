@@ -1,7 +1,8 @@
-// Shapes that models draw when nobody asks for them. None is wrong by itself.
-// They are told as facts, each beside how many pages have it, so that an author
-// sees which ones came by themselves. A list of what is forbidden would only
-// move the habit to the next colour, and would be old in half a year.
+// Shapes that come by themselves when a model draws. None is wrong by itself.
+// They are told as facts, each beside how many pages have it that models drew
+// and that people made, so that an author sees which ones nobody chose. A list
+// of what is forbidden would only move the habit on: of 32 pages that were asked
+// to be distinctive 13 have something set at a tilt, and of 32 others none.
 import table from '../data/usual.json' with { type: 'json' }
 import { type Colour, fromHex } from './colour.ts'
 import type { Seen } from './eyes/look.ts'
@@ -126,28 +127,32 @@ export function habitsOf(seen: Looked): Habit[] {
 }
 
 export interface Usual {
-  /** Whose pages they are and from when, as it is said. */
-  readonly pages: string
-  /** The keys of what each page has, at the width of a phone and of a desk. */
-  readonly narrow: readonly (readonly string[])[]
-  readonly wide: readonly (readonly string[])[]
+  /** What each page has that models drew, at the width of a phone and of a desk. */
+  readonly models: { readonly narrow: readonly (readonly string[])[]; readonly wide: readonly (readonly string[])[] }
+  /** How many pages that people made have each, at the same widths. What was not read in them is not here. */
+  readonly people: { readonly of: number; readonly narrow: Readonly<Record<string, number>>; readonly wide: Readonly<Record<string, number>> }
 }
 const usual: Usual = table
 
 export interface Shared {
-  readonly habits: readonly (Habit & { readonly times: number })[]
-  /** How many pages have every one of these. */
+  /** Each with how many pages have it: those that models drew, and those that people made. */
+  readonly habits: readonly (Habit & { readonly models: number; readonly people: number })[]
+  /** How many that models drew have every one of these. */
   readonly together: number
-  readonly of: number
+  readonly of: { readonly models: number; readonly people: number }
 }
 
-const NARROW = 700, OFTEN = 4   // One page of four.
-/** Those that are usual in pages that nobody asked to look like anything. What the author gave a reason for was chosen, and is left out. */
-export function usualOf(habits: readonly Habit[], width: number, chosen: (name: string) => boolean, { narrow, wide }: Usual = usual): Shared | undefined {
-  const rows = width < NARROW ? narrow : wide, having = (...keys: string[]) => rows.filter(row => keys.every(key => row.includes(key))).length
-  const found = habits.filter(h => h.by === undefined || !chosen(h.by)).map(h => ({ ...h, times: having(h.key) })).filter(h => h.times > 0 && h.times * OFTEN >= rows.length).sort((a, b) => b.times - a.times)
-  return found.length ? { habits: found, together: having(...found.map(h => h.key)), of: rows.length } : undefined
+const NARROW = 700, OFTEN = 5, MORE = 2
+/** Those that a page of five has when a model draws it, and at least twice as many as when people make it: cards in a row are as usual in both. What the author gave a reason for was chosen, and is left out. */
+export function usualOf(habits: readonly Habit[], width: number, chosen: (name: string) => boolean, { models, people }: Usual = usual): Shared | undefined {
+  const at = width < NARROW ? 'narrow' : 'wide', rows = models[at], having = (...keys: string[]) => rows.filter(row => keys.every(key => row.includes(key))).length
+  const found = habits.flatMap(habit => {
+    const times = having(habit.key), own = people[at][habit.key]
+    if (own === undefined || (habit.by !== undefined && chosen(habit.by))) return []
+    return times > 0 && times * OFTEN >= rows.length && times * people.of >= MORE * own * rows.length ? [{ ...habit, models: times, people: own }] : []
+  }).sort((a, b) => b.models - a.models)
+  return found.length ? { habits: found, together: having(...found.map(h => h.key)), of: { models: rows.length, people: people.of } } : undefined
 }
 
-export const sayUsual = ({ habits, together, of }: Shared, { pages }: Usual = usual): string =>
-  `of ${of} pages that ${pages} drew unasked, ${habits.map(({ times, say }, i) => `${times}${i ? '' : ' have'} ${say}`).join(', ')}${habits.length > 1 ? `, and ${together} all of this at once` : ''}`
+export const sayUsual = ({ habits, together, of }: Shared): string =>
+  `what it shares with many pages: ${habits.map(({ say, models, people }, i) => `${say} (${i ? `${models} and ${people}` : `${models} of ${of.models} that models drew, ${people} of ${of.people} that people made`})`).join(', ')}${habits.length > 1 ? `; ${together} of the ${of.models} have all of this` : ''}`

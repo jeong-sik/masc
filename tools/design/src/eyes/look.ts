@@ -6,7 +6,7 @@ import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
-import { figured } from './figures.ts'
+import { FAINT, type Figured, figured } from './figures.ts'
 import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
@@ -76,6 +76,7 @@ export interface Drawing {
 
 export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
+const CLOSE = 2, EDGE = 4   // A drawing from close by, with so much around it in px.
 export const QUALITY = 86
 
 // Entrances are drawn as they end, and what never ends as it starts.
@@ -168,16 +169,21 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await lay(frame)
       const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, GIVEN)
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
-      const pixels = async (scale = HALF) => readPng(await shoot(whole, scale, { format: 'png', optimizeForSpeed: true }))
+      const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
       const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
       await page.run(hideLetters)
-      const bare = await pixels()
+      const bare = await pixels(), figures: Figured[] = []
+      for (const f of facts.figures) {
+        const far = figured(f, bare, HALF), x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE)
+        const near = far && far.strongest < FAINT ? figured({ ...f, x: f.x - x, y: f.y - y }, await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, CLOSE), CLOSE) : undefined
+        if (far) figures.push(near ?? far)
+      }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

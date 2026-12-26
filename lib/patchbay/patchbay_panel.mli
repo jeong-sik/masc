@@ -23,7 +23,7 @@ type t = private {
 }
 
 val parse : kind:string -> (string * Otoml.t) list -> (string * t, string) result option
-(** Read the utility id and seat from one [[[utilities]]] table.
+(** Read the utility id and seat from a patch utility table.
     [None] selects the ordinary Gate or Switch parser. *)
 
 val write : Buffer.t -> t -> unit

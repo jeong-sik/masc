@@ -11,6 +11,11 @@ let panel id = G.Seat (T.Panel_seat id)
 let judge role = G.Seat (T.Judge_seat role)
 let first = T.First "A"
 let wire source target : G.cable = {source;target}
+let all_connected =
+  [ wire G.Input (panel "A"); wire G.Input (panel "B");
+    wire (panel "A") (judge first); wire (panel "B") (judge first);
+    wire (judge first) (judge T.Single); wire (judge T.Single) G.Output ]
+
 let seat_profile ?(min_answered=1) () =
   let group : P.panel_group = {models=["A";"B"];label="";system_prompt="panel prompt";
     web_tools=false;max_output_tokens=Some 17;timeout_s=Some 2.} in
@@ -36,7 +41,7 @@ let only from graph = List.filter (fun (c:G.cable) ->
 
 let strict_graph () =
   let preset = seat_profile () in
-  let graph = G.default preset in
+  let graph = all_connected in
   check bool "default includes the distinct panel and judge called A" true
     (List.mem (panel "A") (G.nodes preset) && List.mem (judge first) (G.nodes preset));
   let refused want graph = match G.validate_preset preset graph with
@@ -106,7 +111,7 @@ let run_rewired () =
     | _ -> () in
   with_provider ~meet (fun ~graph ~calls ->
     let preset = seat_profile () in
-    let wiring = G.default preset in
+    let wiring = all_connected in
     let results = Eio.Fiber.List.map (fun (question,id) ->
         graph preset (only id wiring) question) ["left","A"; "right","B"] in
     let check_input question id (e:T.deliberation_evidence) =
@@ -135,7 +140,7 @@ let distinct_judge_inputs () = with_provider (fun ~graph ~calls ->
   check (list string) "terminal selected its separate raw panel" ["split/B"] final_call.panels;
   check (list (pair string string)) "terminal also received the connected synthesis"
     ["A","split/A[split/A]"] final_call.priors;
-  let too_few = graph preset (only "A" (G.default preset)) "one" in
+  let too_few = graph preset (only "A" all_connected) "one" in
   check bool "removing the other active panel can break the preset's quorum" true
     (too_few.judge = Error (T.Panels_unavailable (T.Quorum_shortfall {answered=1;required=2})));
   check bool "no judge was allocated below quorum" false
@@ -143,9 +148,9 @@ let distinct_judge_inputs () = with_provider (fun ~graph ~calls ->
 
 let panel_and_judge_failures () = with_provider (fun ~graph ~calls ->
   let preset = seat_profile () in
-  let e = graph preset (G.default preset) "partial" in
+  let e = graph preset all_connected "partial" in
   check (list string) "typed panel failure and healthy input are both retained" ["failed:A";"partial/B"] (List.map panel_text e.panel);
-  let failed = graph preset (G.default preset) "judge-fails" in
+  let failed = graph preset all_connected "judge-fails" in
   check bool "failed predecessor reaches terminal with its original reason" true (failed.judge=Error T.Timeout);
   check bool "failed judge's own usage is counted once" true (failed.judge_usage=usage);
   check bool "downstream model did not run on missing synthesis" false

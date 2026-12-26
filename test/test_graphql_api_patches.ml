@@ -318,7 +318,18 @@ system_prompt = "Right lens."
     (List.exists (matches panel judge) doc.cables);
   Alcotest.(check bool) "first judge feeds the configured final judge" true
     (List.exists (matches judge terminal) doc.cables);
-  let edited = { doc with enabled=true; cables=List.filter (fun c -> not (matches panel judge c)) doc.cables } in
+  let asker = "keeper:asker.in.inbox" in
+  let into (c:Patchbay_signal.cable) = Patchbay_first_class.in_jack_to_string c.to_jack in
+  Alcotest.(check (list string)) "both ends of the deliberation wait for a Keeper"
+    ["fusion:workshop.out.settled"; "fusion:workshop.out.degraded"]
+    (List.filter (fun c -> String.equal asker (into c)) doc.cables
+     |> List.map (fun (c:Patchbay_signal.cable) -> Patchbay_first_class.out_jack_to_string c.from_jack));
+  let seat_the_asker (c:Patchbay_signal.cable) =
+    if String.equal asker (into c)
+    then { c with to_jack = { c.to_jack with Patchbay_first_class.target = Patchbay_first_class.Mod_keeper "lead" } }
+    else c in
+  let edited = { doc with enabled=true;
+    cables=List.filter (fun c -> not (matches panel judge c)) doc.cables |> List.map seat_the_asker } in
   let toml = Patchbay_toml.to_toml_string edited in
   let save caller = exec_ok ~config ~caller ~variables_json:(`Assoc ["t",`String toml])
     {|mutation($t:String!) { savePatch(id:"editable-workshop",toml:$t) { __typename
@@ -331,7 +342,7 @@ system_prompt = "Right lens."
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches" |> gql_list
     |> List.find (fun patch -> gql_member "id" patch = `String "editable-workshop")
     |> gql_member "toml" |> gql_string in
-  Alcotest.(check string) "reread keeps the edited directed cables and the exact seats" toml saved;
+  Alcotest.(check string) "reread keeps the edited directed cables, the exact seats and the Keeper that is told" toml saved;
   Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" (save worker)))
 

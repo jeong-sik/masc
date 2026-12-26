@@ -125,7 +125,7 @@ export function jobWords(id: string): Named {
       }
     case 'board_attention_exact':
       return {
-        name: { ko: 'Board 글 전하기', en: 'Board delivery' },
+        name: { ko: 'Board 글 전달', en: 'Board delivery' },
         about: { ko: '새 글을 어느 Keeper가 볼지 고릅니다.', en: 'Picks which Keeper should see a new post.' },
       }
     case 'candle_appraiser':

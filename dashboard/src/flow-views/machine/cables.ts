@@ -5,6 +5,7 @@
  * channel over the keys, and gets thinner after each key that has taken its share.
  */
 
+import { amount } from '../kit/words'
 import { branchKey, directKeeper, type FlowScene, type SceneFlow } from '../scene'
 import type { Board, Cell, Channel, Stud } from './board'
 import { GAP } from './board'
@@ -230,7 +231,7 @@ export function cablesOf(scene: FlowScene, rack: Rack, board: Board, boardLeft: 
     const leads = lanes.map((): Lead[] => [])
     for (const all of byKeeper.values()) {
       const list = [...all].sort((a, b) => Number(a.quiet || a.need.idle) - Number(b.quiet || b.need.idle)), at = list[0]?.need.at ?? channel, cell = list[0]?.need.cell ?? null
-      const places = plugsOn(at, cell, list.map(({ need, quiet }) => need.torn ? TORN : quiet || need.n === null || need.n === 0 ? '' : need.n.toLocaleString('ko-KR')), list.map((p) => p.size))
+      const places = plugsOn(at, cell, list.map(({ need, quiet }) => need.torn ? TORN : quiet || need.n === null || need.n === 0 ? '' : amount(need.n)), list.map((p) => p.size))
       list.forEach(({ need, run, size, w, quiet }, k) => {
         const place = places[k], lane = lanes[run]?.lane ?? channel.y
         if (place === undefined) return

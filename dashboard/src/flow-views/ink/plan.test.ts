@@ -3,10 +3,20 @@ import { flow, keeper, mixedQueues, NOW, scene, working } from '../kit/scenes.te
 import type { Measure } from '../kit/words'
 import { FLOW_TINTS, type FlowScene } from '../scene'
 import type { Area } from './easel'
+import { countAtUnitHeight, numberWidth } from './figures'
 import { timeAt } from './marks'
 import { springsOf } from './shore'
 import { moodOf } from './picture'
 import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
+
+it('reserves space for every digit while a grouped counter changes', () => {
+  const reserved = countAtUnitHeight(1_111).width
+  for (let digit = 0; digit < 10; digit++) {
+    const { width, text } = countAtUnitHeight(1_000 + digit * 111)
+    expect(width).toBe(reserved)
+    expect(width).toBeGreaterThanOrEqual(numberWidth(text, 1) - Number.EPSILON * 10)
+  }
+})
 
 const wide = (text: string, font: string) => [...text].length * Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12) * 0.55
 const measure: Measure = wide

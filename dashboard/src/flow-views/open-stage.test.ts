@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { signal } from '@preact/signals-react'
 import { expect, it, vi } from 'vitest'
 import { flow, keeper, scene } from './kit/scenes.test-fixture'
@@ -42,6 +43,33 @@ it('preserves the difference between missing flow data and a known empty workspa
   expect(unknown.flows).toBeNull()
   expect(unknown.asks).toBeNull()
   expect(sceneForHand(empty, {}).flows).toEqual([])
+})
+
+it('keeps ordinary typing in a field inside the drawing and passes through page shortcuts', async () => {
+  const controller = new AbortController(), container = document.createElement('div')
+  const outside = vi.fn()
+  container.addEventListener('keydown', outside)
+  try {
+    const view = await openStage(container, { css: '', fonts: [], mount({ root }) {
+      for (const kind of ['input', 'textarea', 'select', 'button']) root.append(document.createElement(kind))
+      return { draw: () => false, box: () => null }
+    } }, {
+      signal: controller.signal, scene: signal(scene([], [])), lit: signal(null), clock: signal(0), still: signal(true),
+      faces: { loaded: signal(new Map()), want: vi.fn() }, candles: signal(new Map()),
+      hand: { point: vi.fn(), open: vi.fn() }, onFail: vi.fn(),
+    })
+    expect(view).not.toBeNull()
+    const press = (kind: string, ctrlKey = false) => {
+      const element = container.firstElementChild?.shadowRoot?.querySelector(kind)
+      if (!element) throw new Error('missing control')
+      element.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey, bubbles: true, composed: true }))
+    }
+    for (const kind of ['input', 'textarea', 'select']) press(kind)
+    expect(outside).not.toHaveBeenCalled()
+    press('input', true)
+    press('button')
+    expect(outside).toHaveBeenCalledTimes(2)
+  } finally { controller.abort() }
 })
 
 it('does not attach a drawing when its host disappears during the change of views', async () => {

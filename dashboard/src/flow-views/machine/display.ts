@@ -175,9 +175,9 @@ const NAMED = 74
 
 function flowScreen(dots: Dots, flow: SceneFlow, { tick, candle }: Talk): void {
   const { across, down } = dots, wide = across >= 340 ? 3 : 2, right = across - DAY_SLOTS * wide - 4
-  const total = flow.delivered === null ? '' : String(flow.delivered), space = total.length * 14
+  const total = flow.delivered === null ? null : String(flow.delivered), space = (total?.length ?? 0) * 14
   const w = sayFitting(dots, flow.name, 4, 23, right - 14 - space, [24, 21, 18, 16], LARGE)
-  if (total !== '') dots.digits(total, w + 14, 4, 11, 19, 3)
+  if (total !== null) dots.digits(total, w + 14, 4, 11, 19, 3)
   if (flow.day !== null) bars(dots, flow.day, right, down - 2, down - 6, wide)
   const { keepers, others: [other, ...further] } = reachedBy(flow), from = onlySource(flow)
   if (flow.lost !== null || !flow.on) { sayFitting(dots, flow.lost === null ? '꺼져 있습니다' : `못 받음 · ${flow.lost.why}`, 4, down - 9, right - 14, [15, 13], PLAIN); return }

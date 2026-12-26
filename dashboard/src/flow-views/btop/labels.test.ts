@@ -52,6 +52,23 @@ it('keeps senders by address when the flow name contains a sender or the titles 
   expect(report('a', 'A')).toEqual({ label: 'A', sender: end('a').key })
 })
 
+it('keeps grouped counts, zero and missing values distinct when browsing the day', () => {
+  const { layer, show } = terminal()
+  const facts = scene([keeper('ana')], [{
+    ...flow('press', 0, [['ana', 1_234_567]]),
+    day: Array.from({ length: DAY_SLOTS }, (_, i) => i === 0 ? null : i === 1 ? 1_234_567 : 0),
+  }])
+  const read = (slot: number | null) => {
+    show(facts, slot)
+    const number = layer.querySelector('.flow .no')
+    return [number?.textContent, number?.classList.contains('none'), number?.classList.contains('nil')]
+  }
+  expect(read(null)).toEqual(['1,234,567', false, false])
+  expect(read(0)).toEqual(['모름', true, false])
+  expect(read(2)).toEqual(['0', false, true])
+  expect(read(1)).toEqual(['1,234,567', false, false])
+})
+
 it('updates the day and the half-hour under the pointer when the missing report arrives', () => {
   const { layer, show } = terminal()
   const first = { ...flow('press', 0, [['ana', 3]]),

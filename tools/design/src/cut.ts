@@ -33,12 +33,13 @@ interface HarfBuzz {
 const WRITABLE = 2, LAYOUT_FEATURES = 6, NO_HINTING = 1
 
 let loaded: Promise<HarfBuzz> | undefined
+// One that could not be loaded, as when too many files are open, is tried again.
 const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
   const { instance } = await WebAssembly.instantiate(bytes)
   const hb = instance.exports as unknown as HarfBuzz
   hb._initialize()
   return hb
-}))
+}).catch((problem: unknown) => { loaded = undefined; throw problem }))
 
 /** The axes that plain CSS moves along. A font can have more, and they weigh a lot. */
 const MOVED_BY_CSS = ['wght', 'wdth', 'opsz', 'slnt', 'ital']

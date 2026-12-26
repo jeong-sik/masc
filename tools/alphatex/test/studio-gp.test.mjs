@@ -124,6 +124,22 @@ test('percussion notation plays kit keys, including overlapping hits with indepe
   assert.deepEqual(heard(midi), [[0, 0, 36, 480], [0, 0, 42, 240], [0, 240, 38, 240], [0, 240, 42, 240]])
 })
 
+test('a playable chain of overlapping bass strings exports without changing its timing or fixed positions', () => {
+  const notes = [strike('one', 0, 45, 960), strike('two', 480, 46, 960), strike('three', 960, 40, 960)]
+  const song = { title: 'Overlap', kind: 'midi', ppq: 960, ticks: 3840,
+    tempos: [{ tick: 0, bpm: 120 }], meters: [{ tick: 0, numerator: 4, denominator: 4 }],
+    tracks: [{ id: 'lead', name: 'Lead', channel: 0, program: 27, notes }], parts: [] }
+  const { score, midi } = playScore(guitarProBytes(song))
+  const beats = score.tracks[0].staves[0].bars[0].voices[0].beats
+  const attacks = beats.flatMap(beat => beat.notes.filter(n => !n.isTieDestination).map(n => [n.string, n.fret]))
+  assert.deepEqual(attacks, [[1, 5], [2, 1], [1, 0]])
+  assert.deepEqual(heard(midi), notes.map(n => [0, n.tick, n.pitch, n.duration]))
+  const instrument = { tuning: tunings.Guitar, capo: 0, frets: 24, clef: 'treble8' }
+  const staff = { id: 'lead', instrument, positions: [{ id: 'one', string: 5 }] }
+  assert.throws(() => guitarProBytes({ ...song, sheet: { ...emptySheet, staves: [staff] } }),
+    error => error.cause?.kind === 'fingering' && error.cause.pitch === 40)
+})
+
 test('a new part without strikes still opens as a full bar with a playable clock', async t => {
   const run = await workspace(t)
   const song = await run({ op: 'new', title: '빈 마디', instrument: 'guitar' })

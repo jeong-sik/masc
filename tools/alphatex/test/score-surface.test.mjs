@@ -31,6 +31,43 @@ test('a note can keep sounding as the next one takes the only string it can use'
   assert.equal(playing.has('high'), false)
 })
 
+test('a released string can be reassigned at its earlier attack so the last open string stays playable', () => {
+  const notes = [note('first', 0, 45), note('middle', 240, 46), note('last', 480, 40)]
+  const fingers = fingersFor(notes.toReversed(), guitar, new Map())
+  assert.deepEqual(notes.map(n => fingers.get(n.id)), [
+    { string: 6, fret: 5 }, { string: 5, fret: 1 }, { string: 6, fret: 0 },
+  ])
+  const fixed = fingersFor(notes, guitar, new Map([['first', 5]]))
+  assert.deepEqual(fixed.get('first'), { string: 5, fret: 0 })
+  assert.deepEqual(fixed.get('middle'), { string: 6, fret: 6 })
+  assert.equal(fixed.has('last'), false)
+})
+
+test('automatic positions fit every playable combination of four overlapping notes on a short neck', () => {
+  const instrument = { ...guitar, tuning: [50, 45, 40], frets: 6, capo: 1 }
+  const pitches = [41, 46, 47, 51, 55]
+  const possible = (notes, ends) => {
+    if (!notes.length) return true
+    const [head, ...rest] = notes
+    return instrument.tuning.some((open, i) => ends[i] <= head.tick &&
+      head.pitch >= open + instrument.capo && head.pitch <= open + instrument.frets &&
+      possible(rest, ends.with(i, head.tick + head.duration)))
+  }
+  for (const a of pitches) for (const b of pitches) for (const c of pitches) for (const d of pitches) {
+    const notes = [note('a', 0, a, 480), note('b', 120, b, 480), note('c', 240, c, 600), note('d', 480, d)]
+    const fingers = fingersFor(notes, instrument, new Map())
+    assert.equal(fingers.size === notes.length, possible(notes, [0, 0, 0]))
+    const ends = new Map()
+    for (const n of notes) {
+      const f = fingers.get(n.id)
+      if (!f) continue
+      assert.ok((ends.get(f.string) ?? 0) <= n.tick)
+      assert.equal(instrument.tuning[f.string - 1] + instrument.capo + f.fret, n.pitch)
+      ends.set(f.string, n.tick + n.duration)
+    }
+  }
+})
+
 test('a pinned fingering reserves its whole duration, with the capo reducing the available frets', () => {
   const instrument = { ...guitar, capo: 3 }
   const notes = [note('first', 0, 67), note('later', 240, 70), note('free', 720, 67), note('outside', 1200, 89)]

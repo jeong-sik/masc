@@ -1,8 +1,9 @@
 // The score is a view of sounding notes. A head on each side of a bar
 // line, the TAB number and the note in the roll all address the same ID.
 import { rhythmTicks } from './piano-roll.mjs'
-import { playable } from '../studio-sheet.mjs'
+import { fingersFor } from './score-fingering.mjs'
 import { accidentalsFor, drumChannel } from './harmony.mjs'
+export { fingersFor, fretAt } from './score-fingering.mjs'
 
 export const staffSpace = 10, stringSpace = 16
 const margin = 14, clefSpace = 38, noteSpace = 26
@@ -10,65 +11,6 @@ const widthOfQuarter = 60, minBarWidth = 144
 const cap = (value, low, high) => Math.max(low, Math.min(value, high))
 const endOf = note => note.tick + note.duration
 const visibleIn = (note, from, until) => note.tick < until && (note.tick >= from || endOf(note) > from)
-
-export function fretAt(instrument, string, pitch) {
-  return playable(instrument, string, pitch) ? pitch - instrument.tuning[string - 1] - instrument.capo : null
-}
-
-// Reserve the strings named by the musician first, including a later attack
-// that a held note would cover. A chord is a matching between notes and
-// strings: retry a flexible note on another string before leaving one out.
-export function fingersFor(notes, instrument, strings) {
-  const fingers = new Map(), named = new Map(), ringing = new Map(), released = new Map()
-  const ordered = notes.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)
-  for (const note of ordered) {
-    if (!strings.has(note.id)) continue
-    const string = strings.get(note.id), fret = fretAt(instrument, string, note.pitch)
-    const starts = named.get(string) ?? []
-    if (fret === null || starts.length && endOf(starts.at(-1)) > note.tick) continue
-    fingers.set(note.id, { string, fret })
-    starts.push(note)
-    named.set(string, starts)
-  }
-  function occupied(string, note) {
-    if (released.get(string) > note.tick) return true
-    const starts = named.get(string)
-    if (!starts) return false
-    let low = 0, high = starts.length
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2)
-      if (endOf(starts[mid]) <= note.tick) low = mid + 1
-      else high = mid
-    }
-    return low < starts.length && starts[low].tick < endOf(note)
-  }
-  function assign(note, tried) {
-    const choices = instrument.tuning.flatMap((_, index) => {
-      const string = index + 1, fret = fretAt(instrument, string, note.pitch)
-      return fret === null || tried.has(string) || occupied(string, note) ? [] : [{ string, fret }]
-    }).sort((a, b) => Number(ringing.has(a.string)) - Number(ringing.has(b.string)) || a.fret - b.fret)
-    for (const { string, fret } of choices) {
-      if (tried.has(string)) continue
-      tried.add(string)
-      if (ringing.has(string) && !assign(ringing.get(string), tried)) continue
-      ringing.set(string, note)
-      fingers.set(note.id, { string, fret })
-      return true
-    }
-    return false
-  }
-  for (const note of ordered) {
-    if (strings.has(note.id)) continue
-    // A sustained note can still be given another string. It must have
-    // been free at the original onset, not just at the new attack.
-    for (const [string, earlier] of ringing) if (endOf(earlier) <= note.tick) {
-      released.set(string, endOf(earlier))
-      ringing.delete(string)
-    }
-    assign(note, new Set())
-  }
-  return fingers
-}
 
 // Degrees count lines and spaces from the bottom line. The little 8 below
 // the guitar/bass clef lets the written pitch be an octave above the sound.

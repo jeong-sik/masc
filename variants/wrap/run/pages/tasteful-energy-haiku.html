@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>디젤 77%, 줄이다 — 작은 섬 마을의 여덟 해</title>
+<style>
+  :root {
+    --paper: #F2ECDF;
+    --paper-deep: #E7DECB;
+    --ink: #17262B;
+    --ink-soft: #4E5F62;
+    --sea: #134B55;
+    --sea-light: #8FB3B4;
+    --ochre: #D4962F;
+    --rule: #17262B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--paper); }
+  body {
+    width: 1280px;
+    margin: 0 auto;
+    color: var(--ink);
+    font-family: "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .serif { font-family: "Nanum Myeongjo", "Noto Serif KR", "Apple Myungjo", serif; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .page { padding: 56px 72px 40px; position: relative; }
+
+  /* masthead */
+  .mast {
+    display: flex; justify-content: space-between; align-items: baseline;
+    border-top: 3px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    padding: 10px 0;
+    font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+
+  .hero {
+    display: grid; grid-template-columns: 1fr 380px; gap: 48px;
+    padding: 48px 0 44px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .kicker { font-size: 14px; color: var(--sea); font-weight: 700; letter-spacing: 0.04em; margin-bottom: 18px; }
+  h1 {
+    font-family: "Nanum Myeongjo", "Noto Serif KR", serif;
+    font-weight: 800;
+    font-size: 76px;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+  }
+  h1 em { font-style: normal; color: var(--sea); }
+  .dek {
+    margin-top: 24px; font-size: 19px; color: var(--ink-soft); max-width: 600px; line-height: 1.7;
+  }
+
+  .big {
+    background: var(--sea);
+    color: var(--paper);
+    padding: 30px 32px 28px;
+    align-self: stretch;
+    display: flex; flex-direction: column; justify-content: space-between;
+    position: relative;
+  }
+  .big::after {
+    content: ""; position: absolute; right: -14px; top: -14px;
+    width: 28px; height: 28px; background: var(--ochre); border-radius: 50%;
+  }
+  .big .lbl { font-size: 13px; letter-spacing: 0.1em; opacity: 0.8; }
+  .big .pct {
+    font-family: "Nanum Myeongjo", serif; font-weight: 800;
+    font-size: 150px; line-height: 0.9; margin: 14px 0 6px; letter-spacing: -0.04em;
+  }
+  .big .pct span { font-size: 0.55em; vertical-align: top; margin-right: 4px; }
+  .big .range { font-size: 18px; border-top: 1px solid rgba(242,236,223,0.35); padding-top: 14px; }
+  .big .range b { font-weight: 700; }
+
+  /* section frame */
+  section { padding: 44px 0 8px; }
+  .sec-head {
+    display: grid; grid-template-columns: 220px 1fr; gap: 32px; align-items: start;
+    margin-bottom: 28px;
+  }
+  .sec-no { font-family: "Nanum Myeongjo", serif; font-size: 15px; color: var(--ochre); font-weight: 800; letter-spacing: 0.08em; }
+  .sec-title { font-family: "Nanum Myeongjo", serif; font-size: 34px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; }
+  .sec-title small { display: block; font-family: inherit; font-size: 16px; font-weight: 400; color: var(--ink-soft); margin-top: 8px; line-height: 1.6; }
+
+  /* chart */
+  .chart-wrap {
+    display: grid; grid-template-columns: 220px 1fr; gap: 32px;
+  }
+  .chart-note { font-size: 15px; color: var(--ink-soft); line-height: 1.75; padding-top: 6px; }
+  .chart-note p + p { margin-top: 14px; }
+  .chart-note .sum {
+    margin-top: 22px; padding-top: 14px; border-top: 1px dashed var(--ink-soft);
+  }
+  .chart-note .sum strong { display: block; font-family: "Nanum Myeongjo", serif; font-size: 40px; color: var(--sea); font-weight: 800; line-height: 1.1; }
+  svg text { font-family: "Apple SD Gothic Neo", "Pretendard", sans-serif; }
+
+  /* price */
+  .price {
+    margin-top: 48px;
+    display: grid; grid-template-columns: 220px 1fr; gap: 32px;
+    border-top: 1px solid var(--rule); padding-top: 40px;
+  }
+  .bars-h { display: flex; flex-direction: column; gap: 22px; }
+  .hrow { display: grid; grid-template-columns: 110px 1fr 150px; align-items: center; gap: 18px; }
+  .hrow .year { font-size: 15px; color: var(--ink-soft); }
+  .track { position: relative; height: 54px; background: var(--paper-deep); }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--sea); }
+  .fill.new { background: var(--ochre); }
+  .fill-label {
+    position: absolute; top: 50%; transform: translateY(-50%); right: 16px;
+    font-family: "Nanum Myeongjo", serif; font-weight: 800; font-size: 26px; color: var(--paper);
+  }
+  .fill.new .fill-label { color: var(--ink); }
+  .hrow .val { font-family: "Nanum Myeongjo", serif; font-size: 26px; font-weight: 800; }
+  .price-ctx { font-size: 15px; color: var(--ink-soft); margin-top: 14px; }
+
+  /* three parts */
+  .parts {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;
+    border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  }
+  .part { padding: 28px 28px 30px; }
+  .part + .part { border-left: 1px solid var(--rule); }
+  .part .tag {
+    display: inline-block; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--paper); background: var(--ink); padding: 3px 10px; margin-bottom: 18px;
+  }
+  .part:nth-child(2) .tag { background: var(--ochre); color: var(--ink); }
+  .part:nth-child(3) .tag { background: var(--sea); }
+  .part h3 { font-family: "Nanum Myeongjo", serif; font-size: 26px; font-weight: 800; margin-bottom: 12px; }
+  .part p { font-size: 16px; color: var(--ink-soft); line-height: 1.75; }
+
+  .closing {
+    display: grid; grid-template-columns: 220px 1fr; gap: 32px; padding: 40px 0 36px;
+  }
+  .closing blockquote {
+    font-family: "Nanum Myeongjo", serif; font-size: 30px; font-weight: 800; line-height: 1.5; letter-spacing: -0.01em;
+  }
+  .closing blockquote mark { background: linear-gradient(transparent 62%, rgba(212,150,47,0.45) 62%); color: inherit; padding: 0 2px; }
+
+  footer {
+    border-top: 3px solid var(--rule); padding-top: 14px;
+    display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-soft);
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="mast">
+    <span>작은 섬 마을 · 전력 전환 기록</span>
+    <span>2019 — 2026</span>
+  </div>
+
+  <header class="hero">
+    <div>
+      <div class="kicker">4,200명이 사는 섬, 발전기 기름을 걷어내다</div>
+      <h1>디젤을 <em>77%</em><br>줄이고, 전기는<br>싸졌다</h1>
+      <p class="dek">
+        연간 디젤 사용량은 610만 리터에서 140만 리터로 내려왔다. 풍력, 태양광, 배터리가 차례로 들어오면서
+        섬은 발전기를 돌리는 대신 바람과 햇빛을 쓰기 시작했고, kWh당 전기요금도 함께 내려갔다.
+      </p>
+    </div>
+    <aside class="big">
+      <div class="lbl">디젤 사용량 변화, 2019 → 2026</div>
+      <div class="pct num"><span>−</span>77<span>%</span></div>
+      <div class="range num">6.1 백만 L → <b>1.4 백만 L</b></div>
+    </aside>
+  </header>
+
+  <section>
+    <div class="sec-head">
+      <div class="sec-no">01 — 줄어든 기름</div>
+      <div class="sec-title">해마다 한 칸씩,<br>꾸준히 내려왔다<small>연간 디젤 사용량, 단위 백만 리터(L)</small></div>
+    </div>
+
+    <div class="chart-wrap">
+      <div class="chart-note">
+        <p>2019년 기준선보다 낮아진 만큼이 해마다 쌓였다. 가장 큰 폭은 2022년에서 2023년으로 넘어갈 때 1.1백만 L이 줄어든 구간이다.</p>
+        <p>2026년 막대는 가장 낮은 1.4백만 L로, 2019년의 4분의 1도 되지 않는다.</p>
+        <div class="sum">
+          <span>2020–2026년 누적 절감량</span>
+          <strong class="num">약 18.0백만 L</strong>
+        </div>
+      </div>
+
+      <svg viewBox="0 0 760 430" width="760" height="430" role="img" aria-label="2019년부터 2026년까지 연간 디젤 사용량 막대그래프">
+        <!-- 2019 baseline -->
+        <line x1="0" y1="30" x2="760" y2="30" stroke="#17262B" stroke-dasharray="4 5" stroke-width="1"/>
+        <text x="760" y="24" text-anchor="end" font-size="13" fill="#4E5F62">2019 기준 6.1</text>
+        <!-- axis -->
+        <line x1="0" y1="390" x2="760" y2="390" stroke="#17262B" stroke-width="2"/>
+
+        <!-- bars: height = value * 59.02 -->
+        <rect x="20"  y="30"  width="64" height="360" fill="#134B55"/>
+        <rect x="112" y="42"  width="64" height="348" fill="#134B55"/>
+        <rect x="204" y="83"  width="64" height="307" fill="#134B55"/>
+        <rect x="296" y="130" width="64" height="260" fill="#134B55"/>
+        <rect x="388" y="195" width="64" height="195" fill="#134B55"/>
+        <rect x="480" y="237" width="64" height="153" fill="#134B55"/>
+        <rect x="572" y="278" width="64" height="112" fill="#134B55"/>
+        <rect x="664" y="307" width="64" height="83"  fill="#D4962F"/>
+
+        <!-- value labels -->
+        <g font-size="20" font-weight="700" fill="#17262B" text-anchor="middle">
+          <text x="52"  y="20">6.1</text>
+          <text x="144" y="32">5.9</text>
+          <text x="236" y="73">5.2</text>
+          <text x="328" y="120">4.4</text>
+          <text x="420" y="185">3.3</text>
+          <text x="512" y="227">2.6</text>
+          <text x="604" y="268">1.9</text>
+          <text x="696" y="297" fill="#17262B">1.4</text>
+        </g>
+
+        <!-- year labels -->
+        <g font-size="15" fill="#4E5F62" text-anchor="middle">
+          <text x="52"  y="416">2019</text>
+          <text x="144" y="416">2020</text>
+          <text x="236" y="416">2021</text>
+          <text x="328" y="416">2022</text>
+          <text x="420" y="416">2023</text>
+          <text x="512" y="416">2024</text>
+          <text x="604" y="416">2025</text>
+          <text x="696" y="416" fill="#17262B" font-weight="700">2026</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="price">
+    <div class="sec-head" style="margin:0">
+      <div class="sec-no">02 — 싸진 전기</div>
+      <div class="sec-title">kWh당 전기요금<br>$0.41 → $0.27<small>34% 낮아졌다. 디젤을 사다 때는 요금에 연료비 변동이 그대로 실렸지만, 바람과 햇빛은 연료를 사지 않는다.</small></div>
+    </div>
+    <div>
+      <div class="bars-h">
+        <div class="hrow">
+          <span class="year">2019</span>
+          <div class="track"><div class="fill" style="width:100%"><span class="fill-label num">$0.41</span></div></div>
+          <span class="val num"></span>
+        </div>
+        <div class="hrow">
+          <span class="year">2026</span>
+          <div class="track"><div class="fill new" style="width:65.85%"><span class="fill-label num">$0.27</span></div></div>
+          <span class="val num"></span>
+        </div>
+      </div>
+      <p class="price-ctx num">막대 길이는 2019년 요금을 100%로 둔 비율이다. 0.14달러 차이.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <div class="sec-no">03 — 맞물린 세 조각</div>
+      <div class="sec-title">바람, 햇빛, 그리고 저녁을 채우는 배터리</div>
+    </div>
+    <div class="parts">
+      <div class="part">
+        <span class="tag">Wind</span>
+        <h3>풍력</h3>
+        <p>섬에 부는 바람을 전기로 바꾼다. 해가 짧은 계절과 밤 시간에도 발전기를 덜 돌리게 해 준 축이다.</p>
+      </div>
+      <div class="part">
+        <span class="tag">Solar</span>
+        <h3>태양광</h3>
+        <p>낮 시간 수요를 햇빛으로 맞춘다. 디젤이 가장 많이 돌던 낮 시간대의 부담을 먼저 덜어냈다.</p>
+      </div>
+      <div class="part">
+        <span class="tag">Battery</span>
+        <h3>배터리</h3>
+        <p>낮에 남는 전기를 저장해 해가 진 뒤 저녁 수요에 내준다. 발전기가 짧고 비효율적으로 켜지는 순간을 없앴다.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="closing">
+    <div class="sec-no" style="padding-top:10px">결론</div>
+    <blockquote>
+      기름을 사던 돈이 줄었고, 그 자리를 <mark>바람과 햇빛이 채웠다.</mark>
+      섬의 전기는 여전히 4,200명의 생활을 떠받치지만, 이제 연료를 실어 나르지 않는다.
+    </blockquote>
+  </div>
+
+  <footer>
+    <span>수치: 마을 연간 디젤 사용량(2019–2026) 및 kWh당 전기요금 기록. 누적 절감량은 2019년 사용량 대비 연간 차이의 합.</span>
+    <span class="num">2026</span>
+  </footer>
+
+</div>
+</body>
+</html>

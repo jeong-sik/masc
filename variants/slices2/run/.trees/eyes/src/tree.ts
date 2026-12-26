@@ -1,0 +1,93 @@
+// The tree of a source, as a browser reads it. Marks are counted in it, parts
+// are put into it, and the page that is drawn is written from it.
+import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter, html, InsertionMode, Parser, type ParserOptions, serialize, type Token } from 'parse5'
+
+const { DOCUMENT_MODE, NS, TAG_ID: TAG } = html
+const OPENS = new Set([TAG.HTML, TAG.OPTION, TAG.OPTGROUP, TAG.HR, TAG.INPUT, TAG.KEYGEN, TAG.TEXTAREA, TAG.SELECT, TAG.SCRIPT, TAG.TEMPLATE])
+const CLOSES = new Set([TAG.OPTGROUP, TAG.OPTION, TAG.SELECT, TAG.TEMPLATE])
+const BETWEEN_CELLS = new Set([InsertionMode.IN_TABLE, InsertionMode.IN_TABLE_BODY, InsertionMode.IN_ROW])
+
+const OPTIONS: ParserOptions<DefaultTreeAdapterMap> = {
+  sourceCodeLocationInfo: true,
+  // Nothing of a noscript is drawn where scripts can run, and that is where a page goes.
+  scriptingEnabled: true,
+  // A page is drawn, and leaves, with a doctype. A source without one is read by the same rules.
+  treeAdapter: { ...defaultTreeAdapter, getDocumentMode: () => DOCUMENT_MODE.NO_QUIRKS },
+}
+
+/**
+ * Two things are read otherwise than a browser reads them, both in the names of
+ * parts, which no browser sees: a part can stand for the rows of a table, and
+ * one that closes itself, as `<day-row/>`, holds nothing.
+ */
+class Reader extends Parser<DefaultTreeAdapterMap> {
+  override _startTagOutsideForeignContent(token: Token.TagToken): void {
+    const part = token.tagName.includes('-')
+    if (part && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
+    else this.#anywhere(OPENS.has(token.tagID), () => super._startTagOutsideForeignContent(token))
+    const { current } = this.openElements, at = token.location
+    if (!part || !token.selfClosing || !at || current?.sourceCodeLocation?.startOffset !== at.startOffset) return
+    this.openElements.pop()
+    this.treeAdapter.setNodeSourceCodeLocation(current, { ...at, startTag: at })
+  }
+  override _endTagOutsideForeignContent(token: Token.TagToken): void {
+    this.#anywhere(CLOSES.has(token.tagID), () => super._endTagOutsideForeignContent(token))
+  }
+  /**
+   * A select holds any element since browsers let its options be drawn. parse5
+   * 8.1 has the older rule and leaves the others out without a word, so they
+   * are read here as anywhere else in a page.
+   */
+  #anywhere(ruled: boolean, read: () => void): void {
+    const mode = this.insertionMode
+    if (ruled || (mode !== InsertionMode.IN_SELECT && mode !== InsertionMode.IN_SELECT_IN_TABLE)) return read()
+    this.insertionMode = InsertionMode.IN_BODY
+    read()
+    if (this.insertionMode === InsertionMode.IN_BODY) this.insertionMode = mode
+  }
+}
+
+/** The tree of a whole page, or of what goes into the body of one. */
+export const pageOf = (source: string): Tree.Document => Reader.parse(source, OPTIONS)
+
+/** The tree of a part. Any element can stand first in it, a row of a table too. */
+export function partOf(source: string): Tree.DocumentFragment {
+  const reader = Reader.getFragmentParser(null, OPTIONS)
+  reader.tokenizer.write(source, true)
+  return reader.getFragment()
+}
+
+export const isElement = (node: Tree.Node): node is Tree.Element => 'tagName' in node
+/** An element of HTML, and not of a drawing or a formula in it. */
+export const isPlain = (node: Tree.Node): node is Tree.Element => isElement(node) && node.namespaceURI === NS.HTML
+export const isText = (node: Tree.Node): node is Tree.TextNode => node.nodeName === '#text'
+export const attributeOf = (element: Tree.Element, name: string): string | undefined => element.attrs.find(a => a.name === name)?.value
+
+/** Every node, each before the ones inside it. Some pages nest deeper than a function can call itself. */
+export function* nodesOf(root: Tree.Node): Generator<Tree.Node> {
+  const left: Tree.Node[] = [root]
+  for (let node = left.pop(); node; node = left.pop()) {
+    yield node
+    if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push(node.childNodes[i]!)
+    if ('content' in node) left.push(node.content)
+  }
+}
+
+export function element(tagName: string, attributes: Readonly<Record<string, string>>, text?: string): Tree.Element {
+  const made = defaultTreeAdapter.createElement(tagName, NS.HTML, Object.entries(attributes).map(([name, value]) => ({ name, value })))
+  if (text !== undefined) defaultTreeAdapter.insertText(made, text)
+  return made
+}
+export const text = (value: string): Tree.TextNode => defaultTreeAdapter.createTextNode(value)
+
+const CUT_SHORT = new Set(['pre', 'textarea', 'listing'])
+
+/** The markup of what a node holds. A browser makes the same tree of it again, unless something stands in it where markup cannot put it. */
+export function written(root: Tree.ParentNode): string {
+  // A new line that comes first in these is not read. One that is in the tree had another before it.
+  const after = [...nodesOf(root)].flatMap(node => { const [first] = isPlain(node) && CUT_SHORT.has(node.tagName) ? node.childNodes : []; return first && isText(first) && first.value.startsWith('\n') ? [first] : [] })
+  for (const first of after) first.value = `\n${first.value}`
+  const markup = serialize(root)
+  for (const first of after) first.value = first.value.slice(1)
+  return markup
+}

@@ -24,8 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: print }
-          - { os: macos-26, what: print }
+          - { os: macos-26, what: slices1 }
+          - { os: macos-26, what: slices2 }
+          - { os: ubuntu-24.04, what: wrap }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

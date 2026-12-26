@@ -383,6 +383,35 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(writes).toEqual([])
   })
 
+  it('keeps a pending registration through the first rack read, using the newly taken ID', async () => {
+    serveCatalogPackages(carried)
+    const serve = globalThis.fetch
+    let finishList!: (response: Response) => void
+    let finishCatalog!: () => void
+    const listing = new Promise<Response>(resolve => { finishList = resolve })
+    const catalog = new Promise<void>(resolve => { finishCatalog = resolve })
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return listing
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) await catalog
+      return serve(input, init)
+    }
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const tab = within(container)
+    fireEvent.click(await tab.findByTestId('addon-new-declaration-btn'))
+    await act(async () => finishList(jsonRes(laneAddonsRelayData({
+      configuration: { directory: '/config', complete: true, issues: [], declarations: [{
+        id: 'report-host', source_path: '/config/report-host.toml', enabled: false, instance_id: null,
+        run_id: 'hall', application: { kind: 'inactive' },
+      }] },
+      instances: [],
+    }))))
+    await vi.waitFor(() => expect(container.querySelector('[data-module-id="report-host"]')).not.toBeNull())
+    await act(async () => finishCatalog())
+    const id = await tab.findByLabelText('설치 id') as HTMLInputElement
+    expect(id.value).toBe('report-host-2')
+  })
+
   it('names the carried package instead of the folder that holds it', async () => {
     serveCatalogPackages({
       manifest_path: '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml',

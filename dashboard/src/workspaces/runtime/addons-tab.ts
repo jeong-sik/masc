@@ -363,7 +363,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return
     }
     closeCatalog()
-    const context = launchContext.current
+    const context = registrationContext.current
     setCatalogPending(true)
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
@@ -376,13 +376,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
     setCatalogPending(false)
-    if (purpose === 'register' && context !== launchContext.current) return
+    if (purpose === 'register' && context !== registrationContext.current) {
+      pushShellToast('선택이 바뀌어 등록을 취소했습니다.', 'info')
+      return
+    }
     if (res.ok) {
-      if (purpose === 'register') openCreateDeclaration(catalogReadyPackages(res.value))
+      if (purpose === 'register') registerAfterRead.current(catalogReadyPackages(res.value))
       else setCatalog(res.value)
     } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setBanner({ kind: 'err', text: `패키지 카탈로그 조회 실패: ${res.error.message}` })
-      if (purpose === 'register') openCreateDeclaration([])
+      if (purpose === 'register') registerAfterRead.current([])
     }
   }
 
@@ -1061,6 +1064,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
       tomlEditedByHand: false,
     })
   }
+
+  // A rack refresh can pick a default module while the catalogue is loading.
+  // Only an explicit choice cancels the request. Use the latest taken ids.
+  const registrationContext = useRef(0)
+  const registerAfterRead = useRef(openCreateDeclaration)
+  useLayoutEffect(() => { registerAfterRead.current = openCreateDeclaration })
+  useLayoutEffect(() => {
+    registrationContext.current++
+  }, [props.entityId, linkRequest, selectedModuleId, selectedId, pastOverride])
 
   const updateCreateDraft = (updater: (prev: CreateDeclarationDraft) => CreateDeclarationDraft) => {
     setCreateError(null)

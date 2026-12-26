@@ -1284,7 +1284,6 @@ describe('PulseWorkspace DOM Integration', () => {
       if (operation === 'pulseTaskLoopQuery' && own.taskLoop) {
         return json({ data: { taskLoop: own.taskLoop } })
       }
-      if (url === '/api/v1/lane-addons/asks') return json({ asks: [] })
       return quietPulseResponse(input, init)
     })
 

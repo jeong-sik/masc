@@ -113,9 +113,8 @@ let delivery_of_row ~(row : Db.inbound_row) :
                  ; "external_message_id", string_of_int row.rowid
                  ]
                  @
-                 (* The address is on the tag the Keeper reads, so it can see
-                    that a message came as a text. *)
-                 if String.equal row.service "" then []
+                 (* Keep the old iMessage admission payload stable on cursor replay. *)
+                 if String.equal row.service "" || String.equal row.service "iMessage" then []
                  else [ "service", row.service ]
              }
        ; conversation_id =

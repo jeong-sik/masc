@@ -1170,7 +1170,7 @@ let test_text_from_a_bound_number_is_one_owner_operation () =
     let from_bound_number = text ~rowid:14 bound_number in
     hand_over "the bound number" from_bound_number;
     hand_over "the same row after a lost cursor" from_bound_number;
-    match operations () with
+    (match operations () with
     | [ operation ] ->
       let source =
         match Keeper_chat_operation_payload.source_of_json operation.source with
@@ -1189,7 +1189,22 @@ let test_text_from_a_bound_number_is_one_owner_operation () =
          check (option string) "the Keeper can see that it was a text" (Some "SMS")
            (List.assoc_opt "service" address)
        | _ -> fail "a text must keep its gate surface")
-    | stored -> failf "one operation expected, got %d" (List.length stored))
+    | stored -> failf "one operation expected, got %d" (List.length stored));
+    let imessage = { from_bound_number with
+      rowid = 15; service = "iMessage"; chat_guid = "iMessage;-;" ^ bound_number
+    } in
+    hand_over "an iMessage from the bound number" imessage;
+    let address = List.find_map (fun (operation : Keeper_chat_operation.t) ->
+      match Keeper_chat_operation_payload.source_of_json operation.source with
+      | Ok { surface = Surface_ref.Gate { address; _ }; _ }
+        when List.assoc_opt "external_message_id" address = Some "15" -> Some address
+      | _ -> None) (operations ()) in
+    let conversation_id =
+      Server_imessage_in_process_gateway.For_testing.conversation_id ~chat_identifier:bound_number
+    in
+    check (option (list (pair string string))) "iMessage keeps the pre-upgrade address"
+      (Some [ "connector", "imessage"; "conversation_id", conversation_id; "external_message_id", "15" ])
+      address)
 ;;
 
 let suites =

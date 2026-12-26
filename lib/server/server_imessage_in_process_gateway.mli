@@ -6,7 +6,8 @@
     Messages.app's SQLite store ({!Imessage_chat_db}) and, for each new inbound
     message in a bound conversation, durably accepts a keeper turn through
     {!Channel_gate.handle_inbound}. Replies go out through
-    {!Imessage_applescript}.
+    {!Imessage_applescript}. A message's address carries [service] for text
+    services. An absent [service] means iMessage or an unknown service.
 
     There is no third process. Liveness is the poll itself, published into
     {!Channel_gate_imessage_state} — the sidecar this replaces kept liveness in

@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+; Apart from masc, so that a small program that fetches an address from outside
+; asks the same question without linking the server.
+(library
+ (name masc_outbound_address)
+ (public_name masc.outbound_address)
+ (wrapped false)
+ (modules outbound_address)
+ ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries eio uri masc.config masc.egress_proxy_net masc.masc_eio_context))

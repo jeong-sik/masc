@@ -118,7 +118,7 @@ let test_refused_hosts () =
     let net = Eio.Stdenv.net env in
     List.iter
       (fun url ->
-        match Masc.Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
+        match Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
         | Error _ -> ()
         | Ok _ -> fail (url ^ " was allowed"))
       [ "https://localhost/meta.json"
@@ -181,7 +181,7 @@ let test_fetch_binds_approved_dns_answer () =
     end in
     let url = "https://provider.test/meta.json" in
     let result = Masc_http_client.with_scoped_pool ~sw ~env:routed (fun () ->
-      match Masc.Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
+      match Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
       | Error _ -> fail "the fixture's first answer is a public address"
       | Ok resolved_addresses ->
         Masc_http_client.get_response_sync ~resolved_addresses ~clock:env#clock

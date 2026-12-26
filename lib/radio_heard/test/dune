@@ -2,3 +2,13 @@
  (name test_radio_heard)
  (modules test_radio_heard)
  (libraries alcotest sqlite3 unix masc.radio_heard masc.radio_heard_laws))
+
+(test
+ (name test_radio_heard_podcast)
+ (modules test_radio_heard_podcast)
+ (libraries alcotest masc.radio_heard))
+
+(test
+ (name test_radio_heard_fetch)
+ (modules test_radio_heard_fetch)
+ (libraries alcotest uri masc.http_client masc.radio_heard))

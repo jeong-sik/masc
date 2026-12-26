@@ -9,10 +9,18 @@
  (public_name masc.radio_heard)
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  eio
   masc.addon_database
   masc.addon_records
+  masc.http_client
+  masc.masc_eio_context
+  masc.outbound_address
   masc.radio_heard_laws
+  masc.radio_outside
+  masc.radio_reports
+  masc.radio_station
   masc.result_list
   masc.sqlite_file
   masc.storage_locking
-  unix))
+  unix
+  uri))

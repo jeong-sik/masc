@@ -736,7 +736,29 @@ let test_removal_needs_the_marked_record () =
     remove machine;
     Alcotest.(check (list string)) "the restored record selects the new volume" [ current ]
       machine.deleted;
-    Alcotest.(check (list string)) "the set-aside original remains" [ original ] machine.volumes);
+    Alcotest.(check (list string)) "the set-aside original remains" [ original ] machine.volumes;
+    (* No Keeper or container remains. General GC must still leave the
+       superseded original to the individual volume-removal workflow. *)
+    let module Gc = Masc.Keeper_volume_gc in
+    let after_removal request =
+      let report =
+        ok
+          (Gc.apple_keeper_volume_gc_for_workspace
+             ~workspace_hash:(Microvm.base_path_volume_hash ~base_path)
+             ~run:(run machine) ~timeout_sec:5.0 ~registered_keeper:(fun _ -> false)
+             ~claims_image:None ~request ())
+      in
+      (match report.Gc.keepers with
+       | [ { Gc.outcome = Gc.Kept _; work_volume = Some volume; _ } ] ->
+         Alcotest.(check string) "the report identifies the protected original" original volume
+       | _ -> Alcotest.fail "general GC did not preserve the retired work volume");
+      Alcotest.(check (list string)) "no further deletion was requested" [ current ] machine.deleted;
+      Alcotest.(check (list string)) "the original is still on disk" [ original ] machine.volumes;
+      Alcotest.(check bool) "and in the record" true
+        (Record.left_behind (record machine) ~volume:original)
+    in
+    after_removal Gc.Report_only;
+    after_removal (Gc.Reclaim_named [ keeper_name ]));
   with_machine (fun machine ->
     let base_path = machine.base_path in
     ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:legacy);

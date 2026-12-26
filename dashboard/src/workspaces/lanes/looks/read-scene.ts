@@ -11,7 +11,7 @@ import { isWaitingUnavailable, waitingBreakdown } from '../../keepers/turn-conte
 import { turnDoingBrief } from '../../keepers/turn-doing'
 import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
-import { indexTasks, keeperActivity, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
+import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
 import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   humanModuleTitle,
@@ -79,9 +79,8 @@ const workHeads = ({ heads }: KeeperWaitingSummary) =>
 function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
   const tasks = indexTasks(input.tasks)
   return input.keepers.map((listed): SceneKeeper => {
-    // A turn or a queue from a read that is out of date is not known now.
-    const row = input.turns === 'live' ? listed : { ...listed, active_turn: null, waiting_summary: null }
-    const facts = readKeeper(row, tasks.byAssignee.get(row.name) ?? [])
+    const facts = readKeeper(listed, tasks.byAssignee.get(listed.name) ?? [], input.turns)
+    const row = facts.roster
     const turn = row.active_turn
     const brief = turn === null ? null : turnDoingBrief(turn.preview ?? null)
     const waiting = row.waiting_summary ?? null
@@ -91,7 +90,7 @@ function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
     return {
       name: row.name,
       group: facts.group,
-      activity: keeperActivity(facts, input.turns),
+      activity: facts.activity,
       turnStartedAt: facts.activeTurnStartedAtMs === null ? null : facts.activeTurnStartedAtMs / 1000,
       doing: facts.activeTurnDoing?.phrase ?? null,
       tool: brief?.kind === 'tool' ? brief.name : null,

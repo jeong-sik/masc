@@ -4,7 +4,8 @@ import { el, keyed, put } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
 import type { Thing } from '../look'
-import type { FlowScene } from '../scene'
+import { runningCount } from '../../lib/keeper-activity'
+import { activityCount, type FlowScene } from '../scene'
 import { fontAt, type Face } from './fonts'
 import { wordsAt } from './letters'
 import { hallHasTitles } from './moons'
@@ -96,7 +97,7 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
   return {
     place(scene, plan, unix) {
       completeNames.clear()
-      words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure, completeNames), ...hallWords(scene, plan)])
+      words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure, completeNames), ...hallWords(scene, plan, measure)])
       open.sync(plan.letters)
       open.each((letter, element) => { put(element.querySelector('small'), tickLetter(letter, unix)) })
       if (shown !== null) shine(shown)
@@ -218,13 +219,16 @@ function pill(soul: Soul, { flow, tint, count, oldestAt, taken, side }: Share, l
   return { key: `p ${soul.name}`, x: soul.seat.x + side * (soul.seat.w / 2 - w / 2 - 1), y: lip - 7, hold: 'middle', look: taken ? 'pill burns' : 'pill', ground: waxOf(tint).main, lines: [{ text: fits, size, face: 'korean', colour: INK }], lit: (light) => light.keeper(soul.name) && light.line(flow, [soul.name]) }
 }
 
-function hallWords(scene: FlowScene, plan: Plan): Word[] {
-  const { width, height, hall } = plan, { s } = hall.lines, count = scene.keepers.length, turning = scene.keepers.filter((k) => k.activity === 'turning').length, unseen = scene.keepers.filter((k) => k.activity === 'unobserved').length
-  const x = width - 16 - 74 * Math.max(0.86, s), big = Math.min(112 * s, 116), found: Word[] = []
+function hallWords(scene: FlowScene, plan: Plan, measure: Measure): Word[] {
+  const { width, height, hall } = plan, { s } = hall.lines, count = scene.keepers.length
+  const { running: turning, unread: unseen, kind } = activityCount(scene.keepers)
+  const half = 74 * Math.max(0.86, s), x = width - 16 - half, found: Word[] = []
   // Where nobody works and somebody was not seen, nobody knows.
-  if (count > 0 && turning === 0 && unseen > 0) found.push({ key: 'of', x, y: 16, hold: 'top', look: 'spaced', lit: always, lines: [`${count}명이`, '일하는지', '모릅니다'].map((text) => ({ text, size: Math.max(18, 25 * s), face: 'korean', colour: '#e6bf90' })) })
+  if (kind === 'unknown') found.push({ key: 'of', x, y: 16, hold: 'top', look: 'spaced', lit: always, lines: [`${count}명이`, '일하는지', '모릅니다'].map((text) => ({ text, size: Math.max(18, 25 * s), face: 'korean', colour: '#e6bf90' })) })
   else if (count > 0) {
-    found.push({ key: 'working', x, y: 6, hold: 'top', lit: always, lines: [{ text: String(turning), size: big, face: 'number', colour: '#ffd25a' }] })
+    const text = runningCount(turning, unseen, amount)
+    const big = fitted(text, Math.min(112 * s, 116), half * 2, measure)
+    found.push({ key: 'working', x, y: 6, hold: 'top', lit: always, lines: [{ text, size: big, face: 'number', colour: '#ffd25a' }] })
     found.push({ key: 'of', x, y: 8 + big, hold: 'top', look: 'spaced', lit: always, lines: [
       { text: `${count}명 가운데 일합니다`, size: Math.max(14, 17.5 * s), face: 'korean', colour: '#e6bf90' },
       ...(scene.diskPct !== null && scene.diskPct >= 85 ? [{ text: `디스크 ${scene.diskPct}%`, size: 14, face: 'small' as const, colour: '#ff8c92' }] : unseen > 0 ? [{ text: `${unseen}명은 모릅니다`, size: 14, face: 'small' as const, colour: HEAD }] : []),

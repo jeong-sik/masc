@@ -135,6 +135,17 @@ describe('a Keeper', () => {
     })
   })
 
+  it('drops a previous turn and its queue if this row alone becomes unreadable', () => {
+    const row = keeper('running-항상실행', { active_turn: runningTurn('board_post'), waiting_summary: waiting(2, 2) })
+    const initial = read({ keepers: [row] })
+    const missing = read({ keepers: [{ ...row, turn_unread: true }] }, initial)
+    expect(missing.keepers[0]).toMatchObject({
+      activity: 'unobserved', turnStartedAt: null, doing: null, tail: null, tool: null, backlog: null, queued: [],
+    })
+    const resumed = read({ keepers: [row] }, missing)
+    expect(resumed.keepers[0]).toMatchObject({ activity: 'turning', turnStartedAt: NOW_SEC - 90, backlog: 2 })
+  })
+
   it('puts the turns in their half hours, with a gap before the server counted', () => {
     const slot = (ago: number, ok: number, failed: number) => ({
       starts_at: THIS_HALF_HOUR - ago * HALF_HOUR_SEC, ok, rested: 0, failed,

@@ -9,8 +9,25 @@ export const ACTIVITY_WORD: Readonly<Record<KeeperActivity, string>> = {
   unobserved: '턴 안 보임',
 }
 
-/** Some running turns may be missing. With none observed the count is unknown. */
-export function runningCount(running: number, unread: number): string {
-  if (unread === 0) return String(running)
-  return running === 0 ? '—' : `${running}+`
+function coverage(running: number, unread: number): 'exact' | 'minimum' | 'unknown' {
+  if (unread === 0) return 'exact'
+  return running > 0 ? 'minimum' : 'unknown'
+}
+
+/** Paused Keepers are known to be down even when the reader cannot see their turns. */
+export function countActivity(states: Iterable<KeeperActivity>) {
+  let running = 0, unread = 0
+  for (const state of states) {
+    if (state === 'turning') running++
+    if (state === 'unobserved') unread++
+  }
+  return { running, unread, kind: coverage(running, unread) }
+}
+
+export function runningCount(running: number, unread: number, format: (n: number) => string = String): string {
+  switch (coverage(running, unread)) {
+    case 'exact': return format(running)
+    case 'minimum': return `${format(running)}+`
+    case 'unknown': return '—'
+  }
 }

@@ -6,7 +6,7 @@
 open Fs_compat_durable_append
 
 val run_blocking_private_file_transaction :
-  label:string -> path:'a -> (unit -> 'b) -> 'b
+  label:string -> (unit -> 'b) -> 'b
 
 module Private_jsonl_cursor :
   sig

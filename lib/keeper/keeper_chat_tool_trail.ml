@@ -304,7 +304,7 @@ let subject_of_assoc ~redact_text fields =
      | named -> Option.map (shorten ~redact_text) (value_text (`Assoc named)))
 ;;
 
-let tool_subject ~redact_text ~name:_ ~args =
+let tool_subject ~redact_text ~args =
   let trimmed = String.trim args in
   if String.equal trimmed ""
   then None
@@ -328,7 +328,6 @@ let tool_subject ~redact_text ~name:_ ~args =
 let call_subject view =
   tool_subject
     ~redact_text:Observability_redact.redact_text
-    ~name:view.name
     ~args:(args_text view)
 ;;
 

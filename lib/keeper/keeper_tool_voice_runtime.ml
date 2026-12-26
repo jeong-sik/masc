@@ -150,18 +150,12 @@ let handle_speak_with_outcome
       ~class_:Tool_result.Workflow_rejection
       (error_json (reason ^ ". Good: message='Hello team.'. Bad: message=''."))
   | Ok message -> (
-    match
-      ( Eio_context.get_root_switch_opt ()
-      , Eio_context.get_clock_opt ()
-      , Eio_context.get_net_opt () )
-    with
-    | Some sw, Some clock, Some net ->
+    match Eio_context.get_clock_opt () with
+    | Some clock ->
       let run_speak () =
         match
           Voice_bridge.agent_speak
-            ~sw
             ~clock
-            ~net
             ~account_request:
               (Runtime_account_access.keeper_tool_request ~keeper_name:meta.name)
             ~agent_id:meta.name

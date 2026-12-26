@@ -829,7 +829,6 @@ let pending_board_event_of_delegate_completion
 let scheduled_automation_actor = "scheduled_automation"
 
 let pending_board_event_of_scheduled_wake
-      ~meta:(_ : keeper_meta)
       ~post_id
       ~(arrived_at : float)
       (sw : Keeper_event_queue.scheduled_wake)
@@ -1274,7 +1273,6 @@ let pending_board_event_of_stimulus
     Ok
       (Some
          (pending_board_event_of_scheduled_wake
-            ~meta
             ~post_id:stimulus.post_id
             ~arrived_at:stimulus.arrived_at
             sw))

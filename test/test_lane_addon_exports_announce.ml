@@ -24,7 +24,7 @@ let with_workspace f =
             ignore (Workspace_core.init config ~agent_name:(Some "test"));
             f config))))
 
-let observing ~(config : Masc.Workspace.config) f =
+let observing f =
   let session_id = Printf.sprintf "lane-addon-exports-announce-%d" (Unix.getpid ()) in
   let auth = Masc_test_deps.gate_principal "lane-addon-exports-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -50,8 +50,8 @@ let changes_heard stream =
   drain 0
 
 let test_a_change_reaches_the_workspace_observers () =
-  with_workspace @@ fun config ->
-  observing ~config @@ fun stream ->
+  with_workspace @@ fun _config ->
+  observing @@ fun stream ->
   Masc.Lane_addon_exports_broadcast.changed ();
   check int "one change, one announcement" 1 (changes_heard stream)
 

@@ -932,7 +932,7 @@ let run_new_turn
     Pipeline_execution_scope.open_turn (Execution_context.agent_scope ()) ~ordinal:turn
   in
   (* Stage 2: Parse *)
-  let* prep, turn_config, turn_params =
+  let* prep, turn_config =
     Tracing.with_span
       agent.options.tracer
       { kind = Hook_invoke
@@ -940,7 +940,7 @@ let run_new_turn
       ; agent_name = agent.state.config.name
       ; turn
       }
-      (fun () -> stage_parse ?raw_trace_run ?clock ~turn agent |> tag_error "parse")
+      (fun () -> stage_parse ?raw_trace_run ~turn agent |> tag_error "parse")
   in
   let* () = Pipeline_execution_scope.record_turn_ready execution
     ~tool_names:prep.Agent_turn.visible_tool_names in

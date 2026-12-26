@@ -206,9 +206,7 @@ val render_audio :
     and its cleanup. *)
 
 val agent_speak :
-  sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock ->
-  net:_ Eio.Net.t ->
   account_request:Runtime_account_access.request ->
   agent_id:string ->
   message:string ->

@@ -207,7 +207,7 @@ module Kata_status_for_testing : sig
   val project :
     observation:Keeper_sandbox_microvm.kata_name_observation ->
     scoped_name_seen:bool option -> has_containers:bool ->
-    initial_effective_mode:string option -> initial_why_no_container:string option ->
+    initial_why_no_container:string option ->
     string option * string option
 end
 

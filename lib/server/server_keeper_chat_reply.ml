@@ -203,20 +203,17 @@ let record_call
               ~streaming:true ~error_body ~failure_class)
          "keeper tool call failed: masc_keeper_msg")
     failure;
-  Option.iter
-    (fun fs ->
-       try
-         Telemetry_eio.track_tool_called ~fs config ~tool_name ~agent_id:agent_name ~success
-           ~duration_ms
-           ~source:(Tool_registry.string_of_source Agent_internal)
-           ?failure_class:(Option.map fst failure)
-           ?error_kind:
-             (if success then None else Telemetry_eio.error_kind_of_string "tool_failure")
-           ?error_message:error_detail ()
-       with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn -> Log.Misc.error "telemetry tracking failed: %s" (Printexc.to_string exn))
-    state.fs;
+  (try
+     Telemetry_eio.track_tool_called config ~tool_name ~agent_id:agent_name ~success
+       ~duration_ms
+       ~source:(Tool_registry.string_of_source Agent_internal)
+       ?failure_class:(Option.map fst failure)
+       ?error_kind:
+         (if success then None else Telemetry_eio.error_kind_of_string "tool_failure")
+       ?error_message:error_detail ()
+   with
+   | Eio.Cancel.Cancelled _ as exn -> raise exn
+   | exn -> Log.Misc.error "telemetry tracking failed: %s" (Printexc.to_string exn));
   Tool_registry.record_call_if_known ~source:Agent_internal ~tool_name ~disposition ~duration_ms ()
 ;;
 

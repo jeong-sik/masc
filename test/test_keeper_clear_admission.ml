@@ -106,9 +106,7 @@ max-context = 200000
       ; Agent_core.Types.assistant_msg "saved result" ]
   in
   let save ctx =
-    match Context.save_agent_core_checkpoint_classified
-      ~base_path:config.base_path
-      ~runtime_id:"fixture-runtime" ~keeper_name:meta.name ~session
+    match Context.save_agent_core_checkpoint_classified ~keeper_name:meta.name ~session
       ~agent_name:meta.name ~ctx with
     | Ok (_, Keeper_checkpoint_store.Saved _) -> ()
     | Ok (_, Keeper_checkpoint_store.Stale_noop _) -> fail "save was stale"

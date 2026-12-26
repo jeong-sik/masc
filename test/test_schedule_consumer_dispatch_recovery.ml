@@ -337,7 +337,6 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
       in
       let selection =
         select_ready
-          ~now:(Unix.gettimeofday ())
           ~ready:(fun _ -> true)
           pending_state
         |> function

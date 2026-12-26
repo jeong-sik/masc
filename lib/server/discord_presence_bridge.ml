@@ -101,7 +101,7 @@ let update_presence ~workspace_config ~last =
 
 (* ── Fiber entry ────────────────────────────────────────────────── *)
 
-let start ~sw:_ ~clock ~workspace_config () =
+let start ~clock ~workspace_config () =
   let last = ref None in
   let rec loop () =
     (try update_presence ~workspace_config ~last with

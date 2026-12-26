@@ -194,7 +194,6 @@ val mark_workspace_memory_context_failed :
   at:Clock.Mono.t -> reason:string -> retryable:bool -> auth_denied:bool -> Knowledge_state.t -> Knowledge_state.t
 val mark_keeper_memory_facts_failed :
   at:Clock.Mono.t ->
-  ?active_keeper:string ->
   keeper:string ->
   reason:string ->
   retryable:bool ->

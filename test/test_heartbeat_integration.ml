@@ -249,10 +249,7 @@ let seed_keeper_sandbox_profile ~base_dir name =
     (Filename.concat keepers_dir (name ^ ".toml"))
     ("[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"# " ^ name ^ "\"\n")
 
-let dashboard_purge_cleanup requested_name
-    (meta : Keeper_meta_contract.keeper_meta)
-    : Shutdown_types.cleanup_intent
-  =
+let dashboard_purge_cleanup requested_name : Shutdown_types.cleanup_intent =
   { reason =
       Shutdown_types.Dashboard_keeper_purge { requested_name }
   ; remove_session = true
@@ -4933,7 +4930,7 @@ let test_destructive_shutdown_drains_bound_summary_then_completes () =
                     Shutdown_types.Supervisor_cleanup
                 ; remove_session = true
                 }
-              | `Purge -> dashboard_purge_cleanup meta.name meta
+              | `Purge -> dashboard_purge_cleanup meta.name
             in
             let operation_id = Shutdown_types.Operation_id.generate () in
             let operation : Shutdown_types.t =
@@ -5153,7 +5150,7 @@ let test_dashboard_keeper_purge_finalizes_artifacts_and_receipt () =
         ; lane_ownership = Shutdown_types.Dormant_meta
         ; trace_id = meta.runtime.trace_id
         ; actor = "operator"
-        ; cleanup_intent = dashboard_purge_cleanup meta.name meta
+        ; cleanup_intent = dashboard_purge_cleanup meta.name
         ; turn_disposition = Shutdown_types.No_inflight_turn
         ; expected_backlog_version = backlog_version
         ; owned_task_ids = []

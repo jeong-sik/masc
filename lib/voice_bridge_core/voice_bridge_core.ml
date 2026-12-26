@@ -134,7 +134,7 @@ let log_error msg =
 let log_debug msg =
   Log.Voice.debug "%s %s" log_prefix msg
 
-let with_voice_output_turn ~agent_id:_ f =
+let with_voice_output_turn f =
   File_lock_eio.with_lock (playback_lock_path ()) f
 
 let split_path_env value =
@@ -263,7 +263,7 @@ let audio_duration_seconds ~audio_file =
     - [`Failed reason] if playback was requested but unavailable or failed.
     - [`Opened dur] if playback was handed off to macOS [open(1)].
     - [`Played dur] if playback succeeded with the given duration. *)
-let run_local_playback ?(on_opened = Fun.id) ~sw:_ ~agent_id ~message ~audio_file () =
+let run_local_playback ?(on_opened = Fun.id) ~agent_id ~message ~audio_file () =
   match Voice_config.load_detailed () with
   | Error e ->
     let message = Voice_config.load_error_to_string e in

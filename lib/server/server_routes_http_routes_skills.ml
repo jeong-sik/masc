@@ -248,14 +248,13 @@ let add_routes router =
            let descriptors = authoring_descriptors state in
            Http.Response.json_value ~compress:true ~request:req
              (Server_skill_editor.authoring_tools_to_yojson descriptors) reqd)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/preview-new" (fun state _agent_name req reqd ->
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/preview-new" (fun _state _agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body_str ->
              match parse_skill_create_body body_str with
              | Error message -> Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
              | Ok { expected_kind; source_id; package_id; source_text } ->
                (match Server_skill_editor.preview_new
                  ~expected_kind:(Some expected_kind)
-                 ~descriptors:(authoring_descriptors state)
                  ~source_id ~package_id source_text with
                 | Error error -> respond_skill_editor_error ~request:req reqd error
                 | Ok preview -> Http.Response.json_value ~compress:true ~request:req
@@ -272,7 +271,6 @@ let add_routes router =
                (match
                   Server_skill_editor.create
                     ~expected_kind:(Some expected_kind)
-                    ~descriptors:(authoring_descriptors state)
                     ~base_path
                     ~source_id
                     ~package_id
@@ -385,7 +383,7 @@ let add_routes router =
              match parse_skill_editor_body body_str with
              | Error message ->
                Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
-             | Ok { reference; source_text = None; confirmed = _ } ->
+             | Ok { source_text = None; _ } ->
                Keeper_api_types.respond_error
                  ~status:`Bad_request
                  ~request:req
@@ -394,7 +392,6 @@ let add_routes router =
              | Ok { reference; source_text = Some source_text; confirmed = _ } ->
                (match
                   Server_skill_editor.preview
-                    ~descriptors:(authoring_descriptors state)
                     ~base_path:(Mcp_server.workspace_config state).base_path
                     reference
                     ~source_text
@@ -415,7 +412,7 @@ let add_routes router =
              match parse_skill_editor_body body_str with
              | Error message ->
                Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
-             | Ok { reference; source_text = None; confirmed = _ } ->
+             | Ok { source_text = None; _ } ->
                Keeper_api_types.respond_error
                  ~status:`Bad_request
                  ~request:req
@@ -426,7 +423,6 @@ let add_routes router =
                let refresh () = Server_skill_snapshot_runtime.refresh ~base_path in
                (match
                   Server_skill_editor.save
-                    ~descriptors:(authoring_descriptors state)
                     ~base_path
                     ~reference
                     ~source_text

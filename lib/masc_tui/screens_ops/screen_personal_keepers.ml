@@ -104,8 +104,6 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
     let pad_x = if inner.w >= 32 then 1 else 0 in
     let cx = inner.x + pad_x in
     let cw = Int.max 0 (inner.w - (2 * pad_x)) in
-    let anchor_st = Typography.anchor ~bg theme in
-    let primary_st = Typography.primary ~bg theme in
     let whisper_st = Typography.whisper ~bg theme in
     let warn_st = Typography.status ~bg ~bold:true theme Theme.Status_attention in
     let crit_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
@@ -256,8 +254,6 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                   end)
                 xs)
     end;
-    ignore anchor_st;
-    ignore primary_st;
     if footer_h > 0 then begin
       let fy = Rect.bottom inner - 1 in
       let fclip = Rect.make ~x:cx ~y:fy ~w:cw ~h:1 in
@@ -277,8 +273,6 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   let whisper_st = Typography.whisper ~bg theme in
   let warn_st = Typography.status ~bg ~bold:true theme Theme.Status_attention in
   let crit_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
-  let ok_st = Typography.status ~bg ~bold:true theme Theme.Status_ok in
-  let acc_st = Typography.accent ~bg ~bold:true theme in
   let lines = ref [] in
   let push st s = lines := (st, s) :: !lines in
   let you_pfx = tr ~lang ~ko:"나: " ~en:"You: " in
@@ -369,8 +363,6 @@ let build_transcript_lines ~width ~lang ~theme ~bg
         (wrap_prefixed ~width ~prefix:"  " ~cont_prefix:"  " ep.answer.text);
       push whisper_st "")
     ephemeral;
-  ignore ok_st;
-  ignore acc_st;
   List.rev !lines
 
 let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
@@ -415,7 +407,6 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
     let cx = inner.x + pad_x in
     let cw = Int.max 0 (inner.w - (2 * pad_x)) in
     let anchor_st = Typography.anchor ~bg theme in
-    let primary_st = Typography.primary ~bg theme in
     let struct_st = Typography.structure ~bg theme in
     let whisper_st = Typography.whisper ~bg theme in
     let warn_st = Typography.status ~bg ~bold:true theme Theme.Status_attention in
@@ -647,7 +638,6 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                   end)
                 tlines
             end)));
-    ignore primary_st;
     if footer_h > 0 then begin
       let fy = Rect.bottom inner - 1 in
       let fclip = Rect.make ~x:cx ~y:fy ~w:cw ~h:1 in

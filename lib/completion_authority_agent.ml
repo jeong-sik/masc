@@ -505,7 +505,7 @@ let prepare_review
            (Workspace_verification_store.evidence_access_failure_to_string
               ~request_id
               reason))
-    | Workspace_verification_store.Evidence_available { request = header; items } ->
+    | Workspace_verification_store.Evidence_available { request = header; items = _ } ->
       if not (String.equal header.id verification_id)
       then
         Error
@@ -916,8 +916,7 @@ let commit_failed_of_waiting : commit_apply_error Lane_addon_request_commit.wait
 let commit_verdict_with_effects ~observe_original ~apply_original
       (config : Workspace_utils_backend_setup.config) (task : Masc_domain.task)
       ~store ~attempt ~installation_id ~package_id
-      ~verification_id ~authority ~verdict:_ ~notes:_ ~verdict_label ~on_commit
-      ~(evaluator_runtime : string option) =
+      ~verification_id ~authority ~verdict_label ~on_commit =
   let module O = Verifier_review_owner in
   let module P = Lane_addon_request_progress in
   let operation () =
@@ -975,7 +974,6 @@ let commit_verdict_with_effects ~observe_original ~apply_original
   match operation () with
   | Ok outcome -> outcome
   | Error cause ->
-    let _ = evaluator_runtime in
     Stalled cause,registry_outcome_of_stop_cause cause
 ;;
 
@@ -1152,7 +1150,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
          | Some judgment ->
            (match Verifier_review_owner.judgment_of_json ~original judgment with
             | Error detail -> stop (Raised {detail})
-            | Ok (result,notes) -> (match result.Task.Anti_rationalization.verdict with
+            | Ok (result,_) -> (match result.Task.Anti_rationalization.verdict with
                 | None -> stop (Raised {detail="original host judgment has no structured verdict"})
                 | Some review_verdict ->
                   let on_commit=match review_verdict with
@@ -1161,9 +1159,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                   complete_retained ~store ~retained
                     (commit_verdict runtime task ~store ~attempt:(Verifier_review_original.attempt original)
                       ~installation_id:host_installation_id ~package_id:host_package_id
-                      ~verification_id ~authority ~verdict:(completion_verdict_of_review review_verdict)
-                      ~notes ~verdict_label:(Task.Anti_rationalization.verdict_constructor_name review_verdict)
-                      ~on_commit ~evaluator_runtime:(Some result.evaluator_runtime))))))
+                      ~verification_id ~authority ~verdict_label:(Task.Anti_rationalization.verdict_constructor_name review_verdict)
+                      ~on_commit)))))
       | None ->
       match admission_of_status task.task_status with
       | Not_awaiting -> Stalled (Infrastructure_unavailable {
@@ -1505,18 +1502,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
          let cause = not_reviewed_of_result result in
          complete ~evaluator_runtime (Stalled cause, registry_outcome_of_stop_cause cause)
        | Some review_verdict ->
-         let verdict = completion_verdict_of_review review_verdict in
-         let notes =
-           review_notes
-             ~request:prepared.request
-             ~evidence_access:prepared.evidence_access
-             ~unread_images:prepared.unread_images
-             ~result
-             ~authority
-         in
-         (* Built from [review_verdict], not from [verdict]: the domain verdict
-            drops the reason on approval, and the registry row is where an
-            operator later asks what the reviewer checked. *)
+         (* Built from [review_verdict]: the domain verdict drops the reason on
+            approval, and the registry row is where an operator later asks what
+            the reviewer checked. *)
          let on_commit =
            match review_verdict with
            | Task.Anti_rationalization.Approve reason ->
@@ -1533,9 +1521,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
             complete_retained ~store:owner_store ~retained
               (commit_verdict runtime task
                 ~store:owner_store ~attempt ~installation_id ~package_id
-                ~verification_id ~authority ~verdict ~notes
+                ~verification_id ~authority
                 ~verdict_label:(Task.Anti_rationalization.verdict_constructor_name review_verdict)
-                ~on_commit ~evaluator_runtime:(Some evaluator_runtime)))))
+                ~on_commit))))
   with
   | Retained_review_failed (exn, backtrace)
     when Llm_provider.Reserved_exn.contains_reserved exn ->
@@ -2415,12 +2403,10 @@ module For_testing = struct
     | Superseded_by {authority} -> Error ("original superseded by " ^ authority)
     | Stalled cause -> Error (stop_cause_detail cause)
 
-  let commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt ~installation_id ~package_id ~verification_id ~notes =
+  let commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt ~installation_id ~package_id ~verification_id =
     match commit_verdict_with_effects ~observe_original:observe ~apply_original:apply
       config task ~store ~attempt ~installation_id ~package_id
-      ~verification_id ~authority:system_authority ~verdict:Masc_domain.Verdict_approved
-      ~notes ~verdict_label:"retained" ~on_commit:(Verification_run_registry.Approved {reason="retained"})
-      ~evaluator_runtime:None with
+      ~verification_id ~authority:system_authority ~verdict_label:"retained" ~on_commit:(Verification_run_registry.Approved {reason="retained"}) with
     | Committed,_ -> Ok ()
     | Superseded_by {authority},_ -> Error ("original superseded by " ^ authority)
     | Stalled cause,_ -> Error (stop_cause_detail cause)

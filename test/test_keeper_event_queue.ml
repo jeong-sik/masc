@@ -155,8 +155,8 @@ let load_queue_state ~base_path ~keeper_name =
   | Error detail -> Alcotest.fail detail
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -176,7 +176,6 @@ let stage_transfer ~base_path ~from_keeper ~to_keeper ~source ~operation_id =
   let selection =
     load_queue_state ~base_path ~keeper_name:from_keeper
     |> select_ready
-         ~now:(Unix.gettimeofday ())
          ~ready:(Keeper_event_queue.stimulus_identity_equal source)
     |> function
     | Some selection -> selection

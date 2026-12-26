@@ -65,7 +65,7 @@ let clear_cause_event_type = function
   | After_commit -> "task_cache.cleared_after_commit"
   | Desync -> "cache_desync.cleared"
 
-let emit_cache_clear_event config ~cause ~agent_name ~task_id ~status_label ~module_name =
+let emit_cache_clear_event config ~cause ~agent_name ~task_id ~module_name =
   try
     log_event config
       (`Assoc
@@ -160,7 +160,6 @@ let clear_stale_agent_task_if_matching
       ~(cause : clear_cause)
       ~(agent_name : string)
       ~(task_id : string)
-      ~(status_label : string)
       ~(module_name : string)
   =
   let path =
@@ -191,24 +190,23 @@ let clear_stale_agent_task_if_matching
   in
   (match outcome with
    | Matches ->
-     emit_cache_clear_event config ~cause ~agent_name ~task_id ~status_label ~module_name
+     emit_cache_clear_event config ~cause ~agent_name ~task_id ~module_name
    | Mismatch | Missing | Unreadable _ -> ());
   outcome
 ;;
 
 (** Clear the agent's [current_task] field on disk when it equals [task_id]
     and log one diagnostic event named by [cause]. *)
-let clear_stale_agent_task config ~cause ~agent_name ~task_id ~status ~module_name =
+let clear_stale_agent_task config ~cause ~agent_name ~task_id ~module_name =
   ignore
     (clear_stale_agent_task_if_matching
        config
        ~cause
        ~agent_name
        ~task_id
-       ~status_label:(Masc_domain.task_status_to_string status)
        ~module_name)
 ;;
-let clear_stale_agent_task_for_task_result config ~cause ~task_id ~status ~module_name =
+let clear_stale_agent_task_for_task_result config ~cause ~task_id ~module_name =
   let path = agents_dir config in
   let files = match config.backend, key_of_path config path with
     | Memory _, Some prefix ->
@@ -236,8 +234,7 @@ let clear_stale_agent_task_for_task_result config ~cause ~task_id ~status ~modul
       if not (Filename.check_suffix filename ".json") then None
       else
         let agent_name = Filename.remove_extension filename in
-        match clear_stale_agent_task_if_matching config ~cause ~agent_name ~task_id
-          ~status_label:(Masc_domain.task_status_to_string status) ~module_name with
+        match clear_stale_agent_task_if_matching config ~cause ~agent_name ~task_id ~module_name with
         | Matches | Mismatch | Missing -> None
         | Unreadable detail -> Some (filename ^ ": " ^ detail)) files in
     match errors with [] -> Ok () | _ -> Error errors

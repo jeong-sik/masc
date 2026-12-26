@@ -1258,7 +1258,6 @@ let run_keeper_cycle
                   let e_str = Agent_core.Error.to_string err in
                   let terminal_reason =
                     Keeper_turn_terminal.of_failure
-                      ~raw_error:e_str
                       err
                   in
                   let failure_cause = Keeper_turn_failure_cause.of_core_error err in
@@ -1370,7 +1369,7 @@ let run_keeper_cycle
                        turn_state
                    with
                    | Error missing_err -> Error missing_err, turn_state
-                   | Ok final_execution ->
+                   | Ok _ ->
                   (* Only the success handler can complete the audit. It
                      retains a prefix if a tool return is missing. *)
                   let success =

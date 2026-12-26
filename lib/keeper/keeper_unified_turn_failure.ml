@@ -143,7 +143,7 @@ let record_chat_turn_failure
     record_failure_observation
       ~config
       ~meta
-      ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:error_text err)
+      ~terminal_reason:(Keeper_turn_terminal.of_failure err)
       ~err
       ~error_text
       ~walk_causes:""

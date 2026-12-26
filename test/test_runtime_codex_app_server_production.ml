@@ -260,7 +260,7 @@ let test_production_runtime_walk_receipt ~recover () =
       (fun cli_path ->
         let after_turn settlement =
           let config=Workspace.default_config base_path in
-          let meta=production_keeper_meta ~base_path ~trace_id in
+          let meta=production_keeper_meta ~trace_id in
           let raw=match Receipt.latest_json config meta.name with
             | Some receipt -> receipt
             | None -> fail "actual AgentRun did not append a receipt" in
@@ -363,7 +363,7 @@ let test_production_turn_records_its_keeper_as_the_failure_recorder () =
             ~turn_instructions:None
         in
         check bool "the closed client fails the turn" true (Result.is_error result);
-        let keeper_name = (production_keeper_meta ~base_path ~trace_id).name in
+        let keeper_name = (production_keeper_meta ~trace_id).name in
         match !recorded_by with
         | Some recorder ->
           check bool "the Keeper that ran the turn is the recorder" true

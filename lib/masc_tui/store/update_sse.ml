@@ -1725,7 +1725,7 @@ let apply_sse_event ~now (m : Model.t) = function
           runtime =
             Runtime_spend_store.apply_models_metrics ~observed_at:now snap m.runtime;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       , [] )
   | Msg.Sse_tool_series summary ->
       let runtime =
@@ -2116,7 +2116,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
     | Wire_chat_stream.Chunk_ignored ->
         (next, cmds)
 
-let apply_chat_stream_decode_warning ~now:_ ~keeper ~request_id ~reason
+let apply_chat_stream_decode_warning ~keeper ~request_id ~reason
     (m : Model.t) =
   let incidents, _ =
     Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix

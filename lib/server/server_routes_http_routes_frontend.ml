@@ -85,7 +85,7 @@ let add_routes router =
            serve_dashboard_index req reqd
          else
            Http.Response.not_found reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/openapi.json" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/openapi.json" (fun _state _req reqd ->
          let request_authority = Server_request_authority.current_exn () in
          let json =
            Transport.Rest.generate_openapi_document
@@ -103,7 +103,7 @@ let add_routes router =
          in
          Http.Response.json_value ~status json reqd
        )
-  |> Server_route.get Server_route.Always_public "/" (fun request reqd ->
+  |> Server_route.get Server_route.Always_public "/" (fun _request reqd ->
        let request_authority = Server_request_authority.current_exn () in
        match
          canonical_root_dashboard_location ~request_authority

@@ -206,7 +206,7 @@ let pulse_hero_metrics m =
     candle_circulating_milli;
   }
 
-let sync_effective_scorecard ~now:_ m =
+let sync_effective_scorecard m =
   let eff = effective_scorecard m in
   let fleet = Fleet_turns.enrich_scorecard (fun _ -> eff) m.Model.fleet in
   { m with Model.fleet }

@@ -122,7 +122,6 @@ val handle_call_tool_eio :
      Tool_result.result) ->
   maybe_emit_resource_notifications:
     (success:bool -> tool_name:string -> 'notify) ->
-  broadcast_tools_list_changed:(unit -> unit) ->
   ?wire_result:(unit -> Mcp_protocol.Mcp_types.tool_result option) ->
   ?protocol:Mcp_transport_protocol.request_protocol ->
   sw:'sw ->
@@ -141,9 +140,7 @@ val handle_call_tool_eio :
     [maybe_emit_resource_notifications] is invoked after
     the call succeeds so the protocol layer can broadcast
     [resources/updated] for the resource ids the tool
-    invalidated.  [broadcast_tools_list_changed] is fired
-    when the call is known to alter the tool catalogue
-    (long-running mutations, etc).
+    invalidated.
 
     The handler captures one immutable {!Mcp_server.workspace_scope} at
     admission.  The dispatcher and all post-execution workspace-scoped

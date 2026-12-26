@@ -748,7 +748,7 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =
     expect_ok "decode_planning_graphql backlog counts"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0
+      (Wire_planning.decode_planning_graphql
          (parse_json
             {|{ "data": { "planning": { "__typename": "PlanningSnapshot", "goals": [], "taskBacklog": { "todo": 5, "claimed": 2, "inProgress": 3, "awaitingVerification": 0, "done": 9, "cancelled": 1 } } } }|}))
   in
@@ -756,14 +756,14 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   ignore
     (expect_err "GoalStoreUnavailable returns Error"
-       (Wire_planning.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql
           (parse_json
              {|{ "data": { "planning": { "__typename": "GoalStoreUnavailable", "reason": "NOT_JSON", "field": null, "file": "/tmp/goals.json", "mirror": { "status": "MIRROR_ABSENT", "goalCount": null }, "resetStep": "RESET_GOAL_STORE" } } }|}))
       : string);
   (* Hand JSON kept: [data] is null with an errors list, so there is no query_root to encode. *)
   ignore
     (expect_err "GraphQL errors envelope returns Error"
-       (Wire_planning.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
   Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true

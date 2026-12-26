@@ -1178,8 +1178,6 @@ let test_live_turn_runtime_cat () =
 
 (* A workspace whose config root exists, as the Docker lane mounts it. *)
 
-let env_container_root = "/keeper"
-
 let with_config_base f =
   let root =
     Filename.concat
@@ -1207,7 +1205,6 @@ let test_docker_lane_disables_git_terminal_prompts () =
     let docker_env =
       Masc.Keeper_sandbox_runtime.docker_sandbox_env_args
         ~base_path
-        ~container_root:env_container_root
     in
     if not (List.mem "GIT_TERMINAL_PROMPT=0" docker_env)
     then Alcotest.fail "docker env is missing GIT_TERMINAL_PROMPT=0";

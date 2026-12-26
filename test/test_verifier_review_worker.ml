@@ -643,10 +643,10 @@ let test_actual_host_commit_restart () = with_workspace_runtime (fun config stor
     let result=loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a) in
     let notes=domain_notes result in
     get (Masc.Completion_authority_agent.For_testing.commit_original ~config ~task ~store ~attempt:0
-      ~installation_id ~package_id ~verification_id ~notes);
+      ~installation_id ~package_id ~verification_id);
     ignore (loaded (run store a 0));
     get (Masc.Completion_authority_agent.For_testing.commit_original ~config ~task:(task_in_backlog config)
-      ~store ~attempt:0 ~installation_id ~package_id ~verification_id ~notes:"new notes must not replace original");
+      ~store ~attempt:0 ~installation_id ~package_id ~verification_id);
     Alcotest.(check int) "success and full restart use one model" 1 !calls;
     match (task_in_backlog config).Masc_domain.task_status with
     | Done {notes=Some saved;_} -> Alcotest.(check string) "domain retained exact original notes" notes saved
@@ -662,9 +662,9 @@ let test_reject_commit_is_confirmed_by_its_relation () = with_workspace_runtime 
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
     Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Reject { reason = "repair needed"; flaws = None })}) (fun () ->
-    let result=loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a) in
+    ignore (loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a));
     get (Host.commit_original ~config ~task ~store ~attempt:0 ~installation_id ~package_id
-      ~verification_id ~notes:(domain_notes result));
+      ~verification_id);
     (match (task_in_backlog config).Masc_domain.task_status with
      | InProgress {assignee;_} -> Alcotest.(check string) "rejection returns the Task to its producer" producer assignee
      | Todo | Claimed _ | AwaitingVerification _ | Done _ | Cancelled _ -> Alcotest.fail "rejection was not applied");
@@ -691,15 +691,14 @@ let test_actual_host_commit_cancel_after_domain_write () =
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
     incr calls;Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;verdict=Some (AR.Approve "checked")}) (fun () ->
-    let result=loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a) in
-    let notes=domain_notes result in
+    ignore (loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first a));
     let hook=Atomic.get Workspace_hooks.task_terminal_committed_fn in
     Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.task_terminal_committed_fn hook) (fun () ->
       Atomic.set Workspace_hooks.task_terminal_committed_fn
         (fun _ ~actor:_ ~task:_ -> raise (Eio.Cancel.Cancelled Exit));
       (try
          ignore (Host.commit_original ~config ~task ~store ~attempt:0
-           ~installation_id ~package_id ~verification_id ~notes);
+           ~installation_id ~package_id ~verification_id);
          Alcotest.fail "post-write cancellation did not propagate"
        with Eio.Cancel.Cancelled _ -> ()));
     let unfinished=loaded (pending ~store ~installation_id ~package_id) in
@@ -725,7 +724,7 @@ let test_actual_host_commit_cancel_after_domain_write () =
          Alcotest.fail "a verdict that reached its Task read the Task again")
        ~apply:(fun ~config:_ ~original:_ ~judgment:_ ~authority:_ ~evidence_reads:_ _ ->
          Alcotest.fail "a verdict that reached its Task was applied again")
-       ~config ~task:restarted ~store ~attempt:0 ~installation_id ~package_id ~verification_id ~notes);
+       ~config ~task:restarted ~store ~attempt:0 ~installation_id ~package_id ~verification_id);
     Alcotest.(check int) "domain cancellation does not call another model" 1 !calls)))
 
 let test_judgment_recovery_precedes_actual_preparation () =
@@ -1220,7 +1219,7 @@ let test_actual_before_apply_authority_race () =
       refused in
     let commit ~observe ~apply store =
       match Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
-        ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes:"unused" with
+        ~installation_id:host_installation ~package_id:host_package ~verification_id with
       | Error detail -> detail
       | Ok () -> Alcotest.fail "a verdict that lost to the operator was reported as committed" in
     let told=commit ~observe ~apply store in
@@ -1405,7 +1404,7 @@ let test_one_unpublishable_original_does_not_starve_boot () = with_observed_host
     let result=loaded (run_observed ~clock ~task ~store ~installation_id:host_installation
       ~package_id:host_package first authority) in
     get (Host.commit_original ~config ~task ~store ~attempt:0 ~installation_id:host_installation
-      ~package_id:host_package ~verification_id ~notes:(domain_notes result));
+      ~package_id:host_package ~verification_id);
     (* This deliberately unpublishable owned journal has no execution receipt.
        It is a negative recovery control, never claimed as actual Task proof. *)
     let bad_id="unpublishable-control-1" in
@@ -1492,7 +1491,7 @@ let test_missing_observer_refuses_before_domain_mutation () =
           Atomic.set Workspace_hooks.activity_emit_fn (fun config ~actor ?subject ~kind ~payload ~tags () ->
             payloads:=(kind,payload)::!payloads;previous config ~actor ?subject ~kind ~payload ~tags ());
           let result=Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
-            ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes in
+            ~installation_id:host_installation ~package_id:host_package ~verification_id in
           (match List.find_opt (fun (kind,_) -> String.equal kind "task.approved") !payloads with
            | Some (_,payload) ->
              Alcotest.(check bool) "the verdict event says why it lists no reads" true

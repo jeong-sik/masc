@@ -44,7 +44,7 @@ let planning ~now
   match result with
   | Ok planning ->
       let work = Work_store.apply_planning_tasks ~observed_at:now planning m.work in
-      ({ m with work } |> Pulse_scorecard.sync_effective_scorecard ~now, [])
+      ({ m with work } |> Pulse_scorecard.sync_effective_scorecard, [])
   | Error (Msg.Planning_goals_failed error) ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -71,11 +71,11 @@ let planning ~now
         ~source:Health.Source_client_http ~ko:"연결 작업 조회"
         ~en:"Linked tasks fetch" error m
 
-let planning_backlog ~now
+let planning_backlog
     (counts : Wire_planning.task_backlog_counts)
     (m : Model.t) =
   let work = Work_store.apply_backlog_counts counts m.work in
-  ({ m with work } |> Pulse_scorecard.sync_effective_scorecard ~now, [])
+  ({ m with work } |> Pulse_scorecard.sync_effective_scorecard, [])
 
 let verifications ~now
     ~(view : [ `All | `Pending ])
@@ -107,7 +107,7 @@ let verifications ~now
               raw m
         | Some (Backlog_recovered _) | None ->
             ( { m with work = Work_store.apply_verifications ~coverage ~observed_at:now requests m.work }
-              |> Pulse_scorecard.sync_effective_scorecard ~now
+              |> Pulse_scorecard.sync_effective_scorecard
             , [] ))
 
 let schedules ~now

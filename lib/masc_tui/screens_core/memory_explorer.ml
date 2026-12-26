@@ -1487,8 +1487,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 (* --- Public Entrypoints --- *)
 
-let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp:_ ~(model : Model.t) ~keeper ~focused ~diff_scroll =
+let render_keeper_memory ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) ~keeper ~focused ~diff_scroll =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in

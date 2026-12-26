@@ -1724,7 +1724,7 @@ let test_preflight_refuses_a_stray_exact_entry () =
     let original = answered store "preflight-stray" in
     let record = record_file store original and link = link_file store original in
     let observation = observed store original in
-    let stray, deletes = place ~base ~store ~record ~link ~observation in
+    let stray, deletes = place ~base ~record ~link ~observation in
     let report = preflight base in
     check (list (pair string (list string))) (label ^ ": what fresh state deletes")
       [stray, deletes] (refused report);
@@ -1732,20 +1732,20 @@ let test_preflight_refuses_a_stray_exact_entry () =
       [Preflight.decoder_name Preflight.Exact_directory_entry] (readers report);
     check (list bool) (label ^ ": the read-only preflight deletes nothing") [true; true; true]
       (List.map Sys.file_exists [record; link; observation])))
-    [ "a text file beside the records", (fun ~base:_ ~store ~record ~link:_ ~observation:_ ->
+    [ "a text file beside the records", (fun ~base:_ ~record ~link:_ ~observation:_ ->
         let stray = beside record "notes.txt" in stray, [stray])
-    ; "a record that is a symbolic link", (fun ~base ~store ~record ~link:_ ~observation:_ ->
+    ; "a record that is a symbolic link", (fun ~base ~record ~link:_ ~observation:_ ->
         let stray = symlinked ~base record in stray, [stray])
-    ; "a declaration directory that is a symbolic link", (fun ~base ~store ~record ~link:_ ~observation:_ ->
+    ; "a declaration directory that is a symbolic link", (fun ~base ~record ~link:_ ~observation:_ ->
         let directory = symlinked ~base (Filename.dirname record) in
         directory, [directory])
-    ; "a text file beside the proof links", (fun ~base:_ ~store ~record:_ ~link ~observation:_ ->
+    ; "a text file beside the proof links", (fun ~base:_ ~record:_ ~link ~observation:_ ->
         let stray = beside link "notes.txt" in stray, [stray])
-    ; "a proof link that is a symbolic link", (fun ~base ~store ~record ~link ~observation ->
+    ; "a proof link that is a symbolic link", (fun ~base ~record ~link ~observation ->
         let stray = symlinked ~base link in stray, [record; stray; observation])
-    ; "a text file beside the slot observations", (fun ~base:_ ~store ~record:_ ~link:_ ~observation ->
+    ; "a text file beside the slot observations", (fun ~base:_ ~record:_ ~link:_ ~observation ->
         let stray = beside observation "notes.txt" in stray, [stray])
-    ; "a slot observation that is a symbolic link", (fun ~base ~store ~record:_ ~link:_ ~observation ->
+    ; "a slot observation that is a symbolic link", (fun ~base ~record:_ ~link:_ ~observation ->
         let stray = symlinked ~base observation in stray, [stray]) ]
 
 (* A staged write an interrupted publication left is skipped. *)

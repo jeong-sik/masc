@@ -25,7 +25,6 @@ val planning :
   Model.t * Cmd.t list
 
 val planning_backlog :
-  now:Clock.Mono.t ->
   Wire_planning.task_backlog_counts ->
   Model.t ->
   Model.t * Cmd.t list

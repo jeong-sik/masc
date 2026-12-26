@@ -22,12 +22,12 @@ type apple_endpoint_observation =
 (* The caller holds the Apple lifecycle scope while observing and constructing
    this endpoint. Snapshot-only construction does not authorize guest effects. *)
 let apple_endpoint_of_snapshot_owned ~fs ~scope
-      ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode ~container_root
+      ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode
       ~uid ~gid ~container_name ~observation =
   let open Result.Syntax in
   let backend = Keeper_microvm_backend.Apple_container in
   let container_config_dir = Keeper_github_identity.container_config_dir
-      ~container_masc_dir:(Keeper_sandbox_runtime_setup.container_masc_dir ~container_root)
+      ~container_masc_dir:Keeper_sandbox_runtime_setup.container_masc_dir
       ~keeper_name:meta.name in
   let* snapshot = Keeper_microvm_github_identity.load ~fs ~coordinator:microvm_lifecycle ~scope
       ~base_path:config.base_path ~keeper_name:meta.name ~backend ~network_mode
@@ -87,7 +87,7 @@ let apple_endpoint_of_snapshot_owned ~fs ~scope
         ~backend ~guest_name:container_name
       |> Result.map_error Keeper_microvm_shim_readiness.error_message in
     let identity_environment = Keeper_microvm_github_identity.environment snapshot ~container_config_dir in
-    let* endpoint = build_microvm_endpoint ~config ~meta ~container_root ~uid ~gid
+    let* endpoint = build_microvm_endpoint ~config ~meta ~uid ~gid
         ~container_name ~identity_environment in
     Ok (endpoint, Keeper_microvm_github_identity.revision snapshot)
 ;;
@@ -95,25 +95,25 @@ let apple_endpoint_of_snapshot_owned ~fs ~scope
 (* Endpoint admission reads the host-side identity snapshot and verifies the shared shim.
    It never starts a guest or prepares build output on behalf of attached reads. *)
 let microvm_remote_endpoint_of_running_fields
-      ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode ~container_root
+      ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode
       ~uid ~gid ~container_name ~timeout_sec ~admission =
   let open Result.Syntax in
   let* () = microvm_profile_check meta in
   let* backend = microvm_backend_of_meta meta in
   let container_config_dir = Keeper_github_identity.container_config_dir
-      ~container_masc_dir:(Keeper_sandbox_runtime_setup.container_masc_dir ~container_root)
+      ~container_masc_dir:Keeper_sandbox_runtime_setup.container_masc_dir
       ~keeper_name:meta.name in
   let build identity_environment =
     let* () = verify_microvm_shim ~base_path:config.base_path
         ~backend ~guest_name:container_name
       |> Result.map_error Keeper_microvm_shim_readiness.error_message in
-    build_microvm_endpoint ~config ~meta ~container_root ~uid ~gid ~container_name ~identity_environment in
+    build_microvm_endpoint ~config ~meta ~uid ~gid ~container_name ~identity_environment in
   match backend with
   | Keeper_microvm_backend.Apple_container ->
     with_apple_lifecycle_scope ~keeper_name:meta.name
       ~unavailable:(microvm_start_failure_message Runtime_context_unavailable)
       (fun ~fs ~scope ->
-        apple_endpoint_of_snapshot_owned ~fs ~scope ~config ~meta ~network_mode ~container_root
+        apple_endpoint_of_snapshot_owned ~fs ~scope ~config ~meta ~network_mode
           ~uid ~gid ~container_name ~observation:(Apple_running_guest {timeout_sec; admission})
         |> Result.map fst)
   | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
@@ -129,7 +129,6 @@ let microvm_remote_endpoint_of_running_with_timeout ?timeout_sec ?(admission = E
     ~config:t.config
     ~meta:t.meta
     ~network_mode:t.network_mode
-    ~container_root:t.container_root
     ~uid:t.uid
     ~gid:t.gid
     ~container_name
@@ -197,7 +196,6 @@ let microvm_attached_endpoint ?timeout_sec ~(config : Workspace.config) ~(meta :
     ~config
     ~meta
     ~network_mode:meta.network_mode
-    ~container_root:(container_root_of_meta meta)
     ~uid:(Unix.getuid ())
     ~gid:(Unix.getgid ())
     ~container_name
@@ -220,7 +218,7 @@ let with_apple_endpoint_observation ~(config : Workspace.config) ~(meta : keeper
       ~unavailable:(microvm_start_failure_message Runtime_context_unavailable)
       (fun ~fs ~scope ->
         let* endpoint, revision = apple_endpoint_of_snapshot_owned ~fs ~scope ~config ~meta
-            ~network_mode ~container_root:(container_root_of_meta meta) ~uid:(Unix.getuid ())
+            ~network_mode ~uid:(Unix.getuid ())
             ~gid:(Unix.getgid ()) ~container_name ~observation in
         use ~revision endpoint)
 ;;

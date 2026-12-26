@@ -29,12 +29,6 @@ let validate_rg_type file_type =
          file_type)
 ;;
 
-let validate_rg_inputs ~pattern:_ ~file_type =
-  match validate_rg_type file_type with
-  | Error _ as e -> e
-  | Ok () -> Ok ()
-;;
-
 let rg_type_list_max_bytes = 1_000_000
 
 (* The search asks its backend for one byte more than this, which tells an
@@ -243,7 +237,7 @@ let try_handle_with_authority
               ~fields:[ "op", `String op ]
               "pattern is required for rg. Good: pattern='handle_request'. Bad: pattern=''.")
        else (
-         match validate_rg_inputs ~pattern ~file_type with
+         match validate_rg_type file_type with
          | Error msg ->
            Keeper_tool_execution.failure
              ~class_:Tool_result.Policy_rejection

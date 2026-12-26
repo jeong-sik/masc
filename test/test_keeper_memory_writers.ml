@@ -962,7 +962,7 @@ let test_replacement_during_verification () =
     | None ->
       let execution =
         Masc.Keeper_tool_in_process_runtime.handle_context_status_with_outcome
-          ~config ~meta ~ctx_work ~args:(`Assoc [])
+          ~config ~meta ~ctx_work
       in
       let output = Yojson.Safe.from_string execution.raw_output in
       check string "store changed after status verification" "memory_store_changed"

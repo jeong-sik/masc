@@ -1743,7 +1743,6 @@ let claim_and_start_keeper_persistence
       ~claimed_persistence
       ~sw
       ~clock
-      ~net
       ~proc_mgr
       state
   with

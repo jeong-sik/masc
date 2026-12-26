@@ -258,7 +258,7 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
   | [] -> { files = []; failures = [] }
   | _ :: _ as files ->
     (match source.continuation_channel with
-     | Keeper_continuation_channel.Slack { channel_id; user_id; _ } ->
+     | Keeper_continuation_channel.Slack { user_id; _ } ->
        let token () =
          Slack_apps.await_delivery_token ~clock ~keeper_name
          |> Result.map_error Slack_app.token_error_to_string

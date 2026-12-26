@@ -410,7 +410,7 @@ let add_routes router =
          Http.Response.json_value
            (board_karma_ledger_json ~reader ~agent:(query_param req "agent") ~limit) reqd))
 
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun _state actor request reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
             let actor = String.trim actor in
             Http.Request.read_body_async reqd (fun body ->

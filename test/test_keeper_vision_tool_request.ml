@@ -289,7 +289,7 @@ let test_provider_for_vision_uses_runtime_temperature () =
 let test_uncapped_vision_fallback_reaches_provider () =
   with_temp_runtime_toml uncapped_vision_fallback_runtime_toml (fun () ->
     let provider_calls = ref 0 in
-    let complete ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
+    let complete ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
       incr provider_calls;
       Ok (ok_response "uncapped vision reached provider")
     in

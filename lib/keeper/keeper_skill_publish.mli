@@ -1,9 +1,9 @@
 (** Keeper-authored Skill publication.
 
     Parses [package_id], [source_text] and a non-empty [evidence] list. It
-    validates the source against the caller-authorized [descriptors] before it
-    asks {!Workspace_hooks.keeper_skill_publish_fn} to create the package in
-    the [project-agents] source. The Keeper cannot pick the source. The
+    validates the source before it asks
+    {!Workspace_hooks.keeper_skill_publish_fn} to create the package in the
+    [project-agents] source. The Keeper cannot pick the source. The
     editor's typed outcome is projected to JSON as is:
     [Created_and_published] carries the reference and snapshot revision,
     [Created_but_shadowed] completes too and adds the [winner] identity that
@@ -12,7 +12,6 @@
     attempted, [audit_status] reports [audit_call_returned] or [unconfirmed];
     neither is a durable transaction with Skill publication. *)
 val handle :
-  descriptors:Keeper_tool_descriptor.t list ->
   capability_surface:Keeper_capability_surface.t option ->
   config:Workspace.config ->
   keeper_name:string ->

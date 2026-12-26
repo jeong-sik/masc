@@ -1443,7 +1443,7 @@ let record_titles result =
     | _ -> "comment:" ^ text "body" record)
 
 let test_a_granted_board_is_read_oldest_first_and_retained () =
-  with_installation ~declaration:board_granted (fun clock config worker _ root ->
+  with_installation ~declaration:board_granted (fun clock _config worker _ root ->
     let first = post "first" in
     ignore (post ~visibility:Board.Internal "hidden");
     (match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:first ~author:"operator" ~content:"reply" () with

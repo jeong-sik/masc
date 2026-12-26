@@ -219,7 +219,7 @@ let test_http_read_say_and_idempotent_join () = workspace (fun base_path ->
     ignore (perform_http base_path (action "leave"));
     check int "the final HTTP Leave announces" 3 (event_count heard)))
 
-let test_registration_cas_rejects_older_commit () = workspace (fun base_path ->
+let test_registration_cas_rejects_older_commit () = workspace (fun _base_path ->
   let session_id = "play-room-cas-" ^ Random_id.hex ~bytes:4 in
   let auth = Masc_test_deps.gate_principal "cas-observer" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -240,7 +240,7 @@ let test_registration_cas_rejects_older_commit () = workspace (fun base_path ->
        | Ok _ -> fail "the older registration commit replaced its successor");
       check bool "the newer registration remains committed" true (Masc.Sse.exists session_id)))
 
-let test_register_returns_exact_client_identity () = workspace (fun base_path ->
+let test_register_returns_exact_client_identity () = workspace (fun _base_path ->
   let session_id = "play-room-register-" ^ Random_id.hex ~bytes:4 in
   let auth = Masc_test_deps.gate_principal "registered-keeper" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());

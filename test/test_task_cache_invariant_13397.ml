@@ -88,7 +88,6 @@ let test_clear_stale_agent_task_frees_the_agent () =
          ~cause:TCI.Desync
          ~agent_name:"working-agent"
          ~task_id:"task-001"
-         ~status_label:"done"
          ~module_name:"test"
      with
      | TCI.Matches -> ()

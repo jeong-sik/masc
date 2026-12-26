@@ -183,7 +183,6 @@ let test_transition_wal_commit_observer_exactly_once () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "select WAL observer source"
       |> require_some "WAL observer selection"

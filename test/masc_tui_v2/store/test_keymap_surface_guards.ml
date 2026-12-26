@@ -1112,7 +1112,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
          beta_journal
     |> Knowledge_memory_store.apply_memory_health_keeper ~observed_at:t0 ~keeper:"beta"
          None
-    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
     |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
@@ -1129,7 +1129,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
      && Knowledge_state.String_set.mem "alpha" ks_beta.keeper_memory_facts_auth_denied);
   let ks_beta_failed_then_switched =
     ks_beta
-    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false
     |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false

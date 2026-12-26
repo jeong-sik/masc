@@ -61,7 +61,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_planning result ->
       Update_http_work.planning ~now result m
   | Msg.Reply_planning_backlog counts ->
-      Update_http_work.planning_backlog ~now counts m
+      Update_http_work.planning_backlog counts m
   | Msg.Reply_verifications { view; generation; result } ->
       Update_http_work.verifications ~now ~view ~generation result m
   | Msg.Reply_schedules result ->

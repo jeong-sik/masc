@@ -548,7 +548,7 @@ let read_claim config ~request_id = function
           then Ok (Some message)
           else Error (Committed_message_corrupt "committed Broadcast filename and content disagree")
 
-let record_mention_commit config (message : Masc_domain.message) ({mirror_error} : write_json_commit) =
+let record_mention_commit (message : Masc_domain.message) ({mirror_error} : write_json_commit) =
   Option.iter
     (fun detail ->
        Log.Misc.warn
@@ -650,7 +650,7 @@ let reconcile_pending_mentions_unlocked ?before config =
                       message
                   | None ->
                       Store.restore_receipt config marker envelope
-                      |> Result.map (fun (receipt, written) -> record_mention_commit config receipt written)
+                      |> Result.map (fun (receipt, written) -> record_mention_commit receipt written)
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->
                  Error (Committed_message_unavailable "outbox changed during recovery")

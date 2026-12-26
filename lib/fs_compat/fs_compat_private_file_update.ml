@@ -97,7 +97,6 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
   let dir = Filename.dirname path in
   run_blocking_private_file_transaction
     ~label:"fs-compat-durable-update"
-    ~path
     (fun () ->
     if create then make_transaction_directory_in_this_job dir;
     with_private_path_lock ~locking ~path (fun () ->
@@ -405,7 +404,6 @@ let update_existing_private_file_durable_locked_with_io ~io path decide =
   test_exec_home_guard ~op:"update_existing_private_file_durable_locked" path;
   run_blocking_private_file_transaction
     ~label:"fs-compat-existing-durable-update"
-    ~path
     (fun () ->
        with_append_path_mutex path (fun () ->
          evict_inactive_cached_writer_for_path path;
@@ -489,7 +487,6 @@ let rewrite_private_file_durable_locked_result ?(strict = false) path decide =
   let dir = Filename.dirname path in
   run_blocking_private_file_transaction
     ~label:"fs-compat-durable-rewrite"
-    ~path
     (fun () ->
     make_transaction_directory_in_this_job dir;
     with_append_path_mutex path (fun () ->
@@ -622,7 +619,6 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
     | _ ->
       run_blocking_private_file_transaction
         ~label:"fs-compat-durable-append"
-        ~path
         (fun () ->
            test_exec_home_guard ~op:"append_private_jsonl_durable_locked" path;
            let dir = Filename.dirname path in

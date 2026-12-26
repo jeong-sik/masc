@@ -27,16 +27,14 @@ val codebase_of_ide_scope : ide_scope -> string
     rows. *)
 
 val resolve_ide_scope_for_query
-  :  state:Mcp_server.server_state
-  -> uri:Uri.t
+  :  uri:Uri.t
   -> (ide_scope, ide_error) result
 (** Resolve [codebase] from [uri]. Absent and unresolvable scopes are
     typed errors: there is no default scope, because guessing one is how
     a reader silently addresses the wrong store. *)
 
 val resolve_optional_ide_scope_for_query
-  :  state:Mcp_server.server_state
-  -> uri:Uri.t
+  :  uri:Uri.t
   -> (ide_scope option, ide_error) result
 (** Like {!resolve_ide_scope_for_query}, but a request that carries no scope
     parameter at all resolves to [Ok None] instead of an error.

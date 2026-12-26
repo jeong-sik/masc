@@ -334,7 +334,6 @@ let test_non_eio_failed_attempt_wakes_worker () =
 let test_store_and_deadline_publish_sse () =
   with_workspace (fun env state config ->
     let clock = Eio.Stdenv.clock env in
-    let base_path = config.Masc.Workspace.base_path in
     let current_session = "pending-confirm-invalidation-current" in
     let external_id = "pending-confirm-invalidation-external" in
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -345,13 +344,13 @@ let test_store_and_deadline_publish_sse () =
       Server_auth.For_testing.restore_server_state previous_state)
       (fun () ->
         Server_auth.For_testing.restore_server_state (Some state);
-        let register path session_id =
+        let register session_id =
           let auth = Masc_test_deps.gate_principal "pending-confirm-test" in
           ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
           match Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
           | Ok (_, stream) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error) in
-        let current_stream = register base_path current_session in
+        let current_stream = register current_session in
         let external_calls = ref 0 in
         Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:external_id
           ~callback:(fun _ -> incr external_calls) ();

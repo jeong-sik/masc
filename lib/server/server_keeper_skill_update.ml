@@ -226,8 +226,6 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
   in
   match
     Server_skill_editor.save
-      ~descriptors:(Server_skill_editor.authoring_descriptors
-        ~config ~access:(Lane_addon_sources.Keeper request.actor))
       ~base_path:config.base_path
       ~reference:request.reference
       ~source_text:request.source_text

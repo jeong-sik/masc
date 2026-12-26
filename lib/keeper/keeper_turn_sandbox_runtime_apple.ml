@@ -170,10 +170,9 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
         of guest readiness. It can only be claimed once in this process. *)
      if mark_cleanup ~expected:Build_cleanup_available Build_cleanup_effect_unverified then (
        let container_config_dir = Keeper_github_identity.container_config_dir
-           ~container_masc_dir:(Keeper_sandbox_runtime_setup.container_masc_dir ~container_root:t.container_root)
+           ~container_masc_dir:Keeper_sandbox_runtime_setup.container_masc_dir
            ~keeper_name:t.meta.name in
-       let endpoint = build_microvm_endpoint ~config:t.config ~meta:t.meta
-           ~container_root:t.container_root ~uid:t.uid ~gid:t.gid ~container_name
+       let endpoint = build_microvm_endpoint ~config:t.config ~meta:t.meta ~uid:t.uid ~gid:t.gid ~container_name
            ~identity_environment:(Keeper_microvm_github_identity.environment snapshot ~container_config_dir) in
        let observed = match endpoint with
          | Error detail ->
@@ -299,7 +298,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
        | Store.Rejected_snapshot -> Ok rejected)
     | Ok _ as observed -> Ok observed in
   let container_config_dir = Keeper_github_identity.container_config_dir
-      ~container_masc_dir:(Keeper_sandbox_runtime_setup.container_masc_dir ~container_root:t.container_root)
+      ~container_masc_dir:Keeper_sandbox_runtime_setup.container_masc_dir
       ~keeper_name:t.meta.name in
   let* identity_environment = match stored with
     | Ok (Some snapshot) -> Ok (Store.environment snapshot ~container_config_dir)
@@ -311,7 +310,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   (* Observe optional config and stable workspace labels at the edge once.
      Comparison and a possible Boot retain this exact immutable request. *)
   let config_mount = Keeper_sandbox_runtime_setup.config_mount
-      ~base_path:t.config.base_path ~container_root:t.container_root in
+      ~base_path:t.config.base_path in
   let stable_labels = Keeper_sandbox_runtime_setup.stable_labels
       ~base_path:t.config.base_path ~keeper_name:t.meta.name
       ~container_kind:Keeper_sandbox_microvm.keeper_vm_container_kind

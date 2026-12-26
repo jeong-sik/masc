@@ -116,7 +116,7 @@ let read_meta config keeper_name =
   | Ok (Some meta) -> Ok meta
 ;;
 
-let validate_paused_owner request (meta : Keeper_meta_contract.keeper_meta) =
+let validate_paused_owner (meta : Keeper_meta_contract.keeper_meta) =
   match
     Keeper_lifecycle_admission.state
       ~paused:meta.paused
@@ -169,7 +169,7 @@ let receipt_matches_request ~keeper_name request receipt =
 
 let create_receipt config ~keeper_name request =
   let* meta = read_meta config keeper_name in
-  let* meta = validate_paused_owner request meta in
+  let* meta = validate_paused_owner meta in
   let* () = validate_source_queue config ~keeper_name request in
   let operation : Keeper_paused_work_disposition_receipt.source_terminal_operation =
     { source = request.source

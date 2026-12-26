@@ -25,7 +25,6 @@ val apple_endpoint_of_snapshot_owned :
   config:Workspace_utils_backend_setup.config ->
   meta:keeper_meta ->
   network_mode:Keeper_types_profile_sandbox.network_mode ->
-  container_root:string ->
   uid:int ->
   gid:int ->
   container_name:string ->

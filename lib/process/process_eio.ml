@@ -625,14 +625,14 @@ let reason_of_exn_for_output = Process_eio_stderr.reason_of_exn_for_output
 
 (* A deadline is reported separately from the streams. Keep the diagnostic
    for a silent run, without replacing any captured bytes. *)
-let timeout_text ~label ~timeout_sec ~partial_stdout =
-  process_error_output ~label ~partial_stdout
+let timeout_text ~timeout_sec ~partial_stdout =
+  process_error_output ~partial_stdout
     ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
 ;;
 
-let timeout_stderr ~label ~timeout_sec ~stdout ~stderr =
+let timeout_stderr ~timeout_sec ~stdout ~stderr =
   if stdout = "" && stderr = "" then
-    timeout_text ~label ~timeout_sec ~partial_stdout:""
+    timeout_text ~timeout_sec ~partial_stdout:""
   else stderr
 ;;
 
@@ -702,7 +702,7 @@ let run_unix_stages ~timeout_stderr ~budget ~capture_stderr ~first ~rest =
   let failed exn stderr =
     log_argv_error ~label exn;
     Ok (Runner_failed, Untruncated_stdout "",
-        process_error_output ~label ~reason:(reason_of_exn_for_output exn) ~stderr ())
+        process_error_output ~reason:(reason_of_exn_for_output exn) ~stderr ())
   in
   match Capture.run ~deadline ~capture_stderr ~first ~rest with
   | Error (Capture.Not_started (Unix_foreground_process.Directory_unavailable { cwd; error })) ->
@@ -719,7 +719,7 @@ let run_unix_stages ~timeout_stderr ~budget ~capture_stderr ~first ~rest =
     let label = Filename.quote program in
     log_argv_error ~label cause;
     let reason = Printf.sprintf "cannot start %s: %s" label (reason_of_exn_for_output cause) in
-    Ok (Runner_failed, Untruncated_stdout "", process_error_output ~label ~reason ~stderr ())
+    Ok (Runner_failed, Untruncated_stdout "", process_error_output ~reason ~stderr ())
   | Ok { completion; stdout; stderr } ->
     let stdout = captured_stdout stdout in
     match completion with
@@ -730,7 +730,7 @@ let run_unix_stages ~timeout_stderr ~budget ~capture_stderr ~first ~rest =
         | None -> stderr
         | Some { seconds = timeout_sec; _ } ->
           observe_process_timeout argv ~timeout_sec ~origin;
-          timeout_stderr ~label ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
+          timeout_stderr ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
       in
       Ok (Deadline_expired origin, stdout, stderr)
 ;;
@@ -739,7 +739,7 @@ let expired_before_launch ~timeout_stderr argv ~timeout_sec =
   let label = String.concat " " (List.map Filename.quote argv) in
   note_explicit_timeout argv ~timeout_sec ~origin:Timeout_origin.Spawn ~label;
   Deadline_expired Timeout_origin.Spawn, Untruncated_stdout "",
-  timeout_stderr ~label ~timeout_sec ~stdout:"" ~stderr:""
+  timeout_stderr ~timeout_sec ~stdout:"" ~stderr:""
 ;;
 
 let run_unix_argv ~runtime ~budget ~capture_stderr ?env ?cwd ?stdin_content argv =
@@ -762,17 +762,17 @@ let argv_error_output ~phase_ref ~label exn =
       log_argv_error ~label exn;
       reason_of_exn_for_output exn)
   in
-  process_error_output ~label ~reason ()
+  process_error_output ~reason ()
 ;;
 
-let refusal_output ~label (refusal, exn) =
+let refusal_output (refusal, exn) =
   let reason =
     match refusal with
     | Empty_argv -> "empty argv"
     | Executable_not_found _ | Spawn_failed _ | Child_setup_failed _ | Cwd_unavailable _
     | Send_buffer_refused _ -> reason_of_exn_for_output exn
   in
-  process_error_output ~label ~reason ()
+  process_error_output ~reason ()
 ;;
 
 let run_stdout ?timeout_sec ?env ?stdin_content argv =
@@ -789,8 +789,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     let result = run_unix_argv ~runtime ~budget ~capture_stderr:false ?env ?stdin_content argv in
     match result, budget with
     | Ok (Deadline_expired _, stdout, _), Some { seconds; _ } ->
-      let label = String.concat " " (List.map Filename.quote argv) in
-      timeout_text ~label ~timeout_sec:seconds
+      timeout_text ~timeout_sec:seconds
         ~partial_stdout:(stdout_preview stdout)
     | Ok (((Child_status _ | Runner_failed) as completion), stdout, stderr), _
     | Ok ((Deadline_expired _ as completion), stdout, stderr), None ->
@@ -799,7 +798,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     | Error (refusal, exn), _ ->
       let label = String.concat " " (List.map Filename.quote argv) in
       log_argv_error ~label exn;
-      refusal_output ~label (refusal, exn)
+      refusal_output (refusal, exn)
   in
   match runtime with
   | None -> fallback ()
@@ -819,7 +818,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     with
     | Explicit_process_timeout timeout_sec ->
       note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
-      timeout_text ~label ~timeout_sec ~partial_stdout:(Exec_buffer.render buf)
+      timeout_text ~timeout_sec ~partial_stdout:(Exec_buffer.render buf)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;
@@ -903,7 +902,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
       note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
       let stdout = captured_stdout stdout_buf and stderr = Exec_buffer.render stderr_buf in
       let stderr =
-        timeout_stderr ~label ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
+        timeout_stderr ~timeout_sec ~stdout:(stdout_preview stdout) ~stderr
       in
       Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -937,7 +936,7 @@ let observed_tuple ?on_stderr_chunk argv = function
   | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
     log_argv_error ~label exn;
-    let stderr = refusal_output ~label refusal in
+    let stderr = refusal_output refusal in
     notify_buffered on_stderr_chunk stderr;
     Runner_failed, Untruncated_stdout "", stderr
 ;;
@@ -996,20 +995,20 @@ let held_open_failure argv ~label ~phase_ref ~stdout_buf ~stderr_buf = function
     note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
     let stdout = Exec_buffer.render stdout_buf in
     let stderr = Exec_buffer.render stderr_buf in
-    let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr in
+    let stderr = timeout_stderr ~timeout_sec ~stdout ~stderr in
     timed_out_status, stdout, stderr
   | exn when not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn ->
     Log.Misc.debug "[Process_eio] held-open stdin pipe closed by reader: %s — %s"
       label (Printexc.to_string exn);
     ( Unix.WEXITED 127
     , Exec_buffer.render stdout_buf
-    , process_error_output ~label ~reason:"pipe closed by reader" () )
+    , process_error_output ~reason:"pipe closed by reader" () )
   | exn ->
     Log.Misc.error "[Process_eio] held-open stdin argv error: %s — %s"
       label (Printexc.to_string exn);
     ( Unix.WEXITED 127
     , Exec_buffer.render stdout_buf
-    , process_error_output ~label ~reason:(reason_of_exn_for_output exn) () )
+    , process_error_output ~reason:(reason_of_exn_for_output exn) () )
 ;;
 
 let run_argv_with_stdin_held_open_and_status_split
@@ -1257,7 +1256,7 @@ let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stde
            match stderr with
            | Written_to _ -> ""
            | Captured ->
-             timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(Exec_buffer.render stderr_buf)
+             timeout_stderr ~timeout_sec ~stdout ~stderr:(Exec_buffer.render stderr_buf)
          in
          Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
        | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -1274,7 +1273,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
     ~(first : pipeline_stage) rest : (completion * string * string, string) result =
   let timeout_stderr =
     if report_silent_timeout then timeout_stderr
-    else fun ~label:_ ~timeout_sec:_ ~stdout:_ ~stderr -> stderr
+    else fun ~timeout_sec:_ ~stdout:_ ~stderr -> stderr
   in
   let stages = first :: rest in
   let timeout_sec = validate_timeout_sec timeout_sec in
@@ -1469,7 +1468,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
          let stderr =
            if List.exists (fun stage ->
              match stage.stderr with Captured -> true | Written_to _ -> false) stages
-           then timeout_stderr ~label ~timeout_sec ~stdout ~stderr:(stderr_contents ())
+           then timeout_stderr ~timeout_sec ~stdout ~stderr:(stderr_contents ())
            else ""
          in
          Ok (Deadline_expired (Eio_process_capture.timeout_origin !phase_ref), stdout, stderr)
@@ -1483,7 +1482,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
          Ok
            ( Runner_failed,
              "",
-             process_error_output ~label ~reason:(reason_of_exn_for_output exn) () ))
+             process_error_output ~reason:(reason_of_exn_for_output exn) () ))
 ;;
 
 let run_argv_pipeline_with_status_split ?timeout_sec

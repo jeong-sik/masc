@@ -121,7 +121,7 @@ let () =
   List.iter
     (fun error ->
        let wire = Tr.code_of_core_error error in
-       let terminal = T.of_failure ~raw_error:"no diagnostic text" error in
+       let terminal = T.of_failure error in
        let row = T.to_json terminal in
        check "the ledger keeps the typed error's original code"
          (T.code terminal = wire && Json_util.get_string_nonempty row "code" = Some wire);
@@ -157,7 +157,7 @@ let () =
     ; [ "disposition", `String "success"; "disposition", `String "checkpoint" ]
     ];
   let ordinary =
-    T.of_failure ~raw_error:KIE.terminal_effect_failed_kind
+    T.of_failure
       (Agent_core.Error.Api (Agent_core.Retry.Overloaded { message = "server busy" }))
   in
   check "a lookalike diagnostic cannot redirect a provider failure"
@@ -173,7 +173,7 @@ let check_effect_review error =
   let module Status = Masc.Keeper_status_bridge in
   let module A = Masc.Keeper_attention_reason in
   let raw_error = Agent_core.Error.to_string error in
-  let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error error in
+  let terminal = Masc.Keeper_turn_terminal.of_failure error in
   let reason =
     K.registry_failure_reason_of_terminal_reason
       ~core_error:error terminal ~raw_error
@@ -682,7 +682,7 @@ let () =
   List.iter (fun (effect_disposition, review) ->
     let error = KIE.core_error_of_masc_internal_error
       (KIE.Provider_attempt_effect_fenced { runtime_id = scope; effect_disposition; cause }) in
-    let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+    let terminal = Masc.Keeper_turn_terminal.of_failure error in
     let receipt = { base_receipt with terminal_reason = Tr.Failed error } in
     let expected =
       if review then R.Disp_effect_review_required, R.Reason_provider_attempt_effect_fenced
@@ -752,7 +752,7 @@ let () =
     check (name ^ " operator notification")
       (R.needs_operator_broadcast (fst (R.operator_disposition receipt)) = action_required);
     let raw_error = "opaque" in
-    let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error core_error in
+    let terminal = Masc.Keeper_turn_terminal.of_failure core_error in
     let reason = Unified.registry_failure_reason_of_terminal_reason ~core_error terminal
         ~raw_error ~terminal_error_origin:(Unified.Terminal_error_from {runtime_id;attempt})
         |> Option.get in
@@ -1037,7 +1037,7 @@ let () =
               { invocation; effect_disposition; detail = "receipt persistence failed" })
        in
        check_effect_review error;
-       let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+       let terminal = Masc.Keeper_turn_terminal.of_failure error in
        check "the ledger directs a lost tool receipt to the same effect review"
          (terminal.next_action = Some "review_effect_before_retry"
           && Masc.Keeper_turn_terminal.code terminal = expected_code);
@@ -3916,7 +3916,7 @@ let () =
   check
     "the fenced summary is the typed disposition and cause"
     (Keeper_internal_error.fenced_attempt_summary fenced = Some expected_summary);
-  let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error core_error in
+  let terminal = Masc.Keeper_turn_terminal.of_failure core_error in
   (match
      Masc.Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error terminal ~raw_error ~terminal_error_origin:Masc.Keeper_unified_turn_types.Terminal_error_not_from_a_candidate

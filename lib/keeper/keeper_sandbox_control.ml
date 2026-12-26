@@ -1106,8 +1106,7 @@ let sandbox_paths_json ~(config : Workspace.config) (meta : keeper_meta) =
       ; "guest_workspace", `String guest_workspace
       ; ( "guest_config"
         , `String
-            (Keeper_sandbox_runtime.container_masc_config_dir
-               ~container_root) )
+            Keeper_sandbox_runtime.container_masc_config_dir )
       ; ( "guest_work_volume"
         , match meta.sandbox_profile with
           | Micro_vm -> `String Keeper_sandbox_microvm.work_volume_guest_root
@@ -1267,8 +1266,7 @@ let kata_name_state = function
   | Some Keeper_sandbox_microvm.Kata_name_unavailable -> "unavailable"
 ;;
 
-let project_kata_status ~observation ~scoped_name_seen ~has_containers
-    ~initial_effective_mode:_ ~initial_why_no_container =
+let project_kata_status ~observation ~scoped_name_seen ~has_containers ~initial_why_no_container =
   match observation, scoped_name_seen with
   | Keeper_sandbox_microvm.Kata_name_expected_runtime, Some true ->
     (* The listing and name lookup are separate reads. Equal names alone do
@@ -1393,7 +1391,7 @@ let live_status_json ?(include_preflight = true)
     match kata_name with
     | Some (Some observation, scoped_name_seen) ->
       project_kata_status ~observation ~scoped_name_seen
-        ~has_containers:(containers <> []) ~initial_effective_mode ~initial_why_no_container
+        ~has_containers:(containers <> []) ~initial_why_no_container
     | Some (None, _) | None -> initial_effective_mode, initial_why_no_container
   in
   let kata_name_fields =

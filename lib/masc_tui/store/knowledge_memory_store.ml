@@ -985,9 +985,8 @@ let mark_workspace_memory_context_failed ~at ~reason ~retryable ~auth_denied t =
       t.Knowledge_state.workspace_memory_context_auth_denied || auth_denied;
   }
 
-let mark_keeper_memory_facts_failed ~at ?active_keeper ~keeper ~reason
+let mark_keeper_memory_facts_failed ~at ~keeper ~reason
     ~retryable ~auth_denied t =
-  let _ = active_keeper in
   let t = if auth_denied then match t.Knowledge_state.memory_reading with
     | Some entry when Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt:(Some keeper) entry -> close_memory_reading t
     | Some _ | None -> t

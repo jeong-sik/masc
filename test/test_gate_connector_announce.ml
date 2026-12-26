@@ -36,7 +36,7 @@ let let_the_announcer_run () = Eio.Fiber.yield ()
 
 (* An observer session of the workspace, as a terminal reader holds one. Only
    changes made after the call are delivered. *)
-let observing ~(config : Masc.Workspace.config) f =
+let observing f =
   let session_id = Printf.sprintf "gate-connector-announce-%d" (Unix.getpid ()) in
   let auth = Masc_test_deps.gate_principal "gate-connector-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -64,7 +64,7 @@ let connector_changes stream =
 
 let test_a_new_connector_name_reaches_observers () =
   with_workspace @@ fun config ->
-  observing ~config @@ fun stream ->
+  observing @@ fun stream ->
   let remember ~id name =
     Keeper_connector_names.remember ~base_dir:config.base_path ~connector:"fixture"
       ~scope:Keeper_connector_names.Channel ~id ~name ()

@@ -25,7 +25,7 @@ type submit_request_spec =
          submit-time snapshot SSOT. *)
   }
 
-let submit_request_spec ~(config : Workspace.config) ~(task : Masc_domain.task)
+let submit_request_spec ~(task : Masc_domain.task)
     ~assignee ~verification_id ~(claim : Masc_domain.verification_claim) =
   let board_type = "verification_request" in
   (* The title carries the request id: one task is re-submitted many times
@@ -118,7 +118,7 @@ let artifact_reader config assignee =
    says of the Task is taken from the snapshot that is committed with it. *)
 let write_submit_request ~(config : Workspace.config) ~assignee ~verification_id
     ~(claim : Masc_domain.verification_claim) ~evidence ~(task : Masc_domain.task) =
-  let spec = submit_request_spec ~config ~task ~assignee ~verification_id ~claim in
+  let spec = submit_request_spec ~task ~assignee ~verification_id ~claim in
   log_contract_gap task ~verification_id ~submitted_reference_count:(List.length evidence);
   let evidence_snapshot =
     `List
@@ -231,10 +231,10 @@ let delete_verification_request ~(config : Workspace.config) ~verification_id =
       verification_id e;
     Error e
 
-let notify_submit_for_verification ~(config : Workspace.config)
+let notify_submit_for_verification
     ~(task : Masc_domain.task) ~assignee ~verification_id
     ~(claim : Masc_domain.verification_claim) =
-  let spec = submit_request_spec ~config ~task ~assignee ~verification_id ~claim in
+  let spec = submit_request_spec ~task ~assignee ~verification_id ~claim in
   let (Masc_domain.Completion_evidence { evidence_refs }) = claim in
   let meta_json = `Assoc ([
     ("type", `String spec.board_type);

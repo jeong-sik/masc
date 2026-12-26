@@ -55,7 +55,7 @@ let test_verify_title_names_the_verification () =
     in
     Masc.Board_dispatch.reset_for_test ();
     let verification_id = "vrf-r10-title" in
-    VP.notify_submit_for_verification ~config ~task ~assignee:"omega"
+    VP.notify_submit_for_verification ~task ~assignee:"omega"
       ~verification_id
       ~claim:(Masc_domain.Completion_evidence { evidence_refs = [] });
     let titles =

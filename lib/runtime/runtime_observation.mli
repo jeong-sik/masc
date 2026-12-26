@@ -97,7 +97,6 @@ type attempt_capture
 
 val record_attempt_terminal :
   attempt_capture ->
-  model_id:string ->
   latency_ms:int option ->
   error:string option ->
   unit

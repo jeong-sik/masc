@@ -96,7 +96,7 @@ val board_display_posts : Knowledge_state.t -> Wire_board.board_post list
 
 val hottest_signal_threads : Knowledge_state.t -> Wire_board.board_post list
 val selected_pulse_thread : Knowledge_state.t -> Wire_board.board_post option
-val move_pulse_thread : ?viewport_rows:int -> delta:int -> Knowledge_state.t -> Knowledge_state.t
+val move_pulse_thread : delta:int -> Knowledge_state.t -> Knowledge_state.t
 val selected_post : Knowledge_state.t -> Wire_board.board_post option
 
 val board_detail_post_id : Knowledge_state.t -> string option

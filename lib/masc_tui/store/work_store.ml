@@ -1221,7 +1221,7 @@ let selected_pulse_goal t =
   let gs = pulse_active_goals t in
   List.nth_opt gs (Text_util.clamp_index (List.length gs) t.pulse_goal_index)
 
-let move_pulse_goal ?viewport_rows:_ ~delta t =
+let move_pulse_goal ~delta t =
   let len = List.length (pulse_active_goals t) in
   let pulse_goal_index = Text_util.clamp_index len (t.pulse_goal_index + delta) in
   { t with pulse_goal_index }

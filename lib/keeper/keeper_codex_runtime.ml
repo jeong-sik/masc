@@ -1689,7 +1689,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         (match !prompt_sent_at, !terminal_http_failure with
          | Some sent, Some (status, received) ->
            on_failed_execution
-             (Finish.refused_over_http finish ~source:"codex_http_error" ~model ~status ~sent
+             (Finish.refused_over_http finish ~source:"codex_http_error" ~status ~sent
                 ~received)
          | None, _ | Some _, None -> ());
         failed)

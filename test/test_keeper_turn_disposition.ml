@@ -112,7 +112,7 @@ let test_native_isolation_diagnosis () =
   let raw_error = "opaque-config-value" in
   let diagnose refusal =
     let core_error = Refusal.core_error refusal in
-    let terminal = Legacy.of_failure ~raw_error core_error in
+    let terminal = Legacy.of_failure core_error in
     let expected = Refusal.to_string refusal in
     Alcotest.(check string) "turn uses the safe reason" expected terminal.summary;
     let reason =
@@ -149,7 +149,7 @@ let test_native_isolation_diagnosis () =
 let test_registry_failure_reason_preserves_typed_configuration_error () =
   let classify core_error =
     let raw_error = Agent_core.Error.to_string core_error in
-    let terminal = Legacy.of_failure ~raw_error core_error in
+    let terminal = Legacy.of_failure core_error in
     Unified_types.registry_failure_reason_of_terminal_reason
       ~core_error
       terminal

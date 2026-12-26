@@ -3,8 +3,8 @@ open Masc
 open Yojson.Safe.Util
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -12,9 +12,9 @@ let select_ready ~now ~ready state =
 ;;
 
 (* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
+let select_queue_entry ~base_path ~keeper_name ~ready =
   Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
+  |> Result.map (select_ready ~ready)
 ;;
 
 let with_temp_base f =
@@ -1883,7 +1883,7 @@ let consume_delivery_source ~base_path ~keeper_name source =
   ignore (Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
     ~base_path ~keeper_name source |> require_ok "enqueue exact source");
   let selection = match select_queue_entry
-      ~base_path ~keeper_name ~now:(Unix.gettimeofday ()) ~ready:(fun _ -> true)
+      ~base_path ~keeper_name ~ready:(fun _ -> true)
       |> require_ok "select exact source" with
     | Some selection -> selection | None -> fail "exact source was not selectable" in
   let receipt =

@@ -22,8 +22,8 @@ module Event_queue = Keeper_event_queue
 module WO = Masc.Keeper_world_observation
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -31,9 +31,9 @@ let select_ready ~now ~ready state =
 ;;
 
 (* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
+let select_queue_entry ~base_path ~keeper_name ~ready =
   Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
+  |> Result.map (select_ready ~ready)
 ;;
 
 let asker = "alpha"
@@ -576,8 +576,7 @@ let answer_is_selected_before_ambient_backlog () =
              (List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source.post_id) rest)
          | _ -> fail "durable queue lost the answer or ambient work");
         let ready (source : Event_queue.stimulus) = source.post_id<>prior.post_id in
-        match select_queue_entry ~base_path ~keeper_name:asker
-            ~now:(Unix.gettimeofday ()) ~ready with
+        match select_queue_entry ~base_path ~keeper_name:asker ~ready with
         | Ok (Some selection) ->
           (match selection.Keeper_event_queue_state.source.payload with
            | Delegate_completed completion ->

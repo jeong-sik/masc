@@ -117,7 +117,7 @@ let test_scheduler_backpressure_and_animation () =
   | Frame_scheduler.Wait_until _
   | Frame_scheduler.Sleep_idle ->
       Alcotest.fail "expected Skip_backpressure when output_behind=true");
-  let s_skipped = Frame_scheduler.record_skipped_backpressure ~now_ns:t2 s in
+  let s_skipped = Frame_scheduler.record_skipped_backpressure s in
   Alcotest.(check bool) "still dirty after backpressure skip" true
     (Frame_scheduler.is_dirty s_skipped);
   Alcotest.(check int) "frames_skipped_backpressure" 1
@@ -219,7 +219,7 @@ let test_scheduler_work_task_selection () =
   check "an unpresented Work screen has no selection baseline" (step (displayed first None) down) normal;
   check "returning to the displayed Task in the same batch" (step moved up) normal;
   check ~behind:true "a busy writer still skips" moved (Some (Int64.succ backpressure_retry_ns));
-  let skipped = second, requested, record_skipped_backpressure ~now_ns:1L frame in
+  let skipped = second, requested, record_skipped_backpressure frame in
   check "a still-selected Task can present after the writer drains" skipped (Some 1L);
   check "a later batch returns to the last painted row" (step skipped up) normal;
   let second_shown = displayed second (Some "second") in
@@ -329,7 +329,7 @@ let test_scheduler_empty_diff_before_settlement () =
   deadline "repeated invisible observations share the ordinary cadence"
     (Some (Int64.add later frame_interval_30fps_ns))
     (next ~at:later (mark_observation still_empty));
-  let pending = record_skipped_backpressure ~now_ns:settled (mark_observation empty) in
+  let pending = record_skipped_backpressure (mark_observation empty) in
   (match decide ~now_ns:settled ~output_behind:true pending with
    | Skip_backpressure _ -> ()
    | Render_now | Sleep_idle | Wait_until _ -> Alcotest.fail "output is still backed up");

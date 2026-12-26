@@ -420,7 +420,6 @@ let handle_list_tools_eio
     then
       Some
         (Telemetry_eio.summarize_tool_usage
-           ?fs:state.Mcp_server.fs
            (Mcp_server.workspace_config state))
     else None
   in
@@ -912,7 +911,7 @@ let handle_request
                       | Some (access, principal, reserved, export), _ ->
                           let wire_result = ref None in
                           let execute ~sw:_ ~clock:_ ~workspace_scope ?profile:_ ?mcp_session_id
-                              ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
+                              ?invocation_ref:_ ~bearer ?on_caller_resolved _state ~name ~arguments =
                             let config = workspace_scope.Mcp_server.config in
                             let identity = Client_registry_eio.get_or_create_identity ?mcp_session_id arguments in
                             let caller = Mcp_server_eio_caller_identity.resolve ~config ~tool_name:name ~arguments
@@ -922,7 +921,6 @@ let handle_request
                               ~workspace_initialized:(fun () -> Workspace.is_initialized config)
                               ~log_mcp_exn:Mcp_server_eio_helpers.log_mcp_exn in
                             Option.iter (fun observe -> observe caller) on_caller_resolved;
-                            let _ = state in
                             Tool_dispatch.guarded_external_dispatch
                               ~name ~schema:export.tool.input_schema
                               ~args:(Mcp_server_eio_caller_identity.without_caller_marker arguments)
@@ -953,8 +951,7 @@ let handle_request
                                   ~class_:Tool_result.Runtime_failure detail) () in
                           run_tool_call (fun ~sw ->
                             Mcp_server_eio_call_tool.handle_call_tool_eio
-                              ~execute_tool_eio:execute ~maybe_emit_resource_notifications
-                              ~broadcast_tools_list_changed ~wire_result:(fun () -> !wire_result)
+                              ~execute_tool_eio:execute ~maybe_emit_resource_notifications ~wire_result:(fun () -> !wire_result)
                               ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer:sender
                               state id call)
                       | None, None ->

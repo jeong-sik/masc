@@ -237,7 +237,7 @@ let claim_task_with_details_r
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
-                 ~agent_name ~task_id ~status:started_task.task_status
+                 ~agent_name ~task_id
                  ~module_name:"claim_task_r.already_mine_auto_start")
              config new_backlog;
            record observation;
@@ -260,7 +260,7 @@ let claim_task_with_details_r
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
-                 ~agent_name ~task_id ~status:claimed_task.task_status
+                 ~agent_name ~task_id
                  ~module_name:"claim_task_r.claimed_ok")
              ~record
              ~action:"claim"

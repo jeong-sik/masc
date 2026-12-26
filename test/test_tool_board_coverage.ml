@@ -1854,8 +1854,7 @@ let test_committed_board_projection_failure_reaches_callers_as_completed () =
         | Some result -> result | None -> Alcotest.fail "Board route missing" in
       observed := Some result;
       result)
-    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-    ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
     ~sw ~clock:(Eio.Stdenv.clock env) state (`Int 1) request in
   let open Yojson.Safe.Util in
   let wire = member "result" response in
@@ -3679,8 +3678,7 @@ let test_comment_write_evidence_crosses_mcp_and_native_projection () =
           | None -> Alcotest.fail "Board comment route missing" in
         observed := Some result;
         result)
-      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-      ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
       ~sw ~clock:(Eio.Stdenv.clock env) state (`Int 1) request in
   let result = match !observed with
     | Some result -> result

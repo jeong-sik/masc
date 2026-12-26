@@ -154,7 +154,6 @@ val approval_input : model_evidence ->
    Keeper_approval_input_admission.error) result
 
 val project_model_input :
-  base_path:string ->
   model_evidence ->
   Agent_core.Types.message list ->
   (Agent_core.Types.message list, Agent_core.Error.t) result
@@ -164,7 +163,6 @@ val project_model_input :
     windowing. *)
 
 val project_model_inputs :
-  base_path:string ->
   model_evidence list ->
   Agent_core.Types.message list ->
   (Agent_core.Types.message list, Agent_core.Error.t) result

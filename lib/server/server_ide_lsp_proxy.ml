@@ -256,7 +256,7 @@ let anchor_authority_of_source ~scope source =
    ([repo_id]/[keeper]) resolved by [resolve_workspace_base]. The scope
    carries the slug itself. *)
 let lsp_connection_addressing ~state ~uri =
-  match Server_ide_scope.resolve_optional_ide_scope_for_query ~state ~uri with
+  match Server_ide_scope.resolve_optional_ide_scope_for_query ~uri with
   | Error err -> Error err
   | Ok scope ->
     let anchor, source =
@@ -843,7 +843,6 @@ let ensure_lsp_process cs lang_id =
            ~sw:cs.sw
            ~servers:(Runtime.lsp_servers ())
            ~lang_id
-           ~workspace_root
            cs.proc_mgr
        with
        | Error err ->

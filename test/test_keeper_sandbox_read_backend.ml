@@ -2865,19 +2865,11 @@ let test_docker_refuses_the_policy_lane () =
       (String_util.contains_substring detail "policy"
        && String_util.contains_substring detail "docker")
 
-let test_docker_masc_config_binding_pins_container_runtime_paths () =
-  let container_root = "/home/keeper/playground/acme-sandbox" in
-  Alcotest.(check string)
-    "container config dir"
-    "/tmp/masc-runtime/.masc/config"
-    (Keeper_sandbox_runtime.container_masc_config_dir ~container_root)
-
 let test_docker_config_mount_args () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   let config_root = Filename.concat base ".masc/config" in
   ensure_dir config_root;
-  let container_root = "/home/keeper/playground/acme-sandbox" in
   Alcotest.(check string) "host config root"
     config_root
     (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
@@ -2886,8 +2878,7 @@ let test_docker_config_mount_args () =
     ; config_root ^ ":/tmp/masc-runtime/.masc/config:ro"
     ]
     (Keeper_sandbox_runtime.docker_config_mount_args
-       ~base_path:base
-       ~container_root)
+       ~base_path:base)
 
 let test_docker_failure_class_is_typed_and_serializes_stable_string () =
   let open Masc.Keeper_sandbox_runtime_classify in
@@ -2918,7 +2909,6 @@ let test_docker_workspace_state_mount_args_expose_safe_subset () =
   let specs =
     Keeper_sandbox_runtime.docker_workspace_state_mount_specs
       ~base_path:base
-      ~container_root
   in
   let tasks_host = Filename.concat masc_root "tasks" in
   let board_host = Filename.concat masc_root "board_posts.jsonl" in
@@ -3848,9 +3838,8 @@ let test_turn_runtime_reuses_single_container () =
      a docker rm, so the second command adopts the container the first one
      created and nothing is removed. *)
   Alcotest.(check int) "docker rm never happens" 0 (count "rm -f ");
-  let container_root = Keeper_sandbox.container_root meta.name in
   let container_config_dir =
-    Keeper_sandbox_runtime.container_masc_config_dir ~container_root
+    Keeper_sandbox_runtime.container_masc_config_dir
   in
   let run_line =
     lines
@@ -4936,8 +4925,6 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_each_keeper_gets_its_own_policy_network;
           Alcotest.test_case "policy names fit Apple and preserve owner identity" `Quick
             test_policy_network_names_fit_apple_and_preserve_owner_identity;
-          Alcotest.test_case "docker MASC config binding pins paths" `Quick
-            test_docker_masc_config_binding_pins_container_runtime_paths;
           Alcotest.test_case "docker config mount args" `Quick
             test_docker_config_mount_args;
           Alcotest.test_case "docker failure class is typed and serializes stable string" `Quick

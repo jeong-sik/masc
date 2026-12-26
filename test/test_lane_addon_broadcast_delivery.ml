@@ -391,7 +391,7 @@ let test_corrupt_journal_does_not_block_other_operations () = fixture (fun root 
   check string "damaged evidence is preserved for operator repair" before (Fs_compat.load_file bad_path);
   check bool "damaged pending marker remains durable" true
     (Sys.file_exists (Filename.concat (Filename.concat root "pending") bad)))
-let test_pending_markers_and_reconcile () = fixture (fun root ledger ->
+let test_pending_markers_and_reconcile () = fixture (fun _root ledger ->
   let accepted=require (D.admit ledger payload) in
   let markers=require (D.pending_markers ledger) in
   check int "pending markers list contains admitted marker" 1 (List.length markers);

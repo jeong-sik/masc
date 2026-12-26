@@ -17,8 +17,8 @@ open Alcotest
 let no_answer_cable _ ~draft:_ = Ok ()
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -26,9 +26,9 @@ let select_ready ~now ~ready state =
 ;;
 
 (* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
+let select_queue_entry ~base_path ~keeper_name ~ready =
   Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
+  |> Result.map (select_ready ~ready)
 ;;
 
 let choice ~id ~label =
@@ -425,7 +425,7 @@ let pending_asks ~base_path ~keeper_name =
 ;;
 
 let terminalize_answer ~base_path ~keeper_name source =
-  let selection = match select_queue_entry ~base_path ~keeper_name ~now:300. ~ready:(fun _ -> true) with
+  let selection = match select_queue_entry ~base_path ~keeper_name ~ready:(fun _ -> true) with
     | Ok (Some selection) -> selection
     | Ok None -> fail "answer source was not admitted"
     | Error error -> fail error in
@@ -1817,7 +1817,7 @@ let test_a_settled_queue_entry_is_not_a_turn () =
   let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"queue-only" () in
   (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:200. with
    | Ok _ -> () | Error failure -> fail (refusal_text failure));
-  let selection = match select_queue_entry ~base_path ~keeper_name ~now:300. ~ready:(fun _ -> true) with
+  let selection = match select_queue_entry ~base_path ~keeper_name ~ready:(fun _ -> true) with
     | Ok (Some selection) -> selection
     | Ok None -> fail "original wake not selected" | Error detail -> fail detail in
   (match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name ~applied_at:301. ~selection with

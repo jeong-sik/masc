@@ -507,9 +507,7 @@ let test_resolve_before_measure_skips_count_roundtrip_stream () =
 
 let test_serialization_admission_validates_before_io () =
   Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
+  @@ fun _env ->
   let cfg =
     config ~request_path:"/v1/responses" ~max_concurrent_requests:0 unreachable_base_url
   in

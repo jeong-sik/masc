@@ -192,7 +192,7 @@ let skill_delete_audit_of_outcome outcome =
 ;;
 
 (* Answers like [Server_skill_write_audit.record] does for a create and a
-   save, so a person who deleted a Skill learns when the row may be missing. *)
+   save, so the answer to a delete says when the row may be missing. *)
 let audit_skill_delete state agent_name ~details ~outcome =
   try
     Audit_log.log_action

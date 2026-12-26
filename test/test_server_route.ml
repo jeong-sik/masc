@@ -1113,8 +1113,8 @@ let test_repository_routes_store_what_they_judged () =
 ;;
 
 (* A delete that went through and a delete that was refused both ask for an
-   audit row. When that fails, the person reads it in the answer, as after a
-   create and a save. *)
+   audit row. When that fails, the answer says so, as after a create and a
+   save. *)
 let test_skill_delete_says_whether_its_audit_row_was_written () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let write path content =

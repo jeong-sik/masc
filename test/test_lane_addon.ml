@@ -316,42 +316,66 @@ let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir
   let id = unwrap (attach_expected (preview package)) |> text "instance_id" in
   detach config id)
 
-(* An Attach leaves one LaneAddon line whether it attaches or is refused, so
-   an operator can find either in the system log later. *)
-let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir _ ->
-  let attach_entries () =
-    Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
-    |> List.filter (fun (entry : Log.Ring.entry) ->
-      String.equal entry.module_name "LaneAddon"
-      && member "event" entry.details = `String "attach") in
-  let before = List.length (attach_entries ()) in
+let addon_entries_since since_seq =
+  Log.Ring.recent ~since_seq ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+  |> List.filter (fun (entry : Log.Ring.entry) -> String.equal entry.module_name "LaneAddon")
+
+(* Keep the process-wide log sink untouched. Serialize the published entries
+   into this fixture's daily file and use the dashboard's installation query. *)
+let installation_reader dir entries =
+  let now = Unix.gettimeofday () in
+  let path = Log.Ring.log_file_path dir (Log.format_utc_date_of now) in
+  Out_channel.with_open_bin path (fun channel ->
+    List.iter (fun entry ->
+      output_string channel (Yojson.Safe.to_string (Log.Ring.entry_to_json entry));
+      output_char channel '\n') entries);
+  fun installation ->
+    let rows = unwrap (Server_logs_query.read_installation_rows ~logs_dir:dir ~now
+      ~installation ~limit:Log.Ring.capacity ~min_level:(Log.level_to_int Log.Debug)) in
+    List.rev rows.entries
+
+let outcomes event entries =
+  List.filter_map (fun (entry : Log.Ring.entry) ->
+    if member "event" entry.details = `String event then Some (text "outcome" entry.details)
+    else None) entries
+
+let test_attach_and_its_refusal_are_logged () = with_fixture (fun env _ config dir _ ->
+  let clock = Eio.Stdenv.clock env in
+  let cursor = (Log.Ring.bounds ()).total - 1 in
   let id = attach config dir "good" in
+  let other = attach config dir "good" in
+  List.iter (fun id -> await clock (fun () -> int "observation_seq" (instance config id) = 1))
+    [id; other];
   (match dispatch config Lane_addon_operation.Attach
      ["manifest_path", `String (Filename.concat dir "missing.toml");
       "run_id", `String "refused-run"; "binding", `Assoc []] with
    | Error (_ : string) -> ()
    | Ok _ -> fail "missing manifest was attached");
-  let logged = attach_entries () |> List.filteri (fun index _ -> index >= before) in
-  check (list string) "one attached line, then one rejected line"
-    ["attached"; "rejected"]
-    (List.map (fun (entry : Log.Ring.entry) -> text "outcome" entry.details) logged);
-  match logged with
-  | [attached; rejected] ->
-      check string "the attached line names its instance" id (text "instance_id" attached.details);
-      check bool "a manual Attach names no installation" true
-        (member "installation_id" attached.details = `Null);
-      check string "the rejected line keeps the run it was asked for" "refused-run"
-        (text "run_id" rejected.details);
-      check bool "the rejected line is a warning" true (rejected.level = Log.Warn);
-      ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
-      check (list string) "an accepted Observe leaves one line naming its instance" [id]
-        (Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
-         |> List.filter_map (fun (entry : Log.Ring.entry) ->
-           if member "event" entry.details = `String "observe"
-              && member "instance_id" entry.details = `String id
-           then Some (text "instance_id" entry.details) else None));
-      detach config id
-  | [] | [_] | _ :: _ :: _ :: _ -> fail "expected exactly two attach lines")
+  ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]));
+  await clock (fun () -> int "observation_seq" (instance config id) = 2);
+  List.iter (detach config) [id; other];
+  let entries = addon_entries_since cursor in
+  let read = installation_reader dir entries in
+  List.iter (fun installation ->
+    let rows = read installation in
+    check (list string) "manual attach is retrievable" ["attached"] (outcomes "attach" rows);
+    check (list string) "worker started" ["started"] (outcomes "start" rows);
+    check (list string) "released worker remains retrievable" ["detached"] (outcomes "detach" rows);
+    List.iter (fun (entry : Log.Ring.entry) ->
+      check string "only this instance" installation (text "instance_id" entry.details)) rows)
+    [id; other];
+  check (list string) "only the requested installation observed" ["requested"] (outcomes "observe" (read id));
+  check (list string) "other installation of the same package" [] (outcomes "observe" (read other));
+  match List.filter (fun (entry : Log.Ring.entry) ->
+    member "event" entry.details = `String "attach"
+    && member "outcome" entry.details = `String "rejected") entries with
+  | [rejected] ->
+      check string "rejected run" "refused-run" (text "run_id" rejected.details);
+      check bool "no installation was created" true (member "installation_id" rejected.details = `Null);
+      check bool "no private manifest path" false
+        (String_util.contains_substring (Yojson.Safe.to_string (Log.Ring.entry_to_json rejected)) dir);
+      check bool "a refusal is a warning" true (rejected.level = Log.Warn)
+  | [] | _ :: _ :: _ -> fail "expected a single attach refusal")
 
 let test_hang_error_coalescing_and_primary_progress () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
@@ -380,18 +404,13 @@ let test_hang_error_coalescing_and_primary_progress () = with_fixture (fun env s
 
 let test_start_and_cleanup_failures_remain_optional () = with_fixture (fun env _ config dir state ->
   let clock = Eio.Stdenv.clock env in
+  let cursor = (Log.Ring.bounds ()).total - 1 in
   let initializing = attach config dir "start-hang" in
   await clock (fun () -> Hashtbl.mem state.modes initializing);
   detach config initializing;
   await_phase clock config initializing "detached";
   let startup_error = attach config dir "start-error" in
   await_phase clock config startup_error "failed";
-  let prefix = Printf.sprintf "start-error instance %s did not start: " startup_error in
-  check bool "a worker that did not start leaves a warning that names its instance" true
-    (Log.Ring.recent ~limit:Log.Ring.capacity ~order:`Oldest_first ()
-     |> List.exists (fun (entry : Log.Ring.entry) ->
-       entry.level = Log.Warn && String.equal entry.module_name "LaneAddon"
-       && String.starts_with ~prefix entry.message));
   (* Its worker fiber may still be closing the independent switch. *)
   await clock (fun () -> Result.is_error
     (dispatch config Lane_addon_operation.Observe ["instance_id", `String startup_error]));
@@ -400,7 +419,44 @@ let test_start_and_cleanup_failures_remain_optional () = with_fixture (fun env _
   detach_refused config retry;
   await_phase clock config retry "failed";
   detach config retry;
-  await_phase clock config retry "detached")
+  await_phase clock config retry "detached";
+  let read = installation_reader dir (addon_entries_since cursor) in
+  let warnings = List.filter (fun (entry : Log.Ring.entry) -> entry.level = Log.Warn) in
+  check (list string) "startup warning belongs to the failed installation"
+    ["failed"] (outcomes "start" (warnings (read startup_error)));
+  check (list string) "a refused cleanup retains its typed cause"
+    ["cleanup_unconfirmed"] (outcomes "cleanup" (warnings (read retry)));
+  check (list string) "successful retry announces release"
+    ["detached"] (outcomes "detach" (read retry)))
+
+let test_observation_log_transitions () =
+  let attempts = ref 0 in
+  let private_detail = "private source location" in
+  let acquire ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_
+      ~read_browser_document:_ ~binding:_ =
+    incr attempts;
+    if !attempts <= 2 then Error private_detail else Ok (`List [])
+  in
+  with_fixture ~acquire (fun env _ config dir _ ->
+    let clock = Eio.Stdenv.clock env in
+    let cursor = (Log.Ring.bounds ()).total - 1 in
+    let id = attach config dir "good" in
+    let observe () =
+      ignore (unwrap (dispatch config Lane_addon_operation.Observe ["instance_id", `String id]))
+    in
+    await_phase clock config id "failed";
+    observe ();
+    await clock (fun () -> !attempts = 2 && phase (instance config id) = "failed");
+    List.iter (fun seq ->
+      observe ();
+      await clock (fun () -> int "observation_seq" (instance config id) = seq)) [1; 2];
+    detach config id;
+    let rows = installation_reader dir (addon_entries_since cursor) id in
+    check (list string) "an outage and its recovery are reported once each"
+      ["failed"; "recovered"] (outcomes "observe" rows |> List.filter ((<>) "requested"));
+    List.iter (fun entry ->
+      check bool "diagnostics stay private" false
+        (String_util.contains_substring (Yojson.Safe.to_string (Log.Ring.entry_to_json entry)) private_detail)) rows)
 
 let attach_exporting config dir mode names =
   let path = manifest dir mode in
@@ -3213,4 +3269,6 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_resolved_image_survives_detach_and_restart;
   test_case "one Patchbay source per successful Keeper add-on call" `Quick
     test_one_patchbay_source_per_keeper_addon_call;
+  test_case "an observation outage and its recovery leave one warning and one recovery" `Quick
+    test_observation_log_transitions;
 ]]

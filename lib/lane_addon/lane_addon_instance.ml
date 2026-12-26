@@ -497,12 +497,6 @@ let announce_machines m =
     | `Screen_and_seats ->
         announce_screen ();
         Workspace_dataset_event.announce Workspace_dataset_event.Play_seats) Machine_lane.all
-(* A cleanup that does not confirm the release is an event an operator needs
-   in the server log, not only in the resource event stream. *)
-let installation_field (configuration : Lane_addon_retained_binding.configuration_owner option) = match configuration with
-  | Some owner -> `String owner.Lane_addon_retained_binding.id
-  | None -> `Null
-
 let storage_identity (e : entry) =
   match e.configuration with
   | Some owner when e.package.shared_storage && e.running && e.started && not e.stopping

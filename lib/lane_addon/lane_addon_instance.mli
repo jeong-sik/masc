@@ -385,8 +385,6 @@ val machine_view_change :
 
 val announce_machines : manager -> unit
 
-val installation_field : Lane_addon_retained_binding.configuration_owner option -> Yojson.Safe.t
-
 val storage_identity : entry -> Keeper_storage.lane option
 
 val manager : Workspace.config -> manager

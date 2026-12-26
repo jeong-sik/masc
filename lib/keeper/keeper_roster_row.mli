@@ -4,6 +4,11 @@
     Every row names its Keeper: a runtime row by the name it was listed under,
     a declaration by the name it declares.
 
+    Every signed-in reader may list the Keepers, but the words of a fault
+    belong to whoever may read that Keeper. A page is made whole, and
+    {!detailed_for_reader} and the functions beside it cut it for one reader
+    before it is written.
+
     Every float a row writes is finite: its times are {!Finite_float.t},
     read once when the row is built, and its context ratios divide two
     counts by a positive window. *)
@@ -57,6 +62,14 @@ type failure_streak = {
   since : Finite_float.t option;
 }
 
+(** What blocks a Keeper: {!Keeper_status_bridge_blocker.runtime_blocker_surface}
+    with its summary read. *)
+type runtime_blocker = {
+  headline : string;
+  summary : string;
+  signature : string option;
+}
+
 (** Everything a Keeper pane shows for a Keeper whose metadata was read. *)
 type ready = {
   runtime_class : string;
@@ -75,11 +88,11 @@ type ready = {
       (** [None]: the diagnostic named no action, which is not "nothing to
           do". *)
   last_failure : last_failure option;
-  runtime_blocker_summary : string option;
-  runtime_blocker_signature : string option;
+  runtime_blocker : runtime_blocker option;
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
-      (** [None] when the Keeper has no receipt. *)
+      (** [None] when the Keeper has no receipt, and in the row of a reader who
+          may not read the Keeper. *)
   path_rest : path_rest;
   actions : Keeper_execution_receipt.operator_actions;
   failing_since : Finite_float.t option;
@@ -93,10 +106,14 @@ type ready = {
     reader's or the profile's error. [Stored_name_differs] carries the name
     the stored metadata holds when it is not the name the Keeper was listed
     under, the empty name included: that metadata is not this Keeper's
-    reading. *)
+    reading. [Trace_changed] says that the registration or the trace changed
+    while the row was read. [Cause_withheld] stands in the row of a reader who
+    may not read the Keeper, for the first two causes: they quote its files. *)
 type unreadable_cause =
   | Meta_unreadable of string
   | Stored_name_differs of string
+  | Trace_changed
+  | Cause_withheld
 
 (** A listed Keeper whose effective metadata could not be read. [persisted]
     is the stored metadata when that part was readable. *)
@@ -154,6 +171,14 @@ type 'body page = {
 
 val row_name : row -> Keeper_id.Keeper_name.t
 
+(** The row this reader gets. [reads] is whether they may read the Keeper of a
+    name ([Keeper_access_scope.Private_read]). For one they may not read, the
+    blocker's summary and the attention say the headline, the signature and
+    the runtime lane are absent, and an unreadable row quotes none of its
+    files. Everything else stays: that the Keeper is blocked, by which kind of
+    fault, since when and who has to act is status. *)
+val row_for_reader : reads:(string -> bool) -> row -> row
+
 val unreadable_message : unreadable -> string
 (** The [effective_meta_error] message. A differing stored name reads
     [stored meta names "X", listed as "Y"], both JSON-quoted. *)
@@ -178,7 +203,13 @@ val short_row_to_json : short_row -> Yojson.Safe.t
     Keeper; short rows never ask for one. [projection_cache_bypassed] leads
     when [cache_bypassed]. *)
 
+val short_page_for_reader : reads:(string -> bool) -> short_body page -> short_body page
+(** {!row_for_reader} of every row. *)
+
 val short_page_to_json : cache_bypassed:bool -> short_body page -> Yojson.Safe.t
+
+val named_page_for_reader : reads:(string -> bool) -> named_body page -> named_body page
+(** {!row_for_reader} of every row. *)
 
 val named_page_to_json :
   portrait:(string -> Keeper_portrait_equipment.reading) ->
@@ -190,6 +221,10 @@ type detailed
 
 val detailed : detailed_body page -> detailed
 val page_of_detailed : detailed -> detailed_body page
+
+val detailed_for_reader : reads:(string -> bool) -> detailed -> detailed
+(** {!row_for_reader} of every row. The rows this reader gets whole are not
+    written again. *)
 
 val detailed_page_to_json :
   portrait:(string -> Keeper_portrait_equipment.reading) ->

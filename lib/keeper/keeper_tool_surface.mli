@@ -57,9 +57,15 @@ type keeper_answer = {
 (** Lists the Keepers once and gives the reader of one Keeper's row: the row a
     detailed list gives the name, or [None] when the list gives it no row. The
     reader reads the row each time it is called; nothing is cached. [Error]
-    carries why the Keeper census could not be read. *)
+    carries why the Keeper census could not be read.
+
+    [reads] is whether the person who asks may read the Keeper of a name
+    ([Keeper_access_scope.Private_read]). Every list takes it: a row is given
+    as {!Keeper_roster_row.row_for_reader} gives it, after the list cache, which
+    holds one page for all readers. *)
 val observer_keepers :
   ?candle:Candle_observe.t Lazy.t ->
+  reads:(string -> bool) ->
   config:Workspace.config -> unit ->
   (Keeper_id.Keeper_name.t -> keeper_answer option, string) result
 
@@ -68,7 +74,7 @@ val observer_keepers :
 val observer_detailed_page :
   ?candle:Candle_observe.t Lazy.t ->
   ?offset:Keeper_roster_page.offset ->
-  instance:string -> config:Workspace.config -> list_request ->
+  instance:string -> reads:(string -> bool) -> config:Workspace.config -> list_request ->
   (Keeper_roster_row.detailed list_answer, string) result
 
 (** Read the Keeper list for an HTTP observer's captured workspace. Its
@@ -78,7 +84,8 @@ val observer_detailed_page :
 val observer_list :
   ?candle:Candle_observe.t Lazy.t ->
   ?offset:Keeper_roster_page.offset ->
-  instance:string -> config:Workspace.config -> Yojson.Safe.t -> tool_result
+  instance:string -> reads:(string -> bool) -> config:Workspace.config ->
+  Yojson.Safe.t -> tool_result
 
 (** Internal async-message entry point for adapters whose authenticated
     submission principal differs from the target turn's [ctx.agent_name].

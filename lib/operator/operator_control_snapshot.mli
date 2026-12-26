@@ -96,6 +96,7 @@ val snapshot_json :
   ?view:string ->
   ?include_messages:bool ->
   ?include_keepers:bool ->
+  caller:Keeper_access.caller ->
   Workspace.config ->
   Yojson.Safe.t
 (** The operator snapshot, computed from its sources on every call: the
@@ -105,6 +106,14 @@ val snapshot_json :
     [workspace]. A trust section that did not read is [null], and the Keepers
     that are only declared are left out when the Keeper directory does not
     list; the log says why.
+
+    [caller] is who reads it. Every Keeper has its row. The row of a Keeper
+    that [caller] may not read ({!Keeper_access_scope.Private_read}) says the
+    kind of its fault and leaves out what the Keeper, a tool, a provider or a
+    store said in their own words. The pending confirmations are those of
+    {!Operator_pending_confirm.pending_confirm_scope}. The rest is the
+    workspace's own state, which every reader of the workspace has: Tasks,
+    messages between agents, the action log without the actions' payloads.
 
     The Keeper rows take a processor for about two seconds on a fleet of
     fifty, so it is computed on the worker pool.

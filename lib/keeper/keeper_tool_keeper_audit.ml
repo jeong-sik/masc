@@ -55,7 +55,24 @@ let status ~(config : Workspace.config) (meta : keeper_meta) =
   in
   Keeper_status_runtime.keeper_surface_status ~diagnostic
 
-let item ~(config : Workspace.config) requested_name =
+(* The names of what an answer left out, as [masc_keeper_status] gives them
+   (RFC keeper-events-reach-their-readers D7). *)
+let withheld fields =
+  "withheld", `List (List.map (fun (name, (_ : Yojson.Safe.t)) -> `String name) fields)
+
+(* The paths and the settings of a Keeper go to a caller who may work on its
+   sandbox. A Keeper can have a settings file before anybody registered it, and
+   the audit is where an administrator looks for what is wrong with that file,
+   so [holds_admin] is enough for a name the log does not know. *)
+let may_see_the_host ~caller keeper =
+  Keeper_access.judge_named_keeper
+    ~caller
+    ~scope:Keeper_access_scope.Sandbox_or_stop
+    ~allow_unregistered_for_admin:true
+    ~keeper
+  |> Result.is_ok
+
+let item ~caller ~(config : Workspace.config) requested_name =
   let meta_result = read_meta_resolved config requested_name in
   let resolved_name, runtime_meta, runtime_meta_error =
     match meta_result with
@@ -156,12 +173,19 @@ let item ~(config : Workspace.config) requested_name =
     |> Option.map (fun (entry : Keeper_registry.registry_entry) ->
            Keeper_state_machine.phase_to_string entry.phase)
   in
-  `Assoc
+  let identity =
     [
       ("name", `String resolved_name);
       ( "requested_name",
         if String.equal requested_name resolved_name then `Null
         else `String requested_name );
+    ]
+  in
+  (* Where the files are on this computer, where the settings come from, and
+     what a reader or a decoder said of a file, which quotes it. [issues] tells
+     everyone which file is missing or does not read. *)
+  let of_the_host =
+    [
       ( "keeper_toml",
         existing_path_json ~candidates:[ keeper_toml_candidate ] keeper_toml_path );
       ("default_source_kind", Json_encode.string_opt default_source_kind);
@@ -175,6 +199,10 @@ let item ~(config : Workspace.config) requested_name =
             ("exists", `Bool live_meta_exists);
             ("error", Json_encode.string_opt runtime_meta_error);
           ] );
+    ]
+  in
+  let state =
+    [
       ("registry_present", `Bool (Option.is_some registry_entry));
       ("phase", Json_encode.string_opt phase);
       ("runtime_status", Json_encode.string_opt runtime_status);
@@ -188,6 +216,10 @@ let item ~(config : Workspace.config) requested_name =
       ("issues", `List (List.map (fun issue -> `String issue) issues));
       ("ok", `Bool (Stdlib.List.length issues = 0));
     ]
+  in
+  `Assoc
+    (if may_see_the_host ~caller resolved_name then identity @ of_the_host @ state
+     else identity @ state @ [ withheld of_the_host ])
 
 let summary items =
   let issue_list item =
@@ -240,7 +272,7 @@ let summary items =
       ("keepalive_not_running", `Int (count_issue "keepalive_not_running"));
     ]
 
-let handle ~(config : Workspace.config) args : tool_result =
+let handle ~caller ~(config : Workspace.config) args : tool_result =
   let names = requested_names ~config args in
   let invalid_names = List.filter (fun name -> not (validate_name name)) names in
   if Stdlib.List.length invalid_names > 0 then
@@ -256,7 +288,7 @@ let handle ~(config : Workspace.config) args : tool_result =
   else
     let limit = get_int args "limit" 100 |> max 0 |> min 500 in
     let include_ok = get_bool args "include_ok" true in
-    let audited_items = names |> List.take limit |> List.map (item ~config) in
+    let audited_items = names |> List.take limit |> List.map (item ~caller ~config) in
     let returned_items =
       if include_ok then audited_items
       else
@@ -270,21 +302,29 @@ let handle ~(config : Workspace.config) args : tool_result =
     let resolution =
       Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path
     in
+    (* Where the workspace and its settings are on this computer belongs to no
+       Keeper. *)
     let roots =
-      `Assoc
-        [
-          ("base_path", `String config.base_path);
-          ("masc_root", `String (Workspace.masc_dir config));
-          ("config_resolution", Config_dir_resolver.to_json resolution);
-        ]
+      [
+        ( "roots",
+          `Assoc
+            [
+              ("base_path", `String config.base_path);
+              ("masc_root", `String (Workspace.masc_dir config));
+              ("config_resolution", Config_dir_resolver.to_json resolution);
+            ] );
+      ]
+    in
+    let shown_roots, left_out =
+      if Keeper_access.holds_admin ~caller then roots, [] else [], [ withheld roots ]
     in
     let base_fields =
-      [
-        ("tool", `String "masc_keeper_audit");
-        ("roots", roots);
-        ("summary", summary audited_items);
-        ("returned_count", `Int (List.length returned_items));
-        ("items", `List returned_items);
-      ]
+      (("tool", `String "masc_keeper_audit") :: shown_roots)
+      @ [
+          ("summary", summary audited_items);
+          ("returned_count", `Int (List.length returned_items));
+          ("items", `List returned_items);
+        ]
+      @ left_out
     in
     tool_result_ok_data (ok_assoc base_fields)

@@ -255,7 +255,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_goal_measure", No_keeper, broadcast_tool);
     ("masc_goal_upsert", No_keeper, broadcast_tool);
     ("masc_goal_transition", No_keeper, broadcast_tool);
-    ("masc_keeper_list", No_keeper, read_state_tool);
+    ("masc_keeper_list", Carries_keepers, read_state_tool);
     ("masc_keeper_status", Carries_keepers, read_state_tool);
     ("masc_keeper_sandbox_start", Names_keeper { argument = "name"; scope = Sandbox_or_stop }, broadcast_tool);
     ("masc_keeper_sandbox_stop", Resolves_keeper, mutating_tool);
@@ -284,8 +284,8 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_check", No_keeper, read_state_tool);
     ("masc_agent_timeline", Names_keeper { argument = "agent_name"; scope = Private_read }, read_state_tool);
     ("masc_get_metrics", No_keeper, read_state_tool);
-    ("masc_operator_snapshot", No_keeper, read_state_tool);
-    ("masc_operator_digest", No_keeper, read_state_tool);
+    ("masc_operator_snapshot", Carries_keepers, read_state_tool);
+    ("masc_operator_digest", Carries_keepers, read_state_tool);
     (* Confirming runs the staged action without checking its permission
        again, so it takes the permission staging did. *)
     ("masc_operator_confirm", Resolves_keeper, with_required_permission Masc_domain.CanAdmin broadcast_tool);

@@ -38,8 +38,10 @@ val attention_item_to_yojson : attention_item -> Yojson.Safe.t
 
 val summary_of_attention_items : attention_item list -> Yojson.Safe.t
 
-val workspace_attention_items : Workspace.config -> attention_item list
-(** The workspace's own attention rows: pending confirmations. *)
+val workspace_attention_items :
+  Operator_pending_confirm.pending_confirm list -> attention_item list
+(** The workspace's own attention rows: the pending confirmations that the
+    reader sees. *)
 
 val normalize_digest_target_type :
   string option -> (string, string) result
@@ -47,11 +49,19 @@ val normalize_digest_target_type :
 val digest_json :
   ?actor:string ->
   ?target_type:string ->
+  caller:Keeper_access.caller ->
   Workspace.config ->
   (Yojson.Safe.t, string) result
 (** What needs an operator's attention now: the workspace health, the
     attention rows and the pending confirmations. [read_errors] names what
     could not be read, and the log says why; the rows are then the ones that
     could. Computed on the worker pool.
+
+    [caller] is who reads it. Every Keeper that needs attention has its row. The
+    row of a Keeper that [caller] may not read
+    ({!Keeper_access_scope.Private_read}) says the kind of its fault, not the
+    words of it. The confirmations are those of
+    {!Operator_pending_confirm.pending_confirm_scope}, and the health is read
+    off the rows that are left.
     @raise Operator_pending_confirm.Store_error when the pending confirmations
     cannot be read. *)

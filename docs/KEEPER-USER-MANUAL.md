@@ -1231,7 +1231,8 @@ A personal Keeper or a missing registration, profile or runtime route
 yields `roster: null`. If the queue read itself fails, the row carries only
 `name` and `unavailable`. Omit the option for just the live turn and queue.
 Pass `name` to `masc_keeper_list` for details such as recent turns or a
-failure diagnosis. Submit the work with `masc_keeper_delegate`.
+failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
+failure and not its cause. Submit the work with `masc_keeper_delegate`.
 Track the original target and operation ID to confirm the result.
 
 ## Follow an input through a turn

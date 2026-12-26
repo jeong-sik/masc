@@ -14,7 +14,8 @@
 
    A second case reads stored metadata whose [name] is not the listed name,
    another Keeper's or empty, on the same three surfaces. A third reads
-   readings that are not finite numbers.
+   readings that are not finite numbers. A fourth reads the words of a fault
+   on every surface, and [masc_keeper_audit], as an Admin and as a Member.
 
    The clock is the global Eio clock [Time_compat] reads, set to a mock clock
    at [fixed_now]. The workspace directory and the observer instance differ
@@ -219,7 +220,10 @@ let with_workspace ?(seed = fun ~base_path:_ ~config:_ -> ()) f =
       Config_dir_resolver.reset ();
       Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
       ensure_runtime ();
-      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ] @@ fun fx ->
+      (* The Keepers whose rows hold an error text: an Admin reads the words of
+         an Operator Keeper and of no Keeper that nobody registered. *)
+      Masc_test_rbac_fixture.with_fixture ~base_path
+        ~operator_keepers:[ "alpha"; "delta"; "zeta" ] @@ fun fx ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let config = Mcp_server.workspace_config state in
@@ -362,7 +366,8 @@ let test_wire_bytes () =
   in
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~reads_keeper:(Fun.const true) ~authz_state ~observer_instance_id:instance
+      ~allow_mutations:false
       ~query:graphql_query ()
   in
   (match resp.status with
@@ -492,7 +497,8 @@ let test_stored_name_differs () =
   in
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~reads_keeper:(Fun.const true) ~authz_state ~observer_instance_id:instance
+      ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { count members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
@@ -573,7 +579,8 @@ let test_not_a_keeper_file_has_no_row () =
   in
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~reads_keeper:(Fun.const true) ~authz_state ~observer_instance_id:instance
+      ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { count total members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
@@ -664,7 +671,8 @@ let test_non_finite_pulse () =
   in
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~reads_keeper:(Fun.const true) ~authz_state ~observer_instance_id:instance
+      ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { members { observation { __typename
         ... on KeeperRosterReady { name recentTurns { knownSince } } } } } }|}
       ()
@@ -723,14 +731,14 @@ let rate_limited =
 
 let fixture_runtime_id = "test_provider.test_model"
 
-let filled_receipt ~trace_id : Keeper_execution_receipt.t =
+let filled_receipt ~error ~trace_id : Keeper_execution_receipt.t =
   { Keeper_execution_receipt.keeper_name = "alpha"
   ; trace_id
   ; turn_count = Some 7
   ; agent_core_turn_count = None
   ; current_task_id = None
   ; outcome = `Error
-  ; terminal_reason = Keeper_terminal_reason.Failed rate_limited
+  ; terminal_reason = Keeper_terminal_reason.Failed error
   ; response_text_present = false
   ; completion_contract_result = Keeper_execution_receipt.Completion_observation_unknown
   ; actionable_signal = None
@@ -747,11 +755,11 @@ let filled_receipt ~trace_id : Keeper_execution_receipt.t =
       Some
         { Keeper_runtime_walk_evidence.failures =
             [ Keeper_runtime_walk_evidence.observe_failure ~runtime_id:fixture_runtime_id
-                ~attempt:1 ~dispatch:Runtime_attempt_dispatch.Dispatched rate_limited
+                ~attempt:1 ~dispatch:Runtime_attempt_dispatch.Dispatched error
             ]
         ; terminal =
             Keeper_runtime_walk_evidence.observe_terminal ~runtime_id:fixture_runtime_id
-              ~attempt:1 ~held:[] ~checked_waits:[] rate_limited
+              ~attempt:1 ~held:[] ~checked_waits:[] error
         }
   ; runtime_fallback_applied = false
   ; runtime_outcome = Keeper_execution_receipt.Runtime_failed
@@ -826,7 +834,7 @@ let fill_rows ~config =
     (Some (Keeper_registry.Turn_consecutive_failures 2));
   Keeper_registry.increment_turn_failures ~base_path "alpha";
   Keeper_registry.increment_turn_failures ~base_path "alpha";
-  Keeper_execution_receipt.append config (filled_receipt ~trace_id);
+  Keeper_execution_receipt.append config (filled_receipt ~error:rate_limited ~trace_id);
   append_turn_record ~config ~keeper:"alpha" ~input_tokens:2048
     ~input_provenance:Turn_input_provenance.Measured_request;
   append_turn_record ~config ~keeper:"beta" ~input_tokens:1024
@@ -872,7 +880,8 @@ let test_filled_ready_row_bytes () =
   in
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~authz_state ~observer_instance_id:instance ~allow_mutations:false ~query:graphql_query ()
+      ~reads_keeper:(Fun.const true) ~authz_state ~observer_instance_id:instance
+      ~allow_mutations:false ~query:graphql_query ()
   in
   (match resp.status with
    | `OK -> ()
@@ -1192,8 +1201,8 @@ let forbidden_messages json =
   | _ -> []
 
 (* [node(id:)] lets in and refuses whom [Query.keepers] does: a PAT without
-   Use_tool and a session without CanBroadcast are refused by both with the
-   same message, and a PAT with Use_tool and an admin session read the
+   Read_state and a session without CanReadState are refused by both with the
+   same message, and a PAT with Read_state and an admin session read the
    Keeper. *)
 let test_keeper_node_permission_is_the_roster_root () =
   with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router:_ ->
@@ -1204,15 +1213,15 @@ let test_keeper_node_permission_is_the_roster_root () =
   in
   let worker_pat = pat_caller ~trusted ~fx fx.worker_pat in
   let callers =
-    [ "Read_state PAT", with_effects worker_pat [ Authz_types.Effect.Read_state ], false
-    ; "Use_tool PAT", with_effects worker_pat [ Authz_types.Effect.Use_tool ], true
-    ; ( "session without CanBroadcast"
+    [ "Read_state PAT", with_effects worker_pat [ Authz_types.Effect.Read_state ], true
+    ; "Use_tool PAT", with_effects worker_pat [ Authz_types.Effect.Use_tool ], false
+    ; ( "session without CanReadState"
       , session_caller ~trusted ~fx
           ~access:(Route_access.Permission Masc_domain.CanPlayMachine) fx.player_session
       , false )
     ; ( "admin session"
       , session_caller ~trusted ~fx
-          ~access:(Route_access.Permission Masc_domain.CanBroadcast) fx.admin_session
+          ~access:(Route_access.Permission Masc_domain.CanReadState) fx.admin_session
       , true )
     ]
   in
@@ -1232,6 +1241,245 @@ let test_keeper_node_permission_is_the_roster_root () =
     check bool (label ^ ": node reads alpha when allowed") allowed
       (read_id = Some (`String id)))
     callers
+
+(* --- Who reads the words of a fault -------------------------------------- *)
+
+(* Nobody else writes this sentence. *)
+let said = "the tide table hid under the third lamp"
+let said_in text = mentions ~sub:said text
+
+(* [delta]'s settings file says it where the decoder quotes a value. *)
+let seed_quoted_setting ~base_path ~config:_ =
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
+    (Printf.sprintf "[keeper]\nsandbox_profile = %S\n" said)
+
+(* [alpha] stopped on an exception that says it, and its newest receipt quotes
+   a provider that says it. *)
+let stop_alpha_with_words ~config =
+  Keeper_registry.set_failure_reason ~base_path:config.Workspace.base_path "alpha"
+    (Some (Keeper_registry.Exception said));
+  let error =
+    Agent_core.Error.Api (Agent_core.Retry.RateLimited { message = said; retry_after = None })
+  in
+  Keeper_execution_receipt.append config
+    (filled_receipt ~error ~trace_id:(stored_trace_id ~config "alpha"))
+
+(* Every surface of the roster, as an Admin's session and as a Member's. Both
+   get the row of every Keeper. A Member may read neither [alpha] nor [delta],
+   so no answer to them quotes either, wherever in it the words would stand;
+   GraphQL selects every field of a row. *)
+let test_a_member_gets_no_words_of_a_fault () =
+  with_workspace ~seed:seed_quoted_setting @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  stop_alpha_with_words ~config;
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  let answers ~headers cookie =
+    let caller =
+      session_caller ~trusted ~fx
+        ~access:(Route_access.Permission Masc_domain.CanBroadcast) cookie
+    in
+    let rest arguments =
+      let reply = request ~router ~headers ("/api/v1/gate/keepers?fresh=true&" ^ arguments) in
+      check int ("REST " ^ arguments) 200 reply.status;
+      reply.body
+    in
+    let mcp arguments =
+      match
+        Keeper_tool_surface.dispatch ~keeper_caller:(Keeper_access.Caller caller) ctx
+          ~name:"masc_keeper_list" ~args:(`Assoc (("fresh", `Bool true) :: arguments))
+      with
+      | Some result when Tool_result.is_success result -> Tool_result.message result
+      | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
+      | None -> fail "masc_keeper_list is not a Keeper tool"
+    in
+    let reads_keeper keeper =
+      Server_auth_context.can_read_keeper_private ~state caller ~keeper in
+    let graphql ?variables_json query =
+      Yojson.Safe.to_string
+        (graphql_json ~config ~fx ~instance ~caller ~reads_keeper ?variables_json query)
+    in
+    let node name =
+      graphql ~variables_json:(`Assoc [ "id", `String (keeper_id_of name) ]) node_query in
+    (* Each with a Keeper whose row quotes the words. *)
+    [ "REST short", "delta", rest "detailed=false"
+    ; "REST detailed", "alpha", rest "detailed=true"
+    ; "REST one Keeper", "alpha", rest "detailed=false&name=alpha"
+    ; "MCP short", "delta", mcp [ "detailed", `Bool false ]
+    ; "MCP detailed", "alpha", mcp [ "detailed", `Bool true ]
+    ; "MCP one Keeper", "alpha", mcp [ "name", `String "alpha" ]
+    ; ( "GraphQL page", "alpha"
+      , graphql ("{ keepers(fresh: true) { members { " ^ keeper_selection ^ " } } }") )
+    ; "GraphQL node of a ready row", "alpha", node "alpha"
+    ; "GraphQL node of an unreadable row", "delta", node "delta"
+    ]
+  in
+  let admin = answers ~headers:(Masc_test_rbac_fixture.admin_headers fx) fx.admin_session in
+  let guest = answers ~headers:(Masc_test_rbac_fixture.worker_headers fx) fx.worker_session in
+  List.iter
+    (fun (surface, _, text) ->
+       check bool (surface ^ ": the Admin reads the words") true (said_in text))
+    admin;
+  List.iter
+    (fun (surface, keeper, text) ->
+       check bool (surface ^ ": the Member gets the row of " ^ keeper) true
+         (mentions ~sub:(Printf.sprintf "\"name\":%S" keeper) text);
+       check bool (surface ^ ": without the words") false (said_in text))
+    guest;
+  let open Yojson.Safe.Util in
+  let rows answers =
+    let _, _, text = List.find (fun (surface, _, _) -> surface = "MCP detailed") answers in
+    assoc_list "keepers" (Yojson.Safe.from_string text)
+  in
+  let alpha answers = row_named (rows answers) "alpha" in
+  let quoting =
+    [ "runtime_blocker_summary"; "attention"; "runtime_lane_observation" ] in
+  List.iter
+    (fun field ->
+       check bool ("the Admin reads them in " ^ field) true
+         (said_in (Yojson.Safe.to_string (member field (alpha admin)))))
+    quoting;
+  let apart_from_words row =
+    List.filter
+      (fun (field, _) ->
+         not (List.mem field ("runtime_blocker_signature" :: "effective_meta_error" :: quoting)))
+      (to_assoc row)
+  in
+  check bool "the rest of every row is the same for both" true
+    (List.map apart_from_words (rows admin) = List.map apart_from_words (rows guest));
+  check string "the Member reads that a person has to act" "blocked"
+    (alpha guest |> member "attention" |> member "state" |> to_string);
+  check bool "and what kind of fault it is" true
+    (Option.is_some (alpha guest |> member "runtime_blocker_summary" |> to_string_option));
+  let apart_from_message answers =
+    row_named (rows answers) "delta" |> member "effective_meta_error" |> to_assoc
+    |> List.remove_assoc "message"
+  in
+  check bool "and that delta's settings did not read" true
+    (apart_from_message admin = apart_from_message guest)
+
+(* Both people are Admins, and [beta] belongs to one of them: the other may not
+   read it. The clock stands after the last write to the workspace, so the
+   route keeps the list it prepared. *)
+let test_a_prepared_list_answers_its_own_reader () =
+  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance:_ ~router ->
+  let base_path = config.Workspace.base_path in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"keeper-of-one-admin" ~engine_name:"beta";
+  (match Masc_test_rbac_fixture.grant_worker_admin fx with
+   | Ok (_ : Authz_zone.committed) -> ()
+   | Error error -> fail (Authz_zone.error_detail error));
+  let beta =
+    match Keeper_meta_store.read_meta config "beta" with
+    | Ok (Some meta) -> meta
+    | Ok None | Error _ -> fail "beta has no stored metadata"
+  in
+  ignore (Keeper_registry.For_testing.register ~base_path "beta" beta);
+  Keeper_registry.set_failure_reason ~base_path "beta" (Some (Keeper_registry.Exception said));
+  let after_the_last_write = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time after_the_last_write (Unix.gettimeofday () +. 60.0);
+  Time_compat.set_clock (after_the_last_write :> float Eio.Time.clock_ty Eio.Resource.t);
+  let read headers =
+    let reply = request ~router ~headers "/api/v1/gate/keepers?detailed=true" in
+    check int "the list is read" 200 reply.status;
+    reply.body
+  in
+  let owner = Masc_test_rbac_fixture.worker_headers fx in
+  let other = Masc_test_rbac_fixture.admin_headers fx in
+  check bool "the owner reads the words of their Keeper" true (said_in (read owner));
+  let others = read other in
+  check bool "the other Admin does not get the owner's list" false (said_in others);
+  check string "they read that beta waits for a person" "blocked"
+    Yojson.Safe.Util.(
+      row_named (assoc_list "keepers" (Yojson.Safe.from_string others)) "beta"
+      |> member "attention" |> member "state" |> to_string);
+  (* The fault is over and no row is kept, so only a prepared list can still
+     say it: the other Admin did read past one. *)
+  Keeper_registry.set_failure_reason ~base_path "beta" None;
+  Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
+  check bool "the owner is answered from the prepared list" true (said_in (read owner))
+
+(* [masc_keeper_audit] looks at the files of every Keeper. A Member gets a row
+   for each, which says what is missing or does not read. Where the files are
+   and what a decoder quoted from them is for who may work on that Keeper's
+   sandbox, and where the workspace is, for an Admin. *)
+let test_the_audit_keeps_the_host_from_a_member () =
+  with_workspace ~seed:seed_quoted_setting @@ fun ~env ~sw ~config ~fx ~instance:_ ~router:_ ->
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  let audit cookie =
+    let caller =
+      session_caller ~trusted ~fx
+        ~access:(Route_access.Permission Masc_domain.CanReadState) cookie
+    in
+    match
+      Keeper_tool_surface.dispatch ~keeper_caller:(Keeper_access.Caller caller) ctx
+        ~name:"masc_keeper_audit" ~args:(`Assoc [])
+    with
+    | Some result when Tool_result.is_success result -> Tool_result.data result
+    | Some result -> failf "masc_keeper_audit failed: %s" (Tool_result.message result)
+    | None -> fail "masc_keeper_audit is not a Keeper tool"
+  in
+  let open Yojson.Safe.Util in
+  let whole = audit fx.admin_session in
+  let cut = audit fx.worker_session in
+  let quotes_a_setting json = said_in (Yojson.Safe.to_string json) in
+  let names_a_path json =
+    mentions ~sub:config.Workspace.base_path (Yojson.Safe.to_string json) in
+  check (pair bool bool) "the Admin reads the setting and the paths" (true, true)
+    (quotes_a_setting whole, names_a_path whole);
+  check (pair bool bool) "the Member reads neither" (false, false)
+    (quotes_a_setting cut, names_a_path cut);
+  let check_withheld label whole cut =
+    check (list string) (label ^ " names what it left out")
+      (List.filter (fun key -> not (List.mem key (keys cut))) (keys whole))
+      (cut |> member "withheld" |> to_list |> List.map to_string)
+  in
+  check_withheld "the answer" whole cut;
+  let rows json = assoc_list "items" json in
+  check (list string) "the Member gets the row of every Keeper" (row_names (rows whole))
+    (row_names (rows cut));
+  List.iter2
+    (fun whole cut ->
+       let name = cut |> member "name" |> to_string in
+       check_withheld (name ^ "'s row") whole cut;
+       check bool (name ^ "'s row says what is wrong") true
+         (member "issues" whole = member "issues" cut))
+    (rows whole) (rows cut);
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"keeper-of-a-member" ~engine_name:"beta";
+  check (list string) "the owner of beta gets the files of beta alone" [ "beta" ]
+    (audit fx.worker_session |> rows
+     |> List.filter (fun row -> member "runtime_meta" row <> `Null)
+     |> row_names)
 
 (* --- Keeper.activeTurn ---------------------------------------------------- *)
 
@@ -1458,9 +1706,9 @@ let test_active_turn_says_why_waiting_is_missing () =
     [ "alpha", "KeeperTurnReady"; "gamma", "KeeperTurnUnavailable" ]
 
 (* The judge of the [/graphql] route refuses a Keeper no authorization record
-   names, whoever asks. The fixture registers [alpha]; [gamma] is a
-   declaration file nobody registered, and answers for its missing owner once
-   it is. *)
+   names, whoever asks. The fixture registers [alpha] and not [gamma], a
+   declaration file, which answers for its missing owner once it is
+   registered. *)
 let test_active_turn_of_an_unregistered_keeper () =
   with_workspace @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
   install_owners ~sw config;
@@ -1633,6 +1881,13 @@ let () =
           test_keeper_node_reads_like_the_list
       ; test_case "node refuses and admits as keepers does" `Quick
           test_keeper_node_permission_is_the_roster_root ]
+    ; "readers",
+      [ test_case "a Member gets no words of a fault" `Quick
+          test_a_member_gets_no_words_of_a_fault
+      ; test_case "a prepared list answers its own reader" `Quick
+          test_a_prepared_list_answers_its_own_reader
+      ; test_case "the audit keeps the host from a Member" `Quick
+          test_the_audit_keeps_the_host_from_a_member ]
     ; "active turn",
       [ test_case "activeTurn is the keeperTurns entry, read once per page" `Quick
           test_active_turn_is_the_turns_entry

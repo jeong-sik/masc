@@ -415,7 +415,7 @@ let attention_of_reading = function
       { att_state = Attention_clear; att_summary = None }
   | Keeper_status_bridge_blocker.Attention_retrying ->
       { att_state = Attention_retrying; att_summary = None }
-  | Keeper_status_bridge_blocker.Attention_blocked summary ->
+  | Keeper_status_bridge_blocker.Attention_blocked { headline = _; summary } ->
       { att_state = Attention_blocked; att_summary = Some (Lazy.force summary) }
 
 let finite (value : Finite_float.t) = (value :> float)
@@ -556,8 +556,13 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
               (fun ({ cause; at_unix } : Keeper_roster_row.last_failure) ->
                 { lf_cause = cause; lf_at_unix = Option.map finite at_unix })
               ready.last_failure
-        ; rr_runtime_blocker_summary = ready.runtime_blocker_summary
-        ; rr_runtime_blocker_signature = ready.runtime_blocker_signature
+        ; rr_runtime_blocker_summary =
+            Option.map
+              (fun (blocker : Keeper_roster_row.runtime_blocker) -> blocker.summary)
+              ready.runtime_blocker
+        ; rr_runtime_blocker_signature =
+            Option.bind ready.runtime_blocker
+              (fun (blocker : Keeper_roster_row.runtime_blocker) -> blocker.signature)
         ; rr_boot_refusal = boot_refusal name
         ; rr_attention = attention_of_reading ready.attention
         ; rr_runtime_lane_observation_json =
@@ -590,10 +595,19 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
    so every row is a Keeper. *)
 let keeper_of_row ~(auth : authorized) ~portrait ~candle_balance ~candle_revision ~turns
     row =
+  (* The text of a refusal quotes the Keeper's settings, so it is for who may
+     read the Keeper, like the words of its other faults. *)
+  let boot_refusal name =
+    Option.map
+      (fun (refusal : Keeper_runtime.boot_meta_failure) ->
+        if auth.reads_keeper name then refusal.error
+        else Keeper_runtime.boot_meta_failure_cause_label refusal.cause)
+      (Keeper_runtime.boot_refusal auth.config name)
+  in
   { keeper_name = Keeper_roster_row.row_name row
   ; observation =
       roster_row_of_reading ~authz_state:auth.authz_state
-        ~boot_refusal:(Keeper_runtime.boot_refusal auth.config) ~portrait
+        ~boot_refusal ~portrait
         ~candle_balance ~candle_revision row
   ; turns
   }
@@ -655,7 +669,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
     let candle_lazy = Option.map Lazy.from_val candle_obs in
     match
       Keeper_tool_surface.observer_detailed_page ?candle:candle_lazy
-        ?offset:parsed_offset ~instance ~config:auth.config request
+        ?offset:parsed_offset ~instance ~reads:auth.reads_keeper ~config:auth.config request
     with
     | Error message -> Error (Gql_field_error.Keeper_roster_unavailable message)
     | Ok { page = detailed; portrait; cache_bypassed } ->
@@ -937,7 +951,7 @@ let keeper_reader ~(auth : authorized) : keeper_reader =
           (fun row_of -> row_of, candle_readers candle_obs)
           (Keeper_tool_surface.observer_keepers
              ?candle:(Option.map Lazy.from_val candle_obs)
-             ~config:auth.config ()))
+             ~reads:auth.reads_keeper ~config:auth.config ()))
   in
   match roster with
   (* The failure [Query.keepers] answers, with its message and its

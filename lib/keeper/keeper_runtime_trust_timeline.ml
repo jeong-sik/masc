@@ -178,7 +178,6 @@ let approval_event_timeline_event ~observed_at_unix json =
             Printf.sprintf "%s · keeper=%s" text keeper
         | _ -> text
       in
-      let decision = json_string_opt_member "decision" json in
       let decision_kind =
         Option.bind
           (json_string_opt_member "decision_kind" json)
@@ -197,10 +196,15 @@ let approval_event_timeline_event ~observed_at_unix json =
               Some "resolve_approval" )
         | Resolved ->
             (* A record with no decision is not one that was resolved as
-               "resolved"; say which of the two the operator is looking at. *)
+               "resolved"; say which of the two the operator is looking at.
+               The reason a person wrote with a rejection is in the record's
+               [decision] and stays there: this event reaches readers who may
+               not read the Keeper. *)
             let outcome =
-              match decision with
-              | Some recorded -> Printf.sprintf "approval %s" recorded
+              match decision_kind with
+              | Some kind ->
+                  Printf.sprintf "approval %s"
+                    (Keeper_approval.Audit.decision_kind_to_string kind)
               | None -> "approval resolved with no recorded decision"
             in
             ("approval_resolved", approval_title, outcome, None)

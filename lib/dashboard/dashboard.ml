@@ -296,10 +296,11 @@ let keepers_section_for ?base_path now : section =
     let phase_str = Keeper_state_machine.phase_to_string e.phase in
     (* The row's age is [started_at] to now, whatever the phase. *)
     let since = format_elapsed_float now e.started_at in
+    (* One text for every reader of the workspace. The error quotes what the
+       Keeper was doing, so the row says that there is one and no more. *)
     let last_info =
       match e.last_error with
-      | Some err ->
-        Printf.sprintf " | err=%s" (truncate_message err)
+      | Some (_ : string) -> " | last error recorded"
       | None -> ""
     in
     Printf.sprintf "%s: %s | seq=%d | since=%s%s"

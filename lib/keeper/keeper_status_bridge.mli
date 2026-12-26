@@ -30,6 +30,7 @@ val runtime_blocker_class_to_string : runtime_blocker_class -> string
 
 type runtime_blocker_surface = Keeper_status_bridge_blocker.runtime_blocker_surface = {
   blocker_class : runtime_blocker_class;
+  headline : string;
   summary : string Lazy.t;
   diagnostic : Keeper_status_bridge_blocker.diagnostic option;
 }
@@ -37,6 +38,8 @@ type runtime_blocker_surface = Keeper_status_bridge_blocker.runtime_blocker_surf
 val runtime_blocker_signature : runtime_blocker_surface -> string option
 (** The log signature behind a human-readable diagnosis. *)
 
+val runtime_blocker_without_words : runtime_blocker_surface -> runtime_blocker_surface
+(** {!Keeper_status_bridge_blocker.runtime_blocker_without_words}. *)
 
 (** A single registry observation for the roster and fleet recommendations.
     A typed intervention can arrive before its durable receipt. *)
@@ -116,20 +119,29 @@ val runtime_blocker_surface_opt :
     JSON {!runtime_blocker_fields_json_of_surface} writes. *)
 
 val runtime_blocker_fields_json_of_surface :
-  runtime_blocker_surface option -> (string * Yojson.Safe.t) list
+  words:bool -> runtime_blocker_surface option -> (string * Yojson.Safe.t) list
 (** The status JSON fields for a blocker already read with
     {!runtime_blocker_surface_opt}. Forces [summary]. Besides the class and
     the summary the fields carry [runtime_blocker_signature]: the machine
     wire behind a summary that replaced it with a human sentence, [null]
-    wherever the summary already leads with the machine wire. *)
+    wherever the summary already leads with the machine wire.
+
+    [words] is whether the reader may read the Keeper
+    ([Keeper_access_scope.Private_read]). When false the fields are those of
+    {!runtime_blocker_without_words}. *)
 
 val runtime_blocker_fields_json :
   Workspace_utils.config -> keeper_meta -> (string * Yojson.Safe.t) list
-(** {!runtime_blocker_fields_json_of_surface} of {!runtime_blocker_surface_opt}. *)
+(** {!runtime_blocker_fields_json_of_surface} of {!runtime_blocker_surface_opt},
+    with the words. *)
 
 type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
+
+val approval_queue_state_json : words:bool -> approval_queue_attention -> Yojson.Safe.t
+(** Whether the queue reads. Without [words] an unreadable queue says so and not
+    why: the store's error can quote what it could not decode. *)
 
 (** Compare a receipt with one registry observation. A known turn number
     beats recording time and a failure reported within a turn wins ties. *)
@@ -222,7 +234,8 @@ val attention_fields_json_of :
   Keeper_attention_reason.t option ->
   (string * Yojson.Safe.t) list
 (** The status JSON fields of an attention already decided, with the
-    approval queue it was decided from. *)
+    approval queue it was decided from. They serve every reader, so an
+    unreadable queue is written without the store's error. *)
 
 val attention_fields_with_runtime_trust :
   (string * Yojson.Safe.t) list -> Yojson.Safe.t -> (string * Yojson.Safe.t) list

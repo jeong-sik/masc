@@ -253,7 +253,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
        | Error error ->
          Alcotest.fail (Keeper_owner_registry.command_error_to_string error));
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
           ~include_keepers:true ~include_messages:false
           config
       in
@@ -307,7 +307,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
           |> to_int);
       Keeper_registry.For_testing.clear ();
       let persisted_json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
           ~include_keepers:true ~include_messages:false
           config
       in
@@ -412,7 +412,7 @@ let test_keeper_row_from_the_owner_is_the_row_from_the_file () =
            (held.activation_mode = stored.activation_mode)
        | None -> Alcotest.fail "the Owner holds no meta");
       let snapshot () =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
           ~include_keepers:true ~include_messages:false
           config
       in
@@ -590,7 +590,7 @@ let test_snapshot_has_expected_sections () =
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
       ignore (Masc_test_deps.add_task config ~title:"operator backlog" ~priority:2 ~description:"");
       ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"owner" ~content:"operator snapshot seed");
-      let json = Operator_control.snapshot_json config in
+      let json = Operator_control.snapshot_json ~caller:operator_turn config in
       let root = Yojson.Safe.Util.member "workspace" json in
       Alcotest.(check bool) "root block present" true
         (root <> `Null);
@@ -639,7 +639,7 @@ let test_snapshot_summary_view_excludes_retired_command_plane () =
       ignore (Workspace.init config ~agent_name:(Some "owner"));
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
           ~include_messages:false
           config
       in
@@ -669,7 +669,7 @@ let assert_snapshot_rejects_pending_confirm_store store_json =
        | Ok () -> ()
        | Error error -> Alcotest.fail error);
       match
-        Operator_control.snapshot_json config
+        Operator_control.snapshot_json ~caller:operator_turn config
       with
       | _ -> Alcotest.fail "malformed pending-confirm store must reject snapshot"
       | exception Operator_control.Store_error _ -> ())
@@ -795,8 +795,9 @@ let test_a_trust_row_sees_the_last_commit () =
              Alcotest.(check (option string)) (what ^ ", " ^ from) expected
                (read observation.json))
           [ ( "read alone"
-            , Operator_control_snapshot_trust.keeper_runtime_trust_observation ~config ~meta )
-          ; "read with the fleet", fst (row ~meta)
+            , Operator_control_snapshot_trust.keeper_runtime_trust_observation
+                ~words:true ~config ~meta )
+          ; "read with the fleet", fst (row ~words:true ~meta)
           ]
       in
       let field section key json =
@@ -825,9 +826,9 @@ let test_a_trust_row_sees_the_last_commit () =
       check_rows "the registry failure" (Some "runtime_blocker") event))
 ;;
 
-let tool_audit_row_field read field =
+let tool_audit_row_field ?(words = true) read field =
   match
-    List.assoc_opt field (Operator_control_snapshot_tool_audit.row_fields read)
+    List.assoc_opt field (Operator_control_snapshot_tool_audit.row_fields ~words read)
   with
   | Some json -> json
   | None -> Alcotest.failf "tool audit row has no %s field" field
@@ -878,7 +879,11 @@ let test_unreadable_metrics_store_is_not_an_empty_tool_audit () =
       Alcotest.(check bool) "the row carries the read failure" true
         (match tool_audit_row_field read Keeper_status_metrics.tool_audit_read_error_field with
          | `String detail -> String.length detail > 0
-         | _ -> false)))
+         | _ -> false);
+      Alcotest.(check string) "a reader who may not read the Keeper gets no detail" "null"
+        (Yojson.Safe.to_string
+           (tool_audit_row_field ~words:false read
+              Keeper_status_metrics.tool_audit_read_error_field))))
 ;;
 
 let test_unreadable_metrics_do_not_hide_the_keeper () =
@@ -902,7 +907,8 @@ let test_unreadable_metrics_do_not_hide_the_keeper () =
       Fs_compat.mkdir_p day;
       let open Yojson.Safe.Util in
       let keepers =
-        Operator_control.snapshot_json ~view:"keepers" config |> member "keepers"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"keepers" config
+        |> member "keepers"
       in
       let row =
         match keepers |> member "items" |> to_list
@@ -931,7 +937,8 @@ let test_snapshot_names_the_ledger_and_the_backlog_it_could_not_read () =
     (match Keeper_meta_store.replace_snapshot config meta with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
     let read () =
-      Operator_control.snapshot_json ~view:"summary" ~include_messages:false config
+      Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
+        ~include_messages:false config
     in
     let open Yojson.Safe.Util in
     let lists_the_keeper json =
@@ -1033,7 +1040,7 @@ network_mode = "none"
        | Error err -> Alcotest.fail ("replace_snapshot: " ^ err));
       Keeper_registry.For_testing.clear ();
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~view:"summary"
           ~include_keepers:true
           ~include_messages:false
           config
@@ -1084,7 +1091,8 @@ let test_workspace_health_reads_the_severities_present () =
 ;;
 
 let current_keepers config =
-  Operator_control.snapshot_json ~view:"keepers" config |> Yojson.Safe.Util.member "keepers"
+  Operator_control.snapshot_json ~caller:operator_turn ~view:"keepers" config
+  |> Yojson.Safe.Util.member "keepers"
 ;;
 
 let unread_keepers keepers =
@@ -1122,6 +1130,125 @@ let test_a_keeper_whose_row_raises_is_reported_unread () =
       Yojson.Safe.Util.(
         keepers |> member Keeper_snapshot_unread.listing_field
         = Keeper_snapshot_unread.(listing_to_json Listed)))
+;;
+
+(* Everyone who reads the snapshot or the digest learns which Keeper is blocked
+   and by what kind of fault, and which Keeper has no row. What the fault says,
+   and what the file that did not read says, is for who may read that Keeper: an
+   administrator for an Operator Keeper, the owner for a personal one. *)
+let test_a_faults_words_are_for_who_may_read_the_keeper () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let dir = temp_dir () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_registry.For_testing.clear ();
+      Runtime_config_commit.For_testing.restore previous_runtime;
+      cleanup_dir dir)
+    (fun () ->
+      init_runtime_default_for_snapshot dir;
+      let config = Workspace.default_config dir in
+      ignore (Workspace.init config ~agent_name:None);
+      let operators = "operators" and personal = "personal" and unread = "unread" in
+      Masc_test_rbac_fixture.with_fixture
+        ~base_path:config.base_path
+        ~operator_keepers:[ operators; unread ]
+      @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+      Masc_test_rbac_fixture.create_person_keeper accounts
+        ~owner:accounts.worker_user_id ~keeper_id:personal ~engine_name:personal;
+      let saved = function
+        | Ok () -> ()
+        | Error detail -> Alcotest.fail detail
+      in
+      let block name fault =
+        let meta =
+          match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+          | Ok meta -> meta
+          | Error detail -> Alcotest.fail detail
+        in
+        saved (Keeper_meta_store.replace_snapshot config meta);
+        ignore
+          (Keeper_registry.register_offline ~base_path:config.base_path name meta
+           : Keeper_registry.registry_entry);
+        Keeper_registry.set_failure_reason ~base_path:config.base_path name
+          (Some (Keeper_registry.Exception fault))
+      in
+      let operators_fault = "the ladder to the quartz lantern broke" in
+      let persons_fault = "the tide took the paper boat" in
+      let unread_text = "a heron waits on the pier" in
+      let metadata = Keeper_types_profile.keeper_meta_path config in
+      block operators operators_fault;
+      block personal persons_fault;
+      saved (Fs_compat.save_file_atomic (metadata unread) unread_text);
+      let session user role =
+        Keeper_access.Caller
+          { (Masc_test_deps.operator_caller ()) with
+            Auth_gate.principal = Authz_types.Principal.Human user
+          ; role
+          }
+      in
+      let administrator = session accounts.admin_user_id Masc_domain.Admin in
+      let owner = session accounts.worker_user_id Masc_domain.Worker in
+      let snapshot caller = Operator_control.snapshot_json ~caller ~view:"keepers" config in
+      let digest caller =
+        match Operator_control.digest_json ~caller config with
+        | Ok json -> json
+        | Error detail -> Alcotest.fail detail
+      in
+      let check_quotes what read caller expected =
+        let answer = Yojson.Safe.to_string (read caller) in
+        Alcotest.(check (list string)) what expected
+          (List.filter (String_util.contains_substring answer)
+             [ operators_fault; persons_fault; unread_text ])
+      in
+      check_quotes "an administrator's snapshot" snapshot administrator
+        [ operators_fault; unread_text ];
+      check_quotes "the owner's snapshot" snapshot owner [ persons_fault ];
+      check_quotes "an administrator's digest" digest administrator [ operators_fault ];
+      check_quotes "the owner's digest" digest owner [ persons_fault ];
+      let open Yojson.Safe.Util in
+      List.iter
+        (fun caller ->
+           let keepers = snapshot caller |> member "keepers" in
+           Alcotest.(check (list (pair string string))) "every reader learns the kind of fault"
+             [ operators, "exception"; personal, "exception" ]
+             (keepers |> member "items" |> to_list
+              |> List.map (fun row ->
+                ( row |> member "name" |> to_string
+                , row |> member "runtime_blocker_class" |> to_string )));
+           Alcotest.(check (list (pair string string))) "every reader learns who has no row"
+             [ unread, "meta_read_failed" ] (unread_keepers keepers);
+           Alcotest.(check (list string)) "every reader learns who needs attention"
+             [ operators; personal ]
+             (digest caller |> member "attention_items" |> to_list
+              |> List.map (fun item -> item |> member "target_id" |> to_string)))
+        [ administrator; owner ];
+      (* A copied metadata file still names the Keeper it was written for, and
+         the row made from it quotes that Keeper. *)
+      saved
+        (Fs_compat.save_file_atomic (metadata personal)
+           (Fs_compat.load_file (metadata operators)));
+      check_quotes "the owner's snapshot after the copy" snapshot owner [];
+      check_quotes "the owner's digest after the copy" digest owner [];
+      (* What is raised while that row is made is about that Keeper too. The row
+         of an Operator Keeper resolves the default route, and the runtime state
+         from before this test has none. *)
+      Runtime_config_commit.For_testing.restore previous_runtime;
+      let raised caller =
+        match
+          snapshot caller |> member "keepers"
+          |> member Keeper_snapshot_unread.section_field |> to_list
+          |> List.find_opt (fun entry -> entry |> member "name" |> to_string = personal)
+        with
+        | Some entry -> entry |> member "detail" |> to_string
+        | None -> Alcotest.fail "the row of the copied metadata did not raise"
+      in
+      let stranger = raised Keeper_access.Unresolved_turn in
+      Alcotest.(check string) "the owner is told what a stranger is told" stranger
+        (raised owner);
+      Alcotest.(check bool) "an administrator is told what was raised" false
+        (String.equal stranger (raised administrator)))
 ;;
 
 let test_an_unread_metadata_file_keeps_the_other_rows () =
@@ -1183,6 +1310,8 @@ let () =
             test_workspace_health_reads_the_severities_present
         ; Alcotest.test_case "a Keeper whose row raises is reported unread" `Quick
             test_a_keeper_whose_row_raises_is_reported_unread
+        ; Alcotest.test_case "a fault's words are for who may read the Keeper" `Quick
+            test_a_faults_words_are_for_who_may_read_the_keeper
         ; Alcotest.test_case "an unread metadata file keeps the other rows" `Quick
             test_an_unread_metadata_file_keeps_the_other_rows
         ] );

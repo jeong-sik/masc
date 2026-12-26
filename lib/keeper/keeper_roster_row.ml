@@ -45,6 +45,12 @@ type failure_streak = {
   since : Finite_float.t option;
 }
 
+type runtime_blocker = {
+  headline : string;
+  summary : string;
+  signature : string option;
+}
+
 type ready = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
@@ -56,8 +62,7 @@ type ready = {
   health : string;
   next_action : string option;
   last_failure : last_failure option;
-  runtime_blocker_summary : string option;
-  runtime_blocker_signature : string option;
+  runtime_blocker : runtime_blocker option;
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
   path_rest : path_rest;
@@ -72,6 +77,8 @@ type ready = {
 type unreadable_cause =
   | Meta_unreadable of string
   | Stored_name_differs of string
+  | Trace_changed
+  | Cause_withheld
 
 type unreadable = {
   runtime_class : string;
@@ -132,11 +139,72 @@ let unreadable_message (unreadable : unreadable) =
   | Stored_name_differs stored ->
     Printf.sprintf "stored meta names %s, listed as %s" (quoted stored)
       (quoted (Keeper_id.Keeper_name.to_string unreadable.name))
+  | Trace_changed -> Keeper_status_bridge.trace_changed_reason
+  | Cause_withheld -> "the settings of this Keeper could not be read"
 
 let row_name = function
   | Ready (ready : ready) -> ready.name
   | Declared (declared : Keeper_declared_roster.t) -> declared.name
   | Unreadable (unreadable : unreadable) -> unreadable.name
+
+(* What the rest of a row says is status, and every reader gets it: [cause] of
+   [last_failure], [next_action], both dispositions and the reasons of a
+   context reading are labels of closed types; [status], [phase] and [health]
+   are their display words; [path_rest], [recent_turns] and the streak are
+   runtime ids, counts and times; [group] is a name a person gave. [meta] is
+   never written whole: {!brief_meta_to_json} takes its name, ids, times and
+   sandbox profile, and the row [paused] and [activation_mode]. *)
+let ready_without_words (ready : ready) =
+  let headline_alone (blocker : runtime_blocker) =
+    { blocker with summary = blocker.headline; signature = None }
+  in
+  { ready with
+    runtime_blocker = Option.map headline_alone ready.runtime_blocker
+  ; attention = Keeper_status_bridge_blocker.attention_without_words ready.attention
+  ; (* Each candidate of the lane carries what its provider answered. *)
+    runtime_lane = None
+  }
+
+(* A reader's or a decoder's own message quotes the file, and so does a stored
+   name. That the trace changed quotes nothing. *)
+let unreadable_without_words (unreadable : unreadable) =
+  match unreadable.cause with
+  | Meta_unreadable (_ : string) | Stored_name_differs (_ : string) | Cause_withheld ->
+    { unreadable with cause = Cause_withheld }
+  | Trace_changed -> unreadable
+
+let may_read ~reads name = reads (Keeper_id.Keeper_name.to_string name)
+
+(* [None] when this reader gets the row as it is. A declaration is read from a
+   settings file, but carries only its name, its group and closed
+   requirements. *)
+let row_without_words ~reads = function
+  | Declared (_ : Keeper_declared_roster.t) -> None
+  | Ready (ready : ready) ->
+    if may_read ~reads ready.name then None else Some (Ready (ready_without_words ready))
+  | Unreadable (unreadable : unreadable) ->
+    if may_read ~reads unreadable.name
+    then None
+    else Some (Unreadable (unreadable_without_words unreadable))
+
+let row_for_reader ~reads row = Option.value ~default:row (row_without_words ~reads row)
+
+(* A short row that reads is status alone. *)
+let short_row_for_reader ~reads row =
+  match row with
+  | Short_ready (_ : short) -> row
+  | Short_unreadable (unreadable : unreadable) ->
+    if may_read ~reads unreadable.name
+    then row
+    else Short_unreadable (unreadable_without_words unreadable)
+
+let short_page_for_reader ~reads (page : short_body page) =
+  let short_rows = List.map (short_row_for_reader ~reads) page.body.short_rows in
+  { page with body = { page.body with short_rows } }
+
+let named_page_for_reader ~reads (page : named_body page) =
+  let rows = List.map (row_for_reader ~reads) page.body.rows in
+  { page with body = { page.body with rows } }
 
 let brief_meta_to_json (meta : Keeper_meta_contract.keeper_meta) =
   `Assoc
@@ -234,9 +302,12 @@ let ready_fields (ready : ready) =
       | Some { cause; at_unix } ->
         `Assoc [ "cause", `String cause; "at_unix", float_opt_json at_unix ]
       | None -> `Null )
-  ; "runtime_blocker_summary", Json_encode.string_opt ready.runtime_blocker_summary
+  ; ( "runtime_blocker_summary"
+    , Json_encode.string_opt
+        (Option.map (fun (blocker : runtime_blocker) -> blocker.summary) ready.runtime_blocker) )
   ; ( "runtime_blocker_signature"
-    , Json_encode.string_opt ready.runtime_blocker_signature )
+    , Json_encode.string_opt
+        (Option.bind ready.runtime_blocker (fun (blocker : runtime_blocker) -> blocker.signature)) )
   ; "attention", Keeper_status_bridge_blocker.attention_to_yojson ready.attention
   ; ( "runtime_lane_observation"
     , match ready.runtime_lane with
@@ -347,16 +418,28 @@ let named_page_to_json ~portrait ~cache_bypassed (page : named_body page) =
 (* A detailed page is cached, and writing its rows costs more than the rest
    of a cache hit (a full turn pulse is 48 slots per row). The rows are
    written once, beside the page they come from; a response only puts the
-   portrait in front of each. *)
+   portrait in front of each, and writes again the rows its reader does not
+   get whole. *)
 type detailed = {
   page : detailed_body page;
-  written : (Keeper_id.Keeper_name.t * (string * Yojson.Safe.t) list) list;
+  written : (row * (string * Yojson.Safe.t) list) list;
 }
 
 let detailed page =
-  { page; written = List.map (fun row -> row_name row, row_fields row) page.body.listed_rows }
+  { page; written = List.map (fun row -> row, row_fields row) page.body.listed_rows }
 
 let page_of_detailed detailed = detailed.page
+
+let detailed_for_reader ~reads { page; written } =
+  let written =
+    List.map
+      (fun (row, fields) ->
+         match row_without_words ~reads row with
+         | None -> row, fields
+         | Some cut -> cut, row_fields cut)
+      written
+  in
+  { page = { page with body = { page.body with listed_rows = List.map fst written } }; written }
 
 let detailed_page_to_json ~portrait ~cache_bypassed { page; written } =
   let scope =
@@ -369,11 +452,11 @@ let detailed_page_to_json ~portrait ~cache_bypassed { page; written } =
     ; ( "keepers"
       , `List
           (List.map
-             (fun (name, fields) ->
+             (fun (row, fields) ->
                 `Assoc
                   (( "portrait"
                    , Keeper_portrait_equipment.reading_to_json
-                       (portrait (Keeper_id.Keeper_name.to_string name)) )
+                       (portrait (Keeper_id.Keeper_name.to_string (row_name row))) )
                    :: fields))
              written) )
     ]

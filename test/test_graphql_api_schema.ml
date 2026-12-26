@@ -402,13 +402,13 @@ let test_permission_set_narrowing_denies_reads () =
          && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
        Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
-    "field_permissions declares Query.keepers with CanBroadcast"
+    "field_permissions declares Query.keepers with CanReadState"
     true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "keepers"
-         && perm = Graphql_field_permissions.Holds Masc_domain.CanBroadcast)
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
        Graphql_field_permissions.field_permissions)
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited

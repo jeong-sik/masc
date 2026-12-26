@@ -18,8 +18,7 @@ let health_from_attention_items (items : attention_item list) =
   else if has Sev_warn then "warn"
   else "ok"
 
-let workspace_attention_items config =
-  let pending_confirms = read_pending_confirms config in
+let workspace_attention_items (pending_confirms : pending_confirm list) =
   if pending_confirms = [] then []
   else
     [
@@ -184,7 +183,7 @@ let approval_queue_attention ~base_path =
     ( (fun ~keeper_name -> Keeper_status_bridge.Approval_queue_ready (waiting ~keeper_name))
     , unread "part of the approval queue" (details entry_errors) )
 
-let keeper_attention ~approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
+let keeper_attention ~words ~approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
   let approval_queue = approval_queue ~keeper_name:meta.name in
   let reading = Keeper_status_bridge.observe_runtime config meta in
   (* The approval queue is named once for the workspace, so a Keeper names
@@ -197,14 +196,20 @@ let keeper_attention ~approval_queue config (meta : Keeper_meta_contract.keeper_
   let attention, (_ : Dashboard_projection_read.completeness) =
     Keeper_status_bridge.attention_of_reading meta reading approval_queue
   in
+  (* Cut here, once: the row's preview and its evidence are both made from this
+     blocker. *)
   let runtime_blocker =
-    Option.map (fun observation -> observation.Keeper_status_bridge.surface) reading.blocker
+    Option.map
+      (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
+         if words then observation.surface
+         else Keeper_status_bridge.runtime_blocker_without_words observation.surface)
+      reading.blocker
   in
   match attention with
   | None -> None, read_errors
   | Some reason ->
     let blocker_fields =
-      Keeper_status_bridge.runtime_blocker_fields_json_of_surface runtime_blocker
+      Keeper_status_bridge.runtime_blocker_fields_json_of_surface ~words runtime_blocker
     in
     let runtime_blocker_summary =
       Option.map
@@ -245,8 +250,10 @@ let keeper_attention ~approval_queue config (meta : Keeper_meta_contract.keeper_
 
 (* The attention rows of every Keeper, and what could not be read for them. A
    Keeper that is only missing here would read as a Keeper with nothing
-   waiting, so the digest answers [read_errors] beside the rows. *)
-let keeper_attention_items config =
+   waiting, so the digest answers [read_errors] beside the rows. That a Keeper
+   needs attention is for every reader; what its fault says is for who may read
+   the Keeper. *)
+let keeper_attention_items ~caller config =
   let keeper_names, listing_errors =
     match Keeper_meta_store.keeper_names_result config with
     | Ok names -> names, []
@@ -257,7 +264,12 @@ let keeper_attention_items config =
   in
   let status_attention name =
     match Keeper_meta_store.read_meta_presence config name with
-    | Ok (Meta_present meta) -> keeper_attention ~approval_queue config meta
+    | Ok (Meta_present meta) ->
+      let words =
+        Keeper_access.check_in_process ~caller
+          ~scope:Keeper_access_scope.Private_read ~keeper:meta.name
+      in
+      keeper_attention ~words ~approval_queue config meta
     | Ok Meta_absent -> None, []
     | Ok (Meta_not_current detail) | Error detail ->
       None, unread (Printf.sprintf "Keeper %s metadata" name) [ detail ]
@@ -285,7 +297,7 @@ let workspace_state_json config =
         ("project", `String state.project);
       ]
 
-let compute_digest ~actor ~target_type (config : Workspace.config) =
+let compute_digest ~actor ~target_type ~caller (config : Workspace.config) =
   if not (Workspace.is_initialized config) then
     Ok
       (`Assoc
@@ -305,10 +317,10 @@ let compute_digest ~actor ~target_type (config : Workspace.config) =
     let workspace_state_json = workspace_state_json config in
     match Operator_action_constants.target_type_of_string target_type with
     | Some Operator_action_constants.Workspace ->
-        let confirm_scope = pending_confirm_scope ?actor config in
-        let keeper_attention, read_errors = keeper_attention_items config in
+        let confirm_scope = pending_confirm_scope ?actor ~caller config in
+        let keeper_attention, read_errors = keeper_attention_items ~caller config in
         let attention_items =
-          workspace_attention_items config
+          workspace_attention_items confirm_scope.all_entries
           @ keeper_attention
           |> List.sort compare_attention
         in
@@ -330,6 +342,7 @@ let compute_digest ~actor ~target_type (config : Workspace.config) =
     | Some Operator_action_constants.Goal
     | None -> Error "unsupported target_type"
 
-let digest_json ?actor ?target_type config =
+let digest_json ?actor ?target_type ~caller config =
   Pool_work.submit
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> compute_digest ~actor ~target_type config))
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       compute_digest ~actor ~target_type ~caller config))

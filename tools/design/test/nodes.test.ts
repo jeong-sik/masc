@@ -129,9 +129,20 @@ test('a part is changed by its name, or by an element that it draws', () => {
   const named = made({ put: '<em>곧 마감</em>', where: 'before', of: 'e4/e3' }, { in: 'day-row/e3', old: '예약하기', new: '예약' }, { in: 'e4', old: '금', new: '토' })
   assert.match(named.parts[0]!.text, /<em>곧 마감<\/em><i>예약<\/i>/)
   assert.deepEqual([named.marks.filter(([b]) => b.startsWith('day-row')), named.edited], [[['day-row/e1', 'day-row/e1'], ['day-row/e2', 'day-row/e2'], ['day-row/e3', 'day-row/e4']], ['e4', '<day-row>']])
-  assert.match(why({ in: 'e4', old: '예약하기', new: '예약' }), /not in e4; it is in day-row/)
-  assert.match(why({ move: 'e1', where: 'first', of: 'day-row/e1' }), /e1 stands in the sheet and day-row\/e1 in day-row/)
+  assert.match(why({ in: 'e4', old: '예약하기', new: '예약' }), /"in":"day-row"/)
+  assert.match(why({ move: 'e1', where: 'first', of: 'day-row/e1' }), /\be1\b.*\bday-row\/e1\b/)
   assert.match(why({ remove: 'e1/e2' }), /e1 is a h1, which is not a part/)
+  assert.match(why({ in: 'day-row', old: '<h1>', new: '<h2>' }), /\bpage\b.*"in"/)
+  // Whoever has a name wrong reads which ones there are, and of the parts only where it can have been one.
+  const names = (one: SheetEdit) => ['week-row', 'e9', 'e1', 'e4', 'day-row'].filter(name => new RegExp(`(?<![\\w/-])${name}(?![\\w/-])`).test(why(one)))
+  assert.deepEqual(names({ in: 'week-row', old: '목', new: '금' }), ['week-row', 'e1', 'e4', 'day-row'])
+  assert.deepEqual(names({ remove: 'e9' }), ['e9', 'e1', 'e4'])
+})
+
+test('a refusal repeats no half of a letter', () => {
+  // The sixtieth unit, where what it repeats is cut, is the first half of the bread.
+  const long = `${'가'.repeat(59)}🍞 굽기`, gone = edit(`<main><p>하나</p>${long}<!-- 끝 --></main>`, [], [{ put: '<!-- ', where: 'after', of: 'e2' }])
+  for (const r of [refused({ old: long, new: '' }), gone]) assert.ok(!r.ok && r.why.includes('가…') && r.why.isWellFormed())
 })
 
 test('a page that nests deeper than a function can call itself is read and changed', () => {

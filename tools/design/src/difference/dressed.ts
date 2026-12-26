@@ -177,7 +177,7 @@ export function dressed({ before, after, things, page, text: { holder } }: Laid,
       const boxes = [...Map.groupBy(changes.filter(isBox), c => c.side)].flatMap(([side, all]) => boxed(was, is, side, all))
       return {
         key: `${t.mark} ${kind === 'place' ? 'dress' : kind}`, kind, thing: t, untold: kind === 'place', hangs: new Set(changes.flatMap(c => [...c.hangs])),
-        what: { text: [...new Set([...rest, ...boxes])].join(', ') },
+        what: { text: [...new Set([...rest, ...boxes])] },
       }
     })
   })

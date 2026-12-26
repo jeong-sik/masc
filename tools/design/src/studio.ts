@@ -14,7 +14,7 @@ import { ground } from './ground.ts'
 import { type Habit, habitsOf, type Shared, usualOf } from './habits.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
-import { unnamed } from './names.ts'
+import { unnamed, unused } from './names.ts'
 import { hold } from './promises.ts'
 import type { Bound } from './protocol.ts'
 import { type Stray, strays } from './stray.ts'
@@ -49,11 +49,15 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** What the foundation promises and what every drawing does, with all that was measured. */
   readonly bounds: readonly Bound[]
   readonly fonts: readonly Font[]
+  /** The families that it has the fonts of, in lower case. */
+  readonly carried: readonly string[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
   readonly stray: readonly Stray[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
+  /** Names of the foundation that nothing uses. */
+  readonly unused: readonly string[]
   /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
   /** What it looks like in a few words that can be counted, read where it is widest. */
@@ -138,7 +142,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           // Only a page that is cut into columns has to be put together again.
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
-        async (drawing, { leaving, parts, misplaced, stilled, outside, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+        async (drawing, { drawn: page, leaving, parts, misplaced, stilled, outside, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
           const widest = shown.map(s => s.seen).toSorted((a, b) => b.frame.width - a.frame.width)[0], habits = widest ? habitsOf(widest) : []
           const chosen = new Set(job.foundation?.read.definitions.filter(d => d.because !== undefined).map(d => d.name))
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
@@ -147,12 +151,14 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
             stray: strays(await drawing.styles(), values),
             page: leaving(rules(cuts, true)),
-            shown, parts, misplaced, stilled, missing, unfetched, lacking,
+            shown, parts, misplaced, stilled, missing, unfetched, lacking, carried: [...carried],
             between: { measured: glimpsed.map(g => g.frame), left },
             bounds: [...hold(job.foundation?.read.promises ?? [], values, all), ...house(all)],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
+            // What a part is given is only in the page, and a part that stands nowhere is not in it.
+            unused: job.foundation ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
             refused: [...new Set([...outside, ...drawing.refused])],
-            habits, usual: widest && usualOf(habits, widest.frame.width, name => chosen.has(name)),
+            habits, usual: widest && usualOf(habits, widest.frame, name => chosen.has(name)),
           }
         },
         ({ worn, whole }) => {

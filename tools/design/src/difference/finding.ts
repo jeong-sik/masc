@@ -10,8 +10,8 @@ export type Kind = (typeof KINDS)[number]
 /** From where to where, or how far. */
 export type Step = readonly [was: number, is: number]
 export type What =
-  /** `always` is what is the same in every frame. */
-  | { readonly text: string; readonly always?: string }
+  /** One thing that is said, or several, each of which is held against the other frames by itself. `always` is what is the same in every frame. */
+  | { readonly text: string | readonly string[]; readonly always?: string }
   /** How far it moved to the right and down. */
   | { readonly right: number; readonly down: number }
   | { readonly wide?: Step; readonly high?: Step }
@@ -41,6 +41,10 @@ export interface Finding {
   readonly or?: readonly string[]
   /** It is told elsewhere or cannot be seen itself, and only leads on. */
   readonly untold?: boolean
+  /** The names that it only follows. Their lines tell that they show in it. */
+  readonly shows?: readonly string[]
+  /** The keys of others that its line tells, too. */
+  readonly speaks?: readonly string[]
 }
 
 export interface Traced {

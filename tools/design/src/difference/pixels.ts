@@ -110,17 +110,19 @@ export function unexplained(laid: Laid, findings: readonly Finding[]): Finding[]
   })
 }
 
+/** When more of a picture than this is another one, the rest of it is nothing to rely on. */
+const OTHER = 0.5
 /** What a reader can rely on in this frame, by the pictures. */
 export function still({ before, after, things }: Laid): string | undefined {
   const tiles = differing(before, after), { x, y, right, bottom } = boxOf(tiles)
   if (before.height === after.height) {
     if (!tiles.length) return 'the whole picture is the same to the pixel'
     const end = Math.min(right, after.width), low = Math.min(bottom, after.height)
-    return x === 0 && y === 0 && end === after.width && low === after.height ? undefined
+    return (end - x) * (low - y) > OTHER * after.width * after.height ? undefined
       : `all is the same to the pixel but for what lies from x ${x} to ${end} and from y ${y} to ${low}`
   }
   if (!tiles.length) return 'all that was there is the same to the pixel'
-  if (y === 0) return undefined
+  if (y < (1 - OTHER) * Math.min(before.height, after.height)) return undefined
   const [next] = things.flatMap(t => (t.is?.node && t.is.node.y + t.is.node.h > y && t.is.node.y >= y - TILE ? [{ t, top: t.is.node.y }] : [])).sort((a, b) => a.top - b.top)
   return `the first ${y}px are the same to the pixel${next ? `, down to ${called(next.t)}` : ''}`
 }

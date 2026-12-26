@@ -12,23 +12,24 @@ export interface Eyes extends Browser {
 const INSTALL = 'install one with "npx playwright install chromium-headless-shell", or name one'
 /** In ms, until a program that has said nothing is taken for one that never will. A busy machine needs some seconds. */
 const STARTING = 100_000
-const ENDING = 'this program is about to end; ask again'
 const reason = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem))
 
 interface Run { readonly browser: Promise<Browser>; readonly stop: AbortController }
 
-/** `changed` is told when another version has taken the place of the one that ran first. */
+/** Nothing starts once `ending` says so. `changed` is told when another version has taken the place of the one that ran first. */
 export function openEyes(named: string | undefined, ending: AbortSignal, changed: () => void, patience = STARTING): Eyes {
   let running: Run | undefined, first: string | undefined
   const begin = async (stop: AbortController): Promise<Browser> => {
-    if (ending.aborted) refuse('browser_ended', ENDING)
+    ending.throwIfAborted()
     const program = await findBrowser(named) ?? refuse('no_browser', named ? `there is no program ${named} to draw with` : `there is no Chromium to draw with; ${INSTALL}`)
     let silent = false
     const late = setTimeout(() => { silent = true; stop.abort() }, patience)
     const browser = await startBrowser(program, AbortSignal.any([ending, stop.signal]))
-      .catch((problem: unknown) => (ending.aborted ? refuse('browser_ended', ENDING)
-        : silent ? refuse('browser_ended', `${program} said nothing for ${patience / 1000} s; ask again when this machine is less busy, or name another Chromium`)
-        : refuse('no_browser', `${program} does not start: ${reason(problem)}; ${INSTALL}`)))
+      .catch((problem: unknown) => {
+        ending.throwIfAborted()
+        return silent ? refuse('browser_ended', `${program} said nothing for ${patience / 1000} s; ask again when this machine is less busy, or name another Chromium`)
+          : refuse('no_browser', `${program} does not start: ${reason(problem)}; ${INSTALL}`)
+      })
       .finally(() => { clearTimeout(late) })
     first ??= browser.product
     if (browser.product === first) return browser

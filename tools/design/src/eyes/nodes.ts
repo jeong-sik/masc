@@ -16,7 +16,9 @@ export interface Placed {
   readonly x: number; readonly y: number; readonly w: number; readonly h: number
   /** Its own words, without those of marked elements inside it. */
   readonly words: string
-  /** The lines that its own words were set in. */
+  /** These as somebody reads them, with those of the elements that stand in their lines, such as a bold one. Empty without words of its own. */
+  readonly reads: string
+  /** The lines that all of these were set in. */
   readonly rows: number
   /** Of its letters as they come out, zoomed and scaled by all that is around them. */
   readonly size: number
@@ -29,7 +31,7 @@ export interface Placed {
   /** The colour that it lays behind its words, and what lies over that colour. */
   readonly fill: Hex | undefined
   readonly behind: Pattern | undefined
-  /** What a picture says it shows. */
+  /** What its author says of it, such as what a picture shows. */
   readonly shows: string | undefined
 }
 
@@ -71,30 +73,51 @@ export function readNodes(MARK: string): Placed[] {
     return area
   }
   const sizeOf = (e: Element) => Math.round(parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom ?? 1) * Math.sqrt(areaOf(e)) * 100) / 100
-  const range = document.createRange(), placed = new Map<string, Placed>()
+  const displays = new Map<Element, string>()
+  const displayOf = (e: Element) => { const is = displays.get(e) ?? getComputedStyle(e).display; displays.set(e, is); return is }
+  const isPlain = (e: Element) => /^(inline|contents|ruby)$/.test(displayOf(e))
+  /** An inline-block stands in the line around it too. */
+  const standsIn = (e: Element, line: Element): boolean => e === line || ((isPlain(e) || displayOf(e).startsWith('inline-')) &&
+    (displayOf(e) === 'contents' || e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) && !!e.parentElement && standsIn(e.parentElement, line))
+  /** The box whose line it stands in. */
+  const boxOf = (e: Element): Element => (isPlain(e) && e.parentElement ? boxOf(e.parentElement) : e)
+  const range = document.createRange()
+  const textOf = (e: Element, back: boolean): Pick<Placed, 'words' | 'reads' | 'rows'> => {
+    let words = '', reads = '', rows = 0, isApart = false, box: Element | undefined, last: DOMRect | undefined
+    const inside = document.createTreeWalker(e, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    for (let t = inside.nextNode(); t; t = inside.nextNode()) {
+      // A break, a picture or another box parts the words around it, and a place where a line may end does not.
+      if (t instanceof Element) { isApart ||= t.localName !== 'wbr' && (!isPlain(t) || t.localName === 'svg' || !t.textContent?.trim()); continue }
+      // Words count for the nearest mark above them.
+      const holder = t.parentElement!, own = holder.closest(`[${MARK}]`) === e, said = (t.nodeValue ?? '').replace(/\s+/g, ' ')
+      if (!(own || standsIn(holder, e)) || holder.closest('style,script,template,svg')) continue
+      if (!said.trim()) { isApart = true; continue }
+      if (own) words += (words && !words.endsWith(' ') && !said.startsWith(' ') ? ' ' : '') + said
+      reads += (isApart || boxOf(holder) !== box ? ' ' : '') + said
+      isApart = false; box = boxOf(holder)
+      range.selectNodeContents(t)
+      for (const q of range.getClientRects()) {
+        if (!q.width) continue
+        // A line goes on beside the letter before, also where the next one is smaller, larger or raised.
+        const isLevel = last && Math.min(last.bottom, q.bottom) - Math.max(last.top, q.top) > Math.min(last.height, q.height) / 2, SLACK = q.height / 3
+        if (!isLevel || (back ? q.right > last!.left + SLACK : q.left < last!.right - SLACK)) rows++
+        last = q
+      }
+    }
+    return { words: words.trim().slice(0, MOST_WORDS), reads: words && reads.replace(/\s+/g, ' ').trim().slice(0, MOST_WORDS), rows }
+  }
+  const placed = new Map<string, Placed>()
   for (const e of document.body.querySelectorAll(`[${MARK}]`)) {
     const mark = e.getAttribute(MARK)!, s = getComputedStyle(e), r = e.getBoundingClientRect()
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
-    // Words count for the nearest mark above them.
-    let words = ''
-    const bottoms: number[] = []
-    if (e.tagName !== 'svg') {
-      const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
-      for (let t = texts.nextNode(); t; t = texts.nextNode()) {
-        const own = t.parentElement?.closest(`[${MARK}]`) === e, said = (t.nodeValue ?? '').replace(/\s+/g, ' ')
-        if (!own || !said.trim() || t.parentElement?.closest('style,script,template,svg')) continue
-        words += (words && !words.endsWith(' ') && !said.startsWith(' ') ? ' ' : '') + said
-        range.selectNodeContents(t)
-        for (const q of range.getClientRects()) if (q.width > 0 && !bottoms.some(b => Math.abs(b - q.bottom) < q.height / 2)) bottoms.push(q.bottom)
-      }
-    }
-    if (!r.width && !r.height && !words) continue
+    const text = e.tagName === 'svg' ? { words: '', reads: '', rows: 0 } : textOf(e, s.direction === 'rtl')
+    if (!r.width && !r.height && !text.words) continue
     const around = e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined
     const label = e.getAttribute('aria-label') ?? e.getAttribute('alt') ?? e.querySelector(':scope > title')?.textContent ?? undefined
     const one: Placed = {
       mark, tag: e.localName, within: around === mark ? undefined : around,
       x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
-      words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: sizeOf(e), weight: Number(s.fontWeight),
+      ...text, size: sizeOf(e), weight: Number(s.fontWeight),
       family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
       fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined,
     }
@@ -102,7 +125,7 @@ export function readNodes(MARK: string): Placed[] {
     const first = placed.get(mark)
     if (!first) { placed.set(mark, one); continue }
     const x = Math.min(first.x, one.x), y = Math.min(first.y, one.y)
-    placed.set(mark, { ...first, x, y, w: tenth(Math.max(first.x + first.w, one.x + one.w) - x), h: tenth(Math.max(first.y + first.h, one.y + one.h) - y), words: `${first.words} ${one.words}`.trim(), rows: first.rows + one.rows })
+    placed.set(mark, { ...first, x, y, w: tenth(Math.max(first.x + first.w, one.x + one.w) - x), h: tenth(Math.max(first.y + first.h, one.y + one.h) - y), words: `${first.words} ${one.words}`.trim(), reads: `${first.reads} ${one.reads}`.trim(), rows: first.rows + one.rows })
   }
   return [...placed.values()]
 }

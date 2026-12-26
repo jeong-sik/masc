@@ -3,7 +3,7 @@
 import type { Measure } from '../foundation.ts'
 import { lengthOf } from '../frames.ts'
 import type { Frame } from './look.ts'
-import type { Facts } from './page.ts'
+import type { Facts, Line } from './page.ts'
 import type { Patch } from './palette.ts'
 
 export interface Counts {
@@ -42,6 +42,12 @@ const FRAME_W = 120, FRAME_H = 48
 const isFrame = (b: Facts['boxes'][number]): boolean =>
   b.w > FRAME_W && b.h > FRAME_H && (b.shadow || b.border.filter(Boolean).length >= 3 || (b.fill !== null && b.radius > 0))
 
+/** The lines in the smallest letters. A single character, such as an arrow, is not read as one. */
+export function smallestIn<L extends Pick<Line, 'chars' | 'size'>>(lines: readonly L[]): L[] {
+  const words = lines.filter(l => l.chars > 1), least = Math.min(...words.map(l => l.size))
+  return words.filter(l => l.size === least)
+}
+
 export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'height' | 'fixed'>): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
@@ -71,7 +77,7 @@ export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'box
     hues: hues.sort((a, b) => b.weight - a.weight).map(h => Math.round(h.at)),
     radius: Math.max(0, ...corners),
     shadows: facts.boxes.filter(b => b.shadow).length,
-    smallest: lines.length ? Math.min(...lines.map(l => l.size)) : null,
+    smallest: smallestIn(lines)[0]?.size ?? null,
     line: middle(running.map(b => { const full = b.rows.slice(0, -1); return Math.round(full.reduce((n, r) => n + r.chars, 0) / full.length) })),
     lead: middle(running.flatMap(b => (b.lead === null ? [] : [b.lead]))),
     edges: edges.sort((a, b) => a - b),

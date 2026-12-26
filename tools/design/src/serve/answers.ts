@@ -24,7 +24,7 @@ import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
 
-export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher }
+export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
 
 type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
@@ -32,7 +32,7 @@ export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { r
 const MARKED = /^e\d+(\/e\d+)*$/
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 
-export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
+export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
   const texts = async (sheet: string, parts: readonly Piece[]) => {
     const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
@@ -41,8 +41,11 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   // One browser draws one thing at a time: two at once take longer than one after the other.
   let before: Promise<unknown> = Promise.resolve()
   const inTurn = <T>(work: (hand: Hand) => Promise<T>): Promise<T> => {
-    // Fonts are cut without the browser, so a drawing that was given up would go on with them.
-    const done = before.then(() => within(eyes, over => work(openHand(eyes, { wear: (used, letters, axes) => fonts.wear(used, letters, axes, over) })))).catch(heavy)
+    const done = before.then(() => within(eyes, over => {
+      // Fonts are cut without the browser, so a drawing that was given up would go on with them.
+      const until = AbortSignal.any([over, ending])
+      return work(openHand(eyes, { wear: (used, letters, axes) => fonts.wear(used, letters, axes, until) }))
+    })).catch(heavy)
     before = done.catch(() => undefined)
     return done
   }
@@ -67,7 +70,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline(seen, values), JSON.stringify(remember(shown, values))].map(bytes.put))
+        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: notesOn(made), habits: made.habits.map(({ key, say }) => ({ key, say })), usual: made.usual ? sayUsual(made.usual) : null, whole: !made.unfetched.length }

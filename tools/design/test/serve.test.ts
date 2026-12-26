@@ -53,6 +53,16 @@ test('without an edit the texts come back as they are, and every mark stands for
   assert.deepEqual(same.edited, [])
 })
 
+test('what a page asks for and does not get is told once, however it was asked for', { ...drawing, timeout: 120_000 }, async t => {
+  const { told, draft, hello } = await start(t)
+  await hello()
+  const made = await told({ ask: 'draw', frames: ['390', '1440'], brief: '', draft: await draft(`<style>main { background: url(asset:sea.png) } p { background: url(https://bread.example/flour.png) }</style>
+    <main><img src="asset:boat.png" alt="A boat"><img src="asset:boat.png" alt="Another"><img src="https://bread.example/crust.png" alt="A crust"><img src="빵 하나.png#top" alt="A loaf">
+    <img src="asset:oven.png" style="display:none"><day-row></day-row><p>Bread</p></main>`) })
+  const said = [...made.lacking, ...made.bounds.flatMap(b => b.readings.map(r => r.say))].join('\n')
+  for (const name of ['sea.png', 'flour.png', 'boat.png', 'crust.png', '빵 하나.png', 'oven.png', 'day-row']) assert.equal(said.split(name).length - 1, 1, name)
+})
+
 test('the program that masc carries draws what the sources draw', { ...drawing, timeout: 300_000 }, async t => {
   const folder = await mkdtemp(join(tmpdir(), 'design-bundle-')); t.after(() => rm(folder, { recursive: true, force: true }))
   await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../scripts/bundle.ts', import.meta.url)), join(folder, 'engine')])

@@ -22,8 +22,8 @@ export function styleOf(filename: string, family: Family): Style | undefined {
   return weight === null || weight === undefined ? undefined : { weight: String(weight), italic: !!single![2] }
 }
 
-async function get(url: string): Promise<Buffer> {
-  const ask = () => fetch(url, { signal: AbortSignal.timeout(PATIENCE) })
+async function get(url: string, ending: AbortSignal | undefined): Promise<Buffer> {
+  const ask = () => fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(PATIENCE), ...(ending ? [ending] : [])]) })
   // A lost connection is tried once more: a picture in another font is worth little.
   const answer = await ask().catch(ask)
   if (!answer.ok) throw new Error(`${new URL(url).host} answered ${answer.status}`)
@@ -67,7 +67,8 @@ function* stylesOf(family: Family, { weights, italic }: Wanted): Generator<Style
   }
 }
 
-export function openFetcher(folder: FontFolder): Fetcher {
+/** Nothing is fetched any longer once `ending` says so, and whoever waits for it is told why. */
+export function openFetcher(folder: FontFolder, ending?: AbortSignal): Fetcher {
   /** The files that these words need, each fetched where the folder does not have it and `may` allows it. */
   const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Buffer[]> => {
     const there: { style: Style; data: Buffer | undefined }[] = []
@@ -77,7 +78,7 @@ export function openFetcher(folder: FontFolder): Fetcher {
       there.push({ style, data })
     }
     if (there.every(t => t.data)) return there.map(t => t.data!)
-    const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family))).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
+    const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family), ending)).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
     const licence = manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents
     return Promise.all(there.map(async ({ style, data }) => {
       if (data) return data
@@ -86,7 +87,7 @@ export function openFetcher(folder: FontFolder): Fetcher {
       const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
       if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
-      const fresh = await get(ref.url)
+      const fresh = await get(ref.url, ending)
       // What came instead of a font would be found in the folder from then on.
       openFont(fresh)
       await folder.add(family, style, fresh, licence)
@@ -112,6 +113,8 @@ export function openFetcher(folder: FontFolder): Fetcher {
           const font = openFont(file!)
           return new Set([...letters].filter(letter => !glyphOf(font, letter)))
         }).catch((problem: unknown) => {
+          // What this program did not wait for is not missing.
+          ending?.throwIfAborted()
           const why = reason(problem)
           folder.miss(family, why); missing.push({ family: family.family, why })
           return letters

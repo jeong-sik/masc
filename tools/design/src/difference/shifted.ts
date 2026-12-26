@@ -7,7 +7,7 @@ import type { Line } from '../eyes/worn.ts'
 import type { Lined } from '../remember.ts'
 import { type Axis, by, end, lettered, lowest, SAME, type Side, SIDES, start, STILL, times, X, Y } from './axes.ts'
 import type { Causes, Such } from './causes.ts'
-import { type Anchor, anchorOf, bounded } from './edges.ts'
+import { type Anchor, anchorOf, bounded, SEEN } from './edges.ts'
 import type { Finding, Step } from './finding.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { cellsOf, inText, tableOf, wrapped } from './room.ts'
@@ -36,6 +36,9 @@ function slid(was: One, is: One, wordy: boolean): readonly [right: number, down:
     Math.abs(b.h - a.h) < STILL && was.dress.style['line-height'] === is.dress.style['line-height'] ? seen(to[2] - b.y - from[2] + a.y) : 0,
   ]
 }
+
+/** Nobody sees that something lies or ends so little elsewhere. It can still push other things. */
+const slight = (far: number): boolean => Math.abs(far) < SEEN
 
 type Ways = Pick<Finding, 'hangs' | 'parts' | 'far'>
 
@@ -174,7 +177,8 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     const [right, down] = broken ? [0, 0] : slid(was, is, wordy)
     if (!broken && !right && !down) return []
     return [{
-      key: `${t.mark} lines`, kind: 'lines', thing: t, what: { text: broken || `words ${further(right, down)} in the box` },
+      key: `${t.mark} lines`, kind: 'lines', thing: t, untold: !broken && slight(right) && slight(down),
+      what: { text: broken || `words ${further(slight(right) ? 0 : right, slight(down) ? 0 : down)} in the box` },
       hangs: [
         ...own(t), `${t.mark} words`, `${t.mark} letters`, `${t.mark} w`, `${t.mark} dress`, ...laying(t, X), ...(down ? laying(t, Y) : []),
         ...inside(t).flatMap(c => [...words(c), ...laying(c, X), `${c.mark} shown`]),
@@ -196,12 +200,12 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     findings.push(...lined(t, was, is, wordy))
     if (anchor !== 'left') {
       const right = standing(anchor, is.node.x, is.node.x + is.node.w) - standing(anchor, was.node.x, was.node.x + was.node.w)
-      if (Math.abs(right) >= STILL) findings.push({ key: `${t.mark} aside`, kind: 'place', thing: t, untold: text, what: { right, down: 0 }, hangs: [], parts: [`${t.mark} x`, `${t.mark} w`] })
+      if (Math.abs(right) >= STILL) findings.push({ key: `${t.mark} aside`, kind: 'place', thing: t, untold: text || slight(right), what: { right, down: 0 }, hangs: [], parts: [`${t.mark} x`, `${t.mark} w`] })
     }
     if (was.lined && is.lined && wordy) {
       const reach = ({ x, right }: Lined) => right - x, longer: Step = [reach(was.lined), reach(is.lined)]
       if (Math.abs(longer[1] - longer[0]) >= STILL) findings.push({
-        key: `${t.mark} reach`, kind: 'size', thing: t, untold: text, what: { wide: longer },
+        key: `${t.mark} reach`, kind: 'size', thing: t, untold: text || slight(longer[1] - longer[0]), what: { wide: longer },
         hangs: [...words(t), ...laying(t, X), `${t.mark} w`, ...inside(t).flatMap(c => [...words(c), ...laying(c, X), `${c.mark} shown`])],
         far: [...causes.handed(t, lettered), `${holder(t)?.mark ?? ''} w`, beside(t, X, 'sizes'), ...around(t)],
       })
@@ -209,19 +213,19 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     for (const axis of [X, Y]) {
       const longer: Step = [was.node[axis.size], is.node[axis.size]], far = by(t, axis.at), above = holder(t)
       if (Math.abs(longer[1] - longer[0]) >= STILL) findings.push({
-        key: `${t.mark} ${axis.size}`, kind: 'size', thing: t, untold: text || (wordy && axis === X),
+        key: `${t.mark} ${axis.size}`, kind: 'size', thing: t, untold: text || (wordy && axis === X) || slight(longer[1] - longer[0]),
         ...(axis === X ? { what: { wide: longer }, ...wide(t) } : { what: { high: longer }, ...high(t) }),
       })
       const within = `${t.mark} ${axis.at} in it`, alone = Math.abs(far - by(above, axis.at)) >= STILL
       if (Math.abs(far) >= STILL) findings.push({
-        key: `${t.mark} ${axis.at}`, kind: 'place', thing: t, untold: text || (axis === X && anchor !== 'left'), what: axis === X ? { right: far, down: 0 } : { right: 0, down: far },
+        key: `${t.mark} ${axis.at}`, kind: 'place', thing: t, untold: text || (axis === X && anchor !== 'left') || slight(far), what: axis === X ? { right: far, down: 0 } : { right: 0, down: far },
         hangs: [], parts: [`${above?.mark ?? ''} ${axis.at}`, ...(alone ? [within] : [])],
       })
       if (alone) findings.push({ key: within, kind: 'place', untold: true, what: { text: '' }, ...moved(t, axis) })
     }
   }
   if (before.long !== after.long) findings.push({
-    key: 'page height', kind: 'height', who: 'the page', what: { text: `${step(before.long, after.long)} high` },
+    key: 'page height', kind: 'height', who: 'the page', untold: slight(after.long - before.long), what: { text: `${step(before.long, after.long)} high` },
     hangs: [...laying(undefined, Y), ...lowest(things).flatMap(c => [...own(c), ...laying(c, Y), `${c.mark} shown`, `${c.mark} y`, `${c.mark} h`])],
     far: inside(undefined).flatMap(c => [...own(c), `${c.mark} y`, `${c.mark} h`]),
   })

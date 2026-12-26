@@ -38,6 +38,14 @@ export interface Figure extends Thing {
   readonly mute: boolean
 }
 
+export interface Picture {
+  readonly at: string
+  readonly broken: boolean
+  /** The address of a file that did not come. Null for one that came, or that a broken picture brought along. */
+  readonly lost: string | null
+  readonly named: boolean
+}
+
 /** Children of one kind that follow each other in one direction, and the spaces between them. */
 export interface Row { readonly at: string; readonly marks: readonly string[]; readonly down: boolean; readonly gaps: readonly number[] }
 
@@ -46,7 +54,7 @@ export interface Boxes {
   readonly runs: readonly Row[]
   readonly controls: readonly Control[]
   readonly figures: readonly Figure[]
-  readonly pictures: readonly { readonly at: string; readonly broken: boolean; readonly named: boolean }[]
+  readonly pictures: readonly Picture[]
   /** Boxes with more to the side than they show, and whether something is cut off there, so that a reader goes on to it. */
   readonly sideways: readonly { readonly at: string; readonly by: number; readonly tells: boolean }[]
   readonly moves: readonly number[]
@@ -60,7 +68,7 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   const { width, back, tenth, paint, over, hex, style, shown, hidden, isIdle, isKept, ground, under } = tools, { through } = setting(tools)
   const { onPage, areaOf, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
-  const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
+  const controls: Control[] = [], figures: Figure[] = [], pictures: Picture[] = []
   const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number; box: Rect }[] = [], painted: Rect[] = []
   const FAINT = 0.05
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
@@ -114,6 +122,12 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   })
   const words = lines.map(({ x, y, w, h }): Rect => ({ left: x, top: y, right: x + w, bottom: y + h }))
   let low = Math.max(0, ...lines.filter(l => l.within).map(l => l.view.y + l.view.h))
+  /** Without the part after "#", which nobody is asked for. */
+  const askedBy = (e: HTMLImageElement): string | null => {
+    const asked = e.currentSrc || e.src
+    if (!asked || asked.startsWith('data:')) return null
+    try { const address = new URL(asked, e.baseURI); address.hash = ''; return address.href } catch { return asked }
+  }
   const NOT_TYPED = /^(checkbox|radio|range|color|file|image|submit|button|reset|hidden)$/
 
   for (const e of document.body.querySelectorAll('*')) {
@@ -145,7 +159,7 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
     }
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth, box: whole })
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
-    if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
+    if (tag === 'img') pictures.push({ at: placeOf(e), broken, lost: broken ? askedBy(e) : null, named: e.hasAttribute('alt') })
     if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && s.display !== 'inline') || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))

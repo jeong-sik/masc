@@ -19,12 +19,12 @@ type Asked<A extends Ask> = Extract<Question, { readonly ask: A }>
 
 export async function start(t: TestContext, program = sources, env: NodeJS.ProcessEnv = process.env) {
   const folder = await mkdtemp(join(tmpdir(), 'design-test-')), kept = openStore(join(folder, 'kept')), drawn = openStore(join(folder, 'drawn'))
-  const child = spawn(process.execPath, [program], { stdio: ['pipe', 'pipe', 'inherit'], env })
+  const child = spawn(process.execPath, [program], { stdio: ['pipe', 'pipe', 'inherit'], env }), left = new AbortController()
   const ended = new Promise<number | null>(resolve => { child.once('exit', resolve) })
   t.after(async () => { child.stdin.end(); await ended; await rm(folder, { recursive: true, force: true }) })
   const waiting = new Map<number, (answer: Answer<Ask>) => void>(), strays: Answer<Ask>[] = []
   const hear = async () => {
-    for await (const line of linesOf(child.stdout, t.signal)) {
+    for await (const line of linesOf(child.stdout, AbortSignal.any([t.signal, left.signal]))) {
       const answer = JSON.parse(line) as Answer<Ask>, heard = waiting.get(answer.id)
       if (heard) { waiting.delete(answer.id); heard(answer) } else strays.push(answer)
     }
@@ -44,6 +44,8 @@ export async function start(t: TestContext, program = sources, env: NodeJS.Proce
   return {
     ask, told, kept, drawn, strays, ended, pid: child.pid!,
     write: (text: string) => { child.stdin.write(text) }, close: () => { child.stdin.end() },
+    /** From now on nobody reads what it writes. */
+    leave: () => { left.abort() },
     hello: (program = browser) => told({ ask: 'hello', protocol: PROTOCOL, kept: join(folder, 'kept'), drawn: join(folder, 'drawn'), fonts: join(folder, 'fonts'), ...(program ? { browser: program } : {}) }),
     draft: async (html: string) => ({ lang: 'ko', order: [], sheet: await kept.put(html), parts: [], pictures: [] }),
   }

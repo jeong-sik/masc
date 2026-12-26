@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { told as sorted } from '../src/difference/told.ts'
-import type { Draft, SheetEdit } from '../src/protocol.ts'
+import type { Changed, Draft, SheetEdit } from '../src/protocol.ts'
 import { drawing, start } from './program.ts'
 
 /** The first of these tests draws more than fifty pictures, on machines that draw other tests beside it. */
@@ -196,6 +196,9 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   const counted = async (html: string) => (await after({ html })).asked.flatMap(c => (c.key === '<page>' ? c.say.match(/\d+/g) ?? [] : []))
   assert.deepEqual(await counted(SHOP.replace('Thursday', 'Friday')), ['4', '4', '0'])
   assert.deepEqual(await counted(SHOP.replace('<aside>Since 1987</aside>', '<nav>Rye</nav><footer>Fig</footer>')), ['3', '4', '2'])
+  // With so little of it left it is another page, and nothing in that came of the change.
+  const other = '<main><nav>Rye</nav><footer>Fig</footer></main>', { changes } = await after({ html: other })
+  assert.deepEqual([await counted(other), keys(changes)], [['1', '4', '2'], ['<page>']])
 })
 
 test('something new that is not drawn is told, unless it is written to be out of sight', PATIENT, async t => {
@@ -205,19 +208,52 @@ test('something new that is not drawn is told, unless it is written to be out of
   for (const put of ['<p hidden>Closed on Monday</p>', '<dialog><p>Closed on Monday</p></dialog>']) assert.deepEqual(await asked(put), [])
 })
 
-test('a line that speaks for several elements tells what each of them did', PATIENT, async t => {
-  // One of them becomes higher, one wider, and two do both, each in a way of its own.
+/** The numbers in the lines of what only moved or grew. */
+const steps = (all: readonly Changed[]) => all.filter(({ key }) => / (size|place)$/.test(key)).map(({ say }) => say.match(/\b\d+(?=px| elements)/g))
+
+test('many ways to move and to grow are one line, and a few of them a line each', PATIENT, async t => {
+  // One of them becomes higher, one wider, and two do both, each in a way of its own. All but the first two lie lower, and the page grows with them.
   const html = `<style>
 i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--day)} .wide{width:var(--day)}
 .flat{width:calc(var(--day)*2);height:calc(200px - var(--day))} .slim{width:calc(200px - var(--day));height:var(--day)}
 </style><main><i class="tall"></i><i class="wide"></i><i class="flat"></i><i class="slim"></i><p>Rye</p></main>`
   const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
-  const { followed } = await after({ foundation: SPACES.replace('day = 60px', 'day = 90px') }), sizes = followed.filter(c => c.key.endsWith(' size'))
-  assert.deepEqual(sizes.map(({ say }) => [/wide/.test(say), /tall/.test(say)]), [[true, true]])
+  // One is twice as wide as a day.
+  assert.deepEqual(steps((await after({ foundation: SPACES.replace('day = 60px', 'day = 90px') })).followed), [['6', '60']])
+  // Here the first one grows with the page, and the others are pushed by it.
+  const pushed = await after({ edits: [{ old: '.tall{height:var(--day)', new: '.tall{height:90px' }] })
+  assert.deepEqual(steps(pushed.followed), [['2', '30'], ['4', '30']])
   /** The marks that are named when these are taken out. Those in a row are told by its ends. */
   const named = async (...gone: readonly string[]) => (await after({ edits: gone.map(remove => ({ remove })) })).asked.flatMap(({ say }) => say.match(/e\d+/g) ?? [])
   assert.deepEqual(await named('e2', 'e4', 'e6'), ['e2', 'e4', 'e6'])
   assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
+})
+
+test('what a name does to letters and colours is told with the name, and the elements that show it', PATIENT, async t => {
+  const html = '<style>h1{color:var(--line);font-size:var(--day)} p{color:#333}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>'
+  const { after } = await studio(t, { html, foundation: SPACES }, ['390']), foundation = SPACES.replace('#2a1c12', '#b3401a').replace('60px', '90px')
+  const dress = (all: readonly Changed[]) => keys(all).filter(key => / (letters|colour|look)$/.test(key))
+  const { asked, followed } = await after({ foundation })
+  assert.deepEqual(asked.map(({ key, say }) => [key, say.match(/\be\d\b/g)]), [['line', ['e2']], ['day', ['e2']]])
+  assert.deepEqual(dress(followed), [])
+  // A rule that was written otherwise is a reason of its own.
+  assert.deepEqual(dress((await after({ foundation, edits: [{ old: 'color:var(--line)', new: 'color:#2050c0' }] })).followed), ['e2 colour'])
+})
+
+test('what moves by less than anybody sees is not told, and what it pushes leads back to its author', PATIENT, async t => {
+  // Two boxes fill their row to the pixel. With one less the second of them goes below the first.
+  const html = '<style>body{margin:0} div{width:200px;font-size:0} i{display:inline-block;width:100px;height:40px;background:#b3401a}</style><main><div><i></i><i></i></div></main>'
+  const { followed, unasked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ old: 'width:200px', new: 'width:199px' }] })
+  assert.ok(keys(followed).includes('e4 place'))
+  assert.ok(followed.every(({ say }) => !say.includes('199')))
+  assert.deepEqual(unasked, [])
+})
+
+test('the picture is said to be the same only where most of it is', PATIENT, async t => {
+  const html = '<style>body{margin:0} div{height:200px} .low{height:600px;background:#b3401a}</style><div>Rye</div><div class="low"></div>'
+  const { after } = await studio(t, { html }, ['390']), same = async (edit: SheetEdit) => (await after({ edits: [edit] })).same.length
+  // The words are the same in number and kind both times.
+  assert.ok(await same({ old: 'background:#b3401a', new: 'background:#2050c0' }) < await same({ old: 'Rye', new: 'Fig' }))
 })
 
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {

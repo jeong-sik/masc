@@ -14,6 +14,7 @@ import { sheetFile } from '../src/carry/sheet.ts'
 import { compose } from '../src/compose.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
+import type { Draft } from '../src/protocol.ts'
 import { browser, drawing, start } from './program.ts'
 
 const run = promisify(execFile), PLENTY = 1 << 28
@@ -81,21 +82,31 @@ async function opened(eyes: Browser, html: string) {
 
 test('a page reaches no address and no file, and runs no script', { ...drawing, timeout: 300_000 }, async t => {
   const WORD = 'never-tell-4711', secrets = await mkdtemp(join(tmpdir(), 'design-secret-')), ear = await heard()
+  const RED = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#f00"/><text y="99">${WORD}</text></svg>`
   t.after(async () => { ear.close(); await rm(secrets, { recursive: true, force: true }) })
-  await writeFile(join(secrets, 'red.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#f00"/><text y="99">${WORD}</text></svg>`)
+  await writeFile(join(secrets, 'red.svg'), RED)
   await writeFile(join(secrets, 'word.html'), `<body style="background:#f00"><h1>${WORD}</h1>`)
   await writeFile(join(secrets, 'word.css'), `body{background:#f00!important}body::after{content:"${WORD}"}`)
-  const { hello, told, draft, drawn } = await start(t)
+  const { hello, told, draft, kept, drawn } = await start(t)
   await hello()
+  const foundation = await told({ ask: 'read', text: 'foundation walls\ncolour\n  red = #ff0000\nkeep area(red) <= 0%' })
+  /** Draws a page, and counts the pixels of its picture that are red. */
+  const draws = async (html: string, pictures: Draft['pictures'] = []) => {
+    const made = await told({ ask: 'draw', draft: { ...await draft(html), foundation, order: ['red'], pictures }, frames: ['390'], brief: '' })
+    return { made, red: made.bounds.find(b => b.sort === 'keep colour')!.readings[0]!.value[0] }
+  }
   for (const at of [`http://127.0.0.1:${ear.port}`, `http://localhost:${ear.port}`, `file://${secrets}`]) {
-    const made = await told({ ask: 'draw', draft: await draft(`<!doctype html><html lang="ko"><head>${ways(at)}</head><body><p>안</p>${ways(at)}</body></html>`), frames: ['390'], brief: '' })
+    const { made, red } = await draws(`<!doctype html><html lang="ko"><head>${ways(at)}</head><body><p>안</p>${ways(at)}</body></html>`)
     const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
     assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
     // The files are red all over, and nothing else on the page is.
-    assert.ok(!/#f00000|#ff0000|\bred\b/i.test(made.bounds.map(b => b.readings.map(r => r.say).join()).join()), `red was drawn through ${at}`)
+    assert.equal(red, 0, `red was drawn through ${at}`)
   }
   assert.equal(ear.calls(), 0)
+  // A page that is given the same picture shows it, so one that came through would be counted.
+  const given = await draws('<img src="asset:red.svg">', [{ name: 'red.svg', type: 'image/svg+xml', bytes: await kept.put(RED) }])
+  assert.ok(given.red > 0)
 })
 
 test('no page and no frame in it runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {

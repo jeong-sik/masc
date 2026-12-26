@@ -5,8 +5,8 @@ import type { Remembered } from '../remember.ts'
 
 const MOST_SAID = 40
 /** Its words up to a whole letter. An emoji takes two places of a text, and half of one is nothing. */
-const said = ({ tag, words, shows }: Placed) => {
-  const letters = [...(words || shows || '')]
+const said = ({ tag, reads, shows }: Placed) => {
+  const letters = [...(reads || shows || '')]
   return letters.length ? `${tag} "${letters.slice(0, MOST_SAID).join('')}${letters.length > MOST_SAID ? '…' : ''}"` : tag
 }
 

@@ -1,9 +1,10 @@
 // Findings become lines. Elements that did the same for the same reason share
 // one, what the same elements did stands together, and what is the same in
-// every frame is told once.
+// every frame is told once. What only follows is told shortly: a changed name
+// says where it shows, and many ways to move or to grow are one line.
 import type { Changed } from '../protocol.ts'
 import { type Finding, type Kind, KINDS, type Step, type Traced, type What } from './finding.ts'
-import type { Laid, Thing } from './laid.ts'
+import { type Laid, ROOTS, type Thing } from './laid.ts'
 import { between, called, listed, marks, px, step } from './say.ts'
 
 export interface Framed { readonly frame: string; readonly laid: Laid; readonly findings: readonly Finding[]; readonly trace: (key: string) => Traced }
@@ -16,43 +17,33 @@ interface Group {
   readonly things: readonly Thing[]
   readonly who: string
   readonly always: string
-  readonly said: string
+  readonly said: readonly string[]
   /** All findings that it speaks for, and those that they hang on. */
   readonly keys: readonly string[]
   readonly because: ReadonlySet<string>
   readonly rooted: boolean
 }
 
-/** More ways than these to have moved or grown are told as one, from the least to the most. */
-const FEW = 3
-
 const delta = (s: Step | undefined) => (s ? Math.round((s[1] - s[0]) * 10) / 10 : 0)
 
-function went(steps: readonly number[], on: string, back: string): string[] {
-  if (steps.every(s => px(s) === '0')) return []
-  const way = steps.every(s => s >= 0) ? on : steps.every(s => s <= 0) ? back : `${on} or ${back}`
-  return [`${way} by ${between(steps)}`]
-}
-
-/** Of several elements some can be as wide as they were, and others as high. Those have no step here. */
-function grew(steps: readonly (Step | undefined)[], side: string, more: string, less: string): string[] {
-  const own = steps.flatMap(s => (s ? [s] : [])), all = own.length === steps.length, by = own.map(delta), [one] = own
+/** All of these go the same way, and nearly as far. */
+const went = (steps: readonly number[], on: string, back: string): string[] => (steps[0] ? [`${steps[0] > 0 ? on : back} by ${between(steps)}`] : [])
+function grew(all: readonly Step[], side: string, more: string, less: string): string[] {
+  const [one] = all, by = all.map(delta)
   if (!one) return []
   // Those that were alike and are alike are told by what they are.
-  if (all && own.every(s => step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
-  const way = by.every(n => n > 0) ? more : by.every(n => n < 0) ? less : `${more} or ${less}`
-  return [`${all ? '' : 'some '}${between(by)} ${way}`]
+  return [all.every(s => step(s[0], s[1]) === step(one[0], one[1])) ? `${step(one[0], one[1])} ${side}` : `${between(by)} ${by[0]! > 0 ? more : less}`]
 }
 
-function said(whats: readonly What[]): string {
+function said(whats: readonly What[]): readonly string[] {
   const [first] = whats
-  if (!first || 'text' in first) return first?.text ?? ''
+  if (!first || 'text' in first) return [first?.text ?? []].flat().filter(Boolean)
   if ('right' in first) {
     const all = whats.flatMap(w => ('right' in w ? [w] : []))
-    return `moved ${listed([...went(all.map(w => w.down), 'down', 'up'), ...went(all.map(w => w.right), 'right', 'left')])}`
+    return [`moved ${listed([...went(all.map(w => w.down), 'down', 'up'), ...went(all.map(w => w.right), 'right', 'left')])}`]
   }
   const all = whats.flatMap(w => ('text' in w || 'right' in w ? [] : [w]))
-  return listed([...grew(all.map(w => w.wide), 'wide', 'wider', 'narrower'), ...grew(all.map(w => w.high), 'high', 'taller', 'less tall')])
+  return [listed([...grew(all.flatMap(w => (w.wide ? [w.wide] : [])), 'wide', 'wider', 'narrower'), ...grew(all.flatMap(w => (w.high ? [w.high] : [])), 'high', 'taller', 'less tall')])]
 }
 
 type Told = Finding & { readonly keys: readonly string[] }
@@ -64,7 +55,7 @@ function joined(findings: readonly Finding[]): Told[] {
   for (const f of findings) {
     if (f.untold) continue
     const id = moves(f) ? `${f.kind} ${f.thing?.mark ?? ''}` : `${all.size}`, known = all.get(id)
-    if (!known) { all.set(id, { ...f, keys: [f.key] }); continue }
+    if (!known) { all.set(id, { ...f, keys: [f.key, ...(f.speaks ?? [])] }); continue }
     const what: What = 'right' in known.what && 'right' in f.what ? { right: known.what.right + f.what.right, down: known.what.down + f.what.down } : { ...known.what, ...f.what }
     all.set(id, { ...known, keys: [...known.keys, f.key], what })
   }
@@ -72,9 +63,8 @@ function joined(findings: readonly Finding[]): Told[] {
 }
 
 /** How far it went to the right and down, or how much wider and higher it is. */
-const stepsOf = (what: Exclude<What, { readonly text: string }>): readonly number[] => ('right' in what ? [what.right, what.down] : [delta(what.wide), delta(what.high)])
-const wayOf = ({ what }: Finding) => ('text' in what ? '' : stepsOf(what).map(n => (Math.abs(n) < 0.5 ? 0 : Math.sign(n))).join(' '))
-const farOf = ({ what }: Finding) => ('text' in what ? `${what.always ?? ''} ${what.text}` : stepsOf(what).map(Math.round).join(' '))
+const stepsOf = (what: What): readonly number[] => ('text' in what ? [] : 'right' in what ? [what.right, what.down] : [delta(what.wide), delta(what.high)])
+const farOf = ({ what }: Finding) => ('text' in what ? [what.always ?? '', what.text].flat().join(' ') : stepsOf(what).map(Math.round).join(' '))
 
 /** A finding with its place among all, and all that was written that it leads back to. */
 type Led = Told & { readonly i: number; readonly because: readonly string[]; readonly roots: string }
@@ -84,35 +74,52 @@ function alikeBy(f: Led): string | number {
   if (!f.thing || f.kind === 'lost') return f.i
   // What was written of several elements in the sheet is told in one line, and what was written of them in parts in another.
   const by = f.kind === 'wrote' && f.root ? !f.key.startsWith('<') : f.roots
-  return `${f.kind} ${by} ${wayOf(f)} ${farOf(f)}`
+  return `${f.kind} ${by} ${farOf(f)}`
 }
 
-/** More than a few ways to have moved become one, where they are the same by this. */
-function fewer(ways: readonly (readonly Led[])[], by: (f: Led) => string): (readonly Led[])[] {
-  const alike = Map.groupBy(ways, ([f]) => (f && moves(f) ? `${f.kind} ${f.roots} ${by(f)}` : f?.i))
-  return [...alike.values()].flatMap((all): readonly (readonly Led[])[] => (all.length > FEW ? [all.flat()] : all))
-}
-
-function groupsOf({ findings, trace }: Framed): Group[] {
+/** Findings that are told together in one frame, in the order of the page. */
+type Way = readonly Led[]
+function waysOf({ findings, trace }: Framed): readonly Way[] {
   const all = joined(findings).map((f, i): Led => {
     const traces = f.keys.map(trace)
     return { ...f, i, because: traces.flatMap(t => [...t.because]), roots: [...new Set(traces.flatMap(t => [...t.roots]))].sort().join(' ') }
   })
-  // First those that went the same way, and then all.
-  return fewer(fewer([...Map.groupBy(all, alikeBy).values()], wayOf), () => '').map((list): Group => {
-    const ordered = list.toSorted((a, b) => a.i - b.i), first = ordered[0]!
-    return {
-      kind: first.kind,
-      key: moves(first) ? `${first.thing!.mark} ${first.kind}` : first.key,
-      things: ordered.flatMap(f => f.thing ?? []),
-      who: first.who ?? '',
-      always: 'text' in first.what ? first.what.always ?? '' : '',
-      said: said(ordered.map(f => f.what)),
-      keys: ordered.flatMap(f => f.keys),
-      because: new Set(ordered.flatMap(f => f.because)),
-      rooted: first.roots !== '',
-    }
-  })
+  return [...Map.groupBy(all, alikeBy).values()]
+}
+
+const grouped = (way: Way): Pick<Group, 'keys' | 'because' | 'rooted'> => ({ keys: way.flatMap(f => f.keys), because: new Set(way.flatMap(f => f.because)), rooted: way.some(f => f.roots !== '') })
+function groupOf(way: Way): Group {
+  const first = way[0]!
+  return {
+    ...grouped(way), kind: first.kind, key: moves(first) ? `${first.thing!.mark} ${first.kind}` : first.key, things: way.flatMap(f => f.thing ?? []),
+    who: first.who ?? '', always: 'text' in first.what ? first.what.always ?? '' : '', said: said(way.map(f => f.what)),
+  }
+}
+
+/** The order of the page. Those that the first frame does not have come last. */
+type Order = ReadonlyMap<string, number>
+const placeIn = (order: Order, mark: string) => order.get(mark) ?? order.size
+
+/** More ways than these to have moved or grown in one frame are told by how many elements did, and by how far the furthest went. */
+const FEW = 3
+function groupsOf(frames: readonly Framed[], order: Order): readonly (readonly Group[])[] {
+  const ways = frames.map(waysOf), groups = ways.map(all => all.filter(([f]) => !moves(f!)).map(groupOf))
+  // What leads back to what was written is never told together with what nothing explains.
+  for (const rooted of [true, false]) {
+    const each = ways.map(all => all.filter(([f]) => moves(f!) && (f!.roots !== '') === rooted))
+    if (each.every(all => all.length <= FEW)) { each.forEach((all, i) => groups[i]!.push(...all.map(groupOf))); continue }
+    const flow = each.map(all => all.flat()), kinds = new Set(flow.flat().map(f => f.kind)), did = [...(kinds.has('place') ? ['moved'] : []), ...(kinds.has('size') ? ['changed size'] : [])].join(' or ')
+    const things = [...new Map(flow.flat().map(f => [f.thing!.mark, f.thing!])).values()].sort((a, b) => placeIn(order, a.mark) - placeIn(order, b.mark))
+    flow.forEach((all, i) => {
+      const furthest = all.reduce((most, f) => Math.max(most, ...stepsOf(f.what).map(Math.abs)), 0)
+      // Which ones they are helps only where their author has to look for a reason.
+      if (all.length) groups[i]!.push({
+        ...grouped(all), kind: 'place', key: rooted ? 'page place' : `${things[0]!.mark} place`, things, who: rooted ? `${things.length} elements` : '', always: '',
+        said: [did, `by up to ${px(furthest)}px`],
+      })
+    })
+  }
+  return groups
 }
 
 /** What the same elements did is told in one line. */
@@ -122,8 +129,10 @@ interface Line extends Pick<Group, 'key' | 'kind' | 'things' | 'who' | 'always'>
   /** The place of its first element on the page. */
   readonly at: number
   /** What is said of each kind in each frame. */
-  readonly said: Map<Kind, Map<string, string>>
+  readonly said: Map<Kind, Map<string, readonly string[]>>
   readonly because: Set<string>
+  /** The marks of the elements that a changed name shows in. */
+  readonly shown: Set<string>
 }
 
 /** The same in every frame, so that a line is found again in the next one. */
@@ -131,19 +140,20 @@ function idOf({ kind, key, things, who, always, said, rooted }: Group): string {
   const of = `${who} ${things.map(t => t.mark).join(' ')}`
   if (TOGETHER.includes(kind)) return `${of} ${rooted}`
   // What is said differs from frame to frame where something else tells which one it is.
-  return `${kind} ${key} ${of} ${always} ${who || always || !things.length ? '' : said}`
+  return `${kind} ${key} ${of} ${always} ${who || always || !things.length ? '' : said.join(' ')}`
 }
 
 /** What is the same in all frames first, and then each frame with what only it has. */
 function phrased(said: Line['said'], frames: number): string {
   const kinds = [...said].sort((a, b) => KINDS.indexOf(a[0]) - KINDS.indexOf(b[0])), everywhere: string[] = [], own = new Map<string, string[]>()
   for (const [, byFrame] of kinds) {
-    if (byFrame.size === frames && new Set(byFrame.values()).size === 1) { everywhere.push([...byFrame.values()][0]!); continue }
-    for (const [frame, text] of byFrame) if (text) own.set(frame, [...(own.get(frame) ?? []), text])
+    const same = byFrame.size === frames ? [...byFrame.values()].reduce((some, texts) => some.filter(text => texts.includes(text))) : []
+    everywhere.push(...same)
+    for (const [frame, texts] of byFrame) { const rest = texts.filter(text => !same.includes(text)); if (rest.length) own.set(frame, [...(own.get(frame) ?? []), ...rest]) }
   }
   const still = (text: string) => Number(text.endsWith('as before'))
   const alike = [...Map.groupBy(own, ([, texts]) => texts.join(', '))].sort((a, b) => still(a[0]) - still(b[0]))
-  return [...(everywhere.some(Boolean) ? [everywhere.join(', ')] : []), ...alike.map(([text, all]) => `${text} at ${listed(all.map(([frame]) => frame))}`)].join('; ')
+  return [...(everywhere.length ? [everywhere.join(', ')] : []), ...alike.map(([text, all]) => `${text} at ${listed(all.map(([frame]) => frame))}`)].join('; ')
 }
 
 const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
@@ -151,12 +161,12 @@ const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({
 export function lines(frames: readonly Framed[]): Changed[] {
   const found = new Map<string, Line>(), speaks = new Map<string, Line>(), [one] = frames, order = new Map(one?.laid.things.map((t, i) => [t.mark, i]))
   /** The order of the text before. In it stand those that are gone. */
-  const then = new Map(Object.keys(one?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i]))
-  const parted = frames.flatMap(framed => groupsOf(framed).map(group => {
-    const { frame } = framed, id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size
-    const line = found.get(id) ?? { ...group, at, said: new Map<Kind, Map<string, string>>(), because: new Set<string>() }
+  const then = new Map(Object.keys(one?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i])), groups = groupsOf(frames, order)
+  const parted = frames.flatMap(({ frame }, i) => groups[i]!.map(group => {
+    const id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size
+    const line = found.get(id) ?? { ...group, at, said: new Map<Kind, Map<string, readonly string[]>>(), because: new Set<string>(), shown: new Set<string>() }
     found.set(id, line)
-    line.said.set(group.kind, (line.said.get(group.kind) ?? new Map<string, string>()).set(frame, group.said))
+    line.said.set(group.kind, (line.said.get(group.kind) ?? new Map<string, readonly string[]>()).set(frame, group.said))
     for (const key of group.keys) speaks.set(`${frame} ${key}`, line)
     return { frame, group, line }
   }))
@@ -165,6 +175,7 @@ export function lines(frames: readonly Framed[]): Changed[] {
     const key = speaks.get(`${frame} ${b}`)?.key ?? b
     if (key !== line.key) line.because.add(key)
   }
+  for (const { frame, findings } of frames) for (const { shows = [], thing } of findings) for (const name of shows) if (thing) speaks.get(`${frame} ${name}`)?.shown.add(thing.mark)
 
   const named = (things: readonly Thing[]): string => {
     if (things.length === 1) return called(things[0]!)
@@ -172,9 +183,13 @@ export function lines(frames: readonly Framed[]): Changed[] {
     const told = marks(names, gone ? then : order)
     return /^\S+ to \S+$/.test(told) && !gone ? `${things.length} elements from ${told}` : `${things.length} elements (${told}${gone ? ' before' : ''})`
   }
+  const shownOn = (all: ReadonlySet<string>): string => {
+    const inIt = [...all].filter(mark => !ROOTS.includes(mark)).sort((a, b) => placeIn(order, a) - placeIn(order, b))
+    return all.size ? `; on ${listed([...(inIt.length < all.size ? ['the page'] : []), ...(inIt.length ? [marks(inIt, order)] : [])])}` : ''
+  }
   const first = (a: Line, b: Line) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.at - b.at
-  return [...found.values()].sort(first).map(({ key, kind, who, things, always, said, because }) => {
+  return [...found.values()].sort(first).map(({ key, kind, who, things, always, said, because, shown }) => {
     const subject = who || (things.length ? named(things) : ''), whole = [always, phrased(said, frames.length)].filter(Boolean).join(kind === 'rule' ? '; ' : ': ')
-    return { key, because: [...because], say: [subject, things.length > 1 ? plural(whole) : whole].filter(Boolean).join(' ') }
+    return { key, because: [...because], say: `${[subject, things.length > 1 ? plural(whole) : whole].filter(Boolean).join(' ')}${shownOn(shown)}` }
   })
 }

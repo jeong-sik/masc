@@ -4,7 +4,7 @@
 import type { Answers } from '../protocol.ts'
 import type { Remembered } from '../remember.ts'
 import { causesOf } from './causes.ts'
-import { names, rules } from './declared.ts'
+import { names, rules, worn } from './declared.ts'
 import { dressed } from './dressed.ts'
 import { type Finding, traced } from './finding.ts'
 import { PAGE } from './keys.ts'
@@ -22,17 +22,21 @@ function ofPage(findings: readonly Finding[]): readonly Finding[] {
   return findings.map(f => (open(f) ? { ...f, hangs: [...f.hangs, PAGE] } : f))
 }
 
+/** Less than this of a page that was typed anew is another page. What came of what could only be guessed there. */
+const STILL_THERE = 0.5
+
 export function inFrame(before: Remembered, after: Remembered, which: Paired, told: ReadonlySet<string>): Framed {
   const { to, typed: drawn } = which, typed = drawn !== undefined, both = laid(before, after, which), wrote = wroteIn(both, typed), causes = causesOf(both, typed, wrote)
-  const seen: Finding[] = [...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
+  const another = drawn !== undefined && to.size < STILL_THERE * drawn[0]
+  const seen: Finding[] = another ? [] : [...wrote.findings, ...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
   // The rules know what hangs on them when all else has asked for its causes.
-  const findings = [...names(causes, told), ...rules(causes, typed), ...wrote.findings, ...seen]
-  findings.push(...unexplained(both, findings))
+  const findings = [...names(causes, told), ...rules(causes, typed), ...seen]
+  if (!another) findings.push(...unexplained(both, findings))
   if (drawn) {
-    const [was, is] = drawn, text = `the page was typed anew: ${to.size} of its ${was} elements are still there, ${is - to.size} are new`
+    const [was, is] = drawn, text = `the page was typed anew: ${to.size} of its ${was} elements are still there, ${is - to.size} are new${another ? ', and nothing else of it is compared' : ''}`
     findings.unshift({ key: PAGE, kind: 'page', root: true, hangs: [], what: { text } })
   }
-  const all = typed ? ofPage(findings) : findings
+  const all = worn(typed ? ofPage(findings) : findings)
   return { frame: after.frame, laid: both, findings: all, trace: traced(all) }
 }
 

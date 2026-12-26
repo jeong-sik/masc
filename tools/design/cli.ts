@@ -123,7 +123,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
     await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
   }
   await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
-  await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline(seen, draft.foundation?.values)).join('\n\n')}\n`)
+  await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
   if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })

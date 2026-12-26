@@ -105,7 +105,9 @@ export function paired(before: readonly Remembered[], after: readonly Remembered
   return { to: matched(olds, news), typed: [olds.length, news.length] }
 }
 
-const ROOTS = ['html', 'body'], SIDES = ['is', 'was'] as const
+/** The page itself. */
+export const ROOTS = ['html', 'body']
+const SIDES = ['is', 'was'] as const
 
 export function laid(before: Remembered, after: Remembered, { to, typed }: Paired): Laid {
   const side = ({ nodes, worn: { looks, dresses }, lined }: Remembered) => {

@@ -3,7 +3,7 @@
 import type { Rule } from '../eyes/rules.ts'
 import type { Named } from '../remember.ts'
 import type { Causes, NameChange, RuleChange } from './causes.ts'
-import type { Finding } from './finding.ts'
+import type { Finding, Kind } from './finding.ts'
 import { PAGE, partKey, STYLES } from './keys.ts'
 import { between, listed, piece, pieces, plain, px } from './say.ts'
 
@@ -64,7 +64,17 @@ export function names({ names: all }: Causes, told: ReadonlySet<string>): Findin
   const much = between(grown, '%'), text = grown.every(g => g > 0) ? `${much} larger` : grown.every(g => g < 0) ? `${much} smaller` : `other by ${much}`
   // The first one speaks for all of them.
   return [...found, ...made.map(({ name, needs }, i): Finding => (i ? { key: name, kind: 'made', untold: true, hangs: needs, what: { text: '' } }
-    : { key: name, kind: 'made', who: `${few(made.map(m => m.name), ' names')}, made of it,`, hangs: made.flatMap(m => m.needs), what: { text } }))]
+    : { key: name, kind: 'made', who: `${few(made.map(m => m.name), ' names')}, made of it,`, hangs: made.flatMap(m => m.needs), speaks: made.slice(1).map(m => m.name), what: { text } }))]
+}
+
+const DRESS: readonly Kind[] = ['letters', 'colour', 'look']
+/** Letters and colours that are other only because a name is. Its line says from what to what, and tells where that shows. */
+export function worn(findings: readonly Finding[]): readonly Finding[] {
+  const named = new Map(findings.map(({ key, kind }) => [key, kind === 'name' || kind === 'made']))
+  return findings.map(f => {
+    const shows = DRESS.includes(f.kind) ? [...f.hangs].filter(key => named.has(key)) : []
+    return shows.length && shows.every(key => named.get(key)) ? { ...f, untold: true, shows } : f
+  })
 }
 
 const IDLE = 'nothing told here hangs on it'

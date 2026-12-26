@@ -244,3 +244,12 @@ test('a pale text over a gradient is one fault, however many lines it has', { sk
     assert.equal(measured.filter(m => m.check === 'contrast').length, 1)
   } finally { await browser.close() }
 })
+
+test('two texts that lie on each other are told with the place of each', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured } = await see(browser, '<p style="margin:0">Slow bread</p><p style="margin:-20px 0 0 30px">Sixty loaves</p>')
+    const told = measured.filter(m => m.check === 'overlap').flatMap(m => [...m.say.matchAll(/(e\d+) "([^"]*)"/g)]).map(([, mark, words]) => [mark, words])
+    assert.deepEqual(told, [['e2', 'Sixty loaves'], ['e1', 'Slow bread']])
+  } finally { await browser.close() }
+})

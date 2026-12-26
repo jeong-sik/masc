@@ -5,6 +5,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { PAGE, partKey, STYLES } from './difference/keys.ts'
 import { matched } from './difference/match.ts'
+import { listed, quoted } from './difference/say.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
 
@@ -60,6 +61,8 @@ export function read(source: string, mark: string): string | undefined {
 
 class Refusal extends Error {}
 const refuse = (why: string): never => { throw new Refusal(why) }
+/** Of a text that a refusal repeats. */
+const MOST_SAID = 60
 
 interface Text { readonly source: string; readonly tree: Tree.Document | Tree.DocumentFragment }
 const textOf = (source: string, part: string | undefined): Text => ({ source, tree: part === undefined ? pageOf(source) : partOf(source) })
@@ -71,8 +74,17 @@ interface Version extends Text {
   /** Those that are left of the text it started from, with their first marks. */
   readonly left: readonly Element[]
 }
-const SHEET = 'the sheet'
+const SHEET = 'the page'
 type Texts = ReadonlyMap<string, Version>
+const called = (text: string) => (text === SHEET ? SHEET : `the part ${text}`)
+
+/** That something is not there, and what there is in its place. */
+function noSuch(texts: Texts, text: string, name: string, step: string): string {
+  const { left } = texts.get(text)!, has = `${called(text)} has ${left.length ? `${left[0]!.mark} to ${left.at(-1)!.mark}` : 'no elements'}`
+  if (text !== SHEET || /^e\d+$/.test(step)) return `there is no element ${name}; ${has}`
+  const parts = [...texts.keys()].filter(t => t !== SHEET)
+  return `there is no element or part ${step}; ${has} and ${parts.length ? `the part${parts.length > 1 ? 's' : ''} ${listed(parts)}` : 'no parts'}`
+}
 
 /** What a name points at: a whole text, or an element in one, such as `e12`, `day-row/e3`, or `e14/e3` in the part that e14 asks for. */
 function find(texts: Texts, name: string): { readonly text: string; readonly e: Element | undefined } {
@@ -81,8 +93,7 @@ function find(texts: Texts, name: string): { readonly text: string; readonly e: 
   if (texts.has(steps[0]!)) text = steps.shift()!
   for (const step of steps) {
     if (e) text = texts.has(e.tag) ? e.tag : refuse(`there is no element ${name}: ${e.mark} is a ${e.tag}, which is not a part`)
-    const { left } = texts.get(text)!
-    e = left.find(o => o.mark === (text === SHEET ? step : `${text}/${step}`)) ?? refuse(`there is no element ${name}; ${text} has ${left.length ? `${left[0]!.mark} to ${left.at(-1)!.mark}` : 'none'}`)
+    e = texts.get(text)!.left.find(o => o.mark === (text === SHEET ? step : `${text}/${step}`)) ?? refuse(noSuch(texts, text, name, step))
   }
   return { text, e }
 }
@@ -113,14 +124,17 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
   if ('remove' in edit) { const { text, e } = element(edit.remove); return { text, changes: [{ from: e.from, to: e.to, text: '' }] } }
   if ('move' in edit) {
     const { text, e } = element(edit.move), of = element(edit.of), at = place(edit.where, of)
-    if (of.text !== text) refuse(`${edit.move} stands in ${text} and ${edit.of} in ${of.text}; remove it there and put it here`)
+    if (of.text !== text) refuse(`${edit.move} stands in ${called(text)} and ${edit.of} in ${called(of.text)}; remove it there and put it here`)
     if (at > e.from && at < e.to) refuse(`${edit.move} cannot go inside itself`)
     return { text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }
   }
-  const { text, e } = find(texts, edit.in ?? SHEET), { source } = texts.get(text)!, scope: Span = e ?? { from: 0, to: source.length }, where = edit.in ?? SHEET, said = `"${edit.old.slice(0, 60)}"`
+  const { in: name = SHEET } = edit, { text, e } = find(texts, name), { source } = texts.get(text)!, scope: Span = e ?? { from: 0, to: source.length }, where = e ? name : called(text), said = quoted(edit.old, MOST_SAID)
   if (!edit.old) refuse('the old text is empty; use put to add something')
   const at = source.slice(scope.from, scope.to).indexOf(edit.old)
-  if (at < 0) { const other = [...texts].find(([, t]) => t.source.includes(edit.old)); refuse(`${said} is not in ${where}${other ? `; it is in ${other[0]}` : ''}`) }
+  if (at < 0) {
+    const [other] = [...texts].find(([, t]) => t.source.includes(edit.old)) ?? []
+    refuse(`${said} is not in ${where}${other === undefined ? '' : `; it is in ${called(other)}: ${other === SHEET ? 'leave "in" out' : `send "in":"${other}" with it`}`}`)
+  }
   if (source.slice(scope.from + at + 1, scope.to).includes(edit.old)) refuse(`${said} is in ${where} more than once; name a smaller element or give more of the text`)
   return { text, changes: [{ from: scope.from + at, to: scope.from + at + edit.old.length, text: edit.new }] }
 }
@@ -236,8 +250,8 @@ function applied(version: Version, changes: readonly Change[]): Version {
   for (const c of [...changes, { from: source.length, to: source.length, text: '' }]) {
     for (let at = from; at < c.from; at++) {
       if (stood[at] === undefined || stood[at] === stand[at + by] || !source[at]!.trim()) continue
-      const words = /^.[^<]{0,59}/s.exec(source.slice(at, at + 60))![0].trim()
-      astray(`"${words}" would ${stand[at + by] === undefined ? 'be gone' : 'stand somewhere else'}`)
+      const words = /^.[^<]*/s.exec(source.slice(at, at + MOST_SAID + 1))![0].trim()
+      astray(`${quoted(words, MOST_SAID)} would ${stand[at + by] === undefined ? 'be gone' : 'stand somewhere else'}`)
     }
     from = c.to; by += c.text.length - (c.to - c.from)
   }

@@ -1,5 +1,7 @@
 // What a drawing holds besides words: what is pressed and typed into,
 // pictures, drawings, and the spaces between things of one kind.
+import { quoted } from '../difference/say.ts'
+import { few } from '../few.ts'
 import { inParts } from '../share.ts'
 import { boundOf, HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import { laidOn } from './ink.ts'
@@ -20,6 +22,14 @@ function crowded(c: Control, all: readonly Control[]): boolean {
   })
 }
 
+const MOST_OF_AN_ADDRESS = 100
+/** What a file that did not come leaves empty, and what its author can do. */
+function sayLost(address: string, places: readonly string[]): string {
+  const name = /^asset:(.+)$/.exec(address)?.[1], empty = `${few(places)} ${places.length > 1 ? 'show' : 'shows'} nothing`
+  return name === undefined ? `${empty}: ${quoted(address, MOST_OF_AN_ADDRESS)} is not loaded. Send the file in pictures, and write asset:NAME for it`
+    : `${empty}: there is no picture named ${name}. Send its file in pictures`
+}
+
 export function measureThings({ facts, figures }: Sight, note: Notes): void {
   const { pictures } = facts, controls = facts.controls.filter(c => !c.behind)
   for (const { at, by, tells } of facts.sideways) note('sideways', [tells ? 0 : by, 1], `${at} hides ${by}px at its side, and nothing is cut off there that tells of it`, at)
@@ -33,7 +43,12 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
     note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${ink} on ${on}, contrast ${cutTo(best, 2)}, needs ${boundOf('field')}`, at, `${ink} on ${on}`)
   }
 
-  for (const p of pictures) if (p.broken) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
+  for (const p of pictures) if (p.broken && p.lost === null) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
+  const lost = pictures.flatMap(({ at, lost: file }) => (file === null ? [] : [{ at, file }]))
+  for (const here of Map.groupBy(lost, p => JSON.stringify([p.file, note.meantAt('picture', p.at)])).values()) {
+    const { at, file } = here[0]!
+    note('picture', [1, 1], sayLost(file, here.map(p => p.at)), at, file)
+  }
   if (pictures.some(p => !p.broken)) note('picture', [0, 1], '', undefined)
   for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)
   if (pictures.some(p => p.named)) note('picture.named', [0, 1], '', undefined)

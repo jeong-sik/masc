@@ -99,7 +99,7 @@ export function measureWords(sight: Sight, note: Notes): void {
     if (a.block !== b.block) {
       // Either of them can be meant to lie so.
       const asked = [b, a].find(l => note.meantAt('overlap', l.by) !== undefined) ?? b, key = JSON.stringify([at(b), note.meantAt('overlap', asked.by)]), before = on.get(key)
-      if (!before || part > before.part) on.set(key, { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part, asked, at: at(b) })
+      if (!before || part > before.part) on.set(key, { say: `${at(b)} "${b.text}" lies on ${at(a)} "${a.text}"`, part, asked, at: at(b) })
       continue
     }
     const { lead } = blocks[b.block]!, before = tight.get(b.block), places = (before?.places ?? 0) + 1
@@ -158,7 +158,7 @@ export function measureWords(sight: Sight, note: Notes): void {
   const touching = words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] })
   for (const here of Map.groupBy(touching, ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)])).values()) {
     const { l, box } = here[0]!, others = here.length > 1 ? `, and ${here.length - 1} more there` : ''
-    note('touch', [here.length, words.length], `"${l.text}" touches the side of ${box.at}${others}`, l.by, at(l))
+    note('touch', [here.length, words.length], `${at(l)} "${l.text}" touches the side of ${box.at}${others}`, l.by, at(l))
   }
   if (words.length) note('touch', [0, 1], '', undefined)
 

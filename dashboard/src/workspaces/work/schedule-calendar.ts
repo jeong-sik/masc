@@ -96,6 +96,16 @@ function isOn({ weekDays, date }: CalendarRule, day: Date): boolean {
   return date.months.includes(day.getUTCMonth() + 1) && (date.either ? onDate || onWeekDay : onDate && onWeekDay)
 }
 
+/** A saved first run can be independent of the rule, or come from a
+ *  different version of the region's clock. Check both directions,
+ *  including which occurrence of a repeated minute the clock picked. */
+export function namesInstant(rule: CalendarRule, zone: CalendarZone, instant: number): boolean {
+  const wall = wallTime(instant, zone)
+  const day = Math.floor(wall / MS_PER_DAY) * MS_PER_DAY
+  return isOn(rule, new Date(day)) && rule.times.includes((wall - day) / 1000)
+    && firstInstant(wall, zone) === instant
+}
+
 // A date can match yet always fall in a gap, e.g. 02:00 on the second Sunday of March in New York.
 // Preview a full 400-year cycle of weekdays and leap days without a run before giving up.
 const GREGORIAN_CYCLE_MS = 146_097 * MS_PER_DAY

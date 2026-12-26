@@ -1,11 +1,16 @@
 /** What the reader may change on the rack as it stands, and what they are told when they may not. */
 
 import type { PatchbayPractice } from '../../routes/paths'
-import { patchRequiresOperatorAuthority, type PatchbayAccess, type PatchbayPatch } from './patchbay-model'
+import { patchRequiresOperatorAuthority, type PatchAuthoritySource, type PatchbayAccess, type PatchbayPatch } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { VIEW_MODE_EDIT_NOTE } from './patchbay-rack-helpers'
 
 export type OverwriteBlock = 'unlisted' | 'read-only'
+
+export function samePatchAuthority(left: PatchAuthoritySource, right: PatchAuthoritySource): boolean {
+  return left.access?.owner?.id === right.access?.owner?.id
+    && patchRequiresOperatorAuthority(left) === patchRequiresOperatorAuthority(right)
+}
 
 /** Only the latest listing can grant rights to an existing file. An edit base records
  *  the version the user saw, even when the file is no longer in that listing. */

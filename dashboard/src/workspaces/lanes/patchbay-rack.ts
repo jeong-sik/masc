@@ -23,12 +23,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { sessionEpoch } from '../../core/auth'
+import { authSession, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import { ShellPart } from '../../shell/shell-part'
 import { pushShellToast } from '../../shell/shell-state'
+import { isSignedInAccountMember } from '../keepers/keeper-access'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
@@ -85,6 +86,7 @@ import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from '.
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
+import { PatchPlanAction } from './patchbay-plan-sheet'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
@@ -858,6 +860,32 @@ export function PatchbayRack(input: PatchbayRackProps) {
         : undefined,
     onSave: () => void saves.save(),
   }
+  const session = authSession.value
+  const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
+  const planner = canPlan && isSignedInAccountMember(session) && transport.planner && transport.viewDraft ? html`
+    <${PatchPlanAction}
+      key=${JSON.stringify([epoch, session.accountId, draftId])}
+      account=${session.accountId} epoch=${epoch}
+      draft=${draft} isNew=${desk.isNew} stored=${wiring.savedPatch} groups=${groupNameById}
+      goals=${goals} taken=${takenPatchIds}
+      planner=${transport.planner} view=${transport.viewDraft}
+      disabled=${saving || forms.hasInput || pendingMove !== null || (loading && draft === null)}
+      onOpen=${() => { menu.close(); desk.dropDelete() }}
+      apply=${(next: PatchbayPatch) => {
+        if (writes.inFlightRef.current || latestRef.current.draft !== draft) return
+        dropCable()
+        focus.deselectCable()
+        if (draft === null) moves.startNew(next)
+        else {
+          switchMode('edit')
+          desk.replace(next)
+        }
+        setNotice(next.enabled
+          ? '초안에 반영했습니다. 저장하면 켜진 패치에 변경이 적용됩니다.'
+          : '초안에 반영했습니다. 연결을 확인한 뒤 켜고 저장하세요. 첫 신호는 케이블에서 확인할 수 있습니다.')
+      }}
+    />
+  ` : null
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">
       <${PatchState}
@@ -874,6 +902,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         cover=${cover}
         pickerRef=${patchPickerRef}
         onSelect=${moves.select}
+        draftActions=${planner}
         onNewPatch=${canWrite && !inWalkthrough
           ? () => {
               menu.close()

@@ -1,6 +1,6 @@
 /** The rack's header: what the patch is and does, then the tools to set it up, edit it and look at it. */
 
-import type { MouseEvent as ReactMouseEvent, Ref } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode, Ref } from 'react'
 import { html } from '../../lib/html'
 import type { ResolvedPatchIdentity } from './lane-identity'
 import type { AiCover } from './patchbay-ai-cover'
@@ -52,6 +52,7 @@ export interface PatchStateProps {
   readonly onSelect: (patchId: string) => void
   /** Null for a reader who may not make a patch here. */
   readonly onNewPatch: (() => void) | null
+  readonly draftActions: ReactNode
   readonly onChange: (updater: (prev: PatchbayPatch) => PatchbayPatch) => void
   /** The engine has just recorded a pass on a cable of the patch. */
   readonly observed: boolean
@@ -112,6 +113,7 @@ export function PatchState(props: PatchStateProps) {
             + 새 패치
           </button>
         `}
+        ${props.draftActions}
         ${status !== null && html`
           <${PatchStatusLine}
             status=${status}

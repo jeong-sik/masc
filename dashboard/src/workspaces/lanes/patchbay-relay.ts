@@ -8,6 +8,7 @@
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
+import { patchPlanner, type PatchPlanner } from './patchbay-plan-wire'
 import type { PatchbayCablePassagesQuery } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { PatchbayRelayCancelCheckRunMutation } from '../../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
@@ -164,6 +165,8 @@ export interface SaveGroupInput {
 export type CancelCheckRunOutcome = 'stop_requested' | 'already_ended' | 'unknown_run'
 
 export interface PatchbayTransport {
+  /** Available in personal sessions. Calling this client never saves a patch. */
+  readonly planner?: PatchPlanner
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
@@ -1201,6 +1204,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
 }
 
 export const defaultPatchbayTransport: PatchbayTransport = {
+  planner: patchPlanner,
   async loadSnapshot(signal) {
     const res = await fetchRelayQuery<PatchbayRelayQuery>(
       patchbayRelayQuery,

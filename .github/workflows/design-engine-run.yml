@@ -22,8 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: wrap }
-          - { os: ubuntu-24.04, what: wrapnew }
+          - { os: macos-26, what: words }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

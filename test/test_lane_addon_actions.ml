@@ -732,9 +732,20 @@ let test_binding_publication_commits_the_held_observation () =
       let bound () = List.fold_left Filename.concat root ["bindings";Agent_core_sha256.hex id ^ ".json"]
         |> Fs_compat.load_file |> Yojson.Safe.from_string |> number "observation_seq" in
       let phase () = text "kind" (member "phase" (inspect fixture id)) in
+      let cursor = (Log.Ring.bounds ()).total - 1 in
       armed:=true;
       ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       await clock (fun () -> phase ()="failed");
+      let failures =
+        Log.Ring.recent ~since_seq:cursor ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+        |> List.filter (fun (entry : Log.Ring.entry) ->
+            member "instance_id" entry.details = str id && member "event" entry.details = str "binding")
+      in
+      let stage = if before then "before_rename" else "after_rename" in
+      check bool "the selected installation carries the failing publication stage, without the path" true
+        (List.exists (fun (entry : Log.Ring.entry) ->
+             member "installation_id" entry.details = str id && member "outcome" entry.details = str stage
+             && not (String_util.contains_substring entry.message root)) failures);
       check bool "the renamed observation exists" true (Sys.file_exists record);
       let bytes=Fs_compat.load_file record in
       check bool "every binding write names the held observation" true

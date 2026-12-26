@@ -204,9 +204,9 @@ let run ~sw ~read_browser_document backend m e =
                 e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e cause;
                 Eio.Condition.broadcast e.Lane_addon_instance.changed;
                 Lane_addon_instance.notify_exports m e;
-                (match Lane_addon_instance_record.persist m e with Ok () -> Lane_addon_instance_inputs.wake_dependents m e | Error _ ->
-                  Lane_addon_instance.log_event e Log.Error ~event:"exit" ~outcome:"persistence_failed"
-                    "the worker's exit could not be saved")));
+                (* Persistence records the operation and stage of a failed write. *)
+                Result.iter (fun () -> Lane_addon_instance_inputs.wake_dependents m e)
+                  (Lane_addon_instance_record.persist m e)));
             (match c.Lane_addon_instance.host, e.Lane_addon_instance.configuration with
              | Some _, Some owner ->
                  (* A publication that changes one of this installation's add-on
@@ -217,9 +217,9 @@ let run ~sw ~read_browser_document backend m e =
                        Some (Runtime_exact_output_registry.subscribe_lane_changes
                          ~lane_id:(Runtime_schema.exact_lane_key (Runtime_schema.Addon lane))
                          (fun () -> Eio_context.run_on_owner_domain (fun () -> Lane_addon_instance.wake_host e)))
-                   | Error _ ->
+                   | Error reason ->
                        Lane_addon_instance.log_event e Log.Error ~event:"start" ~outcome:"output_unavailable"
-                         "an exact output could not be registered";
+                         ("could not register exact output: " ^ reason);
                        None) e.Lane_addon_instance.package.exact_outputs in
                  Eio.Switch.on_release worker_sw (fun () -> List.iter (fun unsubscribe -> unsubscribe ()) unsubscribes)
              | Some _, None | None, (Some _ | None) -> ());

@@ -64,6 +64,13 @@ export const cutTo = (value: number, digits: number): number => Math.floor(value
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')
 /** The style that keeps a word whole. Lines that end inside a word although all of it would fit have the want of it in common. */
 export const KEPT_WHOLE = 'keep-all'
+/** The first of these places, and how many there are beside them. */
+export function few(places: readonly string[]): string {
+  const MOST = 3, more = places.length - MOST
+  return `${places.slice(0, MOST).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+/** A page that goes on past the screen has no side where the screen ends. What stands there does so by chance, and what makes the page so wide is told. */
+export const goesOn = ({ spill }: Pick<Facts, 'spill'>): boolean => spill > boundOf('spill')
 const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
 /** The page ends before this line, and cannot be scrolled down to it. */
@@ -152,7 +159,8 @@ export function measureWords(sight: Sight, note: Notes): void {
   }
 
   // A headline may be set to the side of the screen, or past it, on purpose.
-  const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
+  const gapOf = ({ ink: { x: left, w } }: Lettered) => { const right = facts.width - left - w; return !goesOn(facts) ? Math.min(left, right) : facts.back ? right : left }
+  const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: gapOf(l) })).filter(({ gap }) => gap >= 0)
   for (const here of Map.groupBy(aside, ({ l }) => note.meantAt('edge', l.by)).values()) {
     const { l, gap } = most(here, one => -one.gap)
     note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${cutTo(gap, 1)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))

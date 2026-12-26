@@ -138,6 +138,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `${lined('Bread')}${lined('Coffee')}<p style="display:flex;justify-content:space-between;width:calc(100% + 12px);margin:0"><b>Open</b><b>from nine to six</b></p>`],
   ['a text that is drawn into the margin on purpose, and one that leaves a room whose end nobody sees', [],
     `${lined('Bread')}${lined('Coffee')}<p style="margin:0 -12px 0 0;text-align:right">Open from nine to six</p><p style="width:60px;white-space:nowrap">Closed on Monday</p>`],
+  ['a page that is wider than its screen, and a line that stands in its margin and at the end of the screen for that', ['spill'],
+    `${lined('Bread')}${lined('Coffee')}<div style="display:grid;margin-top:20px"><b style="width:440px">Sixty loaves</b><p style="width:367px;text-align:right">Open from nine</p></div>`],
   ['a line of the page between two surfaces that nearly touch', ['seam'], surface(`background:${DARK}`) + surface('margin-top:1px;background:#b5532a')],
   ['two surfaces that touch half way between two pixels', [], `<div style="padding-top:.24px">${surface(`height:30.24px;background:${DARK}`)}${surface('background:#b5532a')}</div>`],
   ['a line that is drawn between two surfaces, and one between each two of a row', [],

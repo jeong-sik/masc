@@ -3,8 +3,9 @@
 // of the ground between two surfaces that nearly touch. All of it can be
 // wanted, so it is told only where the rest of the page does otherwise.
 import { inParts } from '../share.ts'
-import { type Check, MILLIONTHS, type Notes, type Sight } from './checks.ts'
+import { boundOf, type Check, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import type { Lettered } from './ink.ts'
+import { few, goesOn } from './reading.ts'
 import { alike } from './whose.ts'
 
 const SAME = 1          // Sides that differ by no more are in line.
@@ -40,6 +41,12 @@ function marginOf(own: Lettered, words: readonly Lettered[], { boxes, figures, w
   const KEEP = 3, starts = [...words.filter(l => l.block !== own.block), ...boxes.filter(isSeen), ...figures].map(o => o.x)
   return own.past.map(edge => width - edge).find(wide => starts.filter(x => inLine(x, wide)).length >= KEEP)
 }
+interface Past { readonly l: Lettered; readonly wide: number; readonly by: number }
+/** The lines that run into the right margin. What leaves the screen is told as that. */
+const pastIn = (words: readonly Lettered[], facts: Sight['facts']): Past[] => words.flatMap(l => {
+  const wide = l.past.length ? marginOf(l, words, facts) : undefined, by = end(l.ink) - facts.width + (wide ?? 0)
+  return wide === undefined || by > wide ? [] : [{ l, wide, by }]
+})
 
 interface Seam { readonly a: string; readonly b: string; readonly long: number }
 /** Two surfaces that would touch, but for one pixel of what is behind both of them. Where there are more, a line between the things of a row is meant. */
@@ -80,14 +87,17 @@ export function measureBeside(sight: Sight, note: Notes): void {
   }
   if (words.length && !merged.length) note('columns', [NEAR, 1], '', undefined)
 
-  const past = words.flatMap(l => { const wide = l.past.length ? marginOf(l, words, facts) : undefined; return wide === undefined ? [] : [{ l, wide, by: end(l.ink) - facts.width + wide }] })
-  for (const here of Map.groupBy(past, ({ l }) => l.by).values()) {
-    const { l, wide, by } = here.reduce((one, other) => (other.by > one.by ? other : one))
-    const say = `"${l.text}" at ${l.at} runs ${tenth(by)}px into the right margin, which is as wide as the left one, ${tenth(wide)}px`
-    // What leaves the screen is told as that.
-    if (by <= wide) note('margin', inParts(by / l.size, MILLIONTHS), say, l.by, l.at)
+  // No line of a page that is wider than its screen has the room that was meant for it.
+  if (!goesOn(facts)) {
+    const past = pastIn(words, facts), share = ({ l, by }: Past) => by / l.size
+    for (const here of Map.groupBy(past, ({ l, wide }) => JSON.stringify([wide, note.meantAt('margin', l.by)])).values()) {
+      const worst = here.reduce((one, other) => (share(other) > share(one) ? other : one)), { l, wide, by } = worst
+      const others = [...new Set(here.filter(one => share(one) > boundOf('margin')).map(one => one.l.at))].filter(at => at !== l.at)
+      const so = others.length ? `; so ${others.length > 1 ? 'do' : 'does'} ${few(others)}` : ''
+      note('margin', inParts(share(worst), MILLIONTHS), `"${l.text}" at ${l.at} runs ${tenth(by)}px into the right margin, which is as wide as the left one, ${tenth(wide)}px${so}`, l.by, l.at)
+    }
+    if (words.length > past.length) note('margin', [0, 1], '', undefined)
   }
-  if (words.length > past.length) note('margin', [0, 1], '', undefined)
 
   const seams = seamsIn(sight)
   for (const { a, b, long } of seams) note('seam', [1, 1], `${a} and ${b} nearly touch: a line of what is behind them shows between them, 1px thick and ${long}px long`, asked('seam', a, b), a)

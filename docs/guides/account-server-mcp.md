@@ -69,8 +69,9 @@ same name, and each of you lists, assigns and runs only your own.
 `masc_my_keeper_create` also writes the definition the server starts the
 Keeper from:
 
-- `instructions` is what the Keeper is told, up to 12 KiB. Without it the Keeper
-  is told to answer your messages.
+- `instructions` is what the Keeper is told, up to 12 KiB. You can also enter
+  them in **개별 지시문** when creating a personal Keeper in the dashboard.
+  Without them the Keeper is told to answer your messages.
 - `activation_mode` is `on_demand` (the default: the Keeper runs when your
   message or a patch wakes it) or `autonomous` (it also takes turns of its own,
   on your subscription). A post on the board, a schedule and a message from
@@ -82,10 +83,20 @@ one. To give a Keeper from before a definition, make it again with the same
 name. A call that gives other instructions or another mode than the Keeper has
 is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
 
-The instructions hold when the server runs the Keeper: in the chat of the
-Keeper's own screen in the dashboard, for patches and in the turns it takes on
-its own. `masc_my_keeper_turn` and the dashboard's **개인 Keeper** page send
-your message to the client without them.
+**Personal chat requires Claude Code.** This covers `masc_my_keeper_turn`
+and the dashboard's **개인 Keeper** page. The account server refuses Codex
+with `403 native_tools_refused` before it starts a thread because its native
+tools could read other people's accounts.
+
+The server reads the definition on each Claude Code turn and passes its
+instructions separately from your message, including when you resume a
+conversation. The conversation records your message as you wrote it.
+
+If the server cannot read the definition for a Claude Code turn, it returns `503 server_unavailable`
+before opening a conversation or saving your message. If creation stopped
+after recording the name, repeat `masc_my_keeper_create` with the same name,
+instructions and activation mode to write the missing definition. Ask the
+operator to check an unreadable file.
 
 The server looks for new definitions every 30 seconds by default
 (`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox
@@ -416,7 +427,7 @@ read of the conversation shows for that turn.
 | 503 | `conversation_row_half_written` | A stopped server left the last row of the record half written. A new conversation, or the Keeper's next turn on a Claude Code Runtime, cuts it. |
 | 503 | `conversation_record_unavailable` | The server could not read or write the record of the conversation. |
 | 503 | `conversation_not_deleted` | The server could not remove all the files of the conversation. The list shows it with `"deletion": "failed"`. Ask again to delete it. |
-| 503 | `server_unavailable` | The server cannot decide now. Try again later. |
+| 503 | `server_unavailable` | If the message says the definition is missing, repeat `masc_my_keeper_create` with the original settings. Ask the operator to check a damaged definition. For a temporary outage, try again later. |
 | 504 | `silent` | The client sent nothing for 120 seconds. |
 
 A refusal before the tool reaches the route, such as a PAT without the

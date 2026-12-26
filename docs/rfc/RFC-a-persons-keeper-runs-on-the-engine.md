@@ -3,7 +3,7 @@ rfc: "a-persons-keeper-runs-on-the-engine"
 title: "다계정 프로세스가 Keeper 엔진을 띄우고, 엔진은 사람의 Keeper 를 그 사람의 계정으로 돌린다"
 status: Draft
 created: 2026-11-19
-updated: 2026-12-22
+updated: 2026-12-26
 author: claude
 supersedes: []
 superseded_by: null
@@ -429,4 +429,5 @@ related: []
 - 2026-11-21: #53839 의 공격 리뷰를 반영했다. `.masc/keepers/<이름>.json` 을 실행 기록으로만 부르고, "조사만 함" 이 줄 끝까지 걸린다고 적었다. "boot 뒤에 생기는 Keeper" 를 "계정 서버의 검사 밖에서 서는 Keeper" 로 넓혔다. boot 를 멈추는 설치가 S1 부터 로그인을 받지 않는다는 것을 §7 에 적었다. 엔진이 서지 못하는 설치가 실패할 때 받던 로그인이 끊긴다는 것도 적었다. journal 이 boot 를 막을 때 운영자의 길 둘을 §3.1 에 적었다. #53943 의 공격 리뷰도 반영했다. 엔진은 보조 구성 22개 가운데 준비 뒤 lane 하나만 띄운다. 엔진은 되돌리다 실패한 journal 에서도 시작하지 않는다. 계정을 끄는 길은 config 에서 다계정 요청도 빼야 한다. 셸이 넣은 token 은 엔진이 자기 token 으로 쓴다. Codex 의 capture 는 environment 를 통째로 읽는다. sweep 의 후보 규칙에 실행 기록이 있는 Keeper 를 더했다. §5 의 증명 행에는 셸이 두 값을 비워 둔 조건을 적었다.
 - 2026-12-07: §3.2 의 엔진 이름을 정책 id 와 같은 64자 hex 대신 `kp-` 와 무작위 16바이트로 뽑는다. 67자 이름은 Board id 한도(64자)를 넘어 `Direct` 글이 그 Keeper 를 부를 수 없었다(#55858).
 - 2026-12-22: 정의가 생겨 엔진이 띄운 사람의 Keeper 는 모두에게 보낸 보드 글도 받았다. 그 줄은 턴을 열지 못하고 큐에 남아, 같이 묶인 주인의 패치 줄까지 거절되게 했다. 보드 글은 보내지 않고, 턴을 열 수 없는 줄은 묶음에서 뺀다. 묶음이 비면 남이 이름을 부른 글로 시작한 턴이 Keeper 자신의 정기 턴으로 보여 허가됐다. 격리 서버에서 보았다. 그래서 큐 밖에서 읽는 메시지와 만기 일정도 사이클을 시작하지 않는다. 쌓인 글은 최근 것만 한 줄씩 보인다(§3.7).
-- 2026-12-22: 사용자가 결정 2·3·4 를 이 RFC 의 안대로 정했다. 만들기 요청이 정의 파일을 쓴다. `keeper_up` 을 부르는 대신 supervisor sweep 이 새 정의를 집어 든다(§3.3). `masc_my_keeper_turn` 은 아직 엔진을 거치지 않는 직접 호출이라 지시문을 쓰지 않는다.
+- 2026-12-22: 사용자가 결정 2·3·4 를 이 RFC 의 안대로 정했다. 만들기 요청이 정의 파일을 쓴다. `keeper_up` 을 부르는 대신 supervisor sweep 이 새 정의를 집어 든다(§3.3).
+- 2026-12-26: `masc_my_keeper_turn` 과 개인 Keeper 화면에서 Claude Code를 부를 때 매 턴 정의에서 지시문을 읽는다. [Claude Code의 대화 재개 규칙](https://code.claude.com/docs/en/cli-reference#system-prompt-flags-in-resumed-conversations)에 따라 이 직접 호출에서는 시스템 프롬프트를 매번 다시 만든다. Codex는 기본 도구가 다른 계정의 파일을 읽을 수 있어 다계정 서버가 호출을 거절한다. 대화의 첫 지시문 사본을 쓰는 엔진은 그대로다. 두 호출을 엔진 대화로 합치는 일(§3.6)은 남았다.

@@ -55,6 +55,9 @@ export const PERSONAL_KEEPERS_CONVERSATION_PATH = '/api/v1/auth/keepers/conversa
 /** Server `Server_preview_keeper_turn.max_message_bytes`. */
 export const PERSONAL_KEEPER_MESSAGE_MAX_BYTES = 4096
 
+/** Server `Auth_preview_keeper.max_instructions_bytes`. */
+export const PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES = 12 * 1024
+
 /** Maximum ECMAScript Date timestamp in ms. */
 const MAX_SAFE_TIMESTAMP_MS = 8_640_000_000_000_000
 
@@ -983,15 +986,16 @@ export async function fetchPersonalProviderAccountsApi(
 
 export function createPersonalKeeperApi(
   keeperId: string,
+  instructions: string,
   signal?: AbortSignal,
 ): Promise<Result<MadePersonalKeeper, ApiError>> {
   const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
-  // Exact 1-key wire contract (`auth_preview_keeper.ml:125`).
+  // Omitting the field asks for the server's default. Preserve indentation in a supplied role.
   return apiMutate<MadePersonalKeeper>(
     'POST',
     PERSONAL_KEEPERS_PATH,
-    { keeper_id: keeperId },
+    OCAML_BLANK_RE.test(instructions) ? { keeper_id: keeperId } : { keeper_id: keeperId, instructions },
     { signal, decode: (raw) => decodeMadePersonalKeeper(raw, keeperId) },
   )
 }

@@ -150,6 +150,27 @@ let path_for ~base_path ~engine_name =
   else Ok (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path engine_name)
 ;;
 
+(* An engine name comes from the authorization log. A link must not make
+   that name read a different Keeper's instructions into a person's chat. *)
+let read ~base_path path =
+  let failed reason = Error (Read_failed { path; reason }) in
+  match Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true ~ownership_root:base_path path with
+  | Error error -> failed (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> failed "no declaration"
+  | Ok (Some file) ->
+    (match Profile.materialization_defaults_of_content ~path file.content with
+     | Ok defaults -> Ok defaults
+     | Error error -> failed (Keeper_types_profile_toml.keeper_toml_error_kind_to_string error.kind))
+;;
+
+let instructions ~base_path ~engine_name =
+  let* path = path_for ~base_path ~engine_name:(Authz_types.Engine_name.to_string engine_name) in
+  let* defaults = read ~base_path path in
+  match defaults.instructions with
+  | Some text -> Ok text
+  | None -> Error (Read_failed { path; reason = "missing Keeper instructions" })
+;;
+
 let make_directory path =
   let failed reason = Error (Write_failed { path; reason }) in
   match Fs_compat.mkdir_p (Filename.dirname path) with
@@ -190,9 +211,8 @@ let has_the_choice_of { choice; loaded; content = _ } (held : Profile.keeper_pro
 let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence.config_revision) =
   match observed.manifest with
   | Persistence.Sha256 (_ : string) ->
-    (match Profile.load_keeper_profile_defaults_result_for_base_path ~base_path engine_name with
-     | Error error ->
-       Error (Read_failed { path; reason = Profile.keeper_toml_load_error_to_string error })
+    (match read ~base_path path with
+     | Error _ as error -> error
      | Ok held when has_the_choice_of declaration held -> Ok Already_present
      | Ok (_ : Profile.keeper_profile_defaults) -> Error (Other_values_present { path }))
   | Persistence.Missing ->

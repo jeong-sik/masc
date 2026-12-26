@@ -99,8 +99,10 @@ user = read()
 assert user["type"] == "user"
 content = user["message"]["content"]
 prompt = content if isinstance(content, str) else "".join(block.get("text", "") for block in content)
+path = Path(args[args.index("--append-system-prompt-file") + 1]) if "--append-system-prompt-file" in args else None
 Path(script + ".turn.json").write_text(json.dumps({"home": os.environ.get("CLAUDE_CONFIG_DIR"),
     "cwd": os.getcwd(), "args": args, "prompt": prompt, "environment": sorted(os.environ),
+    "instructions": path.read_text(encoding="utf-8") if path else None,
     "api_key": None if api_key is None else hashlib.blake2b(api_key.encode(), digest_size=32).hexdigest()}))
 if Path(script + ".fail").exists():
     sys.exit(1)
@@ -156,6 +158,7 @@ for line in sys.stdin:
             "requiresOpenaiAuth": True}})
     elif method == "thread/start":
         thread = request["params"]
+        Path(script + ".thread").touch()
         emit({"id": request["id"], "result": {"thread": {"id": "thread-1"}, "model": thread["model"]}})
     elif method == "turn/start":
         prompt = "".join(item.get("text", "") for item in request["params"]["input"])
@@ -421,34 +424,32 @@ let join_on_key zone ~name ~hex ~integration ~model =
   { person = { Login.zone; user_id; namespace }; account_id = Provider_account_id.to_string account }, runtime_id
 ;;
 
-(* The person makes a Keeper as the preview makes one, and gives it
-   [runtime] when there is one. [policy] is the id its policy gets, which no
-   other Keeper of the log may have. *)
-let keeper zone (who : someone) name ?(policy = "policy-" ^ name) ?runtime () =
+(* Make both the owner's record and its definition through the same request
+   the dashboard and MCP use. *)
+let keeper ~base_path zone (who : someone) name ?instructions ?runtime () =
   let keeper_id = get (Keeper_id.of_string name) in
-  let turn_scope =
-    { Authorization_scope.runtimes = Runtime_scope.all
-    ; channels = Channel_scope.only (Channel.Set.of_list Channel.[ Autonomous; Direct ])
-    ; allowed_effects = Effect_scope.all
-    }
+  let fields =
+    [ "keeper_id", `String name ]
+    @ Option.to_list (Option.map (fun text -> "instructions", `String text) instructions)
   in
-  (match
-     Authz_keeper.make
-       zone
-       ~user_id:who.person.user_id
-       ~keeper_id
-       ~turn_scope
-       ~draw:(fun () -> policy)
-       ~draw_engine_name:(fun () -> "kp-" ^ policy)
-   with
-   | Ok () -> ()
-   | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+  let made =
+    Auth_preview_keeper.make zone who.person.user_id ~base_path
+      ~body:(Yojson.Safe.to_string (`Assoc fields))
+  in
+  if R.status_code made.R.status <> 200 then Alcotest.fail made.R.body;
   match runtime with
   | None -> ()
   | Some runtime_id ->
     (match Authz_keeper.assign zone ~user_id:who.person.user_id ~keeper_id ~runtime_id with
      | Ok () -> ()
      | Error error -> Alcotest.fail (Authz_keeper.error_detail error))
+;;
+
+let engine_name (who : someone) name =
+  let state = (Z.snapshot who.person.zone).Z.state.Authz_state.keepers in
+  match Authz_keeper_state.find state ~owner:who.person.user_id (get (Keeper_id.of_string name)) with
+  | None -> Alcotest.fail "the Keeper was not made"
+  | Some entry -> Engine_name.to_string entry.engine_name
 ;;
 
 (* The answer of a turn of a conversation that the client ended without an
@@ -517,6 +518,19 @@ let valued prefix args =
 
 let new_session = valued "--session-id="
 let resumed_session = valued "--resume="
+
+let check_instructions launch expected =
+  let args = args_of launch in
+  Alcotest.(check bool) "the private file carries the owner's instructions" true
+    (String.ends_with ~suffix:expected (text_of launch "instructions"));
+  Alcotest.(check (option string)) "the client reads them even on resume"
+    (Some "off") (after "--system-prompt-snapshot" args);
+  Alcotest.(check (option string)) "the client keeps its own system prompt"
+    None (after "--system-prompt-file" args);
+  match after "--append-system-prompt-file" args with
+  | Some path -> Alcotest.(check bool) "the private file was removed" false (Sys.file_exists path)
+  | None -> Alcotest.fail "the client received no instructions file"
+;;
 
 (* The directory of the conversations of the person, and the rows of a file
    under it. *)
@@ -659,14 +673,17 @@ let test_turn () =
           join zone ~base_path ~name:"carol" ~hex:'c' ~integration:"codex"
             ~client:Runtime_setup_login_client.Codex ~model:"gpt-5.5"
         in
-        keeper zone alice "keeper-alice" ~runtime:alice_runtime ();
+        let keeper = keeper ~base_path in
+        let alice_role = "Compare every bid.\n가격은 원으로 적어 주세요." in
+        let bob_role = "Translate the first paragraph." in
+        keeper zone alice "keeper-alice" ~instructions:alice_role ~runtime:alice_runtime ();
         keeper zone alice "keeper-alice-second" ~runtime:alice_runtime ();
         keeper zone alice "keeper-alice-idle" ();
         keeper zone bob "keeper-bob" ~runtime:bob_runtime ();
         (* A Keeper name is a person's own: he has a Keeper of the name of
            hers (issue #51073). *)
-        keeper zone bob "keeper-alice" ~policy:"policy-bob-keeper-alice" ~runtime:bob_runtime ();
-        keeper zone carol "keeper-carol" ~runtime:carol_runtime ();
+        keeper zone bob "keeper-alice" ~instructions:bob_role ~runtime:bob_runtime ();
+        keeper zone carol "keeper-carol" ~instructions:"Review each draft." ~runtime:carol_runtime ();
         (match
            Access.publish
              (Access.Multi_account { zone; base_path; now = (fun () -> Float.of_int start_ms /. 1000.) })
@@ -879,6 +896,32 @@ let test_turn () =
           R.status_code answer.R.status, answer.R.body
         in
         let check_reply label expected actual = Alcotest.(check (pair int string)) label expected actual in
+        let engine = engine_name alice "keeper-alice" in
+        let definition = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path in
+        let path = definition engine in
+        let refused reason =
+          let status, failure = reply alice (body ~keeper:"keeper-alice" ~message:"unsent") in
+          Alcotest.(check int) reason 503 status;
+          Alcotest.(check string) "unreadable definitions use the server error code"
+            "server_unavailable"
+            Yojson.Safe.Util.(Yojson.Safe.from_string failure |> member "code" |> to_string);
+          Alcotest.(check bool) "the client received no message" false
+            (Sys.file_exists (claude ^ ".turn.json"));
+          let records = Conversation.root ~base_path ~namespace:alice.person.namespace in
+          let listed = get (Conversation.conversations records (get (Keeper_id.of_string "keeper-alice"))) in
+          Alcotest.(check bool) "the refusal opened no conversation" true (List.is_empty listed)
+        in
+        Sys.remove path;
+        refused "a missing definition cannot start a turn";
+        Unix.symlink (definition (engine_name bob "keeper-alice")) path;
+        refused "a link cannot substitute another owner's definition";
+        Sys.remove path;
+        Out_channel.with_open_bin path (fun out -> output_string out "[keeper]\ninstructions = \"\"\n");
+        refused "an invalid definition cannot start a turn";
+        Sys.remove path;
+        keeper zone alice "keeper-alice" ~instructions:alice_role ();
+        Alcotest.(check string) "repeating creation repairs the same Keeper" engine
+          (engine_name alice "keeper-alice");
         (* The person's Keeper answers on the home of their own account. *)
         let before_first_turn = Sse.current_id () in
         let first_reply =
@@ -903,7 +946,7 @@ let test_turn () =
           match delivery.Sse.payload with
           | `Assoc fields ->
             (match List.assoc_opt "type" fields, List.assoc_opt "name" fields with
-             | Some (`String event_type), Some (`String "kp-policy-keeper-alice") ->
+             | Some (`String event_type), Some (`String name) when String.equal name engine ->
                Some (event_type, fields)
              | _ -> None)
           | _ -> None
@@ -967,6 +1010,7 @@ let test_turn () =
           Yojson.Safe.Util.(Yojson.Safe.from_string (snd first_reply) |> member "turn_id" |> to_string)
         in
         let first = seen claude in
+        check_instructions first alice_role;
         let session =
           match new_session (args_of first), resumed_session (args_of first) with
           | Some session, None -> session
@@ -1002,6 +1046,7 @@ let test_turn () =
                 alice
                 (body ~keeper:"keeper-alice" ~message:"by token")));
         let second = seen claude in
+        check_instructions second alice_role;
         Alcotest.(check (pair (option string) (option string)))
           "the second turn resumes the session of the first"
           (None, Some session)
@@ -1104,9 +1149,17 @@ let test_turn () =
           "her Keeper with no Runtime"
           (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
-        (* The name she chose makes no folder, so a Keeper she made before
-           [base] was kept from new Keepers is still hers to ask. *)
-        keeper zone alice "base" ();
+        (* The owner has this id in the log. The create route refuses it
+           for a new Keeper, so seed the existing record directly. *)
+        (match
+           Authz_keeper.make zone ~user_id:alice.person.user_id
+             ~keeper_id:(get (Keeper_id.of_string "base"))
+             ~turn_scope:Authorization_scope.all
+             ~draw:(fun () -> "policy-base")
+             ~draw_engine_name:(fun () -> "kp-policy-base")
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
         check_reply
           "her Keeper of a name that no new Keeper can have"
           (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
@@ -1641,6 +1694,7 @@ let test_turn () =
             ~continued:false
             (reply bob (body ~keeper:"keeper-bob" ~message:"hi"))
         in
+        check_instructions (seen claude) Person_keeper_declaration.default_instructions;
         Alcotest.(check string) "on the home of his account" (home_of ~base_path bob) (text_of (seen claude) "home");
         (* Her turns above ran her Keeper of that name on her home. His Keeper
            of the same name runs on his Runtime and his home. *)
@@ -1658,6 +1712,7 @@ let test_turn () =
             (reply bob (body ~keeper:"keeper-alice" ~message:"his"))
         in
         let his = seen claude in
+        check_instructions his bob_role;
         Alcotest.(check (option string))
           "his turn resumes no session"
           None
@@ -2018,6 +2073,7 @@ let test_turn () =
                   ; "code", `String "native_tools_refused"
                   ]) )
           (reply carol (body ~keeper:"keeper-carol" ~message:"hello"));
+        Alcotest.(check bool) "Codex received no instructions" false (Sys.file_exists (codex ^ ".thread"));
         Alcotest.(check bool) "Codex ran no turn" false (Sys.file_exists (codex ^ ".turn.json"));
         (* A key account (RFC a-persons-api-key-is-their-own-provider-account
            3.3 to 3.5). Dave has no login: the record of his account says it

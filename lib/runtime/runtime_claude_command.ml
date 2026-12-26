@@ -19,11 +19,15 @@ let autocompact_window tokens =
          autocompact_window_floor_tokens)
 ;;
 
+type system_prompt =
+  | Replace_for_session of string
+  | Append_for_turn of string
+
 type config =
   { cli_path : string
   ; cwd : string
   ; model : string option
-  ; system_prompt : string option
+  ; system_prompt : system_prompt option
   ; admission_timeout_s : float
   ; native : Runtime_native_tools.posture
   ; output_schema : Yojson.Safe.t option
@@ -206,9 +210,14 @@ let takes_effort effort = Result.is_ok (reasoning_args (Some effort))
 
 let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id =
   let* reasoning_args = reasoning_args reasoning_effort in
-  let* system_prompt_args = match config.system_prompt, system_prompt_file with
-    | None, None -> Ok []
-    | Some _, Some path when String.trim path <> "" -> Ok ["--system-prompt-file"; path]
+  let* system_prompt_args, snapshot = match config.system_prompt, system_prompt_file with
+    | None, None -> Ok ([], "on")
+    | Some prompt, Some path when String.trim path <> "" ->
+      (match prompt with
+       (* The Keeper engine's resume omits context held in the session. *)
+       | Replace_for_session _ -> Ok ([ "--system-prompt-file"; path ], "on")
+       (* Even a conversation begun without instructions must read them on resume. *)
+       | Append_for_turn _ -> Ok ([ "--append-system-prompt-file"; path ], "off"))
     | Some _, None -> Error (Runtime_claude_error.Invalid_config "configured system prompt requires a prepared system_prompt_file")
     | None, Some _ -> Error (Runtime_claude_error.Invalid_config "system_prompt_file requires a configured system prompt")
     | Some _, Some _ -> Error (Runtime_claude_error.Invalid_config "system_prompt_file must not be empty")
@@ -217,11 +226,7 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
     [ config.cli_path; "--output-format"; "stream-json"; "--verbose"; "--include-partial-messages" ]
     (* System context is prepared before spawn; no prompt bytes enter argv. *)
     @ system_prompt_args
-    (* Pinned rather than left to the client's default: a Resume omits the
-       carried context the session already holds
-       ([Keeper_official_client_host.resume_prompt]), which is sound only while
-       the session keeps the system prompt it recorded at its first launch. *)
-    @ [ "--system-prompt-snapshot"; "on" ]
+    @ [ "--system-prompt-snapshot"; snapshot ]
     @ [ "--tools"
       ; Runtime_native_tools.claude_code_tools_arg
           ~mcp_resources:(config.mcp_servers <> [])

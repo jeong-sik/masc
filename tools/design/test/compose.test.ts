@@ -11,12 +11,14 @@ const made = (html: string, parts: Parts = {}) => compose({
 })
 /** What stands in the body of the page that leaves. */
 const body = (html: string, parts?: Parts) => /<body[^>]*>([^]*)<\/body>/.exec(made(html, parts).leaving(''))![1]!
+/** A drawing without what stands in it for whoever reads it: marks, and what each part was given. */
+const bare = (drawn: string) => drawn.replaceAll(/ data-design-\w+="[^"]*"/g, '')
 const marks = (html: string, parts?: Parts) => [...made(html, parts).drawn.matchAll(new RegExp(`<([\\w-]+)[^>]* ${MARK}="([^"]*)"`, 'g'))].map(([, tag, mark]) => `${tag} ${mark}`)
 
 test('what leaves is what was drawn, without the marks and under a rule of its own', () => {
   const { drawn, leaving } = made('<style>p{}</style><p data-n="7">하루 <day-card day="목">60개</day-card></p><pre>\n\n두 줄</pre>', { 'day-card': '<b>{day}</b><slot></slot>' })
   const RULE = /<head>\n<meta http-equiv="Content-Security-Policy" content="default-src 'none';[^"]*">/
-  assert.equal(leaving('').replace(RULE, '<head>'), drawn.replaceAll(new RegExp(` ${MARK}="[^"]*"`, 'g'), ''))
+  assert.equal(leaving('').replace(RULE, '<head>'), bare(drawn))
   assert.match(leaving(''), /<p data-n="7">/)
   assert.match(leaving('@font-face{}'), /<style data-from="fonts">@font-face\{\}<\/style>/)
 })
@@ -61,7 +63,7 @@ test('what a browser would move, and what is drawn nowhere, is told with its pla
 test('nothing that would run is drawn or leaves', () => {
   const { drawn, stilled } = made(`<head><meta http-equiv="refresh" content="0;url=about:blank"><script>1</script></head>
     <body onload="x"><noscript>없음</noscript><run-ner to=" java\nscript:x()"></run-ner><svg><script>2</script><a xlink:href="javascript:x"></a></svg><template><p>글</p></template></body>`, { 'run-ner': '<a href="{to}" onclick="x">가기</a>' })
-  assert.doesNotMatch(drawn, /script|refresh|onload|onclick|없음|template/)
+  assert.doesNotMatch(bare(drawn), /script|refresh|onload|onclick|없음|template/)
   for (const kind of ['script', 'refresh', 'noscript', 'template', 'onload', 'onclick', 'href']) assert.ok(stilled.some(told => told.includes(kind)), kind)
   const { drawn: framed, stilled: within } = made(`<iframe srcdoc="<p>글</p><script>1</script><iframe srcdoc='<b onclick=x>안</b>'></iframe>"></iframe><iframe srcdoc="<p>그대로"></iframe>`)
   assert.deepEqual(within, ['script in e1', 'onclick of b in iframe in e1'])

@@ -2,7 +2,7 @@
 // it carries, the parts it is built from, and the markup its author wrote. All
 // of it is one tree, and what is drawn is what leaves.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { type Expanded, expand, MARK, marksIn, type Part } from './expand.ts'
+import { type Expanded, expand, GIVEN, MARK, marksIn, OURS, type Part } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
 import { attributeOf, element, isElement, isText, nodesOf, pageOf, text, written } from './tree.ts'
 
@@ -124,7 +124,7 @@ function picture(page: Tree.Document, assets: ReadonlyMap<string, Asset>): strin
   const missing = new Set<string>()
   const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const a = assets.get(name); if (!a) missing.add(name); return a ? dataUrl(a.type, a.data) : whole })
   for (const node of nodesOf(page)) {
-    if (isElement(node)) node.attrs = node.attrs.map(a => ({ ...a, value: filled(a.value) }))
+    if (isElement(node)) node.attrs = node.attrs.map(a => (a.name === GIVEN ? a : { ...a, value: filled(a.value) }))
     if (isStyles(node)) node.value = filled(node.value)
   }
   return [...missing]
@@ -148,7 +148,7 @@ export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
   page.childNodes = page.childNodes.filter(n => n.nodeName !== '#documentType')
 
   const misplaced = misplacedIn(page), missing = picture(page, assets), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
-  for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith('data-design-'))
+  for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it asks for is refused one by one, so that its author can hear of it.
   head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
   return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, stilled, missing }

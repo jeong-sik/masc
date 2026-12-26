@@ -8,8 +8,12 @@ import { attributeOf, isElement, isPlain, isText, nodesOf, partOf } from './tree
 
 export interface Part { readonly name: string; readonly html: string }
 
-/** Holds the mark of an element in the page that is drawn. */
-export const MARK = 'data-design-mark'
+/** What a page says of its elements while it is drawn stands under names that begin so. */
+export const OURS = 'data-design-'
+/** Holds the mark of an element. */
+export const MARK = `${OURS}mark`
+/** The outermost elements of a part also say which parts draw them, the outer one first, and what the inner one was given there. */
+export const OF = `${OURS}of`, GIVEN = `${OURS}given`
 
 /** What was written in a part that has no place for it. */
 export interface Unplaced { readonly at: string; readonly part: string; readonly slot: string }
@@ -33,7 +37,13 @@ interface Scope {
   /** The parts that it is in, the outer one first and its own last. */
   readonly within: readonly string[]
   /** What the place gives the part. Nobody gives the sheet anything. A place inside a drawing has no mark. */
-  readonly given: { readonly mark: string | undefined; readonly attrs: Tree.Element['attrs']; readonly slots: ReadonlyMap<string, readonly Standing[]> } | undefined
+  readonly given: {
+    readonly mark: string | undefined; readonly attrs: Tree.Element['attrs']; readonly slots: ReadonlyMap<string, readonly Standing[]>
+    /** The part, after those that it is the outermost element of. */
+    readonly of: string
+    /** Its attributes, and its words under an empty name, as JSON. */
+    readonly said: string
+  } | undefined
 }
 interface Standing {
   readonly node: Tree.ChildNode
@@ -86,12 +96,13 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
     if (given && isPlain(node) && node.tagName === 'style') continue
     const own = scope.marks.get(node.sourceCodeLocation?.startOffset ?? -1), mark = outer ?? (given ? given.mark && own && `${given.mark}/${own}` : own)
     // An attribute that is one hole, and is given nothing, is not there.
-    const attrs = node.attrs.flatMap(a => { const value = fill(a.value, scope); return a.name === MARK || (slotted && a.name === 'slot') || (!value && given && ONE_HOLE.test(a.value)) ? [] : [{ ...a, value }] })
+    const attrs = node.attrs.flatMap(a => { const value = fill(a.value, scope); return a.name.startsWith(OURS) || (slotted && a.name === 'slot') || (!value && given && ONE_HOLE.test(a.value)) ? [] : [{ ...a, value }] })
     const name = node.tagName, part = isPlain(node) ? parts.get(name) : undefined
     if (!part) {
       if (isPlain(node) && name.includes('-')) unknown.add(name)
       else if (parts.has(name)) inDrawing.add(name)
-      const made: Tree.Element = { ...node, attrs: mark ? [...attrs, { name: MARK, value: mark }] : attrs, childNodes: [], parentNode: into }
+      const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }, { name: GIVEN, value: given.said }] : [])] : []
+      const made: Tree.Element = { ...node, attrs: [...attrs, ...ours], childNodes: [], parentNode: into }
       into.childNodes.push(made)
       go(node.childNodes.map(child => ({ node: child, scope })), made)
     } else if (scope.within.includes(name)) circular.add(name)
@@ -99,7 +110,9 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       const slots = new Map([...Map.groupBy(node.childNodes.flatMap(child => goes(child, scope)), g => g.to)].map(([to, all]) => [to, all.map(g => g.standing)]))
       for (const [slot, all] of slots) if (!part.slots.has(slot) && all.some(says)) unplaced.push({ at: mark ?? name, part: name, slot })
       used.add(name)
-      go(part.tree.childNodes.map(child => ({ node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark, attrs, slots } }, mark })), into)
+      const words = [...slots.values()].flat().map(g => (isText(g.node) ? fill(g.node.value, g.scope) : '')).join(' ').replace(/\s+/g, ' ').trim()
+      const said = JSON.stringify(Object.fromEntries([...attrs.map(a => [a.name, a.value] as const), ...(words ? [['', words] as const] : [])]))
+      go(part.tree.childNodes.map(child => ({ node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark, attrs, slots, of: outer && given ? `${given.of} ${name}` : name, said } }, mark })), into)
     }
   }
   return {

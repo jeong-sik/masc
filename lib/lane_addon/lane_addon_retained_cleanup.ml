@@ -47,8 +47,9 @@ type detach_outcome =
   | Started      (* forked; its result is published later *)
   | Finished of Lifecycle.state
 
-let historical_detach ~sw ?(wait = false) m fields =
-  let* id = Lane_addon_json.text fields "instance_id" in
+let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_binding.retained_binding) =
+  let fields = binding.Lane_addon_retained_binding.binding_fields in
+  let id = binding.Lane_addon_retained_binding.instance_id in
   let* previous = Lane_addon_retained_binding.lifecycle_of_fields fields in
   let writer = Option.value ~default:default_cleanup_writer (Eio.Fiber.get cleanup_writer_key) in
   match Hashtbl.find_opt m.Lane_addon_instance.recovering id with
@@ -63,16 +64,13 @@ let historical_detach ~sw ?(wait = false) m fields =
   | None when Lane_addon_instance.is_detached previous -> Ok (`Assoc fields, Already_detached)
   | None | Some (Lane_addon_instance.Cleanup_request_failed _ | Lane_addon_instance.Cleanup_unconfirmed _) ->
     let* authority,resource = Lane_addon_retained_binding.retained_execution fields in
-    let* seq = match List.assoc_opt "observation_seq" fields with
-      | Some (`Int n) when n >= 0 -> Ok n
-      | _ -> Error "missing persisted observation sequence" in
     let* package = match List.assoc_opt "package" fields with
       | Some json -> Lane_addon_json.object_ json | None -> Error "missing persisted package" in
-    let* run_id = Lane_addon_json.text fields "run_id" in
+    let run_id = binding.Lane_addon_retained_binding.run_id in
     let* retained_runtime = Lane_addon_retained_binding.retained_runtime package in
     let* package_id = Lane_addon_json.text package "id" in
     let* package_revision = Lane_addon_json.text package "revision" in
-    let* configuration = Lane_addon_retained_binding.configuration_of_fields fields in
+    let configuration = binding.Lane_addon_retained_binding.binding_owner in
     let* state_storage = match List.assoc_opt "state_storage" package with
       | None | Some (`String "ephemeral") -> Ok Ephemeral
       | Some (`String "persistent") -> Ok Persistent
@@ -113,7 +111,7 @@ let historical_detach ~sw ?(wait = false) m fields =
         | Ok release -> Lifecycle.Detached release | Error failure -> Lane_addon_retained_binding.failed_after fields failure in
       finished := Some state;
       let terminal =
-        if Lane_addon_instance.leaves_no_record ~seq ~resource state
+        if Lane_addon_instance.leaves_no_record ~seq:binding.Lane_addon_retained_binding.committed ~resource state
         then None else Some (Lane_addon_retained_binding.replace_state fields state) in
       let publication = {fields;terminal;Lane_addon_instance.terminal_state=state} in
       (* Event publication can yield. The cleanup result already exists, so
@@ -160,7 +158,8 @@ let retain_unconfirmed m args =
     | Some (Lane_addon_instance.Cleaning _ | Lane_addon_instance.Publishing_cleanup _ | Lane_addon_instance.Cleanup_commit_failed _) ->
         refused "cleanup of this instance is in progress; repeat once it ends"
     | None | Some (Lane_addon_instance.Cleanup_request_failed _ | Lane_addon_instance.Cleanup_unconfirmed _) ->
-    let* fields = Lane_addon_inventory.persisted_binding m id in
+    let* binding = Lane_addon_inventory.persisted_binding m id in
+    let fields = binding.Lane_addon_retained_binding.binding_fields in
     let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields fields) in
     let* failed = match state with
       | Lifecycle.Failed ({cause = Lifecycle.Cleanup_unconfirmed _; _} as failed) -> Ok failed
@@ -174,8 +173,7 @@ let retain_unconfirmed m args =
       | Some (Lifecycle.Native_admission {installation_id}) -> Ok installation_id
       | None | Some (Lifecycle.Container_authority _) ->
           refused "only a native instance can be retained; a container's engine confirms its absence" in
-    let* configuration = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
-    let expected = match configuration with Some owner -> owner.Lane_addon_retained_binding.id | None -> id in
+    let expected = match binding.Lane_addon_retained_binding.binding_owner with Some owner -> owner.Lane_addon_retained_binding.id | None -> id in
     let* () = if installation_id = expected then Ok ()
       else Error (Lane_addon_operation.Runtime_failed "native installation authority mismatch") in
     (* Checked before anything is written: [native_retain] answers with this

@@ -467,6 +467,7 @@ let binding ~id shape =
   let common =
     [ "instance_id", `String id; "incarnation", `String id; "run_id", `String "dos-counter"
     ; "addon_id", `String "dos-world"; "title", `String "DOS"; "revision", `String "1"
+    ; "package", `Assoc ["resources", `Assoc ["max_reply_bytes", `Int 4096]]
     ; "observation_seq", `Int 0 ] in
   let owner =
     `Assoc ["id", `String "dos-counter"; "source_path", `String "/declarations/dos-counter.toml"

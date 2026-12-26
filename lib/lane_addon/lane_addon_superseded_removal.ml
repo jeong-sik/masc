@@ -16,22 +16,23 @@ let superseded_count ~now ~(held : Lane_addon_inventory.held) (reading : Lane_ad
    the instances this process held after it. *)
 type superseded_removal = { bindings : string list; folders : Lane_addon_store.instance_folder list }
 let no_removal = { bindings = []; folders = [] }
+(* The instances of the readable bindings that stay. *)
+let kept_instances ~eligible (reading : Lane_addon_retained_binding.retained_reading) =
+  let leaving = Hashtbl.create (List.length eligible) in
+  List.iter (fun id -> Hashtbl.replace leaving id ()) eligible;
+  List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
+    let id = binding.Lane_addon_retained_binding.instance_id in
+    if Hashtbl.mem leaving id then None else Some id) reading.Lane_addon_retained_binding.readable
 let superseded_removal ~(held : Lane_addon_inventory.held) ~folders ~(reading : Lane_addon_retained_binding.retained_reading) (count : Lane_addon_superseded.count) =
-  let leaving = Hashtbl.create (List.length count.eligible) in
-  List.iter (fun id -> Hashtbl.replace leaving id ()) count.eligible;
-  let kept = List.fold_left (fun kept (binding : Lane_addon_retained_binding.retained_binding) ->
-    match kept, Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
-    | Some ids, Ok id -> Some (if Hashtbl.mem leaving id then ids else id :: ids)
-    | Some _, Error _ | None, (Ok _ | Error _) -> None) (Some []) reading.Lane_addon_retained_binding.readable in
   let named = List.fold_left (fun named fault ->
     match named, fault.Lane_addon_retained_binding.fault_instance with
     | Some ids, Some id -> Some (id :: ids)
     | Some _, None | None, (Some _ | None) -> None) (Some []) reading.Lane_addon_retained_binding.faults in
-  let claims = match kept, named with
-    | Some kept, Some named ->
-        Lane_addon_superseded.Claimed (kept @ named
+  let claims = match named with
+    | Some named ->
+        Lane_addon_superseded.Claimed (kept_instances ~eligible:count.eligible reading @ named
           @ String_set.elements held.running @ String_set.elements held.recovering)
-    | None, (Some _ | None) | Some _, None -> Lane_addon_superseded.Unattributed in
+    | None -> Lane_addon_superseded.Unattributed in
   { bindings = count.eligible;
     folders = Lane_addon_superseded.unclaimed ~folder_key:Lane_addon_store.instance_folder_key
       ~instance_key:Lane_addon_store.instance_key claims folders }
@@ -100,10 +101,4 @@ let superseded_reading ~config = Eio_context.run_on_owner_domain (fun () ->
   let held = Lane_addon_inventory.held m and now = Time_compat.now () in
   Ok (Lane_addon_instance.offload (fun () ->
     let eligible = (superseded_count ~now ~held reading).Lane_addon_superseded.eligible in
-    let leaving = Hashtbl.create (List.length eligible) in
-    List.iter (fun id -> Hashtbl.replace leaving id ()) eligible;
-    let kept = List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
-      match Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
-      | Ok id when not (Hashtbl.mem leaving id) -> Some id
-      | Ok _ | Error _ -> None) reading.Lane_addon_retained_binding.readable in
-    { root = Lane_addon_store.root m.Lane_addon_instance.store; eligible; kept })))
+    { root = Lane_addon_store.root m.Lane_addon_instance.store; eligible; kept = kept_instances ~eligible reading })))

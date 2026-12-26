@@ -5,8 +5,8 @@
     once, on the thread that read them, and the owner domain is handed what is
     left to decide. *)
 
-type record = Lane_addon_retained_binding.configuration_owner * (string * Yojson.Safe.t) list
-(** A readable record that names its declaration, and its fields. *)
+type record = Lane_addon_retained_binding.configuration_owner * Lane_addon_retained_binding.retained_binding
+(** The declaration a readable record names, and the record. *)
 
 type t = {
   removal : Lane_addon_superseded_removal.superseded_removal;
@@ -40,8 +40,8 @@ val of_declaration : Lane_addon_instance.manager -> t -> string -> record list
     run now. One that ran at the reading and has ended since is among them: who
     may read what it leaves is in its record, though its state is an old one. *)
 
-val ended_beside : Lane_addon_instance.manager -> t -> (string * Yojson.Safe.t) list -> bool
-(** Whether the worker or the cleanup of this record ended while the store was
-    read or since. The record may then hold a state from before that end, and
+val ended_beside : Lane_addon_instance.manager -> t -> string -> bool
+(** Whether the worker or the cleanup of this instance ended while the store
+    was read or since. Its record may then hold a state from before that end, and
     cleaning it up again would write that state over the outcome. The next
     pass reads the outcome. *)

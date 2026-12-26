@@ -12,7 +12,7 @@ type detach_outcome =
 
 val historical_detach :
   sw:Eio.Switch.t -> ?wait:bool -> Lane_addon_instance.manager ->
-  (string * Yojson.Safe.t) list -> (Yojson.Safe.t * detach_outcome, string) result
+  Lane_addon_retained_binding.retained_binding -> (Yojson.Safe.t * detach_outcome, string) result
 
 val retain_unconfirmed :
   Lane_addon_instance.manager -> (string * Yojson.Safe.t) list ->

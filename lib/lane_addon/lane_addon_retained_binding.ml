@@ -43,6 +43,10 @@ let retained_fault_message = function
   | Source_access_invalid -> "retained binding source access is missing or unrecognized"
 type retained_binding = {
   binding_fields : (string * Yojson.Safe.t) list;
+  instance_id : string;
+  run_id : string;
+  committed : int;
+  max_reply_bytes : int;
   read_visibility : Lane_addon_visibility.visibility;
   binding_owner : configuration_owner option;
   superseded : (Lane_addon_visibility.visibility, runtime option) Lane_addon_superseded.binding;
@@ -138,12 +142,10 @@ let owner_of_fields fields = match configuration_of_fields fields with
 let fault_of_fields fields reason = { fault_instance = Result.to_option (Lane_addon_json.text fields "instance_id");
   fault_owner = owner_of_fields fields; fault_fields = fields; fault_reason = reason }
 (* One retained binding as RFC-0497 section 4.1 reads it. *)
-let superseded_binding fields ~visibility ~(owner : configuration_owner option) =
-  let identity = match Lane_addon_json.text fields "instance_id" with
-    | Error _ -> Lane_addon_superseded.Unminted
-    | Ok instance_id -> (match Random_id.uuid_v7_time_ms instance_id with
-        | Ok minted_ms -> Lane_addon_superseded.Minted { instance_id; minted_ms }
-        | Error _ -> Lane_addon_superseded.Unminted) in
+let superseded_binding fields ~instance_id ~visibility ~(owner : configuration_owner option) =
+  let identity = match Random_id.uuid_v7_time_ms instance_id with
+    | Ok minted_ms -> Lane_addon_superseded.Minted { instance_id; minted_ms }
+    | Error _ -> Lane_addon_superseded.Unminted in
   let release = match lifecycle_of_fields fields with
     | Ok (Lifecycle.Detached (Lifecycle.Never_created | Lifecycle.Released _ | Lifecycle.Native_released _)) ->
         Lane_addon_superseded.Released
@@ -165,39 +167,36 @@ let superseded_binding fields ~visibility ~(owner : configuration_owner option) 
     owner = Option.map (fun (o : configuration_owner) ->
       { Lane_addon_superseded.id = o.id; source_path = o.source_path; revision = o.revision }) owner;
     visibility }
-let parse_retained_binding = function
-  | `Assoc fields ->
-      (match read_authority fields with
-       | Error reason -> Error (fault_of_fields fields reason)
-       | Ok read_visibility ->
-           (match configuration_of_fields fields with
-            | Error detail -> Error (fault_of_fields fields (Record_invalid detail))
-            | Ok binding_owner ->
-                (match lifecycle_of_fields fields, retained_execution fields with
-                 | Error detail, _ | _, Error detail -> Error (fault_of_fields fields (Record_invalid detail))
-                 | Ok _, Ok _ -> Ok { binding_fields = fields; read_visibility; binding_owner;
-                     superseded = superseded_binding fields ~visibility:read_visibility ~owner:binding_owner })))
-  | _ -> Error { fault_instance = None; fault_owner = Owner_unreadable; fault_fields = [];
-      fault_reason = Record_invalid "expected an object" }
-(* The reads [read_retained_bindings] makes of one record (the store's sequence
-   read, then [parse_retained_binding]), judged the way configuration
-   application judges a fault: a record that names its declaration and is
-   detached holds nothing anyone waits on, so it is kept as evidence and refuses
-   nothing. *)
-let check_retained_binding json =
-  let fault = match Lane_addon_store.binding_sequence json, json with
-    | Error detail, `Assoc fields -> Some (fault_of_fields fields (Record_invalid detail))
-    | Error detail, _ -> Some { fault_instance = None; fault_owner = Owner_unreadable; fault_fields = [];
-        fault_reason = Record_invalid detail }
-    | Ok _, _ -> Result.fold ~ok:(fun _ -> None) ~error:Option.some (parse_retained_binding json) in
-  match fault with
-  | None -> Ok ()
-  | Some fault when owner_is_terminal fault.fault_owner fault.fault_fields -> Ok ()
-  | Some fault -> Error (retained_fault_message fault.fault_reason)
+let unattributed reason = { fault_instance = None; fault_owner = Owner_unreadable;
+  fault_fields = []; fault_reason = reason }
+(* The one reader of a saved record. A record that lacks what a reading of its
+   evidence needs is a fault here, so no reader behind this meets it. *)
+let parse_retained_binding json =
+  match Lane_addon_store.binding_sequence json, json with
+  | Error detail, `Assoc fields -> Error (fault_of_fields fields (Record_invalid detail))
+  | Error detail, _ -> Error (unattributed (Record_invalid detail))
+  | Ok (_, committed, fields), _ ->
+      let fault result = Result.map_error (fault_of_fields fields) result in
+      let invalid result = fault (Result.map_error (fun detail -> Record_invalid detail) result) in
+      let* read_visibility = fault (read_authority fields) in
+      (* The store takes any string for an id; a blank one names no instance. *)
+      let* instance_id = invalid (Lane_addon_json.text fields "instance_id") in
+      let* binding_owner = invalid (configuration_of_fields fields) in
+      let* (_ : Lifecycle.state) = invalid (lifecycle_of_fields fields) in
+      let* (_ : Lifecycle.authority option * Lifecycle.resource option) = invalid (retained_execution fields) in
+      let* run_id = invalid (Lane_addon_json.text fields "run_id") in
+      let* max_reply_bytes = invalid (Lane_addon_store.binding_reply_limit fields) in
+      Ok { binding_fields = fields; instance_id; run_id; committed; max_reply_bytes; read_visibility; binding_owner;
+        superseded = superseded_binding fields ~instance_id ~visibility:read_visibility ~owner:binding_owner }
+(* Judged the way configuration application judges a fault: a record that names
+   its declaration and is detached holds nothing anyone waits on, so it is kept
+   as evidence and refuses nothing. *)
+let check_retained_binding json = match parse_retained_binding json with
+  | Ok (_ : retained_binding) -> Ok ()
+  | Error fault when owner_is_terminal fault.fault_owner fault.fault_fields -> Ok ()
+  | Error fault -> Error (retained_fault_message fault.fault_reason)
 let fault_of_unreadable (unreadable : Lane_addon_store.unreadable_binding) =
   let located = unreadable.path ^ ": " ^ unreadable.detail in
-  let unattributed reason = { fault_instance = None; fault_owner = Owner_unreadable;
-    fault_fields = []; fault_reason = reason } in
   match unreadable.contents with
   | Some (`Assoc fields) -> fault_of_fields fields (Record_invalid located)
   | Some _ -> unattributed (Record_invalid located)

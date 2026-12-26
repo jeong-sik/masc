@@ -121,10 +121,9 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
         let* visibility, installation = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
           | Some e -> Ok (e.Lane_addon_instance.visibility, Lane_addon_instance.installation_name e)
           | None ->
-              let* fields = Lane_addon_inventory.persisted_binding m id in
-              let* visibility = Lane_addon_operation.runtime_result (Lane_addon_visibility.visibility_of_fields fields) in
-              let* configuration = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
-              Ok (visibility, Lane_addon_instance.name_installation ~instance_id:id configuration) in
+              let* binding = Lane_addon_inventory.persisted_binding m id in
+              Ok (binding.Lane_addon_retained_binding.read_visibility,
+                Lane_addon_instance.name_installation ~instance_id:id binding.Lane_addon_retained_binding.binding_owner) in
         let* () = Lane_addon_visibility.require_visibility_for_caller
           ~access ~keeper_caller ~scope visibility in
         Ok [installation] in
@@ -185,11 +184,11 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
         | Preserve_only | To_broadcast -> Ok ()
       in
       let freeze_with_visibility () =
-        let* binding = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
-          | Some e -> Ok (Lane_addon_instance.entry_json e)
-          | None -> Result.map (fun fields -> `Assoc fields) (Lane_addon_inventory.persisted_binding m id) in
-        let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ binding) in
-        let* visibility = Lane_addon_operation.runtime_result (Lane_addon_visibility.visibility_of_fields fields) in
+        let* binding, visibility = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
+          | Some e -> Ok (Lane_addon_instance.entry_json e, e.Lane_addon_instance.visibility)
+          | None ->
+              let* binding = Lane_addon_inventory.persisted_binding m id in
+              Ok (`Assoc binding.Lane_addon_retained_binding.binding_fields, binding.Lane_addon_retained_binding.read_visibility) in
         let* () =
           Lane_addon_visibility.require_visibility_for_caller
             ~access
@@ -385,10 +384,9 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
           `Assoc (fields @ ["declaration", Lane_addon_declaration_files.declaration_outcome_json outcome]) in
         match Hashtbl.find_opt m.Lane_addon_instance.entries id with
         | None ->
-            let* fields = Lane_addon_inventory.persisted_binding m id in
-            let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields fields) in
-            let* owner = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
-            let removing = match state, owner with
+            let* binding = Lane_addon_inventory.persisted_binding m id in
+            let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields binding.Lane_addon_retained_binding.binding_fields) in
+            let removing = match state, binding.Lane_addon_retained_binding.binding_owner with
               | (Lifecycle.Detached _, None) | (Lifecycle.Attached, None) | (Lifecycle.Observing, None)
               | (Lifecycle.Failed _, None) | (Lifecycle.Detaching _, None) -> Lane_addon_declaration_files.Leave_declaration Lane_addon_declaration_files.Not_declared
               | (Lifecycle.Detached _, Some _) -> Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Instance_already_detached)
@@ -399,7 +397,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
                   if another_owner then Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Applied_by_another_instance)
                   else Lane_addon_declaration_files.Remove_declaration owner in
             let* () = match removing with Lane_addon_declaration_files.Leave_declaration _ -> Ok () | Lane_addon_declaration_files.Remove_declaration owner -> check owner in
-            let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m fields) in
+            let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m binding) in
             let remove_declaration () = match removing with
               | Lane_addon_declaration_files.Leave_declaration untouched -> Ok untouched | Lane_addon_declaration_files.Remove_declaration owner -> remove owner in
             (match outcome with

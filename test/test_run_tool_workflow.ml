@@ -93,7 +93,7 @@ let test_init_metadata_failure_is_not_success () =
     (call config "masc_run_init" [ "task_id", `String task ]);
   check bool "unwritable metadata target is preserved" true (Sys.is_directory run_path);
   let plan_path = Filename.concat (Filename.dirname run_path) "plan.md" in
-  check bool "partial initialization is not called pre-effect" true (Sys.file_exists plan_path)
+  check bool "an unreadable target is not treated as an empty run" false (Sys.file_exists plan_path)
 
 let test_plan_metadata_failure_preserves_partial_effect () =
   with_workspace @@ fun config ->
@@ -103,6 +103,9 @@ let test_plan_metadata_failure_preserves_partial_effect () =
   let previous_record = Fs_compat.load_file run_path in
   let directory = Filename.dirname run_path in
   let plan_path = Filename.concat directory "plan.md" in
+  (* Keep the archive writable. Fail specifically at publication of the
+     new head, after the prior record and the local copy have been written. *)
+  Workspace_utils.mkdir_p (Filename.concat directory "revisions");
   Unix.chmod directory 0o555;
   Fun.protect ~finally:(fun () -> Unix.chmod directory 0o700) (fun () ->
     (* Existing plan.md remains writable, but creating an atomic metadata
@@ -115,7 +118,13 @@ let test_plan_metadata_failure_preserves_partial_effect () =
     check string "metadata retains the previous committed record" previous_record
       (Fs_compat.load_file run_path);
     check string "written plan is retained as a partial effect" "replacement"
-      (Fs_compat.load_file plan_path))
+      (Fs_compat.load_file plan_path);
+    let actual = require_success (call config "masc_run_get" [ "task_id", `String task ]) in
+    let open Yojson.Safe.Util in
+    check int "the visible revision did not move" 0 (actual |> member "run" |> member "revision" |> to_int);
+    check string "an uncommitted projection is not returned" "" (actual |> member "plan" |> to_string);
+    require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect
+      (call config "masc_run_get" ["task_id", `String task; "revision", `Int 1]))
 
 let test_memory_commit_survives_metadata_mirror_failure () =
   with_workspace ~memory:true @@ fun config ->
@@ -153,17 +162,13 @@ let write_runs config count =
     let task_id = Printf.sprintf "task-%03d" i in
     (* A higher number was updated later. *)
     let updated_at = Printf.sprintf "2026-01-01T00:%02d:%02dZ" (i / 60) (i mod 60) in
-    match
-      Masc.Run_eio.write_run config
-        { Masc.Run_eio.task_id
-        ; agent_name = None
-        ; plan = "plan text of " ^ task_id
-        ; created_at = "2026-01-01T00:00:00Z"
-        ; updated_at
-        }
-    with
-    | Ok () -> ()
-    | Error e -> fail (Masc.Run_eio.error_to_string e)
+    let record = `Assoc [
+      "task_id", `String task_id; "agent_name", `Null;
+      "plan", `String ("plan text of " ^ task_id);
+      "created_at", `String "2026-01-01T00:00:00Z"; "updated_at", `String updated_at ] in
+    match Workspace_utils.write_json_commit_result config (Masc.Run_eio.run_json_path config task_id) record with
+    | Ok _ -> ()
+    | Error detail -> fail detail
   done
 
 let rows_of data =
@@ -245,7 +250,81 @@ let test_traversal_task_id_is_rejected () =
   check bool "escaped directory was not created" false
     (Sys.file_exists (Filename.concat (Masc.Workspace.masc_dir config) "escaped"))
 
+let test_revisions memory () =
+  with_workspace ~memory @@ fun config ->
+  let open Yojson.Safe.Util in
+  let task = "task-revisions" in
+  let fields = ["task_id", `String task] in
+  let invoke name args = call config name (fields @ args) in
+  let get number = require_success (invoke "masc_run_get" ["revision", `Int number]) in
+  let plan text () =
+    let saved = require_success (invoke "masc_run_plan" ["plan", `String text]) in
+    saved |> member "revision" |> to_int, text in
+  let check_saved number text =
+    let snapshot = get number in
+    let record = member "run" snapshot in
+    check int "the requested revision" number (member "revision" record |> to_int);
+    check string "the selected plan" text (member "plan" snapshot |> to_string);
+    check string "metadata and content belong to the same write" text (member "plan" record |> to_string) in
+  let refuse name args =
+    require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect (invoke name args) in
+  List.iter (fun n -> refuse "masc_run_get" ["revision", n])
+    [`Int 0; `Int (-1); `Null; `String "1"; `Float 1.0];
+  let path = Masc.Run_eio.run_json_path config task in
+  check bool "reading history does not create the run" false (Sys.file_exists path);
+  let initial = require_success (invoke "masc_run_get" []) in
+  check int "default get initializes once" 0 (initial |> member "run" |> member "revision" |> to_int);
+  refuse "masc_run_plan" [];
+  refuse "masc_run_plan" ["plan", `Null];
+  let left, right = Eio.Fiber.pair (plan "left") (plan "right") in
+  let a, b = if fst left < fst right then left, right else right, left in
+  check (pair int int) "no lost concurrent update" (1, 2) (fst a, fst b);
+  check_saved 0 "";
+  List.iter (fun (number, text) -> check_saved number text) [a; b];
+  Fs_compat.save_file (Filename.concat (Filename.dirname path) "plan.md") "outside edit";
+  let latest = require_success (invoke "masc_run_get" []) in
+  check string "the mirror cannot override the latest plan" (snd b) (member "plan" latest |> to_string);
+  let same, _ = plan (snd b) () in
+  check int "an identical submission has its own revision" 3 same;
+  ignore (require_success (invoke "masc_run_init" ["agent_name", `String "next"]));
+  check_saved 4 "";
+  check_saved 3 (snd b);
+  let listing = require_success (call config "masc_run_list" []) in
+  check int "one task, not one row per revision" 1 (member "count" listing |> to_int);
+  check int "the current number is discoverable" 4 (member "runs" listing |> index 0 |> member "revision" |> to_int);
+  refuse "masc_run_get" ["revision", `Int 5]
+
+let test_archive_failure () =
+  with_workspace @@ fun config ->
+  let task = "task-archive" in
+  let run = Masc.Run_eio.run_json_path config task in
+  let revisions = Filename.concat (Filename.dirname run) "revisions" in
+  let invoke name args = call config name (("task_id", `String task) :: args) in
+  let save plan = invoke "masc_run_plan" ["plan", `String plan] in
+  ignore (require_success (invoke "masc_run_init" []));
+  ignore (require_success (save "first"));
+  Workspace_utils.mkdir_p (Filename.concat revisions "1.json");
+  require_failure Tool_result.Runtime_failure Tool_result.Effect_outcome_unknown (save "second");
+  let open Yojson.Safe.Util in
+  let latest = require_success (invoke "masc_run_get" []) in
+  check string "the archive failed before publishing" "first" (member "plan" latest |> to_string);
+  check int "the head did not advance" 1 (member "run" latest |> member "revision" |> to_int);
+  let first = Filename.concat revisions "0.json" in
+  let read_initial () = invoke "masc_run_get" ["revision", `Int 0] in
+  let refused () =
+    require_failure Tool_result.Runtime_failure Tool_result.Proven_pre_effect (read_initial ()) in
+  Fs_compat.save_file first (Fs_compat.load_file run);
+  refused ();
+  ignore (require_success (call config "masc_run_init" ["task_id", `String "other"]));
+  Fs_compat.save_file first (Fs_compat.load_file (Masc.Run_eio.run_json_path config "other"));
+  refused ();
+  Fs_compat.save_file first "{}";
+  refused ()
+
 let () = run "Run tool workflow" [ "plan", [
+  test_case "file revisions survive handoff and concurrent saves" `Quick (test_revisions false);
+  test_case "memory revisions survive handoff and concurrent saves" `Quick (test_revisions true);
+  test_case "archive failure, wrong snapshot and wrong task" `Quick test_archive_failure;
   test_case "missing init then successful plan readback" `Quick test_initialize_after_missing_plan;
   test_case "invalid stored record remains a runtime failure" `Quick test_invalid_record_is_not_a_missing_precondition;
   test_case "storage failure remains uncertain" `Quick test_storage_failure_does_not_claim_pre_effect;

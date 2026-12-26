@@ -3,15 +3,17 @@
     Synchronous filesystem operations, except that {!list} waits for its
     pool job. Per task, the following files live under the run directory:
 
-    - [run.json]       — metadata ({!run_record} serialised)
-    - [plan.md]        — planning document *)
+    - [run.json] — current committed plan and metadata
+    - [revisions/<number>.json] — individual earlier records
+    - [plan.md] — a local copy which can differ after a failed write *)
 
 (** {1 Types} *)
 
-type run_record = {
+type run_record = private {
   task_id : string;
   agent_name : string option;
   plan : string;
+  previous_revision : int option;
   created_at : string;
   updated_at : string;
 }
@@ -19,15 +21,16 @@ type run_record = {
 type error =
   | Invalid_task_id of { task_id : string; detail : string }
   | Missing_run of { task_id : string; path : string }
+  | Missing_revision of { task_id : string; revision : int }
   | Invalid_run of { task_id : string; path : string }
   | Storage_failure of string
 
 val error_to_string : error -> string
 
-(** {1 JSON serde}
+(** {1 Tool responses} *)
 
-    [_to_json] always succeeds; [_of_json] returns [None] on missing
-    required fields (logs via [Log.Misc.error]). *)
+val revision : run_record -> int
+(** Zero for the initial record. Every committed update advances by one. *)
 
 val run_record_to_json : run_record -> Yojson.Safe.t
 
@@ -39,11 +42,9 @@ type run_listing = {
 }
 
 (** [{"count": total, "shown": n, "runs": [...]}]. A row is the record without
-    its plan text: [task_id], [agent_name] (string or null), [plan_bytes] (the
+    its plan text: [task_id], [revision], [agent_name] (string or null), [plan_bytes] (the
     plan's length, 0 when none was written), [created_at], [updated_at]. *)
 val run_listing_to_json : run_listing -> Yojson.Safe.t
-
-val run_record_of_json : Yojson.Safe.t -> run_record option
 
 (** {1 Path builders} *)
 
@@ -55,21 +56,16 @@ val run_json_path : Workspace_utils.config -> string -> string
     under one per-[run.json] file lock, so concurrent fibers do not lose
     one another's writes. *)
 
-val write_run : Workspace_utils.config -> run_record -> (unit, error) result
-(** An authoritative metadata write failure is returned to the caller.
-    A committed Memory backend value remains successful if only its local
-    filesystem mirror fails; that mirror failure is logged separately. *)
-
 val read_run :
   Workspace_utils.config -> string -> (run_record, error) result
 
-(** [init config ~task_id ~agent_name] creates the run directory,
-    a default [plan.md], and writes an initial [run.json]. *)
+(** [init config ~task_id ~agent_name] starts a blank plan.
+    An existing plan remains addressable at its previous number. *)
 val init :
   Workspace_utils.config ->
   task_id:string ->
   agent_name:string option ->
-  (run_record, string) result
+  (run_record, error) result
 
 (** File-locked read-modify-write on [run.json]. [Missing_run] requires
     initializing the run first; it does not create a record or plan. *)
@@ -82,12 +78,14 @@ val update_plan :
 (** {1 Queries} *)
 
 (** Bundle {!run_record} + plan text into a single JSON object.
-    Creates the run scaffold first when [run.json] is missing. *)
+    Omit [revision] to read or create the current run. An explicit
+    [revision] reads only that snapshot and never initializes the task. *)
 val get :
   ?agent_name:string ->
+  ?revision:int ->
   Workspace_utils.config ->
   task_id:string ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, error) result
 
 (** The [limit] most recently updated runs under {!runs_dir}, newest first,
     and how many runs there are. A run whose [updated_at] does not parse comes

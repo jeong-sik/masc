@@ -17,7 +17,8 @@ export interface Shot {
 
 export interface DraftPromise {
   readonly text: string
-  readonly verdict: 'kept' | 'broken' | 'not_measured'
+  /** For `not_measured` there was nothing to measure, and for `not_comparable` the numbers say nothing. */
+  readonly verdict: 'kept' | 'broken' | 'not_measured' | 'not_comparable'
   readonly say: string
 }
 
@@ -31,7 +32,8 @@ export interface Draft {
   readonly note: string
   readonly who: string
   readonly at: number
-  readonly state: 'drawn' | 'drawing' | 'not_drawn'
+  /** `not_drawn` was tried in vain. `never_drawn` waits until a Keeper looks at the draft. */
+  readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
   readonly why?: string
   readonly shots: readonly Shot[]
   readonly faults: number
@@ -104,13 +106,13 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   note: Schema.String,
   who: Schema.String,
   at: Seconds,
-  state: Schema.Literal('drawn', 'drawing', 'not_drawn'),
+  state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
   why: Schema.optional(Schema.String),
   shots: Schema.Array(ShotShape),
   faults: Schema.NonNegativeInt,
   report: Schema.Array(Schema.String),
   promises: Schema.Array(Schema.Struct({
-    text: Schema.String, verdict: Schema.Literal('kept', 'broken', 'not_measured'), say: Schema.String,
+    text: Schema.String, verdict: Schema.Literal('kept', 'broken', 'not_measured', 'not_comparable'), say: Schema.String,
   })),
 })
 

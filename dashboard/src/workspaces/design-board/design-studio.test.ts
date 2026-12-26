@@ -13,6 +13,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { readLaneAddons } from '../runtime/addon-address'
 import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
+import type { Draft } from './design-answers'
 import { DesignBoard } from './design-board'
 
 const originalFetch = globalThis.fetch
@@ -82,6 +83,15 @@ it('finds the worker when its start invalidates the plugin list', async () => {
   act(() => { resourceCache.invalidateTopic('lane_addon') })
   await screen.findByText('어느 쪽이 가게 앞 같으세요?')
   expect(new Set(meantFor)).toEqual(new Set(['2']))
+})
+
+it.each<[string, Partial<Draft>]>([
+  ['was never drawn', { state: 'never_drawn', why: 'Keeper가 이 시안을 다시 보면 그립니다.' }],
+  ['has a promise that cannot be judged', { promises: [{ text: 'sizes <= 4', verdict: 'not_comparable', say: '' }] }],
+])('shows the question that waits when the last draft %s', async (_what, last) => {
+  studio = designStudio({ designs: [{ ...bread, drafts: [aDraft(3, [], last), ...drafts] }], installation: board })
+  openBoard()
+  await screen.findByText('어느 쪽이 가게 앞 같으세요?')
 })
 
 it('stays while the worker is only starting again, closes when uninstalled, and reads only the new worker after reinstalling', async () => {

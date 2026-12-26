@@ -19,6 +19,7 @@ import { tar } from './src/carry/tar.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
+import { PAGE } from './src/difference/causes.ts'
 import { differ } from './src/difference/differ.ts'
 import { told } from './src/difference/told.ts'
 import { findBrowser } from './src/find-browser.ts'
@@ -144,7 +145,7 @@ interface Version { readonly draft: Draft; readonly marks: Answers['edit']['mark
 async function versionOf(draft: Draft, change: string): Promise<Version> {
   const foundation = values.after ? await decidedAt(values.after) : draft.foundation, [was, is] = [draft.foundation?.values, foundation?.values]
   const names = [...new Set([...was?.keys() ?? [], ...is?.keys() ?? []])].filter(name => was?.get(name)?.text !== is?.get(name)?.text)
-  if (!change.startsWith('[')) return { draft: { ...draft, html: await readFile(change, 'utf8'), foundation }, marks: undefined, edited: [...names, 'page'] }
+  if (!change.startsWith('[')) return { draft: { ...draft, html: await readFile(change, 'utf8'), foundation }, marks: undefined, edited: [...names, PAGE] }
   const done = edit(draft.html, draft.parts.map(({ name, html }) => ({ name, text: html })), editsIn(change))
   if (!done.ok) return stop(`change ${done.edit + 1}: ${done.why}`)
   const { sheet, parts, marks, edited } = done.value

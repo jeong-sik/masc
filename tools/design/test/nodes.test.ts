@@ -113,7 +113,7 @@ test('what was written is told as the difference will name it', () => {
   assert.deepEqual(made({ old: '<p>하루 <b>60</b>개만', new: '<p>하루 <b>48</b>개만' }).edited, [markOf('b')])
   assert.deepEqual(made({ in: p, old: '<br>', new: ' ' }).edited, [p])
   assert.deepEqual(made({ old: 'var(--ink)', new: 'red' }).edited, ['<style>'])
-  assert.deepEqual(made({ old: '<main>', new: '<body class="dark"><main>' }).edited, ['page'])
+  assert.deepEqual(made({ old: '<main>', new: '<body class="dark"><main>' }).edited, ['<page>'])
   // Marks after the change, and before it for what is gone.
   const all = made({ in: p, old: '60', new: '48' }, { move: p, where: 'first', of: markOf('main') }, { remove: thursday! }, { put: '<li>일', where: 'last', of: markOf('ul') })
   assert.deepEqual(all.edited, ['e2', 'e3', 'e8', `was ${thursday}`])

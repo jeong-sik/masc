@@ -25,8 +25,8 @@ export interface RuleChange {
   readonly sets: readonly { readonly property: string; readonly was: string | undefined; readonly is: string | undefined }[]
 }
 
-/** What the rules of a sheet are called, since they have no mark. Those of a part are called by its name. */
-export const STYLES = '<style>', PAGE = 'page'
+/** What the rules of a sheet and the page itself are called, since they have no mark. What stands in a part is called by its name. No name of a foundation looks like these. */
+export const STYLES = '<style>', PAGE = '<page>'
 export const partKey = (part: string): string => `<${part}>`
 
 /** The properties that are asked for. An answer is kept by the function itself, so the same question comes with the same one. */

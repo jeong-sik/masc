@@ -3,6 +3,7 @@
 // Nothing is written into the sheet for this, so what its author remembers of
 // it stays true. A change touches the letters it names and no others.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { PAGE, partKey, STYLES } from './difference/causes.ts'
 import { matched } from './difference/match.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
@@ -251,7 +252,7 @@ export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { 
  *
  * `edited` names what `differ` will call what was written here: an element by
  * its mark after the change, `was e12` for one that is gone, `<style>` for the
- * style sheets of the sheet, `<day-row>` for a part, and `page` for the page's
+ * style sheets of the sheet, `<day-row>` for a part, and `<page>` for the page's
  * own markup, such as its body tag.
  */
 export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[]): Edited {
@@ -274,10 +275,10 @@ export function edit(sheet: string, parts: readonly { readonly name: string; rea
   return { ok: true, value: {
     sheet: last.source, parts: parts.map(({ name }) => ({ name, text: texts.get(name)!.source })), marks,
     edited: [
-      ...(wrote.get('') === writes.get('') ? [] : ['page']), ...(styles(first) === styles(last) ? [] : ['<style>']),
+      ...(wrote.get('') === writes.get('') ? [] : [PAGE]), ...(styles(first) === styles(last) ? [] : [STYLES]),
       ...all.map(e => e.mark).filter(mark => { const before = was.get(mark); return before === undefined || moved.has(before) || wrote.get(before) !== writes.get(mark) }),
       ...first.left.filter(e => !left.has(e.mark)).map(e => `was ${e.mark}`),
-      ...touched.flatMap(([, { part }]) => (part === undefined ? [] : [`<${part}>`])),
+      ...touched.flatMap(([, { part }]) => (part === undefined ? [] : [partKey(part)])),
     ],
   } }
 }

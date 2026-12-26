@@ -31,7 +31,7 @@ async function studio(t: TestContext, { html, foundation, parts = {} }: Page, fr
       const next: Draft = { ...first, sheet: await kept.put(change.html ?? made.sheet), parts: await keep(made.parts), ...(change.foundation ? await decided(change.foundation) : {}) }
       const { changes, same } = await told({ ask: 'differ', before, after: await factsOf(next), ...(typed ? {} : { marks: made.marks }) })
       const names = next.order.filter(name => { const [was, is] = [first, next].map(d => d.foundation?.lines.find(l => l.key === name)?.text); return was !== is })
-      return { changes, same, ...sorted([...names, ...(typed ? ['page'] : made.edited)], changes) }
+      return { changes, same, ...sorted([...names, ...(typed ? ['<page>'] : made.edited)], changes) }
     },
   }
 }
@@ -121,7 +121,7 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
   })
 })
 
-const SPACES = 'foundation list\ncolour\n  line = #2a1c12\nspace\n  day = 60px\n  gap = 8px\nmotion\n  slow = 200ms'
+const SPACES = 'foundation list\ncolour\n  line = #2a1c12\nspace\n  page = 24px\n  day = 60px\n  gap = 8px\nmotion\n  slow = 200ms'
 /** Two days with their prices below each other. A part draws the second one. */
 const LIST: Page = {
   foundation: SPACES,
@@ -142,6 +142,8 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     { edits: [{ in: 'day-row', old: 'margin-left:8px', new: 'margin-left:30px' }] },
     // Its colour and its time are others, too, but neither moves a price.
     { foundation: SPACES.replace('#2a1c12', '#b3401a').replace('200ms', '300ms'), edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
+    // The foundation has a name that is called page, which is not the page that was typed anew.
+    { html: LIST.html.replace('margin:0}', 'margin:0} p:first-child span{position:relative;left:20px}') },
     // Other words in the price that stayed are no reason for the other one to leave.
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:last-child span{position:relative;left:20px}' }, { in: 'e4', old: '4,000', new: '4,100' }] },
   ]
@@ -183,7 +185,7 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   const SHOP = '<main><p hidden>Sold out</p><h1>Slow bread</h1><p>Open on Thursday</p><aside>Since 1987</aside></main>'
   const { after } = await studio(t, { html: SHOP }, ['390'])
   /** How many are still there, of how many, and how many are new. */
-  const counted = async (html: string) => (await after({ html })).asked.flatMap(c => (c.key === 'page' ? c.say.match(/\d+/g) ?? [] : []))
+  const counted = async (html: string) => (await after({ html })).asked.flatMap(c => (c.key === '<page>' ? c.say.match(/\d+/g) ?? [] : []))
   assert.deepEqual(await counted(SHOP.replace('Thursday', 'Friday')), ['4', '4', '0'])
   assert.deepEqual(await counted(SHOP.replace('<aside>Since 1987</aside>', '<nav>Rye</nav><footer>Fig</footer>')), ['3', '4', '2'])
 })

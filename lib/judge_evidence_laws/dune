@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for what a judge is shown of the calls that ended
+;; before the one it judges (proofs/judge_evidence/JudgeEvidenceLaws.v).
+
+(library
+ (name masc_judge_evidence_laws)
+ (public_name masc.judge_evidence_laws)
+ (wrapped false))

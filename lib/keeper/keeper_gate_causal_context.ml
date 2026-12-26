@@ -98,43 +98,45 @@ let as_shown ~secrets text =
   |> head_and_tail
 ;;
 
-(* The newest results that can be shown. The others are given up when a later
-   call ends, so a turn of many calls does not hold every text it read. A result
-   without room ends the walk, and so does one given up before: everything
-   behind it is older. *)
-let rec hold_newest room = function
-  | [] -> []
-  | { returned = Left_out (_ : int); _ } :: _ as older -> older
-  | ({ returned = Held text; _ } as call) :: older ->
-    let bytes = String.length text in
-    let shown_bytes = Int.min bytes one_result_bytes in
-    if shown_bytes <= room
-    then call :: hold_newest (room - shown_bytes) older
-    else { call with returned = Left_out bytes } :: hold_newest 0 older
+let after_result room call =
+  match call.returned with
+  | Left_out (_ : int) -> None
+  | Held text ->
+    let shown_bytes = Int.min (String.length text) one_result_bytes in
+    if shown_bytes <= room then Some (room - shown_bytes) else None
+;;
+
+let without_text call =
+  match call.returned with
+  | Left_out (_ : int) -> call
+  | Held text -> { call with returned = Left_out (String.length text) }
+;;
+
+(* A result without room is dropped when a later call ends, so a turn of many calls
+   does not hold every text it read. No question changes by that
+   ([proofs/judge_evidence]). *)
+let hold_newest calls =
+  Judge_evidence_laws.held after_result without_text returned_budget_bytes calls
 ;;
 
 let rec record t call =
   let current = Atomic.get t.completed_rev in
-  let next = hold_newest returned_budget_bytes (call :: current) in
+  let next = hold_newest (call :: current) in
   if not (Atomic.compare_and_set t.completed_rev current next) then record t call
 ;;
 
-(* [completed_rev] is newest-first, which is already the order the budget wants,
-   so the walk consumes it directly and prepending each kept call rebuilds call
-   order without a second pass. A call larger than the remaining budget stops
-   the walk instead of being skipped over: everything behind it is older, so
-   continuing would hand the judge an older-but-smaller call while hiding the
-   newer one it depends on. *)
+(* A call larger than the remaining budget stops the walk instead of being skipped
+   over: everything behind it is older, so continuing would hand the judge an
+   older-but-smaller call while hiding the newer one it depends on. *)
 let completed_calls_within_budget newest_first =
-  let rec take budget kept = function
-    | [] -> kept, 0
-    | call :: older ->
-      let size = bytes_of call in
-      if size > budget
-      then kept, List.length older + 1
-      else take (budget - size) (call :: kept) older
+  let after_call room call =
+    let left = room - bytes_of call in
+    if left < 0 then None else Some left
   in
-  take evidence_budget_bytes [] newest_first
+  let shown, rest =
+    Judge_evidence_laws.newest_that_fit after_call evidence_budget_bytes newest_first
+  in
+  List.rev shown, List.length rest
 ;;
 
 (* A call takes the calls that ended before it. They are written out only if that

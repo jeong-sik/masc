@@ -95,6 +95,7 @@ proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	
 proofs/radio_web	MascRadioWeb	RadioWebLaws.v	radio_web_laws	lib/radio_web_laws	23
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	22
 proofs/slack_audience	MascSlackAudience	SlackAudienceLaws.v	slack_audience_laws	lib/slack_audience_laws	5
+proofs/judge_evidence	MascJudgeEvidence	JudgeEvidenceLaws.v	judge_evidence_laws	lib/judge_evidence_laws	6
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8

@@ -141,10 +141,15 @@ export async function checkClosedRound(ask: LaneAddonAskRow) {
     if (reply.ok && reply.value.state === 'answered') {
       forgetDraft(ask)
       showRecorded(ask, reply.value.address)
+    } else if (!reply.ok) {
+      change(ask, { sending: false, error: reply.error.message })
     } else {
-      change(ask, { sending: false, error: reply.ok
-        ? '확인할 수 있는 풀이가 없습니다. 질문이 철회됐거나 출제 워커가 멈췄을 수 있습니다.'
-        : reply.error.message })
+      const error = reply.value.state === 'open'
+        ? '아직 답이 기록되지 않았습니다. 질문을 다시 읽고 초안을 확인한 뒤 제출하세요.'
+        : reply.value.state === 'withdrawn'
+          ? '확인할 수 있는 풀이가 없습니다. 질문이 철회됐습니다.'
+          : '확인할 수 있는 풀이가 없습니다. 질문 기록을 찾지 못했습니다.'
+      change(ask, { sending: false, error })
     }
   })
 }

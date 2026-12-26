@@ -376,6 +376,41 @@ describe('an operator in another workspace tab', () => {
     expect(progressOf(decoded).draft.size).toBe(0)
   })
 
+  it('keeps an unrecorded draft until the list recovers and the operator resubmits', async () => {
+    open = [{ ...quiz, questions: [quiz.questions[1]] }]
+    const ids = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id }
+    record = () => {
+      nextList = Promise.resolve(json({ message: 'question list unavailable' }, 500))
+      resolved = { ...ids, study: null, resolution: { state: 'open' } }
+      return json({ message: 'connection lost' }, 503)
+    }
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const dialog = within(await view.findByRole('dialog'))
+    const submit = () => dialog.getByRole<HTMLButtonElement>('button', { name: '제출하고 풀이 보기' })
+    fireEvent.input(dialog.getByRole('textbox'), { target: { value: '기록 대기 중인 답' } })
+    fireEvent.click(submit())
+    await dialog.findByText(/아직 답이 기록되지 않았습니다/)
+    expect(submit().disabled).toBe(true)
+    expect(sent).toHaveLength(1)
+    expect(reads).toBe(0)
+    nextList = null
+    fireEvent.click(dialog.getByRole('button', { name: '다시 읽기' }))
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('기록 대기 중인 답')
+    expect(sent).toHaveLength(1)
+    record = () => {
+      open = []
+      graded = true
+      return json({ ...ids, recorded: true, answer_count: 1, told: null })
+    }
+    fireEvent.click(submit())
+    await view.findByRole('status', { name: '이번 회차' })
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect(progressOf(decoded).draft.size).toBe(0)
+  })
+
   it('confirms one recorded answer while the list and the grading worker are unavailable', async () => {
     open = [{ ...quiz, questions: [quiz.questions[1]] }]
     const receipt = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, resolution: { state: 'answered' } }

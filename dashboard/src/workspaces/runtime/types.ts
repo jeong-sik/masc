@@ -497,7 +497,7 @@ export interface LaneAddonReadingSpec {
   readonly path: readonly string[]
   readonly label: string
   readonly unit: string | null
-  readonly format: 'text' | 'number' | 'boolean' | 'json'
+  readonly format: 'text' | 'number' | 'boolean' | 'json' | 'url'
 }
 
 export interface LaneAddonInstanceRow {
@@ -588,6 +588,8 @@ export interface LaneAddonDeclaration {
   readonly source_revision: string | null
   /** Revision of the worker inputs this declaration asks for (id, run, package, binding); null when the server sends none. */
   readonly desired_revision: string | null
+  /** The declaration revision this worker is actually running. */
+  readonly applied_revision?: string | null
   readonly application: LaneAddonApplication
   readonly title: string | null
   /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */

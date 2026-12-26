@@ -187,6 +187,7 @@ function mapConfiguration(
       instance_id: d.instanceId ?? null,
       source_revision: d.sourceRevision ?? null,
       desired_revision: d.desiredRevision ?? null,
+      applied_revision: d.appliedRevision ?? null,
       application: mapApplication(d.application),
       title: d.title ?? null,
       ui_category: mapUiCategory(d.uiCategory),

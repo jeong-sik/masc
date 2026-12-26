@@ -215,7 +215,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
     if (status.asks.kind === 'ok') {
       compare('asks', asks.map((item) => askWaiting(item, observedAt)))
     }
-    if (canManageWorkspaceContent(authSession.value) && installations.kind === 'value' && !installations.stale) {
+    if (canManageWorkspaceContent(authSession.peek()) && installations.kind === 'value' && !installations.stale) {
       compare('addon_asks', installations.data.asks.map(installationWaiting))
     }
     if (status.gate.kind === 'ok') {

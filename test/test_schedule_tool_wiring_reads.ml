@@ -315,6 +315,7 @@ let test_lane_schedules_follow_installation_visibility () =
           , Lane_addon_retained_binding.configuration_owner_json
               { id = installation_id; source_path = installation_id ^ ".toml"; revision = "1" } )
         ; "visibility", Lane_addon_visibility.visibility_to_json visibility
+        ; "binding", `Assoc []
         ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
         ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
         ; "execution_authority", `Null

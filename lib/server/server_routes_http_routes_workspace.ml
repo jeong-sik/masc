@@ -47,11 +47,11 @@ let workspace_or_default ?(warn_on_failure = true) ~site ~path ~default f =
 
    Without a keeper name (or with an empty / whitespace-only one) the
    project root is used. With a name, [lookup_keeper_tree] says where the
-   keeper's tree is if the keeper meta is known. A host tree is used when
-   [exists_dir] finds its playground directory on disk; a sandbox tree is
-   read in the sandbox whatever the host directory holds. Failures fall
-   back to the project root so the IDE always renders something and never
-   depends on disk state to draw a tree.
+   keeper's tree is if the caller may open the keeper and its meta is known.
+   A host tree is used when [exists_dir] finds its playground directory on
+   disk; a sandbox tree is read in the sandbox whatever the host directory
+   holds. Any other name keeps the project root as its base, and the routes
+   refuse its tag before they read anything there.
 
    This split keeps the side-effecting wiring (state -> config,
    Keeper_meta_store.read_meta, Sys.file_exists / Sys.is_directory) at the
@@ -125,15 +125,24 @@ let resolve_workspace_base ~state ~uri =
     | Ok repo -> Some (Repo_store.local_path ~base_path:project_base repo)
     | Error _ -> None
   in
+  (* The caller is judged before the Keeper's metadata is read, for the scope
+     that reads a sandbox; a PAT holds it only with [Manage_own_keeper]. A
+     refused caller gets the answer of a name no Keeper has, so the answer does
+     not say whether the Keeper exists. *)
   let lookup_keeper_tree name =
-    match Keeper_meta_store.read_effective_meta config name with
-    | Ok (Some m) ->
-      let host_root = Keeper_sandbox.host_root_abs_of_meta ~config m in
-      Some
-        (match Keeper_types_profile_sandbox.tree_location_of_profile m.sandbox_profile with
-         | Keeper_types_profile_sandbox.Shared_mount -> Host_tree host_root
-         | Keeper_types_profile_sandbox.Endpoint_owned -> Sandbox_tree host_root)
-    | Ok (None) | Error _ -> None
+    match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; state = authz }
+      when Server_auth_context.can_read_keeper_sandbox ~state:authz caller ~keeper:name
+           && Keeper_access.pat_allows_keeper_mutation caller ->
+      (match Keeper_meta_store.read_effective_meta config name with
+       | Ok (Some m) ->
+         let host_root = Keeper_sandbox.host_root_abs_of_meta ~config m in
+         Some
+           (match Keeper_types_profile_sandbox.tree_location_of_profile m.sandbox_profile with
+            | Keeper_types_profile_sandbox.Shared_mount -> Host_tree host_root
+            | Keeper_types_profile_sandbox.Endpoint_owned -> Sandbox_tree host_root)
+       | Ok (None) | Error _ -> None)
+    | Some (_ : Server_auth_context.caller_context) | None -> None
   in
   let exists_dir = Fs_compat.is_directory in
   classify_workspace_query

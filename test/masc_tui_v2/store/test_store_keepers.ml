@@ -1463,6 +1463,14 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     { m_addons with runtime }
   in
   let both = with_inbox sample_inst [addon_ask; other_ask] in
+  let member = { both with auth_session = Rbac.worker_session } in
+  let action, effects = Update.step ~now:t0 member (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "reading a shared question leaves the member's installation action available"
+    true (Option.is_none action.ask_modal && effects = []
+          && match action.inline_modal with
+             | Some { kind = Nav.Addon_act_form { instance_id; _ }; _ } ->
+                 String.equal instance_id sample_inst.instance_id
+             | _ -> false);
   let oldest, _ = Update.step ~now:t0 both (Msg.Key_event (key (Keymap.Input.Function 7))) in
   let local, _ = Update.step ~now:t0 both (Msg.Key_event (char_key "c")) in
   Alcotest.(check bool) "F7 takes the oldest question and c takes the selected installation" true

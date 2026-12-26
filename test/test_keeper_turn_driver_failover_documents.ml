@@ -1244,44 +1244,51 @@ let test_h5_request_reads_non_pdf_documents_on_a_document_runtime () =
         Alcotest.(check (list (pair string int))) "one document is read" ["document", 1] counts
       | [] | _ :: _ :: _ -> Alcotest.fail "preparation must be observed once")
 
-let test_h5_selected_goal_image_shares_one_captured_reading () =
+let test_h5_selected_goal_images_share_readings_by_source () =
   let base_path = h5_fresh_dir () in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
       let runtime = Option.get (Runtime.get_runtime_by_id "primary.text_model") in
-      let goal_image = Agent_core.Types.Image { media_type="image/png";
-        source=stored_source ~media_type:"image/png" "\x89PNG\r\n\x1a\ncurrent goal image fixture bytes" } in
-      let other_image = Agent_core.Types.Image { media_type="image/png";
-        source=stored_source ~media_type:"image/png" "\x89PNG\r\n\x1a\nanother retained image" } in
-      let history = message ~role:Agent_core.Types.User [goal_image; other_image] in
-      let goal = message ~role:Agent_core.Types.User [goal_image] in
-      let calls = ref 0 in
-      let prepare = Media.prepare_request ~eager_images:[goal_image]
+      let image bytes =
+        let media_type = "image/png" in
+        Agent_core.Types.Image {media_type; source=stored_source ~media_type bytes} in
+      let first = "\x89PNG\r\n\x1a\nfirst photo" and second = "\x89PNG\r\n\x1a\nsecond photo" in
+      let old = image "\x89PNG\r\n\x1a\nhistory only" in
+      let history = message ~role:Agent_core.Types.User [image first; old] in
+      let attachments = [image first; image second; image first] in
+      let goal = message ~role:Agent_core.Types.User attachments in
+      let first_reading = "Order 413" and second_reading = "Order 952" in
+      let calls = ref [] in
+      let prepare = Media.prepare_request ~eager_images:attachments
         ~on_prepared:(fun ~required:_ ~projected:_ -> ())
         ~prepare_media:(h5_preparer ~read:h5_reader_forbidden ())
         ~project_images:(Masc.Keeper_vision_ingest.For_testing.fallback_projector
           ~base_path ~media_store:test_media_store ~keeper_name:"selected-goal-image"
-          ~read:(fun ~exclude_runtime_ids:_ (_ : Masc.Keeper_vision_tool.readable_image) ->
-            incr calls; Some (Ok "captured goal image description")) ()) runtime in
+          ~read:(fun ~exclude_runtime_ids:_ (source : Masc.Keeper_vision_tool.readable_image) ->
+            calls := source.bytes :: !calls;
+            Some (Ok (if String.equal source.bytes first then first_reading else second_reading))) ()) runtime in
       let project = match prepare [history; goal] with
         | Ok project -> project
         | Error error -> Alcotest.fail (Agent_core.Error.to_string error) in
       let projected = match project [history; goal] with
         | Ok projected -> projected
         | Error error -> Alcotest.fail (Agent_core.Error.to_string error) in
-      Alcotest.(check int) "same goal source in history and goal invokes vision once" 1 !calls;
+      Alcotest.(check (list string)) "reads only distinct current inputs" [first; second] (List.rev !calls);
       (match projected with
        | [{content=[Agent_core.Types.Text historical; Agent_core.Types.Text other]; _};
-          {content=[Agent_core.Types.Text current]; _}] ->
+          {content=[Agent_core.Types.Text current; Agent_core.Types.Text next; repeated]; _}] ->
          Alcotest.(check string) "same image source shares the prepared reading" current historical;
-         Alcotest.(check bool) "current goal image remains eagerly described" true
-           (contains ~needle:"captured goal image description" current);
+         Alcotest.(check bool) "duplicate input keeps its own reading" true
+           (repeated = Agent_core.Types.Text current);
+         Alcotest.(check bool) "the reply model gets both readings in input order" true
+           (contains ~needle:first_reading current && contains ~needle:second_reading next);
          Alcotest.(check bool) "different historical image stays unread" true
-           (not (contains ~needle:"captured goal image description" other))
+           (not (contains ~needle:first_reading other || contains ~needle:second_reading other))
        | _ -> Alcotest.fail "selected image projection changed message structure");
       Alcotest.(check bool) "repeated prefix check keeps the same image bytes" true
         (project [history; goal] = Ok projected);
-      Alcotest.(check int) "prefix reconstruction performs no vision call" 1 !calls))
+      Alcotest.(check (list string)) "prefix reconstruction performs no vision call"
+        [first; second] (List.rev !calls)))
 
 (* Per-attempt image projection: one image turn projected for the text-only
    candidate retains image references in the goal and the history and records
@@ -1974,8 +1981,8 @@ let suites =
             "H5 selected projection counts are observed once" `Quick
             test_h5_selected_projection_counts_are_observed_once
       ; Alcotest.test_case
-            "H5 selected goal image shares one captured reading" `Quick
-            test_h5_selected_goal_image_shares_one_captured_reading
+            "H5 projects every selected goal image and shares readings by source" `Quick
+            test_h5_selected_goal_images_share_readings_by_source
       ; Alcotest.test_case
             "H5 non-PDF documents are read on a document runtime" `Quick
             test_h5_non_pdf_documents_are_read_on_a_document_runtime

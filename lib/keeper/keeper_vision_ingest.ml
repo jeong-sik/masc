@@ -33,7 +33,6 @@ let image_store_failed_placeholder ~reason =
   Printf.sprintf "[image — could not store for delegation: %s]" reason
 ;;
 
-let max_eager_reads_per_turn = 1
 let max_read_text_bytes = 4000
 
 let string_of_mode = function
@@ -102,13 +101,11 @@ type ok_reason =
   | Stored
   | Eager_read
   | Stored_unread
-  | Eager_budget_exhausted
 
 let ok_reason_to_string = function
   | Stored -> "stored"
   | Eager_read -> "eager_read"
   | Stored_unread -> "stored_unread"
-  | Eager_budget_exhausted -> "eager_budget_exhausted"
 ;;
 
 let record_eviction ?base_path ~keeper_name ~mode ~(result : eviction_result) ~reason () =
@@ -247,7 +244,7 @@ let judged_image bytes =
 
 (* Replace one stored image with a text placeholder: its bytes go to the
    per-Keeper artifact store and the placeholder names their handle. *)
-let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~eager_budget ~media_type stored =
+let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~media_type stored =
   match media_store.Agent_core.History.get stored with
   | Error
       ( Agent_core.History.Store_failed _ | Missing_bytes _ | Digest_mismatch _
@@ -281,12 +278,8 @@ let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~eager_b
              record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
              Agent_core.Types.Text
                (image_unread_placeholder ~handle ~media_type ~reason:"not read")
-           | Eager when !eager_budget > 0 ->
-             (* An interrupted provider read has no result to cache or
-                charge. Leave the allowance available for its retry. *)
-             let outcome = read image in
-             decr eager_budget;
-             (match outcome with
+           | Eager ->
+             (match read image with
               | Some (Ok read_text) ->
                 record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_read ();
                 Agent_core.Types.Text
@@ -304,14 +297,7 @@ let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~eager_b
                   (image_unread_placeholder
                      ~handle
                      ~media_type
-                     ~reason:"not yet read"))
-           | Eager ->
-             record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_budget_exhausted ();
-             Agent_core.Types.Text
-               (image_unread_placeholder
-                  ~handle
-                  ~media_type
-                  ~reason:"not read"))))
+                     ~reason:"not yet read")))))
 ;;
 
 (* Masc Board p-67dd816b: an official-client tool
@@ -379,8 +365,10 @@ type image_projection =
   }
 
 let fallback_projector_with_read ?base_path ?(exclude_runtime_ids = []) ~media_store ~read ~keeper_name () =
+  (* The caller identifies current inputs with Eager. Share the outcome for
+     each such source, without letting a previous read consume another's turn.
+     A cancelled read never reaches the cache. *)
   let cached = Hashtbl.create 8 in
-  let eager_budget = ref max_eager_reads_per_turn in
   let project_image ~mode block =
     match Hashtbl.find_opt cached (mode, block) with
     | Some projected -> projected
@@ -398,7 +386,7 @@ let fallback_projector_with_read ?base_path ?(exclude_runtime_ids = []) ~media_s
         | Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored } ->
           evict_stored_image ?base_path ~media_store
             ~read:(read ~exclude_runtime_ids)
-            ~mode ~keeper_name ~eager_budget ~media_type stored
+            ~mode ~keeper_name ~media_type stored
         | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
         | Agent_core.Types.ReasoningDetails _ | Agent_core.Types.RedactedThinking _
         | Agent_core.Types.ToolUse _ | Agent_core.Types.ToolReference _ | Agent_core.Types.ToolResult _

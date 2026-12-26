@@ -1898,7 +1898,7 @@ type guest_before_start =
   | No_guest
   | Stopped_guest of after_docker_start
 
-let start_with_guest_not_up ?(start_fails = false) guest =
+let start_with_guest_not_up ?(start_fails = false) ?(retry = false) guest =
   with_fake_docker fake_docker_guest_not_up_script @@ fun () ->
   setup ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~config ~meta ~playground ->
@@ -1924,9 +1924,16 @@ let start_with_guest_not_up ?(start_fails = false) guest =
   let runtime =
     Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "fixture:guest-not-up") ()
   in
-  let result =
+  let run () =
     Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true runtime
       ~cwd:playground ~command_argv:[ "printf"; "probe" ]
+  in
+  let result = run () in
+  let result =
+    if retry then (
+      Alcotest.(check bool) "the first attempt failed" true (Result.is_error result);
+      run ())
+    else result
   in
   let started =
     match Keeper_turn_sandbox_runtime.For_testing.get_state runtime with
@@ -2003,7 +2010,8 @@ let test_a_stopped_guest_that_comes_up_is_adopted () =
 
 let test_lost_docker_start_reply after_start () =
   let result, started, lines, work =
-    start_with_guest_not_up ~start_fails:true (Stopped_guest after_start)
+    start_with_guest_not_up ~start_fails:true ~retry:(after_start = Still_stopped)
+      (Stopped_guest after_start)
   in
   let ready, recreate =
     match after_start with
@@ -2011,7 +2019,16 @@ let test_lost_docker_start_reply after_start () =
     | Gone -> true, true
     | Still_stopped | Daemon_not_answering -> false, false
   in
-  Alcotest.(check bool) "a restart was attempted" true (docker_calls lines "start");
+  let attempts = List.filter (String.starts_with ~prefix:"start ") lines in
+  Alcotest.(check int) "restart attempts" (if after_start = Still_stopped then 2 else 1)
+    (List.length attempts);
+  (match after_start, result with
+   | Still_stopped, Error detail ->
+     Alcotest.(check bool) "an operator can find the recovery tool" true
+       (message_mentions "masc_keeper_sandbox_stop" detail);
+     Alcotest.(check bool) "the recovery selects Docker containers too" true
+       (message_mentions "container_kind=all" detail)
+   | Up, _ | Gone, _ | Daemon_not_answering, _ | Still_stopped, Ok _ -> ());
   Alcotest.(check bool) "never force-remove after a failed reply" false (docker_calls lines "rm");
   Alcotest.(check bool) "only replace a confirmed missing guest" recreate (docker_calls lines "run");
   Alcotest.(check bool) "the guest keeps its work unless it vanished" (not recreate) work;

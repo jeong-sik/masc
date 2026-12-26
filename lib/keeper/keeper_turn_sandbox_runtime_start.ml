@@ -264,7 +264,13 @@ let start_container ?timeout_sec (t : t) =
     (match probe_state () with
      | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()
      | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
-       refused ("docker_container_stopped_after_start: " ^ container_name ^ " is not running")
+       refused
+         (Printf.sprintf
+            "docker_container_stopped_after_start: %s is not running. Its configuration was retained. \
+             If the existing container cannot be restarted, an operator can remove this Keeper's \
+             containers with masc_keeper_sandbox_stop (name=%S, container_kind=all) and retry \
+             to create one with the current configuration"
+            container_name t.meta.name)
      | Ok Keeper_sandbox_runtime.Docker_container_absent ->
        (* A rejected start of a name that vanished can follow the normal
           creation path. An accepted start that disappeared is itself a

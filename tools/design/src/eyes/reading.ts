@@ -114,7 +114,8 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
-  const read = [...seen.filter(l => !isCovered(l)), ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
+  // Letters at the edge of what lies over a word would be read against that thing.
+  const read = [...seen.filter(l => !isCovered(l) && (l.hidden ?? 0) <= boundOf('covered.word')), ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
   const room = (l: Writing) => l.size * l.size * l.chars, reads = (l: Read) => ratio(l.shows, l.under)
   // Over a gradient or a picture each line has a ground of its own, so the worst one speaks for its element.
   const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))

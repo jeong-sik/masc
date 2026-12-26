@@ -22,8 +22,7 @@
     "picture": { "kind": "picture", "text": "every picture loads", "high": [0, 1], "why": "a hole in the page" },
     "picture.named": { "kind": "picture", "text": "every picture says in words what it shows", "high": [0, 1], "why": "WCAG 2.2, 1.1.1" },
     "figure": { "kind": "figure", "text": "drawings and icons stand out by 3", "low": [3, 1], "why": "WCAG 2.2, 1.4.11" },
-    "lone": { "kind": "lone", "text": "the last line of a heading has 4 letters or more", "low": [4, 1], "why": "ours: a few letters alone look like a mistake" },
-    "lone.hangul": { "kind": "lone", "text": "the last line of a Korean heading has 3 letters or more", "low": [3, 1], "why": "ours: a few letters alone look like a mistake" },
+    "lone": { "kind": "lone", "text": "the last line of a heading is a third as wide as the others, or was broken off by hand", "low": [33, 100], "why": "ours: of 148 headings of some lines, those below looked like a mistake and those above did not" },
     "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" }
   }
 }

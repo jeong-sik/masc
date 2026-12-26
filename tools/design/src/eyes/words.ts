@@ -45,6 +45,8 @@ export interface Block {
   readonly align: string
   readonly hangul: boolean
   readonly vertical: boolean
+  /** Its last line came of the width, and was not broken off by hand. */
+  readonly wrapped: boolean
   /** The widest space between two words of a justified block, in em. */
   readonly loose: number | null
 }
@@ -142,33 +144,37 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
   }
 
   // -- Text, line by line as it was set. --
-  interface Row { x: number; right: number; y: number; h: number; chars: number }
+  interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
   const lines: Omit<Line, 'points' | 'blanks'>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   const range = document.createRange()
+  let broken = false
   const families = new Map<string, { plain?: Element; hangul?: Element }>()
-  for (let node = walker.nextNode() as Text | null; node && lines.length < MOST_LINES; node = walker.nextNode() as Text | null) {
+  for (let node = walker.nextNode(); node && lines.length < MOST_LINES; node = walker.nextNode()) {
+    if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
     const text = node.data, e = node.parentElement
     if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
     const s = style(e)
     let host: Element = e
     while (host.parentElement && host !== document.body && style(host).display.startsWith('inline') && !style(host).display.includes('block')) host = host.parentElement
-    const runs: { left: number; right: number; top: number; bottom: number; from: number; to: number }[] = []
+    // `at` is where the last letter begins.
+    const runs: { left: number; right: number; top: number; bottom: number; from: number; to: number; at: number }[] = []
     const from = text.search(/\S/), to = text.trimEnd().length
     range.setStart(node, from); range.setEnd(node, to)
     const single = range.getClientRects().length === 1
     if (single) {
       const q = range.getBoundingClientRect()
-      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to })
+      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: q.left })
     } else for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text[i]!)) continue
       range.setStart(node, i); range.setEnd(node, i + 1)
       const q = range.getClientRects()[0]
       if (!q || q.width === 0) continue
       const last = runs.at(-1)
-      if (last && Math.abs(last.bottom - q.bottom) < q.height / 2 && q.left >= last.left - 1) {
-        last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1
-      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1 })
+      // A line goes on to the right of its last letter. The height alone does not tell: lines that are set too tight are nearly as high.
+      if (last && Math.abs(last.bottom - q.bottom) < q.height / 2 && q.left >= last.at - 1) {
+        last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = q.left
+      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at: q.left })
     }
     if (!runs.length) continue
     const [a, b, c, d] = turnOf(e), written = parseFloat(s.fontSize), size = Math.round(written * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
@@ -181,7 +187,7 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
     runs.forEach((q, k) => {
-      const after = runs[k + 1], words = text.slice(q.from, q.to)
+      const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
       const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
       const seenWide = Math.min(right, open.right) - Math.max(left, open.left), seenHigh = Math.min(bottom, open.bottom) - Math.max(top, open.top)
@@ -199,13 +205,14 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
         within: seenWide > 0 && seenHigh > 0 ? Math.round((seenWide * seenHigh) / Math.max(1, letters.w * letters.h) * 100) / 100 : 0,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })
-      // A raised figure or a smaller word belongs to the row it overlaps.
+      // A raised figure or a smaller word belongs to the row it overlaps, and the next line of a text never to an earlier one.
       const y = q.top + scrollY
-      const row = block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
+      const row = before && q.top > before.top + 1 ? undefined : block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
       if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
-      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length })
+      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
       block.chars += words.length
     })
+    broken = false
   }
 
   // The space between two words, where every line is stretched to one width.
@@ -226,7 +233,7 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
       loose: s.textAlign === 'justify' && b.rows.length > 1 ? stretched(e, b.size) : null,
       at: placeOf(e), tag: e.tagName.toLowerCase(), size: b.size, align: s.textAlign, hangul: HANGUL.test(e.textContent ?? ''),
       lead: s.lineHeight === 'normal' ? null : Math.round((parseFloat(s.lineHeight) / parseFloat(s.fontSize)) * 100) / 100,
-      vertical: s.writingMode !== 'horizontal-tb',
+      vertical: s.writingMode !== 'horizontal-tb', wrapped: b.rows.length > 1 && !!b.rows.at(-1)?.wrapped,
       rows: b.rows.map(r => ({ x: tenth(r.x), right: tenth(r.right), y: tenth(r.y), h: tenth(r.h), chars: r.chars })),
     }
   })

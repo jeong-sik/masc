@@ -121,8 +121,8 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     const worst = most(here, b => b.loose!)
     note('loose', inParts(worst.loose!, HUNDREDTHS), `justified lines leave holes of ${worst.loose}em between words at ${worst.at}${here.length > 1 ? `, the widest of ${here.length} such texts` : ''}`, worst.at)
   }
-  for (const b of blocks) {
-    const last = b.rows.at(-1), l = lines.findLast(one => blocks[one.block] === b)
-    if (b.rows.length > 1 && last && l && b.size >= LARGE && !b.vertical) note(b.hangul ? 'lone.hangul' : 'lone', [last.chars, 1], `the last line of a heading is only "${l.text.split(' ').at(-1)}" at ${b.at}`, b.at)
+  for (const b of blocks.filter(b => b.wrapped && b.size >= LARGE && !b.vertical)) {
+    const wide = b.rows.map(r => r.right - r.x), last = wide.pop() ?? 0, l = lines.findLast(one => blocks[one.block] === b)
+    note('lone', inParts(last / Math.max(...wide), THOUSANDTHS), `the last line of a heading is only "${l?.text}" at ${b.at}`, b.at)
   }
 }

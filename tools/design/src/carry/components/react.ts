@@ -28,7 +28,7 @@ const isLiteral = (text: string) => !/[{}<>&\\"]/.test(text) && escaped(text) ==
 const indented = (text: string, by: string) => by + text.replaceAll('\n', `\n${by}`)
 /** A space that is drawn. JSX leaves out the white space at the ends of a line. */
 const SPACE = "{' '}"
-/** Two texts meet where a style or a comment between them is taken out, and then they are one. */
+/** Two texts meet where something between them was taken out, and then they are one. */
 function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
   const all: Tree.ChildNode[] = []
   for (const node of nodes) {
@@ -42,7 +42,7 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
 export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, sheet: string): { readonly files: readonly Written[]; /** What each part is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
   const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components, sheet)
   const files = [...components.values()].map((component): Written => {
-    const { name, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
+    const { name, about, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
 
@@ -191,15 +191,14 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     }
 
     // -- Words and white space. --
-    const commented = (node: Tree.CommentNode) => node.data.trim().replaceAll('*/', '* /')
+    const commented = (words: string) => words.trim().replaceAll('*/', '* /')
     const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
       const within = isElement(parent) ? parent.tagName : '', edge = space.isBlock(parent) || within === 'button'
-      // What stands before the markup of a part is about all of it.
-      const nodes = merged(parent.childNodes.filter(n => !(isComment(n) && !within)))
+      const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node)]
-        if (isComment(node)) return [`{/* ${commented(node)} */}`]
+        if (isComment(node)) return [`{/* ${commented(node.data)} */}`]
         if (!isText(node)) return []
         const before = nodes[i - 1], after = nodes[i + 1], opens = before ? space.isBlock(before) : edge, ends = after ? space.isBlock(after) : edge, exact = space.counts(node)
         if (isBlank(node.value) && (WORDLESS.has(within) || (!exact && (opens || ends)))) return []
@@ -213,7 +212,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       })
     }
 
-    const inside = children(tree), drawn = only(inside), slotted = [...slots.values()], about = tree.childNodes.filter(isComment).map(node => `/** ${commented(node)} */\n`).join('')
+    const inside = children(tree), drawn = only(inside), slotted = [...slots.values()]
     if (slotted.length) types.add('ReactNode')
     for (const { type } of given.values()) for (const used of ['ComponentProps', 'CSSProperties']) if (type.startsWith(used)) types.add(used)
     const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
@@ -227,7 +226,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       ...[...others].map(([tag, constant]) => `\n/** React's types have no such element. */\nconst ${constant} = ${JSON.stringify(tag)} as string as 'div'`),
       ...(Pictures ? [`\n/** Where the pictures are, by the names that they have in the design. */\nconst ${Pictures}: Readonly<Record<string, string>> = {\n${[...pictures].map(([name, file]) => `  ${quoted(name)}: ${addressOf(file)},`).join('\n')}\n}`] : []),
       ...(shape.length ? [`\nexport interface ${inReact}Props {\n${shape.join('\n')}\n}`] : []),
-      `\n${about}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${inReact}Props` : ''}) {`,
+      `\n${about.map(say => `/** ${commented(say)} */\n`).join('')}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${inReact}Props` : ''}) {`,
       `  return ${drawn.includes('\n') ? `(\n${indented(drawn, '    ')}\n  )` : drawn}`,
       '}', '',
     ].join('\n') }

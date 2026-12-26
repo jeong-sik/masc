@@ -44,7 +44,7 @@ function decisions(decided: Decided): string[] {
 
 function component(part: Component, react: string): string {
   const named = [...part.slots].filter(Boolean).map(s => code(`slot="${s}"`)).join(', ')
-  const about = part.tree.childNodes.flatMap(n => ('data' in n ? [prose(n.data.trim())] : [])).join(' ')
+  const about = part.about.map(prose).join(' ')
   const content = [...(part.slots.has('') ? ['What stands inside it is its content.'] : []), ...(named ? [`An element inside it with ${named} goes to a place of its own.`] : [])].join(' ') || 'It takes no content.'
   return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else, so ${code('sheet.html')} has its markup written out`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
 }

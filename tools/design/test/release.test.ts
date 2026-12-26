@@ -76,7 +76,7 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
       <body onload="stop()"><img src="https://there.example/a.png"><day-row only="one"></day-row><loaf-pic file="a-day.svg"/><table><tbody><day-cells day="two"/></tbody></table><p><day-box></day-box></p></body></html>`,
     parts: [
       { name: 'day-row', html: '<style>.row { background: url(asset:a/../../Day) }</style><p title="{only}"></p>' }, { name: 'loaf-pic', html: '<img src="asset:{file}" alt="">' },
-      { name: 'day-cells', html: '<style>.cells { color: red }</style><tr><td>{day}</td></tr>' }, { name: 'day-box', html: '<div>a block</div>' },
+      { name: 'day-cells', html: '<!-- Two cells. --><style>.cells { color: red }</style><tr><td>{day}</td></tr>' }, { name: 'day-box', html: '<div>a block</div>' },
     ],
   }), sheet = text('sheet.html')
   const order = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/day-cells.css', '<title>', 'pictures/day.svg'].map(one => sheet.indexOf(one))
@@ -89,7 +89,7 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   assert.match(text('components/day-row.css'), /url\(\.\.\/pictures\/a-Day\.svg\)/)
   // The attribute of a part is a word for it. A browser takes what follows a part for its content until an end tag comes.
   assert.match(sheet, /<day-row only="one"><\/day-row><loaf-pic file="a-day\.svg"><\/loaf-pic>/)
-  // A row of a table is written out, since no element can be one.
+  // A row of a table is written out, since no element can be one. What it is stands in its own file.
   assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])

@@ -74,11 +74,12 @@ const slotted = (inner: readonly string[]) => `
 
 /** `design` is what the part belongs to, such as "slow-bread 1.0.0", and `pictures` has the file of every asset. */
 export function elementFile(component: Component, components: Components, design: string, pictures: ReadonlyMap<string, string>): string {
-  const { name, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
+  const { name, about, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
   const nodes = [...nodesOf(tree)], filled = nodes.flatMap(n => (isElement(n) ? n.attrs.filter(a => hasHole(a.value)) : [])), anyPicture = filled.some(a => ANY_PICTURE.test(a.value))
   const inner = new Set(nodes.flatMap(n => (slotOf(n) !== undefined && 'parentNode' in n && n.parentNode && partAt(components, n.parentNode)?.name) || []))
   const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture
-  return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${named.length ? `
+  return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${about.map(say => `
+// ${onOneLine(say)}`).join('')}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
 // A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}${hasPictures ? `
 // Its pictures are in ../pictures/ from here. Where another module imports it, they are looked for from the page.` : ''}

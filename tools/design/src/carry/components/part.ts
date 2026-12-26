@@ -6,14 +6,16 @@ import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
+import { attributeOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
 
 export interface Component {
   readonly name: string
-  /** As its author wrote it, without its styles and what no component has. */
+  /** What its author says of it, in the comments beside its markup. */
+  readonly about: readonly string[]
+  /** As its author wrote it, without these, its styles and what no component has. */
   readonly tree: Tree.DocumentFragment
   readonly css: string
   /** What the attributes of its element fill, each with the words it has when there is none, in the order they are written. */
@@ -105,7 +107,9 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
     }
     // Which attributes a part asks for is known when nothing is left in it that runs.
     const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(style => ended(stylesOf(style))).join('\n')
-    return [name, { name, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
+    const about = tree.childNodes.filter(isComment).map(c => c.data.trim()).filter(Boolean)
+    tree.childNodes = tree.childNodes.filter(n => !isComment(n))
+    return [name, { name, about, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
   }))
 
   const fetching = new Map<string, ReadonlySet<string>>()

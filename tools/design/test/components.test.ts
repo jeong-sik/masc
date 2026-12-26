@@ -22,8 +22,8 @@ const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' 
 const wordsIn = (one: unknown): string => (typeof one === 'string' ? one : (one as Drawn).inside.map(wordsIn).join(''))
 
 test('no word of a part ends the code that it is written into', () => {
-  const html = `<!-- ${HOSTILE.replaceAll('-->', '')} --><p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
-  const { elements, react } = made({ 'day-row': html }), page: { innerHTML?: string } = {}
+  const html = `<p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
+  const { elements, react } = made({ 'day-row': `<!-- ${HOSTILE.replaceAll('-->', '')}\n${HOSTILE.replaceAll('-->', '')} -->${html}` }), page: { innerHTML?: string } = {}
   new Function('document', 'customElements', 'HTMLElement', elements.get('day-row')!)({ createElement: () => page }, { define: () => undefined }, class {})
   assert.equal(page.innerHTML, written(partOf(html)))
   const { props, inside } = run(react, 'DayRow', {})

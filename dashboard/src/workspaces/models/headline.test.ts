@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
 import { Headline } from './headline'
 import type { ModelSettings } from './model-types'
 import { ModelsContext } from './models-view'
@@ -57,6 +57,16 @@ it('names the one account that waits for a person, as another service can have o
   // What a program goes by can be a token or the switch to a cloud: refused, it is not told as a key that is not there.
   expect(said('CREDENTIAL', 'Muse')).not.toContain('키')
   expect(said('KEY_MISSING', 'Muse')).toContain('키')
+})
+
+it('names the order whose first model is passed over, and none that no Keeper waits for', () => {
+  const [away, ready] = [makeCall('a', { state: 'DEFERRED', cause: 'RATE', until: null }), makeCall('b', { state: 'VERIFIED', cause: null, until: null })]
+  const passing = (name: string) => makeOrder(name, [
+    makeStep('codex', 'sol', { calls: [away] }), makeStep('codex', 'luna', { calls: [ready] }),
+  ], { answersNow: { step: 1, account: 'b' } })
+  const said = headlineOf({ orders: [passing('unused'), passing('main')] })
+  expect(said).toContain('「main」')
+  expect(said).not.toContain('unused')
 })
 
 it('names a program that is not on the computer, and neither promises an answer nor asks for a login', () => {

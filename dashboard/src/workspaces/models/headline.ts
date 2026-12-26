@@ -4,7 +4,7 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
-import { callAt, haltOf, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { allCanAnswer, troublesOf } from './troubles'
@@ -80,10 +80,11 @@ export function Headline() {
   const count = stored.keepers.filter(walksAnOrder).length
   const troubles = troublesOf(stored)
   const undone = troubles.find(({ about }) => about === 'jobs')
-  const passedOn = stored.orders.filter(({ name, steps, answersNow }) => {
+  const passedOn = inShownOrder(stored).filter(({ name, steps, answersNow }) => {
     const call = callAt(steps, answersNow)
     return answersNow && answersNow.step > 0 && call && outlookOf(call) === 'answers' && isAwaited(stored, name)
-  }).length
+  })
+  const [firstPassedOn, ...alsoPassedOn] = passedOn
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
   const absent = stored.services.flatMap(({ name: service, label, accounts }) => {
@@ -102,9 +103,9 @@ export function Headline() {
         ? say('Keeper가 답할 수 있습니다.', 'Your Keeper can answer.')
         : say(`Keeper ${count}명 모두 답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
       ${troubles.filter(({ about }) => about === 'keepers').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
-      ${passedOn > 0 && html`<span>${say(
-        `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
-        `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
+      ${firstPassedOn && html`<span>${say(
+        `「${firstPassedOn.name}」 ${alsoPassedOn.length === 0 ? '순서는' : `순서 외 ${alsoPassedOn.length}개는`} 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
+        `In “${firstPassedOn.name}”${alsoPassedOn.length === 0 ? '' : ` and ${counted(alsoPassedOn.length, 'other order')}`} the first model cannot answer, so a later one does.`,
       )}</span>`}
       ${undone && html`<button type="button" className="mdl-link" onClick=${showUndone}>${undone.says}</button>`}
       ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1

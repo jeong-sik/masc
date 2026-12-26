@@ -66,11 +66,9 @@ let everybody (settings : Wire_models.t) =
   let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
   let stuck = comes_to Stuck and unsure = comes_to Retried in
   let passed_on =
-    List.length
-      (List.filter
-         (fun (o : order) ->
-           is_answered_later o && Models_rows.is_awaited settings o.name)
-         settings.orders)
+    List.filter
+      (fun (o : order) -> is_answered_later o && Models_rows.is_awaited settings o.name)
+      (Models_rows.orders settings).used
   in
   let wanting ~is_it (help : Models_standing.help) =
     let wants (s : service) (a : account) =
@@ -134,17 +132,27 @@ let everybody (settings : Wire_models.t) =
       ]
   in
   let later =
-    if passed_on = 0 then []
-    else
-      [
-        calm
-          ~ko:
-            (Printf.sprintf "순서 %d개는 첫 모델이 응답하지 못해 다음 모델이 대신 응답합니다." passed_on)
-          ~en:
-            (Printf.sprintf "In %d %s, the first model cannot respond, so a fallback model is used."
-               passed_on
-               (plural passed_on "order" "orders"));
-      ]
+    match passed_on with
+    | [] -> []
+    | first :: rest ->
+        let order = Models_words.owner (In_order first.name) in
+        let those =
+          match List.length rest with
+          | 0 -> order
+          | also ->
+              Say.make
+                ~ko:(Printf.sprintf "%s 외 %d개" order.ko also)
+                ~en:
+                  (Printf.sprintf "%s and %d other %s" order.en also
+                     (plural also "order" "orders"))
+        in
+        [
+          calm
+            ~ko:(those.ko ^ "는 첫 모델이 응답하지 못해 다음 모델이 대신 응답합니다.")
+            ~en:
+              (Printf.sprintf
+                 "In %s, the first model cannot respond, so a fallback model is used." those.en);
+        ]
   in
   let idle_jobs =
     match List.length (undone settings) with

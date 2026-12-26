@@ -45,7 +45,14 @@ export function evidenceReferences(posts: string, tasks: string): readonly strin
 // The server does not identify an individual reference in that response.
 export function proofFailure(message: string): string {
   let refusal: unknown
-  try { refusal = parseUniqueJson(message) } catch { return message }
+  try {
+    refusal = parseUniqueJson(message)
+    // The HTTP route forwards Tool_result.message, which contains the typed error envelope.
+    if (isRecord(refusal) && refusal.status === 'error' && typeof refusal.error_code === 'string'
+      && typeof refusal.message === 'string') {
+      refusal = parseUniqueJson(refusal.message)
+    }
+  } catch { return message }
   if (!isRecord(refusal) || typeof refusal.detail !== 'string') return message
   switch (refusal.code) {
     case 'verification_source_invalid_request': return '검증 근거의 형식이 올바르지 않습니다. 글과 할 일 ID를 확인해 주세요.'

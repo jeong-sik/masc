@@ -142,12 +142,16 @@ it.each([false, true])('distinguishes reusing the previous snapshot from removin
   else expect(calls[0]).not.toHaveProperty('evidence_refs')
 })
 
-it('distinguishes access refusals from unavailable storage and preserves unrelated errors', () => {
-  const denial = (code: string) => JSON.stringify({ code, detail: 'source detail' })
-  expect(proofFailure(denial('verification_source_access_denied'))).toContain('권한')
-  expect(proofFailure(denial('verification_source_storage_failed'))).toContain('저장소')
-  expect(proofFailure(denial('verification_source_invalid_request'))).toContain('형식')
-  expect(proofFailure(denial('other'))).toBe(denial('other'))
+function sourceRefusal(errorCode: string, code: string, detail: string) {
+  return JSON.stringify({ status: 'error', error_code: errorCode, message: JSON.stringify({ code, detail }) })
+}
+
+it('distinguishes source refusals in typed errors and preserves unrelated errors', () => {
+  expect(proofFailure(sourceRefusal('permission_denied', 'verification_source_access_denied', 'source detail'))).toContain('권한')
+  expect(proofFailure(sourceRefusal('internal_error', 'verification_source_storage_failed', 'source detail'))).toContain('저장소')
+  expect(proofFailure(sourceRefusal('validation_error', 'verification_source_invalid_request', 'source detail'))).toContain('형식')
+  const unrelated = sourceRefusal('internal_error', 'other', 'source detail')
+  expect(proofFailure(unrelated)).toBe(unrelated)
   expect(proofFailure('Goal changed')).toBe('Goal changed')
 })
 
@@ -155,11 +159,11 @@ it('keeps denied sources for correction without sending them to a pause action',
   const { section, submit, view } = await open()
   const input = section.getByLabelText('할 일 ID') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: 'unknown' } })
-  const refusal = JSON.stringify({
-    code: 'verification_source_unavailable',
-    detail: 'referenced Task was not found in the primary backlog; no approval history or deletion is inferred',
-  })
-  answer = () => Response.json({ ok: false, message: refusal }, { status: 404 })
+  const refusal = sourceRefusal(
+    'not_found', 'verification_source_unavailable',
+    'referenced Task was not found in the primary backlog; no approval history or deletion is inferred',
+  )
+  answer = () => Response.json({ ok: false, message: refusal }, { status: 400 })
   fireEvent.click(submit)
   await view.findByText(/찾을 수 없는 검증 근거/)
   expect(shellToasts.peek()).toContainEqual(expect.objectContaining({

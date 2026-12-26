@@ -43,7 +43,7 @@ export function GoalProofSources({ goal, busy, current, request }: Props) {
     <div className="wk-form">
       <details>
         <summary>검증 근거 선택${refs.length ? ` · ${refs.length}건` : ' (선택)'}</summary>
-        <p className="wk-muted-sm">ID를 한 줄에 하나씩 적으세요. 요청할 때 공개 글과 댓글, 할 일의 현재 기록을 보관합니다.</p>
+        <p className="wk-muted-sm">ID를 한 줄에 하나씩 적으세요. 요청할 때 선택한 글과 댓글, 할 일의 현재 기록을 보관합니다. Direct 글은 선택할 수 없습니다.</p>
         <div className="wk-form-grid">
           <label className="wk-field">Board 글 ID (Direct 제외)
             <textarea className="wk-textarea" value=${posts} disabled=${disabled || clear}

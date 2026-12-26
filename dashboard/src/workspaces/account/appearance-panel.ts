@@ -3,34 +3,20 @@
 
 import type { ReactElement, SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
-import { DENSITY_NAME, THEME_NAME } from '../../lib/appearance-names'
+import { ThemeChoices } from '../../components/theme-choices'
+import { DENSITY_NAME } from '../../lib/appearance-names'
 import { html } from '../../lib/html'
 import {
   CHAT_MEASURE_MAP,
   DENSITY_SCALE_MAP,
-  THEME_PRESETS,
   USER_PREFS_LIMITS,
   resetAppearancePrefs,
   updateUserPrefs,
   userPrefs,
   type AccentId,
-  type ThemePreset,
   type UserPrefs,
 } from '../../lib/user-prefs'
 import { PrefRow } from './pref-row'
-
-const THEME_SWATCH: Readonly<Record<ThemePreset, { readonly bg: string; readonly bar: string; readonly accent: string }>> = {
-  system: {
-    bg: 'linear-gradient(135deg, oklch(0.180 0.020 253) 50%, oklch(0.968 0.007 75) 50%)',
-    bar: 'oklch(0.60 0.01 75)',
-    accent: 'oklch(0.77 0.135 74)',
-  },
-  dark: { bg: 'oklch(0.180 0.020 253)', bar: 'oklch(0.955 0.010 248)', accent: 'oklch(0.77 0.135 74)' },
-  midnight: { bg: 'oklch(0.070 0.004 260)', bar: 'oklch(0.94 0.006 250)', accent: 'oklch(0.74 0.125 242)' },
-  ash: { bg: 'oklch(0.195 0.009 245)', bar: 'oklch(0.92 0.008 240)', accent: 'oklch(0.75 0.135 155)' },
-  light: { bg: 'oklch(0.968 0.007 75)', bar: 'oklch(0.22 0.010 70)', accent: 'oklch(0.435 0.125 74)' },
-  'paper-sepia': { bg: 'oklch(0.955 0.020 82)', bar: 'oklch(0.24 0.024 62)', accent: 'oklch(0.47 0.145 74)' },
-}
 
 const ACCENTS: readonly { readonly id: AccentId; readonly name: string; readonly color: string }[] = [
   { id: 'brass', name: '주황', color: 'oklch(0.770 0.135 74)' },
@@ -122,28 +108,8 @@ export function AppearancePanel(): ReactElement {
       </div>
 
       <div className="up-rows">
-        <${PrefRow} name="색상 테마" wide=${true}>
-          <div className="up-theme-grid" role="group" aria-label="색상 테마">
-            ${THEME_PRESETS.map((theme) => {
-              const swatch = THEME_SWATCH[theme]
-              return html`
-                <button
-                  key=${theme}
-                  type="button"
-                  className="up-theme-swatch"
-                  data-theme-option=${theme}
-                  aria-pressed=${prefs.theme === theme}
-                  onClick=${() => updateUserPrefs({ theme })}
-                >
-                  <span className="up-swatch-preview" style=${{ background: swatch.bg }} aria-hidden="true">
-                    <span className="up-swatch-bar" style=${{ background: swatch.bar }} />
-                    <span className="up-swatch-bar up-swatch-bar--short" style=${{ background: swatch.accent }} />
-                  </span>
-                  <span className="up-swatch-label">${THEME_NAME[theme]}</span>
-                </button>
-              `
-            })}
-          </div>
+        <${PrefRow} name="테마" wide=${true}>
+          <${ThemeChoices} />
         <//>
         <${PrefRow} name="강조색">
           <div className="up-accent-row" role="group" aria-label="강조색">

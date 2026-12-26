@@ -58,10 +58,8 @@ import {
   userPrefs,
   activeContrast,
   activeTheme,
-  THEME_PRESETS,
-  type ThemePreset,
 } from '../lib/user-prefs'
-import { DENSITY_NAME, THEME_NAME } from '../lib/appearance-names'
+import { DENSITY_NAME, THEMES, THEME_PRESETS } from '../lib/appearance-names'
 import {
   closeCommandPalette,
   commandPaletteOpen,
@@ -97,16 +95,6 @@ const GROUP_NAME = {
   Theme: { ko: '화면 표시', en: 'Appearance' },
   Action: { ko: '실행', en: 'Action' },
 } as const satisfies Partial<Record<CommandGroup, BilingualCopy>>
-
-/** Other words a person may type for a theme. */
-const THEME_KEYWORDS: Readonly<Record<ThemePreset, readonly string[]>> = {
-  system: ['system', 'auto', 'os', '자동'],
-  dark: ['dark', 'slate', '다크'],
-  midnight: ['midnight', 'oled', 'black', '미드나잇'],
-  ash: ['ash', 'gray', 'grey', '애쉬'],
-  light: ['light', 'white', '라이트', '흰색'],
-  'paper-sepia': ['paper', 'sepia', '세피아'],
-}
 
 const menuName = (workspace: WorkspaceId): string => resolveCopy(WORKSPACE_NAV_BY_ID[workspace].labelCopy)
 
@@ -261,19 +249,19 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       group: 'Theme',
       run: () => {
         const next = toggleThemeMode()
-        pushShellToast(`테마 변경: ${THEME_NAME[next]}`, 'info')
+        pushShellToast(`테마 변경: ${resolveCopy(THEMES[next].name)}`, 'info')
       },
     },
     ...THEME_PRESETS.map((theme) => ({
       id: `theme:preset-${theme}`,
-      label: `테마: ${THEME_NAME[theme]}`,
+      label: `테마: ${resolveCopy(THEMES[theme].name)}`,
       category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', '테마', ...THEME_KEYWORDS[theme]],
+      keywords: ['theme', '테마', theme, THEMES[theme].name.ko, THEMES[theme].name.en, ...THEMES[theme].keywords],
       group: 'Theme' as const,
       subtitle: currentPrefs.theme === theme ? '사용 중' : undefined,
       run: () => {
         updateUserPrefs({ theme })
-        pushShellToast(`테마 변경: ${THEME_NAME[theme]}`, 'info')
+        pushShellToast(`테마 변경: ${resolveCopy(THEMES[theme].name)}`, 'info')
       },
     })),
     {

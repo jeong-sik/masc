@@ -1291,7 +1291,9 @@ let test_a_faults_words_are_for_who_may_read_the_keeper () =
       copy_operators_metadata ();
       check_quotes "the owner's snapshot after the copy" snapshot owner [];
       check_quotes "the owner's digest after the copy" digest owner [];
-      (* What is raised while that row is made is about that Keeper too. *)
+      (* What is raised while that row is made is about that Keeper too. A
+         registered Keeper's row reads the metadata it was registered with. *)
+      Keeper_registry.For_testing.clear ();
       (match Keeper_meta_store.read_meta config operators with
        | Ok (Some meta) -> saved (Keeper_meta_store.replace_snapshot config (whose_row_raises meta))
        | Ok None -> Alcotest.fail "the Operator Keeper has no metadata"

@@ -2150,6 +2150,9 @@ let test_schedule_create_roundtrip () =
   check_wake "daily with seconds"
     (Daily { hour = 9; minute = 0; second = 15; timezone = "+09:00" })
     None "2026-12-25T00:00:15Z";
+  check_wake "morning on the New York winter clock"
+    (Daily { hour = 9; minute = 0; second = 0; timezone = "America/New_York" })
+    None "2026-12-25T14:00:00Z";
   let weekdays = Cron { expression = "0 9 * * 1-5"; timezone = "KST" } in
   check_wake "weekdays" weekdays None "2026-12-28T00:00:00Z";
   check_wake "explicit first delay" weekdays (Some 90) "2026-12-25T00:01:30Z"

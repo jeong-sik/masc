@@ -52,7 +52,7 @@ mkdirSync(out, { recursive: true })
 const browser = await startBrowser((await findBrowser(undefined))!), hand = openHand(browser, openFonts('/tmp/fonts'))
 const drawn = async ({ html, text, parts }: Text, frames: readonly string[], keep: string) => {
   const foundation = founded(text), made = await hand.make({ html, lang: 'ko', foundation, parts: parts.map(p => ({ name: p.name, html: p.text })), assets: new Map(), frames: frames.map(f => readFrame(f)!) })
-  return made.shown.map((one, i) => { writeFileSync(join(out, `${keep}.${frames[i]!.replace(' ', '-')}.webp`), one.picture.data); return remember(one, foundation.values, made.parts.built) })
+  return made.shown.map((one, i) => { writeFileSync(join(out, `${keep}.${frames[i]!.replace(' ', '-')}.webp`), one.picture); return remember(one, foundation.values, made.parts.built) })
 }
 try {
   for (const [name, { of, lines = {}, edits, to }] of Object.entries(CHANGES)) {

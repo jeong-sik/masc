@@ -26,7 +26,6 @@ async function shoot(browser: Browser, html: string, width: number, height: numb
   const page = await browser.open()
   try {
     await page.call('Page.enable')
-    await page.call('Emulation.setScriptExecutionDisabled', { value: true })
     await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
     const loaded = page.once('Page.loadEventFired')

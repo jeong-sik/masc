@@ -65,6 +65,8 @@ const edit: Read<SheetEdit> = (value, at) => {
   const has = (name: string) => typeof value === 'object' && value !== null && name in value
   return has('put') ? put(value, at) : has('move') ? move(value, at) : has('remove') ? remove(value, at) : swap(value, at)
 }
+const edits = list(edit)
+export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
 const pair: Read<readonly [string, string]> = (value, at) => {
   const [before, after, ...more] = list(text)(value, at)
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
@@ -77,7 +79,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits: list(edit) }),
+  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),

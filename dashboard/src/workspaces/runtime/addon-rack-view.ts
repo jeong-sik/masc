@@ -124,7 +124,7 @@ const CONTRIBUTION_LABEL: Readonly<Record<RackContribution, string>> = { observe
 const SOURCE_LABEL: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, string>> = {
   snapshot_file: '파일', msx_capture: 'MSX 화면', dos_capture: 'DOS 화면', browser_document: '브라우저 문서',
 }
-const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board', repository: '저장소', wiki: 'Wiki', github_pulls: 'GitHub PR' }
+const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board', repository: '저장소', wiki: 'Wiki', github_pulls: 'GitHub PR', artifacts: '게시된 Artifact', tasks: 'Task', goals: 'Goal' }
 const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
   connected: '이어짐',
   visibility_refused: '보내는 모듈의 읽기 범위가 더 좁아 받지 못함',

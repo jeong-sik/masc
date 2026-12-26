@@ -29,7 +29,7 @@ import { isRecord } from '../../lib/type-guards'
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
 const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document'] as const
 /** Mirrors the kinds `Lane_addon_records` reads from `binding.records`. */
-export const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
+export const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls', 'artifacts', 'tasks', 'goals'] as const
 const CONTRIBUTIONS = ['observe', 'derive', 'act'] as const
 const REFRESH_POLICIES = ['every_hint', 'source_changes'] as const
 /** Mirrors `Lane_addon_visibility.visibility_to_json`. */

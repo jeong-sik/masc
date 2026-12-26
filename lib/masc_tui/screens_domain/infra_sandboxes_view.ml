@@ -125,42 +125,20 @@ let cleanup_notice ~lang keepers =
     (List.length keepers)
     (String.concat ", " keepers)
 
-let left_volumes_notice ~lang left =
-  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  let figures label ({ count; size_bytes; size_unknown } : Inspection.observed_volumes) =
-    let size =
-      if count > size_unknown
-      then [ Format_val.format_value Format_val.Bytes (Float.of_int size_bytes) ]
-      else []
-    in
-    let unknown =
-      if size_unknown = 0 then []
-      else [ Printf.sprintf "%s %d" (say ~ko:"크기 모름" ~en:"size unknown") size_unknown ]
-    in
-    Printf.sprintf "%s %d" label count :: (size @ unknown)
-  in
-  match left with
-  | Inspection.Not_read reason ->
-    say ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read" ^ " · " ^ reason, true
-  | Inspection.Counted observed ->
-    String.concat " · " (figures (say ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") observed), false
-  | Inspection.Partially_read { records_not_read; observed } ->
-    (* Keep uncertainty visible even if the card clips the subtotal. *)
-    let gap = Printf.sprintf "%s %d"
-        (say ~ko:"옛 볼륨 전체 수 모름 · 기록 못 읽음" ~en:"Old volume total unknown · Records not read")
-        records_not_read
-    in
-    let known =
-      Option.fold ~none:[] ~some:(figures (say ~ko:"확인한 옛 볼륨" ~en:"Observed old volumes")) observed
-    in
-    String.concat " · " (gap :: known), true
-
-let left_volumes_line ~theme ~lang left =
-  let text, not_all_read = left_volumes_notice ~lang left in
-  ( text
-  , if not_all_read
-    then H.status_style ~theme Theme.Status_attention
-    else H.secondary_style ~theme () )
+let draw_volume_lines ~theme ~lang grid ~(rect : Rect.t) lines =
+  let summary, band = Rect.split_v rect ~top_h:(rect.h - List.length lines) in
+  List.iteri
+    (fun offset (line, warning) ->
+      if offset < band.h && band.w > 2 then
+        let style =
+          if warning then H.status_style ~theme Theme.Status_attention
+          else H.secondary_style ~theme ()
+        in
+        ignore
+          (H.put_clipped ~grid ~clip:band ~x:(band.x + 1) ~y:(band.y + offset)
+             ~max_w:(band.w - 2) ~style (Say.resolve lang line)))
+    lines;
+  summary
 
 let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~bg ~prefix groups =
@@ -205,6 +183,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   (* Top summary cards with D5 progressive disclosure *)
   (match (obs, snap_layout_opt) with
    | Observed.Value _, Some (snap, catalog_unavailable, layout) ->
+       let summary =
+         draw_volume_lines ~theme ~lang grid ~rect:panes.summary layout.volume_lines
+       in
        let catalog_notice =
          Say.resolve lang
            (Say.make ~ko:"SSH 설정을 읽지 못함" ~en:"SSH catalog unavailable")
@@ -222,13 +203,13 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          && (not layout.show_ssh_card)
          && (not layout.show_storage_card)
        then
-         draw_quiet_empty_groups grid ~rect:panes.summary ~theme ~lang
+         draw_quiet_empty_groups grid ~rect:summary ~theme ~lang
            ~bg:theme.surface_0 ~prefix:quiet_prefix layout.quiet_empty_groups
        else if wide then begin
          let cards_rect, quiet_rect =
-           if layout.quiet_empty_groups = [] || panes.summary.h <= 1 then
-             (panes.summary, Rect.empty)
-           else Rect.split_v panes.summary ~top_h:(panes.summary.h - 1)
+           if layout.quiet_empty_groups = [] || summary.h <= 1 then
+             (summary, Rect.empty)
+           else Rect.split_v summary ~top_h:(summary.h - 1)
          in
          let draw_microvm_card c1 =
            let unreported, unavailable =
@@ -535,7 +516,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                        H.secondary_style ~theme () )
                  | Some _ | None ->
                      let gc_s =
-                       match snap.volume_gc_report with
+                       match layout.gc_details with
                        | Some j ->
                            let kvs = H.json_kv_summary j in
                            if kvs = [] then "GC · —"
@@ -579,15 +560,6 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                          (cleanup_notice ~lang keepers));
                     incr y
                   end);
-             (match Inspection.left_volumes snap with
-              | None -> ()
-              | Some left ->
-                  if !y < bot then begin
-                    let text, style = left_volumes_line ~theme ~lang left in
-                    ignore
-                      (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style text);
-                    incr y
-                  end);
              if snap.unobserved_reasons <> [] && !y < bot then
                ignore
                  (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
@@ -613,7 +585,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
        else begin
          (* Compact Pools summary card consuming the same layout plan *)
          let ci =
-           Card.draw ~cache grid ~rect:panes.summary ~theme
+           Card.draw ~cache grid ~rect:summary ~theme
              (H.card_spec
                 (Say.resolve lang
                    (Say.make ~ko:"샌드박스 풀 요약" ~en:"Sandbox Pools")))
@@ -723,7 +695,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                          in
                          Some ("Disk " ^ txt, H.text_style ~theme ())
                      | None -> (
-                         match snap.volume_gc_report with
+                         match layout.gc_details with
                          | Some j ->
                              let kvs = H.json_kv_summary j in
                              if kvs = [] then None
@@ -754,8 +726,6 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    | `Cleanup keepers ->
                      cleanup_notice ~lang keepers,
                      H.status_style ~theme Theme.Status_attention
-                   | `Left_volumes left ->
-                     left_volumes_line ~theme ~lang left
                    | `Scopes count ->
                      Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
                  in

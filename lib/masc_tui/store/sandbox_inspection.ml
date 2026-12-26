@@ -156,15 +156,27 @@ type summary_layout = {
   show_storage_card : bool;
   storage_first : bool;
   quiet_empty_groups : Say.t list;
+  gc_details : Yojson.Safe.t option;
+  volume_lines : (Say.t * bool) list;
   top_height : int;
 }
+
+let volume_field = "left_volumes"
+
+let gc_details (snap : Wire_infra.sandboxes_snapshot) =
+  match snap.volume_gc_report with
+  | Some (`Assoc fields) ->
+      (match List.remove_assoc volume_field fields with
+       | [] -> None
+       | rest -> Some (`Assoc rest))
+  | Some _ | None -> None
 
 let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
   let member name = function
     | `Assoc fields -> List.assoc_opt name fields
     | _ -> None
   in
-  let read = Option.bind snap.volume_gc_report (member "left_volumes") in
+  let read = Option.bind snap.volume_gc_report (member volume_field) in
   let int name =
     match Option.bind read (member name) with
     | Some (`Int value) -> Some value
@@ -185,6 +197,41 @@ let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
     then Some (Partially_read { records_not_read; observed })
     else Option.map (fun volumes -> Counted volumes) observed
 
+(* Keep the warning and the subtotal separate. Even on a wide terminal the
+   storage card can share its width with two other cards. *)
+let volume_lines left =
+  let counted label n = Say.map (fun text -> Printf.sprintf "%s %d" text n) label in
+  let figures label { count; size_bytes; size_unknown } =
+    let size =
+      if count > size_unknown
+      then [ Say.literal (Format_val.format_value Format_val.Bytes (Float.of_int size_bytes)) ]
+      else []
+    in
+    let unknown =
+      if size_unknown = 0 then []
+      else [ counted (Say.make ~ko:"크기 모름" ~en:"size unknown") size_unknown ]
+    in
+    Say.concat ~sep:" · " (counted label count :: (size @ unknown))
+  in
+  match left with
+  | None -> []
+  | Some (Not_read reason) ->
+      [ Say.concat ~sep:" · "
+          [ Say.make ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read"; Say.literal reason ], true ]
+  | Some (Counted observed) ->
+      [ figures (Say.make ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") observed, false ]
+  | Some (Partially_read { records_not_read; observed }) ->
+      let gap =
+        counted
+          (Say.make ~ko:"옛 볼륨 전체 수 모름 · 기록 못 읽음"
+             ~en:"Old volume total unknown · Records not read")
+          records_not_read
+      in
+      let subtotal volumes =
+        figures (Say.make ~ko:"확인한 옛 볼륨" ~en:"Observed old volumes") volumes, true
+      in
+      (gap, true) :: Option.to_list (Option.map subtotal observed)
+
 (* Storage is always attached by the server. Keep fleet observation
    problems independent of whether any disk or GC details are present. *)
 let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
@@ -201,12 +248,7 @@ let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
       [`Tools snap.fleet_metrics_24h]
     else []
   in
-  let left =
-    match left_volumes snap with
-    | None -> []
-    | Some left -> [`Left_volumes left]
-  in
-  tools @ cleanup @ left @ scopes
+  tools @ cleanup @ scopes
 
 let ssh_catalog_unavailable (snap : Wire_infra.sandboxes_snapshot) =
   List.exists
@@ -226,7 +268,9 @@ let summary_layout ~wide (snap : Wire_infra.sandboxes_snapshot) =
     | Some hs -> Wire_infra.host_storage_is_alert hs
     | None -> false
   in
-  let has_disk = Option.is_some snap.host_storage || Option.is_some snap.volume_gc_report in
+  let gc_details = gc_details snap in
+  let volume_lines = volume_lines (left_volumes snap) in
+  let has_disk = Option.is_some snap.host_storage || Option.is_some gc_details in
   let notices = compact_notices snap in
   let has_storage = has_disk || snap.docker_keepers_count > 0 || notices <> []
   in
@@ -257,7 +301,7 @@ let summary_layout ~wide (snap : Wire_infra.sandboxes_snapshot) =
           List.length
             (List.filter
                (function
-                 | `Cleanup _ | `Left_volumes _ | `Scopes _ -> true
+                 | `Cleanup _ | `Scopes _ -> true
                  | `Tools _ -> false)
                notices)
         in
@@ -284,7 +328,9 @@ let summary_layout ~wide (snap : Wire_infra.sandboxes_snapshot) =
     show_storage_card = has_storage;
     storage_first = has_storage_alert;
     quiet_empty_groups;
-    top_height;
+    gc_details;
+    volume_lines;
+    top_height = top_height + List.length volume_lines;
   }
 
 let summary_height ~wide infra =

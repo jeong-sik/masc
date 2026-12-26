@@ -393,8 +393,9 @@ describe('patchbay-model', () => {
         expect(canConnectJacks(source, target, utils)).toEqual({ ok: false, reason: 'incompatible_module_port' })
       }
     }
+    const panel: PatchbayUtility = { id: 'show-input', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
     for (const target of otherInputs) {
-      expect(canConnectJacks('domain:tasks.out.all', target, utils)).toEqual({ ok: true })
+      expect(canConnectJacks('domain:tasks.out.all', target, [...utils, panel])).toEqual({ ok: true })
     }
     expect(canConnectJacks('schedule:radio-clock.out.tick', 'schedule:another-clock.in.inbox'))
       .toEqual({ ok: false, reason: 'output_only_target' })
@@ -607,6 +608,25 @@ describe('patchbay-model', () => {
     expect(
       canConnectJacks('domain:tasks.out.verdict_approved', 'keeper:k1.in.inbox', utils),
     ).toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
+  it('scopes panel jacks and the loops through them to the patch that declares the seats', () => {
+    const input: PatchbayUtility = { id: 'ask', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
+    const output: PatchbayUtility = { id: 'answer', kind: 'FUSION_OUTPUT', fusionPreset: 'show', branches: [], gate: null }
+    const seats = [input, output]
+    const patch = makeFixtureSnapshot({ operatorAuthority: true }).patches[0]!
+    const back = { ...patch.cables[0]!, whenFilter: 'any', fromJack: 'fusion:show.out.settled', toJack: 'addon:run1/a.in.refresh' }
+    const copy = { ...patch, utilities: seats, mounted: ['fusion:show'], cables: [back] }
+    const source = 'addon:run1/a.out.summary'
+    const target = 'fusion:show.in.deliberate'
+    expect(canConnectJacks(source, target, seats, [], { peerEnabledPatches: [copy] })).toEqual({ ok: true })
+    expect(canConnectJacks(source, target, seats, [back])).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    expect(canConnectJacks(source, target, [], [], { peerEnabledPatches: [copy] })).toEqual({ ok: false, reason: 'undeclared_panel' })
+    const partial = removeUtilityFromPatch(copy, 'ask')
+    expect(partial.cables).toEqual([back])
+    const empty = removeUtilityFromPatch(partial, 'answer')
+    expect(empty.cables).toEqual([])
+    expect(empty.mounted).toEqual([])
   })
 
   it('accepts task_created from the owners that accept task_submitted', () => {
@@ -3908,9 +3928,7 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
-    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }],
-      outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
-    }, { savedCalls })
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }] }, { savedCalls })
     const click = async (selector: string) => {
       const el = container.querySelector(selector)
       expect(el).not.toBeNull()

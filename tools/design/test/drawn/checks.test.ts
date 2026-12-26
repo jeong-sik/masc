@@ -132,6 +132,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['words on a card that is turned away and stretched in depth', [], `<p style="rotate:y 20deg;scale:1.1 1.1 1.2;margin:30px">${TEXT}</p>`],
   ['a line of Hangul that is turned a little', [], `<p style="width:16em;margin:30px 0;font-size:20px;white-space:nowrap;transform:rotate(-4deg)">오늘의 빵은 호밀빵입니다 · 내일은 쉽니다</p>`],
   ['a small word over a large one, a large first letter, a name on the line of its field, a ribbon, and words on a dark fade', [], odd],
+  ['words of a page that begins at its right side, is wider than the screen and longer', ['spill'],
+    `<style>body { direction: rtl }</style><p style="width:600px;padding:20px;background:${DARK};color:${PALE}">${TEXT.repeat(20)}</p>`],
   ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
 ]
 

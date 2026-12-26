@@ -136,7 +136,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
-    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, scale } })
+    // Places in a picture are counted from the left end of the page. To draw what is below the screen a browser lays the page
+    // out anew at another width, and loses the place of one that begins at its right side.
+    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: !begins.back, clip: { ...clip, x: clip.x + begins.aside, scale } })
     return Buffer.from(String(data), 'base64')
   }
   const lay = async ({ width, height, dark }: Frame) => {
@@ -146,7 +148,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     // Another width can need letters that no earlier one did.
     await page.run(async () => { await document.fonts.ready })
   }
-  let whole: Region = { x: 0, y: 0, width: 0, height: 0 }
+  let whole: Region = { x: 0, y: 0, width: 0, height: 0 }, begins: Pick<Facts, 'back' | 'aside'> = { back: false, aside: 0 }
   try {
     await page.call('Page.enable')
     let given = false
@@ -187,7 +189,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     async see(frame) {
       await lay(frame)
       const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, GIVEN)
-      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
+      whole = { x: 0, y: 0, width: frame.width, height: Math.min(facts.back ? frame.height : TALLEST, lengthOf(frame, facts.height)) }
+      begins = facts
       const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
       const painted = async (colour: string, shadows = false) => { await page.run(paintLetters, colour, shadows); return pixels() }
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
@@ -217,7 +220,13 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
-    find: async selector => (await page.run(placed, selector)) ?? undefined,
+    async find(selector) {
+      const at = await page.run(placed, selector)
+      if (!at || !begins.back) return at ?? undefined
+      // Of such a page no more than its screen is drawn.
+      const x = Math.max(0, at.x), y = Math.max(0, at.y), width = Math.min(whole.width, at.x + at.width) - x, height = Math.min(whole.height, at.y + at.height) - y
+      return width > 0 && height > 0 ? { x, y, width, height } : undefined
+    },
     styles: () => page.run(readStyles),
     async fonts() {
       await page.call('DOM.enable')

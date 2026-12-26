@@ -319,25 +319,31 @@ let observe_with ~io ~config ~keeper_name =
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
     | _ -> false) notices)))))
-(* Whether the subscribed output selects other rows in the newest observation
-   than in the acknowledged one. Until the Keeper acknowledges something from
-   this worker it knows no rows, the rule a cable has for a first observation.
-   An observation that cannot be read back cannot be compared, and counts as
-   changed: one wake too many costs the Keeper a read, one too few hides a
-   change from it. *)
+(* Each unread observation can contain a change, even when the latest one
+   returns to the acknowledged rows. No acknowledgement means an empty
+   baseline. If a required observation is unreadable, keep the wake. *)
 let rows_changed ~store ~selection ~max_bytes (c : wake_candidate) =
   let rows sequence =
     Store.read_visible_observation ~instance_id:c.instance_id ~seq:sequence ~max_bytes store
     |> Result.map (fun (output : Types.output) -> output.rows)
     |> Result.map_error (Printf.sprintf "observation %d: %s" sequence) in
   let acknowledged = if c.after_sequence = 0 then Ok [] else rows c.after_sequence in
-  match acknowledged, rows c.latest_sequence with
-  | Ok committed, Ok newest ->
-    let next = Types.renumbered_rows ~instance_id:c.instance_id
-      ~from:c.latest_sequence ~seq:c.after_sequence newest in
-    Types.changed_outputs ~instance_id:c.instance_id
-      [c.subscription.output_id,selection] ~committed ~next <> []
-  | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
+  let changed =
+    let* committed = acknowledged in
+    let rec scan sequence =
+      if sequence <= c.after_sequence then Ok false
+      else
+        let* observed = rows sequence in
+        let next = Types.renumbered_rows ~instance_id:c.instance_id
+          ~from:sequence ~seq:c.after_sequence observed in
+        if Types.changed_outputs ~instance_id:c.instance_id
+            [c.subscription.output_id,selection] ~committed ~next <> []
+        then Ok true
+        else scan (sequence - 1) in
+    scan c.latest_sequence in
+  match changed with
+  | Ok changed -> changed
+  | Error detail ->
     Log.Misc.warn
       "Lane subscription wakes without comparing rows keeper=%s installation=%s output=%s: %s"
       c.subscription.keeper_name c.subscription.installation_id c.subscription.output_id detail;

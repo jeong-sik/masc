@@ -610,7 +610,16 @@ let a_change_nobody_acknowledged_keeps_waking () =
     check (list (pair int int)) "the change is still unread after an observation that repeats it" [1,3] (wakes ());
     check int "the change is acknowledged" 2 (acknowledge ());
     check (list (pair int int)) "its repetition wakes nobody" [] (wakes ());
-    check int "and can still be read" 3 (acknowledge ()))
+    check int "and can still be read" 3 (acknowledge ());
+    observe 4 ["changes","draft"];
+    observe 5 ["changes","chosen"];
+    check (list (pair int int)) "returning to the acknowledged rows does not hide a change"
+      [3,5] (wakes ());
+    check int "the intermediate change can still be read" 4 (acknowledge ());
+    check (list (pair int int)) "returning is also a change from the intermediate rows"
+      [4,5] (wakes ());
+    check int "the return can be read" 5 (acknowledge ());
+    check (list (pair int int)) "nothing wakes once both changes are acknowledged" [] (wakes ()))
 
 let an_output_without_rows_wakes_nobody_until_one_arrives () =
   with_waking_subscriber (fun _ ~observe ~wakes ~acknowledge:_ ->

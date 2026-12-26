@@ -831,19 +831,19 @@ let if_free by_whom p st found = function
 (** val made :
     string option -> string -> status -> microphone -> string option -> reply **)
 
-let made by_whom p st found busy =
-  if holds st then if_free by_whom p st found busy else Booked_as (st, false)
+let made by_whom p st found busy0 =
+  if holds st then if_free by_whom p st found busy0 else Booked_as (st, false)
 
 (** val to_book :
     string option -> string -> slot -> int -> microphone -> shift list ->
     string option -> string option -> reply **)
 
-let to_book by_whom p t now found before on_air busy =
+let to_book by_whom p t now found before on_air busy0 =
   if (<=) t.sl_end now
   then Not_booked Is_over
   else (match objection by_whom p t now found.mc_shift before on_air with
         | Some no -> no
-        | None -> made by_whom p (booked_status by_whom p t now) found busy)
+        | None -> made by_whom p (booked_status by_whom p t now) found busy0)
 
 type verdict =
 | Cannot of refusal
@@ -888,8 +888,8 @@ let on_offer t s =
 
 (** val if_theirs : string option -> status -> verdict **)
 
-let if_theirs busy st =
-  match busy with
+let if_theirs busy0 st =
+  match busy0 with
   | Some channel -> Cannot (Is_elsewhere channel)
   | None -> Becomes st
 
@@ -897,7 +897,7 @@ let if_theirs busy st =
     string option -> slot option -> bool -> int -> string option -> shift ->
     verdict **)
 
-let to_accept by_whom t able now busy s =
+let to_accept by_whom t able now busy0 s =
   match no_right by_whom s with
   | Some why -> Cannot why
   | None ->
@@ -905,7 +905,7 @@ let to_accept by_whom t able now busy s =
     then Cannot Is_over
     else if may_say_yes by_whom s.sh_status
          then if (&&) (on_offer t s) able
-              then if_theirs busy (confirmed_as s.sh_start s.sh_end now)
+              then if_theirs busy0 (confirmed_as s.sh_start s.sh_end now)
               else Cannot Has_changed
          else Cannot (Is_settled s.sh_status)
 

@@ -24,9 +24,14 @@ const PLAIN = new Set(['html', 'head', 'body', 'title', 'meta', 'link', 'base', 
 
 type Found = Omit<Element, 'mark' | 'holder'> & { readonly parent: Found | undefined }
 
-/** Every element that somebody wrote, in the order of the text. Those of a part are marked `day-row/e3` when its name is given. */
-export function elements(source: string, part?: string): Element[] {
-  const found = new Map<number, Found>()
+interface Scanned {
+  readonly list: Element[]
+  /** Start offsets of elements that the HTML parser instantiated more than once (such as reconstructed formatting tags). */
+  readonly repeated: ReadonlySet<number>
+}
+
+function scan(source: string, part?: string): Scanned {
+  const found = new Map<number, Found>(), repeated = new Set<number>()
   // A list of what is left, since some pages nest deeper than a function can call itself.
   const left: { readonly node: Tree.Node; readonly parent: Found | undefined }[] = [{ node: parse(source, { sourceCodeLocationInfo: true, scriptingEnabled: false }), parent: undefined }]
   for (let next = left.pop(); next; next = left.pop()) {
@@ -36,9 +41,12 @@ export function elements(source: string, part?: string): Element[] {
       const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag
       // The parser adds elements that nobody wrote, such as tbody, and can
       // set one that was closed out of order twice.
-      if (at && start && !PLAIN.has(tag) && !found.has(at.startOffset)) {
-        parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined }
-        found.set(at.startOffset, parent)
+      if (at && start && !PLAIN.has(tag)) {
+        if (found.has(at.startOffset)) repeated.add(at.startOffset)
+        else {
+          parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined }
+          found.set(at.startOffset, parent)
+        }
       }
       // A drawing is one thing. Its strokes are changed inside it.
       if (tag === 'svg') continue
@@ -46,8 +54,12 @@ export function elements(source: string, part?: string): Element[] {
     if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push({ node: node.childNodes[i]!, parent })
   }
   const all = [...found.values()].sort((a, b) => a.from - b.from), before = part === undefined ? '' : `${part}/`, marks = new Map(all.map((one, i) => [one, `${before}e${i + 1}`]))
-  return all.map(one => ({ tag: one.tag, from: one.from, to: one.to, inside: one.inside, mark: marks.get(one)!, holder: one.parent && marks.get(one.parent) }))
+  const list = all.map(one => ({ tag: one.tag, from: one.from, to: one.to, inside: one.inside, mark: marks.get(one)!, holder: one.parent && marks.get(one.parent) }))
+  return { list, repeated }
 }
+
+/** Every element that somebody wrote, in the order of the text. Those of a part are marked `day-row/e3` when its name is given. */
+export function elements(source: string, part?: string): Element[] { return scan(source, part).list }
 
 /** The copy that is drawn, in which every element carries its mark. */
 export function marked(source: string): string {
@@ -76,6 +88,8 @@ interface Version {
   readonly source: string
   /** Those that are left of the text it started from, with their first marks. */
   readonly left: readonly Element[]
+  /** Start offsets already instantiated more than once before this edit. */
+  readonly repeated: ReadonlySet<number>
 }
 const SHEET = 'the sheet'
 type Texts = ReadonlyMap<string, Version>
@@ -144,13 +158,13 @@ const itemsOf = (source: string, all: readonly Element[]) => {
     return { mark: e.mark, tag: e.tag, within: e.holder, words: `${written.get(e.mark)!.replace(/<[^>]*>|\|/g, ' ')} ${said('alt')}${said('aria-label')}`.replace(/\s+/g, ' ').trim(), kind: `${said('class')}${e.tag === 'svg' ? source.slice(e.from, e.to) : ''}` } })
 }
 
-function applied({ part, source, left }: Version, changes: readonly Change[]): Version {
+function applied({ part, source, left, repeated: beforeRepeated }: Version, changes: readonly Change[]): Version {
   const starts = new Map<Change, number>()
   let text = '', done = 0
   for (const c of changes) { text += source.slice(done, c.from); starts.set(c, text.length); text += c.text; done = c.to }
   text += source.slice(done)
 
-  const fresh = elements(text, part), byPlace = new Map(fresh.map(e => [e.from, e])), kept = new Map<Element, Element>()
+  const { list: fresh, repeated } = scan(text, part), byPlace = new Map(fresh.map(e => [e.from, e])), kept = new Map<Element, Element>()
   const astray = (why: string): never => refuse(`the new markup does not close what it opens: ${why}`)
   for (const e of left) {
     const carried = changes.find(c => c.moved && within(e, c.moved)), over = changes.find(c => c.from < c.to && e.from >= c.from && e.from < c.to)
@@ -167,12 +181,15 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
     const before = left.filter(e => e.from >= c.from && e.from < c.to && e.to > c.to), now = fresh.filter(e => e.from >= start && e.from < end && e.to > end)
     const added = now.length > before.length ? now.find((e, i) => e.tag !== before[i]?.tag) : undefined
     if (added) astray(`a new ${added.tag} would hold what follows it`)
+    const reopened = fresh.find(e => e.from >= start && e.from < end && repeated.has(e.from))
+    if (reopened) astray(`a new ${reopened.tag} would carry over into what follows it`)
     before.forEach((e, i) => { if (now[i]?.tag !== e.tag) astray(`${e.mark} would be gone`); kept.set(e, now[i]!) })
   }
   // Markup that closes more or less than it opens would carry its neighbours
   // along. What the change did not name must stand where it stood.
   const first = new Map([...kept].map(([e, after]) => [after.mark, e.mark])), holderOf = (after: Element) => after.holder && (first.get(after.holder) ?? 'something new')
   for (const [e, after] of kept) {
+    if (repeated.has(after.from) && !beforeRepeated.has(e.from)) astray(`${e.mark} would carry over into what follows it`)
     const holder = holderOf(after)
     if (holder !== e.holder && !changes.some(c => c.moved === e)) astray(`${e.mark} would stand in ${holder ?? 'the page itself'}`)
   }
@@ -182,7 +199,7 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
     const now = matched(itemsOf(source, ours), itemsOf(text, theirs)), byMark = new Map(theirs.map(e => [e.mark, e]))
     for (const e of ours) { const after = byMark.get(now.get(e.mark) ?? ''); if (after) { kept.set(e, after); first.set(after.mark, e.mark) } }
   }
-  return { part, source: text, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
+  return { part, source: text, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })), repeated }
 }
 
 export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { readonly ok: false; readonly edit: number; readonly why: string }
@@ -197,7 +214,7 @@ export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { 
  * own markup, such as its body tag.
  */
 export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[]): Edited {
-  const begin = (part: string | undefined, source: string): Version => ({ part, source, left: elements(source, part) })
+  const begin = (part: string | undefined, source: string): Version => { const { list, repeated } = scan(source, part); return { part, source, left: list, repeated } }
   const begun = new Map([[SHEET, begin(undefined, sheet)], ...parts.map(({ name, text }) => [name, begin(name, text)] as const)]), texts = new Map(begun), moved = new Set<string>()
   for (const [i, one] of edits.entries()) {
     try {

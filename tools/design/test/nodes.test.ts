@@ -110,6 +110,30 @@ test('a part is changed by its name, or by an element that it draws', () => {
   assert.match(why({ remove: 'e1/e2' }), /e1 is a h1, which is not a part/)
 })
 
+test('unclosed formatting tags that parse5 reconstructs into later elements are refused', () => {
+  const two = '<main><p>하루</p>\n<p>연남동</p></main>'
+  const first = elements(two).find(e => e.tag === 'p')!.mark
+  for (const bad of [
+    { put: '<b>', where: 'last', of: first },
+    { put: '<a href="#x">', where: 'last', of: first },
+    { in: first, old: '하루', new: '하루<b>' },
+    { old: '하루</p>', new: '하루<em></p>' },
+  ] satisfies SheetEdit[]) {
+    const r = edit(two, [], [bad])
+    assert.ok(!r.ok, JSON.stringify(bad))
+    assert.match(r.why, /does not close/)
+  }
+  // Removing a closing tag so an existing formatting element leaks into the next paragraph is also refused.
+  const bold = '<main><p>하루 <b>60</b></p>\n<p>연남동</p></main>'
+  const unclosed = edit(bold, [], [{ in: elements(bold).find(e => e.tag === 'p')!.mark, old: '60</b>', new: '60' }])
+  assert.ok(!unclosed.ok)
+  assert.match(unclosed.why, /does not close/)
+  // Elements whose omitted end tag is not reconstructed (such as <li>) still pass.
+  const ul = '<main><ul><li>목<li>금</ul></main>'
+  const ok = edit(ul, [], [{ put: '<li>일', where: 'last', of: elements(ul).find(e => e.tag === 'ul')!.mark }])
+  assert.ok(ok.ok, JSON.stringify(ok))
+})
+
 test('a page that nests deeper than a function can call itself is read and changed', () => {
   const DEEP = 5000, deep = `${'<div>'.repeat(DEEP)}빵${'</div>'.repeat(DEEP)}`
   assert.equal(elements(deep).at(-1)!.mark, `e${DEEP}`)

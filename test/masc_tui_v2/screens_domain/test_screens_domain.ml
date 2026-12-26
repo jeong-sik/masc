@@ -2539,6 +2539,7 @@ let test_wave2_tools_artifacts_board_renders () =
              ask_id = "ask-1";
              asked_at = 1700000000.0;
              context = None;
+             asked_for = None;
              questions =
                [
                  {

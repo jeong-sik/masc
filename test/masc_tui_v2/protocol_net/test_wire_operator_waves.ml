@@ -956,9 +956,17 @@ let test_wave4_layer4_wire_codecs () =
       (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
-               "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}}]}|}))
+               "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}},
+              {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-2","asked_at":1700000002.0,"keeper":{"name":"alpha","called":true},
+               "questions":[],"resolution":{"state":"open"}},
+              {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-3","asked_at":1700000002.0,
+               "keeper":{"name":"beta","called":false,"detail":"no call seen"},"questions":[],"resolution":{"state":"open"}}]}|}))
   in
-  Alcotest.(check int) "addon asks count" 1 (List.length asks);
+  Alcotest.(check (list (option (pair string (option string))))) "whom each addon ask is for"
+    [None; Some ("alpha", None); Some ("beta", Some "no call seen")]
+    (List.map (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
+       Option.map (fun (asked : Wire_lane_addons.lane_addon_ask_keeper) ->
+         asked.keeper_name, asked.package_only) row.asked_for) asks);
   Alcotest.(check bool) "addon ask resolution state" true
     (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
   let answers = parse_json

@@ -91,12 +91,23 @@ type lane_addons_snapshot = {
 
 val decode_lane_addons : Yojson.Safe.t -> (lane_addons_snapshot, string) result
 
+type lane_addon_ask_keeper = {
+  keeper_name : string;
+  package_only : string option;
+      (** Why the answer goes to the Add-on alone and not to the Keeper;
+          [None] when it goes to both. *)
+}
+(** The Keeper an Add-on asks for. *)
+
 type lane_addon_ask_row = {
   declaration_id : string;
   title : string;
   ask_id : string;
   asked_at : float;
   context : string option;
+  asked_for : lane_addon_ask_keeper option;
+      (** [None] for nobody in particular, also from a server that does not
+          send it. *)
   questions : Wire_approvals.ask_question list;
   resolution : Wire_approvals.ask_resolution;
 }

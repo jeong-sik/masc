@@ -7,7 +7,7 @@ import { markStreamGap } from '../../core/observer'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
-import { runStarted } from '../../test-support/keeper-run-frames'
+import { chatFrame, runStarted } from '../../test-support/keeper-run-frames'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -63,10 +63,14 @@ const asked = (operation_id = OPERATION) => ({
 })
 
 const json = (body: unknown) => Response.json(body)
-const frames = (list: readonly object[]) => new Response(
-  list.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''),
-  { headers: { 'Content-Type': 'text/event-stream' } },
-)
+/** A response with these events, and with a last one as soon as that is known. */
+const frames = (list: readonly object[], last?: Promise<object>) => new Response(new ReadableStream({
+  async start(controller) {
+    controller.enqueue(new TextEncoder().encode(list.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')))
+    if (last) controller.enqueue(chatFrame(await last))
+    controller.close()
+  },
+}), { headers: { 'Content-Type': 'text/event-stream' } })
 const says = (delta: string) => ({ type: 'TEXT_MESSAGE_CONTENT', delta })
 const RUN_STOPPED = { type: 'RUN_ERROR', message: 'The run ended.', code: 'Turn_cancelled' }
 const RUN_FAILED = { type: 'RUN_ERROR', message: 'The run ended.', code: 'Turn_exception' }
@@ -76,6 +80,8 @@ function serve(server: {
   readonly history: (sent: string | null) => readonly object[]
   /** What the run of that request streams after its start. */
   readonly run?: readonly object[]
+  /** What it ends with, when that comes later than the rest. */
+  readonly end?: Promise<object>
   readonly state?: () => string
   /** The request whose run answered this one too. */
   readonly executionId?: string
@@ -90,7 +96,7 @@ function serve(server: {
     if (pathname === '/api/v1/keepers/chat/stream') {
       const { request_id } = JSON.parse(String(init?.body)) as { request_id: string }
       sent = request_id
-      return frames([runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }), ...server.run!])
+      return frames([runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }), ...server.run!], server.end)
     }
     if (pathname.endsWith('/chat/history/page')) {
       historyReads += 1
@@ -282,13 +288,23 @@ describe('what a turn without an answer had said', () => {
   })
 
   it('is not repeated under an answer that is there and could not be delivered', async () => {
-    serve({
+    let end!: (event: object) => void
+    const { historyReads } = serve({
       history: (sent) => sent === null ? [] : [asked(sent), answered(sent), ended('delivery_failed', 'settled_failure', sent)],
-      run: [says(SAID), RUN_FAILED],
+      run: [says(SAID)],
+      end: new Promise((resolve) => { end = resolve }),
     })
     open()
     send('What is the plan?')
+    await rowOf(SAID)
+    // The server stores both rows before the run ends here.
+    await readAgain(historyReads)
     await screen.findByText(FAILURE)
+    expect(screen.getAllByText(SAID)).toHaveLength(1)
+    const before = historyReads()
+    await act(async () => end(RUN_FAILED))
+    await waitFor(() => expect(historyReads()).toBeGreaterThan(before))
+    await settled()
     expect(screen.getAllByText(SAID)).toHaveLength(1)
   })
 

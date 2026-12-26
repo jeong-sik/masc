@@ -8,7 +8,7 @@ import { markStreamGap, observerConnected, startObserverStream, stopObserverStre
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
-import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
+import { chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -30,7 +30,7 @@ const started = ({ request_id }: Posted) => frame(runStarted({ operationId: requ
 
 const refused: Answer = () => Response.json({ error: WHY }, { status: 403 })
 const refusedInStream: Answer = () => events(frame({ type: 'RUN_ERROR', message: WHY, code: 'owner_unavailable' }))
-const answered: Answer = (posted) => events(new Blob([started(posted), frame(runFinished())]))
+const answered: Answer = (posted) => chatResponse([started(posted), frame(runFinished())])
 /** A turn that goes on until the chat lets it go. */
 const running: Answer = (posted, signal) => events(new ReadableStream({
   start(controller) {
@@ -273,7 +273,7 @@ describe('a chat message the server did not take', () => {
   })
 
   it('is asked beside again as another request once the Keeper failed to answer it', async () => {
-    const failed: Answer = (posted) => events(new Blob([started(posted), frame({ type: 'RUN_ERROR', message: WHY })]))
+    const failed: Answer = (posted) => chatResponse([started(posted), frame({ type: 'RUN_ERROR', message: WHY })])
     const posted = serve([failed, answered])
     open()
     const input = askBeside('what is it doing?')

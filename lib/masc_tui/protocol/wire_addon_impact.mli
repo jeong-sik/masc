@@ -7,8 +7,13 @@ type target = {
   desired_revision : string;
 }
 
+type log_target =
+  | Registered of target
+  | Manual of string
+  | Owned of { owner : string; instance_id : string }
+
 type kind =
-  | Input | Output | Action | Tool | Screen | Endpoint | External
+  | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
 type effect = Provided | Dependent | Retained
@@ -20,7 +25,8 @@ type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list 
 val target : Wire_lane_addons.addon_declaration -> target
 val equal_target : target -> target -> bool
 val path : target -> string
-val logs_path : target -> string
+val log_id : log_target -> string
+val logs_path : log_target -> string
 val decode : Yojson.Safe.t -> (t, string) result
 val decode_installation : target -> Yojson.Safe.t -> (t, string) result
-val decode_logs : target -> Yojson.Safe.t -> (logs, string) result
+val decode_logs : log_target -> Yojson.Safe.t -> (logs, string) result

@@ -134,7 +134,7 @@ type get_request =
   | Get_lane_addons
   | Get_addon_history
   | Get_addon_impact of Wire_addon_impact.target
-  | Get_addon_logs of Wire_addon_impact.target
+  | Get_addon_logs of Wire_addon_impact.log_target
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }

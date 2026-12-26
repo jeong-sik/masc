@@ -8,8 +8,13 @@ type target = {
   desired_revision : string;
 }
 
+type log_target =
+  | Registered of target
+  | Manual of string
+  | Owned of { owner : string; instance_id : string }
+
 type kind =
-  | Input | Output | Action | Tool | Screen | Endpoint | External
+  | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
 type effect = Provided | Dependent | Retained
@@ -30,8 +35,13 @@ let equal_target a b =
 let path row =
   "/api/v1/lane-addons/impact?installation_id=" ^ percent_encode row.installation_id
 
-let logs_path row =
-  Wire_infra.system_logs_path () ^ "&installation=" ^ percent_encode row.installation_id
+let log_id = function
+  | Registered target -> target.installation_id
+  | Manual id -> id
+  | Owned { owner; _ } -> owner
+
+let logs_path target =
+  Wire_infra.system_logs_path () ^ "&installation=" ^ percent_encode (log_id target)
 
 let kind_of_string = function
   | "input" -> Some Input
@@ -39,6 +49,7 @@ let kind_of_string = function
   | "action" -> Some Action
   | "tool" -> Some Tool
   | "screen" -> Some Screen
+  | "page" -> Some Page
   | "endpoint" -> Some Endpoint
   | "external" -> Some External
   | "patch_in" -> Some Patch_in
@@ -77,7 +88,8 @@ let decode_installation expected json =
   then decode body
   else Error "Add-on installation or revision changed"
 
-let decode_logs expected json =
+let decode_logs target json =
+  let expected = log_id target in
   let* _, body = unwrap_v2_or_raw json in
   let* source = required_nonblank_string body "source" in
   let* query = required_object_field body "query" in
@@ -85,9 +97,9 @@ let decode_logs expected json =
   let* unreadable_rows = required_int_field query "unreadable_rows" in
   let* entries = Wire_infra.decode_system_log_snapshot body in
   let belongs (entry : Wire_infra.system_log_entry) =
-    member "installation_id" entry.details = `String expected.installation_id
+    member "installation_id" entry.details = `String expected
   in
   if String.equal source "system_log_daily_files"
-     && String.equal installation expected.installation_id
+     && String.equal installation expected
      && List.for_all belongs entries then Ok { unreadable_rows; entries }
   else Error "The log response is not for the selected installation"

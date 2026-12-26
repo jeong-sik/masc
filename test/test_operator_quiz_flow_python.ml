@@ -21,12 +21,6 @@ let lines quiz events =
     | _ -> false)
     (String.split_on_char '\n' (String.trim (read_file (log_path quiz))))
 
-let disputed quiz ~action ~ask_id note =
-  match Flow.dispute quiz.flow ~action_request_id:action ~ask_id ~question_id:"q1" ~note with
-  | Ok request_id -> request_id
-  | Error (`Dispute_refused reason) -> Alcotest.failf "dispute refused: %s" reason
-  | Error (#Addon_records.Errors.t as error) -> Alcotest.failf "dispute: %s" (message error)
-
 let exact_requests quiz =
   List.filter (fun request -> String.equal (str (get "kind" request)) "exact_output") (listing quiz)
 

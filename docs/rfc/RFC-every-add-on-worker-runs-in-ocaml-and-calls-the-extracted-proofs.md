@@ -283,7 +283,7 @@ frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, 
 - shared-folders 는 2층에서 지운다. 호스트 공유 폴더 연결의 끝단 시험(`test/test_lane_addon_native_runtime.ml` `storage_connection`)이 이 워커를 띄운다. 운영자 권한을 준 뒤 `copy` act 를 보내고, 워커가 호스트에 저장소 읽기·쓰기를 요청한다. `masc.addon_worker` 는 2층에서 act 를 받는다. 그때 이 시험의 워커를 `test/` 아래 OCaml 워커로 바꾸고 패키지를 지운다.
 - operator-lesson 은 5층에서 지운다. operator-quiz 의 수업 따라가기(`lane.toml` 의 「Quiz after a lesson」 갈래, `quiz_flow.py` 의 `LESSON_PORT`, `addons/tests/test_operator_quiz_lesson.py`)가 이 패키지의 출력을 읽는다. 5층에서 quiz 를 옮길 때 이 갈래를 옮기지 않고, 수업 패키지와 안내서를 같이 지운다.
 
-- Fusion 은 호스트가 Fusion 설정마다 Patchbay 템플릿으로 만든다(`lib/patchbay_templates.ml:338`). fusion Add-on 셋은 그 템플릿이 쓰지 않는 따로 된 패키지다. `lib/` 에서 셋을 부르는 곳이 없다.
+- 패널 심의 예시는 `config/patch-templates/fusion-*.toml`에 있다. fusion Add-on 셋은 그 템플릿이 쓰지 않는 따로 된 패키지다. `lib/` 에서 셋을 부르는 곳이 없다.
 - 이 이름을 부르는 저장소 안 자리(시험, `docs/examples/lane-addons/`, 안내서, 대시보드 목록, 사용자 설명서)는 같은 PR 에서 고친다. 자리는 `rg -l <id>` 로 찾는다.
 - 호스트 기능의 시험이 이 패키지를 fixture 로 쓰던 곳은 시험 안의 작은 manifest 로 바꾼다. 출력 잇기(`docs/guides/lane-output-composition.md`) 안내서의 예제도 그렇게 바꾼다. 호스트의 출력 잇기 기능은 그대로다.
 - hitl-auto-judge 는 서버가 싣는 패키지다. `Lane_addon_carried.id` 의 생성자와 `lib/embedded_carried_addons/dune` 의 규칙을 같이 지운다.

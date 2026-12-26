@@ -1081,9 +1081,11 @@ let test_study_observation () =
     in
     let fields = Yojson.Safe.Util.to_assoc (parse_json
       {|{"topic":"cursor","item_id":"i1","question":{"question_id":"q","header":"Records",
-         "prompt":"What advances?","mode":"single","choices":[{"choice_id":"x","label":"session"},
+         "prompt":"What advances?","mode":"multi","free_text":{"kind":"choices_only"},
+         "choices":[{"choice_id":"x","label":"session"},
            {"choice_id":"y","label":"clock"}]},"response":{"kind":"chose","choice_ids":["y"]},
-         "key":{"kind":"choices","choice_ids":["x"]},"judgments":[],
+         "key":{"kind":"choices","choice_ids":["x"]},"explanation":"Only a posed session counts.",
+         "judgments":[{"rationale":"Earlier grade."},{"rationale":"This answer used time."}],
          "sources":[{"source_id":"notes","pin":"demo@2","quote":"A posed session advances."}]}|}) in
     let rows = [row "lessons" ["ask_id", `String "earlier"];
                 row "lessons" (["ask_id", `String "done"; "verdict", `String kind; "grading", grading] @ fields);
@@ -1095,8 +1097,11 @@ let test_study_observation () =
   in
   (match expect_ok "latest installed observation" (observe "active" "incorrect") with
    | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
+                           rationale = Some "This answer used time.";
+                           explanation = Some "Only a posed session counts.";
                            verdict = Incorrect; sources = [{ pin = "demo@2"; _ }]; _ }];
-               review = [{ item_id = "i1"; _ }];
+               review = [{ item_id = "i1"; rationale = Some "This answer used time.";
+                           explanation = Some "Only a posed session counts."; _ }];
                measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } } -> ()
    | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
@@ -1120,5 +1125,7 @@ let suites =
             test_wave4_layer4_wire_codecs
       ; Alcotest.test_case "Study answers and citations belong to the live installation" `Quick
             test_study_observation
+      ; Alcotest.test_case "Read the published quiz and its review" `Quick
+            Test_wire_study.read_observation
       ] )
   ]

@@ -21,6 +21,7 @@
 
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
@@ -190,22 +191,6 @@ export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>
   return svg
 }
 
-function useDocumentThemeRevision(): number {
-  const [rev, setRev] = useState(0)
-  useEffect(() => {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-    const observer = new MutationObserver(() => {
-      setRev((v) => v + 1)
-    })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
-    })
-    return () => observer.disconnect()
-  }, [])
-  return rev
-}
-
 function triggerSvgDownload(svgText: string, filename: string): void {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
     return
@@ -238,7 +223,7 @@ function PeleDiagramView({
   readonly showSourceToggle?: boolean
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const themeRevision = useDocumentThemeRevision()
+  const themeRevision = useThemeRevision()
   const [rawSvg, setRawSvg] = useState<string | null>(null)
   const [diagramType, setDiagramType] = useState<string | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)

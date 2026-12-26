@@ -16,13 +16,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { copyToClipboard } from './copyable-code'
 import {
   clamp,
   computeCursorCenteredTransform,
   normalizeGraphWheelDelta,
   prefersReducedMotion,
-  useThemeRevision,
 } from './pan-zoom'
 import { resolveCssColorToRgba } from './alphatab-score'
 import { paintPeleEdges } from './pele-edges'

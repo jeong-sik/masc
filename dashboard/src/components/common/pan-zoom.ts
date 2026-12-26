@@ -3,8 +3,6 @@
  * graph and the Pele diagram canvas.
  */
 
-import { useEffect, useState } from 'react'
-
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
@@ -53,19 +51,4 @@ export function prefersReducedMotion(): boolean {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
   }
   return false
-}
-
-/** A number that changes whenever the page's theme attributes change, for redrawing what holds theme colours. */
-export function useThemeRevision(): number {
-  const [rev, setRev] = useState(0)
-  useEffect(() => {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-    const observer = new MutationObserver(() => setRev((v) => v + 1))
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
-    })
-    return () => observer.disconnect()
-  }, [])
-  return rev
 }

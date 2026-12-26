@@ -68,6 +68,8 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
       push ~tone:Detail_text.Line_section "Evaluator Calibration";
       let last_verdict =
         match hh.last_signal_at with
+        | None when hh.unreadable_verdicts_count > 0 ->
+            say ~ko:"읽지 못함" ~en:"unreadable"
         | None -> say ~ko:"아직 없음" ~en:"none yet"
         | Some at ->
             (match elapsed_since at with

@@ -122,7 +122,10 @@ let choose_command ~now (m : Model.t) (menu : Composer_popup.menu)
       | Use_choice -> (
           match Slash.parse spec.name with
           | Ok cmd -> Update_slash.submit ~now m cmd
-          | Error _ -> start_command ~now spec m))
+          | Error _ ->
+              (* The typed word asked for this command, in its own spelling. *)
+              start_command ~now spec
+                { m with drafts = Drafts.set_current_text "" m.drafts }))
   | Some { kind = Popup_slash_arg { full_text; _ }; _ } ->
       Composer_popup.argument_popup_enter menu ~trimmed:written ~full_text
       |> Update_slash.submit_text ~now m

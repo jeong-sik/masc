@@ -613,14 +613,17 @@ let focus_composer_for_slash (m : Model.t) =
   ({ m with nav = { m.nav with filter_focused = false }; drafts }, [])
 
 (* A command chosen by a name that is not a whole command: the name waits in
-   the composer, and the rest is typed there. A command word standing alone in
-   the draft gives way to it. A message does not, or it would be gone. *)
+   the composer, and the rest is typed there. A command's name, or the start of
+   one, standing alone in the draft gives way to it. Any other text does not, a
+   path such as [/etc/hosts] neither, or it would be gone. *)
 let start_command ~now (spec : Slash.spec) (m : Model.t) =
-  let written = String.trim (Drafts.current_draft m.drafts).text in
-  let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false in
+  let written =
+    String.lowercase_ascii (String.trim (Drafts.current_draft m.drafts).text)
+  in
   let gives_way =
-    String.equal written ""
-    || (Char.equal written.[0] '/' && not (String.exists is_space written))
+    List.exists
+      (fun (offered : Slash.spec) -> String.starts_with ~prefix:written offered.name)
+      Slash.all
   in
   let drafts = Drafts.set_focus true m.drafts in
   if gives_way then

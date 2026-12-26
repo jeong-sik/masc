@@ -226,12 +226,19 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       end
     in
     let diag_hero, diag_st, diag_sub =
-      if Option.is_none ledger_opt then
-        ( Glyph.to_utf8 Glyph.Missing_absent
-        , Typography.whisper ~bg theme
-        , Ops_common.say model ~ko:"Candle 원장을 아직 읽지 못함"
-            ~en:"Candle ledger not read yet" )
-      else if unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 then
+      let nothing_read said =
+        (Glyph.to_utf8 Glyph.Missing_absent, Typography.whisper ~bg theme, said)
+      in
+      match model.work.candle_ledger with
+      | Observed.Failed _ ->
+          nothing_read
+            (Ops_common.say model ~ko:"Candle 원장을 읽지 못함"
+               ~en:"Candle ledger could not be read")
+      | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+          nothing_read
+            (Ops_common.say model ~ko:"Candle 원장을 아직 읽지 않음"
+               ~en:"Candle ledger not read yet")
+      | Observed.Value _ when unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 ->
         ( Printf.sprintf "%s %s"
             (Glyph.to_utf8 Glyph.Warning_triangle)
             (Ops_common.say model
@@ -241,7 +248,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Ops_common.say model
             ~ko:(Printf.sprintf "미귀속 %d · 미연결 작업 %d건" unattrib_n unlinked_n)
             ~en:(Printf.sprintf "%d unattrib · %d unlinked tasks" unattrib_n unlinked_n) )
-      else
+      | Observed.Value _ ->
         ( Glyph.to_utf8 Glyph.Live_healthy ^ " "
           ^ Ops_common.say model ~ko:"정상 귀속" ~en:"Attributed OK"
         , Typography.status ~bg ~bold:true theme Theme.Status_ok

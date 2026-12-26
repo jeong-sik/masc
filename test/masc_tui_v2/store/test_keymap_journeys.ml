@@ -215,7 +215,9 @@ let test_palette_starts_commands_that_need_more () =
       Alcotest.(check string) (name ^ " after another command's name") (name ^ " ")
         (choose ~draft:"/gate " id);
       Alcotest.(check string) (name ^ " beside a message") "half a message"
-        (choose ~draft:"half a message" id))
+        (choose ~draft:"half a message" id);
+      Alcotest.(check string) (name ^ " beside a path") "/etc/hosts"
+        (choose ~draft:"/etc/hosts" id))
     [ (Slash.Cmd_attach, "/attach"); (Slash.Cmd_page, "/page"); (Slash.Cmd_ctl, "/ctl") ]
 
 let test_removed_pipeline_goal_requires_selection () =

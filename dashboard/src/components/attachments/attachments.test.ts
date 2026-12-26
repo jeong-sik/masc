@@ -766,6 +766,16 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
     expect(videoCard.contains(document.activeElement)).toBe(true)
     expect(view.queryByRole('dialog')).toBeNull()
+
+    // A native range fetch can also fail inside the portal itself.
+    fireEvent.click(within(videoCard).getByRole('button', { name: 'capture.mp4 크게 보기' }))
+    const reopened = await lightboxDialog()
+    fireEvent.error(reopened.querySelector('video')!)
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    const retryModal = within(videoCard).getByRole('button', { name: '다시 불러오기' })
+    await waitFor(() => expect(document.activeElement).toBe(retryModal))
+    fireEvent.click(retryModal)
+    await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
   })
 
   it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under cookie auth', async () => {
@@ -921,15 +931,32 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })
     expect(videoCard.querySelector('[role="alert"]')).toBeNull()
 
-    // 3. Browser media decode onError surfaces role="alert" + retry button
+    // 3. A media error alone does not identify a codec failure. The player
+    // can recover even if the user downloads a copy before trying again.
     fireEvent.error(audioCard.querySelector('audio')!)
     fireEvent.error(videoCard.querySelector('video')!)
 
     await waitFor(() => {
-      expect(audioCard.querySelector('[role="alert"]')?.textContent).toContain('디코딩하지 못했습니다')
-      expect(videoCard.querySelector('[role="alert"]')?.textContent).toContain('디코딩하지 못했습니다')
+      expect(within(audioCard).getByRole('alert')).toBeTruthy()
+      expect(within(videoCard).getByRole('alert')).toBeTruthy()
+      expect(audioCard.querySelector('audio')).toBeNull()
+      expect(videoCard.querySelector('video')).toBeNull()
     })
-    expect(videoCard.textContent).not.toContain('비디오를 표시할 수 없습니다.')
+    const files: string[] = []
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push(this.download)
+    })
+    try {
+      for (const [card, item, element] of [[audioCard, audioAtt, 'audio'], [videoCard, videoAtt, 'video']] as const) {
+        fireEvent.click(within(card).getByRole('button', { name: '다운로드' }))
+        await waitFor(() => expect(files).toContain(item.filename))
+        fireEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+        await waitFor(() => expect(card.querySelector(element)?.hasAttribute('src')).toBe(true))
+        expect(within(card).queryByRole('alert')).toBeNull()
+      }
+    } finally {
+      save.mockRestore()
+    }
 
     // 4. Pre-viewport video (IntersectionObserver not yet intersecting) shows idle placeholder, not error
     cleanup()

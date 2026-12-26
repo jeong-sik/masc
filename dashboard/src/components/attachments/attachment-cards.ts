@@ -308,6 +308,25 @@ function usePlaybackUrl() {
   return [url, replace] as const
 }
 
+// Saving the file says nothing about the browser's ability to keep playing
+// it. A successful download must not remove the player's retry action.
+function usePlaybackDownload({ attachment, epoch }: PlaybackSource) {
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const handleDownload = useCallback(async () => {
+    if (downloading || !isEpochCurrent(epoch)) return
+    setDownloading(true)
+    setDownloadError(null)
+    try {
+      const res = await downloadAttachment(attachment)
+      if (isEpochCurrent(epoch) && !res.ok) setDownloadError(res.error.message)
+    } finally {
+      setDownloading(false)
+    }
+  }, [attachment, downloading, epoch])
+  return { downloading, downloadError, handleDownload }
+}
+
 export type AudioAttachmentCardProps = PlaybackCardProps
 
 export function AudioAttachmentCard(props: AudioAttachmentCardProps) {
@@ -336,7 +355,7 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
   const [durationSec, setDurationSec] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [downloading, setDownloading] = useState(false)
+  const { downloading, downloadError, handleDownload } = usePlaybackDownload({ attachment, epoch })
   const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
   const [attempt, setAttempt] = useState(0)
 
@@ -426,16 +445,7 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
             type="button"
             className="btn-ghost btn-compact"
             disabled=${downloading}
-            onClick=${async () => {
-              setDownloading(true)
-              setError(null)
-              try {
-                const res = await downloadAttachment(attachment)
-                if (!res.ok) setError(res.error.message)
-              } finally {
-                setDownloading(false)
-              }
-            }}
+            onClick=${() => void handleDownload()}
           >
             ${downloading ? '다운로드 중…' : '다운로드'}
           </button>
@@ -449,6 +459,7 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
         </div>
       </div>
       ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${downloadError && html`<div className="ap-error" role="alert">${downloadError}</div>`}
       ${loading && !srcUrl && html`<div className="rich-code-loading">오디오 불러오는 중…</div>`}
       ${srcUrl && html`
         <audio
@@ -460,10 +471,11 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
           onDurationChange=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onTimeUpdate=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onError=${() => {
+            if (!isEpochCurrent(epoch)) return
             setAudio(null)
             setWaveform(null)
             setDurationSec(null)
-            setError('브라우저에서 이 오디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
+            setError('오디오를 재생하지 못했습니다. 다시 불러오거나 다운로드해 주세요.')
           }}
         />
       `}
@@ -510,7 +522,7 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
   const [playbackRate, setPlaybackRate] = useState<(typeof VIDEO_PLAYBACK_RATES)[number]>(1)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [downloading, setDownloading] = useState(false)
+  const { downloading, downloadError, handleDownload } = usePlaybackDownload({ attachment, epoch })
   const [copiedKey, triggerCopy] = useCopyFeedback<'id'>()
   const [zoomOpen, setZoomOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -569,17 +581,14 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
     return () => ctrl.abort()
   }, [attachment.url, epoch, videoUrl, setPoster])
 
-  const handleDownload = useCallback(async () => {
-    if (downloading) return
-    setDownloading(true)
-    setError(null)
-    try {
-      const res = await downloadAttachment(attachment)
-      if (!res.ok) setError(res.error.message)
-    } finally {
-      setDownloading(false)
-    }
-  }, [attachment, downloading])
+  const onPlaybackError = () => {
+    if (!isEpochCurrent(epoch)) return
+    returnToRetry.current = zoomOpen || document.activeElement === videoRef.current
+    setZoomOpen(false)
+    setVideo(null)
+    setPoster(null)
+    setError('동영상을 재생하지 못했습니다. 다시 불러오거나 다운로드해 주세요.')
+  }
 
   const badge = videoFormatBadge(attachment.mime_type, attachment.filename)
   const dims = naturalDims ? `${naturalDims.w}×${naturalDims.h}` : null
@@ -624,14 +633,7 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
                     }
                     el.playbackRate = playbackRate
                   }}
-                  onError=${() => {
-                    // A late decode failure removes both the player and its opener.
-                    returnToRetry.current = zoomOpen || document.activeElement === videoRef.current
-                    setZoomOpen(false)
-                    setVideo(null)
-                    setPoster(null)
-                    setError('브라우저에서 이 비디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
-                  }}
+                  onError=${onPlaybackError}
                 />
               `
             : loading
@@ -700,13 +702,14 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
       </div>
 
       ${error && !zoomOpen && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${downloadError && !zoomOpen && html`<div className="ap-error" role="alert">${downloadError}</div>`}
 
       ${zoomOpen && videoUrl && html`
         <${MediaLightbox}
           title=${title}
           subtitle=${meta}
-          content=${{ kind: 'video', src: videoUrl, poster: posterUrl, workspaceEpoch: epoch }}
-          errorBanner=${error}
+          content=${{ kind: 'video', src: videoUrl, poster: posterUrl, workspaceEpoch: epoch, onPlaybackError }}
+          errorBanner=${downloadError}
           actions=${html`
             <button type="button" className="btn-ghost btn-compact" aria-disabled=${downloading}
               onKeyDown=${preventRepeatedEnter} onClick=${() => void handleDownload()}>

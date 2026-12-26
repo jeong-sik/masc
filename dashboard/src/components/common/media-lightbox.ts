@@ -59,6 +59,7 @@ export type MediaLightboxContent =
       readonly src: string
       readonly poster?: string | null
       readonly workspaceEpoch?: number
+      readonly onPlaybackError?: () => void
     }
 
 export const LIGHTBOX_ZOOM_STEPS = [50, 75, 100, 150, 200, 300, 400] as const
@@ -405,6 +406,7 @@ function LightboxBody({
                     preload="metadata"
                     src=${content.workspaceEpoch === undefined ? content.src : undefined}
                     poster=${content.poster ?? undefined}
+                    onError=${content.onPlaybackError}
                   />
                 `
               : html`

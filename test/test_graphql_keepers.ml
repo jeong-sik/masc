@@ -1381,7 +1381,10 @@ let test_screens_execute_on_the_pool () =
           gateConnectors { connectorId }
           taskLoop(window: WEEK) { __typename }
           keeperEfficiency { month }
-          keeperGatewaySpend(days: 1) { daysWithRows } }|}
+          keeperGatewaySpend(days: 1) { daysWithRows }
+          presets { presets { name } }
+          preset(name: "none") { __typename }
+          publishedArtifactChecks { __typename } }|}
     ]
   in
   let answers () =

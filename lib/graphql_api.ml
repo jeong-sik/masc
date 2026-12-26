@@ -244,9 +244,9 @@ let keeper_costs_query_field =
           live.Graphql_request_context.sources.keeper_costs ~window_minutes
           |> Result.map_error Gql_field_error.failed)
 
-(* The six fields below read files, and their answers are large. Nothing under
-   them reads more than the value their resolver returns, so a pool domain fills
-   the answer as well. *)
+(* The fields from here to [execution] read files. Nothing under them reads more
+   than the value their resolver returns, so a pool domain fills the answer as
+   well. *)
 let prompts_query_field =
   Schema.io_field "prompts"
     ~typ:(Schema.non_null Graphql_prompts.prompt_catalog_typ)
@@ -369,6 +369,234 @@ let model_settings_query_field =
             Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
           |> Result.map_error Gql_field_error.failed)
 
+let verification_evidence_query_field =
+  Schema.io_field "verificationEvidence"
+    ~doc:
+      "One verification request's submitted evidence, read as the operator \
+       the caller is. Both ids must name exactly one request."
+    ~typ:(Schema.non_null Graphql_verification_evidence.verification_evidence_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "verificationId" ~typ:(Arg.non_null Arg.string)
+        ]
+    ~resolve:(fun info () task_id verification_id ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationEvidence"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* Reads the request record and its filed bodies. *)
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+            (fun () ->
+              Workspace_verification_operator_evidence.inspect
+                ~base_path:live.Graphql_request_context.workspace_config.base_path
+                ~operator_id:
+                  (Auth_gate.actor_of_principal
+                     live.Graphql_request_context.caller.Auth_gate.principal)
+                ~task_id ~verification_id)
+          |> Result.map_error Gql_field_error.failed)
+
+let published_artifact_checks_query_field =
+  Schema.io_field "publishedArtifactChecks"
+    ~typ:(Schema.non_null Graphql_verification_evidence.artifact_checks_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"publishedArtifactChecks"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          let base_path = live.Graphql_request_context.workspace_config.base_path in
+          (* Listing reads every check record file, so it runs on the
+             I/O pool. *)
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 match Published_artifact_check_store.list ~base_path with
+                 | Ok listing -> Graphql_verification_evidence.artifact_checks_as_listing listing
+                 | Error error ->
+                     Graphql_verification_evidence.artifact_checks_as_unavailable
+                       (Published_artifact_check_store.error_message error))))
+
+let runtime_config_raw_query_field =
+  Schema.io_field "runtimeConfigRaw"
+    ~typ:(Schema.non_null Graphql_runtime_config.runtime_config_raw_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeConfigRaw"
+      with
+      | Error msg -> Error msg
+      | Ok _live ->
+          (* Resolves the runtime.toml path and reads the file. *)
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+            (fun () -> Runtime_config_file.load_config_observation ())
+          |> Result.map_error Gql_field_error.failed)
+
+let gate_connector_names_query_field =
+  Schema.io_field "gateConnectorNames"
+    ~typ:(Schema.non_null Graphql_gate_connectors.gate_connector_names_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "connector" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "scope"
+            ~typ:(Arg.non_null Graphql_gate_connectors.gate_connector_name_scope_arg_typ)
+        ; Arg.arg "afterId" ~typ:Arg.string
+        ; Arg.arg "limit" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () connector scope after_id limit ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectorNames"
+      with
+      | Error msg -> Error msg
+      | Ok live -> (
+          (* The route reads the name as a lowercase id. *)
+          let connector = String.lowercase_ascii (String.trim connector) in
+          if String.equal connector "" then
+            Error (Gql_field_error.Failed "connector is required")
+          else
+            match Channel_gate_connector.find connector with
+            | None ->
+                Error
+                  (Gql_field_error.Failed ("unknown connector: " ^ connector))
+            | Some _ ->
+                let base_dir = live.Graphql_request_context.workspace_config.base_path in
+                let keeper_scope =
+                  Graphql_gate_connectors.keeper_scope_of_gate_connector_name_scope scope
+                in
+                let after_id = Option.bind after_id String_util.trim_nonempty in
+                let limit =
+                  Option.value
+                    ~default:Keeper_connector_names.default_page_limit limit
+                  |> max 1
+                  |> min Keeper_connector_names.max_page_limit
+                in
+                Ok
+                  (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                     (fun () ->
+                       { Graphql_gate_connectors.gcn_connector_id = connector
+                       ; gcn_scope = scope
+                       ; gcn_after_id = after_id
+                       ; gcn_page =
+                           Keeper_connector_names.page
+                             (Keeper_connector_names.entries ~base_dir
+                                ~connector ~scope:keeper_scope)
+                             ~after_id ~limit
+                       }))))
+
+let keeper_tool_calls_query_field =
+  Schema.io_field "keeperToolCalls"
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_calls_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "limit" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () keeper limit ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolCalls"
+      with
+      | Error msg -> Error msg
+      | Ok live -> (
+          let limit =
+            Option.value ~default:Keeper_tool_call_view.default_limit limit
+            |> max 1
+            |> min Keeper_tool_call_view.max_limit
+          in
+          match
+            Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                Keeper_tool_call_view.read_page ~config:live.Graphql_request_context.workspace_config
+                  ~keeper_name:keeper ~limit)
+          with
+          | Error msg -> Error msg
+          | Ok (Error error) ->
+              Error
+                (Gql_field_error.Failed
+                   (Keeper_tool_call_view.error_message error))
+          | Ok (Ok page) -> Ok page))
+
+let presets_query_field =
+  Schema.io_field "presets"
+    ~typ:(Schema.non_null Graphql_presets.presets_listing_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"presets" with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* Loads every saved preset to list it, so it runs on the I/O pool. *)
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 Prompt_preset.list
+                   ~base_path:live.Graphql_request_context.workspace_config.base_path)))
+
+let preset_query_field =
+  Schema.io_field "preset"
+    ~typ:(Schema.non_null Graphql_presets.preset_detail_result_typ)
+    ~args:Arg.[ Arg.arg "name" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () raw_name ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"preset" with
+      | Error msg -> Error msg
+      | Ok live ->
+          let name = String.trim raw_name in
+          if String.equal name "" then
+            Error (Gql_field_error.Failed "name is required")
+          else if not (Prompt_preset.is_valid_name name) then
+            Error (Gql_field_error.Failed ("invalid preset name: " ^ raw_name))
+          else
+            let base_path = live.Graphql_request_context.workspace_config.base_path in
+            (* Reads preset files (cached by stat version), compares saved
+               settings against durable workspace files, and resolves prompt
+               file locations, so it runs on the I/O pool. *)
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                match Prompt_preset.load_detail ~base_path name with
+                | Prompt_preset.Preset_invalid_name invalid ->
+                    Error
+                      (Gql_field_error.Failed
+                         ("invalid preset name: " ^ invalid))
+                | Prompt_preset.Preset_not_found missing ->
+                    Ok (Graphql_presets.preset_detail_as_not_found missing)
+                | Prompt_preset.Preset_unavailable { name; reason } ->
+                    Ok (Graphql_presets.preset_detail_as_unavailable (name, reason))
+                | Prompt_preset.Preset_loaded snapshot ->
+                    let pdf_directory =
+                      Prompt_preset.source_directory ~base_path snapshot
+                    in
+                    let pdf_saved_settings =
+                      Prompt_preset.matches_saved_settings ~base_path
+                        snapshot
+                    in
+                    let pdf_jobs_back_to_default =
+                      Prompt_preset.jobs_back_to_default ~base_path snapshot
+                      |> Result.to_option
+                    in
+                    let pdf_prompt_files =
+                      List.map
+                        (fun (entry : Prompt_override_persistence.entry) ->
+                          let resolved =
+                            Prompt_registry.resolve_prompt entry.key
+                          in
+                          { Graphql_presets.ppf_key = entry.key
+                          ; ppf_path = resolved.Prompt_registry.file_path
+                          ; ppf_source = resolved.Prompt_registry.source
+                          })
+                        snapshot.prompt_overrides
+                    in
+                    let pdf_default_prompts =
+                      Prompt_preset.compare_defaults snapshot
+                    in
+                    Ok
+                      (Graphql_presets.preset_detail_as_found
+                         { Graphql_presets.pdf_snapshot = snapshot
+                         ; pdf_directory
+                         ; pdf_saved_settings
+                         ; pdf_jobs_back_to_default
+                         ; pdf_prompt_files
+                         ; pdf_default_prompts
+                         })))
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -398,6 +626,13 @@ let execution =
         ; keeper_efficiency_query_field
         ; keeper_gateway_spend_query_field
         ; model_settings_query_field
+        ; verification_evidence_query_field
+        ; published_artifact_checks_query_field
+        ; runtime_config_raw_query_field
+        ; gate_connector_names_query_field
+        ; keeper_tool_calls_query_field
+        ; presets_query_field
+        ; preset_query_field
         ])
     ~read_first_fields:
       (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
@@ -429,32 +664,7 @@ let execution =
           | Error msg -> Error msg
           | Ok _live -> Ok (Graphql_hive_status.snapshot ()))
     ; verification_rocq_query_field
-    ; Schema.io_field "verificationEvidence"
-        ~doc:
-          "One verification request's submitted evidence, read as the operator \
-           the caller is. Both ids must name exactly one request."
-        ~typ:(Schema.non_null Graphql_verification_evidence.verification_evidence_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string)
-            ; Arg.arg "verificationId" ~typ:(Arg.non_null Arg.string)
-            ]
-        ~resolve:(fun info () task_id verification_id ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationEvidence"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* Reads the request record and its filed bodies. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                (fun () ->
-                  Workspace_verification_operator_evidence.inspect
-                    ~base_path:live.Graphql_request_context.workspace_config.base_path
-                    ~operator_id:
-                      (Auth_gate.actor_of_principal
-                         live.Graphql_request_context.caller.Auth_gate.principal)
-                    ~task_id ~verification_id)
-              |> Result.map_error Gql_field_error.failed)
+    ; verification_evidence_query_field
     ; Schema.io_field "verificationSummary"
         ~typ:(Schema.non_null Graphql_verification_evidence.verification_summary_result_typ)
         ~args:Arg.[]
@@ -852,82 +1062,8 @@ let execution =
                      ; ra_account = account
                      })
                    view.Runtime_accounts_view.accounts))
-    ; Schema.io_field "presets"
-        ~typ:(Schema.non_null Graphql_presets.presets_listing_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"presets" with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* Loads every saved preset to list it, so it runs on the I/O pool. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     Prompt_preset.list
-                       ~base_path:live.Graphql_request_context.workspace_config.base_path)))
-    ; Schema.io_field "preset"
-        ~typ:(Schema.non_null Graphql_presets.preset_detail_result_typ)
-        ~args:Arg.[ Arg.arg "name" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () raw_name ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"preset" with
-          | Error msg -> Error msg
-          | Ok live ->
-              let name = String.trim raw_name in
-              if String.equal name "" then
-                Error (Gql_field_error.Failed "name is required")
-              else if not (Prompt_preset.is_valid_name name) then
-                Error (Gql_field_error.Failed ("invalid preset name: " ^ raw_name))
-              else
-                let base_path = live.Graphql_request_context.workspace_config.base_path in
-                (* Reads preset files (cached by stat version), compares saved
-                   settings against durable workspace files, and resolves prompt
-                   file locations, so it runs on the I/O pool. *)
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                    match Prompt_preset.load_detail ~base_path name with
-                    | Prompt_preset.Preset_invalid_name invalid ->
-                        Error
-                          (Gql_field_error.Failed
-                             ("invalid preset name: " ^ invalid))
-                    | Prompt_preset.Preset_not_found missing ->
-                        Ok (Graphql_presets.preset_detail_as_not_found missing)
-                    | Prompt_preset.Preset_unavailable { name; reason } ->
-                        Ok (Graphql_presets.preset_detail_as_unavailable (name, reason))
-                    | Prompt_preset.Preset_loaded snapshot ->
-                        let pdf_directory =
-                          Prompt_preset.source_directory ~base_path snapshot
-                        in
-                        let pdf_saved_settings =
-                          Prompt_preset.matches_saved_settings ~base_path
-                            snapshot
-                        in
-                        let pdf_jobs_back_to_default =
-                          Prompt_preset.jobs_back_to_default ~base_path snapshot
-                          |> Result.to_option
-                        in
-                        let pdf_prompt_files =
-                          List.map
-                            (fun (entry : Prompt_override_persistence.entry) ->
-                              let resolved =
-                                Prompt_registry.resolve_prompt entry.key
-                              in
-                              { Graphql_presets.ppf_key = entry.key
-                              ; ppf_path = resolved.Prompt_registry.file_path
-                              ; ppf_source = resolved.Prompt_registry.source
-                              })
-                            snapshot.prompt_overrides
-                        in
-                        let pdf_default_prompts =
-                          Prompt_preset.compare_defaults snapshot
-                        in
-                        Ok
-                          (Graphql_presets.preset_detail_as_found
-                             { Graphql_presets.pdf_snapshot = snapshot
-                             ; pdf_directory
-                             ; pdf_saved_settings
-                             ; pdf_jobs_back_to_default
-                             ; pdf_prompt_files
-                             ; pdf_default_prompts
-                             })))
+    ; presets_query_field
+    ; preset_query_field
     ; Graphql_mounted_fields.world_memory_and_skills_fields.skills_field
     ; Schema.io_field "runtimeMetrics"
         ~typ:(Schema.non_null Graphql_runtime_metrics.runtime_metrics_observation_typ)
@@ -950,55 +1086,7 @@ let execution =
                      (Graphql_runtime_metrics.runtime_metrics_as_ready
                         { Graphql_runtime_metrics.rmr_observed_at = observed_at; rmr_history = ready })))
     ; gate_connectors_query_field
-    ; Schema.io_field "gateConnectorNames"
-        ~typ:(Schema.non_null Graphql_gate_connectors.gate_connector_names_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "connector" ~typ:(Arg.non_null Arg.string)
-            ; Arg.arg "scope"
-                ~typ:(Arg.non_null Graphql_gate_connectors.gate_connector_name_scope_arg_typ)
-            ; Arg.arg "afterId" ~typ:Arg.string
-            ; Arg.arg "limit" ~typ:Arg.int
-            ]
-        ~resolve:(fun info () connector scope after_id limit ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectorNames"
-          with
-          | Error msg -> Error msg
-          | Ok live -> (
-              (* The route reads the name as a lowercase id. *)
-              let connector = String.lowercase_ascii (String.trim connector) in
-              if String.equal connector "" then
-                Error (Gql_field_error.Failed "connector is required")
-              else
-                match Channel_gate_connector.find connector with
-                | None ->
-                    Error
-                      (Gql_field_error.Failed ("unknown connector: " ^ connector))
-                | Some _ ->
-                    let base_dir = live.Graphql_request_context.workspace_config.base_path in
-                    let keeper_scope =
-                      Graphql_gate_connectors.keeper_scope_of_gate_connector_name_scope scope
-                    in
-                    let after_id = Option.bind after_id String_util.trim_nonempty in
-                    let limit =
-                      Option.value
-                        ~default:Keeper_connector_names.default_page_limit limit
-                      |> max 1
-                      |> min Keeper_connector_names.max_page_limit
-                    in
-                    Ok
-                      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                         (fun () ->
-                           { Graphql_gate_connectors.gcn_connector_id = connector
-                           ; gcn_scope = scope
-                           ; gcn_after_id = after_id
-                           ; gcn_page =
-                               Keeper_connector_names.page
-                                 (Keeper_connector_names.entries ~base_dir
-                                    ~connector ~scope:keeper_scope)
-                                 ~after_id ~limit
-                           }))))
+    ; gate_connector_names_query_field
     ; Schema.io_field "gateSlackAppChannels"
         ~doc:
           "The channels the Keeper's own Slack app is in, by name, as the app \
@@ -1067,35 +1155,7 @@ let execution =
                          (Option.value
                             ~default:Keeper_tool_stats.default_window_hours
                             window_hours))))
-    ; Schema.io_field "keeperToolCalls"
-        ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_calls_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
-            ; Arg.arg "limit" ~typ:Arg.int
-            ]
-        ~resolve:(fun info () keeper limit ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolCalls"
-          with
-          | Error msg -> Error msg
-          | Ok live -> (
-              let limit =
-                Option.value ~default:Keeper_tool_call_view.default_limit limit
-                |> max 1
-                |> min Keeper_tool_call_view.max_limit
-              in
-              match
-                Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                    Keeper_tool_call_view.read_page ~config:live.Graphql_request_context.workspace_config
-                      ~keeper_name:keeper ~limit)
-              with
-              | Error msg -> Error msg
-              | Ok (Error error) ->
-                  Error
-                    (Gql_field_error.Failed
-                       (Keeper_tool_call_view.error_message error))
-              | Ok (Ok page) -> Ok page))
+    ; keeper_tool_calls_query_field
     ; Schema.io_field "keeperToolCallsByExecutionIds"
         ~typ:
           (Schema.non_null
@@ -1224,40 +1284,8 @@ let execution =
                          Error
                            (Gql_field_error.Failed
                               (Keeper_prompt_capture.read_error_to_string error)))))
-    ; Schema.io_field "publishedArtifactChecks"
-        ~typ:(Schema.non_null Graphql_verification_evidence.artifact_checks_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"publishedArtifactChecks"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              let base_path = live.Graphql_request_context.workspace_config.base_path in
-              (* Listing reads every check record file, so it runs on the
-                 I/O pool. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     match Published_artifact_check_store.list ~base_path with
-                     | Ok listing -> Graphql_verification_evidence.artifact_checks_as_listing listing
-                     | Error error ->
-                         Graphql_verification_evidence.artifact_checks_as_unavailable
-                           (Published_artifact_check_store.error_message error))))
-    ; Schema.io_field "runtimeConfigRaw"
-        ~typ:(Schema.non_null Graphql_runtime_config.runtime_config_raw_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeConfigRaw"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* Resolves the runtime.toml path and reads the file. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                (fun () -> Runtime_config_file.load_config_observation ())
-              |> Result.map_error Gql_field_error.failed)
+    ; published_artifact_checks_query_field
+    ; runtime_config_raw_query_field
     ; Schema.io_field "workspaceMemoryContext"
         ~typ:(Schema.non_null Graphql_workspace_memory.workspace_memory_context_typ)
         ~args:Arg.[]

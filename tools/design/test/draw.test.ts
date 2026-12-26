@@ -16,7 +16,7 @@ function minimalMade(overrides: Partial<Made> = {}): Made {
         frame: { width: 390, height: 844, fixed: false, dark: false },
         whole: { x: 0, y: 0, width: 390, height: 844 },
         facts: {
-          width: 390, height: 844, spill: 0, page: '#ffffff', lines: [], meetings: [], meant: {}, blocks: [], families: [],
+          width: 390, height: 844, spill: 0, heldOpen: [], page: '#ffffff', lines: [], meetings: [], meant: {}, blocks: [], families: [],
           boxes: [], rows: [], runs: [], gaps: [], controls: [], figures: [], pictures: [], sideways: [], floating: [], moves: [], spilling: [],
         },
         lines: [], nodes: [], tally: { total: 1, bins: [] }, palette: [],

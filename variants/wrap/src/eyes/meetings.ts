@@ -36,8 +36,7 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
     sheet.transform(...place)
     sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap; sheet.direction = direction; sheet.textAlign = 'left'
     sheet.fillText(words, 0, 0)
-    // A line more than twice as wide as a round dot, such as those in "11:17", leaves a ring around it free. One of half that width fills it.
-    for (const by of spread ? [spread, spread / 2] : []) { sheet.lineWidth = (by * 2) / Math.hypot(place[2], place[3]); sheet.strokeText(words, 0, 0) }
+    if (spread) { sheet.lineWidth = (spread * 2) / Math.hypot(place[2], place[3]); sheet.strokeText(words, 0, 0) }
     const { data } = sheet.getImageData(0, 0, sheet.canvas.width, sheet.canvas.height), inked = new Uint8Array(data.length / 4)
     for (let i = 0; i < inked.length; i++) if (data[i * 4 + 3]! > INKED) inked[i] = 1
     return inked

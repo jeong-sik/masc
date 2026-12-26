@@ -11,25 +11,22 @@ const ON_THE_PAGE = {
   'text.weight': 'font-weight', 'text.lead': 'line-height', 'text.track': 'letter-spacing',
 } as const
 
-/** What the page itself wears. All that stands on it takes that over. */
-export const pageStyle = (values: Values): string => [
-  ...Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : [])),
-  // A word is cut where it would run out of its box, and not to make a box narrower. With `anywhere` a column of a grid can shrink to one letter.
-  'overflow-wrap: break-word', '-webkit-text-size-adjust: 100%',
-].join('; ')
-
-const inside = (head: string, rules: string) => `${head} {\n${rules.replace(/^/gm, '  ')}\n}`
-/** `wearer` selects what it lies under, for a page that can be somebody else's. */
-export function ground(values: Values, wearer?: string): string {
-  const rules = `*, ::before, ::after { box-sizing: border-box; margin: 0; font-synthesis: none; }
-body { ${pageStyle(values)}; }
-:lang(ko) { word-break: keep-all; }
-h1, h2, h3, h4, h5, h6 { font: inherit; letter-spacing: inherit; text-wrap: balance; }
-p, li, dd, figcaption, blockquote { text-wrap: pretty; }
-a, button, input, select, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
-button { background: none; border: 0; padding: 0; cursor: pointer; }
-img, svg, video, canvas { display: block; }
-img, video { max-width: 100%; height: auto; }
-table { border-collapse: collapse; }`
-  return `${inside('@layer ground', wearer ? inside(wearer, rules) : rules)}\n`
+export function ground(values: Values): string {
+  const page = Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : []))
+  // A word is cut where it would run out of its box, and not to make a box narrower:
+  // with `anywhere`, or with a `min-inline-size` of 0, a time or a price breaks beside a long text.
+  return `@layer ground {
+  *, ::before, ::after { box-sizing: border-box; margin: 0; font-synthesis: none; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { ${[...page, 'overflow-wrap: break-word'].join('; ')}; }
+  :lang(ko) { word-break: keep-all; }
+  h1, h2, h3, h4, h5, h6 { font: inherit; letter-spacing: inherit; text-wrap: balance; }
+  p, li, dd, figcaption, blockquote { text-wrap: pretty; }
+  a, button, input, select, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; }
+  img, svg, video, canvas { display: block; }
+  img, video { max-width: 100%; height: auto; }
+  table { border-collapse: collapse; }
+}
+`
 }

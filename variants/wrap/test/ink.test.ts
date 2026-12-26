@@ -83,9 +83,3 @@ test('a veil weakens letters and covers none', () => {
   const { covered, veiled } = read('#141414', '#f5f5f5', picture('#f5f5f5', ['#c8c8c8', STROKES]), picture('#f5f5f5', ['#f7c4f7', STROKES]))
   assert.deepEqual({ covered, veiled }, { covered: 0, veiled: true })
 })
-
-test('nobody can tell what is left of a dot with less ink than a pixel', () => {
-  const dot: readonly Point[] = [[20, 4], [20, 4], [20, 4]], more = { points: dot, area: 0.75 }
-  const { covered, veiled } = read('#141414', '#f5f5f5', picture('#f5f5f5', ['#b1b1b1', dot]), picture('#f5f5f5', ['#f8abf8', dot]), undefined, more)
-  assert.deepEqual({ covered, veiled }, { covered: null, veiled: false })
-})

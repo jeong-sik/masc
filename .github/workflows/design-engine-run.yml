@@ -24,10 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: planted-count }
-          - { os: ubuntu-24.04, what: line }
-          - { os: macos-26, what: line }
-          - { os: macos-26, what: figures }
+          - { os: ubuntu-24.04, what: eyes }
+          - { os: macos-26, what: eyes }
           - { os: ubuntu-24.04, what: wrap }
     defaults:
       run:

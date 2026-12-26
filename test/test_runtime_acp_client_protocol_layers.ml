@@ -939,6 +939,115 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
     [ 2; 0; 1 ] closed_indices
 ;;
 
+let native_read ~status ?(media_outputs = []) call_id =
+  Runtime_acp_protocol.Tool_call_updated
+    { tool_call_id = call_id
+    ; title = Some "read_file"
+    ; kind = Some Runtime_acp_protocol.Tool_read
+    ; status = Some status
+    ; raw_input = None
+    ; raw_output = None
+    ; media_outputs
+    ; identity =
+        Some
+          (Runtime_acp_protocol.Native_tool
+             { name = Some "read_file"
+             ; kind = Some Runtime_acp_protocol.Tool_read
+             ; read_paths = None
+             })
+    }
+;;
+
+(* What the Keeper's stream and its client listener hear of the call "native",
+   with [on_block] run on every event of the stream. *)
+let hear_native_call ~on_block =
+  let heard_rev = ref [] in
+  let hear what = heard_rev := what :: !heard_rev in
+  let block = ref None in
+  let projection =
+    Keeper_acp_runtime.For_testing.project_stream_for_testing
+      ~on_client_event:(function
+        | Keeper_client_event.Native_tool_completion
+            { tool_call_id = Some "native"; completion; block_index = _ } ->
+          hear (Runtime_native_tools.completion_to_json completion |> Yojson.Safe.to_string)
+        | Native_tool_completion _ | Provider_retry _ | Child_content _ | Native_task _
+        | Native_tool_progress _ | Tool_result _ -> ())
+      ~on_event:(fun event ->
+        on_block event;
+        match[@warning "-4"] event with
+        | Agent_core.Types.ContentBlockStart { tool_id = Some "native"; index; _ } ->
+          block := Some index;
+          hear "opened"
+        | ContentBlockStop { index } when !block = Some index -> hear "stopped"
+        | ContentBlockDelta { delta = MediaDelta _; _ } -> hear "picture"
+        | _ -> ())
+      ~driver:Runtime_acp_driver.Antigravity
+      ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
+      ~model:"fixture"
+      ~session_id:"sess-native-order"
+      ~turn_count:1
+      ~native_posture:Runtime_native_tools.Native_read
+      ~allowed_tool_names:[ "masc_probe_ping" ]
+      ()
+  in
+  projection, fun () -> List.rev !heard_rev
+;;
+
+let outcome outcome =
+  Runtime_native_tools.completion_to_json { outcome; exit_code = None }
+  |> Yojson.Safe.to_string
+;;
+
+(* The host's frames and the calls of the Keeper's tools arrive on two fibers.
+   While one of them is still telling the stream about its call, the outcome of
+   the other's call waits behind the block it belongs to: the stream takes no
+   outcome for a block that is not open. *)
+let test_native_outcome_waits_for_its_block () =
+  Eio_main.run @@ fun _env ->
+  let telling, starts_telling = Eio.Promise.create () in
+  let heard, is_heard = Eio.Promise.create () in
+  let (on_acp_event, on_tool_started, on_tool_finished, finish, _), hears =
+    hear_native_call ~on_block:(fun event ->
+      match[@warning "-4"] event with
+      | Agent_core.Types.ContentBlockStart { tool_id = Some "own"; _ } ->
+        Eio.Promise.resolve starts_telling ();
+        Eio.Promise.await heard
+      | _ -> ())
+  in
+  Eio.Fiber.both
+    (fun () ->
+      check bool "the Keeper's own call may run" true
+        (on_tool_started ~call_id:"own" ~tool_name:"masc_probe_ping" ~arguments:(`Assoc []));
+      on_tool_finished ~call_id:"own")
+    (fun () ->
+      Eio.Promise.await telling;
+      on_acp_event (native_read ~status:Runtime_acp_protocol.Tool_failed "native");
+      Eio.Promise.resolve is_heard ());
+  finish ~stop_reason:Agent_core.Types.EndTurn ~usage:None;
+  check (list string) "the block opens, takes its outcome and stops"
+    [ "opened"; outcome Runtime_native_tools.Error_reported; "stopped" ]
+    (hears ())
+;;
+
+(* A picture ends every open native call. The call that made the picture ends
+   with what the host said of it in the same update. *)
+let test_native_call_with_a_picture_keeps_its_outcome () =
+  let (on_acp_event, _, _, _, _), hears = hear_native_call ~on_block:ignore in
+  on_acp_event (native_read ~status:Runtime_acp_protocol.Tool_in_progress "native");
+  on_acp_event
+    (native_read "native" ~status:Runtime_acp_protocol.Tool_completed
+       ~media_outputs:
+         [ { Runtime_acp_media.mime_type = "image/png"
+           ; data_bytes = "picture"
+           ; message_id = None
+           ; tool_call_id = Some "native"
+           }
+         ]);
+  check (list string) "the reported outcome, then the picture"
+    [ "opened"; outcome Runtime_native_tools.Completion_reported; "stopped"; "picture" ]
+    (hears ())
+;;
+
 let test_tool_call_update_escalation_re_evaluates_effect_fence () =
   (* 1. End-to-end mock ACP server: tool_call_update kind escalation produces
         merged kind + re-classified identity on Tool_call_updated, while
@@ -1678,6 +1787,10 @@ let suites =
             `Quick test_vibe_session_totals_spend_what_each_prompt_added
       ; test_case "anonymous one-shot native tool closes own block without empty-id MCP theft"
             `Quick test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal
+      ; test_case "a native outcome waits for its block"
+            `Quick test_native_outcome_waits_for_its_block
+      ; test_case "a native call with a picture keeps its outcome"
+            `Quick test_native_call_with_a_picture_keeps_its_outcome
       ; test_case "Tool_call_updated monotonic escalation re-evaluates effect fence"
             `Quick test_tool_call_update_escalation_re_evaluates_effect_fence
       ; test_case "Implicit_mcp_kind multi-MCP server isolation & cross-driver kind=mcp fail-closed"

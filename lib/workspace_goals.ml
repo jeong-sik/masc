@@ -576,13 +576,15 @@ let expected_workspace_refusal ~tool_name ~start_time error =
     error_result_typed ~tool_name ~start_time ~code:Conflict message
 ;;
 
-let handle_goal_upsert ~actor ~tool_name ~start_time (ctx : context) args =
+let with_expected_workspace handle ~actor ~tool_name ~start_time (ctx : context) args =
   match Workspace.validate_expected_workspace ~config:ctx.config args with
-  | Ok args -> handle_goal_upsert_validated ~actor ~tool_name ~start_time ctx args
+  | Ok args -> handle ~actor ~tool_name ~start_time ctx args
   | Error error -> expected_workspace_refusal ~tool_name ~start_time error
 ;;
 
-let handle_goal_measure ~actor ~tool_name ~start_time (ctx : context) args
+let handle_goal_upsert = with_expected_workspace handle_goal_upsert_validated
+
+let handle_goal_measure_validated ~actor ~tool_name ~start_time (ctx : context) args
     : Tool_result.result =
   match Goal_measurement.record_json ctx.config ~actor args with
   | Ok receipt ->
@@ -598,6 +600,8 @@ let handle_goal_measure ~actor ~tool_name ~start_time (ctx : context) args
       error_result_typed ~tool_name ~start_time ~code
         (Goal_measurement.error_to_string error)
 ;;
+
+let handle_goal_measure = with_expected_workspace handle_goal_measure_validated
 
 (* The completion gate.
 
@@ -1397,11 +1401,7 @@ let handle_goal_transition_validated ~actor ~tool_name ~start_time (ctx : contex
       ]
 ;;
 
-let handle_goal_transition ~actor ~tool_name ~start_time (ctx : context) args =
-  match Workspace.validate_expected_workspace ~config:ctx.config args with
-  | Ok args -> handle_goal_transition_validated ~actor ~tool_name ~start_time ctx args
-  | Error error -> expected_workspace_refusal ~tool_name ~start_time error
-;;
+let handle_goal_transition = with_expected_workspace handle_goal_transition_validated
 
 (* The completed phase and its audit intent share the Goal write: [effects]
    names the row only when the confirmation moves the phase, so a repeated

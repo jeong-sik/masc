@@ -619,6 +619,47 @@ let measurable_goal config ctx title =
       fail "created Goal is not readable"
 ;;
 
+let test_measurement_checks_workspace () =
+  with_workspace
+  @@ fun config ->
+  let ctx = workspace_ctx config in
+  let goal = measurable_goal config ctx "Measure in this workspace" in
+  let base = Unix.realpath config.base_path in
+  let root = Unix.realpath (Workspace.masc_dir config) in
+  let workspace path dir =
+    "expected_workspace", `Assoc [ "base_path", `String path; "masc_root", `String dir ] in
+  let call extra =
+    dispatch ctx ~name:"masc_goal_measure"
+      ([ "goal_id", `String goal.id
+       ; "criterion_revision", `String goal.criterion_revision
+       ; "observed_value", `String "0"
+       ; "evidence", `String "note:No parcels arrived"
+       ] @ extra)
+  in
+  let current = workspace base root in
+  let latest () = Goal_measurement.projection (Goal_measurement.load config) goal in
+  List.iter
+    (fun extra ->
+      ignore (must_fail "invalid measurement target" (call extra));
+      check string "a refused measurement leaves no observation" "not_recorded"
+        (json_state (latest ()) [ "state" ]))
+    [ [ workspace (base ^ "-other") root ]
+    ; [ workspace base (root ^ "-other") ]
+    ; [ "expected_workspace", `Null ]
+    ; [ current; current ]
+    ; [ current; "actor", `String "somebody-else" ]
+    ];
+  let receipt = must_succeed "measure in the selected workspace" (call [ current ]) in
+  let recorded = latest () in
+  check string "the stored measurement is the one acknowledged"
+    (json_state receipt [ "measurement"; "id" ]) (json_state recorded [ "record"; "id" ]);
+  check string "zero is recorded" "0" (json_state recorded [ "record"; "observed_value" ]);
+  check string "the note follows the value" "note:No parcels arrived"
+    (json_state recorded [ "record"; "evidence" ]);
+  check string "measurement leaves the Goal running" "executing"
+    (json_state receipt [ "goal_at_recording"; "phase" ])
+;;
+
 let record_evidence config (goal : Goal_store.goal) evidence =
   Goal_measurement.record config ~goal_id:goal.id
     ~criterion_revision:goal.criterion_revision ~observed_value:"7" ~evidence
@@ -2795,6 +2836,8 @@ let () =
             test_goal_list_renders_a_ledger_error_state
         ; test_case "measurements require current criterion and evidence" `Quick
             test_measurement_requires_current_criterion_and_evidence
+        ; test_case "measurements check the selected workspace before writing" `Quick
+            test_measurement_checks_workspace
         ; test_case "measurement receipt preserves lifecycle and criterion" `Quick
             test_measurement_receipt_preserves_lifecycle_and_criterion
         ; test_case "measurement evidence is an Evidence Reference" `Quick

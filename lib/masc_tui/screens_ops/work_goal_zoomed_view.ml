@@ -116,17 +116,26 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
         2
     | Some _ | None -> 1
 
-let phase_keys pen (phase : Wire_goals.goal_phase) =
-  let say = Work_dive_card.say pen in
+let phase_keys model (phase : Wire_goals.goal_phase) =
+  let say = Ops_common.say model in
+  let zoomed = Model.is_zoomed_active model in
+  let zoom = if zoomed then [] else [ ("Enter/z", say ~ko:"확대" ~en:"Zoom") ] in
   let pause = ("x", say ~ko:"일시정지" ~en:"Pause") in
-  match phase with
-  | Awaiting_confirmation -> [ ("a", say ~ko:"완료 확정" ~en:"Confirm"); pause ]
-  | Paused _ ->
-      [ ("a", say ~ko:"재개" ~en:"Resume"); ("x", say ~ko:"중단" ~en:"Drop") ]
-  | Blocked _ -> [ ("a", say ~ko:"차단 해제" ~en:"Unblock"); pause ]
-  | Executing -> [ ("a", say ~ko:"검증 요청" ~en:"Verify"); pause ]
-  | Verifying -> [ pause ]
-  | Completed | Dropped -> [ ("a", say ~ko:"다시 열기" ~en:"Reopen") ]
+  let block =
+    if Pane_focus.can_block_goal model phase then [ ("B", say ~ko:"차단" ~en:"Block") ]
+    else []
+  in
+  let actions =
+    match phase with
+    | Awaiting_confirmation -> [ ("a", say ~ko:"완료 확정" ~en:"Confirm"); pause ]
+    | Paused _ ->
+        [ ("a", say ~ko:"재개" ~en:"Resume"); ("x", say ~ko:"중단" ~en:"Drop") ]
+    | Blocked _ -> [ ("a", say ~ko:"차단 해제" ~en:"Unblock"); pause ]
+    | Executing -> [ ((if zoomed then "a" else "c"), say ~ko:"검증 요청" ~en:"Verify"); pause ]
+    | Verifying -> [ pause ]
+    | Completed | Dropped -> [ ("a", say ~ko:"다시 열기" ~en:"Reopen") ]
+  in
+  actions @ block @ zoom
 
 let back pen = ("z/Esc", Work_dive_card.say pen ~ko:"뒤로" ~en:"Back")
 
@@ -266,7 +275,7 @@ let draw_goal pen inner (g : Wire_goals.goal) =
        ("↑↓", say ~ko:"선택" ~en:"Select");
        ("Enter", say ~ko:"열기" ~en:"Open");
      ]
-    @ phase_keys pen g.phase
+    @ phase_keys model g.phase
     @ [ ("Space", "JSON"); back pen ])
 
 let render_goal_zoomed ~(model : Model.t) ~cache ~(rect : Rect.t)

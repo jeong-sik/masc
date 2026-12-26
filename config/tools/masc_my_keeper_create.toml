@@ -26,9 +26,8 @@ type = "string"
 min_length = 1
 description = """
 What the Keeper is told about its work, up to 12 KiB. Without it the Keeper is told to \
-answer your messages. It holds when the server runs the Keeper: the chat of \
-its own screen in the dashboard, patches and the turns it takes on its own. \
-masc_my_keeper_turn does not use it."""
+answer your messages. The instructions apply to masc_my_keeper_turn, dashboard \
+chats, patches and the turns the Keeper takes on its own."""
 
 [[params]]
 name = "activation_mode"

@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for the programmes that a radio station
+;; listens to (proofs/radio_heard).
+
+(library
+ (name masc_radio_heard_laws)
+ (public_name masc.radio_heard_laws)
+ (wrapped false))

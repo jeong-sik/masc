@@ -1,0 +1,16 @@
+From MascRadioHeard Require Import RadioHeardLaws.
+
+Print Assumptions an_episode_is_delivered_at_most_once.
+Print Assumptions a_podcast_is_heard_on_a_second_try.
+Print Assumptions written_down_with_the_answer_it_is_paid_for_twice.
+Print Assumptions a_broadcast_is_heard_from_its_start.
+Print Assumptions a_broadcast_that_began_too_long_ago_is_missed.
+Print Assumptions a_broadcast_is_called_once.
+Print Assumptions no_words_are_left_after_their_time.
+Print Assumptions what_the_newsroom_decided_stays.
+Print Assumptions nobody_decides_on_words_that_are_gone.
+Print Assumptions the_newsroom_decides_once.
+Print Assumptions only_what_the_newsroom_wrote_is_offered.
+Print Assumptions what_was_tidied_away_is_not_offered_again.
+Print Assumptions the_transcript_does_not_reach_a_presenter.
+Print Assumptions handed_on_the_transcript_would_reach_a_presenter.

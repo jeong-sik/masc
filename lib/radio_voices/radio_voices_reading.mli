@@ -63,6 +63,12 @@ type failure = {
   rest : int option;  (** Seconds for which nobody asks this voice again for this speaker. *)
 }
 
+val read_checked :
+  t -> limits -> plan -> line -> wanted:(unit -> (bool, 'error) result) ->
+  (outcome * failure list, 'error) result
+(** Recheck permission before each voice. A failed lookup stops the
+    chain with that error. Only [Ok false] means the line was withdrawn. *)
+
 val read : t -> limits -> plan -> line -> wanted:(unit -> bool) -> outcome * failure list
 (** Also says who had no voice for it. The same line is only read once: its
     recording is used again as long as it is in the folder.

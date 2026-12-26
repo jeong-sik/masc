@@ -30,7 +30,8 @@ val record :
     bulletin. [load] reads the settings file. Check the current channel,
     script, author, words and voice before each attempt and again after
     recording, without holding a database lock during synthesis. [true]
-    means that a recording was made available to a future tick. *)
+    means that a recording was made available to a future tick. A failed
+    recheck returns an error and leaves the request eligible for retry. *)
 
 val started :
   t -> Radio_store.Database.writing -> Radio_station.Config.t -> bulletin ->

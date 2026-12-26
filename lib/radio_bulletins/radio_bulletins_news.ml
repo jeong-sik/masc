@@ -64,13 +64,20 @@ let request db (station : Config.t) (story : Story.kept) =
            words; created = story.created_at; until; language = station.language;
            speech = List.assoc_opt speaker station.speech }
 
+let same_copy left right =
+  String.equal left.id right.id && String.equal left.channel right.channel &&
+  String.equal left.author right.author && String.equal left.title right.title &&
+  String.equal left.words right.words && Float.equal left.created right.created &&
+  Float.equal left.until right.until && String.equal left.language right.language &&
+  Option.equal ( = ) left.speech right.speech
+
 let current db station expected now =
   let* found = Story.find db expected.id in
   match found with
   | None -> Ok false
   | Some row ->
     let+ fresh = request db station (Story.now ~at:now ~feeds:None row) in
-    Option.equal ( = ) fresh (Some expected)
+    Option.equal same_copy fresh (Some expected)
 
 let snapshot t file = Voice.look ~folder:(Reading.voices t.reading).folder file
 
@@ -87,7 +94,7 @@ let recording t request ~now ~room =
   let saved, may_record = Mutex.protect t.lock (fun () ->
     Hashtbl.find_opt t.recordings request.id, idle t request.id now) in
   let ready = match saved with
-    | Some bulletin when bulletin.request = request && present t bulletin -> Some bulletin
+    | Some bulletin when same_copy bulletin.request request && present t bulletin -> Some bulletin
     | Some _ | None -> None in
   let fits = Option.fold ~none:false ~some:(fun b -> Clip.fits b.clip ~now ~room) ready in
   match Laws.reading_for (Option.is_some ready) fits may_record, ready with
@@ -138,8 +145,9 @@ let voice t request station ~check ~now =
   let line : Reading.line =
     { speaker; words = request.words; about = "newsroom:" ^ request.id ^ ":" ^ speaker;
       language = request.language; timing = Normal } in
-  let wanted () = match check () with Ok (Some _) -> true | Ok None | Error _ -> false in
-  match Reading.read t.reading (Reading.limits station) Recorded line ~wanted with
+  let wanted () = Result.map Option.is_some (check ()) in
+  let* outcome = Reading.read_checked t.reading (Reading.limits station) Recorded line ~wanted in
+  match outcome with
   | Withdrawn, _ -> Ok false
   | Unvoiced, failures ->
     Error (String.concat "; " (List.map (fun (failure : Reading.failure) -> failure.why) failures))
@@ -164,7 +172,14 @@ let record t db request ~load ~now =
     Fun.protect
       ~finally:(fun () -> Mutex.protect t.lock (fun () -> Hashtbl.remove t.active request.id))
       (fun () ->
-        let check () = inspect db load request now in
+        let check () =
+          match inspect db load request now with
+          | Ok _ as status -> status
+          | Error _ as failure ->
+            (* The request stays active until [finally]. A failed lookup
+               must not consume the next chance to record these words. *)
+            Mutex.protect t.lock (fun () -> Hashtbl.remove t.retry request.id);
+            failure in
         let* station = check () in
         match station with
         | None -> Ok false

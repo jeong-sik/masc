@@ -854,13 +854,17 @@ Definition reading_for (ready fits may_record : bool) : reading :=
   else if may_record then Record_again else Leave_out.
 
 Theorem the_voice_and_time_must_both_agree :
-  forall current fits may_record,
-    reading_for current fits may_record = Read_now <->
-    current = true /\ fits = true.
-Proof. destruct current, fits, may_record; cbn; intuition discriminate. Qed.
+  forall ready fits may_record,
+    reading_for ready fits may_record = Read_now <->
+    ready = true /\ fits = true.
+Proof.
+  intros ready fits may_record. destruct ready, fits, may_record; cbn; intuition discriminate.
+Qed.
 
 Theorem only_a_missing_recording_needs_a_voice :
-  forall current fits may_record,
-    reading_for current fits may_record = Record_again <->
-    current = false /\ may_record = true.
-Proof. destruct current, fits, may_record; cbn; intuition discriminate. Qed.
+  forall ready fits may_record,
+    reading_for ready fits may_record = Record_again <->
+    ready = false /\ may_record = true.
+Proof.
+  intros ready fits may_record. destruct ready, fits, may_record; cbn; intuition discriminate.
+Qed.

@@ -97,11 +97,12 @@ import {
   resolvePatchbayPresets,
   buildPresetPreviewGroups,
 } from './patchbay-presets'
-import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
+import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPatchTemplates, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
@@ -3963,6 +3964,64 @@ describe('PatchbayRack DOM integration', () => {
     expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:final-judge.in.trigger' }))
     expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:judge-1.in.trigger' }))
     expect(cables).toContainEqual(expect.objectContaining({ from: 'fusion:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
+  })
+
+  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
+    const trio = shippedPatchTemplates.find((template) => template.templateId === 'fusion-trio')
+    if (!trio) throw new Error('No panel template to open')
+    const originalSeats = structuredClone(trio.patch.utilities)
+    const saved: Array<{ id: string; toml: string }> = []
+    resetRelayEnvironmentForTest()
+    onTestFinished(() => {
+      resourceCache.clearAll()
+      resetAuthStateForTests()
+      resetRelayEnvironmentForTest()
+    })
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const orders = ['main', 'research'].map((name) => makeOrder(name, [makeStep('example', name)]))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (parseGraphqlRequest(input, init)?.op !== 'modelsScreenQuery') return new Response('{}', { status: 503 })
+      return new Response(JSON.stringify({ data: { modelSettings: makeSettings({ orders }) } }),
+        { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    await mountRack({ ...blankRackSnapshot(), templates: [trio], patches: [{ ...trio.patch, revision: 'first-copy' }] }, { savedCalls: saved })
+    const rack = within(container)
+    expect(rack.getByTestId('pb-model-seats').querySelector('textarea')).toBeNull()
+    await openPresetMenu()
+    await act(async () => { fireEvent.click(templateItem(trio.templateId)!) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
+    const panel = within(rack.getByTestId('pb-model-seat-panel-1'))
+    const final = within(rack.getByTestId('pb-model-seat-final-judge'))
+    const order = panel.getByTestId('pb-judge-order')
+    await waitFor(() => expect(order.querySelector('option[value="research"]')).not.toBeNull())
+    const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
+    await act(async () => { fireEvent.change(order, { target: { value: 'research' } }) })
+    const prompt = panel.getByTestId('pb-judge-instructions')
+    await write(prompt, '  ')
+    await save()
+    expect(saved).toEqual([])
+    await write(prompt, 'Check the cited evidence.')
+    const timeout = panel.getByLabelText('답을 기다리는 시간(초)')
+    await write(timeout, '0')
+    await save()
+    expect(saved).toEqual([])
+    await write(timeout, '12.5')
+    await write(panel.getByLabelText('최대 출력 토큰 수'), '400')
+    await act(async () => { fireEvent.click(panel.getByLabelText('웹 검색과 읽기')) })
+    await act(async () => { fireEvent.change(final.getByLabelText('심의에 필요한 답'), { target: { value: '2' } }) })
+    await write(final.getByTestId('pb-judge-instructions'), 'Keep the dissenting answer.')
+    await save()
+    expect(saved[0]?.id).toBe('fusion-trio-1')
+    const { utilities, patch } = parseToml(saved[0]!.toml)
+    expect(patch).toMatchObject({ enabled: false, operator_authority: true })
+    expect(utilities).toContainEqual(expect.objectContaining({
+      id: 'panel-1', order: 'research', instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
+    }))
+    expect(utilities).toContainEqual(expect.objectContaining({
+      id: 'final-judge', min_answered: 2, instructions: 'Keep the dissenting answer.',
+    }))
+    expect(trio.patch.utilities).toEqual(originalSeats)
   })
 
   it('lists the server\'s templates in the preset menu and opens one as an unsaved patch that is off', async () => {

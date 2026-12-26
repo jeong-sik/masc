@@ -24,12 +24,27 @@ const patch = (end: string, rev: number): PatchbayPatch => ({
 })
 
 export function makePatches() {
-  let current = patch(group, 1)
+  const exercise = new URL(location.href).searchParams.get('choice')
+  const senderChoice = exercise === 'sender'
+  const actorChoice = exercise === 'actor'
+  const ports = ['press', 'orbit'].map(installationId => {
+    const jack = outJack('addon:desk/' + installationId, 'new')
+    return { runId: 'desk', installationId, title: '편집부', actions: [], outputs: ['new'], inPorts: [],
+      outPorts: ['new'], outJacks: [{jack, produced: true}] }
+  })
+  const done = outJack('domain:tasks', 'task_done')
+  const first = newCable([], senderChoice ? fresh : done, personal.toJack)
+  const other = { ...newCable([first], senderChoice ? outJack('addon:desk/orbit', 'new') : done, target),
+    excludeActor: actorChoice }
+  const added = { ...newCable([first, other], other.fromJack, inJack('keeper:valley-editor','inbox')),
+    excludeActor: actorChoice }
+  let current = !exercise ? patch(group, 1) : { ...patch(group,1), cables: [first, other] }
   const writes: string[][] = []
   const read = (): PatchbaySnapshot => ({
     patches: [current], refusedPatches: [], shutGuestPaths: [], templates: [], refusedTemplates: [],
-    refusedGroups: [], unresolvedKeepers: [], availableTools: [], availableAddons: [],
-    outJacks: [fresh, filed].map(jack => ({ jack, produced: true })),
+    refusedGroups: [], unresolvedKeepers: [], availableTools: [], availableAddons: senderChoice ? ports : [],
+    outJacks: senderChoice ? ports.flatMap(p => p.outJacks)
+      : (actorChoice ? [done] : [fresh, filed]).map(jack => ({ jack, produced: true })),
     goalThroughput: { linkedGoalIds: [] }, passageReadError: null, passageUnreadQueues: [],
     passageOldestAt: null, passageUnreadableLines: 0,
     groups: [{
@@ -41,12 +56,13 @@ export function makePatches() {
   const transport: PatchbayTransport = {
     loadSnapshot: async () => ok(read()),
     savePatch: async (key, document, create, revision) => {
-      const next = patch(writes.length === 0 ? target : group, writes.length + 2)
+      const next = exercise ? { ...current, revision:'v2', cables:[first,other,added] }
+        : patch(writes.length === 0 ? target : group, writes.length + 2)
       if (key !== id || create || current.revision !== revision || document !== renderPatchToml(next)) {
         throw new Error('unexpected move or revision')
       }
       current = next
-      writes.push(next.cables.map(c => c.toJack))
+      writes.push(exercise ? [added.fromJack,added.toJack,String(added.excludeActor)] : next.cables.map(c => c.toJack))
       return ok({ kind: 'saved' as const, patch: current })
     },
     saveGroup: unavailable, deleteGroup: unavailable, deletePatch: unavailable,

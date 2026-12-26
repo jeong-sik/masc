@@ -469,6 +469,49 @@ async function keyboard(page, ids) {
   }
 }
 
+async function distinguishChoices(page, engine, choice) {
+  const bySender = choice === 'sender'
+  const view = bySender ? 'quiet' : 'dusk'
+  await page.setViewportSize({width:1100,height:720})
+  await page.getByRole('button',{ name:'그림 선택' }).click()
+  await page.getByTestId('lanes-look-' + view).click()
+  const frame = page.getByTestId('lanes-look')
+  const walk = frame.getByRole('listbox')
+  await frame.locator('.lk-stage canvas').first().waitFor({state:'visible'})
+  await walk.getByRole('option',{ name:/편집부 새 소식/ }).waitFor({ state:'attached' })
+  await walk.focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  const card = frame.getByRole('dialog')
+  await card.getByRole('button',{ name:'Keeper 잇기' }).click()
+  const search = card.getByRole('textbox')
+  await search.fill('valley-editor')
+  await search.press('Enter')
+  const options = card.locator('.lk-senders')
+  await options.waitFor()
+  assert.deepEqual(await page.evaluate(() => window.tabProbe.writes), [])
+  assert.equal(await options.getByRole('button').count(), 2)
+  const chosen = bySender
+    ? options.locator('section').filter({has:page.getByText('addon:desk/orbit',{exact:true})}).getByRole('button')
+    : options.getByRole('button',{ name:/작성자 본인 제외/ })
+  await chosen.waitFor()
+  await card.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  const layout = await card.evaluate(node => {
+    const {width,height,left,right,top,bottom}=node.getBoundingClientRect()
+    return {width,height,left,right,top,bottom,extra:node.scrollWidth-node.clientWidth,
+      headers:[...node.querySelectorAll('.lk-senders h3')].map(e=>e.innerText)}
+  })
+  record({label:engine+'-choice-'+choice,layout})
+  assert.ok(layout.left>=0 && layout.right<=1100 && layout.top>=0 && layout.bottom<=720 && layout.extra===0)
+  if (engine === 'chromium') await page.screenshot({path:join(out,'choice-'+choice+'.png')})
+  await chosen.click()
+  await page.waitForFunction(()=>window.tabProbe.writes.length>0,undefined,{timeout:5000})
+  const writes=await page.evaluate(() => window.tabProbe.writes)
+  record({label:engine+'-save-'+choice,writes})
+  assert.deepEqual(writes,[[bySender?'addon:desk/orbit.out.new':'domain:tasks.out.task_done',
+    'keeper:valley-editor.in.inbox',String(!bySender)]])
+}
+
 async function changeReceiver(page) {
   await page.setViewportSize({ width: 1240, height: 682 })
   await page.getByTestId('lanes-look-glass').click()
@@ -988,6 +1031,10 @@ async function run(engine, url, tab) {
         } catch (error) { report.failures.push({ ...reading, reason: error.message }) }
       }
     })
+    for (const choice of ['sender','actor']) {
+      try { await isolated(browser, new URL('?transfer&choice='+choice,tab), p=>distinguishChoices(p,engine.name(),choice)) }
+      catch (error) { report.failures.push(engine.name()+' '+choice+' choice: '+error.message); console.error(error) }
+    }
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     try { await isolated(browser, url, page => reportIdentity(page, engine.name())) }

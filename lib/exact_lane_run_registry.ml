@@ -584,10 +584,14 @@ let payload_path ~log_path ~run_id kind ~sha256 =
 (* Written before the row that points at it, so a durable row always names a
    file that exists. A row whose append then fails leaves the file behind for
    the replay sweep. When the producer completes the run later, the sweep does
-   not open its directory, and the file goes when the run is evicted. *)
+   not open its directory, and the file goes when the run is evicted.
+
+   The input of an approval judge is about 110 KB, so a large value is written
+   out and hashed on a worker. *)
 let write_payload ~log_path ~run_id kind value =
-  let text = Yojson.Safe.to_string value in
-  let sha256 = Agent_core_sha256.hex text in
+  let text, sha256 =
+    Json_text.encode ~name:__FUNCTION__ value (fun text -> text, Agent_core_sha256.hex text)
+  in
   match
     Keeper_fs.save_bytes_durable_atomic (payload_path ~log_path ~run_id kind ~sha256) text
   with

@@ -1286,6 +1286,55 @@ let test_projected_runs_omit_payload_in_memory () =
   remove_if_exists path
 ;;
 
+(* Jobs a pool worker took to write out a payload. Work run in place is not
+   counted. *)
+let payload_jobs () =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+      match member lane json with
+      | `Null -> acc
+      | lane_json ->
+        List.fold_left
+          (fun acc entry ->
+            if String.ends_with ~suffix:"write_payload" (to_string (member "name" entry))
+            then acc + to_int (member "count" entry)
+            else acc)
+          acc
+          (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+;;
+
+let test_a_large_payload_is_written_out_on_a_worker () =
+  let registry = R.create ~path:(fresh_log_path "exact-lane-worker-") () in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool)
+  @@ fun () ->
+  let register ~run_id input =
+    let before = payload_jobs () in
+    R.register_running
+      registry
+      ~run_id
+      ~lane:R.Hitl_auto_judge
+      ~actor:"keeper-a"
+      ~started_at:1.0
+      ~input:(R.Exact_input input);
+    payload_jobs () - before
+  in
+  let large = `Assoc [ "prompt", `String (String.make 100_000 'A') ] in
+  check int "a large input is one pool job" 1 (register ~run_id:"run-large" large);
+  check int "a small input stays with the caller" 0
+    (register ~run_id:"run-small" (`Assoc [ "prompt", `String "short" ]));
+  check bool "the large input is read back whole" true
+    (match (R.get registry ~run_id:"run-large" |> Option.get).R.input with
+     | R.Exact_input stored -> Yojson.Safe.equal large stored
+     | _ -> false)
+;;
+
 let test_memory_only_and_disk_null_are_available_values () =
   let run_id = "run-\"한글" in
   let verify registry =
@@ -2181,6 +2230,8 @@ let () =
             test_listing_is_a_total_order_over_equal_timestamps
         ; test_case "projected runs omit payload in memory" `Quick
             test_projected_runs_omit_payload_in_memory
+        ; test_case "a large payload is written out on a worker" `Quick
+            test_a_large_payload_is_written_out_on_a_worker
         ; test_case "the store does not hold the payloads it retains" `Quick
             test_the_store_does_not_hold_the_payloads_it_retains
         ; test_case "completing run older than cap evicts self cleanly" `Quick

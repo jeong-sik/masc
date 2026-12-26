@@ -215,9 +215,9 @@ let encrypted_reasoning_distinct_identities () =
   | Error _ -> Alcotest.fail "the identity conflict lost its reason"
   | Ok _ -> Alcotest.fail "an output index rebound to another identified item"
 
-(* A text item that only ever arrived as deltas has no id in
-   [responses_output_ids], so it falls back to an index. It must take a free
-   one, never the index an identified reasoning item already owns. *)
+(* A text item that only ever arrived as deltas has no recorded id, so it falls
+   back to an index. It must take a free one, never the index an identified
+   reasoning item already owns. *)
 let encrypted_reasoning_idless_terminal_neighbour () =
   let state, acc = start () in
   delta state acc 0 0 "checking";

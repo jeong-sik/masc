@@ -1,6 +1,7 @@
 (* See openai_stream_state.mli for module rationale. *)
 
 open Types
+module Index_map = Map.Make (Int)
 
 (** Request-local mutable state for converting OpenAI flat deltas to block-based
     events. One sequential stream decoder owns each value; it is never shared
@@ -51,16 +52,11 @@ type openai_stream_state =
   ; tool_block_identities : (int, tool_block_identity) Hashtbl.t
     (** Normalized block index -> the identity emitted at block start.  This is
         the sole identity authority for an open tool block. *)
-  ; responses_text_blocks : ((int * int), int) Hashtbl.t
-  ; responses_thinking_blocks : (int, int) Hashtbl.t
-  ; responses_reasoning : (int, Responses_reasoning_stream.t) Hashtbl.t
   ; mutable responses_response_id : string option
-  ; responses_output_ids : (int, string) Hashtbl.t
-  ; responses_output_kinds : (int, Response_replay.kind) Hashtbl.t
-  ; responses_output_groups : (int, Response_replay.kind * int list) Hashtbl.t
-  ; responses_image_blocks : (int, int) Hashtbl.t
-    (** Responses-only native identities. Chat's transactional projection never
-        reads or mutates these tables. *)
+  ; mutable responses_items : Responses_item.t Index_map.t
+    (** By the place the provider gave the item in its output. These two belong
+        to the Responses stream; Chat's transactional projection never reads or
+        changes them. *)
   ; mutable next_block_index : int
   ; mutable thinking_state : thinking_state
   ; mutable gemini_message_model : Model_id.t option
@@ -95,14 +91,8 @@ let create_openai_stream_state
   ; tool_blocks_by_id = Hashtbl.create 4
   ; tool_block_indices = Hashtbl.create 4
   ; tool_block_identities = Hashtbl.create 4
-  ; responses_text_blocks = Hashtbl.create 4
-  ; responses_thinking_blocks = Hashtbl.create 4
-  ; responses_reasoning = Hashtbl.create 4
   ; responses_response_id = None
-  ; responses_output_ids = Hashtbl.create 4
-  ; responses_output_kinds = Hashtbl.create 4
-  ; responses_output_groups = Hashtbl.create 4
-  ; responses_image_blocks = Hashtbl.create 4
+  ; responses_items = Index_map.empty
   ; next_block_index = 0
   ; thinking_state = Not_thinking
   ; gemini_message_model = None

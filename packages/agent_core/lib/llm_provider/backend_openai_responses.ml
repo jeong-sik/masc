@@ -25,12 +25,6 @@ let json_string_opt = function
   | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
 ;;
 
-let json_int_opt = function
-  | `Int n -> Some n
-  | `Intlit s -> int_of_string_opt s
-  | `Float _ | `String _ | `Assoc _ | `List _ | `Bool _ | `Null -> None
-;;
-
 let assoc_remove keys fields =
   List.filter (fun (key, _) -> not (List.mem key keys)) fields
 ;;
@@ -935,53 +929,15 @@ let content_and_replay_of_output ~drop_function_call output =
   loop [] [] [] 0 output
 ;;
 
-let usage_of_response_json json =
-  match Json_util.assoc_member_opt "usage" json with
-  | Some (`Assoc fields) ->
-    let member_int key =
-      opt_bind (List.assoc_opt key fields) json_int_opt
-      |> Option.map Json_util.clamp_non_negative
-    in
-    let input_tokens = member_int "input_tokens" |> Option.value ~default:0 in
-    let output_tokens = member_int "output_tokens" |> Option.value ~default:0 in
-    let cache = Provider_http_codec.Cache_usage.responses (`Assoc fields) in
-    Some
-      { input_tokens
-      ; output_tokens
-      ; cache_creation_input_tokens = Option.value cache.cache_creation_input_tokens ~default:0
-      ; cache_read_input_tokens = Option.value cache.cache_read_input_tokens ~default:0
-      ; cost_usd = None
-      }
-  | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None ->
-    None
-;;
-
-let telemetry_of_response_json json =
-  match Json_util.assoc_member_opt "usage" json with
-  | Some (`Assoc fields) ->
-    let reasoning_tokens =
-      match List.assoc_opt "output_tokens_details" fields with
-      | Some (`Assoc detail_fields) ->
-        opt_bind (List.assoc_opt "reasoning_tokens" detail_fields) json_int_opt
-        |> Option.map Json_util.clamp_non_negative
-      | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-      | None -> None
-    in
-    let { Types.cache_creation_input_tokens; cache_read_input_tokens }
-          : Types.reported_cache_usage =
-      Provider_http_codec.Cache_usage.responses (`Assoc fields)
-    in
-    Some
-      (Types.with_reported_cache_usage
-         ~cache_creation_input_tokens
-         ~cache_read_input_tokens
-         (Some
-            { Types.default_inference_telemetry with
-              reasoning_tokens
-            ; cache_write_breakdown = Provider_http_codec.Cache_usage.responses_breakdown (`Assoc fields)
-            }))
-  | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None ->
-    None
+let telemetry_of_usage (usage : Types.delta_usage) =
+  Types.with_reported_cache_usage
+    ~cache_creation_input_tokens:usage.cache_creation_input_tokens
+    ~cache_read_input_tokens:usage.cache_read_input_tokens
+    (Some
+       { Types.default_inference_telemetry with
+         reasoning_tokens = usage.reasoning_tokens
+       ; cache_write_breakdown = usage.cache_write_breakdown
+       })
 ;;
 
 type lifecycle_observation =
@@ -1100,6 +1056,7 @@ let parse_response_with_json ?on_terminal json_str =
         opt_bind (Json_util.assoc_member_opt "model" json) json_string_opt
         |> Option.value ~default:""
       in
+      let usage = Responses_usage.reported json in
       let response =
         { id =
             opt_bind (Json_util.assoc_member_opt "id" json) json_string_opt
@@ -1108,10 +1065,10 @@ let parse_response_with_json ?on_terminal json_str =
         ; unreadable_tool_uses
         ; stop_reason
         ; content
-        ; usage = usage_of_response_json json
+        ; usage = Option.map Responses_usage.counted usage
         ; telemetry = Some
             { (Types.with_reported_model ~model
-                 (telemetry_of_response_json json)) with response_replay = Some replay }
+                 (Option.map telemetry_of_usage usage)) with response_replay = Some replay }
         }
       in
       Ok (json, { response; lifecycle })

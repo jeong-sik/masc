@@ -101,6 +101,20 @@ let turn_cost_total (entries : raw_entry list) : float option =
   |> complete_sum ( +. ) (fun e -> e.cost_usd)
 ;;
 
+(* The same rule one level up. The terminal adds up the model rows this way
+   too, so its own total and the one the server sends do not disagree. *)
+let fleet_cost_usd (models : model_stats list) : float option =
+  let known_cost (m : model_stats) =
+    match m.total_cost_usd with
+    | Some cost when Float.is_finite cost && cost >= 0.0 -> Some cost
+    | Some _ | None -> None
+  in
+  models
+  |> List.filter (fun (m : model_stats) ->
+    Option.is_some (known_cost m) || m.success_count > 0)
+  |> complete_sum ( +. ) known_cost
+;;
+
 let aggregate_counted (counted : counted list) : model_stats list =
   let tbl = group_counted counted in
   StringMap.fold

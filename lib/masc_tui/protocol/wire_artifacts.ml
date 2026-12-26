@@ -245,6 +245,11 @@ type artifact_check = {
   changed_at : string;
 }
 
+type artifact_check_listing = {
+  checks : artifact_check list;
+  unreadable : (string * string) list;
+}
+
 type artifact_share_result = {
   id : string;
   shared : bool;
@@ -303,7 +308,17 @@ let decode_artifact_checks json =
           let* decoded = decode_artifact_check_row row in
           Ok (decoded :: xs))
         (Ok []) l.checks
-      |> Result.map List.rev
+      |> Result.map (fun checks ->
+             {
+               checks = List.rev checks;
+               unreadable =
+                 List.map
+                   (fun
+                     (d :
+                       Published_artifact_checks_graphql_t.artifact_check_diagnostic)
+                   -> (d.file, d.error))
+                   l.diagnostics;
+             })
 
 let decode_artifact_check_reply json =
   let* _, body = unwrap_v2_or_raw json in

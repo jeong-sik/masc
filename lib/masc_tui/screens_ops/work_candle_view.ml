@@ -707,24 +707,26 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             ~rect:content ~y:!y ~theme;
           incr y
         end;
-        let tasks = Work_store.tasks model.work in
+        let done_24h = Fleet_roster.tasks_done_24h_by model.fleet in
+        let done_text = function
+          | Some n -> Int.to_string n
+          | None -> Glyph.to_utf8 Glyph.Missing_absent
+        in
         let company_done_count (grp : Keeper_companies.company_group) =
-          let names =
-            List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) grp.keepers
-          in
-          List.fold_left
-            (fun acc (tk : Wire_tasks.task) ->
-              if Wire_tasks.is_done tk.status then
-                match Wire_tasks.assignee tk.status with
-                | Some a when List.exists (String.equal a) names -> acc + 1
-                | Some _ | None -> acc
-              else acc)
-            0 tasks
+          Option.map
+            (fun done_by ->
+              List.fold_left
+                (fun acc (k : Wire_keepers_roster.keeper_summary) -> acc + done_by k.name)
+                0 grp.keepers)
+            done_24h
         in
         let sorted_groups =
           List.stable_sort
             (fun a b ->
-              let c = Int.compare (company_done_count b) (company_done_count a) in
+              let c =
+                Option.compare Int.compare (company_done_count b)
+                  (company_done_count a)
+              in
               if c <> 0 then c
               else
                 let t = Int.compare b.turns_24h a.turns_24h in
@@ -735,7 +737,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         let max_g_score =
           List.fold_left
             (fun acc g ->
-              Int.max acc (Int.max (company_done_count g) g.running_count))
+              Int.max acc
+                (Int.max
+                   (Option.value ~default:0 (company_done_count g))
+                   g.running_count))
             1 sorted_groups
         in
         List.iteri
@@ -746,11 +751,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               let meta =
                 Ops_common.say model
                   ~ko:
-                    (Printf.sprintf "%d건 · %d/%d" done_n grp.running_count
-                       (List.length grp.keepers))
+                    (Printf.sprintf "%s건 · %d/%d" (done_text done_n)
+                       grp.running_count (List.length grp.keepers))
                   ~en:
-                    (Printf.sprintf "%dt · %d/%d" done_n grp.running_count
-                       (List.length grp.keepers))
+                    (Printf.sprintf "%st · %d/%d" (done_text done_n)
+                       grp.running_count (List.length grp.keepers))
               in
               let row_x = if content.w >= 32 then content.x + 2 else content.x in
               let row_w = Rect.right content - row_x in
@@ -772,7 +777,9 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   (Ops_common.put_line ~clip:content grid ~x:row_x ~y:!y
                      ~max_w:name_w ~style:name_st rank_name);
               if bar_w > 0 then begin
-                let score = Int.max done_n grp.running_count in
+                let score =
+                  Int.max (Option.value ~default:0 done_n) grp.running_count
+                in
                 let ratio =
                   Float.max 0.0
                     (Float.min 1.0
@@ -811,16 +818,6 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         end;
         let keepers = Fleet_roster.filtered_keepers unfiltered_fleet in
         let keeper_score (k : Wire_keepers_roster.keeper_summary) =
-          let done_t =
-            List.fold_left
-              (fun acc (tk : Wire_tasks.task) ->
-                if Wire_tasks.is_done tk.status then
-                  match Wire_tasks.assignee tk.status with
-                  | Some a when String.equal a k.name -> acc + 1
-                  | Some _ | None -> acc
-                else acc)
-              0 tasks
-          in
           let turns =
             match k.total_turns with
             | Observed.Value { data; _ } -> data
@@ -830,14 +827,14 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             | Observed.Failed _ ->
                 0
           in
-          (done_t, turns)
+          (Option.map (fun done_by -> done_by k.name) done_24h, turns)
         in
         let top_keepers =
           List.stable_sort
             (fun a b ->
               let da, ta = keeper_score a in
               let db, tb = keeper_score b in
-              let c = Int.compare db da in
+              let c = Option.compare Int.compare db da in
               if c <> 0 then c else Int.compare tb ta)
             keepers
         in
@@ -856,8 +853,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               let left_s = Printf.sprintf "%d. %s" (idx + 1) k.name in
               let stats_s =
                 Ops_common.say model
-                  ~ko:(Printf.sprintf "%d건 · %d턴" d_n t_n)
-                  ~en:(Printf.sprintf "%dt · %d turns" d_n t_n)
+                  ~ko:(Printf.sprintf "%s건 · %d턴" (done_text d_n) t_n)
+                  ~en:(Printf.sprintf "%st · %d turns" (done_text d_n) t_n)
               in
               let row_x = if content.w >= 32 then content.x + 2 else content.x in
               let row_w = Rect.right content - row_x in

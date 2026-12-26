@@ -1229,6 +1229,11 @@ type DashboardShell {
   groups: [DashboardShellGroup!]!
 }
 
+type DashboardShellAssigneeTasks {
+  assigneeName: String!
+  done24h: Int!
+}
+
 type DashboardShellCounts {
   agents: Int!
   tasks: Int
@@ -1312,6 +1317,7 @@ type DashboardShellPaths {
 
 type DashboardShellScorecard {
   tasksDone24h: Int
+  tasksDone24hByAssignee: [DashboardShellAssigneeTasks!]
   tasksDoneTotal: Int
   tasksInProgress: Int
   tasksClaimed: Int

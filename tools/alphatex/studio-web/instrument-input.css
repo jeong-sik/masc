@@ -1,4 +1,7 @@
+@import './chord-panel.css';
+
 .ms-instrument {
+  container:music-input / inline-size;
   --key-face:var(--fg-1);
   --key-ink:var(--bg-0);
   flex:none;
@@ -32,7 +35,7 @@
 .ms-in-row [data-midi=port] {max-width:min(15rem,50vw)}
 .ms-in-row [role=status] {overflow-wrap:anywhere}
 .ms-in-row [data-input=point] {color:var(--fg-3)}
-.music-studio .ms-instrument button[aria-pressed=true] {
+.music-studio .ms-instrument button[aria-pressed=true]:not(:where(.ms-chord-board button)) {
   color:var(--brass-1);
   background:var(--selection-bg);
   border-color:var(--selection-border);

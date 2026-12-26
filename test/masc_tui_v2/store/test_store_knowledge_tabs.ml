@@ -434,7 +434,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       (List.exists (function
          | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id }; _ } ->
              String.equal client_id br_client.client_id
-         | _ -> false) (Cmd.flatten commands));
+         | _ -> false) commands);
     reading
   in
   let selected (m : Model.t) =
@@ -451,7 +451,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   Alcotest.(check (option int)) "a pending refresh cannot target the old page" None (selected reading);
   let _, during = step reading (char_key "o") in
   Alcotest.(check bool) "no external navigation during a pending tab refresh" false
-    (List.exists (function Cmd.Open_external_url _ -> true | _ -> false) (Cmd.flatten during));
+    (List.exists (function Cmd.Open_external_url _ -> true | _ -> false) during);
   let moved, _ = step reading (mk_key Keymap.Input.Down) in
   let refreshed = tabs moved [tab_row 99 "https://new.test"; first; tab_row 20 "https://b.test/after"] in
   Alcotest.(check (option int)) "the same tab survives an insertion" (Some 20) (selected refreshed);
@@ -459,7 +459,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   Alcotest.(check bool) "open the selected tab's URL after reordering" true
     (List.exists (function
        | Cmd.Open_external_url url -> String.equal (url :> string) "https://b.test/after"
-       | _ -> false) (Cmd.flatten commands));
+       | _ -> false) commands);
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
   let solo_chain_post : Wire_board.board_post =

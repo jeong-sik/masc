@@ -79,7 +79,7 @@ let follow ~now (m : Model.t) cmds =
           (match command with
           | Cmd.Http_get { epoch; req = current } -> Epoch.equal epoch m.epoch && req = current
           | _ -> false) [@warning "-4"])
-        (Cmd.flatten cmds)
+        cmds
     in
     let reads = requested ~force:false m in
     let cmds = List.fold_left (fun acc req ->
@@ -118,7 +118,7 @@ let follow ~now (m : Model.t) cmds =
           { m.runtime with addon_detail = None }
       | Some (Impact _ | Journal _) | None -> m.runtime
     in
-    let runtime = List.fold_left reserve runtime (Cmd.flatten cmds) in
+    let runtime = List.fold_left reserve runtime cmds in
     (if runtime == m.runtime then m else { m with runtime }), cmds
 
 let current (m : Model.t) started_at slot =

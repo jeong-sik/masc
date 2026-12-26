@@ -1,4 +1,4 @@
-# 바로 고쳐 쓰는 예시 두 개
+# 예시 두 개
 
 둘 다 그대로 `keeper_artifact_publish(format="html")` 에 넣을 수 있는 완전한 문서다.
 

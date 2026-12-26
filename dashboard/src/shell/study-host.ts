@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react'
-import { addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../api/addon-asks'
+import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
 import { html } from '../lib/html'
 import { createPreloadableLazy } from '../lib/lazy-component'
@@ -18,7 +18,7 @@ export function StudyHost() {
   useEffect(() => {
     if (!operator) return
     const stop = watchAddonAsks()
-    void loadAddonAsks('mount')
+    void readLaneAddonAsks('mount')
     return stop
   }, [epoch, operator])
   if (!operator) return null

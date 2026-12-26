@@ -9,7 +9,7 @@
  */
 
 import { effect } from '@preact/signals-react'
-import { addonAsks, addonAskKey } from '../../api/addon-asks'
+import { addonAsks, addonAskKey } from '../../workspaces/runtime/addon-asks-read'
 import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
@@ -35,7 +35,7 @@ import { addShellNotifications, clearWaitNotifications, markShellNotificationRea
 
 /** The lists whose rows the Inbox asks a person to answer. Passing one as a
  *  `WaitSource` checks that the server's pushes use the same names. */
-type WaitingSource = Exclude<HitlSourceKey, 'verification'> | 'addon_asks'
+type WaitingSource = Exclude<HitlSourceKey, 'verification'>
 
 interface WaitingItem {
   /** Names one wait for as long as it lasts. */

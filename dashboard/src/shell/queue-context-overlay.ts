@@ -11,7 +11,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from 'rea
 import { InlineSpinner } from '../components/common/inline-spinner'
 import { MarkdownContent } from '../components/common/markdown-renderer'
 import { graphql } from 'relay-runtime'
-import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../core/auth'
+import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { formatObserved, resourceCache } from '../core/resource-cache'
@@ -39,8 +39,7 @@ import {
   type HitlSourceState,
 } from './shell-state'
 import { VerificationMeta } from './verification-meta'
-import { ROUTE, inboxItemPath } from '../routes/paths'
-import { addonAsks, addonAskKey } from '../api/addon-asks'
+import { inboxItemPath, ROUTE } from '../routes/paths'
 import { menuPath, openScreenLabel } from '../routes/screen-name'
 import { addonAskKey } from '../workspaces/runtime/addon-asks-read'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
@@ -141,8 +140,7 @@ export function QueueContextOverlayBody(): ReactElement {
   const epoch = sessionEpoch.value
   const approvals = pendingApprovals.value
   const asks = pendingAsks.value
-  const addonRead = addonAsks.value
-  const invitations = canManageWorkspaceContent(session) && addonRead.kind === 'value' ? addonRead.data.asks : []
+  const addonAsks = pendingAddonAsks.value
   const gates = pendingGateApprovals.value
   const goalConfirms = pendingGoalConfirmations.value
   const verifications = pendingVerifications.value
@@ -356,25 +354,6 @@ export function QueueContextOverlayBody(): ReactElement {
                   `}
             </section>
 
-            ${invitations.length > 0 && html`
-              <section className="ap-qpeek-section">
-                <header className="ap-qpeek-section-head">
-                  <h3>Add-on 질문 (${invitations.length})</h3>
-                  <button type="button" className="btn-ghost" onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}>
-                    ${openScreenLabel(ROUTE.workInbox)}
-                  </button>
-                </header>
-                <ul className="ap-qpeek-list">
-                  ${invitations.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
-                    <li key=${addonAskKey(ask)} className="ap-qpeek-card">
-                      <button type="button" className="btn-ghost"
-                        onClick=${() => { closeActiveOverlay(); navigate(inboxItemPath('addon_ask', addonAskKey(ask))) }}>
-                        ${ask.title} · ${ask.declaration_id} · ${ask.questions.length}개
-                      </button>
-                    </li>`)}
-                </ul>
-              </section>
-            `}
             <section className="ap-qpeek-section">
               <header className="ap-qpeek-section-head">
                 <h3>열린 Keeper 질문 (${sectionCountLabel(asks.length, sourceStatus.asks)})</h3>
@@ -430,7 +409,10 @@ export function QueueContextOverlayBody(): ReactElement {
                     ${addonAsks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
                       <li key=${addonAskKey(ask)} className="ap-qpeek-card" title=${ask.ask_id}>
                         <div className="ap-qpeek-card-top">
-                          <strong>${ask.title}</strong>
+                          <button type="button" className="btn-ghost"
+                            onClick=${() => { closeActiveOverlay(); navigate(inboxItemPath('addon_ask', addonAskKey(ask))) }}>
+                            ${ask.title} · ${ask.declaration_id} · ${ask.questions.length}개
+                          </button>
                         </div>
                         ${ask.questions[0] && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${ask.questions[0].prompt} />`}
                       </li>

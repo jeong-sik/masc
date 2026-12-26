@@ -15,12 +15,10 @@
 
 import { batch, computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import { getPublic } from '../api/core'
-import { addonAsks } from '../api/addon-asks'
 import {
   activeWorkspaceId,
   authSession,
   canAccessMemberWorkspace,
-  canManageWorkspaceContent,
   consumeBootstrapHealthPayload,
   currentSessionEpoch,
   isEpochCurrent,
@@ -33,7 +31,7 @@ import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type Keeper
 import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
-import { fetchLaneAddonAsks } from '../workspaces/runtime/addon-asks-read'
+import { addonAsks, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import type { LaneAddonAskRow } from '../workspaces/runtime/types'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { OpenInboxRequest } from '../workspaces/work/types'
@@ -1157,7 +1155,10 @@ export interface PendingVerificationItem {
 export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
 /** The questions that installed Add-ons ask. */
-export const pendingAddonAsks = signal<readonly LaneAddonAskRow[]>([])
+export const pendingAddonAsks = computed<readonly LaneAddonAskRow[]>(() => {
+  const read = addonAsks.value
+  return canAccessMemberWorkspace(authSession.value) && read.kind === 'value' ? read.data.asks : []
+})
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
@@ -1194,7 +1195,14 @@ const DEFAULT_HITL_SOURCE_STATUS: HitlSourceStatusMap = {
 
 export const hitlSourceStatus = signal<HitlSourceStatusMap>(DEFAULT_HITL_SOURCE_STATUS)
 
-export const effectiveHitlSourceStatus = computed<HitlSourceStatusMap>(() => hitlSourceStatus.value)
+export const effectiveHitlSourceStatus = computed<HitlSourceStatusMap>(() => {
+  const status = hitlSourceStatus.value
+  const read = addonAsks.value
+  if (!canAccessMemberWorkspace(authSession.value)) return status
+  if (read.kind === 'failed') return { ...status, addon_asks: { kind: 'failed', message: read.error.message } }
+  if (read.kind === 'value' && !read.stale) return { ...status, addon_asks: { kind: 'ok' } }
+  return status
+})
 
 export interface HitlUncheckedSource {
   readonly key: HitlSourceKey
@@ -1223,14 +1231,9 @@ export const hitlUncheckedSummary = computed<readonly HitlUncheckedSource[]>(() 
   return out
 })
 
-export const inboxUncheckedSources = computed(() => {
-  const sources = hitlUncheckedSummary.value.filter((source) => source.key !== 'verification')
-  const read = addonAsks.value
-  if (read.kind === 'failed' && canManageWorkspaceContent(authSession.value)) {
-    return [...sources, { key: 'addon_asks', label: 'Add-on 질문', state: { kind: 'failed', message: read.error.message } } as const]
-  }
-  return sources
-})
+export const inboxUncheckedSources = computed(
+  () => hitlUncheckedSummary.value.filter((source) => source.key !== 'verification'),
+)
 
 export function uncheckedHitlStatusLabel(state: HitlUncheckedSource['state']): string {
   switch (state.kind) {
@@ -1257,7 +1260,7 @@ export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
     + pendingAsks.value.length
-    + (canManageWorkspaceContent(authSession.value) && addonAsks.value.kind === 'value' ? addonAsks.value.data.asks.length : 0)
+    + pendingAddonAsks.value.length
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )
@@ -1399,18 +1402,15 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'addon_asks') {
-    return fetchLaneAddonAsks(reqOpts).then((asksRes) => {
+    return readLaneAddonAsks(reqOpts.noStore ? 'manual' : 'sse', reqOpts).then((read) => {
       if (!isCurrent()) return
-      batch(() => {
-        if (asksRes.ok) {
-          acceptHitlAnswer('addon_asks')
-          clearHitlIncident('addon_asks')
-          pendingAddonAsks.value = asksRes.value.asks
-          setHitlSourceState('addon_asks', { kind: 'ok' })
-        } else {
-          recordHitlReadFailure('addon_asks', 'Add-on asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
-        }
-      })
+      if (read.kind === 'value' && !read.stale) {
+        acceptHitlAnswer('addon_asks')
+        clearHitlIncident('addon_asks')
+        setHitlSourceState('addon_asks', { kind: 'ok' })
+      } else if (read.kind === 'failed') {
+        recordHitlReadFailure('addon_asks', 'Add-on asks queue', read.error, startEpoch, reqOpts.fetchImpl)
+      }
     })
   }
   if (key === 'gate') {
@@ -1628,7 +1628,7 @@ function runHitlSource(
     fetchImpl,
     signal: ctrl.signal,
     timeoutMs: timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
-    noStore: recheck || checkingDecision,
+    noStore: recheck || checkingDecision || (key === 'addon_asks' && existing !== undefined),
   }
 
   const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
@@ -1690,7 +1690,7 @@ export async function refreshPendingHitl(
       hitlLoading.value = false
       pendingApprovals.value = []
       pendingAsks.value = []
-      pendingAddonAsks.value = []
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1714,6 +1714,7 @@ export async function refreshPendingHitl(
  * A list the server refused is read too.
  */
 export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
+  resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
   const epoch = currentSessionEpoch()
   for (const entry of inflightHitlBySource.values()) {
     if (entry.epoch === epoch) entry.controller.abort()
@@ -1901,6 +1902,7 @@ export function dismissShellToast(id: number): void {
 
 export function installShellObservers(fetchImpl?: typeof fetch): () => void {
   const stopHostDiskObservation = installHostDiskObservation(fetchImpl)
+  const stopAddonAsks = watchAddonAsks(fetchImpl)
   const unsubResync = subscribeObserverResync((reason) => {
     recordIncident({
       severity: 'warn',
@@ -1960,7 +1962,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
-      pendingAddonAsks.value = []
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1976,7 +1978,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       batch(() => {
         pendingApprovals.value = []
         pendingAsks.value = []
-        pendingAddonAsks.value = []
+        resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
         pendingGateApprovals.value = []
         pendingGoalConfirmations.value = []
         pendingVerifications.value = []
@@ -2012,6 +2014,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
 
   return () => {
     stopHostDiskObservation()
+    stopAddonAsks()
     unsubResync()
     unsubUnknownNames()
     stopFollowingHitl()
@@ -2051,7 +2054,7 @@ export function resetShellStateForTests(): void {
     clearShellNotifications()
     pendingApprovals.value = []
     pendingAsks.value = []
-    pendingAddonAsks.value = []
+    resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
     asksOnStage.value = null

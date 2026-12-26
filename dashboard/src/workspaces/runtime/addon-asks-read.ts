@@ -28,12 +28,12 @@ export function readLaneAddonAsks(
 let watchers = 0
 let stop: (() => void) | null = null
 
-export function watchAddonAsks() {
+export function watchAddonAsks(fetchImpl?: typeof fetch) {
   if (watchers === 0) {
     const refresh = () => {
       if (!canAccessMemberWorkspace(authSession.peek())) return
       resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void readLaneAddonAsks('sse')
+      void readLaneAddonAsks('sse', { fetchImpl })
     }
     const unfollow = followReads(['lane_addon_asks'], refresh)
     const unsync = subscribeObserverResync(refresh)

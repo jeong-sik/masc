@@ -15,7 +15,8 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
 > 실행하는 서버의 개인 턴 경로에 `GET /api/v1/auth/patch-plans/runtimes`와
 > `POST /api/v1/auth/patch-plans`를 둡니다. 본인 소유와 Direct 호출을
 > `Authz_turn_facts.own_model`로 확인하고 `Runtime_account_access.Own_account`로
-> 호출할 계정과 네이티브 도구 제한을 확인합니다. 모델은 현재 케이블과 계획만 읽고
+> 호출할 계정과 네이티브 도구 제한을 확인합니다. Claude Code의 저장 없는 턴과
+> Codex의 격리된 임시 턴을 지원합니다. 모델은 현재 케이블과 계획을 읽고
 > 보통 연결의 추가·제거 목록을 제안합니다. 서버가 원본에 반영해
 > `Patchbay_patch_store.check`로 검사하고 편집기는 기존 `Query.patchbayDraft`로
 > 그립니다. 저장·켜기·권한·승인 규칙·심판과 대화 전달 설정은 이 도구로 바꿀 수
@@ -44,7 +45,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
 - 사람이 자기 런타임에게 무언가를 묻는 길은 지금 개인 Keeper 턴 하나다(`lib/server/server_preview_keeper_turn.ml:486-573`).
   - Keeper 가 있어야 돈다.
   - 도구 없이 돈다. 런타임 자체 도구도 꺼져 있고(`Native_none`) MASC MCP 도 붙지 않는다.
-  - Codex 런타임의 턴은 시작 전에 거절된다. Codex 는 자체 도구를 끌 수 없다(`lib/runtime/runtime_codex_app_server.mli:45`). multi-account 프로세스는 자체 도구가 있는 턴을 거절한다(`lib/server/server_preview_keeper_turn.ml:278`, `:446-449`).
+  - 당시에는 Codex가 자체 도구를 끌 수 없었다. 이후 도입된 격리 확인 절차는 §2.2에 적었다.
 
 ## 2. 결정
 
@@ -63,18 +64,13 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
 
 ### 2.2 런타임 고르기
 
-- 목록은 그 사람이 지금 쓸 수 있는 자기 런타임이다.
-  - `GET /api/v1/auth/provider-accounts` 의 `runtimes` 와 같은 목록이다(`lib/provider_accounts_view.ml` 의 `load`).
-  - 개인 Keeper 화면의 런타임 선택(`dashboard/src/workspaces/keepers/personal-keepers-workspace.ts:479-500`)과 같은 값을 보인다.
+- `GET /api/v1/auth/patch-plans/runtimes`는 소유한 런타임 중 현재 자격으로 직접 모델을 호출할 수 있는 것만 나열한다. PAT에 허용되지 않은 런타임은 보이지 않는다. 서버는 선택한 계정의 가용성과 권한을 호출 때 다시 확인한다.
 - 설치 런타임(운영자가 값을 내는 runtime.toml 의 런타임)은 목록에 넣지 않는다. 운영자도 자기 계정에 이은 런타임으로 묻는다.
   - 이유: 이 도우미는 사람이 자기 계정으로 쓰는 기능이다. 설치 런타임을 열면 그 비용을 누가 허락했는지 새로 정해야 한다.
 - 고를 수 있는 종류는 두 조건을 다 채운다. 서버가 단 도구(`?dynamic_tools`)를 받고, 자체 도구를 끈 채(`Native_none`) 돈다.
-  - 지금은 Claude Code 하나다(`lib/runtime/runtime_claude_code.mli:672`).
-  - Codex app server 는 `?dynamic_tools` 를 받지만(`lib/runtime/runtime_codex_app_server.mli:539`) 자체 도구를 끌 수 없다. 목록에 보이되 고를 수 없고, 그 이유를 같이 보인다.
-  - 그 밖의 종류도 목록에 보이되 고를 수 없고, 이유를 같이 보인다.
-  - 「고를 수 있는가」는 서버가 런타임 종류를 `match` 해 `?dynamic_tools` 지원과 `Native_none` 표현 가능 여부를 직접 정한다(종류 이름 문자열을 견주지 않는다). 이 판정은 프로세스 모드(`Host_tool`·`Multi_account`·`Test_operator`)와 무관하다. `Native_none` 을 표현할 수 없는 종류(지금의 Codex)는 턴을 시작하기 전에 `PatchAssistantRefused` 의 「자체 도구를 끌 수 없는 종류」로 거절한다.
-  - 도우미 턴의 posture 는 늘 `Native_none` 으로 고정한다. 권한 판정은 request-blind fallback 인 `Runtime_account_access.authorize_native`(`lib/runtime/runtime_account_access.ml:1195-1207`, `Host_tool`·`Test_operator` 에서 person home 이 없으면 `Native_read`·`Native_full` 을 통과시키고 런타임 종류를 보지 않는다)를 쓰지 않고, §2.6 의 `Patch_assistant_turn` 요청을 받는 `Runtime_account_access.authorize_native_for`(`lib/runtime/runtime_account_access.mli:587`, `.ml:1147-1181`)를 쓴다. `Patch_assistant_turn` 은 모든 `Published`·`Test_operator` 상태에서 `Native_none` 만 허용하고 `Native_read`·`Native_full` 은 `Keeper_turn`·`Own_account` 와 같이 거절하며, `Unpublished` 는 모두 거절한다.
-  - Codex 가 `Native_none` 을 표현할 수 있게 되면 런타임 종류의 `Native_none` 지원 `match` 를 갱신해 같은 규칙으로 고를 수 있게 된다.
+  - `Server_patch_plan_runtime.supports_planning`이 목록과 실행 모두에서 런타임 종류로 판정한다. Claude Code는 `Start_unsaved`, Codex는 `Ephemeral`로 시작한다. 다른 종류는 목록에서 선택할 수 없는 이유를 보여 준다.
+  - Codex는 `thread/start`에서 `isolatedDynamicTools`를 요청한다. 클라이언트가 격리를 확인해야 `turn/start`로 계획을 전달한다. 확인이 없으면 이전 스레드를 이어 쓰거나 권한을 바꿔 재시도하지 않는다.
+  - 두 클라이언트 모두 `Runtime_account_access.authorize_native_for`에 본인 계정과 `Native_none`을 전달한다. 모델 입력을 보내기 직전에 원래 사용자와 모델 호출 권한을 다시 확인한다.
 
 ### 2.3 서버가 다는 도구 둘
 
@@ -117,7 +113,10 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
   - 그래서 처음 만든 패치는 사람이 켜야 돈다. 고리를 잘못 만든 초안이 저장과 동시에 돌지 않는다.
 - 패치 id 도 같다. 고치는 패치면 그 id 를 그대로 쓴다. 새 패치면 런타임이 낸 id 를 쓰고, 저장할 때 지금처럼 검사한다.
 
-### 2.6 GraphQL 과 권한
+### 2.6 GraphQL 과 권한 (최초 제안)
+
+> 이 절의 mutation과 새 권한 생성자는 구현하지 않았다. 현재 개인 계정 라우트와
+> 편집기 사이의 경계는 첫머리의 구현 메모와 [사용 절차](../guides/patchbay-walkthrough.md)를 따른다.
 
 - 입구는 mutation 하나다. `askPatchAssistant(runtimeId:, question:, draftToml:)`.
 - 결과는 union 이다.
@@ -198,4 +197,4 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
 
 - 운영자 계정의 자기 런타임 목록이 비어 있지 않은지. 비어 있으면 운영자는 계정을 먼저 이어야 도우미를 쓸 수 있다. S2 를 시작할 때 `masc_my_runtimes` 로 확인한다. 이 RFC 를 쓰면서는 확인하지 못했다.
 - 턴이 길면 앞단 프록시가 응답을 먼저 끊을 수 있다. S2 에서 개인 Keeper 턴이 같은 문제를 어떻게 다루는지 보고 같은 방식을 따른다.
-- 지금 고를 수 있는 런타임은 Claude Code 하나다(§2.2). 그래서 §3 기준은 Claude Code 로 닿아야 한다. 닿지 않으면 프롬프트와 도구를 고친다. 기준은 낮추지 않는다.
+- §3의 기준은 런타임별로 적용한다. Claude Code와 Codex의 결과를 합산해 통과로 판정하지 않는다.

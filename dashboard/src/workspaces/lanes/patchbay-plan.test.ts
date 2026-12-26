@@ -96,6 +96,29 @@ describe('planning a patch', () => {
     expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, cables: [cable] }))
   })
 
+  it('requires an explicit new choice after the account becomes eligible', async () => {
+    const props = inputs()
+    let eligible = false
+    const choices: PatchPlanner['choices'] = async () => ok([
+      { ...runtime, availability: eligible ? 'available' : 'unsupported' },
+    ])
+    const view = render(h(PatchPlanAction, { ...props, planner: { ...props.planner, choices } }))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    const selector = await view.findByLabelText('내 런타임')
+    const submit = view.getByRole('button', { name: '연결 제안받기' })
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '제출 작업 검토' } })
+    fireEvent.change(selector, { target: { value: runtime.id } })
+    fireEvent.click(submit)
+    expect(props.planner.ask).not.toHaveBeenCalled()
+    eligible = true
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '런타임 다시 읽기' })) })
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
+    await act(async () => { fireEvent.click(submit) })
+    expect(props.planner.ask).toHaveBeenCalledExactlyOnceWith(
+      signed.accountId, expect.objectContaining({ runtimeId: runtime.id, plan: '제출 작업 검토' }), expect.anything())
+  })
+
   it('a question is plain text, leaves the document alone and permits a corrected request', async () => {
     const props = inputs(async () => ok({ kind: 'reply', message: '어느 팀인가요?' }))
     const view = render(h(PatchPlanAction, props))

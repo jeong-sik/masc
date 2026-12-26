@@ -5,7 +5,7 @@
 
 import { err, ok, type Result } from '../../lib/result'
 import { expectRequiredArrayField, expectStringElements } from '../../lib/wire-decode'
-import type { WebhookCondition } from './addon-inputs'
+import { isWebhookPointer, type WebhookCondition } from './webhook-condition'
 import type { WebhookProtocol } from './webhook-protocols'
 
 /** The other protocols say where a sender names its delivery, so the server refuses a key on them. */
@@ -43,13 +43,19 @@ export function eventKeyText(key: readonly string[]): string {
   return key.join('\n')
 }
 
-/** A JSON Pointer as the server reads it: it starts with /, and a ~ in it is ~0 or ~1. */
-const JSON_POINTER = /^\/(?:[^~]|~[01])*$/
-
-function parseEventKey(text: string, condition: WebhookCondition): Result<readonly string[], string> {
-  const key = text.split('\n').map((line) => line.trim()).filter((line) => line !== '')
+/** Keep an unchanged key exactly as recorded, including keys a line editor
+ *  cannot express. The new condition still has to fit that key. */
+export function draftEventKey(
+  draft: { readonly protocol: WebhookProtocol; readonly eventKey: string },
+  held: { readonly eventKey: readonly string[] } | undefined,
+  condition: WebhookCondition,
+): Result<readonly string[], string> {
+  if (!takesEventKey(draft.protocol)) return ok([])
+  const key = held !== undefined && draft.eventKey === eventKeyText(held.eventKey)
+    ? held.eventKey
+    : draft.eventKey.split('\n').map((line) => line.trim()).filter((line) => line !== '')
   if (key.length === 0) return ok(key)
-  const malformed = key.find((pointer) => !JSON_POINTER.test(pointer))
+  const malformed = key.find((pointer) => !isWebhookPointer(pointer))
   if (malformed !== undefined) {
     return err(`칸의 위치는 / 로 시작하고, 칸 이름에 있는 ~ 는 ~0 으로, / 는 ~1 로 적어야 합니다: ${malformed}`)
   }
@@ -60,17 +66,4 @@ function parseEventKey(text: string, condition: WebhookCondition): Result<readon
     return err(`전달 조건이 보는 칸도 적어야 합니다. 빠지면 조건에 맞는 알림을 이미 받은 알림으로 볼 수 있습니다: ${leftOut}`)
   }
   return ok(key)
-}
-
-/**
- * The key an inbound draft declares, empty for none. `held` is the entry the form edits. A key the form did not
- * change goes back as the file holds it, also one that lines of text cannot write.
- */
-export function draftEventKey(
-  draft: { readonly protocol: WebhookProtocol; readonly eventKey: string },
-  held: { readonly eventKey: readonly string[]; readonly deliverWhen: WebhookCondition } | undefined,
-): Result<readonly string[], string> {
-  if (!takesEventKey(draft.protocol)) return ok([])
-  if (held !== undefined && draft.eventKey === eventKeyText(held.eventKey)) return ok(held.eventKey)
-  return parseEventKey(draft.eventKey, held?.deliverWhen ?? {})
 }

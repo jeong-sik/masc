@@ -4,6 +4,12 @@
 the packages the binary ships. The installer runs it after committing the
 binary/dashboard transaction. Before commit, `init --config-only` prepares
 config for the wizard without publishing packages.
+`scripts/install-local-build.sh` runs it too, with the masc it has just
+installed. Restart the server right after either. A running server reads
+`.masc/skills` again by itself: at every maintenance beat, 60 seconds as
+shipped, while an attached Add-on carries Skills, as the browser one does, and
+after a settings save or a Skill change. Until the restart, the old server hands
+out instructions written for the new build.
 
 Server start and the probe commands that bootstrap a config root do a smaller,
 additive pass: they publish packages whose directory is missing and write

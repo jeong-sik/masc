@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -29,8 +30,9 @@ def executable(path, text):
 # so an argument that holds a space stays one argument. It exits 5 for a
 # workspace whose path holds "addon-refused" and 3, as for a workspace with no
 # config root yet, for one that holds "addon-unconfigured". The real command is
-# run by test_browser_lane_setup_cli.py. Any other call only says which binary
-# it is.
+# run by test_browser_lane_setup_cli.py. An init call is recorded the same way in
+# skill-calls and exits 1 for a workspace whose path holds "skill-refused". Any
+# other call only says which binary it is.
 FAKE_MASC = '''#!{python}
 import json, sys
 from pathlib import Path
@@ -39,6 +41,10 @@ if sys.argv[1:2] == ["carried-addon-setup"]:
     with open(here / "setup-calls", "a") as log:
         log.write(json.dumps(sys.argv[1:]) + "\\n")
     sys.exit(0)
+if sys.argv[1:2] == ["init"]:
+    with open(here / "skill-calls", "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\\n")
+    sys.exit(1 if "skill-refused" in sys.argv[-1] else 0)
 if sys.argv[1:2] != ["browser-lane-setup"]:
     print("masc")
     sys.exit(0)
@@ -66,6 +72,11 @@ def setup_calls(prefix):
 
 def addon_calls(prefix):
     calls = prefix / "addon-calls"
+    return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+
+def skill_calls(prefix):
+    calls = prefix / "skill-calls"
     return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
 
@@ -543,7 +554,30 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertIn("browser Add-on is not declared yet", result.stdout)
             self.assertIn(f"--mode addon --base-path {base}", result.stdout)
 
-    def test_a_workspace_that_does_not_exist_yet_gets_no_addon_declaration(self):
+    def test_the_workspace_gets_the_builtin_skills_of_the_installed_masc(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            base = workspace(root)
+            result, prefix = self.run_addon_install(root, base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(skill_calls(prefix), [["init", "--skills-only", "--base-path", str(base)]])
+
+    # The programs are in place by then, so the install goes on to the Add-on and
+    # names the command that tries the Skills again.
+    def test_builtin_skills_that_could_not_be_updated_do_not_fail_the_install(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            base = root / "skill-refused workspace"
+            base.mkdir()
+            result, prefix = self.run_addon_install(root, base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(addon_calls(prefix)), 1)
+            told = next(line for line in result.stderr.splitlines() if " init --skills-only" in line)
+            self.assertEqual(
+                shlex.split(told[told.index(str(prefix)):])[:5],
+                [str(prefix / "masc"), "init", "--skills-only", "--base-path", str(base)])
+
+    def test_a_workspace_that_does_not_exist_yet_is_left_to_the_first_server_start(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             build = root / "build"
@@ -560,6 +594,7 @@ class LocalBuildInstall(unittest.TestCase):
                 env=unnamed_env(root), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(addon_calls(prefix), [])
+            self.assertEqual(skill_calls(prefix), [])
             self.assertFalse(base.exists(), "the workspace is not created")
 
     # An install that cannot run the check stops before it replaces a binary or

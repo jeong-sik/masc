@@ -76,6 +76,11 @@
 # scripts/install-alphatex.sh, a prefix with none is given none, and a failed
 # install of them is a warning, not a failed install.
 #
+# The builtin Skills of the workspace go with masc too. Server start never
+# replaces an installed Skill (docs/guides/builtin-skill-updates.md), so the
+# masc just installed does it here. A Skill edited since its installation is
+# kept, and a failure is a warning, not a failed install.
+#
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
@@ -84,7 +89,9 @@
 #                                       [--print-build-targets]
 #   --prefix        where masc, masc-tui, the browser Add-on programs, the
 #                   machine workers, SSH bootstrap and deployment preflight
-#                   pair go (default ~/.local/bin)
+#                   pair go (default ~/.local/bin). The workspace of
+#                   --base-path is updated all the same, so a trial install
+#                   names one of its own
 #   --from          build and install the commit REF names from the deploy
 #                   worktree <main checkout>/.worktrees/deploy instead of this
 #                   checkout, e.g. `git fetch origin main &&
@@ -103,8 +110,9 @@
 #                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe.
 #                   masc_result_filter.exe is installed when it is there
 #                   (default <repo>/_build/default/bin)
-#   --base-path     workspace whose runtime.toml the new build must accept, and
-#                   whose browser Add-on is declared
+#   --base-path     workspace whose runtime.toml the new build must accept,
+#                   whose builtin Skills it updates and whose browser Add-on
+#                   it declares
 #                   (default: the one masc would use -- a current directory
 #                   holding .masc/config, then the recorded default)
 #   --no-browser-addon do not build or install the browser Add-on programs, and
@@ -1012,6 +1020,15 @@ else
   echo "install-local-build: no masc-alphatex in $prefix; none installed (scripts/install-alphatex.sh installs it)"
 fi
 step_done "terminal music programs"
+
+# A build brings the Skills that describe its tools. The first server start of a
+# workspace that does not exist yet installs them, so that one needs nothing here.
+if [ "$workspace_kind" = directory ]; then
+  skills_update=("$prefix/masc" init --skills-only --base-path "$workspace_root")
+  "${skills_update[@]}" ||
+    echo "install-local-build: WARN a builtin Skill of $workspace_root is not the one of this build; the lines above say why, and$(printf ' %q' "${skills_update[@]}") tries again" >&2
+fi
+step_done "builtin Skills"
 
 # The masc just installed writes the browser Add-on package it carries into
 # the workspace and declares it when the workspace has none, so the server

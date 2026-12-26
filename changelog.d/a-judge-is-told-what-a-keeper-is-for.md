@@ -42,3 +42,8 @@
   Skill reader and the tool listing, and a question about opening a picture or file can include the
   calls that ended after the reader was set up. What the tools gave back is not kept with the
   original of that question. The `skill_applicability` service gets the same input either way.
+
+### Changed
+
+- An approval, the TUI and the dashboard hide the value of a secret's name in more spellings:
+  `accessToken`, `PrivateKey` and `service.access.token` as before `access_token`.

@@ -76,6 +76,12 @@
   touch-action: manipulation;
 }
 
+/* While another one is on its way. */
+.db-names button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* The place of the next one. */
 .db-let-in {
   min-height: 40px;
@@ -89,12 +95,12 @@
 }
 
 @media (hover: hover) {
-  .db-names > li > button:hover {
+  .db-names > li > button:enabled:hover {
     color: #191c1b;
     background: #e6e9e7;
   }
 
-  .db-untied > button:hover {
+  .db-untied > button:enabled:hover {
     transform: translateY(-2px);
   }
 

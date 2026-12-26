@@ -69,7 +69,7 @@ let evidence_cases =
         let task = task ~status () in
         let early = { req with task_id = task.id; request_id = "first" } in
         let review : Wire_verification.review_observation =
-          { state = Wire_verification.Review_rejected; actor = "reviewer"; detail = "missing fixture" }
+          { state = Wire_verification.Review_rejected; actor = "keeper-42"; detail = "missing fixture" }
         in
         let error = "could not read evidence" in
         let current =
@@ -97,6 +97,12 @@ let evidence_cases =
         Alcotest.(check string) "rejection" review.detail (observation |> member "detail" |> to_string);
         Alcotest.(check bool) "empty evidence" true (member "submitted_evidence" json = `List []);
         Alcotest.(check string) "read error" error (json |> member "evidence_projection_error" |> to_string);
+        let _, observed = Work_store.verification_diff_text ~lang:Say.Lang_ko selected in
+        List.iter
+          (fun needle ->
+            Alcotest.(check bool) ("rejection shows " ^ needle) true
+              (Text_util.contains_ci ~needle observed))
+          [ review.actor; review.detail; error ];
         let gap = Wire_verification.Submission_unavailable error in
         let missing = { current with submitted_evidence = Wire_verification.Submission_gap gap } in
         Alcotest.(check bool) "unavailable evidence stays unknown" true

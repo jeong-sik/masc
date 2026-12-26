@@ -198,6 +198,7 @@
 .study-topic, .study-verdict { font-weight: 650; color: var(--warn-fg); }
 .study-review[data-verdict="correct"] .study-verdict { color: var(--ok-fg); }
 .study-review:is([data-verdict="void"], [data-verdict="awaiting_judgment"]) .study-verdict { color: var(--fg-2); }
+.study-review > button { margin-top: var(--sp-2); }
 .study-review summary { cursor: pointer; color: var(--fg-2); padding-block: var(--sp-2); }
 .study-review summary strong { display: block; color: var(--fg-1); margin-top: var(--sp-1); }
 .study-review, .study-recall { border-top: 1px solid var(--line-1); padding-top: var(--sp-2); }

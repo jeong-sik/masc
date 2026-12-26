@@ -116,9 +116,14 @@ function TryAgain({ card, canMove, onMove, reveal }: {
   `
 }
 
-function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: () => void }) {
+function Recall({ entries, startAt, onLeave }: {
+  entries: readonly Feedback[]
+  startAt: string | null
+  onLeave: () => void
+}) {
   const [learned, setLearned] = useState<ReadonlySet<string>>(() => new Set<string>())
-  const [item, setItem] = useState<string | null>(null)
+  // Keep the same card under the operator's hands when a late grade changes the order.
+  const [item, setItem] = useState(() => startAt ?? entries[0]?.item ?? null)
   const [shown, setShown] = useState<{ id: string; answer: string } | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const verdict = useRef<HTMLHeadingElement>(null)
@@ -143,7 +148,7 @@ function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: (
     setLearned(new Set(learned).add(key))
     move(1)
   }
-  const restart = () => { setLearned(new Set<string>()); setItem(null); setShown(null) }
+  const restart = () => { setLearned(new Set<string>()); setItem(entries[0]?.item ?? null); setShown(null) }
 
   if (entries.length === 0) return html`<h3 ref=${heading} tabIndex=${-1}>지금 다시 볼 오답이 없습니다.</h3>`
   return html`
@@ -218,14 +223,18 @@ function Progress({ data, practice }: { data: StudyResults; practice: (topic: st
   `
 }
 
-type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly topic: string | null }
+type PracticeStart = { readonly item: string } | { readonly topic: string } | null
+type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly from: PracticeStart }
 
 export function StudyFeedback({ data, askId, onLeave }: {
   data: StudyResults; askId: string | null; onLeave: () => void
 }) {
   const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
-  const practice = (topic: string | null) => setView({ kind: 'recall', topic })
-  const topic = view.kind === 'recall' ? view.topic : null
+  const practice = (from: PracticeStart) => setView({ kind: 'recall', from })
+  const from = view.kind === 'recall' ? view.from : null
+  const topic = from && 'topic' in from ? from.topic : null
+  const startAt = from && 'item' in from ? from.item : null
+  const available = new Set(data.review.map(attemptKey))
   const deck = topic === null ? data.review : data.review.filter(entry => entry.topic === topic)
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
@@ -244,8 +253,8 @@ export function StudyFeedback({ data, askId, onLeave }: {
       ${choose('recall', `오답 복습 ${data.review.length}`)}
       ${choose('history', '전체 기록')}
     </div>
-    ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} onLeave=${onLeave} />` : html`
-      ${view.kind === 'history' && html`<${Progress} data=${data} practice=${practice} />`}
+    ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
+      ${view.kind === 'history' && html`<${Progress} data=${data} practice=${(name: string) => practice({ topic: name })} />`}
       ${answers.length === 0 && html`<p role="status">${view.kind === 'round'
         ? '답을 기록했습니다. 이 회차의 풀이가 도착하면 여기에 표시합니다.'
         : '아직 제출한 풀이가 없습니다.'}</p>`}
@@ -257,6 +266,9 @@ export function StudyFeedback({ data, askId, onLeave }: {
             <strong>${entry.prompt}</strong>
           </summary>
           <${AnswerNote} entry=${entry} onLeave=${onLeave} />
+          ${available.has(attemptKey(entry)) && html`
+            <button type="button" className="btn-ghost" onClick=${() => practice({ item: entry.item })}>이 문제부터 복습</button>
+          `}
         </details>
       `)}
     `}

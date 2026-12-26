@@ -78,6 +78,30 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   expect(data.review).toHaveLength(3)
 })
 
+it('starts practice at the selected miss and keeps a draft when other cards arrive', () => {
+  const data = readStudyRows(rows, address)
+  const one = data.review.find(entry => entry.item === 'twice')
+  if (!one || data.review[0] === one) throw new Error('need a later missed question')
+  const panel = (review: typeof data.review) => html`<${StudyFeedback} data=${{ ...data, review }} askId="s04-ask" onLeave=${vi.fn()} />`
+  const view = render(panel(data.review))
+  const press = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  press('이 문제부터 복습')
+  expect(view.queryByText('지난 답')).toBeNull()
+  expect(view.container.querySelector('blockquote')).toBeNull()
+  press('Facts')
+  view.rerender(panel([one, ...data.review.filter(card => card !== one)]))
+  expect(view.getByRole('button', { name: 'Facts', pressed: true })).toBeTruthy()
+  press('답과 근거 보기')
+  expect(view.getByText('지난 답').nextElementSibling?.textContent).toBe('Plans')
+  expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('Facts')
+  press('기억났어요')
+  expect(view.queryByText('지난 답')).toBeNull()
+  expect(within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' }).value).toBe(1)
+  press('이번 풀이')
+  view.rerender(panel([{ ...one, at: one.at + 1 }]))
+  expect(view.queryByRole('button', { name: '이 문제부터 복습' })).toBeNull()
+})
+
 it('compares practice with a rubric or multiple selections locally and clears it on the next pass', () => {
   const data = readStudyRows(rows, address)
   const missed = data.review[0]

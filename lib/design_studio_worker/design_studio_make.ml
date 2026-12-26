@@ -220,7 +220,22 @@ let in_order ~before ~after = match Foundation.order before, Foundation.order af
     wrong (String.concat "\n" (Printf.sprintf "With this change, %s." why :: lines))
   | (Ok _ | Error _), (Ok _ | Error _) -> Ok ()
 
-let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.t) (parent : Drafts.t) =
+(* The changes of an edit are all there or none. Whoever sent several hears it. *)
+let unchanged why = "Nothing was changed. " ^ why
+let nothing_changed = function
+  | Reply.Wrong why -> Reply.Wrong (unchanged why)
+  | Down why -> Down (unchanged why)
+
+(* What is replaced has to be given to the letter. *)
+let with_the_text address (words : Words.t) = function
+  | Reply.Wrong why ->
+    let text = match words.parts with
+      | [] -> Tools.to_read address ~what:Tools.Page
+      | _ :: _ -> Tools.to_read address in
+    Reply.Wrong (Printf.sprintf "%s\nIts exact text: %s" why text)
+  | Down why -> Down why
+
+let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (parent : Drafts.t) =
   let address = Kit.address parent in
   let* words = Kit.words kit parent in
   let* see = seen kit asked.see ~frames:parent.frames in
@@ -232,22 +247,23 @@ let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.
   let* after = amended kit address asked.lines crossed in
   let foundation = if after = before then words.foundation else Some after in
   let* () = in_order ~before:words.foundation ~after:foundation in
-  let* edited = Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page) in
+  let* edited = Result.map_error (with_the_text address words)
+      (Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page)) in
   let* sheet = put kit edited.sheet in
   let* parts = put_parts kit edited.parts in
   let now = { words with foundation; sheet; parts } in
   if now = words then wrong (address ^ " says all of this already.")
   else
-    let* name = Kit.down (Words.put kit.kept now) in
+    let+ name = Kit.down (Words.put kit.kept now) in
     let took = List.map (fun (facet, address, _) -> facet, address) taken in
     let change = { Drafts.marks = Some edited.marks; stayed;
                    edited = Foundation.changed words.foundation foundation @ edited.touched } in
     let remarks = match stayed with
       | [] -> []
       | _ :: _ -> [ Printf.sprintf "Not decided in what you took, so they stay as they were: %s." (Reply.some stayed) ] in
-    keep kit design ~is_new:false call ~see ~remarks
-      { Drafts.came_from = Some (parent.n, change); took; words = name; frames = parent.frames; note = asked.note;
-        wears = if after = before then parent.wears else None }
+    see, remarks,
+    { Drafts.came_from = Some (parent.n, change); took; words = name; frames = parent.frames; note = asked.note;
+      wears = if after = before then parent.wears else None }
 
 let edit kit ~keeper ((asked : Tools.edit), sent) =
   let* design, parent = Kit.draft kit ~keeper asked.draft in
@@ -255,4 +271,6 @@ let edit kit ~keeper ((asked : Tools.edit), sent) =
   let* before = made_before kit design call ~see:(Fun.const asked.see) in
   match before with
   | Some answer -> Ok answer
-  | None -> edit_anew kit ~keeper asked call design parent
+  | None ->
+    let* see, remarks, fresh = Result.map_error nothing_changed (another kit ~keeper asked design parent) in
+    keep kit design ~is_new:false call ~see ~remarks fresh

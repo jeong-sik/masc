@@ -134,7 +134,7 @@ let ask kit question =
       let down more =
         Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
       match remedy trouble with
-      | Another_text no -> Reply.Wrong (String.concat "\n" no.say)
+      | Another_text no -> Reply.Wrong (String.concat "\n" (List.map String.capitalize_ascii no.say))
       | Another_try -> down "Send the same call again."
       | The_operator -> down Reply.for_the_operator)
     (Engine.ask kit.engine ~until:kit.until question)

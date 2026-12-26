@@ -61,6 +61,9 @@
 예약 모듈에서 일정을 선택하세요. 화면에는 원래 이름이 보이고 TOML에는 변환된 주소가 저장됩니다.
 예를 들어 `radio.am`의 주소는 `schedule:.radio%2Eam.out.tick`입니다.
 
+Add-on 설치 `id` 와 `run_id` 도 같습니다. 점, 공백, 슬래시가 있으면 변환된 주소를 씁니다.
+run 이 `home` 이고 설치가 `radio.main` 이면 `addon:home/.radio%2Emain` 입니다.
+
 </details>
 
 ### 보드 출력

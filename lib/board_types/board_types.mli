@@ -314,6 +314,13 @@ module Sub_board_id : sig
   (** Cryptographic random id, prefix ["sb-"]. *)
 end
 
+(** The name a sub-board is stored under, and the hearth of its posts. *)
+module Sub_board_slug : sig
+  type t = private string
+  val of_string : string -> (t, board_error) result
+  (** Trims and lowercases, then accepts [[a-z0-9][a-z0-9_-]*], length 1–64. *)
+end
+
 type sub_board_access =
   | Open          (** Anyone can post and read. *)
   | Members_only  (** Only listed members can post; anyone can read. *)
@@ -334,6 +341,15 @@ type sub_board = {
   created_at : float;
   post_count : int;
 }
+
+val find_sub_board :
+  board_of_id:(string -> sub_board option) ->
+  id_of_slug:(string -> string option) ->
+  string ->
+  (sub_board, board_error) result
+(** The sub-board a caller named by its id, or by its slug as
+    {!Sub_board_slug.of_string} reads it. [board_of_id] and [id_of_slug] look
+    in the rows to search. No such sub-board is [Invalid_id]. *)
 
 (** What a sub-board update does to [description]. The stored form of "no
     description" is [""]. *)

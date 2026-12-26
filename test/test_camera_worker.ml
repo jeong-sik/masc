@@ -196,12 +196,15 @@ let only_the_local_page_protocol_and_origin () =
             Alcotest.(check (list string)) "one refusal, then the connection ends" [ "HTTP/1.1 403 Forbidden\r" ]
               (List.filter (String.starts_with ~prefix:"HTTP/") (String.split_on_char '\n' answer))))))
 
+(* An installation's id is free text. *)
+let installation = "거실 카메라"
+
 (* A key folder the way the host writes it: private folders, a private key. *)
 let with_key_folder f =
   let root = Filename.temp_dir "camera-changes" "" in
   let folder = List.fold_left (fun parent name ->
       let path = Filename.concat parent name in
-      Unix.mkdir path 0o700; path) root [ "lane-webhooks"; "sample"; "report" ] in
+      Unix.mkdir path 0o700; path) root [ "lane-webhooks"; installation; "report" ] in
   let key = Filename.concat folder "signing" in
   Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_excl ] 0o600 key (fun channel ->
     output_string channel (String.make 64 'k'));
@@ -213,12 +216,12 @@ let identifiers_match_the_hosts_webhook_components () =
     List.iter (fun (installation, binding) ->
       Alcotest.(check bool) (installation ^ "/" ^ binding) true
         (Result.is_ok (Changes.port ~key:(key installation binding) ~masc_port:9000)))
-      [ "camera_2", "changes.v1"; "camera", "Changes"; "Camera-Studio", "active-1"; "camera", "input_1" ];
+      [ "camera_2", "changes.v1"; "camera", "Changes"; "Camera-Studio", "active-1"; "camera", "input_1";
+        "camera#two", "status"; "camera.two", "status"; "ca m", "port"; installation, "port" ];
     List.iter (fun (installation, binding) ->
       Alcotest.(check bool) (installation ^ "/" ^ binding ^ " is refused") true
         (Result.is_error (Changes.port ~key:(key installation binding) ~masc_port:9000)))
-      [ "..", "change"; "a", ".."; "camera", "a?b"; "camera#two", "status"; "camera.two", "status";
-        "ca m", "port" ];
+      [ "..", "change"; "a", ".."; "camera", "a?b" ];
     Alcotest.(check bool) "a key outside an installation" true
       (Result.is_error (Changes.port ~key:"/lane-webhooks/signing" ~masc_port:9000)))
 
@@ -253,7 +256,8 @@ let signed_changes_reach_the_installation_binding () =
             let delivery = Yojson.Safe.Util.to_string (member "delivery_id" (Yojson.Safe.from_string raw)) in
             let event_id =
               if !first then (first := false; "different-receipt")
-              else "webhook:" ^ ok (Addon_worker.stable_id [ "lane-webhook-named-v1"; "sample"; "report"; delivery ]) in
+              else Webhook_protocol.named_event_id ~installation_id:installation ~binding_id:"report"
+                  ~delivery_id:delivery in
             Cohttp_eio.Server.respond_string ~status:`Accepted
               ~body:(Yojson.Safe.to_string (`Assoc [ "state", `String "already_retained"; "event_id", `String event_id ])) () in
           Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -273,7 +277,8 @@ let signed_changes_reach_the_installation_binding () =
               let receive expected revision =
                 let path, signed, raw = Eio.Stream.take seen in
                 Alcotest.(check bool) "signed with the key" true signed;
-                Alcotest.(check string) "to this binding" "/api/v1/lane-webhooks/sample/report" path;
+                Alcotest.(check string) "to this binding"
+                  "/api/v1/lane-webhooks/%EA%B1%B0%EC%8B%A4%20%EC%B9%B4%EB%A9%94%EB%9D%BC/report" path;
                 let decoded = Yojson.Safe.from_string raw in
                 Alcotest.(check (list string)) "two fields" [ "delivery_id"; "payload" ]
                   (List.sort String.compare (Yojson.Safe.Util.keys decoded));

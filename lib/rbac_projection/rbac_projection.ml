@@ -98,14 +98,6 @@ let can_see_raw_endpoints = function
   | Corp_director _ ->
       false
 
-let orders_for_corp_or_ticker exchange (c : corp_runtime_view) =
-  let by_id =
-    Candle_exchange.resting_orders_for ~corp_id:c.corporation_id exchange
-  in
-  match by_id with
-  | _ :: _ -> by_id
-  | [] -> Candle_exchange.resting_orders_for ~corp_id:c.ticker exchange
-
 let compute_best_bid_ask orders =
   List.fold_left
     (fun (best_b, best_a) (o : Candle_exchange.resting_order) ->
@@ -139,7 +131,8 @@ let project_single_corp ~role ~exchange (c : corp_runtime_view) : Yojson.Safe.t 
   let market_fields =
     if has_capability role Cap_view_order_book then
       let bid, ask =
-        compute_best_bid_ask (orders_for_corp_or_ticker exchange c)
+        compute_best_bid_ask
+          (Candle_exchange.resting_orders_for ~corp_id:c.corporation_id exchange)
       in
       let z_opt = function
         | None -> `Null
@@ -200,26 +193,18 @@ let project_portfolio ~role ~exchange (corporations : corp_runtime_view list) =
                   Z.add inner o.escrowed_milli
                 else inner)
               acc
-              (orders_for_corp_or_ticker exchange c))
+              (Candle_exchange.resting_orders_for ~corp_id:c.corporation_id exchange))
           Z.zero
           corporations
       in
       let holdings =
         corporations
         |> List.map (fun (c : corp_runtime_view) ->
-             let sh_id =
+             let sh_avail =
                Candle_exchange.share_balance
                  ~corp_id:c.corporation_id
                  ~holder_id
                  exchange
-             in
-             let sh_avail =
-               if Z.compare sh_id Z.zero > 0 then sh_id
-               else
-                 Candle_exchange.share_balance
-                   ~corp_id:c.ticker
-                   ~holder_id
-                   exchange
              in
              let sh_escrow =
                List.fold_left
@@ -229,7 +214,7 @@ let project_portfolio ~role ~exchange (corporations : corp_runtime_view list) =
                        Z.add inner o.remaining_shares
                    | Candle_exchange.Bid | Candle_exchange.Ask -> inner)
                  Z.zero
-                 (orders_for_corp_or_ticker exchange c)
+                 (Candle_exchange.resting_orders_for ~corp_id:c.corporation_id exchange)
              in
              `Assoc
                [

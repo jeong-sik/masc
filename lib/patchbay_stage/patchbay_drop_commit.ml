@@ -261,9 +261,11 @@ let resolve_template_module (ctx : Patchbay_drop_board.patch_context) (tpl : Pat
         (fun run_id ->
           Result.bind
             (Patchbay_drop_intake.get_string_answer ~required:true "installation_id" answers)
-            (fun inst ->
+            (fun installation_id ->
               match
-                FC.parse_module_addr (Printf.sprintf "addon:%s/%s" run_id inst)
+                FC.parse_module_addr
+                  (FC.module_addr_to_string
+                     (FC.Mod_addon { run_id; installation_id }))
               with
               | Ok a -> Ok (a, None)
               | Error detail ->

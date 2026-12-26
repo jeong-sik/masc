@@ -35,6 +35,8 @@ type module_addr =
           control characters, as [schedule:.] followed by a percent-encoded
           UTF-8 component with dots escaped too. Plain IDs stay literal. *)
   | Mod_addon of { run_id : string; installation_id : string }
+      (** The two IDs as the declaration has them. The address writes an ID that
+          holds a dot, a blank or a slash the way a schedule's is written. *)
   | Mod_tool of string
   | Mod_utility of slug
   | Mod_walk of slug
@@ -46,6 +48,12 @@ val parse_module_addr : string -> (module_addr, string) result
 (** Address components are stored verbatim. In a jack, the final direction
     marker precedes its dot-free port. Goal IDs follow {!Goal_id_rule} and
     Keeper names may contain dots, including the direction markers. *)
+
+val tagged_component : string -> string
+(** An id as an address writes it when the id holds a character the address
+    is put together with: a ['.'], then the percent-encoded bytes. The text
+    holds no other ['.'], no ['/'] and no [':'], and two ids never share
+    one. *)
 
 val validate_keeper_name : string -> (string, string) result
 (** The rule a [keeper:<name>] address holds its name to: not blank, no

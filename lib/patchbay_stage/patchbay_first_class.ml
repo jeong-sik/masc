@@ -58,15 +58,13 @@ let validate_slug raw =
 
 let slug_to_string s = s
 
-let validate_plain_ident ~context ?(forbid_slash = false) raw =
+let validate_plain_ident ~context raw =
   if String_util.is_blank raw then
     Error (Printf.sprintf "%s must not be blank" context)
   else if has_whitespace raw then
     Error (Printf.sprintf "%s '%s' must not contain whitespace" context raw)
   else if contains_char '.' raw then
     Error (Printf.sprintf "%s '%s' must not contain '.'" context raw)
-  else if forbid_slash && contains_char '/' raw then
-    Error (Printf.sprintf "%s '%s' must not contain '/'" context raw)
   else
     Ok raw
 
@@ -128,21 +126,31 @@ type module_addr =
 (* A leading dot cannot occur in a plain identifier. Only this tagged form
    decodes percent escapes: the literal ID [radio%2Eam] stays distinct from
    [radio.am]. Escaping every dot keeps jack markers out of the component. *)
+let tagged_component id =
+  "." ^ Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", ".")) id
+
 let schedule_component id =
   if String.exists (fun c -> c <= ' ' || c = '\127' || c = '.') id then
-    "." ^ Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", ".")) id
+    tagged_component id
   else id
 
-let parse_schedule_component component =
+(* The first slash of an Add-on's address ends its run id. *)
+let addon_component id =
+  if String.exists (fun c -> is_ascii_whitespace c || c = '.' || c = '/') id
+  then tagged_component id
+  else id
+
+let parse_component ~context ~write component =
   let id =
     match String.split_first ~sep:"." component with
     | Some ("", encoded) -> Uri.pct_decode encoded
     | Some _ | None -> component
   in
-  if String_util.is_blank id || not (String.is_valid_utf_8 id) then Error "invalid schedule id"
-  else if not (String.equal (schedule_component id) component) then
-    Error "noncanonical schedule address"
-  else Ok (Mod_schedule id)
+  if String_util.is_blank id || not (String.is_valid_utf_8 id) then
+    Error (Printf.sprintf "invalid %s '%s'" context component)
+  else if not (String.equal (write id) component) then
+    Error (Printf.sprintf "an address writes %s '%s' as '%s'" context id (write id))
+  else Ok id
 
 let module_addr_to_string = function
   | Mod_keeper name -> "keeper:" ^ name
@@ -156,7 +164,8 @@ let module_addr_to_string = function
   | Mod_board (Sub_board sb) -> "board:" ^ sb
   | Mod_schedule id -> "schedule:" ^ schedule_component id
   | Mod_addon { run_id; installation_id } ->
-      Printf.sprintf "addon:%s/%s" run_id installation_id
+      Printf.sprintf "addon:%s/%s" (addon_component run_id)
+        (addon_component installation_id)
   | Mod_tool name -> "tool:" ^ name
   | Mod_utility id -> "utility:" ^ id
   | Mod_walk id -> "walk:" ^ id
@@ -193,7 +202,10 @@ let parse_module_addr raw =
       Result.map_error
         (fun e -> "invalid sub-board slug: " ^ e)
         (Result.map (fun s -> Mod_board (Sub_board s)) (validate_slug sb))
-  | Some ("schedule", sid) -> parse_schedule_component sid
+  | Some ("schedule", sid) ->
+      Result.map
+        (fun id -> Mod_schedule id)
+        (parse_component ~context:"schedule id" ~write:schedule_component sid)
   | Some ("addon", rest) -> (
       match String.split_first ~sep:"/" rest with
       | None ->
@@ -203,13 +215,13 @@ let parse_module_addr raw =
                raw)
       | Some (run_id, installation_id) ->
           Result.bind
-            (validate_plain_ident ~context:"addon run_id" ~forbid_slash:true
+            (parse_component ~context:"addon run_id" ~write:addon_component
                run_id)
             (fun r ->
               Result.map
                 (fun inst -> Mod_addon { run_id = r; installation_id = inst })
-                (validate_plain_ident ~context:"addon installation_id"
-                   ~forbid_slash:true installation_id)))
+                (parse_component ~context:"addon installation_id"
+                   ~write:addon_component installation_id)))
   | Some ("tool", name) ->
       Result.map
         (fun v -> Mod_tool v)
@@ -900,7 +912,7 @@ let jack_error_to_string = function
       Printf.sprintf "disjoint payload refs for %s -> %s: %s" out_jack in_jack
         detail
 
-let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
+let validate_plain_ident_err ~context raw =
   if String_util.is_blank raw then
     [ Empty_identifier { context } ]
   else if has_whitespace raw then
@@ -913,13 +925,14 @@ let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
       Invalid_identifier
         { context; value = raw; reason = "must not contain '.'" };
     ]
-  else if forbid_slash && contains_char '/' raw then
-    [
-      Invalid_identifier
-        { context; value = raw; reason = "must not contain '/'" };
-    ]
   else
     []
+
+let id_errors ~context id =
+  if String_util.is_blank id then [ Empty_identifier { context } ]
+  else if not (String.is_valid_utf_8 id) then
+    [ Invalid_identifier { context; value = id; reason = "invalid UTF-8" } ]
+  else []
 
 let component_errors ~context check value =
   match check value with
@@ -930,15 +943,10 @@ let component_errors ~context check value =
 let validate_addr_idents = function
   | Mod_keeper name -> component_errors ~context:"keeper name" keeper_component name
   | Mod_goal (Specific_goal gid) -> component_errors ~context:"goal id" goal_component gid
-  | Mod_schedule id ->
-      if String_util.is_blank id then [ Empty_identifier { context = "schedule id" } ]
-      else if not (String.is_valid_utf_8 id) then
-        [ Invalid_identifier { context = "schedule id"; value = id; reason = "invalid UTF-8" } ]
-      else []
+  | Mod_schedule id -> id_errors ~context:"schedule id" id
   | Mod_addon { run_id; installation_id } ->
-      validate_plain_ident_err ~context:"addon run_id" ~forbid_slash:true run_id
-      @ validate_plain_ident_err ~context:"addon installation_id"
-          ~forbid_slash:true installation_id
+      id_errors ~context:"addon run_id" run_id
+      @ id_errors ~context:"addon installation_id" installation_id
   | Mod_tool name -> validate_plain_ident_err ~context:"tool name" name
   | Mod_group _
   | Mod_goal All_goals
@@ -2086,7 +2094,7 @@ let turnless_node_label ~multi_patch = function
       else
         "utility:" ^ utility_id
   | Turnless_addon { run_id; installation_id } ->
-      Printf.sprintf "addon:%s/%s" run_id installation_id
+      module_addr_to_string (Mod_addon { run_id; installation_id })
   | Turnless_fusion id -> "fusion:" ^ id
   | Turnless_walk { patch_id; walk_id } ->
       if multi_patch && not (String_util.is_blank patch_id) then

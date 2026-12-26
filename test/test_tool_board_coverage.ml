@@ -1378,6 +1378,46 @@ let test_sub_board_update_description_keep_set_clear () =
   Alcotest.(check string) "rejected update leaves description" "kept after rejection"
     (stored_description ())
 
+(* Creation stores the slug "Design" as "design". The name it was given has to
+   reach the board afterwards, in every tool that takes one. *)
+let test_sub_board_answers_to_the_slug_it_was_created_with () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let call tool fields =
+    let ok, message =
+      dispatch ("masc_board_sub_board_" ^ tool) (make_args fields)
+    in
+    Alcotest.(check bool) (Printf.sprintf "%s answers: %s" tool message) true ok;
+    message
+  in
+  let (_ : string) =
+    call "create"
+      [ "slug", `String "Design"; "name", `String "Studio"; "owner", `String "dana" ]
+  in
+  Alcotest.(check bool) "get finds it" true
+    (String_util.contains_substring
+       (call "get" [ "sub_board_id", `String "Design" ])
+       "Owner: dana");
+  let (_ : string) =
+    call "update"
+      [ "sub_board_id", `String " Design "
+      ; "owner", `String "dana"
+      ; "name", `String "Atelier"
+      ]
+  in
+  Alcotest.(check bool) "the update reached the stored board" true
+    (String_util.contains_substring
+       (call "get" [ "sub_board_id", `String "design" ])
+       "Atelier");
+  let (_ : string) =
+    call "delete" [ "sub_board_id", `String "DESIGN"; "owner", `String "dana" ]
+  in
+  let ok, _ =
+    dispatch "masc_board_sub_board_get" (make_args [ "sub_board_id", `String "design" ])
+  in
+  Alcotest.(check bool) "the board is gone" false ok
+
 let test_direct_board_reaction_binds_keeper_identity () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1886,25 +1926,28 @@ let test_board_activity_does_not_complete_tasks () =
   let post_id = id other_post in
   ignore (runtime "masc_board_comment"
     (make_args ["post_id", `String post_id; "content", `String "Discussion is Board activity"]));
+  (* The Board takes an id with a blank beside it. The record has the stored id. *)
   ignore (runtime "masc_board_vote"
-    (make_args ["post_id", `String post_id; "direction", `String "up"]));
+    (make_args ["post_id", `String (" " ^ post_id); "direction", `String "up"]));
   let other_comment = dispatch_result "masc_board_comment"
     (make_args ["post_id", `String post_id; "author", `String "other-author";
       "content", `String "Another comment"]) in
   Alcotest.(check bool) "other author's comment created" true (Tool_result.is_success other_comment);
   let comment_id = id other_comment in
   ignore (runtime "masc_board_comment_vote"
-    (make_args ["comment_id", `String comment_id; "direction", `String "up"]));
+    (make_args ["comment_id", `String (comment_id ^ "\n"); "direction", `String "up"]));
+  ignore (runtime "masc_board_delete" (make_args ["post_id", `String (posted ^ "\n")]));
   let board = Event_kind.Board.to_string in
   let expected = [board Event_kind.Board.Posted, "post", posted;
     board Event_kind.Board.Commented, "post", post_id;
     board Event_kind.Board.Voted, "post", post_id;
-    board Event_kind.Board.Voted, "comment", comment_id] in
+    board Event_kind.Board.Voted, "comment", comment_id;
+    board Event_kind.Board.Deleted, "post", posted] in
   let events = Activity_graph.list_events config ~after_seq:0 ~limit:(List.length expected)
     ~kinds:(List.sort_uniq String.compare (List.map (fun (kind, _, _) -> kind) expected))
     ~keep:(fun (event : Activity_graph.event) ->
       event.actor = Some (Server_utils.board_actor_entity agent_name)) () in
-  Alcotest.(check int) "all four Board actions remain observable" (List.length expected) (List.length events);
+  Alcotest.(check int) "every Board action remains observable" (List.length expected) (List.length events);
   List.iter (fun (kind, subject_kind, subject_id) ->
     Alcotest.(check bool) "actual Board subject and kind retained" true
       (List.exists (fun (event : Activity_graph.event) -> event.kind = kind
@@ -4390,6 +4433,8 @@ let () =
             test_sub_board_update_empty_members_clears_non_owners;
           Alcotest.test_case "sub-board update keeps, sets and clears the description" `Quick
             test_sub_board_update_description_keep_set_clear;
+          Alcotest.test_case "a sub-board answers to the slug it was created with" `Quick
+            test_sub_board_answers_to_the_slug_it_was_created_with;
           Alcotest.test_case "direct Board reaction binds keeper identity" `Quick
             test_direct_board_reaction_binds_keeper_identity;
           Alcotest.test_case

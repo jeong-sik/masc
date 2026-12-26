@@ -83,6 +83,24 @@ let test_schedule_addresses () =
     Alcotest.(check bool) invalid true (Result.is_error (FC.parse_module_addr invalid)))
     [ "schedule:.radio"; "schedule:.radio%2eam"; "schedule:.%20"; "schedule:.%FF%20" ]
 
+let test_addon_addresses () =
+  List.iter (fun (run_id, installation_id, address) ->
+    let owner = FC.Mod_addon { run_id; installation_id } in
+    let jack : FC.out_jack = { owner; port = FC.Out_addon_output "rows" } in
+    Alcotest.(check string) "cable address" (address ^ ".out.rows") (FC.out_jack_to_string jack);
+    let read = out_exn (address ^ ".out.rows") in
+    Alcotest.(check bool) "same installation" true (FC.equal_module_addr owner read.owner);
+    Alcotest.(check bool) "valid output" true (Result.is_ok (FC.validate_out_jack read)))
+    [ "home", "kitchen:radio", "addon:home/kitchen:radio";
+      "home", "라디오", "addon:home/라디오";
+      "home", "radio.main", "addon:home/.radio%2Emain";
+      "home", "my radio", "addon:home/.my%20radio";
+      "a", "b/c", "addon:a/.b%2Fc";
+      "a/b", "c", "addon:.a%2Fb/c" ];
+  List.iter (fun invalid ->
+    Alcotest.(check bool) invalid true (Result.is_error (FC.parse_module_addr invalid)))
+    [ "addon:home/radio.main"; "addon:home/.radio"; "addon:/c"; "addon:a/" ]
+
 let test_first_class_roundtrip () =
   let samples =
     [
@@ -1268,6 +1286,8 @@ let () =
             test_first_class_roundtrip;
           Alcotest.test_case "distinct schedule IDs in tick cables" `Quick
             test_schedule_addresses;
+          Alcotest.test_case "every Add-on id has an address of its own" `Quick
+            test_addon_addresses;
           Alcotest.test_case "schedule outputs require a direct Keeper inbox" `Quick
             test_schedule_targets;
           Alcotest.test_case "strict rejection & operator authority" `Quick

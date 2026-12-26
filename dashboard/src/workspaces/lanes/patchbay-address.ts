@@ -50,17 +50,25 @@ function parseDomainSource(raw: string): PatchbayDomainSource | null {
   }
 }
 
-// Keep the raw schedule ID in the model. Only the dot-tagged form decodes
-// escapes, so the literal ID "radio%2Eam" cannot alias "radio.am".
-function scheduleComponent(id: string): string {
-  return /[.\x00-\x20\x7f]/.test(id) ? `.${encodeURIComponent(id).replaceAll('.', '%2E')}` : id
+// Keep the raw ID in the model. Only the dot-tagged form decodes escapes, so
+// the literal ID "radio%2Eam" cannot alias "radio.am".
+function taggedComponent(id: string): string {
+  return `.${encodeURIComponent(id).replaceAll('.', '%2E')}`
 }
 
-function parseScheduleComponent(component: string): ParsedModuleAddr | null {
+function scheduleComponent(id: string): string {
+  return /[.\x00-\x20\x7f]/.test(id) ? taggedComponent(id) : id
+}
+
+/** The first slash of an Add-on's address ends its run id. */
+function addonComponent(id: string): string {
+  return /[ \t\r\n./]/.test(id) ? taggedComponent(id) : id
+}
+
+function parseComponent(component: string, write: (id: string) => string): string | null {
   try {
     const id = component.startsWith('.') ? decodeURIComponent(component.slice(1)) : component
-    if (/^[ \t\r\n\f]*$/.test(id) || scheduleComponent(id) !== component) return null
-    return { kind: 'schedule', id }
+    return /^[ \t\r\n\f]*$/.test(id) || write(id) !== component ? null : id
   } catch (error) {
     if (error instanceof URIError) return null
     throw error
@@ -72,7 +80,10 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
   if (colon <= 0) return null
   const prefix = raw.slice(0, colon)
   const rest = raw.slice(colon + 1)
-  if (prefix === 'schedule') return parseScheduleComponent(rest)
+  if (prefix === 'schedule') {
+    const id = parseComponent(rest, scheduleComponent)
+    return id === null ? null : { kind: 'schedule', id }
+  }
   if (isBlank(rest)) return null
   switch (prefix) {
     case 'keeper':
@@ -86,11 +97,10 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
       return /^[ \t\r\n\f]|[ \t\r\n\f]$/.test(rest) ? null : { kind: 'goal', id: rest }
     case 'addon': {
       const slash = rest.indexOf('/')
-      if (slash <= 0 || rest.indexOf('/', slash + 1) >= 0) return null
-      const runId = rest.slice(0, slash)
-      const installationId = rest.slice(slash + 1)
-      if (isBlank(runId) || isBlank(installationId)) return null
-      return { kind: 'addon', runId, installationId }
+      if (slash < 0) return null
+      const runId = parseComponent(rest.slice(0, slash), addonComponent)
+      const installationId = parseComponent(rest.slice(slash + 1), addonComponent)
+      return runId === null || installationId === null ? null : { kind: 'addon', runId, installationId }
     }
     case 'board':
       return validatePatchSlug(rest) ? { kind: 'domain', source: 'board', subBoard: rest } : null
@@ -120,7 +130,7 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
     case 'fusion':
       return `fusion:${addr.id}`
     case 'addon':
-      return `addon:${addr.runId}/${addr.installationId}`
+      return `addon:${addonComponent(addr.runId)}/${addonComponent(addr.installationId)}`
     case 'domain':
       return addr.source === 'board' && addr.subBoard !== undefined
         ? `board:${addr.subBoard}`

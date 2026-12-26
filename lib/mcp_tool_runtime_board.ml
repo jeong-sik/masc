@@ -246,16 +246,22 @@ let bind_caller_identity ~name ~agent_name arguments =
         arguments
         (Board_tool_registry.identity_fields_for_board_name board_name)
 
+(* The stored post that a request names, when it is public. What is announced
+   names the post by the stored row's id, not by the request's text. *)
 let public_post ~post_id =
   match Board_dispatch.read_post_unchecked ~post_id with
-  | Ok post -> (match post.visibility with Board.Public -> true | Board.Unlisted | Board.Internal | Board.Direct -> false)
-  | Error _ -> false
+  | Ok post ->
+    (match post.visibility with
+     | Board.Public -> Some post
+     | Board.Unlisted | Board.Internal | Board.Direct -> None)
+  | Error _ -> None
 
+(* The stored comment that a request names, when its post is public. *)
 let public_comment ~comment_id =
-  let store = Board_dispatch.backend () in
-  match Board.get_comment store ~comment_id with
-  | Ok comment -> public_post ~post_id:(Board.Post_id.to_string comment.post_id)
-  | Error _ -> false
+  match Board.get_comment (Board_dispatch.backend ()) ~comment_id with
+  | Ok comment when Option.is_some (public_post ~post_id:(Board.Post_id.to_string comment.post_id)) ->
+    Some comment
+  | Ok _ | Error _ -> None
 
 (* The stored post of a successful write, when it is public. *)
 let public_created_post result =
@@ -281,7 +287,7 @@ let public_written_comment result =
         (written_comment_unavailable_to_string unavailable);
       None
     | Ok comment ->
-      if public_post ~post_id:(Board.Post_id.to_string comment.post_id)
+      if Option.is_some (public_post ~post_id:(Board.Post_id.to_string comment.post_id))
       then Some comment
       else None
 
@@ -365,26 +371,22 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
 
   | Some ((Tool_name.Board_name.Board_vote | Tool_name.Board_name.Board_comment_vote) as vote_name) ->
       let result_tr = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client name arguments in
+      let argument field = Safe_ops.json_string ~default:"" field arguments in
+      let target =
+        if not (Tool_result.is_success result_tr) then None
+        else if vote_name = Tool_name.Board_name.Board_comment_vote then
+          public_comment ~comment_id:(argument "comment_id")
+          |> Option.map (fun (comment : Board.comment) ->
+            "comment", Board.Comment_id.to_string comment.id)
+        else
+          public_post ~post_id:(argument "post_id")
+          |> Option.map (fun (post : Board.post) -> "post", Board.Post_id.to_string post.id)
+      in
       let result_tr =
-        if Tool_result.is_success result_tr && (if vote_name = Tool_name.Board_name.Board_comment_vote then public_comment ~comment_id:(Safe_ops.json_string ~default:"" "comment_id" arguments) else public_post ~post_id:(Safe_ops.json_string ~default:"" "post_id" arguments)) then begin
+        match target with
+        | None -> result_tr
+        | Some (subject_kind, target_id) ->
         let voter = Safe_ops.json_string ~default:"anonymous" "voter" arguments in
-        let target_field, subject_kind =
-          match vote_name with
-          | Tool_name.Board_name.Board_vote -> "post_id", "post"
-          | Tool_name.Board_name.Board_post | Tool_name.Board_name.Board_post_update
-          | Tool_name.Board_name.Board_list | Tool_name.Board_name.Board_post_get
-          | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_stats
-          | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_comment_vote
-          | Tool_name.Board_name.Board_reaction
-          | Tool_name.Board_name.Board_hearths
-          | Tool_name.Board_name.Board_delete
-          | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close
-          | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create
-          | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get
-          | Tool_name.Board_name.Board_sub_board_update
-          | Tool_name.Board_name.Board_sub_board_delete -> "comment_id", "comment"
-        in
-        let target_id = Safe_ops.json_string ~default:"unknown" target_field arguments in
         result_after_activity_projection
           ~primary_result:result_tr
           ~operation:Event_kind.Board.Voted
@@ -401,17 +403,17 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
                    ; ("target_kind", `String subject_kind)
                    ])
                ())
-        end
-        else result_tr
       in
       Some result_tr
 
   | Some Tool_name.Board_name.Board_delete ->
-      let publish_public = public_post ~post_id:(Safe_ops.json_string ~default:"" "post_id" arguments) in
+      (* Read first: the call takes the post away. *)
+      let target = public_post ~post_id:(Safe_ops.json_string ~default:"" "post_id" arguments) in
       let result_tr = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client name arguments in
       let result_tr =
-        if Tool_result.is_success result_tr && publish_public then begin
-        let post_id = Safe_ops.json_string ~default:"unknown" "post_id" arguments in
+        match target with
+        | Some post when Tool_result.is_success result_tr ->
+        let post_id = Board.Post_id.to_string post.id in
         let notification = `Assoc [
           ("type", `String "masc/board_delete");
           ("post_id", `String post_id);
@@ -430,8 +432,7 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
                ~tags:[ "board"; Event_kind.Board.to_string Event_kind.Board.Deleted ]
                ~payload:(`Assoc [ ("post_id", `String post_id) ])
                ())
-        end
-        else result_tr
+        | Some _ | None -> result_tr
       in
       Some result_tr
 

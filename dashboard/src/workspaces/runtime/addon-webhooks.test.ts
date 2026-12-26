@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { changeBody } from './addon-inputs'
+import { changeBody, type WebhookProtocol } from './addon-inputs'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts } from './addon-rack-view'
 import {
@@ -18,12 +18,13 @@ import {
   generateBridgeToken,
   generateWebhookKey,
   isDynamicWebhookPackage,
+  parseWebhookKey,
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
   signalTransportForBinding,
   signalTransportLabelForPort,
   validateWebhookDraft,
-  validateWebhookKey,
+  webhookEndpointPath,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
   type WebhookBindingInventory,
@@ -74,6 +75,39 @@ const sampleInventory = (overrides: Partial<WebhookDeclarationInventory> = {}): 
   availableActions: ['send'],
   bindings: [sampleBinding()],
   ...overrides,
+})
+
+const keeperConnection = (keeper: string, bindingId: string, protocol: WebhookProtocol = 'masc_v1') => ({
+  installation_id: `webhook-${keeper}`,
+  run_id: 'default',
+  file_name: `webhook-${keeper}.toml`,
+  source_path: `/cfg/lane-addons/webhook-${keeper}.toml`,
+  source_revision: (keeper === 'alice' ? 'a' : 'b').repeat(64),
+  enabled: true,
+  operator_authority: true,
+  binding_id: bindingId,
+  direction: 'inbound',
+  port: 'received',
+  destination: null,
+  endpoint_path: `/api/v1/lane-webhooks/webhook-${keeper}/${bindingId}`,
+  patchbay_jack: `addon:default/webhook-${keeper}.out.received`,
+  protocol,
+  secret_name: `${bindingId}_key`,
+  timestamp_tolerance_seconds: null,
+  deliver_when: {},
+  credential_status: 'missing',
+  can_provision: true,
+})
+
+it('writes a webhook address as the server writes it', () => {
+  // test_server_webhook_tunnel.ml holds the server to the same three.
+  for (const [installationId, segment] of [
+    ['kitchen:radio', 'kitchen:radio'],
+    ['회의봇', '%ED%9A%8C%EC%9D%98%EB%B4%87'],
+    ["R&D's 50%?", "R&D's%2050%25%3F"],
+  ] as const) {
+    expect(webhookEndpointPath(installationId, 'receive')).toBe(`/api/v1/lane-webhooks/${segment}/receive`)
+  }
 })
 
 describe('전달 조건', () => {
@@ -170,14 +204,16 @@ describe('addon-webhooks wire decoding and validation', () => {
   it('generates and validates masc_v1 and standard_v1 keys', () => {
     const mascKey = generateWebhookKey('masc_v1')
     expect(mascKey).toMatch(/^[0-9a-f]{64}$/)
-    expect(validateWebhookKey('masc_v1', mascKey)).toBeNull()
-    expect(validateWebhookKey('masc_v1', '')).not.toBeNull()
+    expect(parseWebhookKey('masc_v1', mascKey)).toEqual({ ok: true, value: mascKey })
+    expect(parseWebhookKey('masc_v1', '').ok).toBe(false)
+    // The server would count the blank, and the other server's key may not have it.
+    expect(parseWebhookKey('masc_v1', `${mascKey} `).ok).toBe(false)
 
     const stdKey = generateWebhookKey('standard_v1')
     expect(stdKey.startsWith('whsec_')).toBe(true)
-    expect(validateWebhookKey('standard_v1', stdKey)).toBeNull()
-    expect(validateWebhookKey('standard_v1', 'not-prefixed')).not.toBeNull()
-    expect(validateWebhookKey('standard_v1', 'whsec_c2hvcnQ=')).not.toBeNull()
+    expect(parseWebhookKey('standard_v1', stdKey)).toEqual({ ok: true, value: stdKey })
+    expect(parseWebhookKey('standard_v1', 'not-prefixed').ok).toBe(false)
+    expect(parseWebhookKey('standard_v1', 'whsec_c2hvcnQ=').ok).toBe(false)
   })
 
   it('enforces single identity per installation and strict destination URLs in draft validation', () => {
@@ -243,7 +279,7 @@ describe('addon-webhooks wire decoding and validation', () => {
   it('supports declared webhook protocols, dynamic multi-port validation, and curl generation', () => {
     for (const proto of WEBHOOK_PROTOCOLS) {
       const key = generateWebhookKey(proto)
-      expect(validateWebhookKey(proto, key)).toBeNull()
+      expect(parseWebhookKey(proto, key)).toEqual({ ok: true, value: key })
       expect(WEBHOOK_PROTOCOL_INFO[proto].providers.length).toBeGreaterThan(0)
       if (WEBHOOK_PROTOCOL_INFO[proto].inboundSupported) {
         const snippet = buildWebhookCurlExample(proto, 'https://example.com/api/v1/lane-webhooks/webhook/in')
@@ -272,7 +308,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       expect(send.includes('X-Signature-256')).toBe(protocol === 'cloudevents_hmac_v1')
       expect(send.includes('Authorization: Bearer')).toBe(protocol === 'cloudevents_v1')
     }
-    expect(validateWebhookKey('cloudevents_v1', 'not a token')).not.toBeNull()
+    expect(parseWebhookKey('cloudevents_v1', 'not a token').ok).toBe(false)
     // Discord is outbound-only.
     const discordIn = validateWebhookDraft({
       id: 'dc-in',
@@ -448,6 +484,49 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(onProvisioned).toHaveBeenCalledTimes(1)
   })
 
+  it('saves a pasted key without the blank at its end in both key forms', async () => {
+    const saved = new Map<string, unknown>()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        saved.set(url, body.key)
+        return jsonResponse({ state: 'provisioned', installation_id: body.installation_id, binding_id: body.binding_id })
+      }
+      if (url === '/api/v1/keepers/maker/webhooks') {
+        return jsonResponse({ keeper: 'maker', complete: true, connections: [keeperConnection('maker', 'changes', 'github_v1')] })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const panel = render(html`
+      <${AddonWebhooksPanel}
+        fileName="webhook.toml"
+        installationId="webhook"
+        runId="default"
+        inventory=${sampleInventory({ bindings: [sampleBinding({ protocol: 'github_v1', timestampToleranceSeconds: null })] })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+    await act(async () => { fireEvent.click(panel.getByTestId('webhook-key-btn-incoming')) })
+    await act(async () => { fireEvent.input(panel.getByLabelText('incoming 서명 키'), { target: { value: 'github-secret ' } }) })
+    await act(async () => { fireEvent.submit(panel.getByTestId('webhook-key-form-incoming')) })
+    expect(saved.get('/api/v1/lane-addons/webhook-credentials')).toBe('github-secret')
+    panel.unmount()
+
+    const card = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} />`)
+    const approve = await vi.waitFor(() => card.getByTestId('keeper-webhook-approve-webhook-maker:changes'))
+    await act(async () => { fireEvent.click(approve) })
+    await act(async () => { fireEvent.input(card.getByLabelText('changes 서명 키'), { target: { value: 'github-secret ' } }) })
+    await act(async () => { fireEvent.submit(card.getByTestId('keeper-webhook-form-webhook-maker:changes')) })
+    expect(saved.get('/api/v1/keepers/maker/webhook-credentials')).toBe('github-secret')
+  })
+
   it('KeeperWebhooksCard stays silent when canManage is false, refreshes on click, and approves keys when true', async () => {
     const calls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -525,37 +604,16 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     const calls: string[] = []
     let resolveAlicePost!: (response: Response) => void
     let bobPostCount = 0
-    const makeConn = (keeper: string, bindingId: string) => ({
-      installation_id: `webhook-${keeper}`,
-      run_id: 'default',
-      file_name: `webhook-${keeper}.toml`,
-      source_path: `/cfg/lane-addons/webhook-${keeper}.toml`,
-      source_revision: (keeper === 'alice' ? 'a' : 'b').repeat(64),
-      enabled: true,
-      operator_authority: true,
-      binding_id: bindingId,
-      direction: 'inbound',
-      port: 'received',
-      destination: null,
-      endpoint_path: `/api/v1/lane-webhooks/webhook-${keeper}/${bindingId}`,
-      patchbay_jack: `addon:default/webhook-${keeper}.out.received`,
-      protocol: 'masc_v1',
-      secret_name: `${bindingId}_key`,
-      timestamp_tolerance_seconds: null,
-      deliver_when: {},
-      credential_status: 'missing',
-      can_provision: true,
-    })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = init?.method ?? 'GET'
       calls.push(`${method} ${url}`)
       if (url === '/api/v1/keepers/alice/webhooks') {
-        return jsonResponse({ keeper: 'alice', complete: true, connections: [makeConn('alice', 'alice-in')] })
+        return jsonResponse({ keeper: 'alice', complete: true, connections: [keeperConnection('alice', 'alice-in')] })
       }
       if (url === '/api/v1/keepers/bob/webhooks') {
-        const conn = makeConn('bob', 'bob-in')
+        const conn = keeperConnection('bob', 'bob-in')
         if (replaced && bobPostCount > 0) conn.source_revision = 'c'.repeat(64)
         return jsonResponse({ keeper: 'bob', complete: true, connections: [conn] })
       }

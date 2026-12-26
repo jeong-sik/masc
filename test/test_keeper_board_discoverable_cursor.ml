@@ -534,6 +534,23 @@ let test_a_live_row_consumed_before_the_cursor_read_is_not_queued_again () =
     (queue_length config owner.name)
 ;;
 
+(* The store reads a post id without the blanks around it, so the comment is
+   written whatever they are. The live row and the cursor read have to name the
+   post alike, or the cursor read queues the same reply a second time. *)
+let test_a_post_id_with_a_newline_queues_its_comment_once () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id:(post_id ^ "\n") ~author:"external" "an answer without a mention";
+  check int "the live hook queues the reply" 1 (queue_length config owner.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check int "the cursor read finds that row already present" 1
+    (queue_length config owner.name)
+;;
+
 (* A live enqueue the Keeper refuses leaves no row. The cursor read is then the
    only producer, and it must deliver the event. The refusal is a shutdown
    reservation, which the hook meets as [Stimulus_shutdown_reserved]. *)
@@ -1328,6 +1345,8 @@ let () =
             test_a_reply_on_a_keepers_own_post_is_queued_once
         ; test_case "a live row consumed before the cursor read is not queued again" `Quick
             test_a_live_row_consumed_before_the_cursor_read_is_not_queued_again
+        ; test_case "a post id with a newline queues its comment once" `Quick
+            test_a_post_id_with_a_newline_queues_its_comment_once
         ; test_case "a refused live enqueue is delivered by the cursor read" `Quick
             test_a_refused_live_enqueue_is_delivered_by_the_cursor_read
         ; test_case "a read that fails after a delivery does not queue it again" `Quick

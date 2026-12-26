@@ -648,10 +648,11 @@ let loop_through t ~patch_id =
 let receiver_to_string = function
   | Turn name -> Printf.sprintf "a turn of keeper '%s'" name
   | Action { run_id; installation_id; action_id } ->
-      Printf.sprintf "action '%s' of addon:%s/%s" action_id run_id
-        installation_id
+      Printf.sprintf "action '%s' of %s" action_id
+        (FC.module_addr_to_string (FC.Mod_addon { run_id; installation_id }))
   | Refresh { run_id; installation_id } ->
-      Printf.sprintf "a new reading of addon:%s/%s" run_id installation_id
+      "a new reading of "
+      ^ FC.module_addr_to_string (FC.Mod_addon { run_id; installation_id })
   | Deliberation preset ->
       Printf.sprintf "fusion '%s'" (FC.slug_to_string preset)
   | Walk { patch_id; walk_id } ->

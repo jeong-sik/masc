@@ -11,8 +11,9 @@ let last_retry = 30.
 let matches allowed name =
   String.length name > 0 && String.for_all allowed name
 
-let installation_char = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true | _ -> false
-let binding_char c = installation_char c || c = '.'
+let binding_char = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' | '.' -> true
+  | _ -> false
 
 let port ~key ~masc_port =
   let binding_dir = Filename.dirname key in
@@ -21,8 +22,7 @@ let port ~key ~masc_port =
   let binding = Filename.basename binding_dir in
   if Filename.is_relative key || masc_port < 1 || masc_port > 65535 then
     Error "Specify an absolute webhook key and the local MASC port"
-  (* The installation also names a Patchbay module. Only the binding permits a dot. *)
-  else if not (matches installation_char installation) || binding = "." || binding = ".."
+  else if not (Webhook_protocol.is_one_segment installation) || binding = "." || binding = ".."
           || not (matches binding_char binding) || Filename.basename key <> "signing"
           || Filename.basename (Filename.dirname installation_dir) <> "lane-webhooks" then
     Error "Use the selected installation's own lane-webhooks key"
@@ -76,14 +76,14 @@ type delivery = { path : string; body : string; signature : string; event_id : s
 let delivery t ~key (snapshot : Camera_preview.snapshot) =
   let* delivery_id =
     Addon_worker.stable_id [ "camera"; snapshot.epoch; string_of_int snapshot.revision ] in
-  let* named = Addon_worker.stable_id [ "lane-webhook-named-v1"; t.installation; t.binding; delivery_id ] in
   let body = Yojson.Safe.to_string (`Assoc [
     "delivery_id", `String delivery_id;
     "payload", `Assoc [ "state", `String (Camera_preview.state_name snapshot.state);
                         "revision", `Int snapshot.revision ] ]) in
-  Ok { path = Printf.sprintf "/api/v1/lane-webhooks/%s/%s" t.installation t.binding; body;
+  Ok { path = Webhook_protocol.endpoint_path ~installation_id:t.installation ~binding_id:t.binding; body;
        signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body));
-       event_id = "webhook:" ^ named }
+       event_id = Webhook_protocol.named_event_id ~installation_id:t.installation
+           ~binding_id:t.binding ~delivery_id }
 
 let acknowledged delivery ~status answer =
   status = 202

@@ -874,6 +874,10 @@ let add_comment_with_unresolved ~reader ~post_id ~author ~content ?parent_id
        with
       | Ok creation ->
           let comment = creation.comment in
+          (* Both events name the post by the id the store read from the
+             caller's text. A Keeper's queue knows a comment by this id too,
+             so under any other spelling the same comment waits twice. *)
+          let post_id = Board.Post_id.to_string comment.post_id in
           let cid = Board.Comment_id.to_string comment.id in
           let auth = Board.Agent_id.to_string comment.author in
           (match Board.read_post store ~post_id with

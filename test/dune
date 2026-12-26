@@ -4837,7 +4837,7 @@
 (test
  (name test_workspace_memory_ledger_view)
  (modules test_workspace_memory_ledger_view)
- (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.server masc.fs_compat masc.config_dir_resolver masc.sqlite_file unix))
+ (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.server masc.fs_compat masc.config_dir_resolver masc.sqlite_file masc.string_util unix))
 
 (test
  (name test_workspace_memory_ledger)
@@ -4858,7 +4858,7 @@
 (test
  (name test_keeper_workspace_memory_read)
  (modules test_keeper_workspace_memory_read)
- (libraries alcotest masc masc.agent_core.digest masc.tool_types masc.fs_compat masc.sqlite_file yojson))
+ (libraries alcotest masc_test_host_access masc masc.agent_core.digest masc.tool_types masc.fs_compat masc.sqlite_file yojson))
 
 (test
  (name test_workspace_memory_request)
@@ -4891,7 +4891,7 @@
 (test
  (name test_workspace_memory_log)
  (modules test_workspace_memory_log)
- (libraries alcotest masc masc.fs_compat test_file_fixture unix))
+ (libraries alcotest masc masc.fs_compat masc.string_util test_file_fixture unix))
 
 (include stanzas/test_onboarding_status.inc)
 (include stanzas/test_onboarding_journey.inc)

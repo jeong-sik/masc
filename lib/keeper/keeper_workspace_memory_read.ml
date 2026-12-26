@@ -15,16 +15,18 @@ let selector = function
 (* Both storage backends implement keeper_workspace_memory_read.toml. *)
 let search_limit = 5
 
-let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
-
 (* The briefing is the World Memory digest. The World store has not rendered
    one yet, or there is no World store. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 
-let handle_mvcc ~keeper_name ~base_path selection =
+let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   let fact_json fact =
     World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name) fact
     |> World_memory_types.world_fact_to_json
+  in
+  let reads_fact (fact : World_memory_types.world_fact) =
+    (not (World_memory_types.is_private_scope fact.scope))
+    && World_memory_types.fact_readable ~reads_keeper fact
   in
   let ok_data json =
     Keeper_tool_execution.success_data
@@ -41,7 +43,7 @@ let handle_mvcc ~keeper_name ~base_path selection =
   match selection with
   | Inventory ->
     with_snapshot (fun snapshot ->
-      let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count snapshot in
+      let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count ~reads_fact snapshot in
       let canonical_count =
         List.fold_left
           (fun n (f : World_memory_types.world_fact) -> if f.lifecycle = Canonical then n + 1 else n)
@@ -53,11 +55,15 @@ let handle_mvcc ~keeper_name ~base_path selection =
         ; "canonical_count", `Int canonical_count
         ; "conflict_count", `Int conflict_count
         ; "index_count", `Int (List.length snapshot.entries)
-        ; "digest", Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json snapshot.digest
+        ; ( "digest"
+          , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json
+              (World_memory_store.digest_for_reader ~reads_fact snapshot) )
         ])
   | Index ->
     with_snapshot (fun snapshot ->
-      let facts, conflicts = World_memory_view.shared_facts_and_conflict_endpoints snapshot in
+      let facts, conflicts =
+        World_memory_view.shared_facts_and_conflict_endpoints ~reads_fact snapshot
+      in
       let endpoints (from_fact_id, to_fact_id) =
         `Assoc [ "from_fact_id", `String from_fact_id; "to_fact_id", `String to_fact_id ]
       in
@@ -68,17 +74,15 @@ let handle_mvcc ~keeper_name ~base_path selection =
         ; "index", `List (List.map World_memory_types.index_entry_to_json snapshot.entries)
         ])
   | Briefing ->
-    (match World_memory_store.latest_digest ~base_path with
-     | Ok None -> ok_data no_digest_yet
-     | Ok (Some digest) ->
-       ok_data
-         (`Assoc
-            [ "status", `String "available"
-            ; "briefing", World_memory_types.world_digest_to_json digest
-            ])
-     | Error e -> err_of e)
+    with_snapshot (fun snapshot ->
+      let status, briefing =
+        match World_memory_store.digest_for_reader ~reads_fact snapshot with
+        | None -> "pending", `Null
+        | Some digest -> "available", World_memory_types.world_digest_to_json digest
+      in
+      `Assoc [ "status", `String status; "briefing", briefing ])
   | Search query ->
-    (match World_memory_store.search_fts ~base_path ~query ~limit:search_limit with
+    (match World_memory_store.search_fts ~reads_fact ~base_path ~query ~limit:search_limit with
      | Ok hits ->
        ok_data
          (`Assoc
@@ -90,12 +94,10 @@ let handle_mvcc ~keeper_name ~base_path selection =
      | Error e -> err_of e)
   | Detail id ->
     (match
-       World_memory_store.read_fact_with_edges ~include_inactive:false
-         ~visible_scope:is_shared_workspace_scope ~base_path ~fact_id:id ()
+       World_memory_store.read_fact_with_edges ~include_inactive:false ~reads_fact ~base_path
+         ~fact_id:id ()
      with
      | Ok None -> ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
-     | Ok (Some (fact, _edges)) when not (is_shared_workspace_scope fact.scope) ->
-       ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
        ok_data
          (`Assoc
@@ -105,15 +107,15 @@ let handle_mvcc ~keeper_name ~base_path selection =
             ])
      | Error e -> err_of e)
 
-let handle_curator ~base_path selection =
+let handle_curator ~reads_keeper ~base_path selection =
   let module View = Workspace_memory_ledger_view in
   let read () =
     match selection with
-    | Inventory -> View.inventory ~base_path ()
-    | Index -> View.summary ~base_path
+    | Inventory -> View.inventory ~reads_keeper ~base_path ()
+    | Index -> View.summary ~reads_keeper ~base_path
     | Briefing -> Ok no_digest_yet
-    | Search query -> View.search ~base_path ~query ~limit:search_limit
-    | Detail id -> View.detail ~base_path ~id
+    | Search query -> View.search ~reads_keeper ~base_path ~query ~limit:search_limit
+    | Detail id -> View.detail ~reads_keeper ~base_path ~id
   in
   match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
   | Ok json -> Keeper_tool_execution.success_data
@@ -126,7 +128,8 @@ let handle ~keeper_name ~base_path ~args =
     failure ~failure_class:Tool_result.Policy_rejection
       "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
   | Some selection ->
+    let reads_keeper = Keeper_access.reads_in_turn_of keeper_name in
     match Workspace_memory_ledger.read_source ~base_path with
-    | Ok World_database -> handle_mvcc ~keeper_name ~base_path selection
-    | Ok Curator_ledger -> handle_curator ~base_path selection
+    | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
+    | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
     | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail

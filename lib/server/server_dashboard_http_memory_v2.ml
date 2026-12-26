@@ -311,9 +311,10 @@ let fleet_retrieval_heat_json ~now ~keepers_dir =
   |> Memory_diff_projection.retrieval_heat_summary_to_json
 ;;
 
-let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
+let world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range =
   let module Store = World_memory_store in
-  match Store.read_balance_snapshot ~base_path with
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  match Store.read_balance_snapshot ~reads_fact ~base_path with
   | Error err ->
     error_result
       Env.Store_unavailable
@@ -337,7 +338,8 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
     in
     let active_public_count, end_total =
-      Memory_diff_projection.world_balance_counts ~snapshot ~verified ~head:max_seq ~range:filter changes
+      Memory_diff_projection.world_balance_counts ~reads_fact ~snapshot ~verified ~head:max_seq
+        ~range:filter changes
     in
     let undated = ref 0 in
     let added = ref [] in
@@ -477,14 +479,14 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
     Ok (Env.ok ~now data)
 ;;
 
-let world_diff_json ~now ~config ~range =
+let world_diff_json ~now ~reads_keeper ~config ~range =
   let base_path = config.Workspace.base_path in
   let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
   (* An absent database reads as an empty history, so it answers the same
      shape with no revisions. *)
   match World_memory_store.presence ~base_path with
   | Present | Absent ->
-    world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range
+    world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range
   | Unreadable detail ->
     error_result
       Env.Store_unavailable
@@ -492,9 +494,9 @@ let world_diff_json ~now ~config ~range =
        ^ World_memory_store.error_to_string (Db_unavailable detail))
 ;;
 
-let diff_json ?(now = Time_compat.now ()) ~config ~scope ~range () =
+let diff_json ?(now = Time_compat.now ()) ~reads_keeper ~config ~scope ~range () =
   match scope with
-  | Diff_query.Scope_world -> world_diff_json ~now ~config ~range
+  | Diff_query.Scope_world -> world_diff_json ~now ~reads_keeper ~config ~range
   | Diff_query.Scope_keeper keeper_id -> keeper_diff_json ~now ~config ~keeper_id ~range
 ;;
 
@@ -511,6 +513,13 @@ let add_routes router =
        "/api/v1/memory/diff"
        (fun state req reqd ->
           let config = Mcp_server.workspace_config state in
+          (* Asked here, because the pool job runs off the request's fiber. *)
+          let reads_keeper =
+            match Server_auth_context.current () with
+            | None -> fun (_ : string) -> false
+            | Some { Server_auth_context.caller; state } ->
+              fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
+          in
           let parsed =
             Diff_query.parse_diff_query
               ~scope:(Server_utils.query_param req "scope")
@@ -530,13 +539,13 @@ let add_routes router =
               (fun () ->
                  let result =
                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                     diff_json ~config ~scope ~range ())
+                     diff_json ~reads_keeper ~config ~scope ~range ())
                  in
                  respond_result ~req reqd result)
           | Ok ((Diff_query.Scope_world as scope), range) ->
             let result =
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                diff_json ~config ~scope ~range ())
+                diff_json ~reads_keeper ~config ~scope ~range ())
             in
             respond_result ~req reqd result)
 ;;

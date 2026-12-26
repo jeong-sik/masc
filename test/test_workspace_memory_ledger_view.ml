@@ -3,6 +3,9 @@ module View = Masc.Workspace_memory_ledger_view
 
 let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 
+(* A reader who may read every Keeper. *)
+let reads_all (_ : string) = true
+
 let ledger ?(classify = fun claim -> Ledger.Create_claim claim) claims =
   let selected : Ledger.pending_fact list = List.map (fun claim ->
     { Ledger.fact = Ledger.Ordinary { keeper_id = "writer";
@@ -39,7 +42,8 @@ let test_atomic_replacement_never_mixes_summary_versions () = with_base (fun bas
   let before = ledger ["Original observation"] in
   let after = ledger ["Replacement observation"; "Another new observation"] in
   Ledger.save ~base_path before |> require;
-  View.summary ~base_path |> require |> check_summary "initial summary" before;
+  View.summary ~reads_keeper:reads_all ~base_path |> require
+  |> check_summary "initial summary" before;
   let loads = ref 0 in
   (* The callback runs only after the real descriptor read. This is the
      deterministic interleaving of a concurrent atomic save and the second
@@ -48,22 +52,24 @@ let test_atomic_replacement_never_mixes_summary_versions () = with_base (fun bas
     incr loads;
     Ledger.save ~base_path after |> require;
     Ledger.load ~base_path in
-  (match View.For_testing.summary_with_load ~load:replace_then_load ~base_path with
+  (match View.For_testing.summary_with_load ~load:replace_then_load
+      ~reads_keeper:reads_all ~base_path with
    | Error detail -> Alcotest.(check string) "concurrent replacement is explicit"
        "workspace ledger changed during the read" detail
    | Ok _ -> Alcotest.fail "summary mixed the old descriptor with replacement contents");
   Alcotest.(check int) "no hidden retry of the changing ledger" 1 !loads;
   (* The reader reports its failure; it must not roll back the writer. An
      ordinary later read can coherently observe the newly committed ledger. *)
-  View.summary ~base_path |> require |> check_summary "later summary" after)
+  View.summary ~reads_keeper:reads_all ~base_path |> require
+  |> check_summary "later summary" after)
 
 let test_summary_does_not_hide_missing_or_corrupt_ledger () = with_base (fun base_path ->
-  let missing = View.summary ~base_path |> require in
+  let missing = View.summary ~reads_keeper:reads_all ~base_path |> require in
   Alcotest.(check string) "missing is explicit" "missing"
     Yojson.Safe.Util.(missing |> member "status" |> to_string);
   Ledger.save ~base_path (ledger ["Retained observation"]) |> require;
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
-  match View.summary ~base_path with
+  match View.summary ~reads_keeper:reads_all ~base_path with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "a corrupt ledger became a successful empty summary")
 
@@ -72,12 +78,13 @@ let test_deferred_inventory_and_selected_search () = with_base (fun base_path ->
                          "Walrus tournament standings changed."] in
   Ledger.save ~base_path database |> require;
   let open Yojson.Safe.Util in
-  let inventory = View.inventory ~base_path () |> require in
+  let inventory = View.inventory ~reads_keeper:reads_all ~base_path () |> require in
   Alcotest.(check int) "inventory counts retained claims" 2
     (inventory |> member "claim_count" |> to_int);
   Alcotest.(check bool) "inventory has no claim bodies" true
     (inventory |> member "claims" = `Null);
-  let results = View.search ~base_path ~query:"Orchid" ~limit:5 |> require in
+  let results =
+    View.search ~reads_keeper:reads_all ~base_path ~query:"Orchid" ~limit:5 |> require in
   let matches = results |> member "matches" |> to_list in
   Alcotest.(check int) "unrelated context stays deferred" 1 (List.length matches);
   let selected = List.hd matches in
@@ -90,10 +97,12 @@ let test_deferred_inventory_and_selected_search () = with_base (fun base_path ->
   Alcotest.(check string) "search identifies its source snapshot"
     (inventory |> member "ledger_sha256" |> to_string)
     (results |> member "ledger_sha256" |> to_string);
-  let absent = View.search ~base_path ~query:"Cobalt" ~limit:5 |> require in
+  let absent =
+    View.search ~reads_keeper:reads_all ~base_path ~query:"Cobalt" ~limit:5 |> require in
   Alcotest.(check int) "no match does not enumerate memory" 0
     (absent |> member "matches" |> to_list |> List.length);
-  View.summary ~base_path |> require |> check_summary "explicit full index" database)
+  View.summary ~reads_keeper:reads_all ~base_path |> require
+  |> check_summary "explicit full index" database)
 
 let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
   with_base (fun base_path ->
@@ -115,14 +124,15 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
      with
      | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
      | Ok _ -> ());
-    let snapshot = View.resolve_snapshot ~base_path |> require in
+    let snapshot = View.resolve_snapshot ~reads_keeper:reads_all ~base_path |> require in
     View.summary_in_snapshot snapshot |> require |> check_summary "resolved curator" current;
     let id = List.hd (Ledger.claims current) |> fst in
     let detail = View.detail_in_snapshot snapshot ~id |> require in
     Alcotest.(check string) "detail returns the same curator claim" "Curator claim"
       Yojson.Safe.Util.(detail |> member "text" |> to_string);
-    View.summary ~base_path |> require |> check_summary "curator index" current;
-    let inventory = View.inventory ~base_path () |> require in
+    View.summary ~reads_keeper:reads_all ~base_path |> require
+    |> check_summary "curator index" current;
+    let inventory = View.inventory ~reads_keeper:reads_all ~base_path () |> require in
     Alcotest.(check string) "curator inventory binds its own generation" (Ledger.sha256 current)
       Yojson.Safe.Util.(inventory |> member "ledger_sha256" |> to_string))
 
@@ -130,7 +140,8 @@ let test_short_queries_remain_retrievable () = with_base (fun base_path ->
   Ledger.save ~base_path (ledger ["배포 전에 승인을 확인한다."; "CI requires the current head.";
                                  "Unrelated orchard observations."]) |> require;
   List.iter (fun query ->
-    let result = View.search ~base_path ~query ~limit:5 |> require in
+    let result =
+      View.search ~reads_keeper:reads_all ~base_path ~query ~limit:5 |> require in
     Alcotest.(check int) (query ^ " is searchable despite trigram length") 1
       Yojson.Safe.Util.(result |> member "matches" |> to_list |> List.length)) ["배포"; "CI"])
 
@@ -151,7 +162,8 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
     Error (Masc.Keeper_memory_search_index.Index_unavailable "fixture: FTS5 unavailable") in
   let open Yojson.Safe.Util in
   let search query limit =
-    View.For_testing.search_with_rank ~rank ~base_path ~query ~limit |> require in
+    View.For_testing.search_with_rank ~rank ~reads_keeper:reads_all ~base_path ~query ~limit
+    |> require in
   let texts result = result |> member "matches" |> to_list
     |> List.map (fun row -> row |> member "text" |> to_string) in
   let result = search "CI deploy" 10 in
@@ -169,7 +181,8 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
     [] (texts absent);
   Alcotest.(check int) "each search exercised actual index failure" 3 !attempts;
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
-  (match View.For_testing.search_with_rank ~rank ~base_path ~query:"CI deploy" ~limit:10 with
+  (match View.For_testing.search_with_rank ~rank ~reads_keeper:reads_all ~base_path
+      ~query:"CI deploy" ~limit:10 with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "index fallback hid a corrupt authoritative ledger");
   Alcotest.(check int) "corrupt ledger fails before index dispatch" 3 !attempts)
@@ -177,7 +190,7 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
 let test_resolved_snapshot_serves_many_ids_without_rereading () = with_base (fun base_path ->
   let database = ledger (List.init 200 (fun i -> Printf.sprintf "Observation %d" i)) in
   Ledger.save ~base_path database |> require;
-  let snapshot = View.resolve_snapshot ~base_path |> require in
+  let snapshot = View.resolve_snapshot ~reads_keeper:reads_all ~base_path |> require in
   (* Make any hidden disk re-read fail. The caller can still inspect the exact
      snapshot it judged, but a fresh publication check must observe corruption. *)
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
@@ -185,13 +198,15 @@ let test_resolved_snapshot_serves_many_ids_without_rereading () = with_base (fun
     let detail = View.detail_in_snapshot snapshot ~id |> require in
     Alcotest.(check string) "snapshot keeps the selected claim bound to its ID" text
       Yojson.Safe.Util.(detail |> member "text" |> to_string)) (Ledger.claims database);
-  match View.resolve_snapshot ~base_path with
+  match View.resolve_snapshot ~reads_keeper:reads_all ~base_path with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "fresh source resolution hid authoritative corruption")
 
 let test_inventory_representation () = with_base (fun base_path ->
   let open Yojson.Safe.Util in
-  let missing = View.inventory ~now:1794037335.0 ~base_path () |> require in
+  let inventory () =
+    View.inventory ~now:1794037335.0 ~reads_keeper:reads_all ~base_path () in
+  let missing = inventory () |> require in
   Alcotest.(check string) "missing schema" "workspace.memory.inventory.v1"
     (missing |> member "schema" |> to_string);
   Alcotest.(check string) "missing status" "missing"
@@ -199,7 +214,7 @@ let test_inventory_representation () = with_base (fun base_path ->
   Alcotest.(check string) "unread Keeper discovery is not an empty inventory" "unavailable"
     (missing |> member "ordinary_absence" |> member "status" |> to_string);
   Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
-  let empty = View.inventory ~now:1794037335.0 ~base_path () |> require in
+  let empty = inventory () |> require in
   Alcotest.(check string) "an existing empty Keeper directory is fully observed" "complete"
     (empty |> member "ordinary_absence" |> member "status" |> to_string);
   Alcotest.(check int) "an observed empty workspace has no absent facts" 0
@@ -209,7 +224,7 @@ let test_inventory_representation () = with_base (fun base_path ->
     (match missing with `Assoc fields -> List.sort String.compare (List.map fst fields) | _ -> []);
   let database = ledger ["First claim"; "Second claim"] in
   Ledger.save ~base_path database |> require;
-  let available = View.inventory ~now:1794037335.0 ~base_path () |> require in
+  let available = inventory () |> require in
   Alcotest.(check string) "available schema" "workspace.memory.inventory.v1"
     (available |> member "schema" |> to_string);
   Alcotest.(check string) "available status" "available"
@@ -219,7 +234,7 @@ let test_inventory_representation () = with_base (fun base_path ->
   Alcotest.(check int) "excluded count" 0
     (available |> member "excluded_count" |> to_int);
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
-  match View.inventory ~base_path () with
+  match inventory () with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "corrupt ledger answered successful inventory")
 
@@ -232,20 +247,91 @@ let test_missing_workspace_is_not_a_missing_ledger () = with_base (fun base_path
     match read ~base_path:missing_base with
     | Error detail -> Alcotest.(check string) (view ^ " retains the workspace error") expected detail
     | Ok _ -> Alcotest.fail (view ^ " fabricated a missing ledger in an invalid workspace"))
-    [ "inventory", (fun ~base_path -> View.inventory ~base_path ())
-    ; "index", View.summary ];
+    [ "inventory", (fun ~base_path -> View.inventory ~reads_keeper:reads_all ~base_path ())
+    ; "index", View.summary ~reads_keeper:reads_all ];
   Alcotest.(check bool) "read requests do not create the missing workspace" false
     (Sys.file_exists missing_base))
+
+(* Each sentence is one nobody else would write, so finding it in an answer
+   tells whose memory the answer holds. *)
+let writer_sentence = "Gantry seven opens at dawn."
+let other_sentence = "Basalt ledgers sleep under the pier."
+let joint_sentence = "Harbour lamps are lit by both crews."
+let conflict_sentence = "The crews disagree about the tide gate."
+let exclusion_sentence = "Quarry gossip of one crew."
+
+(* The memory of the Keepers "writer" and "other": a claim of each, a claim and
+   a conflict that rest on both, and a fact of the other the Curator left out. *)
+let ledger_of_two_keepers () =
+  let decided keeper_id claim decision =
+    ({ Ledger.fact = Ledger.Ordinary { keeper_id;
+         claim_sha256 = Agent_core_sha256.hex claim }; claim } : Ledger.pending_fact), decision in
+  let rows =
+    [ decided "writer" writer_sentence (Ledger.Create_claim writer_sentence)
+    ; decided "writer" "The writer lit a lamp." (Ledger.Create_claim joint_sentence)
+    ; decided "other" "The other lit a lamp." (Ledger.Create_claim joint_sentence)
+    ; decided "other" other_sentence (Ledger.Create_claim other_sentence)
+    ; decided "writer" "The gate closes at nine." (Ledger.Create_conflict conflict_sentence)
+    ; decided "other" "The gate closes at ten." (Ledger.Create_conflict conflict_sentence)
+    ; decided "other" "The quarry is haunted." (Ledger.Exclude exclusion_sentence) ] in
+  let assignments : Ledger.assignment list =
+    List.map (fun ((row : Ledger.pending_fact), decision) ->
+      { Ledger.fact = row.fact; decision }) rows in
+  Ledger.apply Ledger.empty ~selected:(List.map fst rows) assignments
+  |> Result.map_error Ledger.apply_error_to_string |> require
+
+let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
+  let open Yojson.Safe.Util in
+  let value = ledger_of_two_keepers () in
+  Ledger.save ~base_path value |> require;
+  let id_of text entries =
+    List.find (fun (_, entry) -> String.equal entry text) entries |> fst in
+  let withheld_ids =
+    [ id_of other_sentence (Ledger.claims value)
+    ; id_of joint_sentence (Ledger.claims value)
+    ; id_of conflict_sentence (Ledger.conflicts value) ] in
+  let detail reads_keeper id = View.detail ~reads_keeper ~base_path ~id |> require in
+  let inventory reads_keeper = View.inventory ~reads_keeper ~base_path () |> require in
+  let answers reads_keeper =
+    let search query = View.search ~reads_keeper ~base_path ~query ~limit:10 |> require in
+    let view = View.observe ~base_path |> require |> View.for_reader ~reads_keeper in
+    [ View.view_to_json view
+    ; View.summary ~reads_keeper ~base_path |> require
+    ; inventory reads_keeper ]
+    @ List.map search ["pier"; "lamps"; "gate"]
+    @ List.map (detail reads_keeper) withheld_ids
+    |> List.map Yojson.Safe.to_string |> String.concat "\n" in
+  let reads_writer = String.equal "writer" in
+  let cut = answers reads_writer and whole = answers reads_all in
+  List.iter (fun sentence ->
+    Alcotest.(check (pair bool bool)) (sentence ^ " is told to a reader of both Keepers alone")
+      (true, false)
+      (String_util.contains_substring whole sentence, String_util.contains_substring cut sentence))
+    [ other_sentence; joint_sentence; conflict_sentence; exclusion_sentence ];
+  Alcotest.(check bool) "a reader keeps what its own Keeper remembers" true
+    (String_util.contains_substring cut writer_sentence);
+  let count field = inventory reads_writer |> member field |> to_int in
+  Alcotest.(check (list int)) "claims, conflicts, exclusions and facts count what is shown"
+    [1; 0; 0; 1]
+    (List.map count ["claim_count"; "conflict_count"; "excluded_count"; "classified_count"]);
+  let but_for_its_id answer = to_assoc answer |> List.remove_assoc "id" in
+  let unknown = detail reads_all "an-id-nobody-has" |> but_for_its_id in
+  List.iter (fun id ->
+    Alcotest.(check bool) "a withheld id answers like an id nobody has" true
+      (but_for_its_id (detail reads_writer id) = unknown)) withheld_ids)
 
 module World = Masc.World_memory_types
 module World_store = Masc.World_memory_store
 
 let require_world value = Result.map_error World_store.error_to_string value |> require
 
-let world_write ~base_path ~fact_id ~scope ~now ~actor claim =
+let world_write ?(proposers = ["writer"]) ~base_path ~fact_id ~scope ~now ~actor claim =
+  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [] } in
+  let provenance = match List.map proposal proposers with
+    | [ only ] -> World.Proposed_by only
+    | ([] | _ :: _ :: _) as several -> World.Proposed_by_keepers several in
   World_store.upsert_fact ~base_path ~fact_id ~scope ~now ~actor ~claim ~category:Fact
-    ~facets:[] ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
-    ~lifecycle:Working
+    ~facets:[] ~provenance ~lifecycle:Working
   |> require_world
 
 let capture (fact : World.world_fact) : World_store.captured_fact_version =
@@ -297,7 +383,9 @@ let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base
     World_store.transition_fact_lifecycle ~base_path ~now:30. ~actor:"operator" ~fact_id:legacy.fact_id
       ~to_lifecycle:Molted ~reason:"obsolete" |> require_world
   in
-  let feed, _ = World_store.read_change_log ~base_path ~since_seq:0 ~limit:10 |> require_world in
+  let feed, _ =
+    World_store.read_change_log ~reads_fact:(Fun.const true) ~base_path ~since_seq:0 ~limit:10
+    |> require_world in
   Alcotest.(check bool) "the old event really left the bounded feed" false
     (List.exists (fun (event : World.change_event) -> event.seq = legacy.updated_seq) feed);
   let result = history ~base_path legacy |> require_history in
@@ -389,7 +477,9 @@ let test_world_update_and_history_share_one_transaction () = with_base (fun base
       ~to_lifecycle:Canonical ~reason:"verified" in
   Alcotest.(check bool) "an archive failure fails the World update" true (Result.is_error revision);
   let history = history ~base_path first |> require_history in
-  let current = World_store.read_fact_with_edges ~base_path ~fact_id () |> require_world in
+  let current =
+    World_store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id ()
+    |> require_world in
   Alcotest.(check bool) "the fact and its complete chronology remain at the committed revision" true
     (history.complete && history.events = [history.captured] &&
      match current with
@@ -484,7 +574,8 @@ let test_missing_world_facts_cannot_displace_the_curator () =
       ~kind:Refines ~reason |> check_absent;
     World_store.transition_fact_lifecycle ~base_path ~now ~actor ~fact_id:"a"
       ~to_lifecycle:Molted ~reason |> check_absent;
-    View.summary ~base_path |> require |> check_summary "unchanged curator" value)
+    View.summary ~reads_keeper:reads_all ~base_path |> require
+    |> check_summary "unchanged curator" value)
 ;;
 
 let test_invalid_first_write_keeps_the_curator () =
@@ -535,7 +626,8 @@ let test_invalid_first_write_keeps_the_curator () =
     invalid "empty promotion batch" (submit []);
     invalid "second claim" (submit [promo "workspace" "valid"; promo "workspace" " "]);
     invalid "wrong private owner" (submit [promo "keeper:other" "private"]);
-    View.summary ~base_path |> require |> check_summary "kept all existing claims" value)
+    View.summary ~reads_keeper:reads_all ~base_path |> require
+    |> check_summary "kept all existing claims" value)
 ;;
 
 let test_world_database_presence_tells_unreadable_from_absent () =
@@ -603,7 +695,7 @@ let test_the_diff_route_answers_by_database_state () =
     let config = Masc.Workspace.default_config base_path in
     let data json = json |> member "data" in
     (match
-       Route.diff_json ~config ~scope:Scope_world
+       Route.diff_json ~reads_keeper:reads_all ~config ~scope:Scope_world
          ~range:(Range_window Window_24h) ()
      with
      | Error _ -> Alcotest.fail "an absent database answers an empty diff"
@@ -625,7 +717,7 @@ let test_the_diff_route_answers_by_database_state () =
     in
     let check_unreadable why =
       check_unavailable ("diff " ^ why)
-        (Route.diff_json ~config ~scope:Scope_world
+        (Route.diff_json ~reads_keeper:reads_all ~config ~scope:Scope_world
            ~range:(Range_window Window_24h) ())
     in
     check_unreadable "invalid file";
@@ -633,10 +725,10 @@ let test_the_diff_route_answers_by_database_state () =
     change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
     check_unreadable "missing schema")
 
-let world_endpoint ~base_path ?(now = 1000.) range =
+let world_endpoint ~base_path ?(now = 1000.) ?(reads_keeper = reads_all) range =
   let module Route = Server_dashboard_http_memory_v2 in
   let config = Masc.Workspace.default_config base_path in
-  match Route.diff_json ~config ~now ~scope:Scope_world ~range () with
+  match Route.diff_json ~reads_keeper ~config ~now ~scope:Scope_world ~range () with
   | Error (_, json) -> Alcotest.fail (Yojson.Safe.to_string json)
   | Ok json -> Yojson.Safe.Util.member "data" json
 
@@ -649,9 +741,9 @@ let check_endpoint name expected data =
 let world_range a b : Masc.Memory_diff_projection.diff_range =
   Range_revs {from_rev = a; to_rev = Some b}
 
-let publish ~base_path ?(scope = "workspace") now claim =
+let publish ~base_path ?proposers ?(scope = "workspace") now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
-  world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" claim
+  world_write ?proposers ~base_path ~fact_id ~scope ~now ~actor:"writer" claim
 
 let memory_for_turn config =
   (Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"writer" ()).workspace_memory
@@ -669,7 +761,7 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
        Alcotest.(check int) (label ^ " shared claims") claims observation.claim_count
      | Ledger.Missing -> Alcotest.fail "the turn lost the World database"
      | Ledger.Unavailable detail -> Alcotest.fail detail);
-    match V.read ~base_path |> require_world with
+    match V.read ~reads_keeper:reads_all ~base_path |> require_world with
     | V.Missing -> Alcotest.fail "the GraphQL view lost the World database"
     | V.Available view ->
       Alcotest.(check int) (label ^ " in the GraphQL view") conflicts (List.length view.conflicts)
@@ -723,13 +815,19 @@ let test_keeper_distinguishes_no_store_from_unreadable () = with_base @@ fun bas
 let test_world_view_rechecks_other_connections () = with_base @@ fun base_path ->
   let module V = Masc.World_memory_view in
   let read () =
-    match V.read ~base_path |> require_world with
+    match V.read ~reads_keeper:reads_all ~base_path |> require_world with
     | V.Available v -> v
     | V.Missing -> Alcotest.fail "the existing database was lost"
   in
+  let cached = World_store.history_reader ~page:Tail ~limit:World_store.max_change_log_rows in
+  let whole () =
+    match cached ~base_path |> require_world with
+    | Some history -> history
+    | None -> Alcotest.fail "the existing database was lost"
+  in
   let first = publish ~base_path 101. "public" in
-  let original = read () in
-  Alcotest.(check bool) "same projection on a warm read" true (original == read ());
+  let original = whole () in
+  Alcotest.(check bool) "same snapshot on a warm read" true (original == whole ());
   let second = publish ~base_path ~scope:"keeper:writer" 102. "personal" in
   let private_added = read () in
   Alcotest.(check bool) "new private fact stays private"
@@ -750,12 +848,110 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
    | Log_unavailable _ -> ()
    | Log_available _ -> Alcotest.fail "a broken change row returned the cached log");
   Alcotest.(check int) "facts still readable" 1 (List.length incomplete.facts);
-  Alcotest.(check bool) "partial answer was not cached" false (incomplete == read ());
+  let partial = whole () in
+  Alcotest.(check bool) "partial answer was not cached" false (partial == whole ());
   set_kind kind;
   match (read ()).log with
   | Log_available { committed_changes_count; _ } ->
     Alcotest.(check int) "repaired change page read" 1 committed_changes_count
   | Log_unavailable _ -> Alcotest.fail "repair remained hidden"
+
+let edge_sentence = "The pier crew gave this reason."
+let retired_sentence = "The pier crew took this one back."
+
+(* In the World each Keeper proposed one fact and both proposed a third. The two
+   Keepers' own facts contradict each other, and another fact of "other" was
+   taken back. *)
+let publish_two_keepers ~base_path =
+  let mine = publish ~base_path 101. writer_sentence in
+  let theirs = publish ~base_path ~proposers:["other"] 102. other_sentence in
+  let (_ : World.world_fact) =
+    publish ~base_path ~proposers:["other"; "writer"] 103. joint_sentence in
+  let (_ : World.world_edge) =
+    World_store.add_edge ~base_path ~now:104. ~actor:"writer" ~from_fact_id:mine.fact_id
+      ~to_fact_id:theirs.fact_id ~kind:Contradicts ~reason:edge_sentence |> require_world in
+  let dropped = publish ~base_path ~proposers:["other"] 105. "The pier was moved." in
+  let (_ : World.world_fact) =
+    World_store.transition_fact_lifecycle ~base_path ~now:106. ~actor:"other"
+      ~fact_id:dropped.fact_id ~to_lifecycle:Molted ~reason:retired_sentence |> require_world in
+  let (_ : World.world_digest * bool) =
+    World_store.commit_digest ~base_path ~now:107. ~actor:"writer" () |> require_world in
+  mine
+
+let test_a_world_view_is_cut_for_its_reader () = with_base @@ fun base_path ->
+  let module V = Masc.World_memory_view in
+  let mine = publish_two_keepers ~base_path in
+  let view reads_keeper =
+    match V.read ~reads_keeper ~base_path |> require_world with
+    | V.Available view -> view
+    | V.Missing -> Alcotest.fail "the World database is not read" in
+  let reads_writer = String.equal "writer" in
+  (* One cached read serves both readers, whoever comes first. *)
+  let first = view reads_writer in
+  let whole = view reads_all in
+  let cut = view reads_writer in
+  (* Every string of the view, wherever it stands. *)
+  let holds (view : V.available) = String_util.contains_substring (Marshal.to_string view []) in
+  List.iter (fun sentence ->
+    Alcotest.(check (list bool)) (sentence ^ " is told to a reader of both Keepers alone")
+      [true; false; false] [holds whole sentence; holds first sentence; holds cut sentence])
+    [ other_sentence; joint_sentence; edge_sentence; retired_sentence ];
+  Alcotest.(check (list string)) "a reader keeps the fact of its own Keeper" [mine.fact_id]
+    (List.map (fun (fact : World.world_fact) -> fact.fact_id) cut.facts);
+  let digested (view : V.available) =
+    Option.map (fun (digest : World.world_digest) -> digest.fact_count) view.digest in
+  Alcotest.(check (pair (option int) (option int))) "each digest is over the facts of its view"
+    (Some (List.length whole.facts), Some (List.length cut.facts)) (digested whole, digested cut);
+  let counted (view : V.available) =
+    match view.log with
+    | Log_available { committed_changes_count; _ } -> committed_changes_count
+    | Log_unavailable error -> Alcotest.fail (World_store.error_to_string error) in
+  Alcotest.(check int) "its own fact and the digest commit are counted" 2 (counted cut);
+  (* The other Keeper's fact then changes far more often. *)
+  let theirs =
+    List.find (fun (fact : World.world_fact) -> String.equal fact.claim other_sentence)
+      whole.facts in
+  change_history_fixture ~base_path
+    (Printf.sprintf
+       "WITH RECURSIVE later(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM later WHERE n < 1000) \
+        INSERT INTO world_change_log(seq, kind, target_id, summary, actor, recorded_at) \
+        SELECT 1000 + n, '%s', '%s', 'later', 'other', 108.0 FROM later"
+       (World.change_event_kind_to_string World.Fact_upserted) theirs.fact_id);
+  Alcotest.(check int) "another Keeper's changes do not push the reader's own out" 2
+    (counted (view reads_writer))
+
+let test_a_world_diff_is_cut_for_its_reader () = with_base @@ fun base_path ->
+  let open Yojson.Safe.Util in
+  let module Diff = Masc.Memory_diff_projection in
+  let (_ : World.world_fact) = publish_two_keepers ~base_path in
+  let range : Diff.diff_range = Range_window Window_24h in
+  let route reads_keeper = world_endpoint ~reads_keeper ~base_path range in
+  let query reads_keeper =
+    match
+      Diff.read_diff ~now:1000. ~reads_keeper ~config:(Masc.Workspace.default_config base_path)
+        ~scope:Scope_world ~range ()
+    with
+    | Ok (Diff.World_diff diff) -> diff
+    | Ok (Diff.Keeper_diff _) -> Alcotest.fail "the World scope answered a Keeper's diff"
+    | Error detail -> Alcotest.fail detail in
+  let reads_writer = String.equal "writer" in
+  let cut = route reads_writer and whole = route reads_all in
+  let answers = [ "route", Yojson.Safe.to_string whole, Yojson.Safe.to_string cut
+                ; "query", Marshal.to_string (query reads_all) [], Marshal.to_string (query reads_writer) [] ] in
+  List.iter (fun sentence ->
+    List.iter (fun (name, whole, cut) ->
+      Alcotest.(check (pair bool bool))
+        (name ^ ": " ^ sentence ^ " is told to a reader of both Keepers alone") (true, false)
+        (String_util.contains_substring whole sentence, String_util.contains_substring cut sentence))
+      answers)
+    [ other_sentence; joint_sentence; retired_sentence ];
+  let counts data =
+    List.map (fun field -> data |> member "counts" |> member field |> to_int)
+      ["added"; "retracted"; "total_claims_now"] in
+  Alcotest.(check (list int)) "every change of both Keepers" [4; 1; 3] (counts whole);
+  Alcotest.(check (list int)) "the changes of the Keeper it may read" [1; 0; 1] (counts cut);
+  check_endpoint "the total of a reader of both Keepers" (Some 3) whole;
+  check_endpoint "a change it may not read leaves the total known" (Some 1) cut
 
 let test_world_balance () = with_base @@ fun base_path ->
   let open Yojson.Safe.Util in
@@ -919,7 +1115,9 @@ let () = Alcotest.run "workspace memory ledger view"
     ; Alcotest.test_case "contradicted predecessor is not shared" `Quick test_world_before_text
     ; Alcotest.test_case "previous version before retained log" `Quick test_world_archived_previous
     ; Alcotest.test_case "compare the independent timestamps" `Quick test_world_timestamps
-    ; Alcotest.test_case "undated JSON" `Quick test_world_unrepresentable_time ]
+    ; Alcotest.test_case "undated JSON" `Quick test_world_unrepresentable_time
+    ; Alcotest.test_case "the World diff is cut for its reader" `Quick
+        test_a_world_diff_is_cut_for_its_reader ]
   ; "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
         test_atomic_replacement_never_mixes_summary_versions;
@@ -931,6 +1129,10 @@ let () = Alcotest.run "workspace memory ledger view"
         test_inventory_representation;
       Alcotest.test_case "a missing workspace is rejected across read views" `Quick
         test_missing_workspace_is_not_a_missing_ledger;
+      Alcotest.test_case "a ledger read is cut for its reader" `Quick
+        test_a_ledger_read_is_cut_for_its_reader;
+      Alcotest.test_case "a World view is cut for its reader" `Quick
+        test_a_world_view_is_cut_for_its_reader;
       Alcotest.test_case "short Korean and ASCII queries remain retrievable" `Quick
         test_short_queries_remain_retrievable;
       Alcotest.test_case "index failure preserves matches without filler" `Quick

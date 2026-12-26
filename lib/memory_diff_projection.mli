@@ -43,7 +43,12 @@ val parse_diff_query :
   to_rev:string option ->
   (diff_scope * diff_range, string * string) result
 
+(** The active shared facts this reader gets now, and how many they were at the
+    end of [range], or [None] when the retained history does not prove it.
+    [snapshot] holds every fact, and [changes] are read with the same
+    [reads_fact] ({!World_memory_store.read_balance_snapshot}). *)
 val world_balance_counts :
+  reads_fact:(World_memory_types.world_fact -> bool) ->
   snapshot:World_memory_store.consistent_snapshot ->
   verified:bool ->
   head:int ->
@@ -327,6 +332,7 @@ type diff_result =
 
 val read_diff :
   ?now:float ->
+  reads_keeper:(string -> bool) ->
   config:Workspace.config ->
   scope:diff_scope ->
   range:diff_range ->
@@ -334,4 +340,9 @@ val read_diff :
   (diff_result, string) result
 (** Read the World or Keeper memory diff for [scope] and [range]. Returns
     [Error detail] when the backing SQLite database, Keeper snapshot, or
-    memory history log is unavailable. *)
+    memory history log is unavailable.
+
+    The World diff holds the changes of the facts whose Keepers [reads_keeper]
+    accepts, and its counts count those. A Keeper diff is one Keeper's own
+    memory: the caller judges that Keeper before the call, and [reads_keeper]
+    is not asked. *)

@@ -58,8 +58,12 @@ let fold_shared_claims ~base_path =
        Log.Server.warn "world_memory shared claim fold failed: %s" (Store.error_to_string err))
 ;;
 
-let read_index_snapshot_for_librarian ~base_path =
-  match Store.read_index_snapshot ~base_path with
+let read_index_snapshot_for_librarian ~reads_keeper ~base_path =
+  match
+    Store.read_index_snapshot
+      ~reads_fact:(World_memory_types.fact_readable ~reads_keeper)
+      ~base_path
+  with
   | Ok snap -> snap
   | Error err ->
     Log.Server.warn "world_memory index snapshot unavailable: %s" (Store.error_to_string err);

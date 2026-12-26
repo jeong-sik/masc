@@ -1939,8 +1939,8 @@ let make_bundle (type ctx)
              let res =
                Domain_pool_ref.submit_io_or_inline ~name:"Graphql_ops_core.memoryDiff"
                  (fun () ->
-                    Mdp.read_diff ~config:auth.config ~scope:parsed_scope ~range:parsed_range
-                      ())
+                    Mdp.read_diff ~reads_keeper:auth.reads_keeper ~config:auth.config
+                      ~scope:parsed_scope ~range:parsed_range ())
              in
              Ok
                (match res with

@@ -53,13 +53,15 @@ val list_index
   -> unit
   -> (index_entry list, store_error) result
 
+(** The best [limit] hits among the facts this reader gets and the index
+    entries, which name no Keeper. A private fact is never a hit. [reads_fact]
+    judges a fact before [limit] counts it. *)
 val search_fts
-  :  base_path:string
+  :  reads_fact:(world_fact -> bool)
+  -> base_path:string
   -> query:string
   -> limit:int
   -> (search_hit list, store_error) result
-
-val latest_digest : base_path:string -> (world_digest option, store_error) result
 
 (** Point-in-time consistent MVCC snapshot read inside a single lock-free
     [BEGIN DEFERRED] read-only SQLite WAL transaction on one connection,
@@ -77,16 +79,23 @@ val read_snapshot
   -> unit
   -> (consistent_snapshot, store_error) result
 
+(** The digest a reader gets: compiled, at the stored revision, from the shared
+    active facts of the snapshot that [reads_fact] accepts, so for a reader of
+    all of them it is the stored one. [None] when no digest was stored yet. *)
+val digest_for_reader
+  :  reads_fact:(world_fact -> bool)
+  -> consistent_snapshot
+  -> world_digest option
+
 (** Read one fact and its incident edges from a single lock-free
     [BEGIN DEFERRED] read-only SQLite WAL snapshot. When [include_inactive] is
     [false] (the default), a terminal ([Superseded] / [Molted]) fact returns
-    [Ok None] and edges to terminal or missing peers are omitted.
-    When [visible_scope] is provided, incident
-    edges whose peer fact has a scope failing [visible_scope] (or is missing)
-    are withheld within the same MVCC read transaction. *)
+    [Ok None] and edges to terminal peers are omitted. A fact that [reads_fact]
+    refuses is [Ok None] too, like an id nobody has. An edge is left out when
+    [reads_fact] refuses the fact at its other end or that fact is missing. *)
 val read_fact_with_edges
   :  ?include_inactive:bool
-  -> ?visible_scope:(scope -> bool)
+  -> reads_fact:(world_fact -> bool)
   -> base_path:string
   -> fact_id:string
   -> unit
@@ -95,12 +104,20 @@ val read_fact_with_edges
 (** Compact, deterministic read-only snapshot of verified [Canonical] World
     Memory facts (clearly framed as untrusted workspace notes) and unified
     Wiki/Artifact/Resource index entries, injected into per-Keeper Librarian
-    context. Returns [Ok None] when the DB has no [Canonical] facts or index
-    entries yet. *)
-val read_index_snapshot : base_path:string -> (string option, store_error) result
+    context. It holds and counts the facts that [reads_fact] accepts. Returns
+    [Ok None] when the DB has none of these and no index entries yet. *)
+val read_index_snapshot
+  :  reads_fact:(world_fact -> bool)
+  -> base_path:string
+  -> (string option, store_error) result
 
+(** The first [limit] changes after [since_seq] that this reader gets, oldest
+    first, and the newest sequence of the whole log. A change of a fact, and an
+    edge between two, is left out unless [reads_fact] accepts every fact it is
+    about; index entries and digest commits are about none. *)
 val read_change_log
-  :  base_path:string
+  :  reads_fact:(world_fact -> bool)
+  -> base_path:string
   -> since_seq:int
   -> limit:int
   -> (change_event list * int, store_error) result
@@ -113,14 +130,15 @@ val max_change_log_rows : int
 val history_reader
   :  page:history_page
   -> limit:int
-  -> project:(consistent_snapshot -> (change_event list * int, store_error) result -> 'a)
   -> base_path:string
-  -> ('a option, store_error) result
-(** Construct a reader for a pure projection of one SQLite read snapshot.
-    The cache retains the projection only. Inactive facts remain available
-    to [project] for visibility checks. A malformed change page can be
-    reported alongside the current facts, but is never cached. [Ok None]
-    is a missing database. *)
+  -> ( (consistent_snapshot * (change_event list * int, store_error) result) option
+     , store_error )
+     result
+(** Construct a cached reader of one SQLite read snapshot and its change page.
+    The cache serves every reader, so it holds the whole snapshot, inactive and
+    private facts included, and the caller cuts what one reader may not see. A
+    malformed change page is reported alongside the current facts, but is never
+    cached. [Ok None] is a missing database. *)
 
 type public_replacement =
   { predecessor_fact_id : string
@@ -142,11 +160,17 @@ type shared_change =
   | Private_change
   | Missing_change_evidence
 
-val shared_change_of_snapshot : consistent_snapshot -> change_event -> shared_change
+val shared_change_of_snapshot
+  :  reads_fact:(world_fact -> bool)
+  -> consistent_snapshot
+  -> change_event
+  -> shared_change
 (** Interpret history using event-time evidence. A pre-existing row without
     evidence is eligible only when its subject can be proved from that same
     snapshot. Fact and endpoint visibility respects both the event scope
-    and current private ownership. An edge has no replacement witness when
+    and current private ownership. A change of a fact that [reads_fact] refuses
+    is a [Private_change], and one whose fact the snapshot does not hold is
+    [Missing_change_evidence]. An edge has no replacement witness when
     the recorded endpoints, present edge tuple or retained claims do not
     establish one. *)
 
@@ -157,10 +181,16 @@ type balance_snapshot =
   ; verified : bool
   }
 
-val read_balance_snapshot : base_path:string -> (balance_snapshot, store_error) result
+val read_balance_snapshot
+  :  reads_fact:(world_fact -> bool)
+  -> base_path:string
+  -> (balance_snapshot, store_error) result
 (** Read the bounded change tail and compare the allocation cursor, fact
     archive and retained versions within the inventory transaction. Older
-    databases without that evidence still support individual changes. *)
+    databases without that evidence still support individual changes.
+    [reads_fact] decides what each change is for this reader
+    ({!shared_change_of_snapshot}); [inventory] holds every fact, because the
+    comparison needs them all. *)
 
 type captured_fact_version =
   { fact_id : string

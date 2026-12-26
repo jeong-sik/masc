@@ -50,7 +50,8 @@ let source_state_to_string = function
 ;;
 
 type fact_row =
-  { disposition : Ledger.disposition
+  { fact : Ledger.fact_ref
+  ; disposition : Ledger.disposition
   ; current_claim : string option
   ; source_state : source_state
   }
@@ -96,7 +97,7 @@ let observe ~base_path =
           | None, None -> Source_unavailable
           | None, Some tbl when store_unavailable_in_table tbl fact -> Source_unavailable
           | None, Some _ -> Source_absent in
-        { disposition; current_claim = observed; source_state })
+        { fact; disposition; current_claim = observed; source_state })
         (Ledger.dispositions ledger) in
     Ok (Ledger_available
       { ledger_sha256 = descriptor.ledger_sha256
@@ -105,6 +106,14 @@ let observe ~base_path =
           | Error detail -> Sources_unavailable detail)
       ; ledger
       ; facts })
+
+let for_reader ~reads_keeper = function
+  | Ledger_missing -> Ledger_missing
+  | Ledger_available { ledger_sha256; source_resolution; ledger; facts } ->
+    let ledger = Ledger.for_reader ~reads_keeper ledger in
+    let facts =
+      List.filter (fun row -> Option.is_some (Ledger.disposition ledger row.fact)) facts in
+    Ledger_available { ledger_sha256; source_resolution; ledger; facts }
 
 let view_to_json = function
   | Ledger_missing -> `Assoc ["status", `String "missing"]
@@ -191,16 +200,18 @@ let summary_projection ~ledger_sha256 ledger =
           "conflicts", `List (rows "conflicts" "conflict_id" "description" conflict_members);
           "classified_count", `Int (List.length facts)]
 
-let summary_with_load ~load ~base_path =
+let summary_with_load ~load ~reads_keeper ~base_path =
   match Ledger.observe_curator ~base_path with
   | Ledger.Missing -> Ok (`Assoc ["status", `String "missing"])
   | Ledger.Unavailable detail -> Error detail
   | Ledger.Available descriptor ->
     let* ledger = load_observed ~load ~base_path
         ~ledger_sha256:descriptor.ledger_sha256 in
-    Ok (summary_projection ~ledger_sha256:descriptor.ledger_sha256 (Ledger.to_json ledger))
+    let shown = Ledger.for_reader ~reads_keeper ledger in
+    Ok (summary_projection ~ledger_sha256:descriptor.ledger_sha256 (Ledger.to_json shown))
 
-let summary ~base_path = summary_with_load ~load:Ledger.load ~base_path
+let summary ~reads_keeper ~base_path =
+  summary_with_load ~load:Ledger.load ~reads_keeper ~base_path
 
 let schema = "workspace.memory.inventory.v1"
 
@@ -217,14 +228,11 @@ let ordinary_absence_json ~base_path ledger =
              "absent", `Int counts.absent; "available_stores", `Int counts.available_stores;
              "missing_stores", `Int counts.missing_stores] @ extra)
 
-let inventory ?(now = Unix.gettimeofday ()) ~base_path () =
-  let absence ~ledger_sha256 =
-    let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256 in
-    Ok ("ordinary_absence", ordinary_absence_json ~base_path ledger)
-  in
+let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
   match Ledger.observe_curator ~base_path with
   | Ledger.Missing ->
-    let* absence = absence ~ledger_sha256:(Ledger.sha256 Ledger.empty) in
+    let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:(Ledger.sha256 Ledger.empty) in
+    let absence = "ordinary_absence", ordinary_absence_json ~base_path ledger in
     Ok
       (`Assoc
         [ "schema", `String schema
@@ -234,7 +242,14 @@ let inventory ?(now = Unix.gettimeofday ()) ~base_path () =
         ])
   | Ledger.Unavailable detail -> Error detail
   | Ledger.Available descriptor ->
-    let* absence = absence ~ledger_sha256:descriptor.ledger_sha256 in
+    let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:descriptor.ledger_sha256 in
+    let shown = Ledger.for_reader ~reads_keeper ledger in
+    let absence = "ordinary_absence", ordinary_absence_json ~base_path shown in
+    let dispositions = Ledger.dispositions shown in
+    let excluded = List.filter (fun (_, disposition) ->
+      match disposition with
+      | Ledger.Excluded _ -> true
+      | Ledger.Claim_member _ | Ledger.Conflict_member _ -> false) dispositions in
     Ok
       (`Assoc
         [ "schema", `String schema
@@ -242,21 +257,21 @@ let inventory ?(now = Unix.gettimeofday ()) ~base_path () =
         ; "status", `String "available"
         ; "semantic_verification", `String "not_performed"
         ; "ledger_sha256", `String descriptor.ledger_sha256
-        ; "claim_count", `Int descriptor.claim_count
-        ; "conflict_count", `Int descriptor.conflict_count
-        ; "excluded_count", `Int descriptor.excluded_count
-        ; "classified_count", `Int descriptor.classified_count
+        ; "claim_count", `Int (List.length (Ledger.claims shown))
+        ; "conflict_count", `Int (List.length (Ledger.conflicts shown))
+        ; "excluded_count", `Int (List.length excluded)
+        ; "classified_count", `Int (List.length dispositions)
         ; absence
         ])
 ;;
 
 let ranking_failure_logged = Atomic.make false
 
-let search_with_rank ~rank ~base_path ~query ~limit =
+let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
   if String.trim query = "" then Error "workspace memory query must be nonblank"
   else if limit <= 0 then Error "workspace memory result limit must be positive"
   else
-    let* snapshot = summary ~base_path in
+    let* snapshot = summary ~reads_keeper ~base_path in
     let open Yojson.Safe.Util in
     let rows field kind = match snapshot |> member field with
       | `List rows -> List.map (fun row -> kind, row) rows
@@ -304,7 +319,8 @@ end
 
 type resolved_snapshot = Yojson.Safe.t
 
-let resolve_snapshot = read
+let resolve_snapshot ~reads_keeper ~base_path =
+  Result.map (fun view -> view_to_json (for_reader ~reads_keeper view)) (observe ~base_path)
 
 let summary_in_snapshot full =
   let open Yojson.Safe.Util in
@@ -342,6 +358,6 @@ let detail_in_snapshot full ~id =
                     "members", `List (member_refs facts ~kind ~id)]))
   | _ -> Error "workspace ledger view has an invalid shape"
 
-let detail ~base_path ~id =
-  let* snapshot = resolve_snapshot ~base_path in
+let detail ~reads_keeper ~base_path ~id =
+  let* snapshot = resolve_snapshot ~reads_keeper ~base_path in
   detail_in_snapshot snapshot ~id

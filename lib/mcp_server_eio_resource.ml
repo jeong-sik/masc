@@ -163,8 +163,9 @@ let authorize_world_memory_log_reader (sender : Request_principal.t) =
 ;;
 
 (* Whether the caller of this request reads what the Keeper of this name keeps
-   to itself. Every row below that belongs to one Keeper is shown by this
-   answer (RFC keeper-events-reach-their-readers D7). *)
+   to itself. World memory holds what many Keepers remember, so each of its
+   reads asks this for the Keepers a row came from (RFC
+   keeper-events-reach-their-readers D7). *)
 let reads_keeper ~(sender : Request_principal.t) keeper =
   Keeper_access.check_in_process
     ~caller:(Keeper_access.Caller sender.caller)
@@ -172,79 +173,40 @@ let reads_keeper ~(sender : Request_principal.t) keeper =
     ~keeper
 ;;
 
-let reads_scope ~sender (scope : World_memory_types.scope) =
-  match World_memory_types.private_scope_owner scope with
-  | None -> true
-  | Some owner -> reads_keeper ~sender owner
-;;
-
-(* The evidence of a change names whose fact it is. A row written before
-   changes kept their evidence does not, so it is shown to nobody. *)
-let reads_change ~sender (event : World_memory_types.change_event) =
-  match event.evidence with
-  | Some (World_memory_types.Fact_written { previous; current }) ->
-    reads_scope ~sender current.version_scope
-    && Option.fold
-         ~none:true
-         ~some:(fun (version : World_memory_types.fact_version) ->
-           reads_scope ~sender version.version_scope)
-         previous
-  | Some
-      (World_memory_types.Edge_written
-        { from_scope; to_scope; from_fact_id = (_ : string); to_fact_id = (_ : string) }) ->
-    reads_scope ~sender from_scope && reads_scope ~sender to_scope
-  | None ->
-    (match event.kind with
-     | World_memory_types.Index_upserted | World_memory_types.Digest_committed -> true
-     | World_memory_types.Fact_upserted
-     | World_memory_types.Fact_lifecycle_changed
-     | World_memory_types.Edge_added -> false)
-;;
-
-let reads_fact_ref ~sender (fact_ref : Workspace_memory_ledger.fact_ref) =
-  match fact_ref with
-  | Workspace_memory_ledger.Ordinary { keeper_id; _ }
-  | Workspace_memory_ledger.Source_bound { keeper_id; _ } -> reads_keeper ~sender keeper_id
-;;
-
-(* The curator's log entry about one classified fact carries its reference; an
-   entry about a claim or a conflict carries none. *)
-let reads_ledger_change ~sender (entry : Workspace_memory_log.change_entry) =
-  match Json_util.assoc_member_opt "fact" entry.payload with
-  | None -> true
-  | Some fact_ref ->
-    (match Workspace_memory_ledger.fact_ref_of_json fact_ref with
-     | Ok fact_ref -> reads_fact_ref ~sender fact_ref
-     | Error (_ : string) -> false)
-;;
+let reads_fact ~sender = World_memory_types.fact_readable ~reads_keeper:(reads_keeper ~sender)
 
 (* Storage read/decode errors have no narrower variant in [Mcp_error_code.t]
    than [Internal_error] (unlike malformed URIs or unknown keepers, which use
    [Invalid_params]). *)
 let read_world_memory_mvcc_claims_json ~sender ~base_path =
-  match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
-  | Ok { facts; edges; digest = digest_opt; _ } ->
-    let visible_facts =
-      facts
-      |> List.filter (fun (f : World_memory_types.world_fact) -> reads_scope ~sender f.scope)
-      |> List.map (World_memory_types.scrub_fact ~reads_keeper:(reads_keeper ~sender))
+  (* An edge can end at a fact that is no longer active, so the inactive facts
+     are read too. *)
+  match World_memory_store.read_snapshot ~include_inactive:true ~base_path () with
+  | Ok ({ facts; edges; _ } as snapshot) ->
+    let reads_fact = reads_fact ~sender in
+    let readable_facts = List.filter reads_fact facts in
+    let active_facts =
+      List.filter
+        (fun (f : World_memory_types.world_fact) ->
+           World_memory_types.is_active_lifecycle f.lifecycle)
+        readable_facts
     in
-    let visible_ids =
+    let readable_ids =
       List.fold_left
         (fun acc (f : World_memory_types.world_fact) ->
            Set_util.StringSet.add f.fact_id acc)
         Set_util.StringSet.empty
-        visible_facts
+        readable_facts
     in
-    let visible_edges =
+    let readable_edges =
       List.filter
         (fun (e : World_memory_types.world_edge) ->
-           Set_util.StringSet.mem e.from_fact_id visible_ids
-           && Set_util.StringSet.mem e.to_fact_id visible_ids)
+           Set_util.StringSet.mem e.from_fact_id readable_ids
+           && Set_util.StringSet.mem e.to_fact_id readable_ids)
         edges
     in
     let digest_json =
-      match digest_opt with
+      match World_memory_store.digest_for_reader ~reads_fact snapshot with
       | None -> no_digest_yet
       | Some d ->
         `Assoc
@@ -258,31 +220,29 @@ let read_world_memory_mvcc_claims_json ~sender ~base_path =
       (`Assoc
          [ "status", `String "available"
          ; "backend", `String "sqlite_wal_mvcc"
-         ; "fact_count", `Int (List.length visible_facts)
-         ; "claims", `List (List.map World_memory_types.world_fact_to_json visible_facts)
-         ; "edges", `List (List.map World_memory_types.world_edge_to_json visible_edges)
+         ; "fact_count", `Int (List.length active_facts)
+         ; "claims", `List (List.map World_memory_types.world_fact_to_json active_facts)
+         ; "edges", `List (List.map World_memory_types.world_edge_to_json readable_edges)
          ; "briefing", digest_json
          ])
   | Error err ->
     Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
 ;;
 
-let read_world_memory_digest_json ~base_path =
-  match World_memory_store.latest_digest ~base_path with
+let read_world_memory_digest_json ~sender ~base_path =
+  match World_memory_store.read_snapshot ~base_path () with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
-  | Ok None ->
+  | Ok snapshot ->
+    let status, digest_json =
+      match World_memory_store.digest_for_reader ~reads_fact:(reads_fact ~sender) snapshot with
+      | None -> "missing", `Null
+      | Some digest -> "available", World_memory_types.world_digest_to_json digest
+    in
     Ok
       (`Assoc
-         [ "status", `String "missing"
+         [ "status", `String status
          ; "backend", `String "sqlite_wal_mvcc"
-         ; "digest", `Null
-         ])
-  | Ok (Some digest) ->
-    Ok
-      (`Assoc
-         [ "status", `String "available"
-         ; "backend", `String "sqlite_wal_mvcc"
-         ; "digest", World_memory_types.world_digest_to_json digest
+         ; "digest", digest_json
          ])
 ;;
 
@@ -302,43 +262,38 @@ let read_world_memory_index_json ~base_path =
 let read_world_memory_fact_json ~sender ~base_path ~fact_id =
   match
     World_memory_store.read_fact_with_edges ~include_inactive:false
-      ~visible_scope:(reads_scope ~sender) ~base_path ~fact_id ()
+      ~reads_fact:(reads_fact ~sender) ~base_path ~fact_id ()
   with
   | Error err ->
     Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok None -> Ok None
   | Ok (Some (fact, edges)) ->
-    if not (reads_scope ~sender fact.scope)
-    then
-      Error
-        ( Mcp_error_code.Insufficient_scope
-        , "World memory fact scope is restricted to those who read its owning keeper" )
-    else
-      let scrubbed =
-        World_memory_types.scrub_fact ~reads_keeper:(reads_keeper ~sender) fact
-      in
-      Ok
-        (Some
-           (`Assoc
-              [ "status", `String "available"
-              ; "backend", `String "sqlite_wal_mvcc"
-              ; "fact", World_memory_types.world_fact_to_json scrubbed
-              ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
-              ]))
+    Ok
+      (Some
+         (`Assoc
+            [ "status", `String "available"
+            ; "backend", `String "sqlite_wal_mvcc"
+            ; "fact", World_memory_types.world_fact_to_json fact
+            ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
+            ]))
 ;;
 
 let read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path =
-  match World_memory_store.read_change_log ~base_path ~since_seq ~limit with
+  (* One change more than the page holds says whether this reader gets another
+     one. The newest sequence cannot say it: every change up to it may be one
+     that is left out. *)
+  match
+    World_memory_store.read_change_log ~reads_fact:(reads_fact ~sender) ~base_path ~since_seq
+      ~limit:(limit + 1)
+  with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok (events, last_seq) ->
-    (* The cursor passes the withheld changes too, so a page that shows none
-       still leads to the next one. *)
+    let page = List.take limit events in
     let next_since_seq =
-      match List.rev events with
+      match List.rev page with
       | last :: _ -> last.seq
       | [] -> since_seq
     in
-    let shown = List.filter (reads_change ~sender) events in
     Ok
       (`Assoc
          [ "schema", `String "world.memory.log.v2"
@@ -346,10 +301,9 @@ let read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path =
          ; "last_committed_seq", `Int last_seq
          ; "since_seq", `Int since_seq
          ; "limit", `Int limit
-         ; "has_more", `Bool (next_since_seq < last_seq)
+         ; "has_more", `Bool (List.length events > limit)
          ; "next_since_seq", `Int next_since_seq
-         ; "withheld_change_count", `Int (List.length events - List.length shown)
-         ; "committed_changes", `List (List.map World_memory_types.change_event_to_json shown)
+         ; "committed_changes", `List (List.map World_memory_types.change_event_to_json page)
          ])
 ;;
 
@@ -377,25 +331,26 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~base_path () =
            Error (Mcp_error_code.Internal_error, "workspace ledger changed during the read")
        else
          let module String_map = Map.Make (String) in
+         let reads_keeper = reads_keeper ~sender in
+         let shown = Workspace_memory_ledger.for_reader ~reads_keeper ledger in
+         let dispositions = Workspace_memory_ledger.dispositions shown in
          let add_member map id fact_ref =
-           if reads_fact_ref ~sender fact_ref
-           then
-             let prev = Option.value ~default:[] (String_map.find_opt id map) in
-             String_map.add id (Workspace_memory_ledger.fact_ref_to_json fact_ref :: prev) map
-           else map
+           let prev = Option.value ~default:[] (String_map.find_opt id map) in
+           String_map.add id (Workspace_memory_ledger.fact_ref_to_json fact_ref :: prev) map
          in
-         let claim_members, conflict_members =
+         let claim_members, conflict_members, excluded_count =
            List.fold_left
-             (fun (cm, xm) (fact_ref, disp) ->
+             (fun (cm, xm, excluded) (fact_ref, disp) ->
                 match disp with
-                | Workspace_memory_ledger.Claim_member id -> add_member cm id fact_ref, xm
-                | Workspace_memory_ledger.Conflict_member id -> cm, add_member xm id fact_ref
-                | Workspace_memory_ledger.Excluded _ -> cm, xm)
-             (String_map.empty, String_map.empty)
-             (Workspace_memory_ledger.dispositions ledger)
+                | Workspace_memory_ledger.Claim_member id -> add_member cm id fact_ref, xm, excluded
+                | Workspace_memory_ledger.Conflict_member id ->
+                  cm, add_member xm id fact_ref, excluded
+                | Workspace_memory_ledger.Excluded _ -> cm, xm, excluded + 1)
+             (String_map.empty, String_map.empty, 0)
+             dispositions
          in
          let claims_json =
-           Workspace_memory_ledger.all_claim_provenance ledger
+           Workspace_memory_ledger.all_claim_provenance shown
            |> List.map (fun (prov : Workspace_memory_ledger.claim_provenance) ->
                 let members =
                   Option.value ~default:[] (String_map.find_opt prov.claim_id claim_members)
@@ -414,7 +369,7 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~base_path () =
                   ])
          in
          let conflicts_json =
-           Workspace_memory_ledger.conflicts ledger
+           Workspace_memory_ledger.conflicts shown
            |> List.map (fun (id, text) ->
                 let members =
                   Option.value ~default:[] (String_map.find_opt id conflict_members)
@@ -426,8 +381,8 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~base_path () =
            (`Assoc
              [ "status", `String "available"
              ; "ledger_sha256", `String descriptor.ledger_sha256
-             ; "classified_count", `Int descriptor.classified_count
-             ; "excluded_count", `Int descriptor.excluded_count
+             ; "classified_count", `Int (List.length dispositions)
+             ; "excluded_count", `Int excluded_count
              ; "claims", `List claims_json
              ; "conflicts", `List conflicts_json
              ; "briefing", no_digest_yet
@@ -448,7 +403,11 @@ let take_prefix_rev_rem n items =
 
 let read_world_memory_log_json ~sender ~since_seq ~limit ~base_path =
   let log_path = Workspace_memory_log.log_path ~base_path in
-  match Workspace_memory_log.recover_file ~path:log_path with
+  match
+    Result.bind
+      (Workspace_memory_log.recover_file ~path:log_path)
+      (Workspace_memory_log.for_reader ~reads_keeper:(reads_keeper ~sender))
+  with
   | Error err -> Error (Mcp_error_code.Internal_error, Workspace_memory_log.error_to_string err)
   | Ok report ->
     let total_committed_changes = List.length report.committed_changes in
@@ -464,11 +423,10 @@ let read_world_memory_log_json ~sender ~since_seq ~limit ~base_path =
       | last :: _ -> last.seq
       | [] -> since_seq
     in
-    let shown = List.filter (reads_ledger_change ~sender) page_entries in
     let committed_changes =
       List.map
         (fun entry -> Workspace_memory_log.record_to_yojson (Workspace_memory_log.Change entry))
-        shown
+        page_entries
     in
     let incomplete_batches =
       List.map
@@ -490,7 +448,6 @@ let read_world_memory_log_json ~sender ~since_seq ~limit ~base_path =
         ; "total_committed_changes", `Int total_committed_changes
         ; "has_more", `Bool has_more
         ; "next_since_seq", `Int next_since_seq
-        ; "withheld_change_count", `Int (List.length page_entries - List.length shown)
         ; "committed_changes", `List committed_changes
         ; "incomplete_batches", `List incomplete_batches
         ; "aborted_batches", `List (List.map (fun id -> `String id) report.aborted_batches)
@@ -1524,7 +1481,7 @@ let handle_read_resource_eio ~sender state id params =
                   run_blocking_resource_result (fun () ->
                     read_world_memory_claims_json ~sender ~base_path ()))
           | World_memory_digest ->
-              (match read_world_memory_digest_json ~base_path:config.base_path with
+              (match read_world_memory_digest_json ~sender ~base_path:config.base_path with
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | World_memory_index ->

@@ -5012,7 +5012,6 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
 
   (* Populate World Memory with:
      - a shared workspace fact from keeper-alpha (carrying local source_fact_ids)
-     - a private-scoped keeper:alpha fact
      - two shared peers, one of which will be superseded *)
   let shared_claim = "Shared workspace build invariant" in
   let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
@@ -5022,59 +5021,6 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~facets:[ "build" ] ~scope:"workspace"
        ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-local-1" ] })
        ~lifecycle:Canonical
-     |> Result.get_ok);
-  let private_claim = "Alpha private working note" in
-  let private_id =
-    WM_types.fact_id_of_claim
-      ~scope:(match WM_types.scope_of_string "keeper:keeper-alpha" with
-              | Ok s -> s
-              | Error e -> Alcotest.fail e)
-      ~claim:private_claim in
-  ignore
-    (WM_store.upsert_fact ~base_path ~now:11.0 ~actor:"librarian:keeper-alpha"
-       ~fact_id:private_id ~claim:private_claim ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "private" ] ~scope:"keeper:keeper-alpha"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-priv-1" ] })
-       ~lifecycle:Working
-     |> Result.get_ok);
-  let mixed_case_private_claim = "Alpha mixed-case private note" in
-  let mixed_case_private_id =
-    WM_types.fact_id_of_claim
-      ~scope:(match WM_types.scope_of_string "Keeper:keeper-alpha" with
-              | Ok s -> s
-              | Error e -> Alcotest.fail e)
-      ~claim:mixed_case_private_claim
-  in
-  ignore
-    (WM_store.upsert_fact ~base_path ~now:11.2 ~actor:"librarian:keeper-alpha"
-       ~fact_id:mixed_case_private_id ~claim:mixed_case_private_claim
-       ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "private" ] ~scope:"Keeper:keeper-alpha"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-priv-2" ] })
-       ~lifecycle:Working
-     |> Result.get_ok);
-  let upper_private_claim = "Alpha UPPER private note" in
-  let upper_private_id =
-    WM_types.fact_id_of_claim
-      ~scope:(match WM_types.scope_of_string "PRIVATE:keeper-alpha" with
-              | Ok s -> s
-              | Error e -> Alcotest.fail e)
-      ~claim:upper_private_claim
-  in
-  ignore
-    (WM_store.upsert_fact ~base_path ~now:11.4 ~actor:"librarian:keeper-alpha"
-       ~fact_id:upper_private_id ~claim:upper_private_claim
-       ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "private" ] ~scope:"PRIVATE:keeper-alpha"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
-       ~lifecycle:Working
-     |> Result.get_ok);
-  (* Link shared_id -> private_id to verify non-admin fact reads withhold edges
-     pointing to invisible sibling private facts. *)
-  ignore
-    (WM_store.add_edge ~base_path ~now:11.6 ~actor:"world_curator"
-       ~from_fact_id:shared_id ~to_fact_id:private_id
-       ~kind:Refines ~reason:"private-peer-edge-reason"
      |> Result.get_ok);
   let add_shared_peer ~now claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
@@ -5116,70 +5062,13 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       resp |> member "result" |> member "contents" |> to_list |> List.hd |> member "text" |> to_string)
   in
 
-  (* 1. A caller that reads no Keeper (the service "keeper-beta"):
-        - blocked (-32007) on world-memory/log and keeper:keeper-alpha fact
-        - sees shared claims with every source_fact_ids scrubbed to [] *)
-  let beta_caller =
-    Masc.Request_principal.of_caller (Masc_test_deps.service_caller "keeper-beta")
-  in
+  (* 1. The change log is for an Admin. *)
+  let worker = Masc_test_deps.gate_principal "reader" in
   Alcotest.(check int) "non-admin blocked on world-memory/log (-32007)" (-32007)
-    (error_code_of (read_direct ~sender:beta_caller 301 "masc://world-memory/log"));
-  Alcotest.(check int) "non-admin blocked on sibling private fact scope (-32007)" (-32007)
-    (error_code_of (read_direct ~sender:beta_caller 302 ("masc://world-memory/facts/" ^ private_id)));
-  Alcotest.(check int) "non-admin blocked on mixed-case Keeper: scope (-32007)" (-32007)
-    (error_code_of
-       (read_direct ~sender:beta_caller 306 ("masc://world-memory/facts/" ^ mixed_case_private_id)));
-  Alcotest.(check int) "non-admin blocked on uppercase PRIVATE: scope (-32007)" (-32007)
-    (error_code_of
-       (read_direct ~sender:beta_caller 307 ("masc://world-memory/facts/" ^ upper_private_id)));
-  let beta_claims =
-    Yojson.Safe.from_string (text_of (read_direct ~sender:beta_caller 303 "masc://world-memory/claims"))
-  in
-  let beta_claim_list = Yojson.Safe.Util.(beta_claims |> member "claims" |> to_list) in
-  List.iter
-    (fun (label, hidden_id) ->
-       Alcotest.(check bool) (label ^ " excluded from beta claims") false
-         (List.exists
-            (fun f -> String.equal Yojson.Safe.Util.(f |> member "fact_id" |> to_string) hidden_id)
-            beta_claim_list))
-    [ "private keeper:keeper-alpha fact", private_id
-    ; "mixed-case Keeper:keeper-alpha fact", mixed_case_private_id
-    ; "uppercase PRIVATE:keeper-alpha fact", upper_private_id
-    ];
-  let beta_briefing_text =
-    Yojson.Safe.Util.(beta_claims |> member "briefing" |> member "text" |> to_string)
-  in
-  Alcotest.(check bool) "private keeper:keeper-alpha claim absent from claims briefing" false
-    (String_util.contains_substring beta_briefing_text private_claim);
-  let beta_digest =
-    Yojson.Safe.from_string (text_of (read_direct ~sender:beta_caller 305 "masc://world-memory/digest"))
-  in
-  let beta_digest_rendered =
-    Yojson.Safe.Util.(beta_digest |> member "digest" |> member "rendered" |> to_string)
-  in
-  Alcotest.(check bool) "private keeper:keeper-alpha claim absent from world-memory/digest" false
-    (String_util.contains_substring beta_digest_rendered private_claim);
-  let beta_shared_fact =
-    Yojson.Safe.from_string
-      (text_of (read_direct ~sender:beta_caller 304 ("masc://world-memory/facts/" ^ shared_id)))
-  in
-  let beta_source_ids =
-    Yojson.Safe.Util.(
-      beta_shared_fact |> member "fact" |> member "provenance" |> member "source_fact_ids" |> to_list)
-  in
-  Alcotest.(check int) "cross-Keeper source_fact_ids scrubbed for non-admin reader" 0
-    (List.length beta_source_ids);
-  let beta_peers =
-    Yojson.Safe.Util.(
-      beta_shared_fact |> member "edges" |> to_list
-      |> List.map (fun edge -> edge |> member "to_fact_id" |> to_string))
-  in
-  Alcotest.(check (list string))
-    "only the active shared peer is reachable, excluding private and superseded peers"
-    [ active_id ] beta_peers;
+    (error_code_of (read_direct ~sender:worker 301 "masc://world-memory/log"));
 
-  (* 2. An administrator sees world-memory/log and the provenance of a Keeper they read,
-        while Superseded facts remain filtered out by default (-32602). *)
+  (* 2. An Admin sees world-memory/log and full provenance, while Superseded facts
+        remain filtered out by default (-32602). *)
   let admin_log =
     Yojson.Safe.from_string
       (text_of (read_direct ~sender:Masc_test_deps.operator_principal 401 "masc://world-memory/log"))
@@ -5194,6 +5083,11 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     (List.length
        Yojson.Safe.Util.(
          admin_shared |> member "fact" |> member "provenance" |> member "source_fact_ids" |> to_list));
+  Alcotest.(check (list string)) "a fact is linked to its active peer and not to the one it superseded"
+    [ active_id ]
+    Yojson.Safe.Util.(
+      admin_shared |> member "edges" |> to_list
+      |> List.map (fun edge -> edge |> member "to_fact_id" |> to_string));
   Alcotest.(check int) "Superseded fact filtered out by default (-32602)" (-32602)
     (error_code_of
        (read_direct ~sender:Masc_test_deps.operator_principal 403 ("masc://world-memory/facts/" ^ obsolete_id)));
@@ -5245,114 +5139,136 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Alcotest.(check int) "events.json clamps ?limit=1000000000 to 500" 500
     (List.length events_json)
 
-(* What a Keeper keeps to itself in World Memory is read by those who read that
-   Keeper: its owner, not an administrator and not a service that bears the
-   Keeper's name. *)
-let test_world_memory_of_a_keeper_opens_to_its_readers () =
+(* What shared memory holds, some Keeper remembers. A Member is told what her
+   own Keeper does and an Admin session what the Operator Keepers do. A person's
+   Keeper is not the Admin's to read until its owner shares it. *)
+let test_world_memory_is_cut_for_its_reader () =
   let module WM_types = Masc.World_memory_types in
+  let module WM_store = Masc.World_memory_store in
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "fleet" ]
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let personal = "personal" in
+  Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+    ~keeper_id:personal ~engine_name:personal;
   let state = Mcp_eio.For_testing.create_state ~base_path () in
-  ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
-  let remember ~claim ~scope ~provenance =
+  let answer sender uri =
+    let request =
+      `Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "id", `Int 1
+        ; "method", `String "resources/read"
+        ; "params", `Assoc [ "uri", `String ("masc://world-memory/" ^ uri) ]
+        ]
+    in
+    Mcp_eio.handle_request ~sender ~clock ~sw state
+      (Mcp_request_body.parse (Yojson.Safe.to_string request))
+  in
+  let session ~role user =
+    answer (Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user))
+  in
+  let member = session ~role:Masc_domain.Worker accounts.worker_user_id in
+  let admin = session ~role:Masc_domain.Admin accounts.admin_user_id in
+  let tells reader uri sentence =
+    String_util.contains_substring (Yojson.Safe.to_string (reader uri)) sentence
+  in
+  let remember ?(scope = "workspace") provenance claim =
     let fact_id =
       WM_types.fact_id_of_claim ~scope:(Result.get_ok (WM_types.scope_of_string scope)) ~claim
     in
-    ignore
-      (Masc.World_memory_store.upsert_fact ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
-         ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact ~facets:[ "release" ]
-         ~scope ~provenance ~lifecycle:WM_types.Working
-       |> Result.get_ok);
+    let (_ : WM_types.world_fact) =
+      WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"curator" ~fact_id ~claim
+        ~category:Masc.Keeper_memory_os_types.Fact ~facets:[] ~scope ~provenance
+        ~lifecycle:Canonical
+      |> Result.get_ok
+    in
     fact_id
   in
-  let private_fact =
-    remember ~claim:"Alpha private working note" ~scope:"Keeper:keeper-alpha"
-      ~provenance:
-        (WM_types.Proposed_by
-           { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-private" ] })
+  let proposal keeper_id : WM_types.proposal = { keeper_id; source_fact_ids = [] } in
+  let by keeper_id = WM_types.Proposed_by (proposal keeper_id) in
+  let commit_digest () =
+    let (_ : WM_types.world_digest * bool) =
+      WM_store.commit_digest ~base_path ~now:11.0 ~actor:"curator" () |> Result.get_ok
+    in
+    ()
   in
-  let joint_fact =
-    remember ~claim:"Both Keepers read the same release checklist" ~scope:"workspace"
-      ~provenance:
-        (WM_types.Proposed_by_keepers
-           [ { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-joint" ] }
-           ; { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:beta-joint" ] }
-           ])
+  let fleets = "Basalt ledgers sleep under the pier." in
+  let fleets_id = remember (by "fleet") fleets in
+  commit_digest ();
+  List.iter
+    (fun uri ->
+       Alcotest.(check (pair bool bool))
+         (uri ^ " tells the fleet's sentence to the Admin alone")
+         (true, false)
+         (tells admin uri fleets, tells member uri fleets))
+    [ "claims"; "digest"; "facts/" ^ fleets_id; "log" ];
+  let refusal fact_id = error_code_exn (member ("facts/" ^ fact_id)) in
+  Alcotest.(check int) "a fact a Member may not read answers like one nobody has"
+    (refusal ("wf-" ^ String.make 64 '0'))
+    (refusal fleets_id);
+  let own = "Gantry seven opens at dawn." in
+  let own_id = remember (by personal) own in
+  let link = "the gantry note refines the pier note" in
+  let (_ : WM_types.world_edge) =
+    WM_store.add_edge ~base_path ~now:12.0 ~actor:"curator" ~from_fact_id:own_id
+      ~to_fact_id:fleets_id ~kind:Refines ~reason:link
+    |> Result.get_ok
   in
-  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
-  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
-    ~keeper_id:"keeper-alpha" ~engine_name:"keeper-alpha";
-  let read sender uri =
-    Mcp_eio.handle_request ~sender ~clock ~sw state
-      (Mcp_request_body.Json
-         (`Assoc
-           [ "jsonrpc", `String "2.0"
-           ; "id", `Int 1
-           ; "method", `String "resources/read"
-           ; "params", `Assoc [ "uri", `String uri ]
-           ]))
-  in
-  let session ~role user_id =
-    Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user_id)
-  in
-  let owner = session ~role:Masc_domain.Worker fx.worker_user_id in
-  let admin = session ~role:Masc_domain.Admin fx.admin_user_id in
+  (* The spelling of the scope does not make the note a shared one. *)
+  let note = "Salt the north stairs before six." in
+  let (_ : string) = remember ~scope:("Keeper:" ^ personal) (by personal) note in
+  commit_digest ();
+  let own_fact = "facts/" ^ own_id in
+  List.iter
+    (fun uri ->
+       Alcotest.(check (pair bool bool))
+         (uri ^ " tells a Member what her Keeper remembers and not what it is linked to")
+         (true, false)
+         (tells member uri own, tells member uri link))
+    [ "claims"; own_fact ];
+  Alcotest.(check bool) "and what it keeps to itself" true (tells member "claims" note);
   let service =
-    Masc.Request_principal.of_caller (Masc_test_deps.service_caller "keeper-alpha")
+    answer (Masc.Request_principal.of_caller (Masc_test_deps.service_caller personal))
   in
-  let open Yojson.Safe.Util in
-  let document who uri =
-    read who uri |> member "result" |> member "contents" |> to_list |> List.hd |> member "text"
-    |> to_string |> Yojson.Safe.from_string
+  Alcotest.(check bool) "a service that bears the Keeper's name is told nothing of it" false
+    (tells service "claims" own);
+  let joint = "Both yards count the same crates." in
+  let (_ : string) =
+    remember (WM_types.Proposed_by_keepers [ proposal "fleet"; proposal personal ]) joint
   in
-  let fact_uri id = "masc://world-memory/facts/" ^ id in
-  Alcotest.(check string) "the owner reads what their Keeper keeps to itself" private_fact
-    (document owner (fact_uri private_fact) |> member "fact" |> member "fact_id" |> to_string);
-  let refusal who = read who (fact_uri private_fact) |> member "error" |> member "code" |> to_int in
-  Alcotest.(check int) "an administrator does not" (-32007) (refusal admin);
-  Alcotest.(check int) "nor does a service with the Keeper's name" (-32007) (refusal service);
-  let sources who =
-    document who (fact_uri joint_fact) |> member "fact" |> member "provenance"
-    |> member "proposals" |> to_list
-    |> List.map (fun proposal ->
-      ( proposal |> member "keeper_id" |> to_string
-      , proposal |> member "source_fact_ids" |> to_list |> List.map to_string ))
+  Alcotest.(check (pair bool bool)) "who reads one of two Keepers is not told what both remember"
+    (false, false)
+    (tells member "claims" joint, tells admin "claims" joint);
+  let admin_is_told () =
+    List.map (fun uri -> tells admin uri own) [ "claims"; "digest"; own_fact; "log" ]
   in
-  let proposals = Alcotest.(list (pair string (list string))) in
-  Alcotest.check proposals "the owner sees the sources of their Keeper's proposal"
-    [ "keeper-alpha", [ "sha256:alpha-joint" ]; "keeper-beta", [] ]
-    (sources owner);
-  Alcotest.check proposals "an administrator sees the sources of neither"
-    [ "keeper-alpha", []; "keeper-beta", [] ]
-    (sources admin);
-  let claims who =
-    document who "masc://world-memory/claims" |> member "claims" |> to_list
-    |> List.map (fun fact -> fact |> member "fact_id" |> to_string)
-    |> List.sort String.compare
-  in
-  Alcotest.(check (list string)) "the owner's claims hold both facts"
-    (List.sort String.compare [ private_fact; joint_fact ])
-    (claims owner);
-  Alcotest.(check (list string)) "an administrator's claims hold the shared one" [ joint_fact ]
-    (claims admin);
-  let log = document admin "masc://world-memory/log" in
-  Alcotest.(check (list string)) "an administrator's log holds the change of the shared one"
-    [ joint_fact ]
-    (log |> member "committed_changes" |> to_list
-     |> List.map (fun change -> change |> member "target_id" |> to_string));
-  Alcotest.(check int) "and counts the other" 1 (log |> member "withheld_change_count" |> to_int)
+  Alcotest.(check (list bool)) "an Admin is not told what a person's Keeper remembers"
+    [ false; false; false; false ] (admin_is_told ());
+  (match
+     Authz_keeper.set_readers accounts.zone ~user_id:accounts.worker_user_id
+       ~keeper_id:(Result.get_ok (Authz_types.Keeper_id.of_string personal))
+       Authz_keeper_event.Shared_pool
+   with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+  Alcotest.(check (list bool)) "until its owner shares it" [ true; true; true; true ]
+    (admin_is_told ());
+  Alcotest.(check bool) "with its link to the fleet's fact" true (tells admin own_fact link);
+  Alcotest.(check bool) "and what both Keepers remember" true (tells admin "claims" joint);
+  Alcotest.(check bool) "and the shared digest leaves out what it keeps to itself" false
+    (tells admin "digest" note)
 
 let eio_tests = [
   "message resources filter posts before the limit", `Quick,
     test_posted_message_resources;
   "world memory MCP auth, active-only filtering, and limit clamps", `Quick,
     test_world_memory_mcp_auth_active_only_and_limit_clamps;
-  "world memory of a Keeper opens to its readers", `Quick,
-    test_world_memory_of_a_keeper_opens_to_its_readers;
+  "world memory is cut for its reader", `Quick, test_world_memory_is_cut_for_its_reader;
   "handle initialize", `Quick, test_handle_request_initialize;
   "handle initialize counteroffers a legacy version", `Quick,
     test_handle_request_initialize_counteroffers_legacy_version;

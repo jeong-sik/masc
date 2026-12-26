@@ -292,6 +292,11 @@ let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
 let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
 
+let fact_readable ~reads_keeper (fact : world_fact) =
+  List.for_all reads_keeper (keepers_of_provenance fact.provenance)
+  && Option.for_all reads_keeper (private_scope_owner fact.scope)
+;;
+
 let scrub_provenance ~reads_keeper provenance =
   let scrub (p : proposal) =
     if reads_keeper p.keeper_id then p else { p with source_fact_ids = [] }

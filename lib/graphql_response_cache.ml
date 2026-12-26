@@ -252,15 +252,6 @@ let backing_stamp_is_live ~now = function
             && now >= entry.Graphql_planning.cached_at
             && now -. entry.Graphql_planning.cached_at <= Graphql_planning.planning_cache_ttl_s
         | None -> false)
-  | Graphql_request_context.Stamp_workspace_memory_ledger { base_path; gen; entry_id } -> (
-      let state = Atomic.get Graphql_workspace_memory.workspace_memory_ledger_cache in
-      if state.Graphql_workspace_memory.wmc_gen <> gen then false
-      else
-        match StringMap.find_opt base_path state.Graphql_workspace_memory.wmc_entries with
-        | Some entry ->
-            entry.Graphql_workspace_memory.wm_entry_id = entry_id
-            && Graphql_workspace_memory.is_workspace_memory_entry_live ~now entry
-        | None -> false)
   | Graphql_request_context.Stamp_workspace_memory_context { base_path; gen; entry_id } -> (
       let state = Atomic.get Graphql_workspace_memory.workspace_memory_context_cache in
       if state.Graphql_workspace_memory.wmc_gen <> gen then false

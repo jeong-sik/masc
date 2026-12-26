@@ -413,6 +413,11 @@ let caller_of_keeper_turn keeper_name =
         | None -> Unresolved_turn))
 ;;
 
+let reads_in_turn_of turn_keeper =
+  let caller = caller_of_keeper_turn turn_keeper in
+  fun keeper -> check_in_process ~caller ~scope:Private_read ~keeper
+;;
+
 type definition_refusal =
   | Persons_keeper
   | Authorization_unread

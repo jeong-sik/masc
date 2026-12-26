@@ -18,6 +18,10 @@ type delivered_fact =
 type rendered = { text : string; world_facts : delivered_fact list }
 
 val prepare : config:Workspace.config -> keeper_id:string -> purpose:Yojson.Safe.t -> prepared
+(** Offers what the turn of [keeper_id] may read of shared memory
+    ({!Keeper_access.reads_in_turn_of}), as when it asks the reader itself. The
+    rest is neither named nor counted. *)
+
 val render_prepared_with_evidence : prepared -> rendered
 (** Revalidate selected source records before reusing the prepared projection.
     A change detected before publishing returns an explicit message without
@@ -57,11 +61,13 @@ module For_testing : sig
     evaluate:Keeper_workspace_memory_selection.evaluate ->
     purpose:Yojson.Safe.t -> unit -> (Yojson.Safe.t,string) result
   val collect_from_store :
+    reads_keeper:(string -> bool) ->
     base_path:string ->
     is_excluded:(string -> bool) ->
     evaluate:Keeper_workspace_memory_selection.evaluate ->
     purpose:Yojson.Safe.t -> (Yojson.Safe.t, string) result
   val prepare_from_store :
+    reads_keeper:(string -> bool) ->
     base_path:string ->
     is_excluded:(string -> bool) ->
     evaluate:Keeper_workspace_memory_selection.evaluate ->

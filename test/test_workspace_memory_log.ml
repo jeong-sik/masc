@@ -476,6 +476,84 @@ let test_a_commit_in_between_is_noticed () =
       0
       (List.length report.incomplete_batches))
 
+(* Two Keepers' facts made one claim in one batch, and the claim was retracted
+   later. Each change of the batch holds the whole sentence and names its own
+   Keeper only, and the last one names none. *)
+let test_a_report_is_cut_for_its_reader () =
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let mine = "Gantry seven opens at dawn."
+  and theirs = "Basalt ledgers sleep under the pier."
+  and joint = "Harbour lamps are lit by both crews." in
+  let change ~seq ~claim_id ~summary payload : Log.change_entry =
+    { seq
+    ; batch_id = "b1"
+    ; fact_id = "claim:" ^ claim_id
+    ; summary
+    ; payload = `Assoc payload
+    ; recorded_at = "2026-12-26T09:00:00Z"
+    }
+  in
+  let created ~seq ~keeper_id ~claim_id text =
+    let fact = Ledger.Ordinary { keeper_id; claim_sha256 = String.make 64 'a' } in
+    change ~seq ~claim_id
+      ~summary:(Printf.sprintf "Created claim %s: %s" claim_id text)
+      [ "kind", `String "claim_created"
+      ; "claim_id", `String claim_id
+      ; "fact", Ledger.fact_ref_to_json fact
+      ; "claim", `String text
+      ]
+  in
+  let of_kind ~seq kind =
+    change ~seq ~claim_id:"joint" ~summary:"Claim joint changed"
+      [ "kind", `String kind; "claim_id", `String "joint" ]
+  in
+  let changes =
+    [ created ~seq:1 ~keeper_id:"writer" ~claim_id:"mine" mine
+    ; created ~seq:2 ~keeper_id:"other" ~claim_id:"theirs" theirs
+    ; created ~seq:3 ~keeper_id:"writer" ~claim_id:"joint" joint
+    ; created ~seq:4 ~keeper_id:"other" ~claim_id:"joint" joint
+    ; of_kind ~seq:5 "claim_retracted"
+    ]
+  in
+  let report : Log.recovery_report =
+    { committed_changes = changes
+    ; incomplete_batches = []
+    ; aborted_batches = []
+    ; last_committed_seq = 5
+    }
+  in
+  let answer reads_keeper =
+    let encoded entry =
+      match Log.record_to_json_line (Log.Change entry) with
+      | Ok line -> line
+      | Error err -> Alcotest.fail (Log.error_to_string err)
+    in
+    match Log.for_reader ~reads_keeper report with
+    | Ok shown ->
+      ( List.map (fun (entry : Log.change_entry) -> entry.seq) shown.committed_changes
+      , String.concat "\n" (List.map encoded shown.committed_changes) )
+    | Error err -> Alcotest.fail (Log.error_to_string err)
+  in
+  let cut_seqs, cut = answer (String.equal "writer") in
+  let (_ : int list), whole = answer (Fun.const true) in
+  List.iter
+    (fun sentence ->
+       Alcotest.(check (pair bool bool))
+         (sentence ^ " is told to a reader of both Keepers alone")
+         (true, false)
+         ( String_util.contains_substring whole sentence
+         , String_util.contains_substring cut sentence ))
+    [ theirs; joint ];
+  Alcotest.(check (list int)) "a reader keeps the change of its own Keeper" [ 1 ] cut_seqs;
+  (* Nobody can say whose words a payload of an unknown kind holds. *)
+  match
+    Log.for_reader ~reads_keeper:(Fun.const true)
+      { report with committed_changes = [ of_kind ~seq:1 "claim_renamed" ] }
+  with
+  | Error (Log.Unknown_record_kind "claim_renamed") -> ()
+  | Ok (_ : Log.recovery_report) -> Alcotest.fail "a payload of an unknown kind was shown"
+  | Error err -> Alcotest.fail (Log.error_to_string err)
+
 let () =
   Alcotest.run
     "Workspace_memory_log"
@@ -508,5 +586,9 @@ let () =
             "a commit in between is noticed"
             `Quick
             test_a_commit_in_between_is_noticed
+        ; Alcotest.test_case
+            "a report is cut for its reader"
+            `Quick
+            test_a_report_is_cut_for_its_reader
         ] )
     ]

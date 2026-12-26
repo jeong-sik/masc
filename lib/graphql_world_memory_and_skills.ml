@@ -1094,9 +1094,9 @@ let make_fields (type ctx)
           match authorize info.ctx ~parent:"Query" ~field:"worldMemory" with
           | Error msg -> Error msg
           | Ok { config; reads_keeper; verification_page = _ } ->
-              (* Reads world_memory.db, and each writer's turn log. The writer
-                 rows name Keepers, so each is judged by the caller's
-                 per-Keeper read right. *)
+              (* Reads world_memory.db, and each writer's turn log. A fact comes
+                 from Keepers and a writer row names one, so both are judged by
+                 the caller's per-Keeper read right. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Result.map
                     (fun wm_view ->
@@ -1105,7 +1105,7 @@ let make_fields (type ctx)
                            Keeper_memory_writer_health.section
                              ~visible:reads_keeper ~config
                        })
-                    (World_memory_view.read ~base_path:config.base_path))
+                    (World_memory_view.read ~reads_keeper ~base_path:config.base_path))
               |> Result.map_error (fun err ->
                      Gql_field_error.Failed
                        ("world memory db unavailable: "

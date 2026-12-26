@@ -888,12 +888,6 @@ let list_index ?kind ~base_path () =
     Ok (Option.value ~default:[] res))
 ;;
 
-let latest_digest ~base_path =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res = open_db ~access:Read ~base_path latest_digest_on_db in
-    Ok (Option.join res))
-;;
-
 let quote_fts term =
   let buf = Buffer.create (String.length term + 2) in
   Buffer.add_char buf '"';
@@ -946,7 +940,7 @@ let compare_search_hit (a : search_hit) (b : search_hit) =
 let max_search_query_bytes = 2_048
 let max_search_tokens = 16
 let max_search_limit = 200
-let max_sql_scan_candidates = 2_000
+let max_search_candidates = 2_000
 
 let sanitize_search_query raw =
   let bounded =
@@ -976,7 +970,7 @@ let dedupe_and_cap_tokens tokens =
   loop max_search_tokens [] tokens
 ;;
 
-let search_fts ~base_path ~query ~limit =
+let search_fts ~reads_fact ~base_path ~query ~limit =
   let query = sanitize_search_query query in
   let limit = min max_search_limit limit in
   if query = "" || limit <= 0
@@ -988,9 +982,9 @@ let search_fts ~base_path ~query ~limit =
           let terms = String_util.query_tokens query |> dedupe_and_cap_tokens in
           let trigram_terms = List.filter (fun t -> String_util.utf8_length t >= 3) terms in
           let short_terms = List.filter (fun t -> String_util.utf8_length t < 3) terms in
-          let sql_candidate_limit =
-            min max_sql_scan_candidates (max 200 (limit * 20))
-          in
+          (* How many of the reader's rows are compared when the hits are ranked
+             here and not by SQLite. *)
+          let candidate_limit = min max_search_candidates (max 200 (limit * 20)) in
           let is_hidden_private_fts_row ~entry_type ~title =
             (* The FTS title of a world_fact row is its stored scope string.
                Decode it the same way rows are decoded; a title that does
@@ -1003,6 +997,17 @@ let search_fts ~base_path ~query ~limit =
                   | Error _ -> true)
              | Fts_indexed _ -> false)
           in
+          (* The search table holds the text and the scope of a fact, not the
+             Keepers it came from, so a fact is looked up in its own table to be
+             judged. The statements below carry no LIMIT, because the rows a
+             reader does not get would take the places of the rows it gets. *)
+          let is_readable ~entry_type ~target_id =
+            match entry_type with
+            | Fts_indexed (_ : index_entry_kind) -> Ok true
+            | Fts_world_fact ->
+              let* fact = get_fact_on_db db ~fact_id:target_id in
+              Ok (Option.exists reads_fact fact)
+          in
           match trigram_terms, short_terms with
           | [], [] -> Ok []
           | _ :: _, [] ->
@@ -1010,38 +1015,39 @@ let search_fts ~base_path ~query ~limit =
             with_stmt db
               "SELECT entry_type, target_id, title, body, bm25(world_memory_fts) \
                FROM world_memory_fts WHERE world_memory_fts MATCH ?1 \
-               ORDER BY bm25(world_memory_fts), target_id ASC LIMIT ?2"
+               ORDER BY bm25(world_memory_fts), target_id ASC"
               (fun stmt ->
                  let* () = check db "bind fts query" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT expr)) in
-                 let* () =
-                   check db "bind limit"
-                     (Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int sql_candidate_limit)))
-                 in
-                 let rec loop acc =
-                   let rc = Sqlite3.step stmt in
-                   if rc = Sqlite3.Rc.ROW
-                   then (
-                     let entry_type_opt =
-                       fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
-                     in
-                     let target_id = Sqlite3.column_text stmt 1 in
-                     let title = Sqlite3.column_text stmt 2 in
-                     let body = Sqlite3.column_text stmt 3 in
-                     let score = Sqlite3.column_double stmt 4 in
-                     match entry_type_opt with
-                     | None -> loop acc
-                     | Some entry_type ->
+                 let rec loop left acc =
+                   if left <= 0
+                   then Ok (List.rev acc)
+                   else (
+                     let rc = Sqlite3.step stmt in
+                     if rc = Sqlite3.Rc.ROW
+                     then (
+                       let entry_type_opt =
+                         fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                       in
+                       let target_id = Sqlite3.column_text stmt 1 in
+                       let title = Sqlite3.column_text stmt 2 in
+                       let body = Sqlite3.column_text stmt 3 in
+                       let score = Sqlite3.column_double stmt 4 in
+                       match entry_type_opt with
+                       | None -> loop left acc
+                       | Some entry_type ->
                          if is_hidden_private_fts_row ~entry_type ~title
-                     then loop acc
-                     else loop ({ entry_type; target_id; title; body; score } :: acc))
-                   else if rc = Sqlite3.Rc.DONE
-                   then Ok (List.rev acc |> List.take limit)
-                   else Error (sqlite_err db "search world_memory_fts")
+                         then loop left acc
+                         else
+                           let* shown = is_readable ~entry_type ~target_id in
+                           if shown
+                           then loop (left - 1) ({ entry_type; target_id; title; body; score } :: acc)
+                           else loop left acc)
+                     else if rc = Sqlite3.Rc.DONE
+                     then Ok (List.rev acc)
+                     else Error (sqlite_err db "search world_memory_fts"))
                  in
-                 loop [])
+                 loop limit [])
           | [], _ :: _ ->
-            let like_count = List.length short_terms in
-            let limit_param = like_count + 1 in
             let like_clauses =
               List.mapi
                 (fun i (_ : string) ->
@@ -1054,9 +1060,8 @@ let search_fts ~base_path ~query ~limit =
             let sql =
               Printf.sprintf
                 "SELECT entry_type, target_id, title, body, facets FROM world_memory_fts \
-                 WHERE %s ORDER BY target_id ASC LIMIT ?%d"
+                 WHERE %s ORDER BY target_id ASC"
                 (String.concat " OR " like_clauses)
-                limit_param
             in
             with_stmt db sql (fun stmt ->
               let rec bind_terms idx = function
@@ -1069,50 +1074,53 @@ let search_fts ~base_path ~query ~limit =
                   bind_terms (idx + 1) rest
               in
               let* () = bind_terms 1 short_terms in
-              let* () =
-                check db "bind short limit"
-                  (Sqlite3.bind stmt limit_param (Sqlite3.Data.INT (Int64.of_int sql_candidate_limit)))
-              in
-              let rec loop acc =
-                let rc = Sqlite3.step stmt in
-                if rc = Sqlite3.Rc.ROW
-                then (
-                  let entry_type_opt =
-                    fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
-                  in
-                  let target_id = Sqlite3.column_text stmt 1 in
-                  let title = Sqlite3.column_text stmt 2 in
-                  let body = Sqlite3.column_text stmt 3 in
-                  let facets = Sqlite3.column_text stmt 4 in
-                  match entry_type_opt with
-                  | None -> loop acc
-                  | Some entry_type ->
+              let rec loop left acc =
+                if left <= 0
+                then Ok acc
+                else (
+                  let rc = Sqlite3.step stmt in
+                  if rc = Sqlite3.Rc.ROW
+                  then (
+                    let entry_type_opt =
+                      fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                    in
+                    let target_id = Sqlite3.column_text stmt 1 in
+                    let title = Sqlite3.column_text stmt 2 in
+                    let body = Sqlite3.column_text stmt 3 in
+                    let facets = Sqlite3.column_text stmt 4 in
+                    match entry_type_opt with
+                    | None -> loop left acc
+                    | Some entry_type ->
                       if is_hidden_private_fts_row ~entry_type ~title
-                  then loop acc
-                  else (
-                    let haystack = title ^ " " ^ body ^ " " ^ facets in
-                    let short_hits = count_short_term_hits haystack short_terms in
-                    if short_hits > 0
-                    then
-                      loop
-                        ({ entry_type
-                         ; target_id
-                         ; title
-                         ; body
-                         ; score = -.float_of_int short_hits
-                         }
-                         :: acc)
-                    else loop acc))
-                else if rc = Sqlite3.Rc.DONE
-                then Ok (List.sort compare_search_hit acc |> List.take limit)
-                else Error (sqlite_err db "search world_memory_fts short")
+                      then loop left acc
+                      else (
+                        let haystack = title ^ " " ^ body ^ " " ^ facets in
+                        let short_hits = count_short_term_hits haystack short_terms in
+                        if short_hits > 0
+                        then (
+                          let* shown = is_readable ~entry_type ~target_id in
+                          if shown
+                          then
+                            loop
+                              (left - 1)
+                              ({ entry_type
+                               ; target_id
+                               ; title
+                               ; body
+                               ; score = -.float_of_int short_hits
+                               }
+                               :: acc)
+                          else loop left acc)
+                        else loop left acc))
+                  else if rc = Sqlite3.Rc.DONE
+                  then Ok acc
+                  else Error (sqlite_err db "search world_memory_fts short"))
               in
-              loop [])
+              let* hits = loop candidate_limit [] in
+              Ok (List.sort compare_search_hit hits |> List.take limit))
           | _ :: _, _ :: _ ->
             let expr = String.concat " OR " (List.map quote_fts trigram_terms) in
-            let like_count = List.length short_terms in
-            let match_param = like_count + 1 in
-            let limit_param = like_count + 2 in
+            let match_param = List.length short_terms + 1 in
             let like_clauses =
               List.mapi
                 (fun i (_ : string) ->
@@ -1122,21 +1130,20 @@ let search_fts ~base_path ~query ~limit =
                      idx idx idx)
                 short_terms
             in
+            (* MATERIALIZED runs MATCH once. SQLite plans a plain LEFT JOIN with
+               it as one full-text search for every row of [m]
+               ([Keeper_memory_search_index]). *)
             let sql =
               Printf.sprintf
-                "SELECT m.entry_type, m.target_id, m.title, m.body, m.facets, f.score \
+                "WITH f AS MATERIALIZED (SELECT rowid, bm25(world_memory_fts) AS score \
+                 FROM world_memory_fts WHERE world_memory_fts MATCH ?%d) \
+                 SELECT m.entry_type, m.target_id, m.title, m.body, m.facets, f.score \
                  FROM world_memory_fts AS m \
-                 LEFT JOIN (SELECT rowid, bm25(world_memory_fts) AS score \
-                            FROM world_memory_fts WHERE world_memory_fts MATCH ?%d \
-                            ORDER BY bm25(world_memory_fts) LIMIT ?%d) AS f \
-                 ON m.rowid = f.rowid \
+                 LEFT JOIN f ON m.rowid = f.rowid \
                  WHERE f.rowid IS NOT NULL OR %s \
-                 ORDER BY CASE WHEN f.score IS NULL THEN 1 ELSE 0 END, f.score ASC, m.target_id ASC \
-                 LIMIT ?%d"
+                 ORDER BY CASE WHEN f.score IS NULL THEN 1 ELSE 0 END, f.score ASC, m.target_id ASC"
                 match_param
-                limit_param
                 (String.concat " OR " like_clauses)
-                limit_param
             in
             with_stmt db sql (fun stmt ->
               let rec bind_terms idx = function
@@ -1153,42 +1160,45 @@ let search_fts ~base_path ~query ~limit =
                 check db "bind mixed fts query"
                   (Sqlite3.bind stmt match_param (Sqlite3.Data.TEXT expr))
               in
-              let* () =
-                check db "bind mixed limit"
-                  (Sqlite3.bind stmt limit_param (Sqlite3.Data.INT (Int64.of_int sql_candidate_limit)))
-              in
-              let rec loop acc =
-                let rc = Sqlite3.step stmt in
-                if rc = Sqlite3.Rc.ROW
-                then (
-                  let entry_type_opt =
-                    fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
-                  in
-                  let target_id = Sqlite3.column_text stmt 1 in
-                  let title = Sqlite3.column_text stmt 2 in
-                  let body = Sqlite3.column_text stmt 3 in
-                  let facets = Sqlite3.column_text stmt 4 in
-                  let* trigram_score = column_opt_double stmt 5 in
-                  match entry_type_opt with
-                  | None -> loop acc
-                  | Some entry_type ->
+              let rec loop left acc =
+                if left <= 0
+                then Ok acc
+                else (
+                  let rc = Sqlite3.step stmt in
+                  if rc = Sqlite3.Rc.ROW
+                  then (
+                    let entry_type_opt =
+                      fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                    in
+                    let target_id = Sqlite3.column_text stmt 1 in
+                    let title = Sqlite3.column_text stmt 2 in
+                    let body = Sqlite3.column_text stmt 3 in
+                    let facets = Sqlite3.column_text stmt 4 in
+                    let* trigram_score = column_opt_double stmt 5 in
+                    match entry_type_opt with
+                    | None -> loop left acc
+                    | Some entry_type ->
                       if is_hidden_private_fts_row ~entry_type ~title
-                  then loop acc
-                  else (
-                    let haystack = title ^ " " ^ body ^ " " ^ facets in
-                    let short_hits = count_short_term_hits haystack short_terms in
-                    if Option.is_some trigram_score || short_hits > 0
-                    then (
-                      let score =
-                        Option.value trigram_score ~default:0.0 -. float_of_int short_hits
-                      in
-                      loop ({ entry_type; target_id; title; body; score } :: acc))
-                    else loop acc))
-                else if rc = Sqlite3.Rc.DONE
-                then Ok (List.sort compare_search_hit acc |> List.take limit)
-                else Error (sqlite_err db "search world_memory_fts mixed")
+                      then loop left acc
+                      else (
+                        let haystack = title ^ " " ^ body ^ " " ^ facets in
+                        let short_hits = count_short_term_hits haystack short_terms in
+                        if Option.is_some trigram_score || short_hits > 0
+                        then (
+                          let* shown = is_readable ~entry_type ~target_id in
+                          let score =
+                            Option.value trigram_score ~default:0.0 -. float_of_int short_hits
+                          in
+                          if shown
+                          then loop (left - 1) ({ entry_type; target_id; title; body; score } :: acc)
+                          else loop left acc)
+                        else loop left acc))
+                  else if rc = Sqlite3.Rc.DONE
+                  then Ok acc
+                  else Error (sqlite_err db "search world_memory_fts mixed"))
               in
-              loop []))
+              let* hits = loop candidate_limit [] in
+              Ok (List.sort compare_search_hit hits |> List.take limit)))
       in
       Ok (Option.value ~default:[] res))
 ;;
@@ -1272,34 +1282,33 @@ let read_snapshot ?(include_inactive = false) ~base_path () =
     Ok (Option.value ~default:empty_consistent_snapshot res))
 ;;
 
-let filter_visible_edges_on_db db ~fact_id ~allows_peer edges =
+let filter_readable_edges_on_db db ~fact_id ~reads_fact edges =
   let peer_cache = Hashtbl.create 8 in
-  let peer_visible peer_id =
+  let peer_readable peer_id =
     if String.equal peer_id fact_id
     then Ok true
     else
       match Hashtbl.find_opt peer_cache peer_id with
-      | Some visible -> Ok visible
+      | Some readable -> Ok readable
       | None ->
         let* peer_opt = get_fact_on_db db ~fact_id:peer_id in
-        let visible = Option.fold ~none:false ~some:allows_peer peer_opt in
-        Hashtbl.replace peer_cache peer_id visible;
-        Ok visible
+        let readable = Option.exists reads_fact peer_opt in
+        Hashtbl.replace peer_cache peer_id readable;
+        Ok readable
   in
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
     | (edge : world_edge) :: rest ->
-      let* from_ok = peer_visible edge.from_fact_id in
-      let* to_ok = if from_ok then peer_visible edge.to_fact_id else Ok false in
+      let* from_ok = peer_readable edge.from_fact_id in
+      let* to_ok = if from_ok then peer_readable edge.to_fact_id else Ok false in
       loop (if from_ok && to_ok then edge :: acc else acc) rest
   in
   loop [] edges
 ;;
 
-let read_fact_with_edges ?(include_inactive = false) ?visible_scope ~base_path ~fact_id () =
-  let included (fact : world_fact) = include_inactive || is_active_lifecycle fact.lifecycle in
-  let allows_peer peer =
-    included peer && Option.fold ~none:true ~some:(fun reads -> reads peer.scope) visible_scope
+let read_fact_with_edges ?(include_inactive = false) ~reads_fact ~base_path ~fact_id () =
+  let reads_fact (fact : world_fact) =
+    (include_inactive || is_active_lifecycle fact.lifecycle) && reads_fact fact
   in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
@@ -1308,19 +1317,16 @@ let read_fact_with_edges ?(include_inactive = false) ?visible_scope ~base_path ~
           let* fact_opt = get_fact_on_db db ~fact_id in
           match fact_opt with
           | None -> Ok None
-          | Some fact when not (included fact) -> Ok None
+          | Some fact when not (reads_fact fact) -> Ok None
           | Some fact ->
             let* edges = list_edges_on_db ~fact_id db in
-            let* visible_edges =
-              if include_inactive && Option.is_none visible_scope then Ok edges
-              else filter_visible_edges_on_db db ~fact_id ~allows_peer edges
-            in
-            Ok (Some (fact, visible_edges))))
+            let* readable_edges = filter_readable_edges_on_db db ~fact_id ~reads_fact edges in
+            Ok (Some (fact, readable_edges))))
     in
     Ok (Option.join res))
 ;;
 
-let read_index_snapshot ~base_path =
+let read_index_snapshot ~reads_fact ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~access:Read ~base_path (fun db ->
@@ -1335,7 +1341,7 @@ let read_index_snapshot ~base_path =
           let canonical_facts =
             facts
             |> List.filter (fun (f : world_fact) ->
-              f.lifecycle = Canonical && not (is_private_scope f.scope))
+              f.lifecycle = Canonical && (not (is_private_scope f.scope)) && reads_fact f)
             |> sort_facts_by_priority
           in
           if canonical_facts = [] && entries = []
@@ -1467,20 +1473,48 @@ let read_changes_on_db db ~page ~limit =
   Ok (events, last_seq)
 ;;
 
-let read_change_page ~base_path ~page ~limit =
+(* A change quotes the facts it is about: a fact's text, or the reason of an
+   edge between two. An index entry and a digest commit are about none. *)
+let change_readable ~reads_fact ~(facts : world_fact list) ~(edges : world_edge list) =
+  let readable_ids = Hashtbl.create (List.length facts) in
+  List.iter
+    (fun (fact : world_fact) -> if reads_fact fact then Hashtbl.replace readable_ids fact.fact_id ())
+    facts;
+  let edge_at = Hashtbl.create (List.length edges) in
+  List.iter (fun (edge : world_edge) -> Hashtbl.replace edge_at edge.created_seq edge) edges;
+  let readable = Hashtbl.mem readable_ids in
+  fun (event : change_event) ->
+    match event.kind, event.evidence with
+    | (Index_upserted | Digest_committed), (Some (_ : change_evidence) | None) -> true
+    | (Fact_upserted | Fact_lifecycle_changed), (Some (_ : change_evidence) | None) ->
+      readable event.target_id
+    | Edge_added, Some (Edge_written { from_fact_id; to_fact_id; from_scope = _; to_scope = _ }) ->
+      readable from_fact_id && readable to_fact_id
+    | Edge_added, (Some (Fact_written _) | None) ->
+      (* An edge recorded before changes carried evidence names its second fact
+         only in its own row. *)
+      Option.exists
+        (fun (edge : world_edge) -> readable edge.from_fact_id && readable edge.to_fact_id)
+        (Hashtbl.find_opt edge_at event.seq)
+;;
+
+let read_change_log ~reads_fact ~base_path ~since_seq ~limit =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~access:Read ~base_path (fun db ->
-        with_read_tx db (fun db -> read_changes_on_db db ~page ~limit))
+        with_read_tx db (fun db ->
+          let* facts = list_facts_on_db ~include_inactive:true db in
+          let* edges = list_edges_on_db ?fact_id:None db in
+          let* events, last_seq =
+            read_changes_on_db db ~page:(After since_seq) ~limit:max_change_log_rows
+          in
+          let readable = change_readable ~reads_fact ~facts ~edges in
+          Ok (List.filter readable events |> List.take limit, last_seq)))
     in
     Ok (Option.value ~default:([], 0) res))
 ;;
 
-let read_change_log ~base_path ~since_seq ~limit =
-  read_change_page ~base_path ~page:(After since_seq) ~limit
-;;
-
-let history_reader ~page ~limit ~project =
+let history_reader ~page ~limit =
   let cache =
     Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
       ~capacity:16 ~max_idle_per_path:1 ~configure:ignore
@@ -1492,7 +1526,7 @@ let history_reader ~page ~limit ~project =
         let* snapshot = read_snapshot_on_db ~include_inactive:true db in
         Ok (snapshot, read_changes_on_db db ~page ~limit))
     in
-    Ok (project snapshot changes, Result.is_ok changes)
+    Ok ((snapshot, changes), Result.is_ok changes)
   in
   fun ~base_path ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1520,16 +1554,18 @@ type shared_change =
   | Private_change
   | Missing_change_evidence
 
-let shared_change_of_snapshot (snapshot : consistent_snapshot) =
+let shared_change_of_snapshot ~reads_fact (snapshot : consistent_snapshot) =
   let facts = Hashtbl.create (List.length snapshot.facts) in
   let edges = Hashtbl.create (List.length snapshot.edges) in
   List.iter (fun (fact : world_fact) -> Hashtbl.replace facts fact.fact_id fact) snapshot.facts;
   List.iter (fun (edge : world_edge) -> Hashtbl.replace edges edge.created_seq edge) snapshot.edges;
-  let private_fact = Option.exists (fun (fact : world_fact) -> is_private_scope fact.scope) in
-  let currently_private fact_id = private_fact (Hashtbl.find_opt facts fact_id) in
+  let hidden_fact =
+    Option.exists (fun (fact : world_fact) -> is_private_scope fact.scope || not (reads_fact fact))
+  in
+  let currently_hidden fact_id = hidden_fact (Hashtbl.find_opt facts fact_id) in
   let fact_privacy fact = is_private_scope fact.version_scope in
   let classify_fact ~fact_id ~created ~previous ~current =
-    if currently_private fact_id
+    if currently_hidden fact_id
        || fact_privacy current
        || Option.fold ~none:false ~some:fact_privacy previous
     then Private_change
@@ -1561,7 +1597,7 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
   let classify_recorded_edge ~seq ~from_fact_id ~from_scope ~to_fact_id ~to_scope =
     let successor = Hashtbl.find_opt facts from_fact_id in
     let predecessor = Hashtbl.find_opt facts to_fact_id in
-    if private_fact successor || private_fact predecessor
+    if hidden_fact successor || hidden_fact predecessor
        || is_private_scope from_scope || is_private_scope to_scope
     then Private_change
     else
@@ -1574,12 +1610,16 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
     | Index_upserted, None -> Shared_index
     | Digest_committed, None -> Shared_digest
     | (Fact_upserted | Fact_lifecycle_changed | Edge_added), _
-      when currently_private event.target_id -> Private_change
-    | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written { previous; current }) ->
+      when currently_hidden event.target_id -> Private_change
+    | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written { previous; current })
+      when Hashtbl.mem facts event.target_id ->
       classify_fact
         ~fact_id:event.target_id
         ~created:(event.kind = Fact_upserted && Option.is_none previous)
         ~previous ~current
+    | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written _) ->
+      (* Without the fact nobody can say whose memory the version quotes. *)
+      Missing_change_evidence
     | Edge_added, Some (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
       when String.equal from_fact_id event.target_id ->
       classify_recorded_edge ~seq:event.seq ~from_fact_id ~from_scope ~to_fact_id ~to_scope
@@ -1596,7 +1636,7 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
     | Edge_added, None ->
       (match Hashtbl.find_opt edges event.seq with
        | Some edge
-         when String.equal edge.from_fact_id event.target_id && currently_private edge.to_fact_id ->
+         when String.equal edge.from_fact_id event.target_id && currently_hidden edge.to_fact_id ->
          Private_change
        | Some edge when String.equal edge.from_fact_id event.target_id ->
          (match Hashtbl.find_opt facts edge.from_fact_id, Hashtbl.find_opt facts edge.to_fact_id with
@@ -1617,7 +1657,7 @@ type balance_snapshot =
   ; verified : bool
   }
 
-let read_balance_snapshot ~base_path =
+let read_balance_snapshot ~reads_fact ~base_path =
   let module Evidence = World_memory_history_check in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res = open_db ~access:Read ~base_path (fun db ->
@@ -1640,7 +1680,7 @@ let read_balance_snapshot ~base_path =
         in
         let report = Evidence.check ~facts:inventory.facts ~events ~head:observed_rev
             ~next_seq ~witnesses in
-        let classify = shared_change_of_snapshot inventory in
+        let classify = shared_change_of_snapshot ~reads_fact inventory in
         let changes = List.map (fun event ->
           let change = match classify event with
             | (Claim_added _ | Claim_updated _ | Claim_retracted _) as claim ->
@@ -2272,7 +2312,10 @@ let upsert_index_entry ~base_path ~now ~actor ~entry_id ~kind ~title ~uri ~summa
       Ok entry))
 ;;
 
-let compile_digest_content ~facts ~entries =
+(* The digest of these facts and index entries as revision [digest_revision], and
+   its header line. It is derived from them alone: the curator stores the one over
+   every shared fact, and a reader gets the one over the facts they read. *)
+let digest_of ~digest_revision ~facts ~entries : string * world_digest =
   (* Workspace digests are shared across all authenticated Keepers, so exclude
      private-scoped [keeper:] / [private:] facts from shared digest text. *)
   let sorted_facts =
@@ -2353,46 +2396,53 @@ let compile_digest_content ~facts ~entries =
     then []
     else bounded_facts @ [ resource_summary ]
   in
-  ( digest_sha256
-  , List.length sorted_facts
-  , canonical_count
-  , wiki_count
-  , artifact_count
-  , resource_count
-  , body_lines )
+  let fact_count = List.length sorted_facts in
+  let header =
+    Printf.sprintf
+      "MASC World Memory Digest (rev=%d; sha256=%s; facts=%d canonical=%d; wiki=%d artifacts=%d resources=%d):"
+      digest_revision (String.sub digest_sha256 0 12) fact_count canonical_count wiki_count
+      artifact_count resource_count
+  in
+  let rendered =
+    match body_lines with
+    | [] -> header ^ "\nNo active world memory entries."
+    | lines -> header ^ "\n" ^ String.concat "\n" lines
+  in
+  ( header
+  , { digest_revision
+    ; digest_sha256
+    ; fact_count
+    ; canonical_count
+    ; wiki_count
+    ; artifact_count
+    ; resource_count
+    ; rendered
+    } )
+;;
+
+let digest_for_reader ~reads_fact (snapshot : consistent_snapshot) =
+  let facts =
+    List.filter
+      (fun (fact : world_fact) -> is_active_lifecycle fact.lifecycle && reads_fact fact)
+      snapshot.facts
+  in
+  Option.map
+    (fun { digest_revision; _ } ->
+       snd (digest_of ~digest_revision ~facts ~entries:snapshot.entries))
+    snapshot.digest
 ;;
 
 let commit_digest_in_tx db ~now ~actor =
   let* facts = list_facts_on_db ~include_inactive:false db in
   let* entries = list_index_on_db db in
   let* prev_opt = latest_digest_on_db db in
-  let ( digest_sha256
-      , fact_count
-      , canonical_count
-      , wiki_count
-      , artifact_count
-      , resource_count
-      , body_lines )
-    =
-    compile_digest_content ~facts ~entries
+  let next_rev =
+    Option.fold ~none:1 ~some:(fun (p : world_digest) -> p.digest_revision + 1) prev_opt
   in
+  let header, next = digest_of ~digest_revision:next_rev ~facts ~entries in
   match prev_opt with
-  | Some prev when String.equal prev.digest_sha256 digest_sha256 -> Ok (prev, false)
+  | Some prev when String.equal prev.digest_sha256 next.digest_sha256 -> Ok (prev, false)
   | Some _ | None ->
-    let next_rev =
-      Option.fold ~none:1 ~some:(fun (p : world_digest) -> p.digest_revision + 1) prev_opt
-    in
-    let short_sha = String.sub digest_sha256 0 12 in
-    let header =
-      Printf.sprintf
-        "MASC World Memory Digest (rev=%d; sha256=%s; facts=%d canonical=%d; wiki=%d artifacts=%d resources=%d):"
-        next_rev short_sha fact_count canonical_count wiki_count artifact_count resource_count
-    in
-    let rendered =
-      match body_lines with
-      | [] -> header ^ "\nNo active world memory entries."
-      | lines -> header ^ "\n" ^ String.concat "\n" lines
-    in
     let* () =
       with_stmt db
         "INSERT INTO world_digests(\
@@ -2405,30 +2455,30 @@ let commit_digest_in_tx db ~now ~actor =
                (Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int next_rev)))
            in
            let* () =
-             check db "bind sha" (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT digest_sha256))
+             check db "bind sha" (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT next.digest_sha256))
            in
            let* () =
              check db "bind fc"
-               (Sqlite3.bind stmt 3 (Sqlite3.Data.INT (Int64.of_int fact_count)))
+               (Sqlite3.bind stmt 3 (Sqlite3.Data.INT (Int64.of_int next.fact_count)))
            in
            let* () =
              check db "bind cc"
-               (Sqlite3.bind stmt 4 (Sqlite3.Data.INT (Int64.of_int canonical_count)))
+               (Sqlite3.bind stmt 4 (Sqlite3.Data.INT (Int64.of_int next.canonical_count)))
            in
            let* () =
              check db "bind wc"
-               (Sqlite3.bind stmt 5 (Sqlite3.Data.INT (Int64.of_int wiki_count)))
+               (Sqlite3.bind stmt 5 (Sqlite3.Data.INT (Int64.of_int next.wiki_count)))
            in
            let* () =
              check db "bind ac"
-               (Sqlite3.bind stmt 6 (Sqlite3.Data.INT (Int64.of_int artifact_count)))
+               (Sqlite3.bind stmt 6 (Sqlite3.Data.INT (Int64.of_int next.artifact_count)))
            in
            let* () =
              check db "bind rc"
-               (Sqlite3.bind stmt 7 (Sqlite3.Data.INT (Int64.of_int resource_count)))
+               (Sqlite3.bind stmt 7 (Sqlite3.Data.INT (Int64.of_int next.resource_count)))
            in
            let* () =
-             check db "bind rendered" (Sqlite3.bind stmt 8 (Sqlite3.Data.TEXT rendered))
+             check db "bind rendered" (Sqlite3.bind stmt 8 (Sqlite3.Data.TEXT next.rendered))
            in
            step_done db "insert world_digest" stmt)
     in
@@ -2458,17 +2508,7 @@ let commit_digest_in_tx db ~now ~actor =
         ~target_id:(Printf.sprintf "digest-rev-%d" next_rev)
         ~summary:header ~actor ~now
     in
-    Ok
-      ( { digest_revision = next_rev
-        ; digest_sha256
-        ; fact_count
-        ; canonical_count
-        ; wiki_count
-        ; artifact_count
-        ; resource_count
-        ; rendered
-        }
-      , true )
+    Ok (next, true)
 ;;
 
 let commit_digest ~base_path ~now ~actor () =

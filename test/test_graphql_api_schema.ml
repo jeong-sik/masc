@@ -774,30 +774,43 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     in
     Alcotest.(check (list string)) "post-invalidation sees beta" [ "beta" ]
       keeper_ids;
-    (* 2. workspaceMemoryLedger: fill -> hit -> denied caller refused. *)
-    let ledger_q = "{ workspaceMemoryLedger { status ledgerSha256 } }" in
-    let hits_l0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
-    let l1 =
-      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
-        ~query:ledger_q ()
-      |> expect_preencoded "workspaceMemoryLedger fill"
+    (* 2. workspaceMemoryLedger: every caller reads one kept ledger, and the
+       answer is cut for the caller, so it is never kept itself. *)
+    let module Ledger = Masc.Workspace_memory_ledger in
+    let sentence = "Basalt ledgers sleep under the pier." in
+    let fact =
+      Ledger.Ordinary { keeper_id = "fleet"; claim_sha256 = String.make 64 'a' }
     in
-    let l2 =
-      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
-        ~query:ledger_q ()
-      |> expect_preencoded "workspaceMemoryLedger hit"
+    (match
+       Result.bind
+         (Ledger.apply Ledger.empty
+            ~selected:[ { Ledger.fact; claim = sentence } ]
+            [ { Ledger.fact; decision = Ledger.Create_claim sentence } ]
+          |> Result.map_error Ledger.apply_error_to_string)
+         (Ledger.save ~base_path)
+     with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let ledger_q = "{ workspaceMemoryLedger { status claims { text } } }" in
+    let told reads_keeper =
+      let answer =
+        Masc_test_graphql.handle_query_http ~config ~caller ~reads_keeper
+          ~allow_mutations:false ~query:ledger_q ()
+        |> expect_json_payload "workspaceMemoryLedger"
+      in
+      String_util.contains_substring (Yojson.Basic.to_string answer) sentence
     in
-    Alcotest.(check int) "ledger second call hits" (hits_l0 + 1)
-      (Graphql_response_cache.For_testing.response_cache_hit_count ());
-    Alcotest.(check string) "ledger body identical" l1.body l2.body;
+    let reads_fleet = String.equal "fleet" in
+    Alcotest.(check (list bool))
+      "the ledger one caller gets is not the one the next caller gets"
+      [ true; false; true ]
+      (List.map told [ reads_fleet; Fun.const false; reads_fleet ]);
     let denied_ledger =
       Masc_test_graphql.handle_query_http ~config ~caller:denied_caller
         ~allow_mutations:false ~query:ledger_q ()
     in
     Alcotest.(check bool) "denied ledger caller gets errors" true
       denied_ledger.has_errors;
-    Alcotest.(check int) "denied ledger never hits" (hits_l0 + 1)
-      (Graphql_response_cache.For_testing.response_cache_hit_count ());
     (* 3. harnessHealth: variables isolation, invalid-date non-caching, invalidation. *)
     let hh_q =
       "query HarnessQ($since: String) { harnessHealth(since: $since) { \

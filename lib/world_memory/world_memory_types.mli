@@ -133,6 +133,12 @@ val is_private_scope : scope -> bool
     a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
+(** Whether a reader gets the fact. Its text is what every proposing Keeper
+    remembers, and a [Private] fact is its owner's alone, so the reader has to
+    read each of these Keepers. [reads_keeper] answers for one Keeper by name
+    ([Keeper_access.check] with [Private_read]). *)
+val fact_readable : reads_keeper:(string -> bool) -> world_fact -> bool
+
 (** Every proposing Keeper stays. The [source_fact_ids] of a proposal name facts
     in that Keeper's own memory, so they stay only where the reader reads the
     Keeper: [reads_keeper keeper_id]. *)

@@ -256,6 +256,10 @@ Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
 `masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.
 
+**공유 기억에는 읽을 수 있는 Keeper가 남긴 문장만 나옵니다.** 관리자의 토큰도 범위에 `manage_operator_keeper`가 없으면
+운영 Keeper가 남긴 문장을 읽지 못합니다. 계정 기록에 없는 Keeper가 남긴 문장은 관리자에게도 보이지 않습니다. 위
+명령으로 기록에 올리면 다시 보입니다.
+
 ## 라디오 방송국
 
 라디오 Add-on을 쓰지 않으면 이 절은 건너뜁니다. 지금 도는 방송은 라디오를 새로 게시할 때 바뀝니다. **게시하기

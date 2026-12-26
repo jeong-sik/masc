@@ -1068,8 +1068,9 @@ reopen — or use `scripts/tui-graceful-restart.sh --dry-run` followed by
 
 **Why a TUI session ended.** Every session redirects stderr to
 `.masc/logs/masc-tui-<pid>.log` in the workspace (without one, to a
-`masc-tui-*.log` in the system's temporary folder) and writes a single final
-exit line (`lib/masc_tui/core/exit_reason.ml`):
+`masc-tui-*.log` below `masc-<user id>` in the system's temporary folder, which
+the next start of a server removes) and writes a single final exit line
+(`lib/masc_tui/core/exit_reason.ml`):
 
 ```text
 [masc-tui] exit: normal (quit key)

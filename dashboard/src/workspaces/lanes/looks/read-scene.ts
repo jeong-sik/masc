@@ -7,9 +7,8 @@
 
 import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
 import { observeRosterContextPct } from '../../keepers/keeper-roster-view'
-import { isWaitingUnavailable, waitingBreakdown } from '../../keepers/turn-context'
 import { turnDoingBrief } from '../../keepers/turn-doing'
-import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
+import type { KeeperRosterItem } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
 import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
 import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
@@ -70,12 +69,6 @@ function keepSame<T>(before: readonly T[], next: readonly T[], idOf: (one: T) =>
   return kept.length === before.length && kept.every((one, i) => one === before[i]) ? before : kept
 }
 
-/** Rows of the queue that are no work: they wait for their time, or say why something was not read or may not run. */
-const NO_WORK: ReadonlySet<string> = new Set(['schedule_waiting', 'read_error', 'observation_unavailable', 'runtime_quota_spent'])
-
-const workHeads = ({ heads }: KeeperWaitingSummary) =>
-  [...new Set(heads.filter(({ source }) => !NO_WORK.has(source)).map(({ what }) => what.trim()))].filter((what) => what !== '')
-
 function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
   const tasks = indexTasks(input.tasks)
   return input.keepers.map((listed): SceneKeeper => {
@@ -83,8 +76,7 @@ function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
     const row = facts.roster
     const turn = row.active_turn
     const brief = turn === null ? null : turnDoingBrief(turn.preview ?? null)
-    const waiting = row.waiting_summary ?? null
-    const queue = waiting === null || isWaitingUnavailable(waiting) ? null : waitingBreakdown(waiting)
+    const queue = facts.waiting
     const context = observeRosterContextPct(row)
     const recent = row.recent_turns ?? null
     return {
@@ -97,7 +89,7 @@ function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
       task: keeperTaskText(facts, tasks.byId),
       tail: facts.turnTextTail,
       backlog: queue?.pending ?? null,
-      queued: waiting === null || isWaitingUnavailable(waiting) ? [] : workHeads(waiting),
+      queued: queue?.workHeads.map(head => head.what) ?? [],
       scheduled: queue?.scheduled ?? null,
       contextPct: context.kind === 'value' ? context.data : null,
       turns: recent === null ? null : dayCounts(

@@ -256,8 +256,8 @@ let assignment scheduled host booking =
 
 (** val editor_line : bool -> bool -> bool **)
 
-let editor_line member wired =
-  (&&) member wired
+let editor_line =
+  (&&)
 
 (** val active_desk : bool -> int -> int -> bool **)
 
@@ -269,7 +269,8 @@ type access =
 | Outside_team
 | May_edit
 
-(** val open_to_edit : int -> int -> bool -> string option -> string -> access **)
+(** val open_to_edit :
+    int -> int -> bool -> string option -> string -> access **)
 
 let open_to_edit now past newsroom actor host =
   if (<) now past

@@ -98,7 +98,8 @@ let review_rows sessions (items : Grading.item list) =
           "last_miss_at", `Float last_miss; "question", `Assoc posed.question;
           "response", Response.to_json response; "key", Key.to_json posed.key;
           "by", `String (match judgments with _ :: _ -> "judgment" | [] -> "key");
-          "judgments", Rows.judgments_json judgments; "sources", Rows.sources item.sources ] in
+          "judgments", Rows.judgments_json judgments; "sources", Rows.sources item.sources ]
+        @ Event.Posed.explanation_fields posed in
       Some (Row.make ~kind:Row.Event ~evidence:(Row.retained item.sources) Row.Review item.item_id
               ("오답 노트 — " ^ item.topic) answer.answered_at fields)
     | _ :: _, (Some _ | None) | [], (Some _ | None) -> None) items)

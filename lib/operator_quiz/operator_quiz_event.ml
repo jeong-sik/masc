@@ -36,8 +36,13 @@ module Posed = struct
     topic : string;
     question : fields;
     key : Key.t;
+    explanation : string option;
     sources : Source.t list;
   }
+
+  let explanation_fields posed = match posed.explanation with
+    | Some reason -> [ "explanation", `String reason ]
+    | None -> []
 end
 
 module Draft_rejected = struct
@@ -154,10 +159,11 @@ let to_json = function
   | Author_context_recorded { session_id; request_id; history_scope } ->
     event "author_context_recorded" [ "session_id", `String session_id; "request_id", `String request_id;
                                       "history_scope", `String (History_scope.to_string history_scope) ]
-  | Posed { session_id; ask_id; question_id; item_id; topic; question; key; sources } ->
-    event "posed" [ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
-                    "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
-                    "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
+  | Posed ({ session_id; ask_id; question_id; item_id; topic; question; key; sources; _ } as posed) ->
+    event "posed" ([ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
+                     "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
+                     "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
+                   @ Posed.explanation_fields posed)
   | Draft_rejected { session_id; request_id; index; reason } ->
     event "draft_rejected" [ "session_id", `String session_id; "request_id", `String request_id;
                              "index", `Int index; "reason", `String reason ]

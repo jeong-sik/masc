@@ -81,8 +81,11 @@ let posed fields =
   let* item_id = Field.text (get "item_id") "item_id" in
   let* topic = Field.text (get "topic") "topic" in
   let* key = Key.of_json (get "key") in
+  let* explanation = match List.assoc_opt "explanation" fields with
+    | None -> Ok None
+    | Some value -> Result.map Option.some (Field.text value "posed.explanation") in
   let* sources = Masc_result_list.map Source.of_json sources in
-  Ok (Posed { session_id; ask_id; question_id; item_id; topic; question; key; sources })
+  Ok (Posed { session_id; ask_id; question_id; item_id; topic; question; key; explanation; sources })
 
 let answer_received fields =
   let get = Field.get fields in
@@ -139,7 +142,11 @@ let of_json value : (t, Addon_records.Errors.log_error) result =
   | Some "author_context_recorded" ->
     read "author_context_recorded" [ "session_id"; "request_id"; "history_scope" ] author_context_recorded
   | Some "posed" ->
-    read "posed" [ "session_id"; "ask_id"; "question_id"; "item_id"; "topic"; "question"; "key"; "sources" ] posed
+    let optional = match value with
+      | `Assoc fields when List.mem_assoc "explanation" fields -> [ "explanation" ]
+      | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> [] in
+    read "posed" ([ "session_id"; "ask_id"; "question_id"; "item_id"; "topic"; "question"; "key"; "sources" ]
+                  @ optional) posed
   | Some "draft_rejected" ->
     read "draft_rejected" [ "session_id"; "request_id"; "index"; "reason" ] (fun fields ->
       let get = Field.get fields in

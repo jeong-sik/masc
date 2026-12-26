@@ -79,7 +79,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
   ui.span.append(...[4, 5, 7, 12, 24].map(n => option(n)))
   const omitted = new Set()
   const render = chordBoard(ui.board, toggle)
-  let state, fretboard, at, request, shapes, shape, scale, marked
+  let state, fretboard, at, attacks, request, shapes, shape, scale, marked
   let showingScale = false, pending = false, target, chordStart, scaleStart
   const instrument = () => fretboard.instrument
   const say = text => { ui.notice.textContent = text }
@@ -155,7 +155,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     select(inspectShape(played, request))
   }
   function read() {
-    const notes = state.track.notes.filter(n => showingScale ? state.picked.has(n.id) : n.tick === at)
+    const notes = showingScale ? state.track.notes.filter(n => state.picked.has(n.id)) : attacks
     if (!notes.length) return say(showingScale ? '악보에서 음표를 먼저 고르세요.' : '이 위치에서 시작하는 음표가 없습니다.')
     const fingering = fretboard.positions()
     if (!notes.every(n => fingering.has(n.id))) return say('줄을 정할 수 없는 음표가 있습니다. 튜닝을 확인하세요.')
@@ -182,13 +182,24 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
       preview({ pitch: note.pitch, tick: at, velocity: velocity() })
     })
   }
+  // Only a matching attack on the very same string belongs to both
+  // shapes. Keep its length and dynamics, even when the entry step differs.
+  function additions() {
+    if (!attacks.length) return shape.notes
+    const positions = fretboard.positions()
+    return shape.notes.filter(({ pitch, string }) =>
+      !attacks.some(n => n.duration > 0 && n.pitch === pitch && positions.get(n.id)?.string === string))
+  }
   function buttons() {
     const unavailable = showingScale || pending || !shape?.notes.length || shape.duplicate || state.busy
     ui.play.hidden = showingScale || !previewChord
     ui.put.hidden = showingScale
     ui.adopt.hidden = showingScale || !shape?.symbol || shape.omitted.length > 0 || shape.symbol === request.symbol
     ui.play.disabled = unavailable
-    ui.put.disabled = unavailable || !state.writable || state.playing || state.view === 'source' || state.song.id.startsWith('native-')
+    const count = showingScale || !shape ? 0 : additions().length
+    ui.put.textContent = !attacks.length || !shape?.notes.length ? '커서에 넣기' : count ? count + '음 더하기' : '이미 입력됨'
+    ui.put.disabled = unavailable || !count || !state.writable || state.playing ||
+      state.view === 'source' || state.song.id.startsWith('native-')
   }
   function draw() {
     const notes = showingScale ? marked : shape.notes
@@ -227,7 +238,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
   function send(play) {
     if (!active() || !host.open || !state || state.busy || showingScale || (play ? ui.play : ui.put).disabled) return
     const level = velocity()
-    const notes = shape.notes.map(({ string, pitch }) => ({ pitch, string, velocity: level }))
+    const notes = (play ? shape.notes : additions()).map(({ string, pitch }) => ({ pitch, string, velocity: level }))
     const order = { notes, duration: state.step, tick: at }
     if (play) previewChord(order)
     else if (insertChord(order) === false) say('재생을 멈추고 입력 위치를 확인하세요.')
@@ -282,6 +293,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
 
   function refresh() {
     if (!host.open || !state) return
+    attacks = state.track.notes.filter(n => n.tick === at)
     const section = state.song.sheet?.sections.find(s => at >= s.startTick && at < s.endTick)
     const { capo, frets } = instrument()
     const key = { song: state.song.id, track: state.track.id, instrument: instrument(), section }
@@ -296,7 +308,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
       mode(false)
       configure(section?.chord ?? section?.tonic ?? 'C')
       candidates()
-      if (state.track.notes.some(n => n.tick === at)) read()
+      if (attacks.length) read()
       if (keepScale) showScale()
     })
   }

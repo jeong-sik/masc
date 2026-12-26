@@ -70,6 +70,22 @@ it('auditions the chosen inversion, then submits the exact string layout at the 
   expect(insertChord).toHaveBeenCalledExactlyOnceWith(order)
 })
 
+it('auditions all voices but adds only new notes on a populated beat, then inserts the whole shape at an empty beat', () => {
+  const bass = { id: 'root', pitch: 40, velocity: 73, duration: 480, tick: 1440 }
+  const { state, previewChord, insertChord } = open({ track: { id: 'lead', channel: 0, program: 27, notes: [bass] } })
+  expect(pressed(fret(6, 0))).toBe(true)
+  expect(control('put').disabled).toBe(true)
+  fret(4, 2).click()
+  fret(3, 0).click()
+  control('play').click()
+  control('put').click()
+  expect(previewChord.mock.calls[0][0].notes.map(n => n.pitch)).toEqual([55, 52, 40])
+  expect(insertChord.mock.calls[0][0].notes.map(n => n.pitch)).toEqual([55, 52])
+  editor.update({ ...state, entry: { tick: 1920, pitch: 60 } })
+  control('put').click()
+  expect(insertChord).toHaveBeenLastCalledWith({ ...previewChord.mock.calls[0][0], tick: 1920 })
+})
+
 it('recomputes an edited voicing, keeps the chosen frets across views and lets each string sound once', () => {
   const { preview, insertChord } = open()
   control('empty').click()

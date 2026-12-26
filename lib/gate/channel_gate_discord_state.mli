@@ -206,6 +206,12 @@ val bound_targets :
 val bound_targets_result :
   keeper_name:string -> (bound_targets, binding_lookup_error) result
 
+val bound_targets_of_keepers_result :
+  keeper_names:string list ->
+  ((string * bound_targets) list, binding_lookup_error) result
+(** Everything bound to each of [keeper_names], in that order, all from one
+    reading of the binding store. *)
+
 val configured_channel_ids_result :
   unit -> (string list, binding_lookup_error) result
 (** Every configured channel snowflake, freshly read from the authoritative

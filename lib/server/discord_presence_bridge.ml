@@ -10,9 +10,8 @@
     Polled every 30 s via a long-lived fiber forked at server startup
     alongside the other subsystems in {!Server_bootstrap_loops}. *)
 
-(* Minimum seconds between presence checks. Keeper liveness is
-   in-memory state (Keeper_registry), so disk churn is not a concern.
-   30 s balances responsiveness with overhead. *)
+(* Seconds between presence checks. A check reads the binding file once and
+   the Keepers' liveness from memory. *)
 let poll_interval_s = 30.0
 
 (* ── Presence logic ──────────────────────────────────────────────── *)
@@ -37,28 +36,21 @@ let presence_status_for_keepers ~gateway_connected keepers =
   else Some Discord_gateway_state.Idle
 ;;
 
-let keeper_presence_of_registry_entry ~base_path (entry : Keeper_registry.registry_entry)
-  =
-  Channel_gate_discord_state.bound_targets_result ~keeper_name:entry.name
-  |> Result.map (fun ({ channels; servers } : Channel_gate_discord_state.bound_targets) ->
-       { keeper_name = entry.name
-       ; running = Keeper_registry.is_running ~base_path entry.name
-       ; bound_channels = channels
-       ; bound_servers = servers
-       })
-;;
-
+(* The bindings are one file, so every Keeper is answered from one reading. *)
 let live_keeper_presence ~base_path =
-  Keeper_registry.all ~base_path ()
-  |> List.fold_left
-       (fun result entry ->
-          match result with
-          | Error _ as error -> error
-          | Ok keepers ->
-            keeper_presence_of_registry_entry ~base_path entry
-            |> Result.map (fun keeper -> keeper :: keepers))
-       (Ok [])
-  |> Result.map List.rev
+  Channel_gate_discord_state.bound_targets_of_keepers_result
+    ~keeper_names:
+      (List.map
+         (fun (entry : Keeper_registry.registry_entry) -> entry.name)
+         (Keeper_registry.all ~base_path ()))
+  |> Result.map
+       (List.map
+          (fun (keeper_name, ({ channels; servers } : Channel_gate_discord_state.bound_targets)) ->
+             { keeper_name
+             ; running = Keeper_registry.is_running ~base_path keeper_name
+             ; bound_channels = channels
+             ; bound_servers = servers
+             }))
 ;;
 
 (* Written out over every pair so a new [presence_status] constructor is a

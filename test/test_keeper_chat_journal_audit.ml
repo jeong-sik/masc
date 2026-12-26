@@ -743,7 +743,18 @@ let test_sweep_reports_unreadable_journal () =
               | other, _ ->
                 Alcotest.failf
                   "sweep: expected one Journal_unreadable, got %d verdicts"
-                  (List.length other))
+                  (List.length other));
+         let folder = Filename.dirname path in
+         Unix.chmod folder 0o000;
+         Fun.protect
+           ~finally:(fun () -> Unix.chmod folder 0o700)
+           (fun () ->
+              match sweep ~liveness:settled base_dir with
+              | exception Sys_error _ -> ()
+              | verdicts, _ ->
+                Alcotest.failf
+                  "a folder that cannot be listed read as a clean pass of %d journals"
+                  (List.length verdicts))
        end)
 
 let test_sweep_skips_non_canonical_stem () =

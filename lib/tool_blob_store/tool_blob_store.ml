@@ -949,32 +949,12 @@ module For_testing = struct
   ;;
 end
 
-let list_all t =
-  if not (Sys.file_exists t.root) then []
-  else
-    let acc = ref [] in
-    let shards =
-      try Sys.readdir t.root with Sys_error _ -> [||]
-    in
-    Array.iter (fun shard ->
-      let shard_dir = Filename.concat t.root shard in
-      if try Sys.is_directory shard_dir with Sys_error _ -> false then begin
-        let files =
-          try Sys.readdir shard_dir with Sys_error _ -> [||]
-        in
-        Array.iter (fun fname ->
-          if String.length fname = 64 then acc := fname :: !acc
-        ) files
-      end
-    ) shards;
-    !acc
-
 type list_error =
   { path : string
   ; reason : string
   }
 
-let list_all_result t =
+let list_all t =
   let same_directory (left : Unix.stats) (right : Unix.stats) =
     left.st_dev = right.st_dev
     && left.st_ino = right.st_ino

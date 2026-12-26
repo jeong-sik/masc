@@ -273,19 +273,14 @@ module For_testing : sig
       address, if any. *)
 end
 
-val list_all : t -> string list
-(** List all sha256 hashes currently in the store. O(n) in store size.
-    Mainly used by tests. Offline retention is owned exclusively by
-    {!Tool_blob_maintenance} under the BasePath process lease. *)
-
 type list_error =
   { path : string
   ; reason : string
   }
 
-val list_all_result : t -> (string list, list_error) result
-(** Typed production listing. Directory read/stat failures never collapse to
-    an empty store. *)
+val list_all : t -> (string list, list_error) result
+(** All sha256 hashes in the store. A store that is not there is empty; a
+    directory that cannot be read is an error. *)
 
 type delete_error =
   { sha256 : string

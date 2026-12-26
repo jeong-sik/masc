@@ -165,8 +165,9 @@ val audit_operation :
     the two on the caller's domain, once per selected file. Without a pool,
     outside Eio, or inside a pool job, both run in place.
 
-    Never raises except [Eio.Cancel.Cancelled]: per-file failures become
-    [Journal_corrupt] verdicts. *)
+    Raises [Sys_error] when a directory of journals cannot be listed: a pass
+    that read nothing is not a clean one. A failure of one file becomes its
+    [Journal_corrupt] verdict. *)
 val sweep :
   base_dir:string ->
   lookback_sec:float ->

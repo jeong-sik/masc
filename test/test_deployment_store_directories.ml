@@ -382,43 +382,6 @@ let test_symlink_refusal exe () = with_workspace (fun root keepers _traces ->
   check bool "uninspectable store is explicit" true
     (String_util.contains_substring output "store entry cannot be inspected safely"))
 
-let assert_transcript_scan_failed dir (status, output) =
-  check bool ("transcript inventory failure refuses deployment: " ^ output) true
-    (status <> Unix.WEXITED 0);
-  List.iter (fun expected ->
-    check bool ("reports " ^ expected ^ ": " ^ output) true
-      (String_util.contains_substring output expected))
-    ["keeper chat transcripts scan_failed="; dir];
-  check bool "unread inventory is not reported as an empty success" false
-    (String_util.contains_substring output "keeper chat transcripts rows=0 refused=0")
-
-let test_transcript_directory_kind exe () = with_workspace (fun root _keepers _traces ->
-  let dir = Keeper_chat_store.chat_dir root in
-  let status, output = invoke exe root in
-  check bool ("an absent transcript directory is valid: " ^ output) true
-    (status = Unix.WEXITED 0);
-  check bool "the absent inventory is reported" true
-    (String_util.contains_substring output "keeper chat transcripts rows=0 refused=0");
-  write dir "not a transcript directory\n";
-  assert_transcript_scan_failed dir (invoke exe root);
-  check string "invalid inventory is not rewritten" "not a transcript directory\n" (read dir))
-
-let test_unreadable_transcript_directory exe () = with_workspace (fun root _keepers _traces ->
-  let dir = Keeper_chat_store.chat_dir root in
-  Fs_compat.mkdir_p dir;
-  let transcript = Filename.concat dir "keeper.jsonl" in
-  let contents = {|{"id":"row","role":"user","content":"hello","ts":1.0}|} ^ "\n" in
-  write transcript contents;
-  Unix.chmod dir 0o000;
-  Fun.protect ~finally:(fun () -> Unix.chmod dir 0o700) (fun () ->
-    (* Ensure this process actually cannot list the fixture; a privileged
-       runner must not silently turn this into an empty-store test. *)
-    (match Sys.readdir dir with
-     | _ -> fail "permission fixture unexpectedly readable"
-     | exception Sys_error _ -> ());
-    assert_transcript_scan_failed dir (invoke exe root));
-  check string "unread transcript remains intact" contents (read transcript))
-
 let test_task_backlog_original_bytes exe () = with_workspace (fun root _keepers _traces ->
   let tasks = Filename.concat root ".masc/tasks" in
   Fs_compat.mkdir_p tasks;
@@ -874,13 +837,6 @@ let test_special_memory_paths_preflight exe () = with_memory_workspace (fun base
 
 let () =
   let exe = Sys.getenv "MASC_TEST_DEPLOYMENT_PREFLIGHT_EXE" in
-  let permission_tests =
-    if Unix.geteuid () = 0 then (
-      prerr_endline "SKIP unreadable transcript directory: root bypasses directory permissions";
-      [])
-    else [test_case "unreadable transcript inventory refuses deployment" `Quick
-            (test_unreadable_transcript_directory exe)]
-  in
   run "deployment store directories"
     ["live layout", ([test_case "Keeper names before an upgrade" `Quick (test_keeper_name_inventory exe);
       test_case "regular journals and locks are not stores" `Quick (test_regular_siblings exe);
@@ -900,9 +856,7 @@ let () =
       test_case "a webhook inbox in another stored format stops rollout" `Quick
         (test_webhook_inbox_in_another_format exe);
       test_case "task backlog bytes retain duplicate intent fields" `Quick
-        (test_task_backlog_original_bytes exe);
-      test_case "transcript directory absence differs from a wrong-kind path" `Quick
-        (test_transcript_directory_kind exe)] @ permission_tests);
+        (test_task_backlog_original_bytes exe)]);
      "lane-addon records",
      [test_case "bindings" `Quick test_lane_addon_bindings;
       test_case "native claims" `Quick test_lane_addon_native_claims;

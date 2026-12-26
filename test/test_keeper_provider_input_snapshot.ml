@@ -368,7 +368,7 @@ let test_the_list_reads_no_blob () =
     let store = Tool_blob_store.create ~base_path:config.base_path in
     List.iter
       (fun sha256 -> Sys.remove (blob_path store sha256))
-      (Tool_blob_store.list_all store);
+      (Result.get_ok (Tool_blob_store.list_all store));
     (match (read config 7).mf_parts with
      | [ { part_kind = Snapshot.System_prompt; _ }
        ; { part_index = 1
@@ -411,7 +411,7 @@ let test_repeated_history_is_content_deduplicated () =
   with_workspace (fun config ->
     write config 7;
     let store = Tool_blob_store.create ~base_path:config.base_path in
-    let first = Tool_blob_store.list_all store |> List.sort String.compare in
+    let first = Result.get_ok (Tool_blob_store.list_all store) |> List.sort String.compare in
     let first_snapshot = read config 7 in
     let snapshot_json =
       Snapshot.to_json first_snapshot.mf_snapshot |> Yojson.Safe.to_string
@@ -428,7 +428,7 @@ let test_repeated_history_is_content_deduplicated () =
     let sentinel_mtime = 1_500_000_000. in
     Unix.utimes prompt_path sentinel_mtime sentinel_mtime;
     write config 8;
-    let second = Tool_blob_store.list_all store |> List.sort String.compare in
+    let second = Result.get_ok (Tool_blob_store.list_all store) |> List.sort String.compare in
     check (list string) "same content keeps the same artifact set" first second;
     check int "system, message, and schema blobs" 3 (List.length second);
     check (float 0.001)

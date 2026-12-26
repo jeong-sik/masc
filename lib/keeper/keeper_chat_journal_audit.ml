@@ -715,14 +715,11 @@ let candidates ~base_dir ~lookback_sec ~audited =
   else begin
     let now = Unix.gettimeofday () in
     let keeper_names =
-      try
-        Sys.readdir root
-        |> Array.to_list
-        |> List.filter (fun name ->
-             try Sys.is_directory (Filename.concat root name) with
-             | Sys_error _ -> false)
-      with
-      | Sys_error _ -> []
+      Sys.readdir root
+      |> Array.to_list
+      |> List.filter (fun name ->
+           try Sys.is_directory (Filename.concat root name) with
+           | Sys_error _ -> false)
     in
     (* The lookback selects files, never verdicts: [audited] lives in process
        memory, so without it the first pass after a restart would re-read
@@ -738,10 +735,6 @@ let candidates ~base_dir ~lookback_sec ~audited =
     List.concat_map
       (fun keeper_name ->
          let dir = Filename.concat root keeper_name in
-         let files =
-           try Array.to_list (Sys.readdir dir) with
-           | Sys_error _ -> []
-         in
          List.filter_map
            (fun file ->
               let operation_id = Filename.remove_extension file in
@@ -756,7 +749,7 @@ let candidates ~base_dir ~lookback_sec ~audited =
                  || not (within_lookback path)
               then None
               else Some { keeper_name; operation_id; path })
-           files)
+           (Array.to_list (Sys.readdir dir)))
       keeper_names
   end
 ;;

@@ -783,7 +783,7 @@ let test_idempotent_put () =
       in
       Alcotest.(check string)
         "same content -> same sha" (sha_of r1) (sha_of r2);
-      Alcotest.(check int) "single entry" 1 (List.length (B.list_all store)))
+      Alcotest.(check int) "single entry" 1 (List.length (Result.get_ok (B.list_all store))))
 
 (* The demotion puts every aged tool result on every provider request. A put
    of an address this process already wrote leaves the file alone, so the file
@@ -2903,8 +2903,8 @@ let test_repeated_put_no_dup () =
       done;
       Alcotest.(check int)
         "single sha after 8 puts" 1
-        (List.length (B.list_all store));
-      let sha = List.hd (B.list_all store) in
+        (List.length (Result.get_ok (B.list_all store)));
+      let sha = List.hd (Result.get_ok (B.list_all store)) in
       Alcotest.(check (option string))
         "fetched content matches" (Some payload)
         (fetch_ok store ~sha256:sha))

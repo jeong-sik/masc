@@ -37,7 +37,9 @@ export function inside(mark: string) {
   const styles = new Map<Element, CSSStyleDeclaration>()
   const style = (e: Element) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s) } return s }
   const shown = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
-  // Text for screen readers alone sits in a box of a pixel, is clipped away or lies above or left of the page.
+  /** The page begins at its right side, and goes on to the left. */
+  const back = style(document.body).direction === 'rtl'
+  // Text for screen readers alone sits in a box of a pixel, is clipped away or lies before the page, where nobody can scroll.
   const unseen = new Map<Element, boolean>()
   const hidden = (e: Element | null): boolean => {
     if (!e || e === document.body) return false
@@ -45,7 +47,7 @@ export function inside(mark: string) {
     if (is === undefined) {
       const s = style(e), r = e.getBoundingClientRect()
       is = (/hidden|clip/.test(s.overflowX + s.overflowY) && (r.width <= 2 || r.height <= 2)) || (s.position === 'absolute' && /^rect\((0|1)px[, ]+\1px/.test(s.clip)) ||
-        /^inset\((50|100)%/.test(s.clipPath) || (r.width > 0 && r.height > 0 && (r.right + scrollX <= 0 || r.bottom + scrollY <= 0)) || hidden(e.parentElement)
+        /^inset\((50|100)%/.test(s.clipPath) || (r.width > 0 && r.height > 0 && ((back ? r.left + scrollX >= width : r.right + scrollX <= 0) || r.bottom + scrollY <= 0)) || hidden(e.parentElement)
       unseen.set(e, is)
     }
     return is
@@ -102,7 +104,7 @@ export function inside(mark: string) {
   })
 
   interface View {
-    /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect
+    /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something on the page has to be scrolled first. */ readonly open: Rect
     /** Something moves it within the box that cuts it off, or can. */ readonly shifts: boolean
     /** It never stops moving through that box. */ readonly rolls: boolean
   }
@@ -115,13 +117,14 @@ export function inside(mark: string) {
   }
   const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
   const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
-  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: end ?? Infinity }, open: { left: 0, top: 0, right: width, bottom: end ?? Infinity }, shifts: false, rolls: false }
+  const page: Rect = { left: back && !stays ? -Infinity : 0, top: 0, right: back || stays ? width : Infinity, bottom: end ?? Infinity }
+  const screen: Rect = { left: 0, top: 0, right: width, bottom: Infinity }
   const views = new Map<Element, View>()
   const cutTo = (view: Rect, r: Rect, wide: boolean, high: boolean): Rect =>
     both(view, { left: wide ? r.left : -Infinity, right: wide ? r.right : Infinity, top: high ? r.top : -Infinity, bottom: high ? r.bottom : Infinity })
   /** For what stands inside this element. */
   const viewIn = (e: Element | null): View => {
-    if (!e || e === document.body || e === root) return all
+    if (!e || e === document.body || e === root) return { shut: page, open: page, shifts: false, rolls: false }
     let is = views.get(e)
     if (!is) {
       const s = style(e), around = viewOf(e), r = onPage(e.getBoundingClientRect()), cuts = /hidden|clip|auto|scroll/, scrolls = /auto|scroll/
@@ -172,5 +175,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, end, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
+  return { root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
 }

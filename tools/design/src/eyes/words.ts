@@ -88,7 +88,7 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, screen, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
   const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
@@ -152,7 +152,7 @@ export function readWords(tools: Inside): Words {
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open, rolls } = viewIn(e), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')

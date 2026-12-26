@@ -51,14 +51,15 @@ export interface Boxes {
   readonly moves: readonly number[]
   /** Where the lowest thing ends that shows, words not counted. */
   readonly low: number
+  /** What reaches past the edge of the screen, the farthest first. */
   readonly spilling: readonly string[]
 }
 
 export function readBoxes(tools: Inside): Boxes {
-  const { root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
+  const { width, back, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
-  const moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
+  const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number }[] = []
   const FAINT = 0.05
   let low = 0
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
@@ -85,6 +86,11 @@ export function readBoxes(tools: Inside): Boxes {
       if (is.tints.some(({ colour, strength }) => { const [r, g, b] = paint(colour); return !on || hex(over([r, g, b, strength], on)) !== is.on })) return is
     }
     return own.tints.length ? own : null
+  }
+  /** How far an element reaches past the edge of the screen with all that sticks out of it, as far as no box cuts it off. */
+  const past = (e: Element): number => {
+    const r = onPage(e.getBoundingClientRect()), long = style(e).overflowX === 'visible' ? e.scrollWidth : 0, { left, right } = viewOf(e).open
+    return back ? -Math.max(left, Math.min(r.left, r.right - long)) : Math.min(right, Math.max(r.right, r.left + long)) - width
   }
   /** Whether a thing stands where the page puts it, and nobody moved it from there. A finished entrance leaves a move of nothing. */
   const UNMOVED = /^(none|matrix\(1, 0, 0, 1, 0, 0\)|0px( 0px)*|0deg|1)$/
@@ -132,7 +138,9 @@ export function readBoxes(tools: Inside): Boxes {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
       controls.push({ ...thing(), bounds: isField && !e.matches(':disabled, [aria-disabled="true"]') ? boundsOf(e) : null })
     }
-    if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
+    // What is around it reaches as far, so the innermost tells.
+    const by = past(e)
+    if (by > 1 && ![...inOrder(e)].some(k => shown(k) && past(k) > 1)) spilling.push({ at: placeOf(e), by })
 
     // The spaces between siblings.
     const kids = [...inOrder(e)].filter(k => shown(k) && flows(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
@@ -152,5 +160,5 @@ export function readBoxes(tools: Inside): Boxes {
       i = Math.max(end, i + 1)
     }
   }
-  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], low, spilling }
+  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], low, spilling: [...new Set(spilling.sort((a, b) => b.by - a.by).map(s => s.at))] }
 }

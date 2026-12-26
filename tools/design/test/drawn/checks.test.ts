@@ -118,3 +118,12 @@ test('words that cannot be measured are told as not looked at, and not as free o
     assert.ok(!measured.some(m => m.check === 'covered' || m.check === 'overlap'))
   } finally { await browser.close() }
 })
+
+test('a page that is too wide names the text that makes it so, and not code that can be scrolled', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { facts } = await see(browser, `<pre style="overflow:auto"><code>${TEXT}</code></pre><section><p style="white-space:nowrap">${TEXT}</p></section>`)
+    assert.ok(facts.spill > 0)
+    assert.deepEqual(facts.spilling, ['e4'])
+  } finally { await browser.close() }
+})

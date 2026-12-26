@@ -242,6 +242,17 @@ let test_a_second_run_changes_nothing () =
     check string "and leaves the bytes as the first wrote them" first (read path))
 ;;
 
+let test_inline_table_spelling_stays_prompt_text () =
+  with_config runtime_base (fun path ->
+    let key = "autonomous.wake_prompt" in
+    let value = {|{ "/amount" = { gte = 50000 } }|} in
+    let change = parsed ~key ~value in
+    check bool "saved the prompt" true (applied path [change]);
+    check (option string) "a prompt that looks like TOML is still text" (Some value)
+      (Keeper_toml_loader.toml_string_opt (doc_of path) key);
+    check bool "the same prompt needs no further edit" false (applied path [change]))
+;;
+
 let test_existing_values_keep_their_trailing_comments () =
   let contents =
     runtime_base
@@ -681,6 +692,8 @@ let () =
         ; test_case "an existing key is replaced and comments stay" `Quick
             test_an_existing_key_is_replaced_and_comments_stay
         ; test_case "a second run changes nothing" `Quick test_a_second_run_changes_nothing
+        ; test_case "inline table spelling stays prompt text" `Quick
+            test_inline_table_spelling_stays_prompt_text
         ; test_case "existing values keep their trailing comments" `Quick
             test_existing_values_keep_their_trailing_comments
         ; test_case "modified non-bool values keep their trailing comments" `Quick

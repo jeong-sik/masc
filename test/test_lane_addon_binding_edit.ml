@@ -485,13 +485,13 @@ let test_webhooks_are_added_replaced_and_removed () =
     | None -> []
   in
   let inbound_fields =
-    [ "identity", Editor.Inline_table [ "kind", "installation" ];
+    [ "identity", Editor.Inline_table [ "kind", Editor.String "installation" ];
       "direction", Editor.String "inbound";
       "output_id", Editor.String "received";
       "protocol", Editor.String "standard_v1";
       "secret_name", Editor.String "inbound_key";
       "timestamp_tolerance_seconds", Editor.Int 300;
-      "deliver_when", Editor.Inline_table [ "/review/state", "changes_requested" ] ]
+      "deliver_when", Editor.Inline_table [ "/review/state", Editor.String "changes_requested" ] ]
   in
   let inbound_json =
     webhook_entry "incoming"
@@ -508,8 +508,28 @@ let test_webhooks_are_added_replaced_and_removed () =
       (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields }) in
   check_json "added webhook entry" (`List [ inbound_json ]) (`List (webhooks added));
   check_lines_kept "unrelated lines stay" base added;
+  let condition = `Assoc ["/amount", `Assoc ["gte", `Int 50_000]; "/status", `String "paid"] in
+  let request = `Assoc [
+    "source_text", `String added;
+    "change", `Assoc [
+      "kind", `String "replace_webhook"; "webhook_id", `String "incoming";
+      "fields", `Assoc [
+        "identity", `Assoc ["kind", `String "installation"];
+        "direction", `String "inbound"; "output_id", `String "renamed";
+        "protocol", `String "standard_v1"; "secret_name", `String "inbound_key";
+        "timestamp_tolerance_seconds", `Int 300; "deliver_when", condition ]]] in
+  let changed = match Edit.request_of_json request with
+    | Ok {source_text; change} -> edited "replace a webhook with typed conditions" source_text change
+    | Error refusal -> fail (Edit.refusal_code refusal) in
+  (match webhooks changed with
+   | [entry] ->
+       check bool "the saved conditions keep the integer and the exact string" true
+         (Option.equal Yojson.Safe.equal (member "deliver_when" entry) (Some condition));
+       check bool "the other edit also reached the declaration" true
+         (member "output_id" entry = Some (`String "renamed"))
+   | _ -> fail "expected exactly one edited connection");
   let replaced_fields =
-    [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+    [ "identity", Editor.Inline_table [ "kind", Editor.String "keeper"; "keeper", Editor.String "maker" ];
       "direction", Editor.String "inbound";
       "output_id", Editor.String "received";
       "protocol", Editor.String "hmac_sha256_v1";
@@ -595,7 +615,7 @@ let test_request () =
   check bool "add_webhook reads inline table identity" true
     (parse {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"in1","fields":{"identity":{"kind":"keeper","keeper":"maker"},"direction":"inbound","output_id":"received","protocol":"masc_v1","secret_name":"k"}}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Add_webhook { webhook_id = "in1"; fields =
-         [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+         [ "identity", Editor.Inline_table [ "kind", Editor.String "keeper"; "keeper", Editor.String "maker" ];
            "direction", Editor.String "inbound"; "output_id", Editor.String "received";
            "protocol", Editor.String "masc_v1"; "secret_name", Editor.String "k" ] } });
   check bool "remove_webhook is read" true
@@ -617,6 +637,8 @@ let test_request () =
       "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
       "an inline table on binding.sources is still rejected", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"identity":{"kind":"installation"}}}}|};
       "a webhook inline table with non-string value", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"identity":{"kind":1}}}}|};
+      "a quoted threshold", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"deliver_when":{"/amount":{"gte":"50000"}}}}}|};
+      "a comparison outside the delivery condition", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"identity":{"kind":{"gte":1}}}}}|};
       "id inside webhook fields", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"id":"b"}}}|};
       "blank webhook_id", {|{"source_text":"t","change":{"kind":"remove_webhook","webhook_id":"  "}}|};
       "set_operator_authority non-bool", {|{"source_text":"t","change":{"kind":"set_operator_authority","operator_authority":"true"}}|};

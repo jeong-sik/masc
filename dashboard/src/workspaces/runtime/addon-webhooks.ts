@@ -34,6 +34,8 @@ import {
 } from './addon-inputs'
 
 import { decodeEventKey, draftEventKey } from './webhook-event-key'
+import { decodeCondition } from './webhook-condition'
+export { webhookConditionLabel } from './webhook-condition'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
@@ -235,11 +237,28 @@ export interface ProvisionWebhookKeyReceipt {
   readonly bindingId: string
 }
 
+/** One complete JSON value from the test form. Keep its spelling because
+ *  parsing and re-encoding 5e4 or 50000.0 would turn it into an integer. */
+class PokePayload {
+  constructor(readonly json: string) {}
+}
+
+export function parsePokePayload(typed: string): Result<PokePayload | undefined, string> {
+  const json = typed.trim()
+  if (json === '') return ok(undefined)
+  try {
+    JSON.parse(json)
+    return ok(new PokePayload(json))
+  } catch {
+    return err('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
+  }
+}
+
 export interface PokeWebhookRequest {
   readonly expectedSourceRevision: string
   readonly installationId: string
   readonly bindingId: string
-  readonly payload?: unknown
+  readonly payload?: PokePayload | Readonly<Record<string, unknown>>
 }
 
 /** A test signal is retained as one, with no delivery ID: only its event names it. */
@@ -1002,17 +1021,6 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
   throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}"입니다.`)
 }
 
-function decodeCondition(raw: Record<string, unknown>, context: string): WebhookCondition {
-  return Object.fromEntries(Object.keys(raw).map((pointer) =>
-    [pointer, expectRequiredStringField(raw, pointer, `${context}.deliver_when`)]))
-}
-
-/** The condition as one line, or null when every delivery passes. */
-export function webhookConditionLabel(condition: WebhookCondition): string | null {
-  const clauses = Object.entries(condition).map(([pointer, expected]) => `${pointer} = "${expected}"`)
-  return clauses.length === 0 ? null : clauses.join(' · ')
-}
-
 function decodeBindingInventory(raw: unknown, context: string): WebhookBindingInventory {
   const rec = expectWireRecord(raw, context)
   return {
@@ -1170,12 +1178,15 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
 export function pokeInboundWebhook(
   req: PokeWebhookRequest,
 ): Promise<Result<PokeWebhookReceipt, ApiError>> {
-  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, {
+  const target = {
     installation_id: req.installationId,
     binding_id: req.bindingId,
     expected_source_revision: req.expectedSourceRevision,
-    ...(req.payload !== undefined ? { payload: req.payload } : {}),
-  }, {
+  }
+  const body = req.payload instanceof PokePayload
+    ? `${JSON.stringify(target).slice(0, -1)},"payload":${req.payload.json}}`
+    : { ...target, payload: req.payload }
+  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, body, {
     decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),
   })
 }

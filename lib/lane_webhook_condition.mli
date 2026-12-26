@@ -1,10 +1,10 @@
 (** What a declared inbound webhook asks of a delivery's payload before
     Patchbay hears it.
 
-    {v deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" } v}
+    {v deliver_when = { "/status" = "paid", "/amount" = { gte = 50000 } } v}
 
     Each key is a JSON Pointer (RFC 6901) into the decoded payload and each
-    value the exact string found there. All of them must hold. The operator
+    value an exact string or an integer comparison. All must hold. The operator
     writes both sides in the declaration; masc knows no sender's field names. *)
 type t
 
@@ -17,12 +17,17 @@ val pointers : t -> Json_pointer.t list
 (** Every place the condition reads. *)
 
 val parse : Yojson.Safe.t -> (t, string) result
-(** A nonempty object of JSON Pointers to strings. A malformed pointer, a
-    repeated one, or a value that is not a string is an error. *)
+(** A nonempty object with distinct pointers. Each value is a string or
+    one of [gt], [gte], [lt], [lte] with a JSON safe integer threshold. *)
+
+val fields :
+  exact:(string -> 'a) -> integer:(string -> int -> 'a) -> t -> (string * 'a) list
+(** Encode each validated field for JSON or the TOML declaration editor.
+    [integer] receives the operator name and its threshold. *)
 
 val to_json : t -> Yojson.Safe.t
 (** The object {!parse} reads, in declaration order. *)
 
 val holds : t -> Yojson.Safe.t -> bool
-(** A pointer that names nothing in the payload, or a value that is not a
-    string, does not hold. *)
+(** A missing value or a value of a different type does not match.
+    Only JSON integers participate in comparisons. *)

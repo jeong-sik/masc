@@ -21,7 +21,9 @@ max_reply_bytes=4194304
 [world.outputs.received]
 all_lanes=true
 |}
-let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events") () =
+let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events")
+    ?deliver_when () =
+  let condition = Option.fold ~none:"" ~some:(fun value -> "\ndeliver_when=" ^ value) deliver_when in
   Printf.sprintf {|id="installation"
 run_id="run"
 manifest_path="../packages/lane.toml"
@@ -32,7 +34,7 @@ direction="inbound"
 protocol="masc_v1"
 identity=%s
 output_id="received"
-secret_name="signing"
+secret_name="signing"%s
 [[webhooks]]
 id="send"
 direction="outbound"
@@ -43,7 +45,7 @@ destination=%S
 secret_name="signing"
 [binding]
 sources=[]
-|} identity identity destination
+|} identity condition identity destination
 let with_declaration fn =
   let base_path = Filename.temp_dir "webhook-binding-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -156,6 +158,41 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
      "outbound", outbound_raw, review])
 
+let test_integer_condition () =
+  let module Condition = Lane_webhook_condition in
+  let rule op value = `Assoc ["/status", `String "paid"; "/amount", `Assoc [op, value]] in
+  let payment amount = `Assoc ["status", `String "paid"; "amount", amount] in
+  let boundary (op, outcomes) =
+    let expected = rule op (`Int 50_000) in
+    let parsed = Condition.parse expected |> ok in
+    check bool "the comparison round trips" true (Condition.to_json parsed = expected);
+    check (list bool) op outcomes
+      (List.map (fun n -> Condition.holds parsed (payment (`Int n))) [49_999; 50_000; 50_001]) in
+  List.iter boundary
+    ["gt", [false; false; true]; "gte", [false; true; true];
+     "lt", [true; false; false]; "lte", [true; true; false]];
+  let enough = Condition.parse (rule "gte" (`Int 50_000)) |> ok in
+  List.iter (fun body ->
+      check bool body false (Condition.holds enough (Yojson.Safe.from_string body)))
+    [{|{"status":"paid"}|}; {|{"status":"refunded","amount":50001}|};
+     {|{"status":"paid","amount":"50000"}|}; {|{"status":"paid","amount":50000.0}|};
+     {|{"status":"paid","amount":49999.9999999999999}|}; {|{"status":"paid","amount":5e4}|};
+     {|{"status":"paid","amount":-123456789012345678901}|}];
+  check bool "the payload keeps integers larger than a machine word" true
+    (Condition.holds enough (Yojson.Safe.from_string {|{"status":"paid","amount":123456789012345678901}|}));
+  let negative = Condition.parse (rule "lt" (`Int (-1))) |> ok in
+  check bool "negative amount" true (Condition.holds negative (payment (`Int (-2))));
+  let first_unsafe = 1 lsl 53 in
+  List.iter (fun threshold -> ignore (Condition.parse (rule "gte" (`Int threshold)) |> ok))
+    [first_unsafe - 1; 1 - first_unsafe];
+  List.iter (fun bad ->
+      check bool (Yojson.Safe.to_string bad) true (Result.is_error (Condition.parse bad)))
+    [rule "ge" (`Int 1); rule "gt" (`String "5"); rule "lte" (`Float 2.);
+     rule "gt" (`Int first_unsafe); rule "lt" (`Int (-first_unsafe));
+     `Assoc ["/amount", `Assoc []]; `Assoc ["/amount", `Int 50000];
+     `Assoc ["/amount", `Assoc ["gte", `Int 1; "lte", `Int 20]];
+     `Assoc ["/amount", `Assoc ["gt", `Int 1; "gt", `Int 2]]]
+
 let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
   let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
     | [inbound; outbound] -> inbound, outbound | _ -> fail "one connection each way" in
@@ -207,6 +244,9 @@ let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:
        (accepted.delivery = Lane_webhook_wire.Unnamed)
    | Error _ -> fail "the signed delivery was refused");
   let condition = "deliver_when",`Assoc ["/status",`String "paid"] in
+  let amount = "deliver_when",`Assoc ["/amount",`Assoc ["gte",`Int 50_000]] in
+  check bool "a filtered payment cannot share a key with an eligible payment" true
+    (Result.is_error (declare (amount :: key ["/orderId"])));
   check bool "a key may hold more than the condition reads" true
     (Result.is_ok (declare (condition :: key ["/orderId";"/status"])));
   check bool "the outbound connection is good without a key" true (Result.is_ok (declare ~raw:outbound_raw []));
@@ -617,6 +657,34 @@ let detach_all ~clock ~config ~directory =
   Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);
   ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok);
   await clock (fun () -> live_installations config = [])
+
+let check_poke_amounts ~router ~accounts ~revision =
+  let open Yojson.Safe.Util in
+  let poke (literal, offered, stored) =
+    let body = Printf.sprintf
+        {|{"installation_id":"installation","binding_id":"receive","expected_source_revision":%S,"payload":{"amount":%s}}|}
+        revision literal in
+    let status, response = http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body in
+    check int "the server accepts the test signal" 202 status;
+    let ack = Yojson.Safe.from_string (response_body response) in
+    check bool ("offer for " ^ literal) offered (ack |> member "offered" |> to_bool);
+    let event = ack |> member "event_id" |> to_string in
+    let status, response = http_request router ~meth:"GET" ~path:("/api/v1/lane-webhook-receipts/" ^ event)
+        ~headers:(Masc_test_rbac_fixture.admin_headers accounts) ~body:"" in
+    check int "the receipt is readable" 200 status;
+    let receipt = Yojson.Safe.from_string (response_body response) in
+    check bool ("amount keeps its JSON type and value for " ^ literal) true
+      (member "amount" (member "payload" receipt) = stored)
+  in
+  List.iter poke [
+    "50000", true, `Int 50_000;
+    "50000.0", false, `Float 50_000.;
+    "5e4", false, `Float 50_000.;
+    "49999.9999999999999", false, `Float 50_000.;
+    "123456789012345678901", true, `Intlit "123456789012345678901";
+  ]
+
 let test_installation_http_provision_and_inventory () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
     Eio_main.run (fun env ->
@@ -630,7 +698,8 @@ let test_installation_http_provision_and_inventory () =
             let config_root = Filename.concat base_path ".masc/config" in
             let directory = Lane_addon_config.directory ~config_root in
             Fs_compat.mkdir_p directory;
-            let source_text = source ~identity:{|{kind="installation"}|} ()
+            let source_text = source ~identity:{|{kind="installation"}|}
+                ~deliver_when:{|{"/amount"={gte=50000}}|} ()
               |> String.split_on_char '\n'
               |> List.map (fun line -> if String.starts_with ~prefix:"manifest_path=" line then
                 Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml") else line)
@@ -676,7 +745,8 @@ let test_installation_http_provision_and_inventory () =
                   let poke_body = Yojson.Safe.to_string (`Assoc [
                     "installation_id", `String "installation";
                     "binding_id", `String "receive";
-                    "payload", `Assoc ["trigger_kind", `String "call_poke"; "note", `String "wake-now"];
+                    "payload", `Assoc ["trigger_kind", `String "call_poke"; "note", `String "wake-now";
+                                       "amount", `Int 50_000];
                   ]) in
                   let unprovisioned_poke_status, _ =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
@@ -747,6 +817,7 @@ let test_installation_http_provision_and_inventory () =
                     (List.assoc_opt "test_signal" receipt_fields = Some (`Bool true));
                   check bool "a test signal names no delivery ID" true
                     (List.assoc_opt "delivery_id" receipt_fields = Some `Null);
+                  check_poke_amounts ~router ~accounts ~revision:declaration.source_revision;
                   (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
                      and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
                   let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()
@@ -1144,6 +1215,7 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "integer delivery thresholds preserve both types and boundaries" `Quick test_integer_condition;
   test_case "the declared fields name an event" `Quick test_event_key;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;

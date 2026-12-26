@@ -96,7 +96,7 @@ let inline_table ~name pairs =
     let strings =
       List.filter_map
         (function
-          | k, `String v -> Some (k, v)
+          | k, `String v -> Some (k, Editor.String v)
           | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) -> None)
         pairs
     in
@@ -261,13 +261,13 @@ let rec same left right =
       && List.for_all2 (fun (key, value) (other, held) -> String.equal key other && same value held) a b
   | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _), _ -> false
 
-let node_of_value = function
+let rec node_of_value = function
   | Editor.String value -> Text value
   | Editor.Int value -> Integer value
   | Editor.Float value -> Number value
   | Editor.Bool value -> Flag value
   | Editor.String_list values -> Sequence (List.map (fun value -> Text value) values)
-  | Editor.Inline_table pairs -> Table (by_key (List.map (fun (k, v) -> k, Text v) pairs))
+  | Editor.Inline_table pairs -> Table (by_key (List.map (fun (k, v) -> k, node_of_value v) pairs))
 
 let table_field key = function
   | Table fields -> List.assoc_opt key fields

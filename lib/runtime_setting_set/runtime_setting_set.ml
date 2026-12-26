@@ -258,7 +258,7 @@ let read_back doc ({ value; _ } as change) =
         in
         List.length decoded = List.length held_under_prefix
         && List.equal
-             (fun (k1, v1) (k2, v2) -> String.equal k1 k2 && String.equal v1 v2)
+             (fun (k1, v1) (k2, v2) -> String.equal k1 k2 && Toml_line_editor.String v1 = v2)
              decoded
              expected)
 ;;

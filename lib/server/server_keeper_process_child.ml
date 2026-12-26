@@ -166,30 +166,38 @@ let take_delivery t = function
 
 (* {1 What the Keeper asks the server} *)
 
-let install_server_tools link ~keeper_name =
+let install_server_tools link =
   Board_dispatch.hold_elsewhere ();
-  Keeper_board_reads.install (Server_keeper_process_board.reads (Link.read_board link));
-  Atomic.set Keeper_tool_shared_runtime.server_recorder
-    (Some { Agent_core.Tool.settled = Link.journal_holds_answer link });
-  let ask ~tool_name ~invocation call =
-    Server_keeper_process_tools.result_of_answer ~tool_name (Link.ask link ~invocation call)
+  let other_answer = "the server answered another question" in
+  Keeper_board_reads.install
+    (Server_keeper_process_board.reads (fun question ->
+       match Link.read link (Board question) with
+       | Board_answer answer -> answer
+       | Memory_answer _ -> Read_failed other_answer));
+  Keeper_memory_writers.ask_the_server
+    { prepare_view = (fun _ -> Link.say link Memory_asked_soon)
+    ; view =
+        (fun _ ->
+          match Link.read link Memory with
+          | Memory_answer answer -> Server_keeper_process_memory.view_of_wire answer
+          | Board_answer _ -> Error (`Stopped (Librarian_store.Raised { detail = other_answer })))
+    ; turn_closed = (fun _ -> Link.say link Memory_turn_closed)
+    };
+  Keeper_server_tool.ask_the_server { settled = Link.journal_holds_answer link }
+    (fun ~invocation call tool ~args ->
+    Server_keeper_process_tools.call_to_wire call tool ~args
+    |> Link.ask link ~invocation
+    |> Server_keeper_process_tools.execution_of_answer)
+;;
+
+(* Tasks, Goals, schedules, plans and the other Keepers' records are written by
+   the server alone. The Keeper's own record is its heartbeat's. *)
+let leave_the_workspace_to_the_server config ~keeper_name =
+  let own_record =
+    Filename.concat (Workspace.agents_dir config) (Workspace.safe_filename keeper_name ^ ".json")
+    |> Workspace.key_of_path config
   in
-  Keeper_tool_board_runtime.set_on_board
-    (fun ~meta:_ ~invocation ~turn_ref ~result_projection board_name args ->
-      let tool_name = Tool_name.Board_name.to_string board_name in
-      ask ~tool_name ~invocation
-        (Board_tool
-           { board_name = tool_name
-           ; turn_ref = Option.map Ids.Turn_ref.to_string turn_ref
-           ; result_projection =
-               Server_keeper_process_tools.projection_to_wire result_projection
-           ; args
-           }));
-  Keeper_tool_shared_runtime.tag_dispatch_fn
-  := fun ~config:_ ~keeper_name:caller ~agent_name:_ ~invocation ~tag:_ ~name ~args ->
-       if String.equal caller keeper_name
-       then Some (ask ~tool_name:name ~invocation (Registered_tool { name; args }))
-       else fail "a tool call of %s reached the process of %s" caller keeper_name
+  Backend.FileSystem.write_elsewhere ~except:(fun key -> Some key = own_record)
 ;;
 
 (* {1 Starting the Keeper} *)
@@ -277,6 +285,7 @@ let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
   Keeper_working_context_pass.install ();
   Keeper_task_owner_backend.install_hooks ();
   let config = Workspace.default_config base_path in
+  leave_the_workspace_to_the_server config ~keeper_name;
   let state =
     Mcp_server.runtime_state ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~config
   in
@@ -451,7 +460,7 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     | Command_owner { request; command } -> Eio.Stream.add deliveries (Command { request; command })
     | Wake -> Eio.Stream.add deliveries Wake_up
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
-    | Board_answer { read_id; answer } -> Link.board_read link ~read_id answer
+    | Read_answer { read_id; answer } -> Link.was_read link ~read_id answer
     | Lending message -> Borrowing.receive borrowing message
     | Stop -> ask_to_end end_request Asked_to_stop
   in
@@ -467,7 +476,7 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     watch_for_removal ~clock:(Eio.Stdenv.clock env) end_if_removed);
   Eio.Promise.await standing.known;
   publish_access ~base_path ~keeper_name standing.person_runtimes;
-  install_server_tools link ~keeper_name;
+  install_server_tools link;
   let entry = start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing in
   let t =
     { base_path

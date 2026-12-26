@@ -77,6 +77,12 @@ val of_json
   :  Yojson.Safe.t
   -> (Librarian_log.line, Keeper_memory_os_types.wire_error) result
 
+val position_to_json : Librarian_log.position -> Yojson.Safe.t
+
+val position_of_json
+  :  Yojson.Safe.t
+  -> (Librarian_log.position, Keeper_memory_os_types.wire_error) result
+
 (** Canonical JSON codec for {!Librarian_effects.removal}, shared with
     {!Librarian_archive} for compacted cold archive sidecars. *)
 val removal_to_json : Librarian_effects.removal -> Yojson.Safe.t

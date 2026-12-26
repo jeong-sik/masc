@@ -195,55 +195,41 @@ type owner_outcome =
   | Refused of owner_refusal
 [@@deriving yojson]
 
-type tool_output =
-  { data : Yojson.Safe.t
-  ; retained_artifacts : Yojson.Safe.t list
-  ; content_blocks : Yojson.Safe.t list option
-  ; metadata : Yojson.Safe.t option
-  ; tool_name : string
-  ; duration_ms : float
+type result_projection =
+  | Store_above of int
+  | Inline_up_to of int
+[@@deriving yojson]
+
+type gate_grant =
+  { approval_id : string
+  ; channel : Yojson.Safe.t
   }
 [@@deriving yojson]
 
-type tool_failure =
-  { effect_disposition : string
-  ; class_ : string
-  ; message : string
-  ; explicit_data : Yojson.Safe.t option
-  ; metadata : Yojson.Safe.t option
-  ; tool_name : string
-  ; duration_ms : float
+(** What an approval that the call asks for is recorded with. *)
+type gate_context =
+  { turn_id : int option
+  ; origin : Yojson.Safe.t
+  ; snapshot : Yojson.Safe.t
   }
-[@@deriving yojson]
-
-type tool_result =
-  | Tool_completed of tool_output
-  | Tool_deferred of tool_output
-  | Tool_failed of tool_failure
 [@@deriving yojson]
 
 (** What the server does for a Keeper process. The Keeper is the one the
     connection belongs to, so a call never names it. *)
 type server_call =
-  | Board_tool of
-      { board_name : string
+  | Keeper_tool of
+      { descriptor_id : string
+      ; args : Yojson.Safe.t
       ; turn_ref : string option
+      ; continuation_channel : Yojson.Safe.t option
       ; result_projection : result_projection
-      ; args : Yojson.Safe.t
+      ; gate_context : gate_context option
+      ; gate_grant : gate_grant option
       }
-  | Registered_tool of
-      { name : string
-      ; args : Yojson.Safe.t
-      }
-      (** A tool the server's tool registry dispatches by its name. *)
-
-and result_projection =
-  | Store_above of int
-  | Inline_up_to of int
 [@@deriving yojson]
 
 type call_answer =
-  | Answered of tool_result
+  | Answered of Yojson.Safe.t
   | Call_refused of string  (** Nothing ran. *)
   | Outcome_unknown
       (** The server that started the call stopped before it recorded an end.
@@ -294,6 +280,44 @@ type board_answer =
   | Readable
   | Not_read of board_read_error
   | Read_failed of string  (** The read raised. *)
+[@@deriving yojson]
+
+(** What this Keeper's Memory writer shows. *)
+type memory_view =
+  { turn_log : string
+  ; turn_log_offset : int
+  ; covers_through : Yojson.Safe.t
+  ; covered : Yojson.Safe.t
+  ; working_state : string option
+  }
+[@@deriving yojson]
+
+type memory_stop =
+  | Log_diverged of
+      { expected : string
+      ; observed : string
+      }
+  | Memory_unreadable
+  | Log_unreadable
+  | Store_unwritable
+  | Raised of string
+[@@deriving yojson]
+
+type memory_answer =
+  | Memory_view of memory_view
+  | Memory_booting
+  | Memory_stopped of memory_stop
+  | No_memory_writer
+[@@deriving yojson]
+
+type server_read =
+  | Board of board_read
+  | Memory  (** How far this Keeper's turns are read, and what it was doing. *)
+[@@deriving yojson]
+
+type read_answer =
+  | Board_answer of board_answer
+  | Memory_answer of memory_answer
 [@@deriving yojson]
 
 type turn_lane =
@@ -370,9 +394,9 @@ type to_keeper =
       { call_id : call_id
       ; answer : call_answer
       }
-  | Board_answer of
+  | Read_answer of
       { read_id : read_id
-      ; answer : board_answer
+      ; answer : read_answer
       }
   | Lending of Keeper_process_lending_wire.to_keeper
   | Stop
@@ -416,10 +440,12 @@ type to_server =
       ; call : server_call
       }
   | Lending of Keeper_process_lending_wire.to_server
-  | Read_board of
+  | Read of
       { read_id : read_id
-      ; read : board_read
+      ; read : server_read
       }
+  | Memory_asked_soon  (** Its writer may open its store. *)
+  | Memory_turn_closed  (** A turn ended in the Keeper's turn log. *)
   | Call_settled of { call_id : call_id }
       (** The answer is where the process or the next one finds it, so nobody
           asks for this call again and the server drops its record. *)

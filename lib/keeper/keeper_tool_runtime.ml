@@ -271,7 +271,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
-let handle_in_process ctx descriptor args =
+let handle_here ctx descriptor args =
   let name = descriptor.Keeper_tool_descriptor.internal_name in
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_lane_addon export ->
@@ -347,28 +347,6 @@ let handle_in_process ctx descriptor args =
          ~inline_ceiling_bytes:(fun () ->
             Tool_output.inline_ceiling_bytes (result_projection_for ctx descriptor))
          ~args ())
-  | Tool_artifact_draft ->
-    Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~keeper:ctx.meta.name ~args ())
-  | Tool_artifact_publish ->
-    Some (Keeper_artifact_publish.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~author:ctx.meta.name ~args)
-  | Tool_skill_publish ->
-    Some
-      (Keeper_skill_publish.handle
-         ~capability_surface:(Some ctx.capability_surface)
-         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
-         ~config:ctx.config
-         ~keeper_name:ctx.meta.name
-         ~args)
-  | Tool_skill_update ->
-    Some
-      (Keeper_skill_update.handle
-         ~capability_surface:(Some ctx.capability_surface)
-         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
-         ~config:ctx.config
-         ~keeper_name:ctx.meta.name
-         ~args)
   | Tool_workspace_memory_read ->
     Some
       (Keeper_workspace_memory_read.handle ~keeper_name:ctx.meta.name
@@ -386,32 +364,8 @@ let handle_in_process ctx descriptor args =
          ~ctx_work:ctx.ctx_work
          ~args
          ())
-  | Tool_memory_retract ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_memory_retract_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~args)
-  | Tool_memory_write ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_memory_write_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~args)
-  | Tool_constitution_write ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_constitution_write_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~args)
   | Tool_constitution_read ->
     Some (Keeper_tool_constitution_runtime.read_with_outcome ~config:ctx.config)
-  | Tool_constitution_remove ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_constitution_remove_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~args)
   | Tool_wiki_search ->
     Some
       (Keeper_tool_in_process_runtime.handle_wiki_search_with_outcome
@@ -490,57 +444,7 @@ let handle_in_process ctx descriptor args =
          ~name
          ~args
          ())
-  | Tool_task_dispatch ->
-    Some
-      (Keeper_tool_task_runtime.handle_keeper_task_tool_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
-  | Tool_board_dispatch ->
-    Some
-      (Keeper_tool_board_runtime.handle_board_tool_with_outcome
-         ~meta:ctx.meta
-         ~invocation:ctx.invocation
-         ~turn_ref:ctx.turn_ref
-         ~result_projection:(result_projection_for ctx descriptor)
-         ~name
-         ~args)
-  | Tool_masc_task_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_task_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
-  | Tool_masc_plan_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_plan_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
-  | Tool_masc_run_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_run_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
-  | Tool_masc_agent_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_agent_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
-  | Tool_masc_workspace_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_workspace_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
+  (* A question to a person; the others of this handler are the server's. *)
   | Tool_masc_misc_dispatch ->
     Some
       (Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome
@@ -575,34 +479,11 @@ let handle_in_process ctx descriptor args =
          ?gate_grant:ctx.gate_grant
          ~args
          ())
-  | Tool_browser_tabs ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_tabs_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_read ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_read_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_session ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_session_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_goto ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_goto_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_act ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_act_with_outcome
-      ~turn_sandbox_factory:ctx.turn_sandbox_factory ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_interact ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_interact_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_masc_agent_timeline_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_agent_timeline_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args)
   | Tool_keeper_fork_dispatch ->
     Some (Keeper_fork_tool.handle ~config:ctx.config ~meta:ctx.meta
       ~continuation_channel:ctx.continuation_channel
       ~source_context:ctx.source_context ~tool_use_id:ctx.tool_use_id
       ~turn_ref:ctx.turn_ref ~trace_id:ctx.trace_id ~name ~args)
-  | Tool_keeper_check_dispatch ->
-    Some (Keeper_check_run_tool.handle ~config:ctx.config ~meta:ctx.meta
-      ~continuation_channel:ctx.continuation_channel ~name ~args)
   | Tool_keeper_code_query_dispatch ->
     Some
       (Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
@@ -622,34 +503,6 @@ let handle_in_process ctx descriptor args =
          ~meta:ctx.meta
          ~execution_scope:ctx.execution_scope
          ~args)
-  | Tool_masc_schedule_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_schedule_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~result_projection:(result_projection_for ctx descriptor)
-         ?continuation_channel:ctx.continuation_channel
-         ?turn_ref:ctx.turn_ref
-         ~name
-         ~args
-         ())
-  | Tool_masc_keeper_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_keeper_with_outcome
-         ~publication_recovery_provider:ctx.publication_recovery.provider
-         ?sw:ctx.sw
-         ?clock:ctx.clock
-         ?proc_mgr:ctx.proc_mgr
-         ?net:ctx.net
-         ?mcp_session_id:ctx.mcp_session_id
-         ?continuation_channel:ctx.continuation_channel
-         ?gate_context:ctx.gate_context
-         ?gate_grant:ctx.gate_grant
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ~name
-         ~args
-         ())
   | Tool_masc_file_dispatch ->
     (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다. *)
     Some
@@ -658,13 +511,6 @@ let handle_in_process ctx descriptor args =
            (Runtime_account_access.keeper_tool_request ~keeper_name:ctx.meta.name)
          ~name
          ())
-  | Tool_masc_wiki_dispatch ->
-    Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
-      ~config:ctx.config
-      ~keeper_name:ctx.meta.name
-      ~invocation:ctx.invocation
-      ~name
-      ~args
   | Tool_read_image ->
     Some (Keeper_image_read.handle
       ?turn_sandbox_factory:ctx.turn_sandbox_factory
@@ -710,7 +556,59 @@ let handle_in_process ctx descriptor args =
   | Tool_read_file
   | Tool_edit_file
   | Tool_write_file
-  | Tool_ide_annotate -> None
+  | Tool_ide_annotate
+  | Tool_artifact_draft
+  | Tool_artifact_publish
+  | Tool_skill_publish
+  | Tool_skill_update
+  | Tool_memory_retract
+  | Tool_memory_write
+  | Tool_constitution_write
+  | Tool_constitution_remove
+  | Tool_task_dispatch
+  | Tool_board_dispatch
+  | Tool_masc_task_dispatch
+  | Tool_masc_plan_dispatch
+  | Tool_masc_run_dispatch
+  | Tool_masc_agent_dispatch
+  | Tool_masc_workspace_dispatch
+  | Tool_browser_tabs
+  | Tool_browser_read
+  | Tool_browser_session
+  | Tool_browser_goto
+  | Tool_browser_act
+  | Tool_browser_interact
+  | Tool_masc_agent_timeline_dispatch
+  | Tool_keeper_check_dispatch
+  | Tool_masc_schedule_dispatch
+  | Tool_masc_keeper_dispatch
+  | Tool_masc_wiki_dispatch -> None
+;;
+
+let handle_in_process ctx descriptor args =
+  match Keeper_server_tool.of_descriptor descriptor with
+  | None -> handle_here ctx descriptor args
+  | Some tool ->
+    Some
+      (Keeper_server_tool.handle
+         ~invocation:ctx.invocation
+         { sw = ctx.sw
+         ; clock = ctx.clock
+         ; proc_mgr = ctx.proc_mgr
+         ; net = ctx.net
+         ; publication_recovery_provider = ctx.publication_recovery.provider
+         ; turn_sandbox_factory = ctx.turn_sandbox_factory
+         }
+         ~config:ctx.config
+         ~meta:ctx.meta
+         { continuation_channel = ctx.continuation_channel
+         ; turn_ref = ctx.turn_ref
+         ; result_projection = result_projection_for ctx descriptor
+         ; gate_context = ctx.gate_context
+         ; gate_grant = ctx.gate_grant
+         }
+         tool
+         ~args)
 ;;
 
 let session_record_unwritten ~descriptor ~effect_disposition detail =

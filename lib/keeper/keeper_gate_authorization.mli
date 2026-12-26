@@ -64,6 +64,16 @@ type cycle_grant_take_result =
 val cycle_grant_of_resolution :
   Keeper_event_queue.hitl_resolution -> cycle_grant option
 
+(** The grant of an approval that another process read. The Gate journal says
+    whether it is still unspent, so making it twice authorizes nothing twice. *)
+val cycle_grant_of_approval :
+  approval_id:string -> channel:Keeper_continuation_channel.t -> cycle_grant
+
+(** What {!cycle_grant_of_approval} takes. [None] when nothing of it is left to
+    spend here, or when it was already spent for one run of this process. *)
+val approval_of_cycle_grant :
+  cycle_grant -> (string * Keeper_continuation_channel.t) option
+
 val take_matching_cycle_grant : cycle_grant -> request -> cycle_grant_take_result
 
 val start_exempt :

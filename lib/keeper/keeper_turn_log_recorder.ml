@@ -100,8 +100,8 @@ let tell_writer place lines =
   if List.exists ends_a_unit lines
   then
     Option.iter
-      (fun writers -> Librarian_writers.turn_closed writers place.keeper_name)
-      (Keeper_memory_writers.find ~base_path:place.base_path)
+      (fun (writers : Keeper_memory_writers.for_turns) -> writers.turn_closed place.keeper_name)
+      (Keeper_memory_writers.for_turns ~base_path:place.base_path)
 ;;
 
 let log_path place =

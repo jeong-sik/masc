@@ -36,6 +36,25 @@ val find : base_path:string -> Librarian_writers.t option
 (** The table {!start} made for the workspace. [None]: this process started
     none for it. Can be called from any domain. *)
 
+(** What a Keeper's turn asks of its writer, by the Keeper's name
+    ({!Librarian_writers}). *)
+type for_turns =
+  { prepare_view : string -> unit
+  ; view :
+      string
+      -> ( Librarian_writer.view
+         , [ `Booting | `Stopped of Librarian_store.stop | `No_writer ] )
+         result
+  ; turn_closed : string -> unit
+  }
+
+val for_turns : base_path:string -> for_turns option
+(** The workspace's writers: this process's table, or the server's in a Keeper's
+    own process. [None]: this process reaches none. *)
+
+val ask_the_server : for_turns -> unit
+(** Said once by a Keeper's own process, before the first turn. *)
+
 type binding = private
   { keepers_dir : string
   ; table : Librarian_writers.t option

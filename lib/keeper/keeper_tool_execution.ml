@@ -323,3 +323,127 @@ let of_tool_result
     ; read_writers = None
     }
 ;;
+
+module Blocks = Llm_provider.Api_common
+
+type sent_deferral =
+  | Generic
+  | External_effect of { approval_id : string option }
+[@@deriving yojson]
+
+type sent_disposition =
+  | Completed
+  | Deferred of sent_deferral
+  | Failed of string
+[@@deriving yojson]
+
+type sent =
+  { raw_output : string
+  ; data : Yojson.Safe.t option
+  ; content_blocks : Yojson.Safe.t list option
+  ; metadata : Yojson.Safe.t option
+  ; disposition : sent_disposition
+  ; failure_effect_disposition : string
+  ; retained_artifacts : Yojson.Safe.t list
+  ; model_artifact : Yojson.Safe.t option
+  ; made_attachments : string list
+  ; read_writers : Yojson.Safe.t list option
+  }
+[@@deriving yojson]
+
+let to_yojson (t : t) =
+  match t.file_change_evidence, t.file_target, t.terminal_effect_receipt with
+  | Some _, _, _ | _, Some _, _ -> Error "the result of a filesystem Tool"
+  | None, None, Some _ -> Error "a result that ends the turn"
+  | None, None, None ->
+    let disposition =
+      match t.disposition, t.deferred_kind with
+      | Tool_result.Completed (), (None | Some _) -> Completed
+      | Tool_result.Deferred (), Some (External_effect_deferred { approval_id }) ->
+        Deferred (External_effect { approval_id })
+      | Tool_result.Deferred (), (None | Some Generic_deferred) -> Deferred Generic
+      | Tool_result.Failed class_, (None | Some _) ->
+        Failed (Tool_result.tool_failure_class_to_string class_)
+    in
+    let artifact = Tool_output.normalized_artifact_ref_to_json in
+    Ok
+      (sent_to_yojson
+         { raw_output = t.raw_output
+         ; data = t.data
+         ; content_blocks = Option.map (List.map Blocks.content_block_to_json) t.content_blocks
+         ; metadata = t.metadata
+         ; disposition
+         ; failure_effect_disposition =
+             Tool_result.failure_effect_disposition_to_string t.failure_effect_disposition
+         ; retained_artifacts = List.map artifact t.retained_artifacts
+         ; model_artifact = Option.map artifact t.model_artifact
+         ; made_attachments = t.made_attachments
+         ; read_writers =
+             Option.map (List.map Outside_text_writer.identity_to_json) t.read_writers
+         })
+;;
+
+let artifact_of_json json =
+  match Tool_output.normalized_artifact_ref_of_json json with
+  | Decoded_normalized_artifact_ref artifact -> Ok artifact
+  | Not_normalized_artifact_ref -> Error "not an artifact reference"
+  | Invalid_normalized_artifact_ref { detail } -> Error detail
+;;
+
+let block_of_json json =
+  Blocks.content_block_of_json_result json
+  |> Result.map_error Blocks.content_block_decode_error_to_string
+;;
+
+let of_yojson json =
+  let open Result.Syntax in
+  let rec all decode = function
+    | [] -> Ok []
+    | item :: rest ->
+      let* item = decode item in
+      let+ rest = all decode rest in
+      item :: rest
+  in
+  let optional decode = function
+    | None -> Ok None
+    | Some value -> Result.map Option.some (decode value)
+  in
+  let* sent = sent_of_yojson json in
+  let* disposition, deferred_kind =
+    match sent.disposition with
+    | Completed -> Ok (Tool_result.Completed (), None)
+    | Deferred Generic -> Ok (Tool_result.Deferred (), Some Generic_deferred)
+    | Deferred (External_effect { approval_id }) ->
+      Ok (Tool_result.Deferred (), Some (External_effect_deferred { approval_id }))
+    | Failed class_ ->
+      (match Tool_result.tool_failure_class_of_string class_ with
+       | Some class_ -> Ok (Tool_result.Failed class_, None)
+       | None -> Error (Printf.sprintf "%S is no failure class" class_))
+  in
+  let* failure_effect_disposition =
+    Tool_result.failure_effect_disposition_of_string sent.failure_effect_disposition
+    |> Option.to_result
+         ~none:(Printf.sprintf "%S is no effect disposition" sent.failure_effect_disposition)
+  in
+  let* content_blocks = optional (all block_of_json) sent.content_blocks in
+  let* retained_artifacts = all artifact_of_json sent.retained_artifacts in
+  let* model_artifact = optional artifact_of_json sent.model_artifact in
+  let+ read_writers = optional (all Outside_text_writer.identity_of_json) sent.read_writers in
+  ({ retained_artifacts
+   ; model_artifact
+   ; raw_output = sent.raw_output
+   ; data = sent.data
+   ; content_blocks
+   ; metadata = sent.metadata
+   ; failure_effect_disposition
+   ; disposition
+   ; deferred_kind
+   ; terminal_effect_receipt = None
+   ; file_change_evidence = None
+   ; file_target = None
+   ; made_attachments = sent.made_attachments
+   ; already_observed_by = None
+   ; read_writers
+   }
+   : t)
+;;

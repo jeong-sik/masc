@@ -37,7 +37,7 @@ let test_wiki () =
     | _ -> fail "missing Wiki descriptor" in
   let calls = ref 0 and decisions = ref [] and reject = ref false in
   Keeper_tool_shared_runtime.tag_dispatch_fn :=
-    (fun ~config ~keeper_name ~agent_name ~invocation:_ ~tag ~name ~args ->
+    (fun ~config ~keeper_name ~agent_name ~tag ~name ~args ->
        check bool "wiki tag" true (tag = Tool_dispatch.Mod_wiki);
        incr calls;
        Keeper_tag_dispatch.dispatch ~config ~keeper_name ~agent_name ~tag ~name ~args);
@@ -140,7 +140,7 @@ let test_wiki () =
   decisions := [];
   let deferred_data = `Assoc ["receipt", `String "waiting"] in
   Keeper_tool_shared_runtime.tag_dispatch_fn :=
-    (fun ~config:_ ~keeper_name:_ ~agent_name:_ ~invocation:_ ~tag:_ ~name ~args:_ ->
+    (fun ~config:_ ~keeper_name:_ ~agent_name:_ ~tag:_ ~name ~args:_ ->
       Some (Tool_result.make_deferred ~tool_name:name ~start_time:(Tool_timing.start ())
               ~data:deferred_data ()));
   let before = Sse.current_id () in

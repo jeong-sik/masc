@@ -1244,7 +1244,7 @@ let execute_registered_probe ~fixture ~name ~make_result =
   with_exec_fixture fixture
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
     match
-      Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome ~invocation:None
+      Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
         ~config
         ~keeper_name:meta.name
         ~name
@@ -1322,7 +1322,7 @@ let test_registered_tool_dispatch_without_masc_prefix () =
   with_exec_fixture "keeper_tool_dispatch_registered_dispatch"
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       match
-        Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome ~invocation:None
+        Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
           ~config
           ~keeper_name:meta.name
           ~name:registered_dispatch_probe_tool
@@ -1341,7 +1341,7 @@ let test_registered_dispatch_preserves_workflow_failure_class () =
   with_exec_fixture "keeper_tool_dispatch_registered_workflow_rejection"
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       match
-        Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome ~invocation:None
+        Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
           ~config
           ~keeper_name:meta.name
           ~name:workflow_rejection_probe_tool

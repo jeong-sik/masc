@@ -22,7 +22,7 @@ type t =
   ; own_run : string  (** Of the calls that no journal holds. *)
   ; mutable last : int
   ; calls : (Wire.call_id, Wire.call_answer unanswered) Hashtbl.t
-  ; reads : (Wire.read_id, Wire.board_answer unanswered) Hashtbl.t
+  ; reads : (Wire.read_id, Wire.read_answer unanswered) Hashtbl.t
   ; unsettled : (Wire.call_id, unit) Hashtbl.t
         (** Journaled calls whose record the server is to keep: the journal does
             not hold their result yet. *)
@@ -105,10 +105,9 @@ let cut_calls t =
     t.unsettled []
 ;;
 
-let read_board t read =
+let read t read =
   let read_id = next t in
-  wait_for_answer t t.reads read_id ~forgotten:Fun.id
-    ~message:(Wire.Read_board { read_id; read })
+  wait_for_answer t t.reads read_id ~forgotten:Fun.id ~message:(Wire.Read { read_id; read })
 ;;
 
 let take_answer questions id answer =
@@ -118,7 +117,7 @@ let take_answer questions id answer =
 ;;
 
 let answered t ~call_id answer = take_answer t.calls call_id answer
-let board_read t ~read_id answer = take_answer t.reads read_id answer
+let was_read t ~read_id answer = take_answer t.reads read_id answer
 
 (* The Keeper may still be starting, on a message this connection brings, so
    [hello] waits beside the reader. Nothing after it suspends. *)

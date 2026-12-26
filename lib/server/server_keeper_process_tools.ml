@@ -1,123 +1,107 @@
 open Result.Syntax
 module Wire = Keeper_process_wire
-module Blocks = Llm_provider.Api_common
+module Tool = Keeper_server_tool
+module Channel = Keeper_continuation_channel
 
-let projection_to_wire : Tool_output.model_projection -> Wire.result_projection = function
-  | Store_above { threshold_bytes } -> Store_above threshold_bytes
-  | Inline_up_to { maximum_bytes } -> Inline_up_to maximum_bytes
-;;
-
-let projection_of_wire : Wire.result_projection -> Tool_output.model_projection = function
-  | Store_above threshold_bytes -> Store_above { threshold_bytes }
-  | Inline_up_to maximum_bytes -> Inline_up_to { maximum_bytes }
-;;
-
-let output_to_wire (output : Tool_result.output_payload) : Wire.tool_output =
-  { data = output.data
-  ; retained_artifacts =
-      List.map Tool_output.normalized_artifact_ref_to_json output.retained_artifacts
-  ; content_blocks = Option.map (List.map Blocks.content_block_to_json) output.content_blocks
-  ; metadata = output.metadata
-  ; tool_name = output.tool_name
-  ; duration_ms = output.duration_ms
-  }
-;;
-
-let result_to_wire : Tool_result.result -> Wire.tool_result = function
-  | Completed output -> Tool_completed (output_to_wire output)
-  | Deferred output -> Tool_deferred (output_to_wire output)
-  | Failed failure ->
-    Tool_failed
-      { effect_disposition =
-          Tool_result.failure_effect_disposition_to_string failure.effect_disposition
-      ; class_ = Tool_result.tool_failure_class_to_string failure.class_
-      ; message = failure.message
-      ; explicit_data =
-          (match failure.data_source with
-           | Message_as_data -> None
-           | Explicit_data data -> Some data)
-      ; metadata = failure.metadata
-      ; tool_name = failure.tool_name
-      ; duration_ms = failure.duration_ms
-      }
-;;
-
-let rec all decode = function
-  | [] -> Ok []
-  | item :: rest ->
-    let* item = decode item in
-    let* rest = all decode rest in
-    Ok (item :: rest)
-;;
-
-let artifact_of_wire json =
-  match Tool_output.normalized_artifact_ref_of_json json with
-  | Decoded_normalized_artifact_ref artifact -> Ok artifact
-  | Not_normalized_artifact_ref -> Error "a retained artifact is not an artifact reference"
-  | Invalid_normalized_artifact_ref { detail } -> Error detail
-;;
-
-let output_of_wire (output : Wire.tool_output) =
-  let* retained_artifacts = all artifact_of_wire output.retained_artifacts in
-  let+ content_blocks =
-    match output.content_blocks with
-    | None -> Ok None
-    | Some blocks ->
-      all
-        (fun block ->
-          Blocks.content_block_of_json_result block
-          |> Result.map_error Blocks.content_block_decode_error_to_string)
-        blocks
-      |> Result.map Option.some
+let call_to_wire (call : Tool.call) tool ~args : Wire.server_call =
+  let gate_context =
+    match call.gate_context with
+    | Some context when Tool.passes_a_gate tool ->
+      let ({ turn_id; origin; snapshot } : Keeper_gate.causal_context) = context () in
+      Some
+        ({ turn_id; origin = Keeper_approval_origin.to_yojson origin; snapshot }
+         : Wire.gate_context)
+    | Some _ | None -> None
   in
-  ({ data = output.data
-   ; retained_artifacts
-   ; content_blocks
-   ; metadata = output.metadata
-   ; tool_name = output.tool_name
-   ; duration_ms = output.duration_ms
-   }
-   : Tool_result.output_payload)
+  Keeper_tool
+    { descriptor_id = Tool.id tool
+    ; args
+    ; turn_ref = Option.map Ids.Turn_ref.to_string call.turn_ref
+    ; continuation_channel = Option.map Channel.to_yojson call.continuation_channel
+    ; result_projection =
+        (match call.result_projection with
+         | Store_above { threshold_bytes } -> Store_above threshold_bytes
+         | Inline_up_to { maximum_bytes } -> Inline_up_to maximum_bytes)
+    ; gate_context
+    ; gate_grant =
+        Option.bind call.gate_grant Keeper_gate.approval_of_cycle_grant
+        |> Option.map (fun (approval_id, channel) : Wire.gate_grant ->
+          { approval_id; channel = Channel.to_yojson channel })
+    }
 ;;
 
-let failure_of_wire (failure : Wire.tool_failure) =
-  let* effect_disposition =
-    Tool_result.failure_effect_disposition_of_string failure.effect_disposition
-    |> Option.to_result ~none:("unknown effect disposition " ^ failure.effect_disposition)
-  in
-  let+ class_ =
-    Tool_result.tool_failure_class_of_string failure.class_
-    |> Option.to_result ~none:("unknown failure class " ^ failure.class_)
-  in
-  ({ effect_disposition
-   ; class_
-   ; message = failure.message
-   ; data_source =
-       (match failure.explicit_data with
-        | None -> Message_as_data
-        | Some data -> Explicit_data data)
-   ; metadata = failure.metadata
-   ; tool_name = failure.tool_name
-   ; duration_ms = failure.duration_ms
-   }
-   : Tool_result.failure_payload)
+let optional decode = function
+  | None -> Ok None
+  | Some value -> Result.map Option.some (decode value)
 ;;
 
-let result_of_wire : Wire.tool_result -> (Tool_result.result, string) result = function
-  | Tool_completed output -> Result.map (fun output -> Tool_result.Completed output) (output_of_wire output)
-  | Tool_deferred output -> Result.map (fun output -> Tool_result.Deferred output) (output_of_wire output)
-  | Tool_failed failure -> Result.map (fun failure -> Tool_result.Failed failure) (failure_of_wire failure)
+let turn_ref_of_wire text =
+  Ids.Turn_ref.of_string text
+  |> Option.to_result ~none:(Printf.sprintf "%S names no turn" text)
 ;;
 
-let result_of_answer ~tool_name answer =
-  let failed effect_disposition message =
-    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
-      ~start_time:(Tool_timing.start ()) ~effect_disposition message
+let gate_context_of_wire ({ turn_id; origin; snapshot } : Wire.gate_context) =
+  let+ origin = Keeper_approval_origin.of_yojson origin in
+  fun () : Keeper_gate.causal_context -> { turn_id; origin; snapshot }
+;;
+
+let gate_grant_of_wire ({ approval_id; channel } : Wire.gate_grant) =
+  let+ channel = Channel.of_yojson channel in
+  Keeper_gate.cycle_grant_of_approval ~approval_id ~channel
+;;
+
+let run resources ~config ~keeper_name : Wire.server_call -> Wire.call_answer = function
+  | Keeper_tool
+      { descriptor_id
+      ; args
+      ; turn_ref
+      ; continuation_channel
+      ; result_projection
+      ; gate_context
+      ; gate_grant
+      } ->
+    let asked =
+      let* tool =
+        Tool.find descriptor_id
+        |> Option.to_result ~none:(Printf.sprintf "the server runs no tool %S" descriptor_id)
+      in
+      let* turn_ref = optional turn_ref_of_wire turn_ref in
+      let* continuation_channel = optional Channel.of_yojson continuation_channel in
+      let* gate_context = optional gate_context_of_wire gate_context in
+      let* gate_grant = optional gate_grant_of_wire gate_grant in
+      let+ meta =
+        Keeper_meta_store.read_effective_meta config keeper_name
+        |> Fun.flip Result.bind (Option.to_result ~none:"the Keeper has no meta")
+      in
+      let result_projection : Tool_output.model_projection =
+        match result_projection with
+        | Store_above threshold_bytes -> Store_above { threshold_bytes }
+        | Inline_up_to maximum_bytes -> Inline_up_to { maximum_bytes }
+      in
+      ( tool
+      , meta
+      , ({ continuation_channel; turn_ref; result_projection; gate_context; gate_grant }
+         : Tool.call) )
+    in
+    (match asked with
+     | Error detail -> Call_refused detail
+     | Ok (tool, meta, call) ->
+       (match Keeper_tool_execution.to_yojson (Tool.run resources ~config ~meta call tool ~args) with
+        | Ok execution -> Answered execution
+        | Error detail ->
+          Log.Server.error "keeper process %s: %s answered with %s" keeper_name (Tool.name tool)
+            detail;
+          Outcome_unknown))
+;;
+
+let execution_of_answer : Wire.call_answer -> Keeper_tool_execution.t =
+  let failed effect_disposition detail =
+    Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure ~effect_disposition detail
   in
-  match (answer : Wire.call_answer) with
-  | Answered result ->
-    (match result_of_wire result with
-     | Ok result -> result
+  function
+  | Answered execution ->
+    (match Keeper_tool_execution.of_yojson execution with
+     | Ok execution -> execution
      | Error detail ->
        failed Tool_result.Effect_outcome_unknown
          ("The server ran the tool, and its result did not decode: " ^ detail))

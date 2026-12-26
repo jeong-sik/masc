@@ -1091,13 +1091,13 @@ let test_board_post_records_only_the_admitted_turn_origin () =
     "content", `String "Board origin coverage";
     "origin", `Assoc [ "turn_ref", `String "invented#99" ];
   ] in
-  let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~invocation:None
+  let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome
       ~meta ~turn_ref:(Some turn_ref) ~result_projection:Tool_output.default_model_projection
       ~name:"masc_board_post" ~args in
   let persisted = stored_post_json (parse_create_response_json result.raw_output) in
   Alcotest.(check string) "post carries the admitted turn" (Ids.Turn_ref.to_string turn_ref)
     Yojson.Safe.Util.(persisted |> member "origin" |> member "turn_ref" |> to_string);
-  let without_turn = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~invocation:None
+  let without_turn = Keeper_tool_board_runtime.handle_board_tool_with_outcome
       ~meta ~turn_ref:None ~result_projection:Tool_output.default_model_projection
       ~name:"masc_board_post" ~args in
   let keeper_post = stored_post_json (parse_create_response_json without_turn.raw_output) in
@@ -3185,7 +3185,7 @@ let test_keeper_board_read_pages_by_the_projection_it_is_given () =
   let keeper_meta = make_keeper_meta ~name:"thread-reader-keeper" () in
   let read result_projection =
     let execution =
-      Keeper_tool_board_runtime.handle_board_tool_with_outcome ~invocation:None ~turn_ref:None
+      Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
         ~meta:keeper_meta
         ~result_projection
         ~name:"masc_board_post_get"
@@ -3783,7 +3783,7 @@ let test_reaction_evidence_preserves_parent_and_removal () =
     | Error error -> Alcotest.fail (Board.show_board_error error) in
   let meta = make_keeper_meta ~name:"reaction-evidence-keeper" () in
   List.iter (fun expected_reacted ->
-    let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~invocation:None ~turn_ref:None
+    let result = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
         ~meta ~result_projection:Tool_output.default_model_projection
         ~name:"masc_board_reaction"
         ~args:(make_args [ "target_type", `String "comment"; "target_id", `String comment_id
@@ -4287,7 +4287,7 @@ let test_direct_tool_readers_cannot_be_supplied_in_arguments () =
   let args = make_args ["post_id", `String post_id; "viewer", `String "direct-team"] in
   let stranger = make_keeper_meta ~name:"stranger" () in
   let target = { (make_keeper_meta ~name:"recipient" ()) with mention_targets = ["DIRECT-TEAM"] } in
-  let call meta name args = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~invocation:None ~turn_ref:None
+  let call meta name args = Keeper_tool_board_runtime.handle_board_tool_with_outcome ~turn_ref:None
     ~meta ~result_projection:Tool_output.default_model_projection ~name ~args in
   let denied = call stranger "masc_board_post_get" args in
   Alcotest.(check bool) "forged viewer cannot authorize a Keeper read" true

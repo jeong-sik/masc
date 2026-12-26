@@ -157,6 +157,32 @@ let find ~base_path =
   Option.map (fun entry -> entry.writers) (By_workspace.find_opt (workspace_key ~base_path) (Atomic.get tables))
 ;;
 
+type for_turns =
+  { prepare_view : string -> unit
+  ; view :
+      string
+      -> ( Librarian_writer.view
+         , [ `Booting | `Stopped of Librarian_store.stop | `No_writer ] )
+         result
+  ; turn_closed : string -> unit
+  }
+
+let the_server = Atomic.make None
+let ask_the_server writers = Atomic.set the_server (Some writers)
+
+let for_turns ~base_path =
+  match Atomic.get the_server with
+  | Some _ as writers -> writers
+  | None ->
+    Option.map
+      (fun table ->
+         { prepare_view = Librarian_writers.prepare_view table
+         ; view = Librarian_writers.view table
+         ; turn_closed = Librarian_writers.turn_closed table
+         })
+      (find ~base_path)
+;;
+
 let registered ~base_path =
   List.map
     (fun (entry : Keeper_registry.registry_entry) -> entry.name)

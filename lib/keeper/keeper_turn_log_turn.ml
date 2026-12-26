@@ -30,8 +30,8 @@ let prepare_memory_read turn =
   | Writer.Not_recorded -> ()
   | Writer.Recorded _ ->
     let { Recorder.base_path; keeper_name; _ } = turn.place in
-    let prepare writers = Librarian_writers.prepare_view writers keeper_name in
-    (try Option.iter prepare (Keeper_memory_writers.find ~base_path) with
+    let prepare (writers : Keeper_memory_writers.for_turns) = writers.prepare_view keeper_name in
+    (try Option.iter prepare (Keeper_memory_writers.for_turns ~base_path) with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn when Keeper_registry_types.is_operator_interrupt exn -> raise exn
      | exn ->

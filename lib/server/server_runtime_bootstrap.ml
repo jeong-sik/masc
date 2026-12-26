@@ -976,7 +976,11 @@ let fixed_domains () =
    left some running: a Keeper that is to run in one goes on, and the owners,
    the repairs and the autoboot of this server leave it to its process. The
    others are asked to end, and are opened here when they have. *)
-let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) =
+let adopt_keeper_processes ~sw ~clock ~net ~lending state =
+  let config = Mcp_server.workspace_config state in
+  let publication_recovery_provider =
+    Mcp_server.publication_recovery_availability_provider state
+  in
   let executable = Build_identity.resolved_executable_path in
   let base_path = config.base_path in
   (* No lane is registered for it, so nothing would speak to its process. *)
@@ -986,7 +990,8 @@ let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) 
     | Error _ -> true
   in
   let end_all_but ~keep =
-    Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep
+    Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending
+      ~publication_recovery_provider ~keep
       ~ended:(fun keeper_name ->
       let keeper_names = [ keeper_name ] in
       ignore
@@ -1000,7 +1005,8 @@ let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) 
         (Keeper_owner_registry.open_here ~base_path ~keeper_name))
   in
   Fs_compat.keep_removed (Common.masc_dir_from_base_path ~base_path);
-  Server_keeper_process_host.install ~clock ~net ~executable ~lending ~end_all_but;
+  Server_keeper_process_host.install ~clock ~net ~executable ~lending
+    ~publication_recovery_provider ~end_all_but;
   end_all_but ~keep:(fun keeper_name ->
     Option.is_some (Keeper_own_process.host_for ~keeper_name)
     && Option.is_none (Keeper_runtime.autoboot_exclusion_reason config keeper_name)
@@ -1324,7 +1330,7 @@ let initialize_owner_state_blocking
      gateway has loaded its app files. Wait only on the Slack reply path. *)
   Slack_apps.begin_keeper_app_load ();
   Startup_progress.enter Startup_progress.Installing_keeper_owners;
-  adopt_keeper_processes ~sw ~clock ~net ~lending (Mcp_server.workspace_config state);
+  adopt_keeper_processes ~sw ~clock ~net ~lending state;
   (* Shutdown admission restore below is mailbox-linearized by the Keeper
      Owner. Install the inventory before persistence preparation so a durable
      shutdown fence can be restored on a real process restart. The operation

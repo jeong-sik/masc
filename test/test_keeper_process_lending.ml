@@ -164,7 +164,7 @@ let play ~base_path ~keeper_name =
             | Pause_observed_turn _ | Pause_running_operation _ | Wake_operation_drain
             | Apply_meta _ )
         }
-    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Board_answer _ -> ()
+    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Read_answer _ -> ()
   in
   (* As a [masc] ends without its workspace. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -267,7 +267,9 @@ let serve ~base_path =
         |> Keeper_meta_store.replace_snapshot config
         |> get Fun.id;
       let host =
-        Host.create ~executable ~config ~lending ~keeper_name:keeper ~observed:ignore
+        Host.create ~executable ~config ~lending
+          ~publication_recovery_provider:Keeper_publication_recovery_availability.non_runtime_provider
+          ~keeper_name:keeper ~observed:ignore
           ~meta_committed:Fun.id
       in
       Host.start host ~sw ~clock ~net;

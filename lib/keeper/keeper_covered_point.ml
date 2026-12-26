@@ -269,10 +269,10 @@ let of_view
 ;;
 
 let read ~(config : Workspace.config) ~keeper_name ~trace_id ~openings =
-  match Keeper_memory_writers.find ~base_path:config.base_path with
+  match Keeper_memory_writers.for_turns ~base_path:config.base_path with
   | None -> Error `Writers_not_started
   | Some writers ->
-    (match Librarian_writers.view writers keeper_name with
+    (match writers.view keeper_name with
      | Ok view ->
        let turns_path =
          Store.path_for_keepers_dir

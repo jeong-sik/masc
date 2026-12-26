@@ -240,7 +240,9 @@ let lend (config : Workspace.config) server = Lending.start ~sw:server ~base_pat
 
 let start { config; clock; net } ~executable ~server keeper_name =
   let host =
-    Host.create ~executable ~config ~lending:(lend config server) ~keeper_name ~observed:ignore ~meta_committed:Fun.id
+    Host.create ~executable ~config ~lending:(lend config server)
+      ~publication_recovery_provider:Keeper_publication_recovery_availability.non_runtime_provider
+      ~keeper_name ~observed:ignore ~meta_committed:Fun.id
   in
   Host.start host ~sw:server ~clock ~net;
   host
@@ -503,6 +505,7 @@ let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
    Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
    let ended = Eio.Stream.create 1 in
    Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend config server)
+     ~publication_recovery_provider:Keeper_publication_recovery_availability.non_runtime_provider
      ~keep:(String.equal cut)
      ~ended:(Eio.Stream.add ended);
    Alcotest.(check string) "the one that is no Keeper's is ended" gone (Eio.Stream.take ended);
@@ -563,18 +566,23 @@ let play ~base_path ~keeper_name =
       ; projection
       ; lending = { held = []; wanted = []; standings = [] }
       } in
-  let post ~author title : Wire.server_call =
-    Board_tool
-      { board_name = board_post
+  let tool ~descriptor_id args : Wire.server_call =
+    Keeper_tool
+      { descriptor_id
+      ; args
       ; turn_ref = None
+      ; continuation_channel = None
       ; result_projection = Store_above 100_000
-      ; args =
-          `Assoc [ "title", `String title; "content", `String title; "author", `String author ]
+      ; gate_context = None
+      ; gate_grant = None
       }
   in
-  let unknown_tool size : Wire.server_call =
-    Registered_tool { name = String.make size 'x'; args = `Null }
+  let post ~author title =
+    let descriptor = List.hd (Keeper_tool_descriptor.descriptors_for_internal board_post) in
+    tool ~descriptor_id:descriptor.id
+      (`Assoc [ "title", `String title; "content", `String title; "author", `String author ])
   in
+  let unknown_tool size = tool ~descriptor_id:(String.make size 'x') `Null in
   let by_hand run =
     Eio.Net.accept_fork ~sw listening ~on_error:raise (fun flow _ ->
       match Channel.greet flow with
@@ -594,7 +602,7 @@ let play ~base_path ~keeper_name =
     let receive : Wire.to_keeper -> unit = function
       | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
       | Stop -> exit 0
-      | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Board_answer _ | Lending _ -> ()
+      | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Read_answer _ | Lending _ -> ()
     in
     let hello () =
       started link;

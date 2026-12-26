@@ -57,11 +57,11 @@ val answered
   -> Keeper_process_wire.call_answer
   -> unit
 
-val read_board : t -> Keeper_process_wire.board_read -> Keeper_process_wire.board_answer
-(** Read the server's Board, and wait for the answer across reconnects. *)
+val read : t -> Keeper_process_wire.server_read -> Keeper_process_wire.read_answer
+(** Read what the server holds, and wait for the answer across reconnects. *)
 
-val board_read
+val was_read
   :  t
   -> read_id:Keeper_process_wire.read_id
-  -> Keeper_process_wire.board_answer
+  -> Keeper_process_wire.read_answer
   -> unit

@@ -11,6 +11,7 @@ val install
   -> net:_ Eio.Net.t
   -> executable:string
   -> lending:Server_keeper_lending.t
+  -> publication_recovery_provider:Keeper_publication_recovery_availability.provider
   -> end_all_but:(keep:(string -> bool) -> unit)
   -> unit
 (** Make this server the one that runs Keepers in processes
@@ -25,6 +26,7 @@ val end_all_but
   -> executable:string
   -> config:Workspace.config
   -> lending:Server_keeper_lending.t
+  -> publication_recovery_provider:Keeper_publication_recovery_availability.provider
   -> keep:(string -> bool)
   -> ended:(string -> unit)
   -> unit
@@ -40,6 +42,7 @@ val create
   :  executable:string
   -> config:Workspace.config
   -> lending:Server_keeper_lending.t
+  -> publication_recovery_provider:Keeper_publication_recovery_availability.provider
   -> keeper_name:string
   -> observed:(Keeper_own_process.observation -> unit)
   -> meta_committed:(unit -> unit)

@@ -47,6 +47,12 @@
   ../keeper/surface_ref.ml
   ../keeper_chat_operations/keeper_chat_operation.ml
   ../keeper_registry/keeper_state_machine.ml
+  ../keeper/keeper_tool_execution.ml
+  ../keeper/keeper_turn_log_codec.ml
+  ../librarian/librarian_log_codec.ml
+  ../server/server_keeper_process_memory.ml
+  ../keeper_contract/keeper_approval_origin.ml
+  ../outside_text_writer.ml
   ../auth/authz_types.ml
   ../auth/authz_id.ml
   ../auth/authz_body.ml

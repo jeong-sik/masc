@@ -8,7 +8,6 @@
 val handle_registered_tool_with_outcome :
   config:Workspace.config ->
   keeper_name:string ->
-  invocation:Agent_core.Tool_contract.Invocation.t option ->
   name:string ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t option

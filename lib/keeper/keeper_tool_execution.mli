@@ -165,3 +165,12 @@ val of_tool_result
   -> ?already_observed_by:Tool_dispatch.observer_id
   -> Tool_result.result
   -> t
+
+val to_yojson : t -> (Yojson.Safe.t, string) result
+(** What another process needs to answer the call with this result. [Error] for
+    a result that belongs to the process that made it: one of a filesystem Tool
+    ([file_change_evidence], [file_target]) and one that ends the turn
+    ([terminal_effect_receipt]). [already_observed_by] names a registration of
+    this process and is left out. *)
+
+val of_yojson : Yojson.Safe.t -> (t, string) result

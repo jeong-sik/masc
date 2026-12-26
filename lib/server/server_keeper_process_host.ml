@@ -7,6 +7,7 @@ module Paths = Server_keeper_process_paths
 module Socket = Server_keeper_process_socket
 module Calls = Server_keeper_process_calls
 module Tools = Server_keeper_process_tools
+module Memory = Server_keeper_process_memory
 module Lending = Server_keeper_lending
 
 type request =
@@ -60,6 +61,7 @@ type t =
   ; keeper_name : string
   ; executable : string
   ; borrower : Lending.process
+  ; publication_recovery_provider : Keeper_publication_recovery_availability.provider
   ; mutable channel : (Wire.to_keeper, Wire.to_server) Channel.t option
   ; mutable pid : int option
   ; mutable observation : Own.observation option
@@ -207,58 +209,25 @@ let wake t = if Option.is_some t.channel then say t Wake else t.wake_missed <- t
 
 (* {1 What the Keeper asks of the server} *)
 
-let run_board_tool t ~board_name ~turn_ref ~result_projection ~args : Wire.call_answer =
-  let turn_ref =
-    match turn_ref with
-    | None -> Ok None
-    | Some text ->
-      (match Ids.Turn_ref.of_string text with
-       | Some turn_ref -> Ok (Some turn_ref)
-       | None -> Error (Printf.sprintf "%S names no turn" text))
-  in
-  match
-    ( Tool_name.Board_name.of_string board_name
-    , turn_ref
-    , Keeper_meta_store.read_effective_meta t.config t.keeper_name )
-  with
-  | None, _, _ -> Call_refused (Printf.sprintf "%S is no Board tool" board_name)
-  | Some _, Error detail, _ | Some _, Ok _, Error detail -> Call_refused detail
-  | Some _, Ok _, Ok None -> Call_refused "the Keeper has no meta"
-  | Some board_name, Ok turn_ref, Ok (Some meta) ->
-    Answered
-      (Tools.result_to_wire
-         (Keeper_tool_board_runtime.run_on_board ~meta ~invocation:None ~turn_ref
-            ~result_projection:(Tools.projection_of_wire result_projection)
-            board_name args))
+let memory_writers t = Keeper_memory_writers.for_turns ~base_path:t.config.base_path
+
+(* As a turn in the server gives its Tools. What a call starts goes on after its
+   answer, on [sw], which is this Keeper's. *)
+let tool_resources t ~sw : Keeper_server_tool.resources =
+  { sw = Some sw
+  ; clock = Eio_context.get_clock_opt ()
+  ; proc_mgr = Result.to_option (Process_eio.get_proc_mgr ())
+  ; net = Eio_context.get_net_opt ()
+  ; publication_recovery_provider = t.publication_recovery_provider
+  ; turn_sandbox_factory = None
+  }
 ;;
 
-let run_registered_tool t ~name ~args : Wire.call_answer =
-  match
-    ( Tool_dispatch.lookup_tag name
-    , Keeper_meta_store.read_effective_meta t.config t.keeper_name )
-  with
-  | None, _ -> Call_refused (Printf.sprintf "the server registers no tool %S" name)
-  | Some _, Error detail -> Call_refused detail
-  | Some _, Ok None -> Call_refused "the Keeper has no meta"
-  | Some tag, Ok (Some meta) ->
-    (match
-       Keeper_tag_dispatch.dispatch ~config:t.config ~keeper_name:meta.name
-         ~agent_name:(Keeper_tool_shared_runtime.keeper_agent_sender ~meta)
-         ~tag ~name ~args
-     with
-     | Some result -> Answered (Tools.result_to_wire result)
-     | None -> Call_refused (Printf.sprintf "the module of %S does not know it" name))
-;;
-
-let run_call t : Wire.server_call -> Wire.call_answer = function
-  | Board_tool { board_name; turn_ref; result_projection; args } ->
-    run_board_tool t ~board_name ~turn_ref ~result_projection ~args
-  | Registered_tool { name; args } -> run_registered_tool t ~name ~args
-;;
-
-let answer_call t ~calls ~call_id call =
+let answer_call t ~sw ~calls ~call_id call =
   let answer =
-    match run_call t call with
+    match
+      Tools.run (tool_resources t ~sw) ~config:t.config ~keeper_name:t.keeper_name call
+    with
     | answer -> answer
     (* A call the server is stopping under stays recorded as started, which is
        what the next server says of it. *)
@@ -276,7 +245,7 @@ let take_call t ~sw ~calls ~call_id call =
   match Calls.ask calls call_id with
   | Under_way -> ()
   | Known answer -> say t (Call_answer { call_id; answer })
-  | Run_it -> Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
+  | Run_it -> Eio.Fiber.fork ~sw (fun () -> answer_call t ~sw ~calls ~call_id call)
 ;;
 
 (* {1 The conversation} *)
@@ -397,15 +366,32 @@ let take_message t ~sw ~calls channel : Wire.to_server -> unit = function
   | Stimulus_answer { request; outcome } -> take_answer t request (`Stimulus outcome)
   | Owner_answer { request; outcome } -> take_answer t request (`Command outcome)
   | Call_server { call_id; call } -> take_call t ~sw ~calls ~call_id call
-  | Read_board { read_id; read } ->
+  | Read { read_id; read } ->
     Eio.Fiber.fork ~sw (fun () ->
-      let answer =
-        Server_keeper_process_board.answer ~config:t.config ~keeper_name:t.keeper_name read
+      let answer : Wire.read_answer =
+        match read with
+        | Board read ->
+          Board_answer
+            (Server_keeper_process_board.answer ~config:t.config ~keeper_name:t.keeper_name read)
+        | Memory ->
+          Memory_answer
+            (Memory.view_to_wire
+               (Option.fold ~none:(Error `No_writer) ~some:(fun writers ->
+                  writers.Keeper_memory_writers.view t.keeper_name)
+                  (memory_writers t)))
       in
       (* Another connection can be another process's, with numbers of its own. *)
       match t.channel with
-      | Some current when current == channel -> Channel.send channel (Board_answer { read_id; answer })
+      | Some current when current == channel -> Channel.send channel (Read_answer { read_id; answer })
       | Some _ | None -> ())
+  | Memory_asked_soon ->
+    Option.iter
+      (fun writers -> writers.Keeper_memory_writers.prepare_view t.keeper_name)
+      (memory_writers t)
+  | Memory_turn_closed ->
+    Option.iter
+      (fun writers -> writers.Keeper_memory_writers.turn_closed t.keeper_name)
+      (memory_writers t)
   | Call_settled { call_id } -> Calls.settled calls call_id
 ;;
 
@@ -664,13 +650,15 @@ let rec persist t ~server ~clock ~net =
     persist t ~server ~clock ~net
 ;;
 
-let create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed =
+let create ~executable ~config ~lending ~publication_recovery_provider ~keeper_name
+      ~observed ~meta_committed =
   let stop_asked, ask_stop = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
   { config
   ; keeper_name
   ; executable
   ; borrower = Lending.process lending ~keeper_name
+  ; publication_recovery_provider
   ; channel = None
   ; pid = None
   ; observation = None
@@ -689,6 +677,7 @@ let create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed =
 ;;
 
 let start t ~sw ~clock ~net =
+  Fact_cell.another_process_writes ();
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let ending = persist t ~server:sw ~clock ~net in
     Eio.Promise.resolve t.finish ending;
@@ -708,11 +697,14 @@ let stop t =
    the Keeper back. *)
 let leaving : (string * string, unit Eio.Promise.t) Hashtbl.t = Hashtbl.create 8
 
-let install ~clock ~net ~executable ~lending ~end_all_but =
+let install ~clock ~net ~executable ~lending ~publication_recovery_provider ~end_all_but =
   let prepare ~sw ~config ~keeper_name ~observed ~meta_committed : Own.t =
     Option.iter Eio.Promise.await
       (Hashtbl.find_opt leaving (config.Workspace.base_path, keeper_name));
-    let t = create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed in
+    let t =
+      create ~executable ~config ~lending ~publication_recovery_provider ~keeper_name ~observed
+        ~meta_committed
+    in
     let given_back, give_back = Eio.Promise.create () in
     { command = (fun asked -> command t asked)
     ; deliver_stimulus = deliver_stimulus t
@@ -740,7 +732,8 @@ let install ~clock ~net ~executable ~lending ~end_all_but =
     }
 ;;
 
-let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep ~ended =
+let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~publication_recovery_provider
+      ~keep ~ended =
   let base_path = config.Workspace.base_path in
   Paths.keepers ~base_path
   |> List.iter (fun keeper_name ->
@@ -752,8 +745,8 @@ let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep ~ended =
       | Ok true ->
         Log.Server.info "keeper process %s: it is not to run any more; it is ended" keeper_name;
         let t =
-          create ~executable ~config ~lending ~keeper_name ~observed:ignore
-             ~meta_committed:Fun.id
+          create ~executable ~config ~lending ~publication_recovery_provider ~keeper_name
+            ~observed:ignore ~meta_committed:Fun.id
         in
         let left, leave = Eio.Promise.create () in
         Hashtbl.replace leaving key left;

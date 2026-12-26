@@ -414,13 +414,10 @@ let keeper_text_fallback_json ~(agent_id : string) ~(message : string) =
     ]
 ;;
 
-let server_recorder : Agent_core.Tool.recorder option Atomic.t = Atomic.make None
-
 let tag_dispatch_fn
   : (config:Workspace.config
      -> keeper_name:string
      -> agent_name:string
-     -> invocation:Agent_core.Tool_contract.Invocation.t option
      -> tag:Tool_dispatch.module_tag
      -> name:string
      -> args:Yojson.Safe.t
@@ -432,7 +429,6 @@ let tag_dispatch_fn
       ~config:_
       ~keeper_name:_
       ~agent_name:_
-      ~invocation:_
       ~tag:_
       ~name:_
       ~args:_ ->

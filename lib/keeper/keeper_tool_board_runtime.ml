@@ -110,18 +110,9 @@ let bind_board_identity ~keeper_name board_name args =
     (Board_tool_registry.identity_fields_for_board_name board_name)
 ;;
 
-type on_board =
-  meta:keeper_meta ->
-  invocation:Agent_core.Tool_contract.Invocation.t option ->
-  turn_ref:Ids.Turn_ref.t option ->
-  result_projection:Tool_output.model_projection ->
-  Tool_name.Board_name.t ->
-  Yojson.Safe.t ->
-  Tool_result.result
-
 (* Whose call it is is said here, by the meta, and not by the arguments: they
    can come from the Keeper's own process. *)
-let run_on_board ~(meta : keeper_meta) ~invocation:_ ~turn_ref ~result_projection board_name args =
+let run_on_board ~(meta : keeper_meta) ~turn_ref ~result_projection board_name args =
   let name = Tool_name.Board_name.to_string board_name in
   let args = bind_board_identity ~keeper_name:meta.name board_name args in
   let args =
@@ -150,19 +141,15 @@ let run_on_board ~(meta : keeper_meta) ~invocation:_ ~turn_ref ~result_projectio
     name args
 ;;
 
-let on_board : on_board Atomic.t = Atomic.make run_on_board
-let set_on_board run = Atomic.set on_board run
-
 let handle_board_name_with_outcome
       ~(meta : keeper_meta)
-      ~invocation
       ~turn_ref
       ~(result_projection : Tool_output.model_projection)
       ~(board_name : Tool_name.Board_name.t)
       ~(args : Yojson.Safe.t)
   =
   let run tool tool_args =
-    (Atomic.get on_board) ~meta ~invocation ~turn_ref ~result_projection tool tool_args
+    run_on_board ~meta ~turn_ref ~result_projection tool tool_args
   in
   let dispatch_board tool tool_args =
     Keeper_tool_execution.of_tool_result (run tool tool_args)
@@ -232,7 +219,6 @@ let handle_board_name_with_outcome
 
 let handle_board_tool_with_outcome
       ~(meta : keeper_meta)
-      ~invocation
       ~turn_ref
       ~(result_projection : Tool_output.model_projection)
       ~(name : string)
@@ -241,7 +227,7 @@ let handle_board_tool_with_outcome
   match Tool_name.Board_name.of_string name with
   | Some board_name ->
     let execution =
-      handle_board_name_with_outcome ~meta ~invocation ~turn_ref ~result_projection ~board_name ~args
+      handle_board_name_with_outcome ~meta ~turn_ref ~result_projection ~board_name ~args
     in
     (match Keeper_meta_contract.masc_tools meta with
      | Keeper_masc_tools.Board_reads -> cut_to_inline ~result_projection execution
@@ -253,5 +239,5 @@ let handle_board_tool_with_outcome
 ;;
 
 let handle_board_tool ~meta ~result_projection ~name ~args =
-  (handle_board_tool_with_outcome ~meta ~invocation:None ~turn_ref:None ~result_projection ~name ~args).raw_output
+  (handle_board_tool_with_outcome ~meta ~turn_ref:None ~result_projection ~name ~args).raw_output
 ;;

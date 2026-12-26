@@ -52,16 +52,24 @@ type cycle_grant_take_result =
   | Cycle_grant_not_applicable
   | Cycle_grant_temporarily_unavailable of string * unavailable_reason
 
+let cycle_grant_of_approval ~approval_id ~channel =
+  { mutex = Cross_context_mutex.create ()
+  ; state = Atomic.make (Cycle_grant_available { approval_id; channel })
+  }
+;;
+
 let cycle_grant_of_resolution (resolution : Keeper_event_queue.hitl_resolution) =
   match resolution.decision with
   | Keeper_event_queue.Hitl_approved ->
     Some
-      { mutex = Cross_context_mutex.create ()
-      ; state =
-          Atomic.make
-            (Cycle_grant_available { approval_id = resolution.approval_id; channel = resolution.channel })
-      }
+      (cycle_grant_of_approval ~approval_id:resolution.approval_id ~channel:resolution.channel)
   | Keeper_event_queue.Hitl_rejected _ -> None
+;;
+
+let approval_of_cycle_grant grant =
+  match Atomic.get grant.state with
+  | Cycle_grant_available { approval_id; channel } -> Some (approval_id, channel)
+  | Cycle_grant_carried _ | Cycle_grant_consumed -> None
 ;;
 
 let carried_grant_matches entry (request : request) =

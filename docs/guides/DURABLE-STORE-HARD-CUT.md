@@ -329,6 +329,32 @@ of this occurrence, including an archived departure. Preserve the receiver's
 queue and stamps together. If both are lost, the local files cannot establish
 whether a past operation was already consumed.
 
+#### Before upgrading past tool composition
+
+The replacement can read compact composition disposition witnesses, but a
+full `keeper_composition_completed` event can still block the queue reader.
+A full event can be pending, be the source of a transition in the snapshot,
+or appear in the transition journal's recovery state. A count from another
+workspace does not establish that this workspace is ready to upgrade.
+
+1. Keep the current binary and take a consistent backup of the workspace
+   with writers stopped. Keep each Keeper's snapshot, transition journal and
+   reaction ledger together.
+2. Run the existing binary, which still reads the full event. Let the affected
+   Keeper process its pending work and project its outstanding transitions
+   through the normal runtime. The latest projected transition still keeps its
+   full source. If that source is a composition event, let a later ordinary
+   turn complete and project its transition so it takes the latest slot. The
+   runtime checkpoints those transitions before retiring their journal. Keep
+   unrelated pending events in the queue for normal processing.
+3. Stop the writers again and run the **replacement** build's
+   `validate-stores --base-path /path/to/workspace` against the same workspace.
+   Upgrade only after it passes. If it still refuses a file, keep the old
+   runtime and the backup available and investigate the named store. Do not
+   clear the queue, truncate its journal, or accept quarantine to pass the
+   check. Those operations can discard unrelated pending work and replay
+   evidence.
+
 ### Keeper reaction ledgers
 
 Files live under

@@ -1,6 +1,9 @@
 (** Operator access to the workspace's running Music Studio installation. *)
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 
+val declaration_arguments : Workspace.config -> string list
+(** The project folder the running Studio accepts for this workspace. *)
+
 module For_testing : sig
   val holds_these_songs : masc_root:string -> package_source:Lane_addon_config.package_source ->
     command:string list -> bool

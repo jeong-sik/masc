@@ -128,6 +128,8 @@ let decode_catalog_query = function
 let package_catalog_payload state fields =
   let* images = decode_catalog_query fields in
   let config = Mcp_server.workspace_config state in
+  let render = Lane_addon_catalog.to_json
+    ~studio_arguments:(lazy (Server_routes_http_routes_music.declaration_arguments config)) in
   let base_path = config.Workspace.base_path in
   let load ~path = Lane_addon_manifest.load ~path |> Result.map_error Lane_addon_manifest.error_to_string in
   let discover () =
@@ -137,7 +139,7 @@ let package_catalog_payload state fields =
   match images with
   | Images_not_asked ->
       let* catalog = Systhread_host.run ~label:__FUNCTION__ discover in
-      Ok (Lane_addon_catalog.to_json catalog)
+      Ok (render catalog)
   | Images_checked ->
       let* catalog, manifests =
         Systhread_host.run ~label:__FUNCTION__ (fun () ->
@@ -173,7 +175,7 @@ let package_catalog_payload state fields =
                                 if engine_silent error then silent := Some (package.id, detail);
                                 Some (Lane_addon_catalog.Image_unverified detail))))) in
       let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
-      Ok (catalog |> Lane_addon_catalog.record_images answers |> Lane_addon_catalog.to_json)
+      Ok (catalog |> Lane_addon_catalog.record_images answers |> render)
 
 let package_preview_payload state fields =
   let* path = match fields with

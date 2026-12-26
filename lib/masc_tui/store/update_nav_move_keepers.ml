@@ -178,15 +178,12 @@ let settle_identity_selection ~(before : Model.t) (m : Model.t) ~name =
       in
       { m with keeper_context }
 
-let move_config ~embedded ~name ~delta (m : Model.t) =
-  let _, content_h = Chat_transcript.keeper_content_rect_size ~embedded ~model:m in
-  let viewport_rows = max 1 (content_h - 4) in
+let move_config ~name ~delta (m : Model.t) =
   let fallback_count =
     if Option.is_some (Fleet_state.find_keeper ~name m.fleet) then 5 else 0
   in
   let config =
-    Config_store.move_keeper_selection ~viewport_rows ~lang:m.lang
-      ~fallback_count ~delta m.config
+    Config_store.move_keeper_selection ~lang:m.lang ~fallback_count ~delta m.config
   in
   ({ m with nav = { m.nav with keeper_detail_scroll_offset = 0 }; config }, [])
 
@@ -354,7 +351,7 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.mov
               , [] )
           | Nav.Keeper_trace -> move_trace ~delta ~embedded ~name m dir
           | Nav.Keeper_config ->
-              move_config ~embedded ~name ~delta m
+              move_config ~name ~delta m
           | Nav.Keeper_identity ->
               move_identity ~delta ~embedded ~name m dir
           | Nav.Keeper_memory ->

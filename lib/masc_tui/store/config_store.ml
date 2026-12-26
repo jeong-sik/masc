@@ -80,7 +80,6 @@ type t = {
   tree_scroll_offset : int;
   collapsed_categories : String_set.t;
   selected_field_index : int;
-  scroll_offset : int;
   editing_field_key : string option;
   editing_buffer : string;
   editing_cursor : int;
@@ -130,7 +129,6 @@ let empty =
     tree_scroll_offset = 0;
     collapsed_categories = default_collapsed_for_tab Nav.Settings_general_ui;
     selected_field_index = 0;
-    scroll_offset = 0;
     editing_field_key = None;
     editing_buffer = "";
     editing_cursor = 0;
@@ -746,7 +744,6 @@ let set_tab active_tab t =
       active_tab;
       collapsed_categories;
       selected_field_index = 0;
-      scroll_offset = 0;
       editing_field_key = None;
       editing_buffer = "";
     }
@@ -798,7 +795,6 @@ let set_target target t =
       selected_section_idx = 0;
       tree_scroll_offset = 0;
       selected_field_index = 0;
-      scroll_offset = 0;
       editing_field_key = None;
       editing_buffer = "";
       editing_cursor = 0;
@@ -814,7 +810,6 @@ let set_search_query search_query t =
       selected_section_idx = 0;
       tree_scroll_offset = 0;
       selected_field_index = 0;
-      scroll_offset = 0;
     }
   in
   let rows = visible_tree_rows next in
@@ -830,16 +825,19 @@ let set_search_query search_query t =
 
 let set_pane settings_pane t = { t with settings_pane }
 
-let adjust_scroll = Store_scroll.adjust_scroll
-
-let move_tree_selection ?viewport_rows ~delta t =
+let move_tree_selection ~viewport_rows ~delta t =
   let rows = visible_tree_rows t in
   let len = List.length rows in
   let selected_section_idx = Text_util.clamp_index len (t.selected_section_idx + delta) in
   let section_changed = not (Int.equal selected_section_idx t.selected_section_idx) in
+  let in_view selected scroll =
+    Store_scroll.adjust_scroll ~viewport_rows ~scroll selected
+  in
+  (* From where the screen shows it now: a schema that arrives moves the selected
+     row and not the offset. *)
   let tree_scroll_offset =
-    adjust_scroll ?viewport_rows ~scroll:t.tree_scroll_offset
-      selected_section_idx
+    t.tree_scroll_offset |> in_view t.selected_section_idx
+    |> in_view selected_section_idx
   in
   let active_tab =
     match List.nth_opt rows selected_section_idx with
@@ -854,7 +852,6 @@ let move_tree_selection ?viewport_rows ~delta t =
     tree_scroll_offset;
     selected_field_index =
       (if section_changed then 0 else t.selected_field_index);
-    scroll_offset = (if section_changed then 0 else t.scroll_offset);
   }
 
 let apply_preferences ~observed_at preferences t =
@@ -987,13 +984,7 @@ let preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next =
     | None -> 0
   in
   let tree_scroll_offset = Int.min next1.tree_scroll_offset sec_idx in
-  let scroll_offset = Int.min next1.scroll_offset field_idx in
-  {
-    next1 with
-    tree_scroll_offset;
-    selected_field_index = field_idx;
-    scroll_offset;
-  }
+  { next1 with tree_scroll_offset; selected_field_index = field_idx }
 
 let set_focus_mode focus_mode t =
   if equal_focus_mode focus_mode t.focus_mode then t
@@ -1279,11 +1270,7 @@ let inspector_fields t =
 
 let clamp_inspector_selection t =
   let len = List.length (inspector_fields t) in
-  let selected_field_index = Text_util.clamp_index len t.selected_field_index in
-  let scroll_offset =
-    if len <= 0 then 0 else Int.min t.scroll_offset selected_field_index
-  in
-  { t with selected_field_index; scroll_offset }
+  { t with selected_field_index = Text_util.clamp_index len t.selected_field_index }
 
 let enter_inspector t =
   clamp_inspector_selection { t with settings_pane = Pane_inspector }
@@ -1761,12 +1748,7 @@ let preserve_selected_field_in ~fields ~full_key next =
   in
   match find 0 fields with
   | None -> next
-  | Some idx ->
-      {
-        next with
-        selected_field_index = idx;
-        scroll_offset = Int.min next.scroll_offset idx;
-      }
+  | Some idx -> { next with selected_field_index = idx }
 
 let step_selected_field ~delta t =
   match selected_field t with
@@ -2179,21 +2161,17 @@ let commit_edit_field t =
                   editing_cursor = 0;
                 }))
 
-let move_selection ?viewport_rows ~delta t =
+let move_selection ~tree_rows ~delta t =
   match t.settings_pane with
-  | Pane_tree -> move_tree_selection ?viewport_rows ~delta t
+  | Pane_tree -> move_tree_selection ~viewport_rows:tree_rows ~delta t
   | Pane_inspector ->
       let len = List.length (inspector_fields t) in
       let selected_field_index =
         Text_util.clamp_index len (t.selected_field_index + delta)
       in
-      let scroll_offset =
-        adjust_scroll ?viewport_rows ~scroll:t.scroll_offset
-          selected_field_index
-      in
-      { t with selected_field_index; scroll_offset }
+      { t with selected_field_index }
 
-let move_keeper_selection ?viewport_rows ?lang ?(fallback_count = 5) ~delta t =
+let move_keeper_selection ?lang ?(fallback_count = 5) ~delta t =
   let schema_matches_target =
     match Observed.to_option t.schema with
     | Some s -> equal_config_target s.target t.target
@@ -2206,10 +2184,7 @@ let move_keeper_selection ?viewport_rows ?lang ?(fallback_count = 5) ~delta t =
   let selected_field_index =
     Text_util.clamp_index len (t.selected_field_index + delta)
   in
-  let scroll_offset =
-    adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_field_index
-  in
-  { t with selected_field_index; scroll_offset }
+  { t with selected_field_index }
 
 let move_dry_run_scroll ~max_scroll ~delta t =
   let dry_run_scroll_offset =

@@ -3,8 +3,12 @@
 open Masc_tui_core
 
 val estimated_viewport_rows : Model.t -> int
-(** An estimate of the rows the surface in front shows, from the viewport rows
-    and the open overlay, workspace and tab; at least 4. *)
+(** An estimate of the rows the workspace shows, from the viewport rows and the
+    open tab; at least 4. *)
+
+val overlay_rect : Model.t -> Rect.t
+(** Where an overlay is drawn: under the top rail and over the footer, a row
+    each. *)
 
 val ui_bp : Model.t -> Masc_tui_ui.Layout.breakpoint
 (** The layout breakpoint of the viewport. *)

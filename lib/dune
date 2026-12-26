@@ -137,6 +137,7 @@
   keeper_chat_store_paths
   keeper_chat_store_redaction
   keeper_chat_store_row_codec
+  keeper_chat_store_row_fields
   keeper_chat_store_delivery_rules
   keeper_chat_store_provenance_index
   keeper_chat_store_index_sidecar

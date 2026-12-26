@@ -846,7 +846,11 @@ let test_single_pass_decode_first_occurrence_unknown_key_and_whitespace () =
   Alcotest.(check bool) "first unknown key is reported in strict_decode_error" true
     (decoded_bad.strict_decode_error
      = Some (Decode.Invalid_row_contract {|unknown chat row field "first_bad"|}));
+  let invalid_payload = Read_drop_reason.to_wire Read_drop_reason.Invalid_payload in
+  let drops_before = drop_value invalid_payload in
   let non_obj = Decode.parse_json_decoded ~file_path:"mem.jsonl" (`List [ `Int 1 ]) in
+  Alcotest.(check (float 0.001)) "non-object JSON is counted as one drop" 1.0
+    (drop_value invalid_payload -. drops_before);
   Alcotest.(check bool) "non-object JSON returns None message" true
     (Option.is_none non_obj.message);
   Alcotest.(check bool) "non-object JSON reports Invalid_row_contract" true

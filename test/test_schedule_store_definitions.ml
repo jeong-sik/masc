@@ -507,6 +507,79 @@ let test_concurrent_notes_keep_both_accepted_appends () =
   check int "note appends leave the ledger revision alone" before.version after.version
 ;;
 
+let test_notes_follow_edits_but_never_a_new_schedule () =
+  with_workspace @@ fun config ->
+  let schedule_id = "kept-notes" in
+  let original = insert_ok config (make_request ~schedule_id ()) in
+  let append ~expected_instance_id body =
+    append_note ~expected_instance_id config ~schedule_id
+      ~author_id:"operator" ~author_kind:Human_operator ~body ~now:125.0
+  in
+  let read request =
+    match read_notes_for_request_result config request with
+    | Ok notes -> Option.map (List.map (fun (note : schedule_note) -> note.body)) notes
+    | Error (Corrupt_notes_ledger error) -> fail (read_error_to_string error)
+    | Error (Corrupt_notes_log detail) -> fail detail
+  in
+  ignore (store_ok "original note" (append ~expected_instance_id:original.schedule_instance_id "why"));
+  let edited =
+    store_ok "edit the same schedule"
+      (update_request config ~authority:Operator_authority ~runner_tick_sec ~now:130.0
+         (make_request ~schedule_id ()))
+  in
+  check (option (list string)) "a replaced definition no longer grants a read" None (read original);
+  (match append ~expected_instance_id:original.schedule_instance_id "too late" with
+   | Error (Stale_instance _) -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "the replaced instance accepted a note");
+  check (option (list string)) "a fresh read keeps the earlier history" (Some ["why"]) (read edited);
+  ignore (store_ok "cancel" (cancel_request config ~schedule_id));
+  let _, count = store_ok "terminal note"
+    (append ~expected_instance_id:edited.schedule_instance_id "cancelled") in
+  check int "terminal rows also have a history" 2 count;
+  let disposable = insert_ok config (make_request ~schedule_id:"no-notes" ()) in
+  ignore (store_ok "cancel another" (cancel_request config ~schedule_id:disposable.schedule_id));
+  ignore (store_ok "prune" (prune_completed config));
+  check (option (list string)) "a pruned row no longer grants a read" None (read edited);
+  let before = (read_state config).version in
+  (match insert_request config ~runner_tick_sec (make_request ~schedule_id ()) with
+   | Error Schedule_already_exists -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "another schedule inherited an earlier history");
+  check int "refusal did not publish a row" before (read_state config).version;
+  check (list string) "retained notes stay intact" [ "why"; "cancelled" ]
+    (read_notes_for_schedule config ~schedule_id |> List.map (fun (note : schedule_note) -> note.body));
+  let reused = insert_ok config (make_request ~schedule_id:disposable.schedule_id ()) in
+  check (option (list string)) "an unreserved ID still works" (Some []) (read reused)
+;;
+
+let test_notes_require_their_authority () =
+  with_workspace @@ fun config ->
+  let request = insert_ok config (make_request ~schedule_id:"noted" ()) in
+  let path = schedule_notes_path config in
+  ignore (store_ok "seed" (append_note config ~schedule_id:request.schedule_id
+    ~author_id:"operator" ~author_kind:Human_operator ~body:"original" ~now:103.0));
+  let original = Fs_compat.load_file path in
+  Workspace_core.write_text config path "bad note\n";
+  (match insert_request config ~runner_tick_sec (make_request ~schedule_id:"new" ()) with
+   | Error (Persistence_failed _) -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "an unreadable log did not establish that the ID was free");
+  check bool "unconfirmed ID was not published" true
+    (Option.is_none (get_schedule config ~schedule_id:"new"));
+  Workspace_core.write_text config path original;
+  Workspace_core.write_text config (schedules_path config) "{broken";
+  (match read_state_observed config with
+   | Ok (_, Recovery_mirror _) -> ()
+   | Ok (_, (Primary_ledger | Uninitialized)) -> fail "expected a recovered schedule"
+   | Error error -> fail (read_error_to_string error));
+  match read_notes_for_request_result config request with
+  | Ok None -> ()
+  | Ok (Some _) -> fail "a mirror cannot confirm the current Keeper"
+  | Error (Corrupt_notes_ledger error) -> fail (read_error_to_string error)
+  | Error (Corrupt_notes_log detail) -> fail detail
+;;
+
 let test_note_read_failure_is_not_schedule_absence () =
   with_workspace @@ fun config ->
   let request = make_request ~schedule_id:"note-corruption" () in
@@ -535,6 +608,10 @@ let suites =
             test_change_observer_revalidates_after_attempted_write_failure
       ; test_case "concurrent notes retain accepted appends" `Quick
             test_concurrent_notes_keep_both_accepted_appends
+      ; test_case "only edits carry schedule notes forward" `Quick
+            test_notes_follow_edits_but_never_a_new_schedule
+      ; test_case "unreadable history and a lagging mirror cannot grant ownership" `Quick
+            test_notes_require_their_authority
       ; test_case "note read failure differs from absence" `Quick
             test_note_read_failure_is_not_schedule_absence
       ; test_case "insert persists and bumps version" `Quick

@@ -5918,6 +5918,32 @@ describe('PatchbayRack DOM integration', () => {
       expect(transport.savePatch).not.toHaveBeenCalled()
     })
 
+    it('keeps the rule on its saved patch when the link names a missing patch', async () => {
+      const first = withRules([])
+      const saved = { ...first.patches[0]!, revision: 'reread' }
+      const transport = makeMockTransport([])
+      keepUnsavedPatch(first.patches[0]!, false, {
+        rule: { initialKeeper: rule.keeper, rule }, patchEdited: false,
+      })
+      const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [first.patches[1]!, saved] }))
+      await mountRack(undefined, { transport, requestedPatchId: 'retired' })
+      await waitFor(() => expect(patchSelect().options).toHaveLength(2))
+      expect(patchSelect().value).toBe(saved.id)
+      const errors = shellToasts.peek().filter((t) => t.id > mark && t.tone === 'error')
+      expect(errors).toHaveLength(1)
+      expect(errors[0]?.message).toContain('retired')
+      expect(errors[0]?.message).not.toContain('첫 패치')
+      await start()
+      await click(control('패치에 추가'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      const [id, toml, , revision] = vi.mocked(transport.savePatch).mock.calls[0]!
+      expect(id).toBe(saved.id)
+      expect(revision).toBe(saved.revision)
+      expect(parseToml(toml).outside_text).toEqual([rule])
+    })
+
     it('distinguishes a new draft from a file with the same id created elsewhere', async () => {
       const first = withRules([])
       const other = { ...first.patches[0]!, id: 'fresh', name: 'other tab', revision: 'theirs' }

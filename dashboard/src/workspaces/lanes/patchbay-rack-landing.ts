@@ -76,20 +76,22 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
         return
       }
       const targetId = discard?.id ?? setAside?.patchId ?? desk.patchId
-      const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
-        ?? next.patches[0]
-        ?? null
-      if (asked !== null && !next.patches.some((patch) => patch.id === asked)) {
+      // The saved patch of an unfinished rule can take precedence over the address.
+      const listed = (id: string | null) => id === null ? undefined : next.patches.find((p) => p.id === id)
+      const selected = listed(targetId)
+      const addressed = asked === targetId ? selected : listed(asked)
+      const opened = selected ?? next.patches[0] ?? null
+      if (asked !== null && addressed === undefined) {
         pushShellToast(
-          matched
-            ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${matched.id}).`
+          selected === undefined && opened !== null
+            ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${opened.id}).`
             : `목록에 ‘${asked}’ 패치가 없습니다.`,
           discard ? 'info' : 'error',
         )
       } else if (discard) {
         pushShellToast(`서버에서 ‘${discard.id}’ 패치를 열었습니다. 저장된 내용을 확인하세요.`, 'info')
       }
-      desk.put(storedOnRack(matched))
+      desk.put(storedOnRack(opened))
       putAwayBars()
     },
 

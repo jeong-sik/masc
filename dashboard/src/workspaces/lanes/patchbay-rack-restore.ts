@@ -61,7 +61,7 @@ export function useKeptEdits(input: {
   readonly inSandbox: boolean
   readonly restored: UnsavedPatch | undefined
   readonly pendingRule: NewApprovalRule | undefined
-  /** The patch the address asked for, until a read opened it. */
+  /** A pending rule on an otherwise clean patch must wait for its saved copy. */
   readonly snapshot: PatchbaySnapshot | null
   readonly requestedPatchId: string | null | undefined
 }): void {

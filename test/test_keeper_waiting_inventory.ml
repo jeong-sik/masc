@@ -2068,6 +2068,70 @@ let test_corrupt_schedule_ledger_is_read_error () =
   | _first :: _second :: _rest -> fail "expected one global waiting row, got multiple"
 ;;
 
+let test_corrupt_schedule_ledger_keeps_input_private () =
+  let module W = Masc.Server_keeper_waiting_inventory in
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let keeper_name = "reader" in
+  ensure_keeper config keeper_name;
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:keeper_name ~engine_name:keeper_name;
+  let caller = session_of accounts.worker_user_id Masc_domain.Worker in
+  let primary = Schedule_store.schedules_filename in
+  let mirror = primary ^ Common.recovery_mirror_suffix in
+  let primary_marker = "primary-fixture" and mirror_marker = "mirror-fixture" in
+  let write_malformed_fixture name marker =
+    save_text (Filename.concat (Workspace_utils.masc_dir config) name)
+      (Printf.sprintf {|{"schedules":[{"schedule_id":"%s",|} marker)
+  in
+  let check_private json =
+    let response = Yojson.Safe.to_string json in
+    List.iter
+      (fun value ->
+        check bool "no input excerpt or workspace path" false
+          (String_util.contains_substring response value))
+      [ primary_marker; mirror_marker; base_path ]
+  in
+  let observe ~mirror_present =
+    let check_detail detail =
+      check_private detail;
+      check bool "the primary filename is still available" true
+        (String_util.contains_substring (json_string_member "primary_err" detail) primary);
+      check bool "the recovery diagnostic is present" true (List.mem "recovery_err" (U.keys detail));
+      match U.(detail |> member "recovery_err" |> to_string_option) with
+      | None -> check bool "no recovery file" false mirror_present
+      | Some reason ->
+        check bool "the recovery file exists" true mirror_present;
+        check bool "the recovery filename is still available" true
+          (String_util.contains_substring reason mirror)
+    in
+    let only_failure = function
+      | [ row ] -> row
+      | [] | _ :: _ :: _ -> fail "expected exactly one schedule read failure"
+    in
+    let check_inventory json =
+      check_private json;
+      let row = only_failure U.(json |> member "global_waiting_on" |> to_list) in
+      check string "read failure stays visible" "read_error" (json_string_member "source" row);
+      check string "the repair action stays visible" "repair_schedule_ledger"
+        (json_string_member "next_action" row);
+      check_detail (U.member "detail" row)
+    in
+    check_inventory (W.dashboard_json ~caller config);
+    check_inventory (W.dashboard_json_for_keeper ~caller config ~keeper_name);
+    let summary = W.keeper_summary_for_keeper ~caller config ~keeper_name in
+    check_detail (only_failure summary.unowned_rows).detail;
+    match W.keeper_turns_by_name ~caller config with
+    | Ok (Waiting_unavailable { errors; _ }) -> check_detail (only_failure errors).detail
+    | Ok (Waiting_by_name _) | Error _ -> fail "the census must report a failed schedule read"
+  in
+  write_malformed_fixture primary primary_marker;
+  observe ~mirror_present:false;
+  write_malformed_fixture mirror mirror_marker;
+  observe ~mirror_present:true
+;;
+
 let test_keeper_name_discovery_failure_is_read_error () =
   with_workspace
   @@ fun config ->
@@ -2683,6 +2747,8 @@ let () =
             test_quota_spent_waits_for_the_spare_candidates
         ; test_case "corrupt schedule ledger is read_error" `Quick
             test_corrupt_schedule_ledger_is_read_error
+        ; test_case "a corrupt schedule ledger keeps input and paths private" `Quick
+            test_corrupt_schedule_ledger_keeps_input_private
         ; test_case "keeper name discovery failure is read_error" `Quick
             test_keeper_name_discovery_failure_is_read_error
         ; test_case "corrupt external attention is read_error" `Quick

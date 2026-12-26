@@ -780,11 +780,20 @@ let event_queue_observation ~now ~config ~keeper_name ~owner
   rows, queue_residence
 ;;
 
+(* A failed read cannot establish which schedules the caller may see.
+   The diagnostics mix paths and input excerpts with parser locations.
+   Keep the affected filenames and the distinction between a missing
+   recovery copy and one that failed to load. *)
 let schedule_read_error_detail = function
-  | Schedule_store.Corrupt_read_ledger { primary_err; recovery_err } ->
+  | Schedule_store.Corrupt_read_ledger { primary_err = _; recovery_err } ->
+    let primary = Schedule_store.schedules_filename in
+    let unreadable file = `String (file ^ " could not be read or decoded") in
     `Assoc
-      [ "primary_err", `String primary_err
-      ; "recovery_err", Json_encode.string_opt recovery_err
+      [ "primary_err", unreadable primary
+      ; "recovery_err",
+        (match recovery_err with
+         | None -> `Null
+         | Some _ -> unreadable (primary ^ Common.recovery_mirror_suffix))
       ]
 ;;
 

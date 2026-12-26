@@ -200,7 +200,7 @@ let test_published_once () =
              (Access.published_base_path published);
            (match Access.published_access published with
             | Access.Host_tool { base_path = (_ : string) } -> ()
-            | Access.Multi_account _ ->
+            | Access.Multi_account _ | Access.Operator_keeper_process _ ->
               Alcotest.fail "the published access is not the host tool that was published")
          | Error error -> Alcotest.fail (Access.publish_error_to_string error));
         let allowed_but_native () =

@@ -139,6 +139,17 @@ type t =
           without opening [authz.jsonl]. Allows {!Operator_call} and host
           accounts outside [.masc/accounts], and refuses Keeper turns and
           person accounts. *)
+  | Operator_keeper_process of
+      { base_path : string
+      ; keeper_name : string
+      ; person_runtimes : unit -> Authz_types.Runtime_id.t list
+            (** The Runtimes the log registers to a person, as the server last
+                said them. *)
+      }
+      (** The process of one Operator Keeper. It opens no zone: the server
+          judged in its own zone that the Keeper is the operator's before it
+          started the process, and stops the process when that ends. It allows
+          turns of that Keeper alone, on no person's home or Runtime. *)
   | Multi_account of
       { zone : Authz_zone.t  (** The authorization zone of [base_path]. *)
       ; base_path : string
@@ -197,6 +208,11 @@ type keeper_access_environment =
 
 val keeper_access_environment : unit -> keeper_access_environment
 (** Returns the process's Keeper authorization environment. *)
+
+val is_own_operator_keeper : string -> bool
+(** Whether this is the process of the Operator Keeper of that name. What
+    another Keeper or a person may do is the server's to judge, so such a
+    process reads {!No_keeper_access} above. *)
 
 (** Whether [path] lies under the workspace's [.masc/accounts] directory.
     Returns [false] before publication. *)

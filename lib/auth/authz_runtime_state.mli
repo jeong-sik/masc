@@ -31,6 +31,9 @@ val empty : t
 (** The Runtime, if it was made. *)
 val find : t -> Authz_types.Runtime_id.t -> runtime option
 
+(** Every Runtime made for a person. *)
+val ids : t -> Authz_types.Runtime_id.t list
+
 (** The owner of the Runtime, if it was made. *)
 val owner : t -> Authz_types.Runtime_id.t -> Authz_types.User_id.t option
 

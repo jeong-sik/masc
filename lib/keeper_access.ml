@@ -322,7 +322,10 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
 let caller_of_keeper_turn keeper_name =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access -> Operator_keeper_turn
-  | Runtime_account_access.No_keeper_access -> Unresolved_turn
+  | Runtime_account_access.No_keeper_access ->
+    if Runtime_account_access.is_own_operator_keeper keeper_name
+    then Operator_keeper_turn
+    else Unresolved_turn
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> Unresolved_turn

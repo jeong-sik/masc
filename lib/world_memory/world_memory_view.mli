@@ -56,6 +56,11 @@ val support_count : World_memory_types.world_fact -> int
 val shared_facts_and_conflict_count :
   World_memory_store.consistent_snapshot -> World_memory_types.world_fact list * int
 
+(** The same facts and one [(from_fact_id, to_fact_id)] per counted
+    contradiction, in snapshot order. Both IDs name facts in the result. *)
+val shared_facts_and_conflict_endpoints :
+  World_memory_store.consistent_snapshot -> World_memory_types.world_fact list * (string * string) list
+
 (** [Missing] when {!World_memory_store.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at
     all or at its file. *)

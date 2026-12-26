@@ -1272,7 +1272,7 @@ let read_snapshot ?(include_inactive = false) ~base_path () =
     Ok (Option.value ~default:empty_consistent_snapshot res))
 ;;
 
-let filter_visible_edges_on_db db ~fact_id ~visible_scope edges =
+let filter_visible_edges_on_db db ~fact_id ~allows_peer edges =
   let peer_cache = Hashtbl.create 8 in
   let peer_visible peer_id =
     if String.equal peer_id fact_id
@@ -1282,11 +1282,7 @@ let filter_visible_edges_on_db db ~fact_id ~visible_scope edges =
       | Some visible -> Ok visible
       | None ->
         let* peer_opt = get_fact_on_db db ~fact_id:peer_id in
-        let visible =
-          match peer_opt with
-          | Some peer -> visible_scope peer.scope
-          | None -> false
-        in
+        let visible = Option.fold ~none:false ~some:allows_peer peer_opt in
         Hashtbl.replace peer_cache peer_id visible;
         Ok visible
   in
@@ -1301,6 +1297,10 @@ let filter_visible_edges_on_db db ~fact_id ~visible_scope edges =
 ;;
 
 let read_fact_with_edges ?(include_inactive = false) ?visible_scope ~base_path ~fact_id () =
+  let included (fact : world_fact) = include_inactive || is_active_lifecycle fact.lifecycle in
+  let allows_peer peer =
+    included peer && Option.fold ~none:true ~some:(fun reads -> reads peer.scope) visible_scope
+  in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~access:Read ~base_path (fun db ->
@@ -1308,14 +1308,12 @@ let read_fact_with_edges ?(include_inactive = false) ?visible_scope ~base_path ~
           let* fact_opt = get_fact_on_db db ~fact_id in
           match fact_opt with
           | None -> Ok None
-          | Some fact when (not include_inactive) && not (is_active_lifecycle fact.lifecycle) ->
-            Ok None
+          | Some fact when not (included fact) -> Ok None
           | Some fact ->
             let* edges = list_edges_on_db ~fact_id db in
             let* visible_edges =
-              match visible_scope with
-              | None -> Ok edges
-              | Some pred -> filter_visible_edges_on_db db ~fact_id ~visible_scope:pred edges
+              if include_inactive && Option.is_none visible_scope then Ok edges
+              else filter_visible_edges_on_db db ~fact_id ~allows_peer edges
             in
             Ok (Some (fact, visible_edges))))
     in

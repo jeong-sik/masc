@@ -22,6 +22,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { createButtonFace } from '../../components/common/list-head-buttons'
 import { ReadState } from '../../components/common/read-state'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
+import { ScheduleNotesPanel } from './schedule-notes-panel'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS, SCHEDULE_READS,
 } from './schedule-read'
@@ -213,12 +214,16 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   })
 
   const refresh = () => Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
-  const hasCurrentTarget = (row: ScheduleRow, action: ScheduleDialog['kind']) => {
+  const currentTarget = (row: ScheduleRow) => {
     const detail = resourceCache.peek<ScheduleDetail>(detailCacheKey)
     const page = resourceCache.peek<ScheduleProjection>(scheduleCacheKey)
     if (detail?.kind !== 'value' || detail.stale || detail.refreshError || !matches(row, detail.data.request)
-      || page?.kind !== 'value' || page.stale || page.data.state !== 'available') return false
-    const latest = detail.data.request
+      || page?.kind !== 'value' || page.stale || page.data.state !== 'available') return null
+    return detail.data.request
+  }
+  const hasCurrentTarget = (row: ScheduleRow, action: ScheduleDialog['kind']) => {
+    const latest = currentTarget(row)
+    if (!latest) return false
     if (action === 'delete') return isTerminalSchedule(latest.status)
     return (action === 'edit' || action === 'cancel') && scheduleRowChanges(latest)[action]
   }
@@ -552,6 +557,12 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             </div>
             <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
           </div>
+          ${canReadMember && scheduleDetail && scheduleViewRow.scheduleInstanceId && html`
+            <${ScheduleNotesPanel} key=${JSON.stringify([epoch, scheduleViewRow.scheduleId, scheduleViewRow.scheduleInstanceId])}
+              epoch=${epoch} scheduleId=${scheduleViewRow.scheduleId} instance=${scheduleViewRow.scheduleInstanceId}
+              current=${schedulesCurrent && scheduleDetailCurrent} canWrite=${canWriteSchedules}
+              targetStillCurrent=${() => currentTarget(scheduleViewRow) !== null} />
+          `}
           ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${scheduleReadOnlyNotice(sharedReadOnly)}</div>`}
         </div>
       `

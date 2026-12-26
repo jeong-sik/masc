@@ -4,7 +4,7 @@ import { inParts } from '../share.ts'
 import { boundOf, HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import { laidOn } from './ink.ts'
 import type { Control } from './page.ts'
-import { ratio } from './reading.ts'
+import { cutTo, ratio } from './reading.ts'
 
 // The smallest thing to press, unless nothing else is near.
 const PRESS = boundOf('control')
@@ -30,7 +30,7 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   for (const { at, bounds } of controls) {
     if (!bounds?.on) continue
     const { on } = bounds, [ink, best] = bounds.tints.map(t => laidOn(t, on)).map(c => [c, ratio(c, on)] as const).reduce((a, b) => (b[1] > a[1] ? b : a))
-    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${ink} on ${on}, contrast ${best.toFixed(2)}, needs ${boundOf('field')}`, at, `${ink} on ${on}`)
+    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${ink} on ${on}, contrast ${cutTo(best, 2)}, needs ${boundOf('field')}`, at, `${ink} on ${on}`)
   }
 
   for (const p of pictures) if (p.broken) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
@@ -38,7 +38,7 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)
   if (pictures.some(p => p.named)) note('picture.named', [0, 1], '', undefined)
   for (const { at, strongest, colour, on } of figures) {
-    const say = `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${strongest.toFixed(2)}, needs ${boundOf('figure')}`
+    const say = `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${cutTo(strongest, 2)}, needs ${boundOf('figure')}`
     note('figure', inParts(strongest, MILLIONTHS), say, at)
   }
 

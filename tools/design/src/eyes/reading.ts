@@ -59,7 +59,8 @@ const PALE = 1.7
 const isGround = (l: Lettered) => l.drawn && ratio(l.shows, l.under) < PALE
 export const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
 
-const cutTo = (value: number, digits: number) => Math.floor(value * 10 ** digits) / 10 ** digits
+/** A number that is told beside the least that is needed. Rounded, one that falls just short would be told as enough. */
+export const cutTo = (value: number, digits: number): number => Math.floor(value * 10 ** digits) / 10 ** digits
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')
 const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
@@ -141,7 +142,7 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
   const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
   for (const here of Map.groupBy(aside, ({ l }) => note.meantAt('edge', l.by)).values()) {
     const { l, gap } = most(here, one => -one.gap)
-    note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))
+    note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${cutTo(gap, 1)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))
   }
   const touching = words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] })
   for (const here of Map.groupBy(touching, ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)])).values()) {

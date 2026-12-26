@@ -47,6 +47,9 @@ type snapshot = { exports : t list; conflicts : conflict list }
 val isolate : reserved:string list -> t list -> snapshot
 (** Omit every export of a conflicting name, retaining unrelated exports and
     typed diagnostics. A reserved host descriptor is never removed. *)
+val isolate_name : reserved:string list -> name:string -> t list -> t list
+(** The exports that {!isolate} keeps under [name]: the only one there is, or
+    none when the name is reserved or exported more than once. *)
 type webhook_route =
   { webhook_run : string
   ; webhook_installation : string

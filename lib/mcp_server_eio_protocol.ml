@@ -340,7 +340,10 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
   let permitted ~principal access =
-      let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
+      let serving = Lane_addon_exports.serving_now ~config ~access in
+      (* Goes over every exported tool, for its name and for its permission. *)
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+      let reading = Lane_addon_exports.exports_of_serving ~reserved serving in
       (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane

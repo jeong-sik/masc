@@ -398,6 +398,13 @@ let conflicting_names () =
     "a conflict names its instances in order, and a reserved name says so first"
     [ "host_read", ["radio"; "dos"], "reserved"; "stop", ["studio"; "radio"], "several" ]
     (List.map shown snapshot.conflicts);
+  List.iter (fun name ->
+    check bool ("asked for one name, the answer is the same: " ^ name) true
+      (List.equal ( == )
+         (Export.isolate_name ~reserved:["host_read"; "unused"] ~name exports)
+         (List.filter (fun (export : Export.t) -> String.equal export.tool.name name) snapshot.exports)))
+    ("unused" :: "absent"
+     :: List.map (fun (export : Export.t) -> export.tool.Mcp_protocol.Mcp_types.name) exports);
   check bool "nothing exported, nothing refused" true
     (Export.isolate ~reserved:["host_read"] [] = {Export.exports=[]; conflicts=[]})
 

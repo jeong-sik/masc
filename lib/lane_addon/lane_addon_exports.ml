@@ -17,10 +17,24 @@ let skill_export_owner ~installation_id ~instance_id = match installation_id wit
   | None -> Instance instance_id
 let skill_export_handler = ref None
 let register_skill_export_handler handler = skill_export_handler := Some handler
-let installation_exports ((e : Lane_addon_instance.entry), connection) =
-  connection.Lane_addon_instance.worker.Lane_addon_instance.exported_tools () |> List.filter_map (fun (tool : Mcp_protocol.Mcp_types.tool) ->
-    if List.mem tool.Mcp_protocol.Mcp_types.name e.Lane_addon_instance.package.exported_tools
-    then Some (Lane_addon_tool_export.create ~owner:connection.Lane_addon_instance.export_owner ~tool) else None)
+(* What one installation serves at one moment. It is read on the domain that
+   owns the installations and never changes after, so the exports and their
+   conflicts are worked out from it on the reader's own domain. *)
+type served = {
+  export_owner : Lane_addon_tool_export.owner;
+  tools : Mcp_protocol.Mcp_types.tool list;
+  declared : string list;
+}
+let served_by ((e : Lane_addon_instance.entry), connection) = {
+  export_owner = connection.Lane_addon_instance.export_owner;
+  tools = connection.Lane_addon_instance.worker.Lane_addon_instance.exported_tools ();
+  declared = e.Lane_addon_instance.package.exported_tools;
+}
+let served_exports {export_owner;tools;declared} =
+  List.filter_map (fun (tool : Mcp_protocol.Mcp_types.tool) ->
+    if List.mem tool.Mcp_protocol.Mcp_types.name declared
+    then Some (Lane_addon_tool_export.create ~owner:export_owner ~tool) else None) tools
+let installation_exports ready = served_exports (served_by ready)
 (* Public tools are the exports of MCP tool installations. Keeper tool lists,
    MCP tools/list and lookups by name read only these, and one public name
    names one installation. A browser service's export is called only by the
@@ -33,17 +47,25 @@ let public_reading (reading : Lane_addon_instance.live_reading) = ({
   Lane_addon_instance.ready = List.filter (fun ((e : Lane_addon_instance.entry), _) -> serves_public_tools e.Lane_addon_instance.package.worker_service) reading.Lane_addon_instance.ready;
   unready = List.filter (fun (unready : Lane_addon_unready.t) -> serves_public_tools unready.service) reading.Lane_addon_instance.unready;
 } : Lane_addon_instance.live_reading)
-let reading_exports (reading : Lane_addon_instance.live_reading) =
-  List.concat_map installation_exports (public_reading reading).Lane_addon_instance.ready
+let public_served (reading : Lane_addon_instance.live_reading) =
+  List.map served_by (public_reading reading).Lane_addon_instance.ready
+let reading_exports reading = List.concat_map served_exports (public_served reading)
 let browser_reading_exports (reading : Lane_addon_instance.live_reading) =
   reading.Lane_addon_instance.ready |> List.filter (fun ((e : Lane_addon_instance.entry), _) -> not (serves_public_tools e.Lane_addon_instance.package.worker_service))
   |> List.concat_map installation_exports
 (* [export] is still served by the incarnation that published it: a public
-   export where its name is not quarantined, a browser export by identity. *)
+   export where its name is not quarantined, a browser export by identity.
+   The owning domain asks it for every Add-on call, so it makes the exports of
+   this one name only. *)
 let export_current ~reserved (reading : Lane_addon_instance.live_reading) (export : tool_export) =
   let same (current : tool_export) =
     Lane_addon_tool_export.equal_owner current.owner export.owner && current.tool = export.tool in
-  List.exists same (Lane_addon_tool_export.isolate ~reserved (reading_exports reading)).exports
+  let named served = served_exports { served with tools =
+    List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) ->
+      String.equal tool.name export.tool.name) served.tools } in
+  List.exists same
+    (Lane_addon_tool_export.isolate_name ~reserved ~name:export.tool.name
+       (List.concat_map named (public_served reading)))
   || List.exists same (browser_reading_exports reading)
 (* A held export that is no longer live names its own incarnation's state when
    that incarnation is still visible. *)
@@ -64,10 +86,21 @@ let current_reading ~config ~access =
   | None -> ({ Lane_addon_instance.ready = []; unready = [] } : Lane_addon_instance.live_reading)
   | Some m -> Lane_addon_instance.live_reading m access
 
-let tool_export_snapshot ~config ~access ~reserved = Eio_context.run_on_owner_domain (fun () ->
+type serving = { installations : served list; not_serving : Lane_addon_unready.t list }
+
+let serving_now ~config ~access = Eio_context.run_on_owner_domain (fun () ->
   let reading = public_reading (current_reading ~config ~access) in
-  let isolated = Lane_addon_tool_export.isolate ~reserved (reading_exports reading) in
-  ({ exports = isolated.exports; conflicts = isolated.conflicts; unready = reading.Lane_addon_instance.unready } : export_snapshot))
+  { installations = List.map served_by reading.Lane_addon_instance.ready;
+    not_serving = reading.Lane_addon_instance.unready })
+
+let serving_exports serving = List.concat_map served_exports serving.installations
+
+let exports_of_serving ~reserved serving : export_snapshot =
+  let isolated = Lane_addon_tool_export.isolate ~reserved (serving_exports serving) in
+  { exports = isolated.exports; conflicts = isolated.conflicts; unready = serving.not_serving }
+
+let tool_export_snapshot ~config ~access ~reserved =
+  exports_of_serving ~reserved (serving_now ~config ~access)
 
 let exported_tool_names ~config = Eio_context.run_on_owner_domain (fun () ->
   let root = Lane_addon_instance.store_directory config in
@@ -85,13 +118,12 @@ let directed_exports reading ~reserved ~route =
   Lane_addon_tool_export.for_webhook route ~reserved (reading_exports reading)
 
 let webhook_exports ~config ~access ~reserved ~route =
-  Eio_context.run_on_owner_domain (fun () ->
-    directed_exports (current_reading ~config ~access) ~reserved ~route)
+  Lane_addon_tool_export.for_webhook route ~reserved
+    (serving_exports (serving_now ~config ~access))
 
 let webhook_availability ~config ~access ~reserved ~route =
-  Eio_context.run_on_owner_domain (fun () ->
-    Lane_addon_tool_export.webhook_availability route ~reserved
-      (reading_exports (current_reading ~config ~access)))
+  Lane_addon_tool_export.webhook_availability route ~reserved
+    (serving_exports (serving_now ~config ~access))
 
 type tool_execution = {
   export : tool_export;
@@ -107,24 +139,34 @@ type tool_execution_snapshot = {
   conflicts : Lane_addon_tool_export.conflict list;
   unready : Lane_addon_unready.t list;
 }
-let tool_execution_snapshot ~config ~access ~reserved = Eio_context.run_on_owner_domain (fun () ->
-  let reading = public_reading (current_reading ~config ~access) in
-  let isolated = Lane_addon_tool_export.isolate ~reserved (reading_exports reading) in
+(* The installation's side of an execution, read now: its configuration and its
+   host status change on the domain that owns it. *)
+let execution_now (entry : Lane_addon_instance.entry) =
+  let configuration = entry.Lane_addon_instance.configuration in
+  let status = entry.Lane_addon_instance.host_status in
+  fun export -> {
+    export;
+    installation_id=Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.Lane_addon_retained_binding.id) configuration;
+    package_id=entry.Lane_addon_instance.package.id;
+    configuration_revision=Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.Lane_addon_retained_binding.revision) configuration;
+    exact_waiting=status.Lane_addon_instance.exact_waiting;
+    last_cycle_at=status.Lane_addon_instance.observed_at;
+    host_issue=status.Lane_addon_instance.issue;
+  }
+
+let tool_execution_snapshot ~config ~access ~reserved =
+  let installations, unready = Eio_context.run_on_owner_domain (fun () ->
+    let reading = public_reading (current_reading ~config ~access) in
+    List.map (fun ((entry, _) as ready) -> served_by ready, execution_now entry)
+      reading.Lane_addon_instance.ready,
+    reading.Lane_addon_instance.unready) in
+  let isolated = Lane_addon_tool_export.isolate ~reserved
+    (List.concat_map (fun (served, _) -> served_exports served) installations) in
   let serving = List.filter_map (fun (export : tool_export) ->
-    match List.find_opt (fun ((entry : Lane_addon_instance.entry), connection) ->
-      String.equal entry.Lane_addon_instance.instance_id export.instance_id
-      && Lane_addon_tool_export.equal_owner connection.Lane_addon_instance.export_owner export.owner) reading.Lane_addon_instance.ready with
-    | None -> None
-    | Some (entry, _) -> Some {
-        export;
-        installation_id=Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.Lane_addon_retained_binding.id) entry.Lane_addon_instance.configuration;
-        package_id=entry.Lane_addon_instance.package.id;
-        configuration_revision=Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.Lane_addon_retained_binding.revision) entry.Lane_addon_instance.configuration;
-        exact_waiting=entry.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting;
-        last_cycle_at=entry.Lane_addon_instance.host_status.Lane_addon_instance.observed_at;
-        host_issue=entry.Lane_addon_instance.host_status.Lane_addon_instance.issue;
-      }) isolated.exports in
-  ({serving;conflicts=isolated.conflicts;unready=reading.Lane_addon_instance.unready} : tool_execution_snapshot))
+    List.find_map (fun (served, execution) ->
+      if Lane_addon_tool_export.equal_owner served.export_owner export.owner
+      then Some (execution export) else None) installations) isolated.exports in
+  ({serving;conflicts=isolated.conflicts;unready} : tool_execution_snapshot)
 
 let tool_execution_skill_owner (serving : tool_execution) =
   skill_export_owner ~installation_id:serving.installation_id ~instance_id:serving.export.instance_id

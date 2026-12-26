@@ -11,6 +11,9 @@
   complete_stream_progress
   complete_stream_state
   complete_stream_wire
+  stream_block
+  stream_event_bytes
+  reasoning_detail_run
   openai_error_envelope
   openai_stream_state
   anthropic_stream

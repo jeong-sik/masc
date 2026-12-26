@@ -2452,7 +2452,7 @@ export const DEFAULT_GOAL_PHASE = 'executing'
 
 function goalPhaseLabelKo(phase: string): string {
   const known = parseCanonicalGoalPhase(phase)
-  return known === null ? phase : GOAL_PHASE_LABELS[known]
+  return known === null ? phase : GOAL_PHASE_COPY[known].ko
 }
 
 export type ParsedGateKind =

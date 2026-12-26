@@ -152,7 +152,7 @@ val to_shell_ir :
   execute_input ->
   Masc_exec.Shell_ir.t
 (** Lower the call into {!Masc_exec.Shell_ir.t}: one process that starts in
-    [cwd] on [sandbox].  [cwd] is the name the folder has there, which is not
-    always the name this host has for it.  Embedded pipe characters and
+    [cwd] on [sandbox].  [cwd] is the absolute path of the folder there, which
+    is not always the name this host has for it.  Embedded pipe characters and
     standalone shell-looking tokens inside argv remain ordinary argument
     data. *)

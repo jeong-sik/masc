@@ -454,7 +454,8 @@ let test_the_process_starts_in_the_resolved_folder () =
       (parse_json_exn (`Assoc [ "command", `String "ls"; "cwd", `String "src" ]))
   with
   | Masc_exec.Shell_ir.Simple { cwd; _ } ->
-    Alcotest.(check bool) "the folder is part of the process" true (Option.is_some cwd)
+    Alcotest.(check (option string)) "the folder of the process" (Some "/tmp")
+      (Option.map Masc_exec.Path_scope.raw cwd)
   | Masc_exec.Shell_ir.Pipeline _ | Masc_exec.Shell_ir.Sequence _ ->
     Alcotest.fail "a call lowers to one process"
 ;;

@@ -13,16 +13,17 @@ let requested ~force (m : Model.t) =
   if not (visible m) || Option.is_some m.nav.overlay || m.nav.filter_focused then []
   else match rt.addon_view with
   | History | Catalog | Browser -> []
-  | Installations | Logs -> (
-      match Runtime_addon_rows.target rt with
-      | None -> []
-      | Some target ->
-          match rt.addon_view, rt.addon_detail with
-          | Installations, Some (Impact (held, _)) | Logs, Some (Journal (held, _))
-            when not force && Wire_addon_impact.equal_target held target -> []
-          | Installations, _ -> [ Cmd.Get_addon_impact target ]
-          | Logs, _ when Rbac.is_allowed m.auth_session Rbac.Admin_only -> [ Cmd.Get_addon_logs target ]
-          | (Logs | History | Catalog | Browser), _ -> [])
+  | Installations -> (
+      match Runtime_addon_rows.target rt, rt.addon_detail with
+      | None, _ -> []
+      | Some target, Some (Impact (held, _)) when not force && Wire_addon_impact.equal_target held target -> []
+      | Some target, (None | Some (Impact _ | Journal _)) -> [ Cmd.Get_addon_impact target ])
+  | Logs _ ->
+      if not (Rbac.is_allowed m.auth_session Rbac.Admin_only) then []
+      else match Runtime_addon_rows.log_target rt, rt.addon_detail with
+        | None, _ -> []
+        | Some target, Some (Journal (held, _)) when not force && held = target -> []
+        | Some target, (None | Some (Impact _ | Journal _)) -> [ Cmd.Get_addon_logs target ]
 
 (* The selected installation can change through a cursor move, a filter, or
    the inventory's own reply. They all pass here before the command leaves. *)
@@ -59,7 +60,11 @@ let follow ~now (m : Model.t) cmds =
     in
     let runtime =
       match m.runtime.addon_detail with
-      | Some (Impact (held, _) | Journal (held, _))
+      | Some (Journal (held, _))
+        when not (Rbac.is_allowed m.auth_session Rbac.Admin_only)
+             || Runtime_addon_rows.log_target m.runtime <> Some held ->
+          { m.runtime with addon_detail = None }
+      | Some (Impact (held, _))
         when not (Option.exists (Wire_addon_impact.equal_target held) (Runtime_addon_rows.target m.runtime)) ->
           { m.runtime with addon_detail = None }
       | Some (Impact _ | Journal _) | None -> m.runtime
@@ -68,7 +73,7 @@ let follow ~now (m : Model.t) cmds =
     (if runtime == m.runtime then m else { m with runtime }), cmds
 
 let history ~now result (m : Model.t) =
-  if m.runtime.addon_view <> History || not (visible m) then m, []
+  if Runtime_state.without_logs m.runtime.addon_view <> History || not (visible m) then m, []
   else
     match result with
     | Ok snap ->
@@ -80,9 +85,8 @@ let history ~now result (m : Model.t) =
             { model with runtime = { model.runtime with
               addon_history = settle_failed_read model.runtime.addon_history } }) err m
 
-let current (m : Model.t) target held started_at slot =
-  visible m && Wire_addon_impact.equal_target target held
-  && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime)
+let current (m : Model.t) started_at slot =
+  visible m
   && match slot with
      | Observed.Loading read -> Clock.Mono.compare started_at read.since_ns >= 0
      | Observed.Absent | Observed.Unreported | Observed.Value _ | Observed.Failed _ -> false
@@ -97,7 +101,9 @@ let settle ~now ~request result slot =
 let impact ~now ~target ~started_at result (m : Model.t) =
   match m.runtime.addon_detail with
   | Some (Impact (held, slot))
-    when m.runtime.addon_view = Installations && current m target held started_at slot ->
+    when m.runtime.addon_view = Installations && current m started_at slot
+         && Wire_addon_impact.equal_target held target
+         && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime) ->
       let request = Say.make ~ko:"설치 영향 조회" ~en:"Add-on impact" in
       let addon_detail = Some (Runtime_state.Impact (target, settle ~now ~request result slot)) in
       { m with runtime = { m.runtime with addon_detail } }, []
@@ -106,8 +112,8 @@ let impact ~now ~target ~started_at result (m : Model.t) =
 let logs ~now ~target ~started_at result (m : Model.t) =
   match m.runtime.addon_detail with
   | Some (Journal (held, slot))
-    when m.runtime.addon_view = Logs && Rbac.is_allowed m.auth_session Rbac.Admin_only
-         && current m target held started_at slot ->
+    when Rbac.is_allowed m.auth_session Rbac.Admin_only && current m started_at slot
+         && target = held && Runtime_addon_rows.log_target m.runtime = Some target ->
       let request = Say.make ~ko:"설치별 로그 조회" ~en:"Installation logs" in
       let addon_detail = Some (Runtime_state.Journal (target, settle ~now ~request result slot)) in
       { m with runtime = { m.runtime with addon_detail } }, []

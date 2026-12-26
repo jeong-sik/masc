@@ -5,8 +5,8 @@ let apply_lane_addons ~observed_at snap (t : Runtime_state.t) =
   let lane_addons = Observed.settle (Observed.answer ~observed_at snap) t.lane_addons in
   let next = { t with lane_addons } in
   match t.addon_view with
-  | History | Catalog -> next
-  | Installations | Browser | Logs -> Runtime_addon_rows.selection_after ~before:t next
+  | History | Logs `History | Catalog -> next
+  | Installations | Browser | Logs `Current -> Runtime_addon_rows.selection_after ~before:t next
 
 let apply_history ~observed_at (snap : Wire_lane_addons.lane_addons_snapshot) (t : Runtime_state.t) =
   let retained = List.filter
@@ -17,8 +17,8 @@ let apply_history ~observed_at (snap : Wire_lane_addons.lane_addons_snapshot) (t
   let addon_history = Observed.settle (Observed.answer ~observed_at retained) t.addon_history in
   let next = { t with addon_history } in
   match t.addon_view with
-  | History -> Runtime_addon_rows.selection_after ~before:t next
-  | Installations | Catalog | Browser | Logs -> next
+  | History | Logs `History -> Runtime_addon_rows.selection_after ~before:t next
+  | Installations | Catalog | Browser | Logs `Current -> next
 
 let apply_lane_addon_asks ~observed_at asks t =
   {
@@ -52,7 +52,7 @@ let inspected_instance t =
 
 let selected_addon_instance (t : Runtime_state.t) =
   match t.addon_view with
-  | History | Catalog | Logs | Browser -> None
+  | History | Catalog | Logs _ | Browser -> None
   | Installations -> (
       match Runtime_addon_rows.selected t with
       | Some (Installation ({ enabled = true; _ }, instance)) -> instance
@@ -135,7 +135,8 @@ let apply_machine_screen ~subscription result t =
   | Some _ | None -> t, None
 
 let set_view addon_view (t : Runtime_state.t) =
-  let changed_list = t.addon_view = History || addon_view = Runtime_state.History in
+  let history view = Runtime_state.without_logs view = History in
+  let changed_list = history t.addon_view <> history addon_view in
   { t with
     addon_view;
     addon_detail = None;

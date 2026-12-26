@@ -66,10 +66,10 @@ let matches needle row =
 let rows (t : Runtime_state.t) =
   let all = match t.addon_view with
     | Catalog -> []
-    | History ->
+    | History | Logs `History ->
         Observed.to_option t.addon_history |> Option.value ~default:[]
         |> List.map (fun inst -> Record inst)
-    | Installations | Logs | Browser ->
+    | Installations | Logs `Current | Browser ->
         Observed.to_option t.lane_addons |> Option.fold ~none:[] ~some:current
   in
   let query = String.trim t.filter_query in
@@ -85,6 +85,15 @@ let declaration t =
   | Some (Worker _ | Record _ | Issue _) | None -> None
 
 let target t = Option.map Wire_addon_impact.target (declaration t)
+
+let log_target t : Wire_addon_impact.log_target option =
+  match selected t with
+  | Some (Installation (d, _)) -> Some (Registered (Wire_addon_impact.target d))
+  | Some (Worker inst | Record inst) ->
+      (match inst.config_declaration_id with
+       | Some owner -> Some (Owned { owner; instance_id = inst.instance_id })
+       | None -> Some (Manual inst.instance_id))
+  | Some (Issue _) | None -> None
 
 let same_row a b =
   match a, b with

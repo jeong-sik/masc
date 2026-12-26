@@ -292,7 +292,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
         let moved = t.addon_selected_index <> addon_selected_index in
         { t with addon_selected_index; addon_scroll_offset;
           detail_scroll_offset = (if moved then 0 else t.detail_scroll_offset);
-          addon_view = (if moved && t.addon_view = Logs then Installations else t.addon_view) }
+          addon_view = (if moved then Runtime_state.without_logs t.addon_view else t.addon_view) }
 
 let set_filter filter_query t =
   {

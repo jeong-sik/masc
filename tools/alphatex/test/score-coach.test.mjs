@@ -155,9 +155,37 @@ test('after a cut response the same operation retrieves the settled reply withou
   chat.select(target, keeper)
   await chat.send(input.text)
   assert.equal(chat.rows().at(-1).state, 'interrupted')
-  await chat.send()
+  await chat.retry(chat.rows().at(-1))
   assert.deepEqual(music.sent[1], music.sent[0])
   assert.deepEqual(chat.rows().map(row => row.reply), [details.value.reply])
+})
+
+test('an interrupted follow-up reconnects in place only for its own Keeper, passage and saved revision', async () => {
+  const attempts = []
+  const arrangements = { async question(request) {
+    attempts.push(request)
+    if (attempts.length === 2) throw new Error('Connection closed')
+    return '답변 ' + attempts.length
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  chat.select(target, keeper)
+  await chat.send('처음')
+  await chat.send('다음', chat.rows()[0])
+  const interrupted = chat.rows()[1]
+  await chat.send('마지막')
+  await chat.retry(chat.rows()[2])
+  chat.select(target, 'someone-else')
+  await chat.retry(interrupted)
+  chat.select({ ...target, part_id: 'other' }, keeper)
+  await chat.retry(interrupted)
+  assert.equal(attempts.length, 3)
+  chat.select(target, keeper)
+  await chat.retry(interrupted)
+  assert.equal(attempts[3], attempts[1])
+  assert.deepEqual(attempts[3].previous, { question: '처음', answer: '답변 1' })
+  assert.deepEqual(chat.rows().map(row => row.reply), ['답변 1', '답변 4', '답변 3'])
+  await chat.retry(interrupted)
+  assert.equal(attempts.length, 4)
 })
 
 test('unsent questions follow the same passage through a save without crossing recipients or projects', () => {
@@ -237,7 +265,7 @@ test('revisiting a passage reconnects its request without leaking late replies t
   assert.deepEqual(chat.rows(), [])
   chat.select(target, keeper)
   assert.equal(chat.rows().at(-1).state, 'interrupted')
-  const reconnect = chat.send()
+  const reconnect = chat.retry(chat.rows().at(-1))
   assert.deepEqual(attempts[1].request, attempts[0].request)
   attempts[1].resolve('답변')
   await reconnect

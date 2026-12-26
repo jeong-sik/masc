@@ -25,33 +25,33 @@ export function sectionConversation({ arrangements, access, revision, active }, 
     selected = key && { target, keeper }
     rows = threads.get(key) ?? []
   }
-  async function send(text, parent) {
-    if (!selected || listening || !active()) return
-    let row
-    if (text === undefined) {
-      row = rows.at(-1)
-      if (row?.state !== 'interrupted') return
-    } else {
-      if (!text.trim()) return
-      if (parent && (parent.state !== 'answered' || !rows.includes(parent))) return
-      const previous = parent && { question: parent.request.text, answer: parent.reply }
-      row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim(),
-        ...(previous && { previous }) } }
-      rows.push(row)
-      threads.set(key, rows)
-    }
+  function send(text, parent) {
+    if (!selected || listening || !active() || !text.trim()) return
+    if (parent && (parent.state !== 'answered' || !rows.includes(parent))) return
+    const previous = parent && { question: parent.request.text, answer: parent.reply }
+    const row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim(),
+      ...(previous && { previous }) } }
+    rows.push(row)
+    threads.set(key, rows)
+    return listen(row)
+  }
+  function retry(row) {
+    if (!selected || listening || !active() || !rows.includes(row) || row.state !== 'interrupted') return
+    return listen(row)
+  }
+  async function listen(row) {
     const controller = new AbortController()
     listening = { controller, row }
     const current = () => active() && listening?.controller === controller
     row.state = 'checking'
-    changed()
+    changed(row)
     try {
       const answer = await arrangements.question(row.request, {
         access, revision, signal: controller.signal,
         onAccepted() {
           if (!current()) return
           row.state = 'waiting'
-          changed()
+          changed(row)
         },
       })
       if (!current()) return
@@ -64,11 +64,11 @@ export function sectionConversation({ arrangements, access, revision, active }, 
     } finally {
       if (current()) {
         listening = null
-        changed()
+        changed(row)
       }
     }
   }
-  return { select, send, disconnect, rows: () => rows, listening: () => !!listening }
+  return { select, send, retry, disconnect, rows: () => rows, listening: () => listening?.row }
 }
 
 // Keep unsent questions across a save at the same addresses, separately

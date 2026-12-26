@@ -687,6 +687,37 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
   expect(question).not.toHaveBeenCalled()
 })
 
+it('reconnects the earlier interrupted question without overwriting the latest answer or the unsent draft', async () => {
+  const access = { list: async () => ({ items: ['music-sensei'], next_offset: null }) }
+  const question = vi.fn(async (request: { text: string }) => request.text + ' 답변')
+  question.mockRejectedValueOnce(new Error('disconnected'))
+  const { field } = await editor(source, undefined, { question }, undefined, access)
+  field('scoreView').click()
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  await vi.waitFor(() => expect(chat.querySelector('select')!.value).toBe('music-sensei'))
+  const input = chat.querySelector('textarea')!
+  const send = (text: string) => {
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
+  const retry = () => chat.querySelector<HTMLButtonElement>('li:first-child [data-coach=retry]')
+  send('첫 질문')
+  await vi.waitFor(() => expect(retry()?.disabled).toBe(false))
+  send('둘째 질문')
+  await vi.waitFor(() => expect(chat.querySelector('li:last-child p + p')?.textContent).toBe('둘째 질문 답변'))
+  chat.querySelector<HTMLButtonElement>('[data-follow]')!.click()
+  input.value = '작성 중인 질문'
+  retry()!.click()
+  const replies = () => [...chat.querySelectorAll('li p + p')].map(row => row.textContent)
+  await vi.waitFor(() => expect(replies()).toEqual(['첫 질문 답변', '둘째 질문 답변']))
+  expect(question.mock.calls[2]![0]).toBe(question.mock.calls[0]![0])
+  expect(input.value).toBe('작성 중인 질문')
+  expect(chat.querySelector('[data-coach=excerpt]')?.textContent).toContain('둘째 질문 답변')
+  expect(retry()).toBeNull()
+})
+
 it('asks about the selected measures and transfers the answer to a separate, unsent arrangement request', async () => {
   const song = { ...source, ticks: 7680 }
   const answer = '마지막 박의 반주를 비워 후렴으로 연결해 보세요.'

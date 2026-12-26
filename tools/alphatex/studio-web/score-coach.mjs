@@ -30,7 +30,6 @@ export function scoreCoach(host, bridge) {
       </form>
       <div class="ms-coach-tools"><span data-coach="status" role="status"></span>
         <button type="button" data-coach="stop" hidden>수신 중지</button>
-        <button type="button" data-coach="retry" hidden>같은 질문 다시 연결</button>
       </div>
     </div>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-coach]')].map(el => [el.dataset.coach, el]))
@@ -42,7 +41,7 @@ export function scoreCoach(host, bridge) {
   const enabled = () => !!(available && target && ui.keeper.value && !dirty && !busy && !read &&
     !conversation.listening() && !destroyed && bridge.active())
 
-  function hint(last) {
+  function hint(pending) {
     if (!available) return '이 작업실에는 Keeper 연결이 없습니다.'
     if (!target) return '악보에서 질문할 마디를 선택하세요.'
     if (dirty) return '선택 구간을 저장한 뒤 질문을 보낼 수 있습니다.'
@@ -50,21 +49,19 @@ export function scoreCoach(host, bridge) {
     if (rosterError) return rosterError
     if (!ui.keeper.options.length) return '‘Keeper와 작업’에서 이 곡에 초대한 뒤 명단을 새로고침하세요.'
     if (!ui.keeper.value) return '질문을 받을 Keeper를 선택하세요.'
-    if (last?.state === 'checking') return '권한과 저장본을 확인하고 있습니다.'
-    if (last?.state === 'waiting') return '질문이 접수됐습니다. 답변을 기다립니다.'
+    if (pending?.state === 'checking') return '권한과 저장본을 확인하고 있습니다.'
+    if (pending?.state === 'waiting') return '질문이 접수됐습니다. 답변을 기다립니다.'
     return ''
   }
 
   function controls() {
-    const last = conversation.rows().at(-1)
+    const pending = conversation.listening()
     ui.keeper.disabled = !!read || !ui.keeper.options.length
-    ui.refresh.disabled = !available || !!read || conversation.listening()
+    ui.refresh.disabled = !available || !!read || !!pending
     ui.send.disabled = !enabled() || !ui.input.value.trim()
-    ui.retry.hidden = last?.state !== 'interrupted'
-    ui.retry.disabled = !enabled()
-    ui.stop.hidden = !conversation.listening()
-    ui.status.textContent = hint(last)
-    ui.status.parentElement.hidden = !ui.status.textContent && ui.stop.hidden && ui.retry.hidden
+    ui.stop.hidden = !pending
+    ui.status.textContent = hint(pending)
+    ui.status.parentElement.hidden = !ui.status.textContent && ui.stop.hidden
   }
 
   function cite(row) {
@@ -74,7 +71,7 @@ export function scoreCoach(host, bridge) {
     ui.excerpt.scrollTop = 0
   }
 
-  function draw() {
+  function draw(focus) {
     if (parent && !conversation.rows().includes(parent)) cite()
     ui.log.replaceChildren(...conversation.rows().map(row => {
       const item = document.createElement('li'), question = document.createElement('p')
@@ -109,10 +106,22 @@ export function scoreCoach(host, bridge) {
         const error = document.createElement('span')
         error.textContent = row.message
         item.append(error)
+        if (row.state === 'interrupted') {
+          const retry = document.createElement('button')
+          retry.type = 'button'
+          retry.dataset.coach = 'retry'
+          retry.textContent = '같은 질문 다시 연결'
+          retry.disabled = !enabled()
+          retry.onclick = () => { if (enabled()) void conversation.retry(row) }
+          item.append(retry)
+        }
       }
       return item
     }))
-    ui.log.scrollTop = ui.log.scrollHeight
+    const item = focus && ui.log.children[conversation.rows().indexOf(focus)]
+    if (item && item !== ui.log.lastElementChild)
+      ui.log.scrollTop += item.getBoundingClientRect().top - ui.log.getBoundingClientRect().top
+    else ui.log.scrollTop = ui.log.scrollHeight
     controls()
   }
 
@@ -130,7 +139,7 @@ export function scoreCoach(host, bridge) {
     read = controller
     const keeper = ui.keeper.value
     rosterError = ''
-    controls()
+    draw()
     const live = () => !destroyed && bridge.active() && read === controller
     try {
       const names = await projectKeepers(bridge.access, project, controller.signal)
@@ -181,7 +190,6 @@ export function scoreCoach(host, bridge) {
       if (!ui.send.disabled) form.requestSubmit()
     }
   }
-  ui.retry.onclick = () => { if (enabled()) void conversation.send() }
   ui.stop.onclick = () => { conversation.disconnect(); draw() }
   ui.keeper.onchange = choose
   ui.refresh.onclick = () => void refresh()

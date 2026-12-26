@@ -24,6 +24,11 @@ type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
 type log_origin = Worker_stderr of int option | Action_receipt | Other
 
+let log_instance_id (row : Wire_infra.system_log_entry) =
+  match member "instance_id" row.details with
+  | `String id when String.trim id <> "" -> Some id
+  | `String _ | `Null | `Assoc _ | `List _ | `Bool _ | `Int _ | `Intlit _ | `Float _ -> None
+
 let log_origin (row : Wire_infra.system_log_entry) =
   if not (String.equal row.module_name "LaneAddon") then Other
   else if member "stream" row.details = `String "stderr" then
@@ -105,7 +110,7 @@ let decode_logs target json =
   let* source = required_nonblank_string body "source" in
   let* query = required_object_field body "query" in
   let* installation = required_nonblank_string query "installation" in
-  let* unreadable_rows = required_int_field query "unreadable_rows" in
+  let* unreadable_rows = required_nonnegative_int_field query "unreadable_rows" in
   let* entries = Wire_infra.decode_system_log_snapshot body in
   let belongs (entry : Wire_infra.system_log_entry) =
     member "installation_id" entry.details = `String expected

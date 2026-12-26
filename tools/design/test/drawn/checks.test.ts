@@ -83,6 +83,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <rect y="40" width="200" height="50" fill="${DARK}" clip-path="url(#c)"/><text y="130" font-size="24" textLength="190" fill="${DARK}">Slow Bread</text></svg>`],
   ['the second of two pictures in a box that shows one', [], `<div style="display:flex;overflow:hidden;width:200px">
     ${`<svg style="flex:0 0 200px;height:60px"><path fill="${DARK}" d="M0 0h200v60H0z"/></svg>`.repeat(2)}</div>`],
+  ['links of 14px beside each other that are boxes in a line', ['control'],
+    `<p>${`<a href="#" aria-label="Go" style="display:inline-block;width:14px;height:14px;background:${DARK}"></a> `.repeat(3)}</p>`],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
   ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],
   ['things of which hardly two are as far apart', [], row(0, 24, 10)],

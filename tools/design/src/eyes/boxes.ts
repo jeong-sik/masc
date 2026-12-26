@@ -142,7 +142,7 @@ export function readBoxes(tools: Inside): Boxes {
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
     if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
-    if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && !s.display.startsWith('inline')) || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
+    if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && s.display !== 'inline') || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
       controls.push({ ...thing(), bounds: isField && !e.matches(':disabled, [aria-disabled="true"]') ? boundsOf(e) : null })
     }

@@ -130,6 +130,18 @@ function* heldIn({ tree }: Text, all: readonly Element[]): Generator<Span & { re
   }
 }
 
+/** Where each letter of the words stands: the element that holds it, and the tag that it is in. A letter of a tag or a comment stands nowhere. */
+function standing(text: Text, all: readonly Element[]): (string | undefined)[] {
+  const places = new Array<string | undefined>(text.source.length)
+  for (const { node, holder, from, to } of heldIn(text, all)) {
+    if (!('value' in node)) continue
+    places.fill(`${holder} ${node.parentNode?.nodeName}`, from, to)
+    // The parser joins the words around a tag that it passes over.
+    if (to - from > node.value.length) for (const { index, 0: tag } of text.source.slice(from, to).matchAll(/<[a-z/!?][^>]*>/gi)) places.fill(undefined, from + index, from + index + tag.length)
+  }
+  return places
+}
+
 /** Nobody reads them on the page. */
 const UNSEEN = new Set(['#comment', 'style', 'script', 'noscript', 'title'])
 
@@ -211,6 +223,17 @@ function applied(version: Version, changes: readonly Change[]): Version {
   }
   const was = new Map([...kept].map(([e, after]) => [after.mark, e])), on = fresh.find(e => e.goesOn && !was.get(e.mark)?.goesOn)
   if (on) astray(`${was.get(on.mark)?.mark ?? `a new ${on.tag}`} would go on in what follows it`)
+  // So do words. A comment that is left open would swallow them, and a stray end tag would put them out of their paragraph.
+  const stood = standing(version, left), stand = standing(next, [...kept].map(([e, after]) => ({ ...after, mark: e.mark })))
+  let from = 0, by = 0
+  for (const c of [...changes, { from: source.length, to: source.length, text: '' }]) {
+    for (let at = from; at < c.from; at++) {
+      if (stood[at] === undefined || stood[at] === stand[at + by] || !source[at]!.trim()) continue
+      const words = /^.[^<]{0,59}/s.exec(source.slice(at, at + 60))![0].trim()
+      astray(`"${words}" would ${stand[at + by] === undefined ? 'be gone' : 'stand somewhere else'}`)
+    }
+    from = c.to; by += c.text.length - (c.to - c.from)
+  }
   return { ...next, part, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
 }
 

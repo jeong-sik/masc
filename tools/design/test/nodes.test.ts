@@ -76,6 +76,9 @@ test('markup that would carry its neighbours along is refused', () => {
     { old: '</p>', new: '' }, { put: '</main>', where: 'after', of: 'e2' }, { put: '<!-- ', where: 'after', of: 'e2' }, { put: '<style>', where: 'after', of: 'e2' },
   ]
   for (const one of open) { const r = edit(loose, [], [one]); assert.ok(!r.ok, JSON.stringify(one)); assert.match(r.why, /closes too little or too much/) }
+  // Here no element ends elsewhere: a later comment ends the open one, and the first p has no end tag to miss.
+  const words = '<main><p>하나 <b>둘</b> 셋<p>넷</p>다섯 <!-- 여섯 --></main>'
+  for (const one of [{ put: '<!-- ', where: 'after', of: 'e4' }, { put: '</p>', where: 'after', of: 'e3' }] satisfies SheetEdit[]) assert.ok(!edit(words, [], [one]).ok, one.put)
   // Wrapping what it names is a change like any other.
   const wrapped = done({ old: read(page, h1)!, new: `<header>${read(page, h1)!}</header>` })
   const all = elements(wrapped), h1In = all.find(e => e.tag === 'h1')!.holder

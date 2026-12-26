@@ -289,12 +289,12 @@ let test_what_is_not_a_choice_is_asked_again () =
     Alcotest.(check bool) "is asked anew" false (asked = (open_ask machine).Ask.ask_id))
 ;;
 
-let unfinished machine =
+let unfinished ?(number = 1) ?(given_up = false) machine =
   let base_path = machine.base_path in
-  let copy = copy ~base_path 1 in
+  let copy = copy ~base_path number in
   let recorded =
     ok
-      (Record.copying ~base_path ~created_at ~source:legacy ~copy ~given_up:false
+      (Record.copying ~base_path ~created_at ~source:legacy ~copy ~given_up
          ~at:created_at
          (ok (Record.load ~base_path ~keeper_name)))
   in
@@ -380,6 +380,56 @@ let test_an_unfinished_copy_goes_when_the_operator_says_so () =
   after "leave" "leave" ~still_there:true
 ;;
 
+let test_the_operator_deletes_only_the_named_copy () =
+  with_machine ~claimed:[] (fun machine ->
+    let first = unfinished machine in
+    waits "first copy" machine;
+    answer machine "keep" ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
+    starts_on "the operator kept the original" legacy machine;
+    let second = unfinished ~number:2 machine in
+    waits "another copy of the same original" machine;
+    answer machine "start_empty"
+      ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "delete" ] } ];
+    starts_on "an empty volume" (own ~base_path:machine.base_path) machine;
+    let retained = Some (record machine) in
+    Alcotest.(check bool) "first copy on disk" true (List.mem first machine.volumes);
+    Alcotest.(check bool) "second copy gone" false (List.mem second machine.volumes);
+    Alcotest.(check (list string)) "only the first copy is still recorded" [ first ]
+      (Record.partial_copies retained))
+;;
+
+let test_a_deletion_answer_cannot_follow_a_changed_destination () =
+  with_machine ~claimed:[] (fun machine ->
+    let first = unfinished machine in
+    waits "the first copy" machine;
+    let previous = (open_ask machine).Ask.ask_id in
+    answer machine "start_empty"
+      ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "delete" ] } ];
+    (* Keep the source, creation time and choice time identical. *)
+    let second = unfinished ~number:2 ~given_up:true machine in
+    waits "a different destination needs a new answer" machine;
+    Alcotest.(check bool) "a different question" false
+      (String.equal previous (open_ask machine).Ask.ask_id);
+    Alcotest.(check (option string)) "the second copy is still pending" (Some second)
+      (record machine).Record.copying_to;
+    Alcotest.(check bool) "neither copy was deleted" true
+      (List.mem first machine.volumes && List.mem second machine.volumes))
+;;
+
+let test_a_queued_retry_cannot_clear_a_new_destination () =
+  with_machine ~claimed:[] (fun machine ->
+    let first = unfinished machine in
+    waits "a retry is offered" machine;
+    answer machine "copy" ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
+    refused "the retry is queued" ~prefix:"microvm_volume_copying" (boot machine);
+    let second = unfinished ~number:2 ~given_up:true machine in
+    run_jobs machine;
+    Alcotest.(check (option string)) "the second copy still needs an answer" (Some second)
+      (record machine).Record.copying_to;
+    Alcotest.(check (list string)) "no copy was cleared" [ second; first; legacy ] machine.volumes;
+    ignore (open_ask machine : Ask.ask))
+;;
+
 let test_a_removed_keepers_files_are_not_taken_over () =
   let with_unmarked check =
     with_machine ~volumes:[] (fun machine ->
@@ -446,6 +496,12 @@ let () =
             test_what_is_not_a_choice_is_asked_again
         ; Alcotest.test_case "an unfinished copy goes when the operator says so" `Quick
             test_an_unfinished_copy_goes_when_the_operator_says_so
+        ; Alcotest.test_case "delete only the named copy" `Quick
+            test_the_operator_deletes_only_the_named_copy
+        ; Alcotest.test_case "a deletion answer cannot follow a changed destination" `Quick
+            test_a_deletion_answer_cannot_follow_a_changed_destination
+        ; Alcotest.test_case "a queued retry cannot clear a new destination" `Quick
+            test_a_queued_retry_cannot_clear_a_new_destination
         ; Alcotest.test_case "a removed Keeper's files are not taken over" `Quick
             test_a_removed_keepers_files_are_not_taken_over
         ; Alcotest.test_case "a volume that is gone" `Quick test_a_volume_that_is_gone

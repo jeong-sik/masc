@@ -136,7 +136,12 @@ jobs:
                 suite="$(basename "$target" .exe)"
                 arguments=()
                 if [ "$PROOF_SCENARIO" = browser-lane ] && [ "$suite" = test_keeper_vision_tool ]; then
-                  arguments=(--browser-screenshot)
+                  # The source SHA can predate the move to named Alcotest groups.
+                  if grep -Fq -- '--browser-screenshot' test/test_keeper_vision_tool.ml; then
+                    arguments=(--browser-screenshot)
+                  else
+                    arguments=(test "browser screenshot")
+                  fi
                 fi
                 python3 -c 'import json,sys; print(json.dumps({"suite":sys.argv[1],"arguments":sys.argv[2:]}))' \
                   "$suite" ${arguments[@]+"${arguments[@]}"} >> proof/test-invocations.jsonl
@@ -197,8 +202,15 @@ jobs:
           expected_tests = [Path(target).stem for target in targets if Path(target).parts[:1] == ('test',)]
           executed_tests = Path('proof/executed-tests.txt').read_text().splitlines()
           invocations = [json.loads(row) for row in Path('proof/test-invocations.jsonl').read_text().splitlines()]
+          vision_source = Path('test/test_keeper_vision_tool.ml')
+          browser_arguments = (
+              ['--browser-screenshot']
+              if os.environ['PROOF_SCENARIO'] == 'browser-lane'
+              and '--browser-screenshot' in vision_source.read_text()
+              else ['test', 'browser screenshot']
+          )
           expected_invocations = [
-              {'suite': suite, 'arguments': ['--browser-screenshot']
+              {'suite': suite, 'arguments': browser_arguments
                if os.environ['PROOF_SCENARIO'] == 'browser-lane' and suite == 'test_keeper_vision_tool' else []}
               for suite in expected_tests
           ]

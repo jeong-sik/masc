@@ -746,6 +746,53 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           };
     }
   in
+  (* The first 24h request is still out when the user changes the window.
+     The notice refreshes only the 7d view, then the old 24h answer arrives. *)
+  let press model key = Update.step ~now:t0 model (Msg.Key_event (char_key key)) in
+  let requested cmds req = has_path (Cmd.get_request_path req) (get_paths cmds) in
+  let day = Cmd.Get_memory_diff { keeper = Some "alpha"; window = Window_24h } in
+  let answer_day model =
+    accepted model
+      (Msg.Reply_memory_diff
+         { keeper = Some "alpha"; window = Window_24h; result = Ok keeper_diff })
+  in
+  let week, _ = press m_diff_mode "w" in
+  let changed, reads = observe week (memory_written "alpha") in
+  Alcotest.(check bool) "a write refreshes the open week" true
+    (requested reads (Cmd.Get_memory_diff { keeper = Some "alpha"; window = Window_7d }));
+  Alcotest.(check bool) "a hidden day waits for navigation" false (requested reads day);
+  let outdated = answer_day changed in
+  Alcotest.(check bool) "a late reply leaves the hidden day stale" true
+    (Observed.is_stale
+       (Knowledge_memory_store.memory_diff_for ~keeper:(Some "alpha")
+          ~window:Window_24h outdated.knowledge));
+  let month, _ = press outdated "w" in
+  let back, reads = press month "w" in
+  Alcotest.(check bool) "returning to the day re-reads the outdated answer" true
+    (requested reads day);
+  let current = answer_day back in
+  Alcotest.(check bool) "the new answer serves the day without an extra read" false
+    (requested (View_fetches.fetches_for_current_view current) day);
+
+  (* A Keeper change also hides pending reads, this time for every window. *)
+  let beta, _ = press m1 "j" in
+  Alcotest.(check (option string)) "beta is selected when alpha's memory changes"
+    (Some "beta") beta.knowledge.memory_diff_keeper;
+  let changed, reads = observe beta (memory_written "alpha") in
+  let activity = Cmd.Get_keeper_memory_activity { keeper = "alpha"; limit = 50 } in
+  Alcotest.(check bool) "beta does not request alpha's activity" false
+    (requested reads activity);
+  let late =
+    accepted changed (Msg.Reply_keeper_memory_activity { keeper = "alpha"; result = Ok act_data })
+  in
+  let late =
+    accepted late (Msg.Reply_keeper_memory_facts { keeper = "alpha"; result = Ok facts_data })
+  in
+  let _, reads = press late "k" in
+  Alcotest.(check bool) "returning to alpha re-reads activity" true (requested reads activity);
+  Alcotest.(check bool) "returning to alpha re-reads facts" true
+    (requested reads (Cmd.Get_keeper_memory_facts { keeper = "alpha" }));
+
   let m_with_kdiff =
     {
       m_loaded with

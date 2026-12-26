@@ -1,12 +1,6 @@
-(* Which runtime.toml a policy keeper is judged by.
-
-   The lane re-reads its allowlist per request so an operator's edit reaches
-   the next connection. For a while it re-decided *which file* per request
-   too, and that is a different thing: an editor saving by temp-and-rename
-   unlinks the workspace file for a moment, and a request landing in that
-   moment was answered by the global runtime.toml instead -- different rules,
-   reported as an ordinary read, and then cached as the last set that
-   parsed. *)
+(* A policy keeper is judged by its workspace's runtime.toml and by no other
+   file. The lane reads the allowlist per request, so an operator's edit
+   reaches the next connection; while the file is gone the read fails. *)
 
 open Alcotest
 
@@ -72,19 +66,24 @@ let test_a_vanished_file_fails_rather_than_finding_another () =
   check bool "the read fails rather than answering from somewhere else"
     true
     (Result.is_error (Lane.read_allowlist ~config_path ~keeper_name:"pinned"));
-  (* And this is why the path is settled once: asked again in the same
-     window, the answer moves. Either it names a different file -- whichever
-     global runtime.toml this machine has -- or it names none at all. What it
-     never names is the keeper's own file, because that file is not there,
-     which is the whole of the defect. *)
-  let answer_moved =
-    match Lane.resolve_config_path ~base_path:base ~keeper_name:"pinned" with
-    | Error _ -> true
-    | Ok resolved_again -> not (String.equal resolved_again workspace)
-  in
-  check bool "re-resolving in the save window never finds the keeper's file"
+  check bool "a lane that starts now is refused rather than given another file"
     true
-    answer_moved
+    (Result.is_error (Lane.resolve_config_path ~base_path:base ~keeper_name:"pinned"))
+;;
+
+(* The process itself works in another workspace that does allow a host. *)
+let test_another_workspace_never_answers () =
+  let base = temp_base () and other = temp_base () in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base;
+      Fs_compat.remove_tree other)
+  @@ fun () ->
+  write (Resolver.runtime_toml_path_for_base_path ~base_path:other) allowlist_toml;
+  Adopted_workspace.with_adopted (Some other) @@ fun () ->
+  check bool "a workspace with no file has no rules of its own"
+    true
+    (Result.is_error (Lane.resolve_config_path ~base_path:base ~keeper_name:"pinned"))
 ;;
 
 let () =
@@ -94,6 +93,8 @@ let () =
             test_the_lane_reads_the_file_it_was_given
         ; test_case "a vanished file fails rather than finding another" `Quick
             test_a_vanished_file_fails_rather_than_finding_another
+        ; test_case "another workspace never answers" `Quick
+            test_another_workspace_never_answers
         ] )
     ]
 ;;

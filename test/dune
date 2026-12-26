@@ -3820,7 +3820,14 @@
 (test
  (name test_egress_lane_config_pinning)
  (modules test_egress_lane_config_pinning)
- (libraries alcotest masc masc.config_dir_resolver masc.egress_host masc.fs_compat unix))
+ (libraries
+  alcotest
+  masc
+  masc.config
+  masc.config_dir_resolver
+  masc.egress_host
+  masc.fs_compat
+  unix))
 
 (test
  (name test_egress_allowlist_toml)

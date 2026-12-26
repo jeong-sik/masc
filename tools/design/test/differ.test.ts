@@ -157,6 +157,14 @@ test('a line that broke was not asked for, unless one of its two elements was ch
   assert.deepEqual((await after({ edits: [{ move: 'e4', where: 'before', of: 'e3' }] })).unasked, [])
 })
 
+test('a move leads back to whoever was moved, also where another one seems to have moved instead', PATIENT, async t => {
+  // Less stands in the line that the two sections pass than in the sections.
+  const html = '<main><section><h2>Rye</h2><p>Dark</p></section><section><h2>Fig</h2><p>Sweet</p></section><p>Open on Thursday</p><footer>Since 1987</footer></main>'
+  const { changes, unasked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ move: 'e2', where: 'before', of: 'e9' }, { move: 'e5', where: 'before', of: 'e9' }] })
+  assert.ok(changes.length > 0)
+  assert.deepEqual(unasked, [])
+})
+
 test('two drawings of a page are the same, and what looks otherwise without a reason is told', PATIENT, async t => {
   const { after } = await studio(t, LIST, ['390']), again = await after({})
   assert.deepEqual(again.changes, [])

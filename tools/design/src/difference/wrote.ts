@@ -17,7 +17,7 @@ export interface Wrote {
   room(thing: Thing): string | undefined
   /** Whether it was moved in the page. */
   moving(thing: Thing): boolean
-  /** Whether it changed places with one that is told to have moved, and may be the one that did. */
+  /** Whether one that is told to have moved past it stayed perhaps, and it was moved itself. */
   swapped(thing: Thing): boolean
   /** What was written of an element, or else around it and in it, for rules that count and look around. Or anywhere, for one that looks so far. */
   around(thing: Thing, anywhere: boolean): readonly string[]
@@ -112,15 +112,12 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
   const swapped = new Set<Thing>()
   for (const [t, passed] of movers) {
     roomy.add(t)
-    const by = put(t), [one, ...more] = passed
+    const by = put(t), [one, ...more] = passed, or = by === t.mark ? passed : []
     other.set(t, by === PAGE ? t.mark : by)
-    if (one && !more.length && by === t.mark) {
-      swapped.add(one)
-      findings.push({ ...told(t, by), or: [one.mark], what: { text: `and ${called(one)} changed places` } })
-      continue
-    }
+    for (const o of or) swapped.add(o)
     const past = passed.length > 2 ? `${passed.length} others` : listed(passed.map(called))
-    findings.push({ ...told(t, by), what: { text: one ? `was moved past ${past}` : 'was moved in the page' } })
+    const text = !one ? 'was moved in the page' : or.length && !more.length ? `and ${called(one)} changed places` : `was moved past ${past}`
+    findings.push({ ...told(t, by), or: or.map(o => o.mark), what: { text } })
   }
 
   // -- What stands in those that were there and still are. --

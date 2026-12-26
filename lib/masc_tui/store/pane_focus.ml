@@ -170,6 +170,18 @@ let asks_to_restore_preset m =
   | None ->
       false
 
+(* [alone] names the card when nothing else on the screen takes the focus. *)
+let dive_label m ~pane_prefix ~alone =
+  match Pane_layout.dive_panes m, Pane_layout.focused_dive_pane m with
+  | [ Work_dive_panes.Raw_json _ ], _ -> Say.make ~ko:"JSON 트리" ~en:"JSON TREE"
+  | ([] | [ _ ]), _ | _, None -> alone
+  | _, Some (Raw_json _) -> pane_prefix ~ko:"JSON 트리" ~en:"JSON Tree"
+  | _, Some (Goal_tasks _) -> pane_prefix ~ko:"연결 작업" ~en:"Linked Tasks"
+  | _, Some (Goal_verifications _) -> pane_prefix ~ko:"검증 실행" ~en:"Verifier Runs"
+  | _, Some (Task_description _) -> pane_prefix ~ko:"작업 설명" ~en:"Description"
+  | _, Some (Task_verification _) -> pane_prefix ~ko:"검증 증거" ~en:"Verification"
+  | _, Some (Verification_card _) -> pane_prefix ~ko:"검증 상세" ~en:"Verification"
+
 let active_focus_label m =
   let pane_prefix ~ko ~en =
     let n = Pane_layout.focusable_pane_count m in
@@ -226,16 +238,9 @@ let active_focus_label m =
         Say.make ~ko:"메뉴" ~en:"MENU"
       else
         match Model.active_inspector m with
-        | Some (Nav.Verification_inspector _) -> (
-            match Pane_layout.dive_work_json_pane_index m with
-            | Some j_idx when m.Model.nav.Model.pane_index = j_idx ->
-                if Pane_layout.focusable_pane_count m > 1 then
-                  pane_prefix ~ko:"JSON 트리" ~en:"JSON Tree"
-                else Say.make ~ko:"JSON 트리" ~en:"JSON TREE"
-            | Some _ | None ->
-                if Pane_layout.focusable_pane_count m > 1 then
-                  pane_prefix ~ko:"검증 상세" ~en:"Verification"
-                else Say.make ~ko:"검증 상세" ~en:"VERIF DIVE")
+        | Some (Nav.Verification_inspector _) ->
+            dive_label m ~pane_prefix
+              ~alone:(Say.make ~ko:"검증 상세" ~en:"VERIF DIVE")
         | Some (Nav.Tool_inspector name) ->
             if m.Model.nav.Model.pane_index = 1 then
               pane_prefix ~ko:(name ^ " · 시계열") ~en:(name ^ " · Series")
@@ -259,19 +264,8 @@ let active_focus_label m =
                 match m.Model.work.active_tab with
                 | Nav.Work_pipeline -> (
                     if zoomed then
-                      match Pane_layout.dive_work_json_pane_index m with
-                      | Some j_idx when m.Model.nav.Model.pane_index = j_idx ->
-                          if Pane_layout.focusable_pane_count m > 1 then
-                            pane_prefix ~ko:"JSON 트리" ~en:"JSON Tree"
-                          else Say.make ~ko:"JSON 트리" ~en:"JSON TREE"
-                      | Some _ | None ->
-                          if Pane_layout.focusable_pane_count m > 1 then
-                            if m.Model.nav.Model.pane_index = 1 then
-                              pane_prefix ~ko:"검증 실행" ~en:"Verifier Runs"
-                            else pane_prefix ~ko:"연결 작업" ~en:"Linked Tasks"
-                          else
-                            Say.make ~ko:"확대 · 목표 상세"
-                              ~en:"ZOOM · Goal Detail"
+                      dive_label m ~pane_prefix
+                        ~alone:(Say.make ~ko:"확대 · 목표 상세" ~en:"ZOOM · Goal Detail")
                     else
                       match m.Model.nav.Model.pane_index with
                       | 0 -> pane_prefix ~ko:"목표" ~en:"Goals"
@@ -279,24 +273,9 @@ let active_focus_label m =
                           pane_prefix ~ko:"검증" ~en:"Verifs"
                       | _ -> pane_prefix ~ko:"목표 상세" ~en:"Detail")
                 | Nav.Work_tasks ->
-                    if zoomed then (
-                      match Pane_layout.dive_work_json_pane_index m with
-                      | Some j_idx when m.Model.nav.Model.pane_index = j_idx ->
-                          if Pane_layout.focusable_pane_count m > 1 then
-                            pane_prefix ~ko:"JSON 트리" ~en:"JSON Tree"
-                          else Say.make ~ko:"JSON 트리" ~en:"JSON TREE"
-                      | Some _ | None -> (
-                          match Work_store.selected_task m.Model.work with
-                          | Some tk when Pane_layout.task_dive_has_two_main_panes m tk.id ->
-                              if m.Model.nav.Model.pane_index = 1 then
-                                pane_prefix ~ko:"검증 증거" ~en:"Verification"
-                              else pane_prefix ~ko:"작업 설명" ~en:"Description"
-                          | Some _ | None ->
-                              if Pane_layout.focusable_pane_count m > 1 then
-                                pane_prefix ~ko:"작업 상세" ~en:"Task Detail"
-                              else
-                                Say.make ~ko:"확대 · 작업 상세"
-                                  ~en:"ZOOM · Task Detail"))
+                    if zoomed then
+                      dive_label m ~pane_prefix
+                        ~alone:(Say.make ~ko:"확대 · 작업 상세" ~en:"ZOOM · Task Detail")
                     else if m.Model.nav.Model.pane_index = 1 then
                       pane_prefix ~ko:"작업 상세" ~en:"Task Detail"
                     else pane_prefix ~ko:"작업 목록" ~en:"Tasks"

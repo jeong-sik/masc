@@ -917,7 +917,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let m_mv_home, _ = step m_mv_end (mk_key Keymap.Input.Home) in
   Alcotest.(check int) "Overlay/Media_viewer Home resets detail_scroll_offset to 0"
     0 m_mv_home.knowledge.detail_scroll_offset;
-  (* 10c. Keeper_work_candle with Done & Cancelled tasks (matches Ops_common.task_assignee_opt) *)
+  (* 10c. Keeper_work_candle with Done & Cancelled tasks (matches Wire_tasks.assignee) *)
   let done_and_cancel_tasks =
     List.init 25 (fun i ->
         {

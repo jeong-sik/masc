@@ -25,6 +25,9 @@ type review_observation_state =
   | Review_cancelled
   | Review_superseded
 
+val review_state_name : review_observation_state -> string
+(** What the server calls it. *)
+
 type review_observation = {
   state : review_observation_state;
   detail : string;

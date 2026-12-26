@@ -36,11 +36,11 @@ let goal phase : Wire_goals.goal =
     linked_task_count = Observed.absent;
   }
 
-let task status : Wire_tasks.task =
+let task ?(description = long_text) status : Wire_tasks.task =
   {
     id = "task";
     title = "Task";
-    description = Some long_text;
+    description = Some description;
     priority = 1;
     status;
     goal_link = Wire_tasks.Linked "goal";
@@ -143,11 +143,11 @@ let gate ~decisions : Wire_gate.gate_snapshot =
     hitl = None;
   }
 
-let work ?(phase = Wire_goals.Executing) ?(status = Wire_tasks.Todo)
+let work ?(phase = Wire_goals.Executing) ?description ?(status = Wire_tasks.Todo)
     ?(verifications = []) () =
   Work_store.empty
   |> Work_store.apply_planning ~observed_at:at
-       { goals = [ goal phase ]; tasks = [ task status ] }
+       { goals = [ goal phase ]; tasks = [ task ?description status ] }
   |> Work_store.apply_verifications ~coverage ~observed_at:at verifications
   |> Work_store.apply_candle_ledger ~observed_at:at (ledger ~events:60)
   |> Work_store.apply_gate_snapshot ~observed_at:at (gate ~decisions:60)
@@ -166,7 +166,15 @@ let model tab work ~cols ~rows =
 let lines_drawn (m : Model.t) =
   let rect = Surface_frame.ui_body_rect m in
   let grid = Cell_grid.create ~cols:rect.w ~rows:rect.h in
-  Screen_work.render ~model:m ~cache:(Card.Cache.create ()) ~rect grid;
+  let cache = Card.Cache.create () in
+  (match m.nav.inspector with
+  | Some (Nav.Verification_inspector req_id) ->
+      Work_dive.render ~req_id ~model:m ~cache ~rect grid
+  | Some
+      ( Nav.Tool_inspector _ | Nav.Skill_inspector _ | Nav.Exact_run_inspector _
+      | Nav.File_inspector _ )
+  | None ->
+      Screen_work.render ~model:m ~cache ~rect grid);
   List.init rect.h (fun y ->
       String.init rect.w (fun x ->
           match (Cell_grid.get grid ~x ~y).glyph with
@@ -201,11 +209,11 @@ let click_body m (x, y) =
 
 (* The last line of the pane is on the screen at the end of its scroll and not
    one row before it, and a click on that line focuses the pane. *)
-let check_pane ~pane_of tab work =
+let check_pane ?(view = Fun.id) ~pane_of tab work =
   List.iter
     (fun (cols, rows) ->
       let label what = Printf.sprintf "%dx%d: %s" cols rows what in
-      let m = model tab work ~cols ~rows in
+      let m = view (model tab work ~cols ~rows) in
       let pane = pane_of m in
       let at_end = press Keymap.End (focus pane m) in
       match find_text last_line at_end with
@@ -241,6 +249,192 @@ let test_task () =
        ~verifications:[ verification Wire_verification.Review_running ]
        ())
 
+(* --- One Goal, Task or verification on the whole screen --- *)
+
+let zoomed (m : Model.t) = { m with nav = { m.nav with zoomed = true } }
+
+let inspecting (m : Model.t) =
+  {
+    m with
+    nav = { m.nav with inspector = Some (Nav.Verification_inspector "request") };
+  }
+
+let rejected_at_length =
+  {
+    (verification Wire_verification.Review_rejected) with
+    review_observation =
+      Some
+        {
+          state = Wire_verification.Review_rejected;
+          detail = long_text;
+          actor = "judge";
+        };
+  }
+
+let test_zoomed_task () =
+  let check = check_pane ~view:zoomed Nav.Work_tasks in
+  check ~pane_of:(fun _ -> 0) (work ());
+  let verified =
+    work ~status:awaiting_verification ~verifications:[ rejected_at_length ] ()
+  in
+  check ~pane_of:(fun _ -> 0) verified;
+  check ~pane_of:(fun _ -> 1) (work ~description:"short" ~status:awaiting_verification
+    ~verifications:[ rejected_at_length ] ())
+
+let test_open_verification () =
+  check_pane ~view:inspecting
+    ~pane_of:(fun _ -> 0)
+    Nav.Work_tasks
+    (work ~verifications:[ rejected_at_length ] ())
+
+(* Each part of the card, and the raw JSON beside it, takes the focus when its
+   own heading is clicked. *)
+let test_parts_take_clicks () =
+  let raw_json = "Structured Json_tree" in
+  let check view tab parts =
+    List.iter
+      (fun ((cols, rows), show_raw_json) ->
+        let m : Model.t =
+          view
+            (model tab ~cols ~rows
+               (work ~description:"short" ~status:awaiting_verification
+                  ~verifications:[ verification Wire_verification.Review_rejected ]
+                  ()))
+        in
+        let m = { m with infra = { m.infra with show_raw_json } } in
+        let drawn =
+          List.filter_map
+            (fun name -> Option.map (fun at -> (name, at)) (find_text name m))
+            (parts @ [ raw_json ])
+        in
+        let label what =
+          Printf.sprintf "%dx%d raw JSON %b: %s" cols rows show_raw_json what
+        in
+        Alcotest.(check int)
+          (label "every part is a pane")
+          (List.length drawn)
+          (Pane_layout.focusable_pane_count m);
+        List.iteri
+          (fun pane (name, at) ->
+            List.iter
+              (fun from ->
+                Alcotest.(check int)
+                  (label (Printf.sprintf "a click on %s from pane %d" name from))
+                  pane
+                  (click_body (focus from m) at).nav.pane_index)
+              (List.init (List.length drawn) Fun.id))
+          drawn)
+      (List.concat_map (fun size -> [ (size, false); (size, true) ]) sizes)
+  in
+  check zoomed Nav.Work_pipeline [ "Linked Tasks Shown"; "Verifier Runs & Evidence" ];
+  check zoomed Nav.Work_tasks [ "Description"; "Verification Evidence" ];
+  check inspecting Nav.Work_tasks [ "[Evidence]" ]
+
+(* A verification and its raw JSON differ in length. Each stops at its own last
+   line, so one row up from there moves what is drawn. *)
+let test_parts_stop_at_their_own_end () =
+  let request =
+    {
+      rejected_at_length with
+      completion_contract = List.init 60 (Printf.sprintf "contract %d");
+    }
+  in
+  List.iter
+    (fun (cols, rows) ->
+      let m =
+        inspecting
+          (model Nav.Work_tasks
+             (work ~verifications:[ request ] ())
+             ~cols ~rows)
+      in
+      let m = { m with infra = { m.infra with show_raw_json = true } } in
+      let label pane what = Printf.sprintf "%dx%d pane %d: %s" cols rows pane what in
+      Alcotest.(check int) (label 0 "the card and its JSON") 2
+        (Pane_layout.focusable_pane_count m);
+      List.iter
+        (fun pane ->
+          let start = focus pane m in
+          let at_end = press Keymap.End start in
+          let moves a b = lines_drawn a <> lines_drawn b in
+          Alcotest.(check bool) (label pane "it scrolls") true (moves start at_end);
+          Alcotest.(check bool) (label pane "one row up moves it") true
+            (moves at_end (press Keymap.Up at_end)))
+        [ 0; 1 ])
+    [ (120, 24); (120, 32) ]
+
+let task_name = Printf.sprintf "task-%02d"
+let request_name = Printf.sprintf "request-%02d"
+
+(* The rows of a list slide when the selection passes the last one drawn. *)
+let test_zoomed_goal_lists () =
+  let n = 40 in
+  let tasks =
+    List.init n (fun i ->
+        { (task Wire_tasks.Todo) with id = task_name i; title = task_name i })
+  in
+  let verifications =
+    List.init n (fun i ->
+        {
+          (verification Wire_verification.Review_running) with
+          request_id = request_name i;
+          task_id = task_name i;
+          task_title = "t";
+        })
+  in
+  let check ~verifications ~pane ~name =
+    List.iter
+      (fun (cols, rows) ->
+        let work =
+          Work_store.empty
+          |> Work_store.apply_planning ~observed_at:at
+               { goals = [ goal Wire_goals.Executing ]; tasks }
+          |> Work_store.apply_verifications ~coverage ~observed_at:at verifications
+        in
+        let m = focus pane (zoomed (model Nav.Work_pipeline work ~cols ~rows)) in
+        let shown =
+          List.length
+            (List.filter
+               (fun i -> Option.is_some (find_text (name i) m))
+               (List.init n Fun.id))
+        in
+        let first times =
+          let m = List.fold_left (fun m () -> press Keymap.Down m) m (List.init times ignore) in
+          if pane = 0 then m.work.goal_dive_task_scroll else m.work.goal_dive_verif_scroll
+        in
+        let label what = Printf.sprintf "%dx%d pane %d: %s" cols rows pane what in
+        Alcotest.(check bool) (label "some rows are drawn, not all") true
+          (shown > 0 && shown < n);
+        Alcotest.(check int) (label "the last row drawn does not slide it") 0
+          (first (shown - 1));
+        Alcotest.(check int) (label "the row after it does, by one") 1 (first shown))
+      sizes
+  in
+  check ~verifications:[] ~pane:0 ~name:task_name;
+  check ~verifications ~pane:1 ~name:request_name
+
+(* When the Task on the last row leaves the list none is selected, and the
+   screen does not show the one above it. *)
+let test_zoomed_task_leaves () =
+  let listed ids =
+    Work_store.apply_planning ~observed_at:at
+      {
+        goals = [];
+        tasks = List.map (fun id -> { (task Wire_tasks.Todo) with id; title = id }) ids;
+      }
+  in
+  let m =
+    zoomed
+      (model Nav.Work_tasks (listed [ "first"; "second" ] Work_store.empty) ~cols:120
+         ~rows:32)
+  in
+  let on_second = { m with work = { m.work with selected_index = 1 } } in
+  let shown name m = Option.is_some (find_text name m) in
+  Alcotest.(check bool) "the second Task is open" true (shown "second" on_second);
+  let left = { on_second with work = listed [ "first" ] on_second.work } in
+  Alcotest.(check bool) "no Task is selected" true
+    (Option.is_none (Work_store.selected_task left.work));
+  Alcotest.(check bool) "and none is shown" false (shown "first" left)
+
 let test_candle () =
   check_pane ~pane_of:(fun _ -> 1) Nav.Work_candle_scorecard (work ())
 
@@ -257,5 +451,18 @@ let () =
           Alcotest.test_case "Task detail" `Quick test_task;
           Alcotest.test_case "Candle events" `Quick test_candle;
           Alcotest.test_case "Past decisions" `Quick test_past_decisions;
+          Alcotest.test_case "Zoomed Task" `Quick test_zoomed_task;
+          Alcotest.test_case "Open verification" `Quick test_open_verification;
+        ] );
+      ( "one thing on the whole screen"
+      , [
+          Alcotest.test_case "a click focuses the part under it" `Quick
+            test_parts_take_clicks;
+          Alcotest.test_case "each part stops at its own end" `Quick
+            test_parts_stop_at_their_own_end;
+          Alcotest.test_case "a list slides at its last row" `Quick
+            test_zoomed_goal_lists;
+          Alcotest.test_case "the last Task leaves none in its place" `Quick
+            test_zoomed_task_leaves;
         ] );
     ]

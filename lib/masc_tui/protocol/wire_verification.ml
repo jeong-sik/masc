@@ -26,6 +26,20 @@ type review_observation_state =
   | Review_cancelled
   | Review_superseded
 
+let review_state_name = function
+  | Review_unobserved -> "UNOBSERVED"
+  | Review_running -> "RUNNING"
+  | Review_approved -> "APPROVED"
+  | Review_rejected -> "REJECTED"
+  | Review_unavailable -> "UNAVAILABLE"
+  | Review_not_reviewed -> "NOT_REVIEWED"
+  | Review_commit_failed -> "COMMIT_FAILED"
+  | Review_execution_pending -> "EXECUTION_PENDING"
+  | Review_execution_repair_required -> "EXECUTION_REPAIR_REQUIRED"
+  | Review_failed -> "FAILED"
+  | Review_cancelled -> "CANCELLED"
+  | Review_superseded -> "SUPERSEDED"
+
 type review_observation = {
   state : review_observation_state;
   detail : string;

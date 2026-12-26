@@ -732,8 +732,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           in
           List.fold_left
             (fun acc (tk : Wire_tasks.task) ->
-              if Ops_common.task_is_done tk.status then
-                match Ops_common.task_assignee_opt tk.status with
+              if Wire_tasks.is_done tk.status then
+                match Wire_tasks.assignee tk.status with
                 | Some a when List.exists (String.equal a) names -> acc + 1
                 | Some _ | None -> acc
               else acc)
@@ -832,8 +832,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let done_t =
             List.fold_left
               (fun acc (tk : Wire_tasks.task) ->
-                if Ops_common.task_is_done tk.status then
-                  match Ops_common.task_assignee_opt tk.status with
+                if Wire_tasks.is_done tk.status then
+                  match Wire_tasks.assignee tk.status with
                   | Some a when String.equal a k.name -> acc + 1
                   | Some _ | None -> acc
                 else acc)

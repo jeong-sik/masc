@@ -44,10 +44,7 @@ let scroll_goal_measure (m : Model.t) (key : Keymap.Input.key_event) =
   | None -> None
   | Some goal ->
       let scroll delta =
-        Some
-          ( Work_scroll_limits.scroll_goal_dive_measure ~delta
-              ~goal_id:goal.id m
-          , [] )
+        Some (Work_scroll_limits.scroll_goal_dive_criteria ~delta m goal, [])
       in
       let holds_shift arrow =
         key.mods.shift
@@ -55,7 +52,7 @@ let scroll_goal_measure (m : Model.t) (key : Keymap.Input.key_event) =
         && Keymap.Input.equal_key key.key arrow
       in
       let has_more () =
-        Work_scroll_limits.goal_dive_measure_max_scroll ~goal_id:goal.id m > 0
+        Work_scroll_limits.goal_dive_criteria_max_scroll m goal > 0
       in
       if holds_shift Keymap.Input.Down then scroll 1
       else if holds_shift Keymap.Input.Up then scroll (-1)

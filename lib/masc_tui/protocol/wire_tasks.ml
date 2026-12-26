@@ -28,6 +28,28 @@ type task_status =
       reason : string option;
     }
 
+let assignee = function
+  | Todo -> None
+  | Claimed { assignee; _ }
+  | InProgress { assignee; _ }
+  | AwaitingVerification { assignee; _ }
+  | Done { assignee; _ } ->
+      Some assignee
+  | Cancelled { cancelled_by; _ } -> Some cancelled_by
+
+let started_at = function
+  | InProgress { started_at; _ } | AwaitingVerification { started_at; _ } ->
+      Some started_at
+  | Todo | Claimed _ | Done _ | Cancelled _ -> None
+
+let is_active = function
+  | Claimed _ | InProgress _ | AwaitingVerification _ -> true
+  | Todo | Done _ | Cancelled _ -> false
+
+let is_done = function
+  | Done _ -> true
+  | Todo | Claimed _ | InProgress _ | AwaitingVerification _ | Cancelled _ -> false
+
 type task_goal_link =
   | Unlinked
   | Linked of string

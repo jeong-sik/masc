@@ -16,9 +16,6 @@ let model_en =
   Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:24
     ~lang:Say.Lang_en ()
 
-let with_raw_json show model =
-  { model with Model.infra = { model.Model.infra with Infra_store.show_raw_json = show } }
-
 let theme_of model = Theme.of_preset model.Model.theme_preset
 
 let contains_sub ~needle haystack =
@@ -215,44 +212,6 @@ let rejection_cases =
   ; Alcotest.test_case "a critique quotes the verifier" `Quick
       a_critique_quotes_the_verifier ]
 
-(* --- Dive JSON split --- *)
-
-let dive_split_cases =
-  let raw_json_off_keeps_the_whole_dive () =
-    let model = with_raw_json false model_en in
-    let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
-    Alcotest.(check int) "the main pane keeps the dive width" 100 main.w;
-    Alcotest.(check bool) "the json pane is closed" true (Rect.is_empty json_pane)
-  in
-  let wide_dive_splits_into_two_panes () =
-    let model = with_raw_json true model_en in
-    let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
-    Alcotest.(check bool) "the main pane is the wider one" true (main.w > json_pane.w);
-    Alcotest.(check bool) "the json pane is open" false (Rect.is_empty json_pane);
-    Alcotest.(check int) "the panes share the height" main.h json_pane.h;
-    Alcotest.(check bool) "the json pane starts at or after the main pane"
-      true (json_pane.x >= main.x + main.w)
-  in
-  let eighty_eight_columns_decide_the_split () =
-    let model = with_raw_json true model_en in
-    let l88, r88 =
-      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
-    Alcotest.(check bool) "88 columns still split" false (Rect.is_empty r88);
-    Alcotest.(check bool) "88 columns keep a main pane" true (l88.w > 0);
-    let l87, r87 =
-      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
-    Alcotest.(check int) "87 columns collapse the main pane" 0 l87.w;
-    Alcotest.(check int) "the json pane takes the whole narrow dive" 87 r87.w
-  in
-  [ Alcotest.test_case "raw json off keeps the whole dive" `Quick
-      raw_json_off_keeps_the_whole_dive
-  ; Alcotest.test_case "a wide dive splits into main and json panes" `Quick
-      wide_dive_splits_into_two_panes
-  ; Alcotest.test_case "88 columns decide the split" `Quick
-      eighty_eight_columns_decide_the_split ]
-
 (* --- Verification submissions --- *)
 
 let evidence_cases =
@@ -411,7 +370,6 @@ let () =
   Alcotest.run "work_views_pure"
     [ ("goal pipeline stepper", goal_pipeline_cases)
     ; ("rejection diff rows", rejection_cases)
-    ; ("dive json split", dive_split_cases)
     ; ("verification references", evidence_cases)
     ; ("json projections", json_cases)
     ; ("task badge", task_badge_cases) ]

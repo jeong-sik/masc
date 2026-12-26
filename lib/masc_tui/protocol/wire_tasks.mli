@@ -26,6 +26,17 @@ type task_status =
       reason : string option;
     }
 
+val assignee : task_status -> string option
+(** Who has the Task, had it last, or cancelled it. *)
+
+val started_at : task_status -> string option
+(** Of the work under way or awaiting its verification. *)
+
+val is_active : task_status -> bool
+(** Somebody has it. *)
+
+val is_done : task_status -> bool
+
 type task_goal_link =
   | Unlinked
   | Linked of string

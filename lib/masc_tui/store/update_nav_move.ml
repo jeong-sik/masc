@@ -156,16 +156,7 @@ let step_spatial_pane (m : Model.t) next_pane =
 
 let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
   match active with
-  | Nav.Verification_inspector _ ->
-      if
-        Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
-          (Some m.nav.pane_index)
-      then
-        let max_scroll = Update_nav_scroll_limits.dive_max_scroll m active in
-        Nav_scroll.json_card ~max_scroll ~delta m
-      else
-        let max_scroll = Update_nav_scroll_limits.dive_max_scroll m active in
-        Nav_scroll.inspector ~max_scroll ~delta m
+  | Nav.Verification_inspector _ -> Update_nav_move_work.move_focused_dive ~delta m
   | Nav.Tool_inspector tool_name ->
       if m.nav.pane_index = 1 then
         let bp = Surface_frame.ui_bp m in
@@ -183,11 +174,17 @@ let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
         in
         ({ m with runtime = { m.runtime with scroll_offset } }, [])
       else
-        let max_scroll = Update_nav_scroll_limits.dive_max_scroll m active in
-        Nav_scroll.inspector ~max_scroll ~delta m
-  | Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _ ->
-      let max_scroll = Update_nav_scroll_limits.dive_max_scroll m active in
-      Nav_scroll.inspector ~max_scroll ~delta m
+        Nav_scroll.inspector ~delta m
+          ~max_scroll:(Update_nav_scroll_limits.tool_inspector_max_scroll ~tool_name m)
+  | Nav.Skill_inspector reference ->
+      Nav_scroll.inspector ~delta m
+        ~max_scroll:(Update_nav_scroll_limits.skill_inspector_max_scroll ~reference m)
+  | Nav.Exact_run_inspector run_id ->
+      Nav_scroll.inspector ~delta m
+        ~max_scroll:(Update_nav_scroll_limits.exact_run_inspector_max_scroll ~run_id m)
+  | Nav.File_inspector peek ->
+      Nav_scroll.inspector ~delta m
+        ~max_scroll:(Update_nav_scroll_limits.file_inspector_max_scroll peek m)
 
 let move_workspace ~delta ~viewport_rows (m : Model.t) dir =
   let pane_index = m.nav.pane_index in

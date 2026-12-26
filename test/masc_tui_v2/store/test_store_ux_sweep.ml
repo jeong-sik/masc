@@ -949,7 +949,7 @@ let test_ux_sweep_12_fixes () =
   let m_td1, _ = Nav_jump.jump_to_task ~zoomed:true m_work "tk-1" in
   Alcotest.(check int) "Item 10: Zoomed Task with linked verification has 2 panes" 2
     (Pane_layout.focusable_pane_count m_td1);
-  let desc_max, _ = Work_scroll_limits.task_dive_scroll_bounds m_td1 tk1 in
+  let desc_max = Work_scroll_limits.task_dive_description_max_scroll m_td1 tk1 in
   Alcotest.(check bool) "Item 10: long Description yields positive desc_max" true
     (desc_max > 0);
   let m_td1_dn, _ = step m_td1 (mk_key Keymap.Input.Page_down) in

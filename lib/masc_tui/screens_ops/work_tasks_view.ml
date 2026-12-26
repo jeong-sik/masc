@@ -8,389 +8,7 @@ open Masc_tui_store
    under a thousand days: "100d23h". *)
 let age_col_width = 7
 
-let draw_task_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) (st : Wire_tasks.task_status) =
-  if Rect.is_empty rect then ()
-  else
-    let bg = Color.of_rgb theme.surface_1 in
-    let cur =
-      match st with
-      | Wire_tasks.Todo -> 0
-      | Wire_tasks.Claimed _ -> 1
-      | Wire_tasks.InProgress _ -> 2
-      | Wire_tasks.AwaitingVerification _ -> 3
-      | Wire_tasks.Done _ -> 4
-      | Wire_tasks.Cancelled _ -> -1
-    in
-    let steps =
-      [
-        (0, Say.resolve model.lang Ops_common.task_todo_word);
-        (1, Ops_common.say model ~ko:"배정" ~en:"Claimed");
-        (2, Say.resolve model.lang Ops_common.task_in_progress_word);
-        (3, Ops_common.say model ~ko:"검증 대기" ~en:"Awaiting verification");
-        (4, Ops_common.say model ~ko:"완료" ~en:"Done");
-      ]
-    in
-    let cx = ref rect.x in
-    let re = Rect.right rect in
-    List.iteri
-      (fun pos (i, lbl) ->
-        if !cx < re then begin
-          if pos > 0 then begin
-            let adv =
-              Ops_common.put_line ~clip:rect grid ~x:!cx ~y:rect.y
-                ~max_w:(re - !cx)
-                ~style:(Style.make ~fg:(Color.of_rgb theme.border_subtle) ~bg ())
-                " ─> "
-            in
-            cx := !cx + adv
-          end;
-          if i = cur then begin
-            let pill_bg = Color.of_rgb theme.surface_2 in
-            let tok =
-              if i = 4 then Theme.Status_ok
-              else if i = 3 then Theme.Status_attention
-              else Theme.Status_active
-            in
-            let dot = " " ^ Glyph.to_utf8 Glyph.Live_healthy ^ " " in
-            let adv1 =
-              Ops_common.put_line ~clip:rect grid ~x:!cx ~y:rect.y
-                ~max_w:(Int.max 0 (re - !cx))
-                ~style:(Typography.status ~bg:pill_bg ~bold:true theme tok)
-                dot
-            in
-            cx := !cx + adv1;
-            let adv2 =
-              Ops_common.put_line ~clip:rect grid ~x:!cx ~y:rect.y
-                ~max_w:(Int.max 0 (re - !cx))
-                ~style:(Typography.anchor ~bg:pill_bg theme)
-                (lbl ^ " ")
-            in
-            cx := !cx + adv2
-          end
-          else begin
-            let g, st_s =
-              if cur < 0 then
-                (Glyph.Live_failing, Typography.status ~bg theme Theme.Status_historical)
-              else if i < cur then
-                (Glyph.Check_mark, Typography.status ~bg theme Theme.Status_ok)
-              else
-                (Glyph.Live_idle, Typography.whisper ~bg ~italic:false theme)
-            in
-            let adv =
-              Ops_common.put_line ~clip:rect grid ~x:!cx ~y:rect.y
-                ~max_w:(Int.max 0 (re - !cx))
-                ~style:st_s
-                (Printf.sprintf "%s %s" (Glyph.to_utf8 g) lbl)
-            in
-            cx := !cx + adv
-          end
-        end)
-      steps
-
 (* --- Sub-Tab 2: Tasks --- *)
-
-let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
-    ~(theme : Theme.t) grid =
-  let main_card_rect, json_card_rect =
-    match sel_task with
-    | Some _ -> Work_json_card.split_dive_with_json ~model rect
-    | None -> (rect, Rect.empty)
-  in
-  if not (Rect.is_empty main_card_rect) then begin
-    let title =
-      match sel_task with
-      | Some (tk : Wire_tasks.task) ->
-          Printf.sprintf "%s %s %s: %s"
-            (Say.resolve model.lang (Nav.workspace_label Nav.Work))
-            (Glyph.to_utf8 Glyph.Prompt_caret)
-            (Ops_common.say model ~ko:"작업" ~en:"Task")
-            tk.id
-      | None -> Ops_common.say model ~ko:"작업 상세" ~en:"Task Detail"
-    in
-    let badge =
-      match sel_task with
-      | Some (tk : Wire_tasks.task) ->
-          let g, tok, lbl = Ops_common.task_badge tk in
-          Some
-            {
-              Card.glyph = Some g;
-              text = Say.resolve model.lang lbl;
-              tone = Some tok;
-            }
-      | None -> None
-    in
-    let task_main_focused =
-      Pane_focus.body_has_focus model
-      &&
-      match Pane_layout.dive_work_json_pane_index model with
-      | Some idx -> not (Pane_focus.pane_focused model idx)
-      | None -> true
-    in
-    let spec : Card.spec =
-      {
-        (Card.default_spec ~title) with
-        subtitle = (match sel_task with Some (tk : Wire_tasks.task) -> Some tk.title | None -> None);
-        badge;
-        hotkey =
-          Some
-            (let can_link_goal =
-               match sel_task with
-               | Some (tk : Wire_tasks.task) -> (
-                   match tk.status, tk.goal_link with
-                   | (Wire_tasks.Done _ | Wire_tasks.Cancelled _), _ -> false
-                   | ( Wire_tasks.Todo
-                     | Wire_tasks.Claimed _
-                     | Wire_tasks.InProgress _
-                     | Wire_tasks.AwaitingVerification _ ),
-                     Wire_tasks.Unlinked ->
-                       true
-                   | ( Wire_tasks.Todo
-                     | Wire_tasks.Claimed _
-                     | Wire_tasks.InProgress _
-                     | Wire_tasks.AwaitingVerification _ ),
-                     Wire_tasks.Linked _ ->
-                       false)
-               | None -> false
-             in
-             if can_link_goal then
-               Ops_common.say model
-                 ~ko:"[x] 취소 · [g] 목표 연결 · [Space] JSON · [z/Esc] 뒤로"
-                 ~en:"[x] Cancel · [g] Link Goal · [Space] JSON · [z/Esc] Back"
-             else
-               Ops_common.say model ~ko:"[x] 취소 · [Space] JSON · [z/Esc] 뒤로"
-                 ~en:"[x] Cancel · [Space] JSON · [z/Esc] Back");
-        focused = task_main_focused;
-      }
-    in
-    let inner = Card.draw ~cache grid ~rect:main_card_rect ~theme spec in
-    if not (Rect.is_empty inner) then
-      match sel_task with
-      | None ->
-          Ops_common.draw_observed_empty grid ~rect:inner ~theme
-            ~lang:model.lang model.work.planning
-            ~empty_msg:(Say.make ~ko:"작업을 선택하세요" ~en:"Select a task")
-      | Some (tk : Wire_tasks.task) ->
-          let bg = Color.of_rgb theme.surface_1 in
-          let pad_x = Ops_common.pad_x_for ~model inner in
-          let content = Card.pad_inner ~pad_x inner in
-          let y = ref inner.y in
-          let bot = Rect.bottom inner in
-          if inner.h >= 8 then begin
-            let who_sub =
-              match Ops_common.task_assignee_opt tk.status with
-              | Some a -> Some ("@" ^ a)
-              | None -> None
-            in
-            let right_meta =
-              match tk.updated_at with
-              | Some u -> Printf.sprintf "P%d · %s" tk.priority u
-              | None -> Printf.sprintf "P%d" tk.priority
-            in
-            let band_h = match who_sub with Some _ -> 2 | None -> 1 in
-            Card.draw_section_band ~pad_x grid
-              ~rect:(Rect.make ~x:inner.x ~y:!y ~w:inner.w ~h:band_h)
-              ~theme ~left_title:tk.title ~right_meta ?subtitle:who_sub ();
-            y := !y + band_h + (if inner.h >= 14 then 1 else 0)
-          end;
-          let action_h = if bot - !y >= 6 then 1 else 0 in
-          let body_bot = bot - action_h in
-          if !y < body_bot then begin
-            draw_task_stepper grid
-              ~rect:(Rect.make ~x:content.x ~y:!y ~w:content.w ~h:1)
-              ~theme ~model tk.status;
-            incr y
-          end;
-          if !y < body_bot then begin
-            Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"담당자" ~en:"Assignee")
-              ~value:
-                (match Ops_common.task_assignee_opt tk.status with
-                | Some a -> "@" ^ a
-                | None -> Glyph.to_utf8 Glyph.Missing_absent)
-              ();
-            incr y
-          end;
-          if !y < body_bot then begin
-            Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"시작 시각" ~en:"Started")
-              ~value:
-                (match Ops_common.task_started_at_opt tk.status with
-                | Some s -> s
-                | None -> Glyph.to_utf8 Glyph.Missing_absent)
-              ~val_fg:theme.text_muted ~val_attrs:Attr.italic ();
-            incr y
-          end;
-          if !y < body_bot then begin
-            let gl_s, gl_fg =
-              match tk.goal_link with
-              | Wire_tasks.Linked gid ->
-                  (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ gid, theme.status_ok)
-              | Wire_tasks.Unlinked ->
-                  ( Glyph.to_utf8 Glyph.Warning_triangle ^ " "
-                    ^ Ops_common.say model ~ko:"미연결" ~en:"Unlinked"
-                  , theme.status_attention )
-            in
-            Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"목표 연결" ~en:"Goal Link")
-              ~value:gl_s ~val_fg:gl_fg ();
-            incr y
-          end;
-          let v_opt = Work_store.verification_for_task ~task:tk model.work in
-          let has_two_panes =
-            Option.is_some tk.description && Option.is_some v_opt
-          in
-          let desc_focused = Option.is_some tk.description && Pane_focus.pane_focused model 0 in
-          let verif_focused =
-            (has_two_panes && Pane_focus.pane_focused model 1)
-            || ((not has_two_panes) && Option.is_some v_opt && Pane_focus.pane_focused model 0)
-          in
-          let rest_h = Int.max 0 (body_bot - !y) in
-          let empty_v_notice_h =
-            match v_opt with
-            | Some _ -> 0
-            | None ->
-                Work_store.verification_notice_rows
-                  ~max_rows:(Int.min 2 rest_h) model.work
-          in
-          let desc_h =
-            if rest_h <= 0 then 0
-            else
-              match tk.description, v_opt with
-              | Some _, Some _ -> Int.min rest_h (Int.max 1 (rest_h / 2))
-              | Some _, None -> Int.max 0 (rest_h - empty_v_notice_h)
-              | None, _ -> 0
-          in
-          (match tk.description with
-          | Some d when desc_h > 0 ->
-              let md_src = Ops_common.rewrite_masc_links_for_markdown d in
-              let total_lines =
-                if content.w <= 0 then 0
-                else List.length (Markdown.render_lines ~width:content.w ~theme md_src)
-              in
-              let hdr_rows = if desc_h >= 3 then 1 else 0 in
-              let actual_h =
-                Int.max 0 (Int.min (desc_h - hdr_rows) (body_bot - !y - hdr_rows))
-              in
-              let max_d_scroll = Int.max 0 (total_lines - Int.max 1 actual_h) in
-              let d_scroll =
-                Int.min max_d_scroll (Int.max 0 model.work.task_dive_desc_scroll)
-              in
-              if hdr_rows = 1 then begin
-                let base_lbl =
-                  Ops_common.say model ~ko:"작업 설명" ~en:"Description"
-                in
-                let pos_lbl =
-                  if total_lines > actual_h && actual_h > 0 then
-                    let vis_start = d_scroll + 1 in
-                    let vis_end = Int.min total_lines (d_scroll + actual_h) in
-                    let rem = Int.max 0 (total_lines - vis_end) in
-                    if rem > 0 then
-                      Ops_common.say model
-                        ~ko:(Printf.sprintf " · L%d-%d/%d · ↓ +%d줄" vis_start vis_end total_lines rem)
-                        ~en:(Printf.sprintf " · L%d-%d/%d · ↓ +%dL" vis_start vis_end total_lines rem)
-                    else
-                      Printf.sprintf " · L%d-%d/%d" vis_start vis_end total_lines
-                  else ""
-                in
-                Card.draw_hairline ~pad_x:0 ~bg ~focused:desc_focused
-                  ~label:(base_lbl ^ pos_lbl)
-                  grid ~rect:content ~y:!y ~theme;
-                incr y
-              end;
-              let dr =
-                Rect.make ~x:content.x ~y:!y ~w:content.w ~h:actual_h
-              in
-              ignore
-                (Markdown.draw grid ~rect:dr ~theme ~osc8:true
-                   ~scroll:d_scroll md_src);
-              y := !y + actual_h
-          | Some _ | None -> ());
-          (match v_opt with
-          | Some v when !y < body_bot ->
-              let notices =
-                Ops_common.draw_verification_read_notices grid
-                  ~rect:{ content with y = !y; h = Int.min 2 (body_bot - !y - 1) }
-                  ~theme ~lang:model.lang model.work
-              in
-              y := !y + notices;
-              let v_scroll = Int.max 0 model.work.task_dive_verif_scroll in
-              let vr_h = Int.max 0 (body_bot - !y - 1) in
-              let diff_rows = Work_verification_parts.build_rejection_diff_rows ~model v in
-              let chk_r, diff_r =
-                let vr = Rect.make ~x:content.x ~y:(!y + 1) ~w:content.w ~h:vr_h in
-                match
-                  Layout.split_v ~gap:0 vr [ Layout.Ratio 0.45; Layout.Flex 1 ]
-                with
-                | [ a; b ] -> (a, b)
-                | _ -> (vr, Rect.empty)
-              in
-              let v_overflow =
-                let total_d = List.length diff_rows in
-                if not (Rect.is_empty diff_r) && total_d > diff_r.h && diff_r.h > 0
-                then
-                  let cs = Int.min (Int.max 0 (total_d - diff_r.h)) v_scroll in
-                  let vis_end = Int.min total_d (cs + diff_r.h) in
-                  let rem = Int.max 0 (total_d - vis_end) in
-                  if rem > 0 then
-                    Printf.sprintf " · L%d-%d/%d · ↓ +%d" (cs + 1) vis_end total_d rem
-                  else Printf.sprintf " · L%d-%d/%d" (cs + 1) vis_end total_d
-                else ""
-              in
-              Card.draw_hairline ~pad_x:0 ~bg ~focused:verif_focused
-                ~label:
-                  (Printf.sprintf "%s%s · [Enter] %s"
-                     (Ops_common.say model ~ko:"검증 증거 · 반려 Diff"
-                        ~en:"Verification Evidence & Rejection Diff")
-                     v_overflow
-                     (Ops_common.say model ~ko:"검증 상세" ~en:"Inspect"))
-                grid ~rect:content ~y:!y ~theme;
-              incr y;
-              Work_verification_parts.draw_evidence_checklist ~scroll:v_scroll grid ~rect:chk_r ~theme
-                ~model v;
-              if not (Rect.is_empty diff_r) then
-                ignore
-                  (Diff.draw grid ~rect:diff_r ~theme ~scroll:v_scroll diff_rows)
-          | None when !y < body_bot ->
-              ignore
-                (Ops_common.draw_verification_read_notices grid
-                   ~rect:{ content with y = !y; h = Int.min 2 (body_bot - !y) }
-                   ~theme ~lang:model.lang model.work)
-          | Some _ | None -> ());
-          if action_h = 1 then
-            let keys =
-              (if has_two_panes then
-                 [
-                   ("←/→/Tab", Ops_common.say model ~ko:"섹션" ~en:"Section");
-                   ("↑↓/PgDn", Ops_common.say model ~ko:"스크롤" ~en:"Scroll");
-                   ("Enter", Ops_common.say model ~ko:"검증 상세" ~en:"Verif");
-                 ]
-               else if Option.is_some v_opt then
-                 [
-                   ("↑↓/PgDn", Ops_common.say model ~ko:"스크롤" ~en:"Scroll");
-                   ("Enter", Ops_common.say model ~ko:"검증 상세" ~en:"Verif");
-                 ]
-               else
-                 [ ("↑↓/PgDn", Ops_common.say model ~ko:"스크롤" ~en:"Scroll") ])
-              @ [
-                  ("x", Ops_common.say model ~ko:"작업 취소" ~en:"Cancel");
-                  ("Space", "JSON");
-                  ("z/Esc", Ops_common.say model ~ko:"뒤로" ~en:"Back");
-                ]
-            in
-            ignore
-              (Ops_common.draw_keycap_bar grid
-                 ~rect:(Rect.make ~x:content.x ~y:(bot - 1) ~w:content.w ~h:1)
-                 ~theme ~bg keys)
-  end;
-  match sel_task with
-  | Some tk when not (Rect.is_empty json_card_rect) ->
-      Work_json_card.render_opt_in_json_tree grid ~rect:json_card_rect ~theme ~model ~cache
-        (Work_dive_content.json_of_task tk)
-  | Some _ | None -> ()
 
 (* The label, the text and the ink of one row above the description. *)
 let task_fact_text ~(theme : Theme.t) ~(model : Model.t) (tk : Wire_tasks.task)
@@ -400,7 +18,7 @@ let task_fact_text ~(theme : Theme.t) ~(model : Model.t) (tk : Wire_tasks.task)
   | Started ->
       let started_at =
         Option.value
-          (Ops_common.task_started_at_opt tk.status)
+          (Wire_tasks.started_at tk.status)
           ~default:(Glyph.to_utf8 Glyph.Missing_absent)
       in
       ( say ~ko:"시작 시각" ~en:"Started"
@@ -456,8 +74,15 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
   if Rect.is_empty rect then ()
   else
     let theme = Ops_common.theme_of_model model in
+    let report_selection selected =
+      Option.iter (fun (task : Wire_tasks.task) -> on_selected task.id) selected
+    in
+    if Model.is_zoomed_active model then begin
+      Work_task_zoomed_view.render ~model ~cache ~rect ~theme grid;
+      report_selection (Work_store.selected_task model.work)
+    end
+    else
     let bp = Ops_common.layout_bp model in
-    let zoomed = Model.is_zoomed_active model in
     let filtered_tasks = Work_store.filtered_tasks model.work in
     let tasks_arr = Array.of_list filtered_tasks in
     let n_tasks = Array.length tasks_arr in
@@ -467,14 +92,6 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
       else None
     in
     let sel_task = Option.map (Array.unsafe_get tasks_arr) task_sel_opt in
-    let report_selection () =
-      Option.iter (fun (task : Wire_tasks.task) -> on_selected task.id) sel_task
-    in
-    if zoomed then begin
-      render_task_zoomed ~sel_task ~model ~cache ~rect ~theme grid;
-      report_selection ()
-    end
-    else
     let bg = Color.of_rgb theme.surface_0 in
     let all_tasks = Work_store.tasks model.work in
     let verification_counts = Work_store.verification_pass_summary model.work in
@@ -750,7 +367,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             let tk = Array.unsafe_get tasks_arr idx in
             let g, tok, lbl = Ops_common.task_badge tk in
             let who =
-              match Ops_common.task_assignee_opt tk.status with
+              match Wire_tasks.assignee tk.status with
               | Some a -> a
               | None -> absent_glyph
             in
@@ -805,7 +422,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                ~focused:(Pane_focus.pane_focused model 0)
                ~col_gap:(Layout.table_col_gap bp) ~columns:cols
                ~total_rows:n_tasks row_at in
-          if table.selected_visible then report_selection ()
+          if table.selected_visible then report_selection sel_task
       end;
       (* 2. Task Detail Inspector *)
       if not (Rect.is_empty detail_rect) then begin
@@ -837,7 +454,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
         if not (Rect.is_empty d_inner) then
           let pad_x = Ops_common.pad_x_for ~model d_inner in
           let content = Card.pad_inner ~pad_x d_inner in
-          report_selection ();
+          report_selection sel_task;
           let card_bg = Color.of_rgb theme.surface_1 in
           match sel_task with
           | None ->
@@ -845,20 +462,14 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 ~lang:model.lang model.work.planning
                 ~empty_msg:(Say.make ~ko:"작업을 선택하세요" ~en:"Select a task")
           | Some tk when model.infra.show_raw_json ->
-              let scrubbed = Ops_common.scrub_json_secrets (Work_dive_content.json_of_task tk) in
-              let lines =
-                Json_tree.flatten ~max_depth:4 ~redact_secrets:true scrubbed
-              in
-              ignore
-                (Json_tree.draw grid ~rect:content ~theme
-                   ~scroll:model.nav.json_scroll_offset lines)
+              Work_json_card.draw_in grid ~inner:d_inner ~theme ~model (Task tk)
           | Some tk ->
               let layout =
                 Task_detail_layout.of_task ~bp d_inner model.work tk
               in
               if not (Rect.is_empty layout.title) then begin
                 let who_sub =
-                  match Ops_common.task_assignee_opt tk.status with
+                  match Wire_tasks.assignee tk.status with
                   | Some a -> Printf.sprintf "%s · @%s" tk.id a
                   | None -> tk.id
                 in

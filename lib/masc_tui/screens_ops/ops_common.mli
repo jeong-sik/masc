@@ -188,11 +188,6 @@ val task_badge : Wire_tasks.task -> Glyph.t * Theme.status_token * Say.t
     verdict is a rejection nobody has answered. A rejected Task is InProgress
     again, and the status badge alone would read as work under way. *)
 
-val task_assignee_opt : Wire_tasks.task_status -> string option
-val task_started_at_opt : Wire_tasks.task_status -> string option
-val task_is_active : Wire_tasks.task_status -> bool
-val task_is_done : Wire_tasks.task_status -> bool
-
 val review_state_badge :
   Wire_verification.review_observation_state -> Glyph.t * Theme.status_token * Say.t
 

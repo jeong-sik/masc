@@ -66,13 +66,9 @@ val is_work_goal_zoomed : Model.t -> bool
 
 val is_work_task_zoomed : Model.t -> bool
 
-val task_dive_has_two_main_panes : Model.t -> string -> bool
-(** [true] iff zoomed Task detail for [task_id] renders both a non-empty
-    Description section and a linked Verification section as separate focusable
-    panes. *)
+val dive_panes : Model.t -> Work_dive_panes.pane list
+(** By pane index, the panes of the Goal, Task or verification that is open on
+    the whole screen. *)
 
-val dive_work_json_pane_index : Model.t -> int option
-(** Active pane index of the opt-in Raw JSON card inside [Verification_inspector] or
-    zoomed Work Goal/Task detail, or [None] when [show_raw_json] is off. Returns
-    [Some 0] when the viewport is too narrow ([< 88] cols) and JSON replaces the
-    main card. *)
+val focused_dive_pane : Model.t -> Work_dive_panes.pane option
+(** The one of {!dive_panes} that has the focus. *)

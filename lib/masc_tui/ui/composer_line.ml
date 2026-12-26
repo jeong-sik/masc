@@ -19,7 +19,8 @@ type slice = {
 }
 
 (* The clusters from column [from] on, up to the first that does not fit
-   [width]. A wide cluster that straddles [from] is left out. *)
+   [width]. A wide cluster that straddles [from] is left out, so the slice
+   starts at the next one, or at the end of the line. *)
 let slice line ~from ~width =
   let taken = Buffer.create width in
   let column = ref 0 in
@@ -30,14 +31,13 @@ let slice line ~from ~width =
       let here = !column in
       column := here + cell_width;
       if here >= from && not !full then begin
-        let start = Option.fold !span ~none:here ~some:fst in
-        if !column - start <= width then begin
+        let start, stop = Option.value !span ~default:(here, here) in
+        full := !column - start > width;
+        if not !full then
           Buffer.add_substring taken text start_offset (end_offset - start_offset);
-          span := Some (start, !column)
-        end
-        else full := true
+        span := Some (start, if !full then stop else !column)
       end);
-  let start, stop = Option.value !span ~default:(from, from) in
+  let start, stop = Option.value !span ~default:(!column, !column) in
   { text = Buffer.contents taken; start; stop }
 
 (* The columns of the cluster the cursor stands before. At the end of the line

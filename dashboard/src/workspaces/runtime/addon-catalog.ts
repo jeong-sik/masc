@@ -2,8 +2,66 @@
  * Lanes → Add-ons: Layer 4 package catalog grouping and module-scoped detail card helpers.
  */
 
+import { expectNullableStringField, expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
+import { decodeImageIssue } from './addon-attach'
+import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
+
+export interface CatalogPackage {
+  readonly manifest_path: string
+  readonly id: string
+  readonly title: string
+  readonly revision: string
+  readonly description: string | null
+  // The server identifies its own installed copy. Another file with the same ID stays a path.
+  readonly carried?: string
+  readonly registration?: PackageRegistration
+  readonly imageIssue: string | null
+}
+type CatalogIssue = { readonly path: string; readonly message: string }
+export interface PackageCatalogPayload {
+  readonly packages: readonly CatalogPackage[]
+  readonly issues: readonly CatalogIssue[]
+}
+
+export function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
+  const ctx = '패키지 목록'
+  const rows = expectRequiredArrayField<unknown>(expectWireRecord(raw, ctx), 'entries', ctx)
+  const packages: CatalogPackage[] = []
+  const issues: CatalogIssue[] = []
+  rows.forEach((row, index) => {
+    const label = `${ctx}[${index}]`
+    const entry = expectWireRecord(row, label)
+    const text = (key: string) => expectRequiredStringField(entry, key, label)
+    if (entry.kind === 'issue') {
+      issues.push({ path: text('path'), message: text('message') })
+      return
+    }
+    if (entry.kind !== 'package') throw new Error(`${label}: 알 수 없는 항목 종류 "${String(entry.kind)}"입니다.`)
+    const identifier = (key: string) => {
+      const value = text(key)
+      if (!value.trim()) throw new Error(`${label}의 ${key} 값이 비어 있습니다.`)
+      return value
+    }
+    const id = identifier('id')
+    const carried = entry.carried === undefined ? undefined : identifier('carried')
+    let registration: PackageRegistration | undefined
+    if (entry.registration !== undefined) {
+      const suggestion = expectWireRecord(entry.registration, `${label}.registration`)
+      if (carried !== id || !isNonBlank(suggestion.run_id) || !isStringArray(suggestion.arguments)) {
+        throw new Error(`${label} 내장 패키지의 등록 정보를 확인할 수 없습니다.`)
+      }
+      registration = { run_id: suggestion.run_id, arguments: suggestion.arguments }
+    }
+    packages.push({
+      manifest_path: identifier('manifest_path'), id, carried, registration,
+      title: text('title'), revision: identifier('revision'), description: expectNullableStringField(entry, 'description', label),
+      imageIssue: decodeImageIssue(entry.image, `${label}.image`),
+    })
+  })
+  return { packages, issues }
+}
 
 export interface CatalogPackageGroup<T extends { readonly id: string }> {
   readonly id: string
@@ -11,11 +69,8 @@ export interface CatalogPackageGroup<T extends { readonly id: string }> {
   readonly older: readonly T[]
 }
 
-/**
- * Group ready catalog packages by package `id`, preserving server order.
- * The first entry per `id` is rendered directly (`primary`); additional revisions fold into `older`.
- */
-export function groupCatalogPackages<T extends { readonly id: string }>(
+/** Put the server's own copy first even when an earlier build's directory sorts before it. */
+export function groupCatalogPackages<T extends { readonly id: string; readonly carried?: string }>(
   entries: readonly T[],
 ): readonly CatalogPackageGroup<T>[] {
   const groups = new Map<string, { readonly primary: T; readonly older: T[] }>()
@@ -23,6 +78,8 @@ export function groupCatalogPackages<T extends { readonly id: string }>(
     const existing = groups.get(entry.id)
     if (existing === undefined) {
       groups.set(entry.id, { primary: entry, older: [] })
+    } else if (entry.carried !== undefined && existing.primary.carried === undefined) {
+      groups.set(entry.id, { primary: entry, older: [existing.primary, ...existing.older] })
     } else {
       existing.older.push(entry)
     }
@@ -65,9 +122,6 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/** The packages in `Lane_addon_carried.all` that this form offers by itself, by `Lane_addon_carried.name`.
- * The list of installed packages opens the form for the others. */
-export const CARRIED_PACKAGES = ['candle-appraiser'] as const
 export const DEFAULT_RUN_ID = 'default'
 
 export interface PackageRegistration {
@@ -91,17 +145,18 @@ export interface DeclarationChoices {
   readonly source: DeclarationPackageRef
   readonly runId: string | null
   readonly inheritedRunId: string
-  readonly suggestion: { readonly packageName: string; readonly registration: PackageRegistration } | null
+  readonly packages: readonly CatalogPackage[]
 }
 
 // A second worker must not inherit the first worker's song folder. Bind
 // suggested arguments to the same address the consumer checks.
 export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
-  const { id, source, runId, inheritedRunId, suggestion } = choices
-  if (source.kind === 'package' && suggestion && suggestion.packageName === source.packageName) {
-    const { registration } = suggestion
+  const { id, source, runId, inheritedRunId, packages } = choices
+  const registration = source.kind === 'package'
+    ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
+  if (source.kind === 'package' && registration) {
     const group = runId ?? registration.run_id
-    if (id.trim() !== suggestion.packageName || group.trim() !== registration.run_id) {
+    if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
       return { id, runId: group, source, otherAddress: registration }
     }
     return { id, runId: group, source: { ...source, arguments: registration.arguments } }

@@ -12,3 +12,11 @@ val addon_packages : Table.column list
 val browser_clients : Table.column list
 
 val browser_tabs : Table.column list
+
+val connectors : Table.column list
+
+val connector_bindings : Table.column list
+
+val mcp_clients : Table.column list
+
+val keeper_spend : Table.column list

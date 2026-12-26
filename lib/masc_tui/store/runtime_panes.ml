@@ -62,6 +62,34 @@ let connectors ~bp rect (m : Model.t) =
   in
   { list; bindings; detail }
 
+type bindings = {
+  gateway : Rect.t;
+  body : Rect.t;
+  id : Rect.t;
+  stance : Rect.t;
+}
+
+(* The header of the table, the rule under it and one row. *)
+let bindings_min_rows = 3
+
+let connector_bindings (inner : Rect.t) connector =
+  let gateway, (rest : Rect.t) =
+    let lines = List.length (Runtime_connectors_store.gateway_lines connector) in
+    Rect.split_v inner ~top_h:(Int.min lines (inner.h - bindings_min_rows))
+  in
+  let about_rows =
+    match Runtime_connectors_store.connector_bindings connector with
+    | _ :: _ when rest.h >= bindings_min_rows + 2 -> 2
+    | _ :: _ | [] -> 0
+  in
+  let body, about = Rect.split_v rest ~top_h:(rest.h - about_rows) in
+  let id, stance = Rect.split_v about ~top_h:1 in
+  { gateway; body; id; stance }
+
+let mcp_clients (inner : Rect.t) =
+  let summary_rows = if inner.h >= 8 then 3 else 0 in
+  Rect.split_v inner ~top_h:(inner.h - summary_rows)
+
 let keeper_skills ~bp = Pane_split.tab ~bp ~beside:0.52 ~over:0.50
 
 type skills = {
@@ -111,6 +139,22 @@ let usage ~bp rect m =
     else (tables, Rect.empty)
   in
   { totals; charts; buckets; failures }
+
+type spend = {
+  totals : Rect.t;
+  charts : Rect.t;
+  table : Rect.t;
+}
+
+let spend ~bp (rect : Rect.t) =
+  let totals_h = if rect.h >= 24 then 4 else 3 in
+  let charts_ratio = if rect.h >= 34 then 0.48 else 0.44 in
+  match
+    Layout.split_v_bp bp rect
+      [ Layout.Fixed totals_h; Layout.Ratio charts_ratio; Layout.Flex 1 ]
+  with
+  | [ totals; charts; table ] -> { totals; charts; table }
+  | _ -> { totals = Rect.empty; charts = rect; table = Rect.empty }
 
 let inspected_tool ~bp (rect : Rect.t) =
   let about_h =

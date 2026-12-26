@@ -34,6 +34,30 @@ val connectors :
 (** The list stands over the bindings. Too short for both, the one that has the
     focus gets the whole column and the other is empty. *)
 
+type bindings = {
+  gateway : Rect.t;  (** As many of its lines as leave the table a row. *)
+  body : Rect.t;  (** The table, or why there is none. *)
+  id : Rect.t;  (** The selected binding, in full. Empty when short. *)
+  stance : Rect.t;
+}
+
+val connector_bindings : Rect.t -> Wire_connectors.connector_row -> bindings
+(** What stands inside the card of a connector's bindings. *)
+
+val mcp_clients : Rect.t -> Rect.t * Rect.t
+(** Inside the card of the MCP clients: the list, and a summary of the browser
+    and the Add-ons below it when there is room. *)
+
+(** {1 Efficiency} *)
+
+type spend = {
+  totals : Rect.t;
+  charts : Rect.t;
+  table : Rect.t;
+}
+
+val spend : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> spend
+
 (** {1 The Tools tab, by what it shows} *)
 
 val keeper_skills :

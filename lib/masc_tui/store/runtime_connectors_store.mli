@@ -18,6 +18,16 @@ val bindable_connectors : Runtime_state.t -> Wire_connectors.connector_row list
 
 val selected_connector : Runtime_state.t -> Wire_connectors.connector_row option
 
+type gateway_line =
+  | Socket of Wire_connectors.connector_gateway
+  | Trigger of string
+  | Directory of Wire_connectors.server_directory
+  | Bot_and_trigger of Wire_connectors.server_directory * string
+
+val gateway_lines : Wire_connectors.connector_row -> gateway_line list
+(** What is said of a connector's gateway above its bindings, most urgent first:
+    a short card keeps the first ones. *)
+
 val selected_connector_binding : Runtime_state.t -> Wire_connectors.connector_binding option
 (** The selected row of the selected connector's binding list. *)
 

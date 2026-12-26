@@ -55,3 +55,54 @@ let browser_tabs =
       ~priority:0 ~min_width:14 ~weight:3;
     column "url" ~header:(Say.literal "URL") ~priority:0 ~min_width:14 ~weight:2;
   ]
+
+let connectors =
+  [
+    column "st" ~header:(Say.make ~ko:"상태" ~en:"Status")
+      ~priority:0 ~min_width:9 ~max_width:14 ~weight:2;
+    column "name" ~header:(Say.make ~ko:"커넥터" ~en:"Connector")
+      ~priority:0 ~min_width:12 ~weight:3;
+    column "ch" ~header:(Say.make ~ko:"대상" ~en:"Target")
+      ~priority:1 ~min_width:8 ~max_width:20 ~weight:2;
+    column "bind" ~header:(Say.make ~ko:"바인딩" ~en:"Binds")
+      ~priority:1 ~min_width:5 ~max_width:7 ~weight:1 ~align:Table.Right;
+  ]
+
+let connector_bindings =
+  [
+    column "name" ~header:(Say.make ~ko:"대상" ~en:"Target")
+      ~priority:1 ~min_width:8 ~weight:3;
+    column "id" ~header:(Say.literal "ID") ~priority:0 ~min_width:8 ~weight:3;
+    column "keeper" ~header:(Say.make ~ko:"Keeper" ~en:"Keeper")
+      ~priority:0 ~min_width:8 ~weight:2;
+    column "stance" ~header:(Say.make ~ko:"반응" ~en:"Stance")
+      ~priority:2 ~min_width:10 ~weight:3;
+  ]
+
+let mcp_clients =
+  [
+    column "name" ~header:(Say.make ~ko:"클라이언트" ~en:"Client")
+      ~priority:0 ~min_width:12 ~weight:3;
+    column "type" ~header:(Say.make ~ko:"유형" ~en:"Type")
+      ~priority:1 ~min_width:8 ~max_width:14 ~weight:1;
+    column "st" ~header:(Say.make ~ko:"상태" ~en:"Status")
+      ~priority:0 ~min_width:7 ~max_width:10 ~weight:1;
+    column "keeper" ~header:(Say.make ~ko:"Keeper" ~en:"Keeper")
+      ~priority:1 ~min_width:8 ~max_width:16 ~weight:2;
+    column "caps" ~header:(Say.literal "Caps")
+      ~priority:2 ~min_width:4 ~max_width:6 ~weight:1 ~align:Table.Right;
+  ]
+
+let keeper_spend =
+  [
+    column "entity" ~header:(Say.make ~ko:"조직 / Keeper" ~en:"Organization / Keeper")
+      ~priority:0 ~min_width:18 ~weight:3;
+    column "spend" ~header:(Say.make ~ko:"비용 (USD)" ~en:"Cost USD")
+      ~priority:0 ~min_width:9 ~max_width:12 ~weight:1 ~align:Table.Right;
+    column "calls" ~header:(Say.make ~ko:"호출 / 턴" ~en:"Calls/Turns")
+      ~priority:2 ~min_width:10 ~max_width:14 ~weight:1 ~align:Table.Right;
+    column "cache" ~header:(Say.make ~ko:"캐시%" ~en:"Cache%")
+      ~priority:1 ~min_width:7 ~max_width:10 ~weight:1 ~align:Table.Right;
+    column "efficiency" ~header:(Say.make ~ko:"비용 효율" ~en:"Cost/Call")
+      ~priority:1 ~min_width:14 ~max_width:22 ~weight:2;
+  ]

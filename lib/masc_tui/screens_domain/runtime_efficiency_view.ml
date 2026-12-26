@@ -645,55 +645,6 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
       let all_cost_complete =
         List.for_all (fun (r : Runtime_spend_store.keeper_spend_row) -> r.cost_complete) display_rows
       in
-      let columns : Table.column list =
-        [
-          {
-            id = "entity";
-            header = Say.make ~ko:"조직 / Keeper" ~en:"Organization / Keeper";
-            priority = 0;
-            min_width = 18;
-            max_width = None;
-            weight = 3;
-            align = Table.Left;
-          };
-          {
-            id = "spend";
-            header = Say.make ~ko:"비용 (USD)" ~en:"Cost USD";
-            priority = 0;
-            min_width = 9;
-            max_width = Some 12;
-            weight = 1;
-            align = Table.Right;
-          };
-          {
-            id = "calls";
-            header = Say.make ~ko:"호출 / 턴" ~en:"Calls/Turns";
-            priority = 2;
-            min_width = 10;
-            max_width = Some 14;
-            weight = 1;
-            align = Table.Right;
-          };
-          {
-            id = "cache";
-            header = Say.make ~ko:"캐시%" ~en:"Cache%";
-            priority = 1;
-            min_width = 7;
-            max_width = Some 10;
-            weight = 1;
-            align = Table.Right;
-          };
-          {
-            id = "efficiency";
-            header = Say.make ~ko:"비용 효율" ~en:"Cost/Call";
-            priority = 1;
-            min_width = 14;
-            max_width = Some 22;
-            weight = 2;
-            align = Table.Left;
-          };
-        ]
-      in
       let table_rows =
         List.concat_map
           (fun (grp : Runtime_spend_store.company_spend_group) ->
@@ -877,7 +828,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
            ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.scroll_offset
            ?selected:selected_keeper_row_idx ~focused:(Pane_focus.body_has_focus model)
-           ~columns table_rows)
+           ~columns:Runtime_table_columns.keeper_spend table_rows)
   end
 
 let render ~(model : Model.t) ~cache ~(rect : Rect.t)
@@ -890,39 +841,29 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     | Some _ | None -> model.runtime
   in
   let spend_rows = Runtime_spend_store.keeper_spend_rows rt in
-  let kpi_h = if rect.h >= 24 then 4 else 3 in
-  let charts_ratio = if rect.h >= 34 then 0.48 else 0.44 in
-  let kpi_rect, charts_rect, bottom_rect =
-    match
-      Layout.split_v_bp bp rect
-        [ Layout.Fixed kpi_h; Layout.Ratio charts_ratio; Layout.Flex 1 ]
-    with
-    | [ a; b; c ] -> (a, b, c)
-    | _ -> (Rect.empty, rect, Rect.empty)
-  in
-  draw_kpi_strip ~grid ~cache ~rect:kpi_rect ~theme ~bp ~lang ~model
+  let { Runtime_panes.totals; charts; table } = Runtime_panes.spend ~bp rect in
+  draw_kpi_strip ~grid ~cache ~rect:totals ~theme ~bp ~lang ~model
     ~rt spend_rows;
   let cache_rect, dual_rect =
     if Layout.equal_breakpoint bp Layout.Wide then
       match
-        Layout.split_h_bp bp charts_rect [ Layout.Ratio 0.48; Layout.Flex 1 ]
+        Layout.split_h_bp bp charts [ Layout.Ratio 0.48; Layout.Flex 1 ]
       with
       | [ l; r ] -> (l, r)
-      | _ -> (charts_rect, Rect.empty)
-    else if charts_rect.h >= 12 then
+      | _ -> (charts, Rect.empty)
+    else if charts.h >= 12 then
       match
-        Layout.split_v_bp bp charts_rect [ Layout.Ratio 0.48; Layout.Flex 1 ]
+        Layout.split_v_bp bp charts [ Layout.Ratio 0.48; Layout.Flex 1 ]
       with
       | [ t; b ] -> (t, b)
-      | _ -> (charts_rect, Rect.empty)
+      | _ -> (charts, Rect.empty)
     else
       match
-        Layout.split_h_bp bp charts_rect [ Layout.Ratio 0.50; Layout.Flex 1 ]
+        Layout.split_h_bp bp charts [ Layout.Ratio 0.50; Layout.Flex 1 ]
       with
       | [ l; r ] -> (l, r)
-      | _ -> (charts_rect, Rect.empty)
+      | _ -> (charts, Rect.empty)
   in
   draw_cache_hits ~model ~cache ~rt ~rect:cache_rect ~theme ~bp grid;
   draw_velocity ~model ~cache ~rt ~rect:dual_rect ~theme ~bp grid;
-  draw_spend_table ~model ~cache ~rt ~spend_rows ~rect:bottom_rect ~theme ~bp
-    grid
+  draw_spend_table ~model ~cache ~rt ~spend_rows ~rect:table ~theme ~bp grid

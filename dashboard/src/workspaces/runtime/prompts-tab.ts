@@ -50,7 +50,7 @@ import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { ReadAgain } from '../../components/common/read-state'
+import { RefreshButton } from '../../components/primitives'
 import { SettingsLink } from '../settings/settings-link'
 import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
@@ -414,7 +414,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
           }}
           style=${{ ...fieldStyle, flex: '1 1 0%', minWidth: 0 }}
         />
-        <${ReadAgain} reads=${[catalogObs]} onReread=${() => loadPromptCatalog('manual')} />
+        <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
       <div className="pr-filters">
         <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 다른 글에 들어가는 조각도 보기</label>

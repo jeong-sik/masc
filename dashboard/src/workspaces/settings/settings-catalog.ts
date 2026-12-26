@@ -126,7 +126,7 @@ export const SETTINGS_PAGES = [
     id: 'access',
     group: 'keepers',
     title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
-    about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람을 정합니다.', en: 'Set how approvals wait, where secrets are read from, and who reads Keeper records.' },
+    about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람, 접근 변경을 몇 개까지 보일지 정합니다.', en: 'Set how approvals wait, where secrets are read from, who reads Keeper records, and how many access changes are shown.' },
     sections: [
       { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, note: {
         ko: '사람이 승인할지 모델이 판단할지는 [승인 · 질문](#/work/inbox)의 「승인 방식」에서 고릅니다.',

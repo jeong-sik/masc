@@ -41,15 +41,17 @@ export function nearestColour(wanted: Colour, named: readonly Named[], alike: nu
 }
 
 export function strays(written: readonly Written[], values: Values): Stray[] {
-  const named = [...values].map(([name, { light, dark }]) => ({ name, light, dark }))
+  const named = [...values].map(([name, settled]) => ({ name, ...settled }))
+  // A space can be as wide as letters are high, and is no name for them.
+  const sizes = named.filter(n => n.facet === 'scale')
   // A name that grows with the screen is as far away as its farther end.
   const far = ({ narrow, wide }: Span, size: number) => Math.max(Math.abs(narrow - size), Math.abs(wide - size))
-  const sized = (size: number | undefined, unit: 'px' | 'ms'): Nearest | undefined => {
+  const sized = (size: number | undefined, unit: 'px' | 'ms', among: typeof named): Nearest | undefined => {
     if (size === undefined) return undefined
-    const [first] = named.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: far(light, size) }] : [])).sort((a, b) => a.off - b.off)
+    const [first] = among.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: far(light, size) }] : [])).sort((a, b) => a.off - b.off)
     return first && { name: first.name, same: first.off < SAME_NUMBER }
   }
   const colours = named.flatMap(({ name, light, dark }) => [light, dark].flatMap(v => (v?.kind === 'colour' ? [{ name, colour: v.colour }] : [])))
   const coloured = (colour: Colour | undefined) => colour && nearestColour(colour, colours, SAME_COLOUR)
-  return written.map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px') : w.sort === 'time' ? sized(inMs(w.value), 'ms') : undefined }))
+  return written.map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px', sizes) : w.sort === 'time' ? sized(inMs(w.value), 'ms', named) : undefined }))
 }

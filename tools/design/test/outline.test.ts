@@ -16,7 +16,10 @@ colour
   accent = #b3401a
   veil   = alpha(ink, 8%)
 scale
-  text.size = 16px`
+  text.size  = 16px
+  title.size = 40px..72px
+space
+  gap = 24px`
 const read = readFoundation(TEXT)
 assert.ok(read.ok)
 const order = orderOf(needs(read.value))
@@ -44,6 +47,11 @@ test('letters are told by what is seen of them', () => {
   assert.match(one({ ink: undefined, outlined: '#2a1a10' }), /\bink\b/)
   assert.match(one({ ink: '#ffffff', outlined: '#b3401a' }), /#ffffff.*\baccent\b/)
   assert.match(one({ ink: undefined }), /transparent/)
+})
+
+test('a size of letters is told by a name for letters alone', () => {
+  assert.match(one({ size: 40 }), /\btitle\.size\b/)
+  assert.match(one({ size: 24 }), /\b24px\b/)
 })
 
 test('a colour that lets its ground through is told as so much of a name', () => {

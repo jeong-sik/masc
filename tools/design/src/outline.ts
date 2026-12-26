@@ -22,7 +22,8 @@ function namesAt(values: Values, width: number, dark: boolean): Names {
   const sizes: [string, number][] = [], colours: Named[] = [], faces: [string, string][] = []
   for (const [name, settled] of values) {
     const value = (dark ? settled.dark : undefined) ?? settled.light
-    if (value.kind === 'number' && value.unit === 'px') sizes.push([name, at(value, screen, width)])
+    // A space can be as wide as letters are high, and is no name for them.
+    if (value.kind === 'number' && value.unit === 'px' && settled.facet === 'scale') sizes.push([name, at(value, screen, width)])
     // A screen rounds them, which is much for one that is nearly black.
     else if (value.kind === 'colour') colours.push({ name, colour: fromHex(toHex(value.colour))! })
     else if (value.kind === 'face') faces.push([name, value.families[0]!.toLowerCase()])

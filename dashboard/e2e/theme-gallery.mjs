@@ -182,7 +182,7 @@ async function scenario(origin, mobile) {
         [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
-        [ROUTE.accountProfile, '[data-testid=account-appearance]', 'glass'],
+        [ROUTE.accountProfile, '[data-testid=account-sessions-panel] [data-session-id]', 'glass'],
       ]) {
         await visit(path, selector)
         const draft = page.locator('.kp-composer textarea.kp-textarea')
@@ -191,6 +191,12 @@ async function scenario(origin, mobile) {
         if (path === ROUTE.keepers) assert.equal(await draft.inputValue(), '어제 메모부터 보여줘')
         if (path === ROUTE.models) await checkButton(page.locator('.mdl-head-acts [data-focus-home]'))
         assert.equal((await inspect(page, false)).selected, id)
+        if (path === ROUTE.accountProfile) {
+          const appearance = page.getByTestId('account-appearance')
+          await appearance.locator(`[data-theme-option="${id}"][aria-pressed=true]`).waitFor()
+          await page.getByTestId('account-sessions-panel').evaluate(panel =>
+            panel.scrollIntoView({ block: 'start', behavior: 'instant' }))
+        }
         await capture(page, size + '-' + path.split('?')[0].split('/').at(-1))
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()

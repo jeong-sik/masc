@@ -10,6 +10,7 @@ import { makeExample } from '../src/test-support/model-settings.ts'
 import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
 
 const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
+const missingPortraits = new Set(names.map(name => `/api/v1/keepers/${name}/portrait.png`))
 const instance = observerHeaders['x-masc-sse-instance-id']
 const keepers = names.map((name, index) => ({
   name, status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' },
@@ -113,6 +114,12 @@ async function answer(request, response, missing) {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(value))
   }
+  // These example keepers use their initials in the dashboard.
+  if (request.method === 'GET' && missingPortraits.has(path)) {
+    response.writeHead(404)
+    response.end()
+    return
+  }
   switch (path) {
     case '/api/v1/runtime/alerts': return json({ instance_id: instance, alerts: [] })
     case '/api/v1/keepers/dawn/waiting-inventory':
@@ -153,6 +160,17 @@ async function answer(request, response, missing) {
     case '/api/v1/auth/whoami': return json({
       principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
     })
+    case '/api/v1/auth/sessions': {
+      const now = Date.now()
+      const hourMs = 60 * 60 * 1000
+      return json({
+        recorded_since_ms: now - hourMs,
+        sessions: [{
+          session_id: 'example-browser', current: true, status: 'open', client: 'Chromium',
+          issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
+        }],
+      })
+    }
     case '/api/v1/auth/events':
       response.writeHead(200, observerHeaders)
       response.write(': connected\n\n')

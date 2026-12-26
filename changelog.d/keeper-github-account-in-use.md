@@ -1,22 +1,26 @@
 ### Upgrade notes
 
 - A Keeper that was logged in to GitHub as more than one account now uses the
-  last login for its GitHub tools and for registering webhooks. They kept using
-  the first account. `masc keeper-github status --keeper <name>` shows the
-  account. Check that it may do that work.
+  last login for its GitHub tools and for registering webhooks. Until now they
+  used the first one. `masc keeper-github status --keeper <name>` shows the
+  account under `stored`. Check that this account may do the Keeper's work.
 
 ### Changed
 
 - A Keeper whose GitHub login file (`hosts.yml`) holds tokens only for accounts
-  that are not in use counts as not logged in, as it does for `gh` in its
-  sandbox. Its GitHub tools refuse and say how to log in.
+  that are not in use counts as not logged in. Its GitHub tools refuse and say
+  how to log in, where they acted as one of the other accounts.
 
 ### Fixed
 
-- A Keeper that is logged in to GitHub as another account acts as that account
-  everywhere. Its GitHub tools and the automatic webhook registration no longer
-  go on as the account it was logged in as first.
+- A Keeper that was logged in to GitHub again as another account acts as the new
+  one everywhere. Its GitHub tools and the automatic webhook registration went on
+  as the first account, while `gh` and git in its sandbox used the new one.
 - git in a Keeper's sandbox gets the GitHub login when `hosts.yml` was edited by
-  hand and has a space after the host name or Windows line ends. `gh` worked with
-  such a file and git did not. Quotes and comments in it are read as `gh` reads
-  them.
+  hand and the line with the host ends in a space, or the file has Windows line
+  ends. `gh` worked with such a file and git did not. Quotes and comments are
+  read as `gh` reads them, also when a token is masked in the output of a
+  command.
+- Connecting GitHub to a Keeper that is not logged in names the command that logs
+  in the Keeper. The notice also offered `gh auth login`, which logs in the
+  person who runs it.

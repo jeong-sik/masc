@@ -27,8 +27,8 @@ from their console.
 
 GitHub is neither. It attaches with the token that Keeper's GitHub CLI already
 holds, so log the Keeper in first with `masc keeper-github login --keeper <name>`.
-Log it in again to change the account: the tools act as the account `gh` uses
-now, not as one the Keeper was logged in as before.
+To change the account, log the Keeper in again: its GitHub tools act as the
+account it was logged in as last.
 A `remote_ssh` Keeper's login stays on its endpoint, and masc sends that
 Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 

@@ -681,6 +681,35 @@ let test_an_order_that_answers_for_another () =
   Alcotest.(check bool) "it calls nobody" true
     (comes_to Stuck passed_on { last with next = None })
 
+(* Of the line on top, about an order nobody is on, which is neither the default nor the
+   spare one, and which gets the turns of the others all the same. *)
+let test_an_order_that_only_others_come_to_is_told () =
+  let settings = Fixture.settings in
+  let main = order_named settings "main" in
+  match main.answers_now with
+  | None -> Alcotest.fail "a later model answers in the fixture's order"
+  | Some { step; account; runtime_id } ->
+      let comes (k : keeper) =
+        let next : keeper_position option =
+          Some { order = "main"; step; account; runtime_id }
+        in
+        { k with order = Some "spare"; follows_default = false; next; next_after = [] }
+      in
+      let keepers = List.map comes settings.keepers in
+      let lines (main : order) =
+        let orders =
+          List.map
+            (fun (o : order) -> if String.equal o.name "main" then main else o)
+            settings.orders
+        in
+        List.length
+          (Models_headline.everybody
+             { settings with orders; keepers; default_order = None; spare_order = None })
+      in
+      let by_the_first = { main with answers_now = Some { step = 0; account; runtime_id } } in
+      Alcotest.(check int) "it is told that a later model answers" 1
+        (lines main - lines by_the_first)
+
 let () =
   Alcotest.run "models edit"
     [
@@ -714,6 +743,8 @@ let () =
             test_the_users_of_a_removed_order_move_first;
           Alcotest.test_case "on the spare order" `Quick
             test_an_order_that_answers_for_another;
+          Alcotest.test_case "that only others come to" `Quick
+            test_an_order_that_only_others_come_to_is_told;
         ] );
       ( "what a step says",
         [

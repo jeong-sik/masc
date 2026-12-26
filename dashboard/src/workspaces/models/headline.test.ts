@@ -67,6 +67,9 @@ it('names the order whose first model is passed over, and none that no Keeper wa
   const said = headlineOf({ orders: [passing('unused'), passing('main')] })
   expect(said).toContain('「main」')
   expect(said).not.toContain('unused')
+  // Nobody is on this one, and the turn of a Keeper comes to it all the same.
+  const comes = [makeKeeper('planner', 'main', { next: { order: 'review', step: 1, account: 'b' } })]
+  expect(headlineOf({ orders: [makeOrder('main', [], { answersNow: null }), passing('review')], keepers: comes })).toContain('「review」')
 })
 
 it('says how many places need a person, and nothing of it when none does', () => {

@@ -11,9 +11,9 @@ import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
-import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkRoutes } from './theme-routes.mjs'
+import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -213,6 +213,8 @@ async function scenario(origin, mobile) {
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
     }
+    await checkRoutes({ page, choose, size, directory, capture, errors })
+    await checkCustomPalettes(page, choose, size, capture)
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)
@@ -221,8 +223,6 @@ async function scenario(origin, mobile) {
     assert.equal((await inspect(page, mobile)).background, original.background)
     await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
-    await checkRoutes({ page, choose, size, directory, capture, errors })
-    await checkCustomPalettes(page, choose, size, capture)
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {

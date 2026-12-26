@@ -185,6 +185,32 @@ export const PLANTS: readonly Plant[] = [
       `<div ${PLANTED} style="width:260px;padding:10px 0;border:1px solid ${ink};font-size:16px">${words(page, 60)}</div>`,
       `<div ${PLANTED} style="width:200px;padding:10px 0;background:${ink};color:${ground};font-size:18px;text-align:right">${words(page, 12)}</div>`,
     ])) },
+  { kind: 'two columns with less between them than two words', checks: ['columns'], unseen: 'columns that read as one line',
+    plant: added((_, page) => {
+      // The longest word of the first column makes it as wide as it is.
+      const cells = [[3, 7], [9, 5], [5, 8]].map(some => some.map(letters => words(page, letters))), css = 'margin:16px 0;font-size:16px;white-space:nowrap'
+      const line = (some: readonly string[]) => `<tr>${row(some, cell => `<td style="padding:0;border:0;text-align:left">${cell}</td>`)}</tr>`
+      return oneOf(page, [
+        `<div ${PLANTED} style="${css};display:grid;grid-template-columns:repeat(2,max-content);gap:6px 2px">${row(cells.flat(), cell => `<span>${cell}</span>`)}</div>`,
+        `<table ${PLANTED} style="${css};width:auto;border-collapse:separate;border-spacing:2px 6px">${row(cells, line)}</table>`,
+      ])
+    }) },
+  { kind: 'a row that runs into the right margin, on a phone alone', checks: ['margin'], brings: ['edge'], unseen: 'lines that run into the margin',
+    plant: page => {
+      const INTO = 10, css = `display:flex;justify-content:space-between;width:calc(100% + ${INTO}px);margin:16px 0;font-size:16px;white-space:nowrap`
+      const made = added(() => `<p ${PLANTED} style="${css}"><b>${words(page, 5)}</b><span>${words(page, 9)}</span></p>`)(page)
+      return made && { ...made, at: [390] }
+    } },
+  { kind: 'a line of the ground between two surfaces', checks: ['seam'], unseen: 'cracks between surfaces',
+    plant: added(({ ink, ground }, page) => {
+      const pale = thinned(ink, ground, 2), part = (colour: string, style: string) => `<i style="display:block;background:${colour};${style}"></i>`
+      const across = (parts: string) => `<div ${PLANTED} style="display:flex;height:28px;margin:16px 0">${parts}</div>`
+      return oneOf(page, [
+        across(part(ink, 'width:120px') + part(pale, 'width:80px;margin-left:1px')),
+        `<div ${PLANTED} style="width:220px;margin:16px 0">${part(ink, 'height:32px')}${part(pale, 'height:48px;margin-top:1px')}</div>`,
+        across(part(pale, 'width:60px') + part(ink, 'width:90px') + part(pale, 'width:40px;margin-left:1px')),
+      ])
+    }) },
   { kind: 'justified lines with holes between the words', checks: ['loose'], unseen: 'holes in justified lines',
     plant: styled(() => 'text-align:justify;word-break:keep-all;max-width:9em', page => paragraph(page, 2, isLong)) },
   { kind: 'a poster that runs below its frame', checks: ['below'], unseen: 'what runs below its frame', poster: true,

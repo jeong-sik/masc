@@ -39,3 +39,16 @@ Its private gradients, shadows and heading typeface are used by the common
 surface rules. Keep the two SVGs free of status and text. They decorate
 the page without loading a Lanes renderer. The Lanes view is a separate
 preference, `lanesLook`.
+
+## Browser check
+
+Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
+on a ref containing the probe. It builds that ref, launches Chromium with
+fixture responses, and uploads the desktop and phone captures under
+`dashboard-looks-<commit>`. Screenshots illustrate the run. Interaction,
+image loading, computed contrast and selection persistence are checked in
+[the browser scenario](e2e/theme-gallery.mjs).
+
+For a focused run against the Vite development server, run
+`agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the
+shared Mac. The scenario starts and stops both local servers itself.

@@ -1,0 +1,207 @@
+// From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
+// One Chromium process. Each viewport has its own storage, media and session.
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { createServer, preview } from 'vite'
+import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
+import { ROUTE } from '../src/routes/paths.ts'
+import { themeFixtures } from './theme-fixtures.mjs'
+
+const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
+await mkdir(directory, { recursive: true })
+console.info('Captures', directory)
+const fixtures = await themeFixtures()
+process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
+let vite
+let browser
+const errors = []
+
+async function capture(page, name) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+}
+
+async function inspect(page, mobile) {
+  return page.evaluate(async small => {
+    const root = document.documentElement
+    const css = getComputedStyle(root)
+    const find = selector => {
+      const el = document.querySelector(selector)
+      if (!el) throw new Error('Missing ' + selector)
+      return el
+    }
+    const parts = ['.ap-topbar', '.ap-main', small ? '.ap-mobile-bar' : '.ap-rail', '.dl-trigger']
+    for (const selector of parts) {
+      const el = find(selector)
+      const r = el.getBoundingClientRect()
+      if (r.left < 0 || r.right > innerWidth || r.width <= 0 || r.height <= 0) {
+        throw new Error(selector + ' is outside the viewport')
+      }
+    }
+    const ctx = document.createElement('canvas').getContext('2d')
+    const luminance = color => {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => {
+        const t = v / 255
+        return t <= 0.04045 ? t / 12.92 : ((t + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const ratio = (a, b) => {
+      const x = luminance(css.getPropertyValue(a))
+      const y = luminance(css.getPropertyValue(b))
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+    }
+    const artwork = [getComputedStyle(find('.ap-stage'), '::before')]
+    if (!small) artwork.push(getComputedStyle(find('.dl-vignette')))
+    if (root.dataset.dashboardLook) {
+      for (const style of artwork) {
+        const url = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1]
+        if (!url) throw new Error('The theme has no illustration')
+        const img = new Image()
+        img.src = url
+        await img.decode()
+        if (style.display === 'none' || parseFloat(style.height) <= 0) throw new Error('Hidden illustration')
+      }
+    }
+    return {
+      scheme: css.colorScheme, background: getComputedStyle(find('.ap-topbar')).backgroundColor,
+      palette: css.getPropertyValue('--bg-0'), selected: root.dataset.dashboardLook ?? null,
+      bodyContrast: ratio('--fg-1', '--bg-0'), actionContrast: ratio('--cta-fg', '--cta-bg'),
+      messageContrast: ratio('--fg-3', '--bg-2'),
+      animations: artwork.map(style => style.animationName),
+    }
+  }, mobile)
+}
+
+async function scenario(origin, mobile) {
+  const size = mobile ? 'phone' : 'desktop'
+  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
+    reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul', serviceWorkers: 'block' })
+  try {
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url())
+      return url.origin === origin ? route.continue() : route.abort()
+    })
+    const page = await context.newPage()
+    page.on('pageerror', error => errors.push(String(error)))
+    const trigger = page.locator('.dl-trigger')
+    const dialog = page.locator('[role=dialog].dl-gallery')
+    const option = id => dialog.locator(`[data-theme-option="${id}"]`)
+    const choose = async id => {
+      await trigger.click()
+      await option(id).click()
+      await dialog.waitFor({ state: 'detached' })
+      assert(await trigger.evaluate(button => document.activeElement === button), 'Restore focus')
+    }
+    const visit = async (path, selector) => {
+      await page.evaluate(address => { location.hash = address }, path)
+      await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
+    }
+    await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
+    const filter = page.getByTestId('lanes-filter-input')
+    await filter.waitFor()
+    if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
+    const original = await inspect(page, mobile)
+    assert.equal(original.selected, null)
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await option('dark').waitFor()
+    await capture(page, size + '-gallery')
+    await page.keyboard.press('ArrowRight')
+    assert(await option('glass').evaluate(button => document.activeElement === button))
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.equal((await inspect(page, mobile)).selected, null)
+
+    const backgrounds = new Set([original.background])
+    for (const id of PICTURE_THEMES) {
+      await filter.fill('dawn')
+      await choose(id)
+      assert.equal(await filter.inputValue(), 'dawn')
+      await filter.fill('')
+      const result = await inspect(page, mobile)
+      console.info(size, id, result)
+      assert.equal(result.selected, id)
+      assert.equal(result.scheme, id === 'machine' || id === 'ink' ? 'light' : 'dark')
+      assert(result.bodyContrast >= 4.5 && result.actionContrast >= 4.5 && result.messageContrast >= 4.5)
+      assert(!backgrounds.has(result.background), 'The header palette must change')
+      backgrounds.add(result.background)
+      if (mobile) assert(result.animations.every(anim => anim === 'none'))
+      await capture(page, size + '-' + id)
+    }
+
+    await visit(ROUTE.workSchedules, '[data-testid=schedules-search]')
+    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    await page.reload()
+    await page.getByTestId('schedules-search').waitFor()
+    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    await capture(page, size + '-schedules')
+    await page.emulateMedia({ contrast: 'more' })
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
+    await page.emulateMedia({ contrast: 'no-preference' })
+    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await page.emulateMedia({ forcedColors: 'active' })
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
+    await page.emulateMedia({ forcedColors: 'none' })
+    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+
+    if (!mobile) {
+      for (const [path, selector, id] of [
+        [ROUTE.keepers, '.kp-root', 'cult'], [ROUTE.knowledgeBoard, '.kn-root', 'glass'],
+        [ROUTE.pulse, '.pulse-root', 'btop'], [ROUTE.models, '.mdl', 'machine'],
+        [ROUTE.settings, '.set-shell', 'ink'], [ROUTE.accountProfile, '[data-testid=account-appearance]', 'glass'],
+      ]) {
+        await visit(path, selector)
+        await choose(id)
+        assert.equal((await inspect(page, false)).selected, id)
+        await capture(page, size + '-' + path.split('/').at(-1))
+      }
+      await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
+      assert.equal((await inspect(page, false)).selected, 'btop')
+    }
+    for (const theme of COLOR_THEMES) {
+      await choose(theme)
+      assert.equal((await inspect(page, mobile)).selected, null)
+    }
+    await choose('dark')
+    assert.equal((await inspect(page, mobile)).background, original.background)
+    await visit(ROUTE.lanes, '[data-testid=lanes-filter-input]')
+    await capture(page, size + '-default')
+    console.info(size, 'selected, navigated, reloaded, restored')
+  } catch (error) {
+    const [page] = context.pages()
+    if (page) await capture(page, size + '-failure')
+    throw error
+  } finally {
+    await context.close()
+  }
+}
+
+try {
+  const local = { host: '127.0.0.1', port: 0 }
+  if (process.argv.includes('--built')) {
+    vite = await preview({ preview: local, logLevel: 'error' })
+  } else {
+    vite = await createServer({ server: { ...local, hmr: false, watch: null }, logLevel: 'error' })
+    await vite.listen()
+  }
+  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
+  browser = await chromium.launch()
+  for (const mobile of [false, true]) {
+    try {
+      await scenario(origin, mobile)
+    } catch (error) {
+      errors.push(String(error))
+    }
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  await browser?.close()
+  fixtures.close()
+  await vite?.close()
+}

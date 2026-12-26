@@ -1,0 +1,112 @@
+// The real dashboard calls an ephemeral loopback server. Nothing is forwarded
+// to an operator's workspace, including when a page asks for something new.
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
+import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
+
+const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
+const instance = observerHeaders['x-masc-sse-instance-id']
+const keepers = names.map(name => ({
+  name, status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' },
+  keepalive_running: true, activation_mode: 'always', runtime_id: 'example',
+}))
+const patchbay = {
+  groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [],
+  shutGuestPaths: [], templates: [], refusedTemplates: [], availableTools: [], availableAddons: [],
+  outJacks: [], goalThroughput: { linkedGoalIds: [] }, configuredKeeperNames: names,
+  passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
+  outsideTextWriters: [], outsideTextEffects: [], outsideTextReadable: true, outsideTextProblems: [],
+  walkToolNames: [], walkMemoryNames: [], walkHostKeeperNames: [], aiCoverAvailable: false,
+}
+
+function query(url, init) {
+  const data = fields => Response.json({ data: fields })
+  switch (graphqlOperation(url, init)) {
+    case 'WorkflowsTabQuery':
+      return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
+    case 'PatchbayRelayQuery':
+      return data({ patchbay })
+    case 'TaskSourcesExecutionQuery':
+      return data({ tasks: {
+        __typename: 'TasksSnapshot', currentTasks: [],
+        backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+      } })
+    case 'KeeperGroupsQuery':
+      return data({ keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: names } })
+    case 'KeeperRosterRelayQuery':
+    case 'KeeperRosterNamesQuery':
+    case 'PulseDataKeepersQuery':
+      return Response.json(makeKeepersRosterGqlEnvelope({ keepers, observer_instance_id: instance }))
+    case 'KeeperTurnsRelayQuery':
+      return Response.json(makeKeepersTurnsGqlEnvelope({
+        keepers: names.map(name => ({
+          keeper_name: name, status: 'ok',
+          turn: { lane: 'chat_operation', owner_key: name, started_at_unix: Date.now() / 1000 - 60, preview: null },
+        })),
+      }))
+    case 'BoardTabHearthsQuery': return data({ boardHearths: [] })
+    case 'BoardTabSubBoardsQuery':
+      return data({ boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } })
+    case 'BoardTabPostsQuery':
+      return data({ boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [] } })
+    case 'LaneAddonsRelayQuery':
+    case 'ScheduledAutomationPageQuery':
+    case 'ScheduledAutomationDetailQuery':
+      return previewFetch(url, init)
+    default:
+      return quietPulseResponse(url, init)
+  }
+}
+
+async function answer(request, response, missing) {
+  const url = new URL(request.url, 'http://fixture.invalid')
+  const path = url.pathname
+  const json = value => {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(value))
+  }
+  switch (path) {
+    case '/health': return json({ account_mode: 'Multi_account', auth_methods: {} })
+    case '/health/ready': return json({ ready: true })
+    case '/auth/session': return json({ user_id: 'example', csrf_token: 'fixture-only', workspace_id: 'example' })
+    case '/api/v1/auth/whoami': return json({
+      principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
+    })
+    case '/api/v1/auth/events':
+      response.writeHead(200, observerHeaders)
+      response.write(': connected\n\n')
+      return
+  }
+  let body = ''
+  for await (const chunk of request) body += chunk
+  const init = { method: request.method, body: body || undefined }
+  const result = await (path === '/graphql' ? query(url, init) : previewFetch(url, init))
+  if (!result.ok) missing.add(graphqlOperation(url, init) ?? path)
+  response.writeHead(result.status, { 'Content-Type': 'application/json' })
+  response.end(await result.text())
+}
+
+export async function themeFixtures() {
+  const missing = new Set()
+  const server = createServer((req, res) => {
+    answer(req, res, missing).catch(error => {
+      res.destroy(error)
+      console.error(error)
+      process.exitCode = 1
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    close() {
+      server.close()
+      server.closeAllConnections()
+      if (missing.size) console.info('Reads without fixtures', [...missing])
+    },
+  }
+}

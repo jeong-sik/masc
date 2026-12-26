@@ -222,7 +222,7 @@ let patch caller ~raw_path ~prepared ~args operation =
       let* result_file_permissions = replacement_file_permissions ~parent_dir ~leaf in
       let* parent = Place.parent_scope ~parent_dir ~parent_components ~missing_parents:[] in
       (match
-         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         Domain_pool_ref.submit_cpu_or_inline ~name:"keeper_host_write_edit.compute_patch" (fun () ->
            Keeper_tool_patch.apply operation before)
        with
        | Error message ->

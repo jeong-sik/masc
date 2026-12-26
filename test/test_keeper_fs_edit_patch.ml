@@ -1780,7 +1780,7 @@ let test_patch_is_computed_on_the_pool () =
   setup ~pool:true @@ fun ~config ~meta ~playground ~publication_recovery ->
   let path = Filename.concat playground "src.ml" in
   Fs_compat.save_file path "let x = 1\nlet y = 2\n";
-  let computed () = pool_jobs_named ".patch_current" in
+  let computed () = pool_jobs_named "keeper_host_write_edit.compute_patch" in
   let before = computed () in
   let raw =
     handle_file_write ~turn_sandbox_factory:None ~config ~meta ~publication_recovery

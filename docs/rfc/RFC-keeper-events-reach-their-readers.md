@@ -504,7 +504,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
 - `masc_keeper_waiting_inventory` 와 `masc_operator_snapshot` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격에만 싣는다. 확인 도구가 `CanAdmin` 이라서다. 그 자격이 없으면 행도 없고, `masc_operator_digest` 를 포함해 어느 수에도 세지 않는다. 확인 기록을 읽지 못했다는 말도 하지 않는다.
-- 예약은 깨어날 Keeper 를 읽는 사람이 읽는다. lane 동작 예약은 그 설치를 가진 Keeper 를 읽는 사람이 읽는다. 예약을 싣는 길은 모두 이 판정 하나(`Tool_schedule.schedule_readable_by`)를 부른다.
+- 예약은 깨어날 Keeper 를 읽는 사람이 읽는다. lane 동작 예약은 그 설치를 읽는 사람이 읽는다. 모두의 설치면 누구나, Keeper 하나의 설치면 그 Keeper 를 읽는 사람, 운영자 전용 설치면 관리자다. 취소와 메모에는 그 설치를 쓸 권한이 든다. 예약을 싣는 길은 모두 이 판정 하나(`Tool_schedule.schedule_readable_by`)를 부른다.
   - 대기 목록을 Keeper 마다 읽는 길(`/api/v1/keepers/{keeper}/waiting-inventory`, `Query.keeperWaitingInventory`, `Query.keeperTurns`, `Keeper.activeTurn`)도 그렇다. 만든 Keeper 는 읽고 깨어날 Keeper 는 못 읽는 사람에게는 그 예약의 행이 없고, 개수와 상태와 시각에도 나타나지 않는다. 운영자 확인 행도 위와 같이 가른다. 저장소는 여러 사람이 함께 한 번 읽고, 예약과 운영자 확인은 읽는 사람마다 놓는다.
   - 읽는 판정은 lane 을 붙이거나 떼는 일이 끝나기를 기다리지 않는다. 예약을 만들고 바꾸는 판정은 기다린다.
 - `masc_keeper_list`·`masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.

@@ -591,19 +591,52 @@ let observe ~path = observe_with ~inputs:[] ~path |> Result.map_error (fun failu
 
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 
-let observe_in_workspace ~workspace path =
-  let absolute =
-    if Filename.is_relative path then Filename.concat workspace path else path in
+let absolute_in ~workspace path =
+  if Filename.is_relative path then Filename.concat workspace path else path
+
+(* The physical workspace and the file inside it that [path] opens, with the
+   resolution facts of both. *)
+let confine ~workspace path =
   let root, base = Files.resolve workspace in
-  let target, input = Files.resolve absolute in
+  let target, input = Files.resolve (absolute_in ~workspace path) in
   let approved =
     match root, target with
-    | Some root, Some target when Exec_policy_paths.is_within_dir ~dir:root target -> Some target
+    | Some root, Some target when Exec_policy_paths.is_within_dir ~dir:root target -> Some (root, target)
     | Some _, _ | None, _ -> None in
   approved, [base; input]
+
+let observe_in_workspace ~workspace path =
+  let approved, inputs = confine ~workspace path in
+  Option.map snd approved, inputs
 
 let resolve_in_workspace ~workspace path =
   try fst (observe_in_workspace ~workspace path)
   with Unix.Unix_error _ -> None
+
+(* The workspace file route takes a name relative to the workspace. It looks
+   for a confidential component in that name and in the file it opens, because
+   a link to a private folder can have a plain name. *)
+let resolve_served ~confidential ~workspace path =
+  if not (Filename.is_relative path) then None
+  else
+    match fst (confine ~workspace path) with
+    | exception Unix.Unix_error _ -> None
+    | None -> None
+    | Some (root, target) ->
+        let below_root = String.sub target (String.length root) (String.length target - String.length root) in
+        if List.exists confidential (List.concat_map (String.split_on_char '/') [path; below_root])
+        then None else Some target
+
+(* Installed packages come first: their folder stands under [.masc], which is
+   confidential to the route. *)
+let resolve_for_preview ~access ~confidential ~base_path ~workspace path =
+  let packages = resolve_in_workspace ~workspace:base_path (Config_dir_resolver.packages_dir ~base_path) in
+  let installed = Option.bind packages (fun packages ->
+    resolve_in_workspace ~workspace:packages (absolute_in ~workspace path)) in
+  match installed with
+  | Some _ -> installed
+  | None -> (match access with
+      | Lane_addon_sources.Operator_configuration -> resolve_in_workspace ~workspace path
+      | Keeper _ | Unauthenticated -> resolve_served ~confidential ~workspace path)
 
 let outside_workspace = "manifest_path must name a file inside the workspace"

@@ -177,6 +177,11 @@ they could request the action. An installation id that no declaration or saved
 instance has yet is accepted. Whether the action fits the package's schema is
 checked when the action is handed to a worker, against that worker.
 
+A schedule is listed to who may read its installation. Cancelling it or adding
+a note to it takes the right to request an action on that installation. On one
+that only the operator uses, both are for an administrator, also when a Keeper
+made the schedule.
+
 Each due occurrence is queued through the same path as a direct action
 request:
 

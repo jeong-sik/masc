@@ -53,7 +53,7 @@ paths = ["changelog.d/"]
 - `language`: 문제를 쓰는 언어다.
 - `timezone`: 운영자의 IANA 시간대다. R(아래)은 이 시간대의 날짜로 "다음 날 이후"를 센다.
 - `sources`: 늘 빈 배열이다. 퀴즈는 다른 설치의 출력을 읽지 않는다. 이 줄을 지우면 선언이 저장되지 않는다.
-- `records`: 읽을 기록이다. 운영자가 쓴 TOML 선언만 기록 권한을 가질 수 있다.
+- `records`: 읽을 기록이다. 운영자가 쓴 TOML 선언만 기록 권한을 가질 수 있다. 이 권한이 있는 설치는 질문, 행, 상태까지 운영자만 읽는다.
 - `visibilities` 에 적은 공개 범위의 글은 `author` 출력의 칸이 부르는 서비스로 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 서비스가 그런 글을 받아도 되는지 확인한다.
 - Board 글은 공개 범위를 따로 정하지 않으면 `internal` 이다. `public`, `unlisted` 만 적으면 그렇게 정한 글만 읽으므로, 문제 재료가 거의 없을 수 있다.
 - `repository` 권한은 등록된 저장소 clone 의 기본 브랜치를 읽고, fetch 하지 않는다. 새 changelog 조각을 문제로 내려면 그 저장소의 `auto_sync` 를 켜 둔다.
@@ -105,7 +105,7 @@ max_output_tokens = 2048
 
 ### 4. 시간 정하기
 
-`masc_schedule_lane_act_create` 로 Lane action Schedule 을 만든다. 운영자 자격으로 만들려면 같은 JSON 을 `POST /api/v1/tools/masc_schedule_lane_act_create` 로 보낸다.
+운영자 자격으로 Lane action Schedule 을 만든다. 아래 JSON 을 `POST /api/v1/tools/masc_schedule_lane_act_create` 로 보낸다. Keeper 가 `masc_schedule_lane_act_create` 도구로 만든 예약은 회차마다 거절된다. Keeper 는 이 설치를 읽지 못한다.
 
 ```json
 {"installation_id": "operator-quiz",
@@ -251,7 +251,7 @@ Results 에 일곱 lane 이 나온다.
 ```
 
 - 이의를 걸 수 있는 `quiz/questions` 행에는 `dispute` 칸이 있고, 그 안에 `ask_id` 와 `question_id` 가 있다. 그 질문의 `grade` 요청이 아직 결과를 기다리면 이 칸이 없다.
-- Keeper 는 `masc_lane_act` 로 이 action 을 보낸다.
+- 운영자가 `quiz/questions` 행의 「채점 이의 제기」로 보낸다. Keeper 는 이 설치를 읽지 못해서 이 action 도 보내지 못한다.
 - 패키지는 `Disputed` 를 남기고 `grade` 요청을 하나 낸다. 이 요청에는 메모, 지금의 판정, 패키지가 읽어 둔 출처 원문이 들어간다.
 - 결과는 새 `Judged` 다. 정답 key 로 낸 판정보다 앞서고, 판정 기록에 모두 남는다. 이미 있던 판정을 바꾸면 G 에 센다.
 - 같은 action 을 다시 보내도 아무것도 쓰지 않고 같은 요청을 가리킨다. 워커가 요청을 쓰기 전에 멈췄으면 그때 빠진 요청을 쓴다. 그사이 다음 퀴즈가 요청했으면, 그 채점이 끝났어도 그 요청을 가리킨다.

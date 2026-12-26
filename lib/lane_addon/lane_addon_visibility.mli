@@ -6,6 +6,16 @@ val visibility_to_json : visibility -> Yojson.Safe.t
 
 val visibility_of_fields : (string * Yojson.Safe.t) list -> (visibility, string) result
 
+val narrow_by_records : binding:Yojson.Safe.t -> visibility -> (visibility, string) result
+(** Record grants read what not everyone may read, so a binding with a
+    [records] key makes its installation the operator's alone. Any other
+    binding keeps the visibility. [Error] for a binding that is no object. *)
+
+val effective_visibility : (string * Yojson.Safe.t) list -> (visibility, string) result
+(** Who may read what a saved record kept: {!visibility_of_fields} narrowed by
+    the [binding] the record carries. A record without a binding is an
+    [Error]. *)
+
 val can_read : Lane_addon_sources.access -> visibility -> bool
 
 val require_read : Lane_addon_sources.access -> visibility -> (unit, string) result

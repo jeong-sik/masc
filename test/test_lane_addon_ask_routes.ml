@@ -350,16 +350,16 @@ let test_the_declaration_edit_answers_a_text () =
     check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
     check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 
-let test_lane_addons_inspect_projects_binding_by_role () =
-  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
-    let rec make_directory path =
-      if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
-    let write_file path content =
-      Out_channel.with_open_bin path (fun channel -> output_string channel content) in
-    let base = config.Masc.Workspace.base_path in
-    let manifest_path = Filename.concat base "package.toml" in
-    write_file manifest_path
-      {|id = "http-scope-pkg"
+let write_file path content =
+  Out_channel.with_open_bin path (fun channel -> output_string channel content)
+
+(* Two installations that are switched off. Everybody reads [shared-http]. The
+   record grant of [granted-http] makes it the operator's alone. *)
+let declare_shared_and_granted config ~granted_path =
+  let base = config.Masc.Workspace.base_path in
+  let manifest_path = Filename.concat base "package.toml" in
+  write_file manifest_path
+    {|id = "http-scope-pkg"
 revision = "1"
 title = "HTTP Scope Fixture"
 contributions = ["observe"]
@@ -371,12 +371,11 @@ memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
 |};
-    let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
-    make_directory directory;
-    let snap_path = Filename.concat base "private-snap.json" in
-    write_file (Filename.concat directory "shared.toml")
-      (Printf.sprintf
-         {|id = "shared-http"
+  let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
+  Fs_compat.mkdir_p directory;
+  write_file (Filename.concat directory "shared.toml")
+    (Printf.sprintf
+       {|id = "shared-http"
 enabled = false
 run_id = "http-world"
 manifest_path = %S
@@ -386,17 +385,113 @@ secret_token = "http-secret"
 source_id = "snap"
 kind = "snapshot_file"
 path = %S
+|} manifest_path (Filename.concat base "private-snap.json"));
+  write_file (Filename.concat directory "granted.toml")
+    (Printf.sprintf
+       {|id = "granted-http"
+enabled = false
+operator_authority = true
+run_id = "http-world"
+manifest_path = %S
+[binding]
+sources = []
 [[binding.records]]
 source_id = "repo"
 kind = "repository"
 repository_id = "private-repo"
-paths = ["lib/private/"]
-|} manifest_path snap_path);
-    ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+paths = [%S]
+|} manifest_path granted_path);
+  require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
+
+(* An installation that is switched off. Its webhook connection is [keeper]'s,
+   so the readers of [keeper] read it. *)
+let declare_for_a_keeper config ~id ~keeper =
+  let manifest_path = Filename.concat config.Masc.Workspace.base_path "acting-package.toml" in
+  write_file manifest_path
+    {|id = "http-keeper-pkg"
+revision = "1"
+title = "HTTP Keeper Fixture"
+contributions = ["observe", "act"]
+image = "fixture/image"
+command = ["fixture"]
+[world.actions]
+tool = "lane_act"
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|};
+  let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
+  Fs_compat.mkdir_p directory;
+  write_file (Filename.concat directory (id ^ ".toml"))
+    (Printf.sprintf
+       {|id = %S
+enabled = false
+run_id = "http-world"
+manifest_path = %S
+[binding]
+sources = []
+[[webhooks]]
+id = "send"
+protocol = "masc_v1"
+direction = "outbound"
+action_id = "lane_act"
+destination = "https://receiver.example.test/events"
+secret_name = "signing"
+identity = { kind = "keeper", keeper = %S }
+|} id manifest_path keeper)
+
+let test_a_member_lists_the_questions_of_what_they_may_read () =
+  with_routes [] (fun ~config ~store ~fx ~call ~worker ->
+    let own_keeper = "kp-" ^ String.make 32 'a' in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"own"
+      ~engine_name:own_keeper;
+    Masc_test_rbac_fixture.register_operator_keeper fx "planner";
+    declare_for_a_keeper config ~id:"own-http" ~keeper:own_keeper;
+    declare_for_a_keeper config ~id:"planner-http" ~keeper:"planner";
+    declare_shared_and_granted config ~granted_path:"lib/private/";
+    let shared = "The harbour bell rings at seven" in
+    let own = "The rower keeps two dry oars" in
+    let planner = "The pilot reads the third chart" in
+    let granted = "The ferryman counts nine lanterns" in
+    let removed = "The lighthouse stands on a moved rock" in
+    List.iter (fun (declaration_id, context, visibility) ->
+      let ask = require (Asks.ask ~ask_id:"session-1" ~declaration_id ~title:"HTTP Scope Fixture" ~questions
+                           ~context ~visibility ~asked_at:1.0 ()) in
+      check bool ("asked by " ^ declaration_id) true (Asks.record store ask = Ok Asks.Recorded))
+      Masc.Lane_addon_visibility.[ "shared-http", shared, Shared; "own-http", own, Keeper_only own_keeper
+      ; "planner-http", planner, Keeper_only "planner"; "granted-http", granted, Operator_only
+      ; "removed-http", removed, Shared ];
+    let listed ?headers () = call ?headers "/api/v1/lane-addons/asks" in
+    let holds (_, body) =
+      List.map (String_util.contains_substring (Yojson.Safe.to_string body))
+        [ shared; own; planner; granted; removed ] in
+    check (list bool) "the operator lists them all" [ true; true; true; true; true ] (holds (listed ()));
+    let status, body = listed ~headers:worker () in
+    check int "a member may list" 200 status;
+    check (list bool) "what is everyone's and their own Keeper's, and nothing else"
+      [ true; true; false; false; false ] (holds (status, body));
+    (* The error of a damaged log quotes the broken line. *)
+    let read path = In_channel.with_open_bin path In_channel.input_all in
+    let logs = Filename.concat (Masc.Lane_addon_store.root store) Asks.dirname in
+    let hidden = Sys.readdir logs |> Array.to_list |> List.map (Filename.concat logs)
+      |> List.find (fun path -> String_util.contains_substring (read path) granted) in
+    write_file hidden (Printf.sprintf "{ %s }\n%s" granted (read hidden));
+    check int "the operator learns that a log is damaged" 500 (fst (listed ()));
+    let after_status, after_body = listed ~headers:worker () in
+    check int "a member still lists" 200 after_status;
+    check string "what they listed before" (Yojson.Safe.to_string body) (Yojson.Safe.to_string after_body))
+
+let test_lane_addons_inspect_projects_binding_by_role () =
+  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
+    let granted_path = "the-ferryman-counts-nine-lanterns/" in
+    declare_shared_and_granted config ~granted_path;
     let decl_of body =
-      match member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list with
+      let declarations = member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list in
+      match List.filter (fun declaration -> String.equal (text "id" declaration) "shared-http") declarations with
       | [ d ] -> d
-      | other -> failf "expected 1 declaration, got %d" (List.length other) in
+      | other -> failf "expected shared-http once, got %d" (List.length other) in
     let status, admin_body = call "/api/v1/lane-addons" in
     check int "admin inspect ok" 200 status;
     let admin_decl = decl_of admin_body in
@@ -413,12 +508,13 @@ paths = ["lib/private/"]
     check bool "worker sees shared visibility" true
       (Yojson.Safe.equal (`Assoc [ "kind", `String "shared" ]) (member "visibility" worker_decl));
     let expected_binding =
-      `Assoc
-        [ "sources", `List [ `Assoc [ "source_id", `String "snap"; "kind", `String "snapshot_file" ] ]
-        ; "records", `List [ `Assoc [ "source_id", `String "repo"; "kind", `String "repository" ] ] ] in
+      `Assoc [ "sources", `List [ `Assoc [ "source_id", `String "snap"; "kind", `String "snapshot_file" ] ] ] in
     check string "worker receives projected wiring-only binding"
       (Yojson.Safe.to_string (Yojson.Safe.sort expected_binding))
-      (Yojson.Safe.to_string (Yojson.Safe.sort (member "binding" worker_decl))))
+      (Yojson.Safe.to_string (Yojson.Safe.sort (member "binding" worker_decl)));
+    let names_the_grant body = String_util.contains_substring (Yojson.Safe.to_string body) granted_path in
+    check bool "admin sees the declaration with a record grant" true (names_the_grant admin_body);
+    check bool "worker does not" false (names_the_grant worker_body))
 
 let () =
   run "Lane_addon_ask_routes"
@@ -432,5 +528,7 @@ let () =
       ; test_case "an answer that cannot reach the Keeper is kept" `Quick
           test_an_answer_that_cannot_reach_the_keeper_is_kept
       ; test_case "the declaration edit answers a text" `Quick test_the_declaration_edit_answers_a_text
+      ; test_case "a member lists the questions of what they may read" `Quick
+          test_a_member_lists_the_questions_of_what_they_may_read
       ; test_case "GET /api/v1/lane-addons projects declaration binding by role" `Quick
           test_lane_addons_inspect_projects_binding_by_role ] ]

@@ -33,12 +33,14 @@ type ask = private
   ; questions : Keeper_ask.question list
   ; context : string option
   ; asked_for : asked_for option  (** [None] is a question for nobody in particular. *)
+  ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
   }
 
 val ask :
   ask_id:string -> declaration_id:string -> title:string -> questions:Keeper_ask.question list ->
-  ?context:string -> ?asked_for:asked_for -> asked_at:float -> unit -> (ask, string) result
+  ?context:string -> ?asked_for:asked_for -> ?visibility:Lane_addon_visibility.visibility ->
+  asked_at:float -> unit -> (ask, string) result
 (** At least one question, unique question ids, non-blank ids and title. *)
 
 val questions_of_json : Yojson.Safe.t -> (Keeper_ask.question list, string) result

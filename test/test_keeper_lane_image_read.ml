@@ -50,6 +50,7 @@ let retain store ~instance_id ~visibility pictures =
           ; "visibility", visibility
           ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Unauthenticated
           ; "configuration", `Null
+          ; "binding", `Assoc [ "sources", `List [] ]
           ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
           ; "execution_authority", `Null
           ; "resource", `Null

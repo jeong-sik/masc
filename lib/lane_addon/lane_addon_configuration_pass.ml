@@ -335,7 +335,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                  (fun (visibilities, hold) (fault : Lane_addon_retained_binding.retained_fault) ->
                    match fault.Lane_addon_retained_binding.fault_owner with
                    | Lane_addon_retained_binding.Owned_by owner when same owner && fault.Lane_addon_retained_binding.fault_reason <> Lane_addon_retained_binding.Read_authority_absent -> (
-                       match Lane_addon_visibility.visibility_of_fields fault.Lane_addon_retained_binding.fault_fields with
+                       match Lane_addon_visibility.effective_visibility fault.Lane_addon_retained_binding.fault_fields with
                        | Ok visibility -> (visibility :: visibilities, hold)
                        | Error _ -> (visibilities, true))
                    | Lane_addon_retained_binding.Owned_by _ | Lane_addon_retained_binding.Owner_unreadable | Lane_addon_retained_binding.Unowned -> (visibilities, hold))

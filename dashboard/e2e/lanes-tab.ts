@@ -48,6 +48,9 @@ function Page() {
 const root = createRoot(document.getElementById('root')!)
 root.render(html`<${Page} />`)
 Object.assign(window, { tabProbe: {
+  writeAccess: (on: boolean) => {
+    authSession.value = makeSignedInSession(on ? { role: 'admin' } : { role: 'admin', contentAccess: 'shared_read_only' })
+  },
   chosen: () => userPrefs.peek().lanesLook, writes: transfer?.writes,
   measure: () => ({
     viewport: [viewportWidth.peek(), viewportHeight.peek()], screen: [screen.width, screen.height],

@@ -84,6 +84,7 @@ export interface PatchPickerProps {
   readonly patches: readonly PatchbayPatch[]
   readonly draft: PatchbayPatch | null
   readonly isNew: boolean
+  readonly unlisted: boolean
   readonly selectedId: string | null
   readonly preset: PatchbayPreset | null
   /** What each saved patch is doing, in one line. */
@@ -94,6 +95,7 @@ export interface PatchPickerProps {
 
 export function PatchPicker(props: PatchPickerProps) {
   const { patches, draft, isNew, selectedId, preset } = props
+  const showDraft = isNew || props.unlisted
   // A new draft can have the same id as a file created in another tab.
   // An empty option value cannot name a stored file.
   const draftChoice = isNew && patches.some((p) => p.id === selectedId) ? '' : (selectedId ?? '')
@@ -115,10 +117,10 @@ export function PatchPicker(props: PatchPickerProps) {
         ${presetChoice !== null && html`
           <option value=${presetChoice.value}>${presetChoice.label}</option>
         `}
-        ${isNew && preset === null && draft !== null && html`
+        ${showDraft && preset === null && draft !== null && html`
           <option value=${draftChoice}>${draft.name || draft.id} *</option>
         `}
-        ${patches.length === 0 && !isNew && preset === null && html`
+        ${patches.length === 0 && !showDraft && preset === null && html`
           <option value="">패치 없음</option>
         `}
         ${patches.map((p) => {

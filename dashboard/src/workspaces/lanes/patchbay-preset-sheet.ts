@@ -212,6 +212,8 @@ export function PresetSheet(props: PresetSheetProps) {
           <p className="pb-sheet-conflict">
             ${plan.copyOnly === 'held-draft'
               ? `편집 중인 패치를 유지하고 꺼진 사본(${plan.copyId})을 저장합니다.`
+              : plan.copyOnly === 'unlisted'
+              ? `목록에서 원본을 찾을 수 없어 꺼진 사본(${plan.copyId})을 저장합니다.`
               : `기존 패치를 덮어쓸 권한이 없어 꺼진 사본(${plan.copyId})을 저장합니다.`}
           </p>
         `}

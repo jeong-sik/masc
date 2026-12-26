@@ -49,6 +49,7 @@ interface WizardRack {
   readonly peerEnabledPatches: readonly PatchbayPatch[]
   readonly takenPatchIds: readonly string[]
   readonly isAdmin: boolean
+  readonly owned: boolean
   /** A preset or a walkthrough is on the rack. */
   readonly inSandbox: boolean
   /** The reader may write the patch, and it is a real one. */
@@ -184,7 +185,7 @@ export function useWizardWiring(input: {
     }
     const check = canConnectJacks(fromJack, toJack, utilities, cables, {
       isAdmin: rack.isAdmin,
-      owned: draft?.access?.owner != null,
+      owned: rack.owned,
       peerEnabledPatches: rack.peerEnabledPatches,
     })
     if (!check.ok) return { state: 'failed', message: rejectReasonCode(check.reason) }

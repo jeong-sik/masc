@@ -38,14 +38,28 @@ let resolve_replacement () =
                                     "answered_question_ids", `List [`String "q1"] ] ]
   in
   let others = [ask "other" "s01-ask" "wrong-course" 4; ask "course" "later" "wrong-ask" 3] in
-  let resolve rows =
-    let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
-    expect_ok "find the current worker for this answer" (decode query (`Assoc ["asks", `List rows]))
-  in
-  (match resolve others with
-   | Latest_answer None -> ()
-   | Latest_answer (Some _) | Results _ -> Alcotest.fail "the answer switched to a different question");
-  match resolve (ask "course" "s01-ask" "replacement" 2 :: others) with
+  let newest = expect_ok "latest answered study" (decode Latest (`Assoc ["asks", `List others])) in
+  (match newest with
+   | Latest_answer (Some { declaration_id = "other"; _ }) -> ()
+   | Latest_answer _ | Results _ -> Alcotest.fail "did not find the newest answer");
+  let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
+  Alcotest.(check string) "only the addressed question"
+    "/api/v1/lane-addons/asks?declaration_id=course&ask_id=s01-ask" (path query);
+  List.iter (fun row ->
+      Alcotest.(check bool) "cannot switch the installation or question" true
+        (Result.is_error (decode query row))) others;
+  let address = json_field "study" (ask "course" "s01-ask" "replacement" 2) in
+  let resolve study resolution =
+    expect_ok "resolve answer" (decode query (`Assoc [
+        "declaration_id", `String "course"; "ask_id", `String "s01-ask"; "study", study;
+        "resolution", resolution ])) in
+  let state name = `Assoc ["state", `String name] in
+  List.iter (function
+      | Latest_answer None -> ()
+      | Latest_answer (Some _) | Results _ -> Alcotest.fail "an unavailable question led to a grade")
+    [resolve `Null `Null; resolve address (state "open"); resolve address (state "withdrawn");
+     resolve `Null (state "answered")];
+  match resolve address (state "answered") with
   | Latest_answer (Some target) ->
       let snapshot = Snapshot target in
       Alcotest.(check bool) "the original worker no longer supplies the score" true

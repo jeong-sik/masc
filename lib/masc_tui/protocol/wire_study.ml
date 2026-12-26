@@ -42,15 +42,18 @@ type report = { round : card list; review : card list; measures : measures optio
 type reply = Latest_answer of target option | Results of report
 
 let path = function
-  | Latest | Resolve _ -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
+  | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
+  | Resolve { declaration_id; ask_id } ->
+      Wire_lane_addons.lane_addons_path ^ "/asks?declaration_id="
+      ^ percent_encode declaration_id ^ "&ask_id=" ^ percent_encode ask_id
   | Snapshot target ->
       Wire_lane_addons.lane_addons_path ^ "?instance_id="
       ^ percent_encode target.study.instance_id
 
-let latest ~select json =
+let latest json =
   let* asks = Wire_lane_addons.decode_lane_addon_asks json in
   let newer held (row : Wire_lane_addons.lane_addon_ask_row) =
-    if not (select row) then held else match row.study, row.resolution with
+    match row.study, row.resolution with
     | Some study, Wire_approvals.Ask_answered { answered_at; _ } ->
         (match held with
          | Some (at, _) when at >= answered_at -> held
@@ -231,9 +234,29 @@ let snapshot target json =
   in
   read [] [] None rows
 
+(* An addressed read returns no titles, question text or answers. Identify
+   this sheet by the installation that the operator was answering. *)
+let resolve ~declaration_id ~ask_id json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* owner = required_nonblank_string body "declaration_id" in
+  let* id = required_nonblank_string body "ask_id" in
+  if not (String.equal declaration_id owner && String.equal ask_id id) then
+    Error "the study receipt identifies a different installation or question"
+  else
+    let* resolution = optional_object_field body "resolution" in
+    match resolution with
+    | None -> Ok (Latest_answer None)
+    | Some fields ->
+        let* state = required_nonblank_string fields "state" in
+        (match state with
+         | "answered" ->
+             let* study = Wire_lane_addons.decode_study_address body in
+             Ok (Latest_answer (Option.map (fun study ->
+                 { declaration_id; ask_id; title = declaration_id; study }) study))
+         | "open" | "withdrawn" -> Ok (Latest_answer None)
+         | other -> Error ("unknown installation question state " ^ other))
+
 let decode = function
-  | Latest -> latest ~select:(Fun.const true)
-  | Resolve { declaration_id; ask_id } ->
-      latest ~select:(fun row ->
-        String.equal row.declaration_id declaration_id && String.equal row.ask_id ask_id)
+  | Latest -> latest
+  | Resolve { declaration_id; ask_id } -> resolve ~declaration_id ~ask_id
   | Snapshot target -> snapshot target

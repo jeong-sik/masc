@@ -125,6 +125,8 @@ type lane_addon_ask_row = {
   resolution : Wire_approvals.ask_resolution;
 }
 
+val decode_study_address : Yojson.Safe.t -> (study option, string) result
+
 val decode_lane_addon_asks :
   Yojson.Safe.t -> (lane_addon_ask_row list, string) result
 

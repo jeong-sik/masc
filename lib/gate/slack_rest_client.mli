@@ -376,6 +376,37 @@ val conversations_info :
     [groups:read] (private) on the token; without them Slack answers
     [missing_scope], which is a typed {!Slack_api} error and not a crash. *)
 
+type conversation_audience =
+  { conversation_name : string option  (** Absent for a direct message. *)
+  ; im : bool option  (** [is_im]: a direct message with one account. *)
+  ; mpim : bool option  (** [is_mpim]: a direct message with several accounts. *)
+  ; private_ : bool option  (** [is_private]. A group message is private too. *)
+  ; ext_shared : bool option
+      (** [is_ext_shared]: people of another organisation are in it. *)
+  ; pending_ext_shared : bool option
+      (** [is_pending_ext_shared]: another organisation was invited. *)
+  ; im_user_id : string option  (** The other account of a direct message. *)
+  ; num_members : int option
+  }
+(** What [conversations.info] says of who can read a conversation. [None]:
+    Slack left the field out, which is not the same as "no". [is_org_shared],
+    of a channel that several workspaces of one organisation share, is not
+    read. *)
+
+val parse_conversation_audience_response :
+  status:int -> body:string -> (conversation_audience, error) result
+(** Pure response reader, exposed for unit tests. *)
+
+val conversation_audience :
+  ?clock:_ Eio.Time.clock ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  unit ->
+  (conversation_audience, error) result
+(** {!conversations_info} with the member count. A group message needs
+    [mpim:read] and a direct message [im:read]. *)
+
 type custom_emoji =
   { emoji_name : string  (** Without colons, as [reactions.add] takes it. *)
   ; alias_of : string option

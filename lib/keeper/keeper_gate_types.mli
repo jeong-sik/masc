@@ -36,6 +36,16 @@ type request =
           are display/audit data; no decision reads them. *)
   }
 
+type destination_look = unit -> Yojson.Safe.t option
+(** Where a call leaves its words, for the judge that decides on it. [None]: it
+    leaves none, or the host cannot say who gets them there. The host may have to
+    ask a service, so the Gate looks once, when it asks a judge. It hands the
+    answer on without reading it ({!Keeper_call_destination} writes it). *)
+
+val destination_key : string
+(** The field that holds the answer: of the turn, in the row of a waiting call,
+    and of the call that a patch's judge is shown. *)
+
 (** Gate operation vocabulary — the strings the approval store keys on and
     the host replay engine dispatches on. The Gate owns them so the
     deferred payload's promise cannot drift from what replay actually

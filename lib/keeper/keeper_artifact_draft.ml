@@ -153,6 +153,12 @@ let parse ~is_keeper json =
     let* goal_id = Published_artifact.link_update "goal_id" fields in
     Ok (Publish { target; draft_revision; title; summary; task_id; goal_id })
 
+let published_document json =
+  match parse ~is_keeper:(fun (_ : Keeper_id.Keeper_name.t) -> false) json with
+  | Ok (Publish { target; _ }) -> Some target.artifact_id
+  | Ok (Find _ | Published _ | Open _ | Read _ | Edit _ | Discuss _) | Error (_ : string) ->
+    None
+
 let fail class_ message =
   Keeper_tool_execution.failure ~class_
     ~effect_disposition:Tool_result.Proven_pre_effect message

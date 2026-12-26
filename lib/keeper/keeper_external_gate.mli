@@ -1,4 +1,9 @@
-(** Runs an effect outside masc only when the Gate allows it. *)
+(** Runs an effect outside masc only when the Gate allows it.
+
+    Each caller says where its call leaves words, because a judge cannot read it
+    off the arguments. {!Keeper_call_destination} has the places, and
+    {!Keeper_call_destination.nowhere} for a call that leaves none or whose place
+    the host knows nothing of. *)
 
 open Keeper_meta_contract
 
@@ -11,6 +16,7 @@ val with_gate_execution :
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
   effect_kind:Outside_text_laws.effect_kind ->
+  destination:Keeper_gate.destination_look ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
@@ -27,6 +33,7 @@ val with_external_gate_execution :
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
   effect_kind:Outside_text_laws.effect_kind ->
+  destination:Keeper_gate.destination_look ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
@@ -49,6 +56,7 @@ val with_prepared_gate_execution :
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
   effect_kind:Outside_text_laws.effect_kind ->
+  destination:Keeper_gate.destination_look ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (unit ->
@@ -66,6 +74,7 @@ val with_external_gate_tool_result_option :
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
   effect_kind:Outside_text_laws.effect_kind ->
+  destination:Keeper_gate.destination_look ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (unit -> Tool_result.result option) ->

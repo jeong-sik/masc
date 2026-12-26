@@ -4,8 +4,9 @@
     {!messages_of} is the one place the three messages of the judgment request
     are spelled. *)
 
-val system_prompt : unit -> (string, string) result
-(** The judgment system prompt as the template renders it now. *)
+val system_prompt : tells_place:bool -> (string, string) result
+(** The judgment system prompt as the template renders it now. [tells_place]: whether
+    the context bundle says where the call leaves its words. *)
 
 val canonical_output_contract : unit -> string
 (** The output-contract sentence with the canonical schema. A template that does

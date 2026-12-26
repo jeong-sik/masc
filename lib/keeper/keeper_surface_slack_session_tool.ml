@@ -79,6 +79,8 @@ let replay_connector_slack_session_impl
     ?gate_grant
     ~operation:Keeper_gate.connector_slack_session_gate_operation
     ~effect_kind:(Keeper_tool_effect.post_effect ~continuation:continuation_channel conversation)
+    ~destination:
+      (Keeper_call_destination.slack ~keeper_name:meta.name ~channel_id:control.channel_id)
     ~input:(Keeper_surface_slack_session.gate_input control)
     ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
   @@ fun () ->

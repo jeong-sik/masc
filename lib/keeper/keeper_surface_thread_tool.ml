@@ -60,6 +60,10 @@ let replay_connector_thread_with_outcome
     ?gate_grant
     ~operation:Keeper_gate.connector_thread_gate_operation
     ~effect_kind:Keeper_tool_effect_vocabulary.starts_thread
+    ~destination:
+      (Keeper_call_destination.discord
+         ~base_path:config.Workspace.base_path
+         ~channel_id:(Discord_rest_client.snowflake_to_string thread.channel_id))
     ~input:(Keeper_surface_thread.gate_input thread)
     ~call_summary:(Some (Keeper_surface_thread.call_summary thread))
   @@ fun () ->

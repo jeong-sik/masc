@@ -9,7 +9,7 @@ module Registry = Runtime_exact_output_registry
 
 val lane_id : string
 
-val system_prompt : unit -> (string, string) result
+val system_prompt : tells_place:bool -> (string, string) result
 
 val output_requirement : Agent_core.Exact_output.output_requirement
 

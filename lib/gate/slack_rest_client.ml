@@ -516,15 +516,15 @@ type conversation_info_ok = {
   is_im : bool option;
 }
 
-let build_conversations_info_request ~token ~channel_id =
+let build_conversations_info_request ?(asking = []) ~token ~channel_id () =
   let url = Slack_web_method.(url Conversations_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
   in
-  (url, headers, form_encode [ ("channel", channel_id) ])
+  (url, headers, form_encode (("channel", channel_id) :: asking))
 
-let parse_conversations_info_response ~status ~body =
+let conversation_of_response ~status ~body read =
   let* json = parse_web_response ~status ~body in
   (match Gate_rest_json.object_field "channel" json with
    | Some channel ->
@@ -537,16 +537,50 @@ let parse_conversations_info_response ~status ~body =
           | Some name when String.trim name <> "" -> Some name
           | Some _ | None -> None
         in
-        Ok { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel }
+        Ok (read ~channel_id ~channel_name channel)
       | None -> Error (Other "ok=true but missing channel.id"))
    | None -> Error (Other "ok=true but missing 'channel'"))
+
+let parse_conversations_info_response ~status ~body =
+  conversation_of_response ~status ~body (fun ~channel_id ~channel_name channel ->
+    { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel })
 
 let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id () =
   let (url, headers, body) =
-    build_conversations_info_request ~token ~channel_id
+    build_conversations_info_request ~token ~channel_id ()
   in
   call ?clock ~timeout_sec ~parse:parse_conversations_info_response (url, headers, body)
+
+type conversation_audience =
+  { conversation_name : string option
+  ; im : bool option
+  ; mpim : bool option
+  ; private_ : bool option
+  ; ext_shared : bool option
+  ; pending_ext_shared : bool option
+  ; im_user_id : string option
+  ; num_members : int option
+  }
+
+let parse_conversation_audience_response ~status ~body =
+  conversation_of_response ~status ~body (fun ~channel_id:(_ : string) ~channel_name channel ->
+    let said name = Gate_rest_json.bool_field name channel in
+    { conversation_name = channel_name
+    ; im = said "is_im"
+    ; mpim = said "is_mpim"
+    ; private_ = said "is_private"
+    ; ext_shared = said "is_ext_shared"
+    ; pending_ext_shared = said "is_pending_ext_shared"
+    ; im_user_id = Gate_rest_json.string_field "user" channel
+    ; num_members = Gate_rest_json.int_field "num_members" channel
+    })
+
+let conversation_audience ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id () =
+  build_conversations_info_request ~asking:[ ("include_num_members", "true") ] ~token
+    ~channel_id ()
+  |> call ?clock ~timeout_sec ~parse:parse_conversation_audience_response
 
 type custom_emoji =
   { emoji_name : string

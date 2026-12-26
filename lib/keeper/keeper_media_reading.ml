@@ -165,7 +165,9 @@ let kind_to_string = function
    exception continues. *)
 let transcribe_bytes prepared ~account_request ~media_type ~bytes =
   let extension = Option.value (Mime_alias.audio_extension media_type) ~default:".bin" in
-  match Filename.temp_file "keeper-media-" extension with
+  match
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "keeper-media-" extension
+  with
   | exception Sys_error detail ->
     Log.Keeper.warn "media reading: temp file failed: %s" detail;
     Error Temporary_file_failed

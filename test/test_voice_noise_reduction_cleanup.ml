@@ -10,11 +10,10 @@
     sox itself is not needed: [run_voice_status] resolves [sox] through PATH,
     so a stub script decides success or failure deterministically.
 
-    Every path is derived from this process's own
-    [Filename.get_temp_dir_name], proven to exist by a probe file. TMPDIR is
-    deliberately not rewritten: inside a dune action the temp dir is a private
-    overlay, and pointing TMPDIR elsewhere makes file creation and directory
-    reads disagree across the exec boundary.
+    Every path lies in [Runtime_process_folder.temp_dir], where the guard makes
+    its temporaries. TMPDIR is deliberately not rewritten: inside a dune action
+    the temp dir is a private overlay, and pointing TMPDIR elsewhere makes file
+    creation and directory reads disagree across the exec boundary.
 
     The leak check is a set difference, not a count. The first version of this
     file compared seven characters of each name against the eight-character
@@ -62,14 +61,6 @@ let masc_nr_names dir =
 
 let names_added ~before ~after = List.filter (fun name -> not (List.mem name before)) after
 
-(* The temp dir this process actually writes to, proven by a probe file. *)
-let proven_temp_dir () =
-  let probe = Filename.temp_file (temporary_prefix ^ "probe_") "" in
-  let dir = Filename.dirname probe in
-  Sys.remove probe;
-  dir
-;;
-
 let make_source_wav dir =
   let path = Filename.concat dir (temporary_prefix ^ "capture.wav") in
   let oc = open_out_bin path in
@@ -79,12 +70,12 @@ let make_source_wav dir =
 ;;
 
 (* Puts a stub sox first on PATH, runs the guard, restores PATH. Returns the
-   names the guard left behind in the proven temp dir, the file [f] saw, and
-   the guard's outcome. [raise_in_f] decides whether [f] raises, so the leak
+   names the guard left behind in the folder of its temporaries, the file [f]
+   saw, and the guard's outcome. [raise_in_f] decides whether [f] raises, so the leak
    assertion covers that path too. The source capture is created after the
    [before] listing and removed before the [after] one, so it is in neither. *)
 let run_guard ~behavior ~raise_in_f ~(observe : string option ref) () =
-  let dir = proven_temp_dir () in
+  let dir = Runtime_process_folder.temp_dir () in
   let before = masc_nr_names dir in
   let audio_file = make_source_wav dir in
   let bindir = Filename.concat dir (temporary_prefix ^ "stub_bin") in
@@ -128,6 +119,9 @@ let test_success_path_leaves_no_temporaries () =
      check bool "f ran on a .wav" true (Filename.check_suffix p ".wav");
      check bool "f ran on the reduced copy, not the source" false
        (Filename.check_suffix p "capture.wav");
+     check string "sox wrote it where no Keeper's command enters"
+       (Runtime_process_folder.temp_dir ())
+       (Filename.dirname p);
      check bool "reduced copy removed" false (Sys.file_exists p)
    | None -> check bool "f was called" true false);
   check_nothing_left_behind "no profile or reduced copy left behind" left_behind

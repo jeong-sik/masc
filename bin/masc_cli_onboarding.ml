@@ -37,7 +37,11 @@ let run ~base_path ~port step =
       prerr_endline "Setup needs Python 3. Reinstall the complete MASC release to restore its bundled Python, or install Python 3 and run masc setup again.";
       1
     | Some python ->
-      let path, channel = Filename.open_temp_file ~perms:0o600 "masc-setup-" ".py" in
+      (* Python takes a module it imports from the folder of the script first. *)
+      let path, channel =
+        Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) ~perms:0o600
+          "setup-" ".py"
+      in
       (* This is the synchronous CLI boundary, outside Eio fibers. *)
       Fun.protect ~finally:(fun () ->
         close_out_noerr channel;
@@ -53,4 +57,4 @@ let run ~base_path ~port step =
   with
   | Unix.Unix_error (error, _, _) ->
     Printf.eprintf "Setup could not start: %s\n" (Unix.error_message error); 1
-  | Sys_error _ -> prerr_endline "Setup could not open its private temporary helper."; 1
+  | Sys_error reason -> Printf.eprintf "Setup could not write its helper: %s\n" reason; 1

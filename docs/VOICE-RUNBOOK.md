@@ -413,7 +413,7 @@ The Keeper relays that. Asked to say `오늘 음성 설정을 마쳤습니다` a
 The two commands masc runs, verbatim:
 
 ```
-say -v Yuna --file-format=WAVE --data-format=LEI16@22050 -o clip.wav
+say -v Yuna --file-format=WAVE --data-format=LEI16@22050 -o clip.wav --
   "안녕하세요 키퍼입니다"                               →  111KB, immediate
 whisper-cli -m ggml-large-v3-turbo -l auto -nt -f clip.wav
   → auto-detected language: ko (p = 0.998641)
@@ -581,7 +581,7 @@ built — not a string match on the URL:
 | `elevenlabs_direct` | `POST <base>/text-to-speech/<voice_id>` | `POST <base>/speech-to-text` | `xi-api-key` |
 | `openai_compat` | `POST <base>/audio/speech` | `POST <base>/audio/transcriptions` | `Authorization: Bearer`, omitted entirely when no `api_key_env` |
 | `voice_mcp` | MCP tool call | — | — |
-| `macos_say` | `say -v <voice> --file-format=WAVE --data-format=LEI16@22050 -o <clip>.wav <text>` | — | — |
+| `macos_say` | `say -v <voice> --file-format=WAVE --data-format=LEI16@22050 -o <clip>.wav -- <text>` | — | — |
 | `whisper_cli` | — | `whisper-cli -m <model> -l auto -nt -f <audio>` | — |
 
 The two command kinds take an optional `command` naming the executable and

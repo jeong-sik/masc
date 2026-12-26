@@ -5,9 +5,13 @@
     [mktemp] + [mv] on the endpoint).
 
     A name in the keeper's own tree is an internal write and takes no Gate
-    decision. A path the tree refuses may be under one of the endpoint's
-    declared roots ([allowed_paths], #38593); the caller says through
-    {!declared_root_writes} which Gate decides such a path. *)
+    decision. One whose directory leads out of the tree through a link is
+    refused, and so is one that is no plain file. A link at the name itself is
+    replaced by an overwrite; an append and a patch go to the file it leads to,
+    and are refused when that file is outside the tree. A path the tree refuses
+    may be under one of the endpoint's declared roots ([allowed_paths], #38593);
+    the caller says through {!declared_root_writes} which Gate decides such a
+    path. *)
 
 type authorize_declared_root =
   endpoint:Exec_ssh_endpoint.t
@@ -75,16 +79,31 @@ val withdrawn : path:string -> Keeper_tool_execution.t
 
 type content_mode =
   | Replace_whole
-  | Replace_source of { source_bytes : int }
-      (** Replace the file a patch was made from. When that file is not
-          [source_bytes] long, the payload writes nothing and exits
-          {!patch_source_changed_exit} with both lengths on stderr: the file
-          changed after the read, or the read lost its end. *)
+  | Replace_source of { source : Agent_core_sha256.t }
+      (** Replace the file a patch was made from, whose bytes had this digest.
+          Reading it followed a link at the path, so in the Keeper's folder this
+          follows it too. When that file holds other bytes, the payload writes
+          nothing and exits {!patch_source_changed_exit}: the file or the link
+          changed after the read, or the read lost its end. No other payload of
+          this module changes a file of that directory between this look and the
+          rename: each holds a lock on the directory. *)
   | Append_tail
 
-val write_argv : mode:content_mode -> remote_path:string -> string list
-(** The [sh -c] payload that writes stdin to [remote_path]: an atomic
-    replace beside the target, or an append. *)
+val write_argv : mode:content_mode -> root:string -> remote_path:string -> string list
+(** The [sh -c] payload that writes stdin to [remote_path] in the Keeper's
+    folder [root]: an atomic replace, or an append in place. On the endpoint it
+    exits {!declared_root_escape_exit}, writing nothing and naming the reason
+    on stderr, when the target is no plain file or the directory it writes in is
+    not physically under [root]. [root] is compared as given: when a link leads
+    from it elsewhere, nothing is under it. A symbolic link at the target is
+    replaced by [Replace_whole] and followed by the other two. An append to a
+    file with a second hard link is made in a copy that takes the target's
+    name, so the other name keeps its bytes. When the file loses its name in the
+    folder before the payload has counted its links, the append writes nothing
+    and exits {!declared_root_changed_exit}. A new file is checked and renamed
+    as {!declared_root_write_argv} does it, with the same exits. An append in
+    place that stops on the way exits {!append_in_place_failed_exit}: a part of
+    the text may be in the file. *)
 
 val declared_root_write_argv :
   mode:content_mode -> endpoint_path:string -> roots:string list -> string list
@@ -108,13 +127,8 @@ val declared_root_write_argv :
 val declared_root_escape_exit : int
 val declared_root_unresolved_exit : int
 val declared_root_changed_exit : int
+val append_in_place_failed_exit : int
 val patch_source_changed_exit : int
-
-val read_source_argv : remote_path:string -> string list
-(** The payload that prints a regular file, or exits
-    {!patch_source_missing_exit} when there is none to patch. *)
-
-val patch_source_missing_exit : int
 
 val confined_is_keeper_playground :
   config:Workspace.config ->

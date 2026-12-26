@@ -251,6 +251,13 @@ let write_existing_private path content =
          (Unix.error_message error))
 ;;
 
+(* For a file that another program reads by its path, or that holds a secret:
+   it lies where no Keeper's command enters. *)
+let temp_file prefix suffix =
+  try Ok (Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) prefix suffix) with
+  | Sys_error message -> Error message
+;;
+
 let read_regular_file path =
   try
     let stat = Unix.lstat path in
@@ -345,7 +352,7 @@ let host_key_scan endpoint =
 ;;
 
 let fingerprints_of_scan scan =
-  let temp = Filename.temp_file "masc-ssh-hostkey-" ".pub" in
+  let* temp = temp_file "ssh-hostkey-" ".pub" in
   let result =
     Fun.protect
       ~finally:(fun () -> try Sys.remove temp with Sys_error _ -> ())
@@ -619,6 +626,24 @@ let effective_keeper_root ~tenancy (endpoint : Exec_ssh_endpoint.t) keeper =
       ~keeper_id:keeper
 ;;
 
+(* The command that installs an upload removes it as well, but a connection may
+   end before that command runs. *)
+let removing_a_failed_upload ssh ~privilege remote_temp install =
+  match install () with
+  | Ok () -> Ok ()
+  | Error failed ->
+    let removal =
+      let* remove = pinned_ssh ssh (as_root privilege [ "rm"; "-f"; shell_quote remote_temp ]) in
+      run_inherited remove
+    in
+    (match removal with
+     | Ok () -> Error failed
+     | Error detail ->
+       Error
+         (Printf.sprintf "%s; the upload %s may be left on the endpoint: %s" failed
+            remote_temp detail))
+;;
+
 let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
   let* stat =
     try Ok (Unix.lstat shim_path) with
@@ -641,23 +666,27 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
              ~mode:remote_root_mode ())
       in
       let* () = run_inherited prepare_root in
+      (* Keepers' commands run on the endpoint as the user that connects here,
+         and their box opens /tmp. The new shim lies where only root writes, so
+         what is installed is what was uploaded. *)
       let remote_temp =
-        Printf.sprintf "/tmp/masc-exec-shim.%s" (Random_id.hex ~bytes:16)
+        Printf.sprintf "/usr/local/bin/.masc-exec-shim.%s" (Random_id.hex ~bytes:16)
       in
+      removing_a_failed_upload ssh ~privilege remote_temp @@ fun () ->
       let* upload =
-        pinned_ssh ssh ("set -C; umask 077; cat > " ^ shell_quote remote_temp)
+        pinned_ssh ssh (as_root privilege [ "tee"; shell_quote remote_temp; ">/dev/null" ])
       in
       let* () = run_with_file_stdin upload shim_path in
       let command =
         String.concat " && "
-          [ "config_temp=$(" ^ as_root privilege [ "mktemp /etc/masc-exec-shim.conf.XXXXXX" ] ^ ")"
-          ; "trap '" ^ as_root privilege [ "rm -f \"$config_temp\"" ] ^ "' EXIT"
+          [ "shim_temp=" ^ shell_quote remote_temp
+          ; "trap '" ^ as_root privilege [ "rm -f \"$shim_temp\" \"$config_temp\"" ] ^ "' EXIT"
+          ; "config_temp=$(" ^ as_root privilege [ "mktemp /etc/masc-exec-shim.conf.XXXXXX" ] ^ ")"
           ; "printf %s " ^ shell_quote config
             ^ " | " ^ as_root privilege [ "tee \"$config_temp\" >/dev/null" ]
           ; as_root privilege [ "chmod 0644 \"$config_temp\"" ]
-          ; as_root privilege
-              [ "install -m 0755"; shell_quote remote_temp; "/usr/local/bin/masc-exec-shim" ]
-          ; "rm -f " ^ shell_quote remote_temp
+          ; as_root privilege [ "chmod 0755 \"$shim_temp\"" ]
+          ; as_root privilege [ "mv -f \"$shim_temp\" /usr/local/bin/masc-exec-shim" ]
           ; as_root privilege [ "mv -f \"$config_temp\" /etc/masc-exec-shim.conf" ]
           ; as_root privilege [ "install -d -m 0755 /usr/local/share/masc" ]
           ; "probe=$(masc-exec-shim --probe)"
@@ -698,6 +727,7 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
         Printf.sprintf "%s/masc-exec-shim.%s" layout.staging_root
           (Random_id.hex ~bytes:16)
       in
+      removing_a_failed_upload ssh ~privilege remote_temp @@ fun () ->
       let* upload =
         pinned_ssh ssh ("set -C; umask 077; cat > " ^ shell_quote remote_temp)
       in
@@ -771,7 +801,7 @@ let provision_keeper_identity ~tenancy ssh endpoint ~base_path
           ^ " gh auth login --hostname github.com --with-token"
         ]
     in
-    let temp = Filename.temp_file "masc-remote-gh-token-" ".stdin" in
+    let* temp = temp_file "remote-gh-token-" ".stdin" in
     Fun.protect
       ~finally:(fun () -> try Sys.remove temp with Sys_error _ -> ())
     @@ fun () ->

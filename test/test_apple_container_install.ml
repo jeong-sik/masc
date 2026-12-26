@@ -65,6 +65,8 @@ let test_acquisition () =
     | ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--location";"--proto";"=https";
        "--proto-redir";"=https";"--max-filesize";size;"--output";path;actual_url] ->
       check string "exact official asset" url actual_url;
+      check string "curl writes where no Keeper's command enters" (Runtime_process_folder.temp_dir ())
+        (Filename.dirname path);
       check string "download bounded by declared size" (string_of_int (String.length payload)) size;
       download := Some path;
       Out_channel.with_open_bin path (fun output -> output_string output payload);

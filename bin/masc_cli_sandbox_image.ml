@@ -31,9 +31,11 @@ let sandbox_image_build_in_a_directory_exit ~command ~tag ~labels ~recipe =
     prerr_endline "sandbox-image: no image build command resolved";
     Cmd.Exit.some_error
   | cli :: _ ->
-    let context = Filename.temp_file "masc-sandbox-image-" ".d" in
-    Sys.remove context;
-    Unix.mkdir context 0o700;
+    match Runtime_process_folder.create ~purpose:"sandbox-image" with
+    | exception Sys_error reason ->
+      prerr_endline ("sandbox-image: " ^ reason);
+      Cmd.Exit.some_error
+    | context ->
     let cleanup () =
       try Fs_compat.remove_tree context
       with Unix.Unix_error _ | Sys_error _ -> ()

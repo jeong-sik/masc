@@ -24,6 +24,7 @@
   masc.build_commit
   masc.string_util
   terminal_size
+  masc.masc_process
   masc_core
   fs_compat
   eio

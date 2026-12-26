@@ -217,6 +217,22 @@ let test_music_launch_run () =
   | Error _ -> ()
   | Ok () -> Alcotest.fail "a missing executable is an error"
 
+(* The programs keep edits they could not save in the temporary folder, and
+   play what they wrote there a moment ago. *)
+let test_music_programs_write_where_no_keeper_does () =
+  let private_dir =
+    match Runtime_process_folder.private_dir () with
+    | Ok dir -> dir
+    | Error detail -> Alcotest.fail detail
+  in
+  let runs ?theme () =
+    Music_launch.run ?theme ~executable:"/bin/sh"
+      [ "-c"; {|test "$TMPDIR" = "$1"|}; "probe"; private_dir ]
+  in
+  Alcotest.(check (result unit string)) "a render" (Ok ()) (runs ());
+  Alcotest.(check (result unit string)) "a screen" (Ok ())
+    (runs ~theme:(Theme.of_preset Theme.Paper_light, Masc_tui_term.Color.Truecolor) ())
+
 let suites =
   [ ( "music_launch"
     , [ Alcotest.test_case "viewer arguments and missing MIDI input" `Quick
@@ -226,5 +242,7 @@ let suites =
             test_music_launch_score_bundle
       ; Alcotest.test_case "viewer exit, signal and stderr detail" `Quick
             test_music_launch_run
+      ; Alcotest.test_case "the programs write where no Keeper does" `Quick
+            test_music_programs_write_where_no_keeper_does
       ] )
   ]

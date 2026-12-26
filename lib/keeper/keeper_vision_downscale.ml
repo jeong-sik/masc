@@ -238,10 +238,12 @@ let attempt_plan ~max_dim ~out_file (plan : scaler_plan) =
 ;;
 
 let execute_downscale ~plans ~max_dim ~media_type ~bytes =
+  let temp_dir = Runtime_process_folder.temp_dir () in
   let in_file, in_oc =
     Filename.open_temp_file
+      ~temp_dir
       ~mode:[ Open_binary ]
-      "masc_scale_in_"
+      "scale-in-"
       (file_extension_of_media_type media_type)
   in
   Fun.protect
@@ -253,7 +255,7 @@ let execute_downscale ~plans ~max_dim ~media_type ~bytes =
          Fun.Finally_raised and masks whatever the protected body raised. *)
       (try Sys.remove in_file with _ -> ()) (* cancel-guard-ok: Sys.remove is not an Eio operation. @observe-allowed: a scratch file for one downscale, removed after the result has been read out *))
     (fun () ->
-      let out_file = Filename.temp_file "masc_scale_out_" ".tmp" in
+      let out_file = Filename.temp_file ~temp_dir "scale-out-" ".tmp" in
       Fun.protect
         ~finally:(fun () ->
           (try Sys.remove out_file with _ -> ()) (* cancel-guard-ok: Sys.remove is not an Eio operation. @observe-allowed: a scratch file for one downscale, removed after the result has been read out *))

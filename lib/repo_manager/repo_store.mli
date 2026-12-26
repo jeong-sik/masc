@@ -45,6 +45,13 @@ val find : base_path:string -> repository_id -> (repository, string) result
 (** [find ~base_path id] returns the repository with the given [id]. The error
     says that there is none, or why its row could not be read. *)
 
+val validate_local_path : base_path:string -> string -> (unit, string) result
+(** Whether a repository may be registered at this [local_path]. {!add} asks
+    it, the updates ask it of a path that changes, and {!git_folder} asks it of
+    a stored row. A blank path is refused, and so is a Keeper's folder: git
+    runs in a registered folder on this host, and starts programs that the
+    files there name ({!Repo_git}). *)
+
 val add : base_path:string -> repository -> (repository, string) result
 (** [add ~base_path repo] adds [repo] to the store. If a repository with the
     same [id] already exists, returns an error. *)
@@ -90,7 +97,14 @@ val list_branches :
 val local_path : base_path:string -> repository -> string
 (** [local_path ~base_path repo] returns the absolute path to the repository's
     local checkout. If [repo.local_path] is already absolute, it is returned
-    as-is; otherwise it is resolved relative to [base_path]. *)
+    as-is; otherwise it is resolved relative to [base_path]. It is for showing
+    the path and for telling checkouts apart; git works in {!git_folder}. *)
+
+val git_folder : base_path:string -> repository -> (string, string) result
+(** The folder that {!local_path} leads to, its links followed, for git to work
+    in; or why git must not ({!validate_local_path}). A stored row can name a
+    Keeper's folder: one edited by hand, or registered before that was
+    refused. *)
 
 val discover_repositories : base_path:string -> (repository list, string) result
 (** [discover_repositories ~base_path] scans [base_path] for git repositories

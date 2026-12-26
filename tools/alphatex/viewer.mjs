@@ -12,6 +12,7 @@ import { errorDetail } from './diagnostics.mjs'
 import { scoreDocument } from './score-handoff.mjs'
 import { InstrumentPicker, selectionLabel, pickerFooter } from './instruments.mjs'
 import { nativeJob, defaultStateDirectory, snapshotWriter, retainRender } from './vst.mjs'
+import { usePrivateTemporaryFolder } from './private-temporary-folder.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -82,6 +83,7 @@ async function exportAudio(source, options) {
 }
 
 try {
+  usePrivateTemporaryFolder()
   if (values.music && (positionals.length || [values.bundle, values.sequence, values.arrange, values.project,
     values['midi-file'], values['studio-file'], values.record, values.session, values.devices, values.check, values.render, values.audio].some(Boolean))) {
     throw new Error('Choose --music or another entry mode')

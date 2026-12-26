@@ -226,9 +226,11 @@ let test_unresolved_workspace_refuses_connection () =
   refused (`RepositoryMissing "gone") "repository_missing";
   refused (`KeeperUnknown "nobody") "keeper_unknown";
   refused (`PlaygroundMissing "analyst") "playground_missing";
-  (* A Keeper whose tree is in its sandbox has no tree on this host for a
-     host language server to read (#57136). *)
+  (* An endpoint Keeper's language server runs in its sandbox: its tree is not
+     on this host (#57136). A Docker Keeper's sandbox writes the tree it has
+     here, and no server runs for it. *)
   refused (`Sandbox "analyst") "workspace_tree_in_sandbox";
+  refused (`Playground "analyst") "keeper_language_server_not_run";
   let authority ~scope source =
     match Lsp.anchor_authority_of_source ~scope source with
     | Ok authority -> authority
@@ -239,11 +241,6 @@ let test_unresolved_workspace_refuses_connection () =
     "resolved repository is declared"
     true
     (authority ~scope:None (`Repository "masc") = Lsp.Anchor_declared);
-  check
-    bool
-    "resolved playground is declared"
-    true
-    (authority ~scope:None (`Playground "analyst") = Lsp.Anchor_declared);
   check
     bool
     "codebase scope declares the project anchor"
@@ -351,7 +348,7 @@ let document_params ~uri line =
 let test_document_request_is_resolved_once () =
   let base = "/workspace/masc" in
   let uri = "file:///workspace/masc/lib/server.ml" in
-  match Lsp.resolve_document_request ~anchor:base (document_params ~uri (`Int 7)) with
+  match Lsp.resolve_document_request ~base_path:base ~anchor:base (document_params ~uri (`Int 7)) with
   | Error _ -> fail "expected an in-workspace document request"
   | Ok request ->
     check string "URI retained" uri request.uri;
@@ -363,24 +360,68 @@ let test_document_request_is_resolved_once () =
      | Lsp.Unknown_lang -> fail "expected the .ml language to resolve")
 ;;
 
+(* A language server runs code of the tree it reads, and a sandbox writes its
+   Keeper's folder. *)
+let test_no_server_on_this_host_opens_a_keepers_file () =
+  let base = Unix.realpath (Filename.temp_dir "masc-lsp-keepers-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
+  let keeper = Filename.concat base (Playground_paths.docker_bundle_root "analyst") in
+  Fs_compat.mkdir_p keeper;
+  Unix.symlink keeper (Filename.concat base "linked");
+  let resolve ~anchor uri =
+    Lsp.resolve_document_request ~base_path:base ~anchor (document_params ~uri (`Int 1))
+  in
+  let refused label ~anchor uri =
+    match resolve ~anchor uri with
+    | Error Lsp.Document_in_a_keepers_folder -> ()
+    | Error (Lsp.Missing_document_uri | Lsp.Document_uri_outside_workspace) | Ok _ ->
+      fail (label ^ " must be refused as a Keeper's")
+  in
+  refused "a Keeper's file named from the project" ~anchor:base
+    (Playground_paths.docker_bundle_root "analyst" ^ "lib.rs");
+  refused "a Keeper's file behind a link" ~anchor:base "linked/lib.rs";
+  refused "a Keeper's file under its own folder" ~anchor:keeper "lib.rs";
+  (* The server is given this address, and looks for a project above the link. *)
+  Unix.symlink base (Filename.concat keeper "out");
+  refused "a project's file through a Keeper's link" ~anchor:base
+    (Playground_paths.docker_bundle_root "analyst" ^ "out/lib.rs");
+  (* A link of the project leads to that one, and both together end in the
+     project. *)
+  let sub = Filename.concat base "sub" in
+  Unix.mkdir sub 0o700;
+  Unix.symlink sub (Filename.concat keeper "repo");
+  Unix.symlink (Filename.concat keeper "repo") (Filename.concat base "view");
+  refused "a project's file through a link to a Keeper's link" ~anchor:base "view/lib.rs";
+  Unix.symlink "sub" (Filename.concat base "near");
+  List.iter
+    (fun (uri, expected) ->
+      match resolve ~anchor:base uri with
+      | Ok request -> check string ("the project's own " ^ uri) expected request.relative_path
+      | Error _ -> fail (uri ^ " of the project must resolve"))
+    [ "lib.rs", "lib.rs"; "near/lib.rs", "sub/lib.rs" ]
+;;
+
 let test_document_request_keeps_decode_failures_typed () =
   let base = "/workspace/masc" in
   let missing_uri = `Assoc [ "position", `Assoc [ "line", `Int 1 ] ] in
-  (match Lsp.resolve_document_request ~anchor:base missing_uri with
+  (match Lsp.resolve_document_request ~base_path:base ~anchor:base missing_uri with
    | Error Lsp.Missing_document_uri -> ()
-   | Error Lsp.Document_uri_outside_workspace ->
+   | Error (Lsp.Document_uri_outside_workspace | Lsp.Document_in_a_keepers_folder) ->
      fail "missing URI must not be classified as an out-of-workspace path"
    | Ok _ -> fail "missing URI must fail decoding");
   let outside_uri = "file:///tmp/outside.ml" in
   (match
-     Lsp.resolve_document_request ~anchor:base (document_params ~uri:outside_uri (`Int 1))
+     Lsp.resolve_document_request ~base_path:base ~anchor:base (document_params ~uri:outside_uri (`Int 1))
    with
    | Error Lsp.Document_uri_outside_workspace -> ()
-   | Error Lsp.Missing_document_uri ->
-     fail "outside URI must not be classified as missing"
+   | Error (Lsp.Missing_document_uri | Lsp.Document_in_a_keepers_folder) ->
+     fail "outside URI must be classified as outside the workspace"
    | Ok _ -> fail "outside URI must fail decoding");
   let inside_uri = "file:///workspace/masc/lib/server.ml" in
-  match Lsp.resolve_document_request ~anchor:base (document_params ~uri:inside_uri (`Int (-1))) with
+  match
+    Lsp.resolve_document_request ~base_path:base ~anchor:base
+      (document_params ~uri:inside_uri (`Int (-1)))
+  with
   | Error _ -> fail "negative line must not invalidate a document path"
   | Ok request -> check (option int) "negative line is absent" None request.line
 ;;
@@ -739,6 +780,10 @@ let () =
             test_document_request_is_resolved_once
         ; test_case "document request decode failures stay typed" `Quick
             test_document_request_keeps_decode_failures_typed
+        ; test_case
+            "no server on this host opens a Keeper's file"
+            `Quick
+            test_no_server_on_this_host_opens_a_keepers_file
         ; test_case "dispatch workers are parallelized" `Quick
             test_dispatch_workers_are_parallelized
         ; test_case "/api/v1/ide/lsp is a Ws upgrade route" `Quick

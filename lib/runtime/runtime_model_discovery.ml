@@ -51,7 +51,7 @@ let connection_of_json = function
     let keys = List.map fst fields in
     let* () = if List.length keys = List.length (List.sort_uniq String.compare keys)
       then Ok () else Error Invalid_connection in
-    let* credential_file = optional_reference fields "credential_file" in
+    let* key = optional_reference fields "key" in
     let* api_key_env = optional_reference fields "api_key_env" in
     let* provider_id = optional_reference fields "provider_id" in
     let* raw_kind = optional_reference fields "provider_kind" in
@@ -76,11 +76,11 @@ let connection_of_json = function
       | _ -> None in
     (match protocol, string fields "endpoint" with
      | Some protocol, Some endpoint when endpoint_valid endpoint ->
-       let credential = match credential_file, api_key_env with
-         | Some path, None when not (Filename.is_relative path) -> Ok (Some (Runtime_schema.File path))
+       let credential = match key, api_key_env with
+         | Some key, None -> Ok (Some (Runtime_schema.Inline key))
          | None, Some name -> Ok (Some (Runtime_schema.Env name))
          | None, None -> Ok None
-         | _ -> Error Invalid_connection in
+         | Some _, Some _ -> Error Invalid_connection in
        let* credential = credential in
        Ok { protocol; endpoint; credential;
             provider = (match provider_id with Some id -> Named_provider id | None -> Anonymous_endpoint) }

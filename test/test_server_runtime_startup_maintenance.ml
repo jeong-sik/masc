@@ -1640,65 +1640,41 @@ let test_sweep_antigravity_folders_keeps_the_conversations () =
   Alcotest.(check bool) "the conversation stays" true (Sys.file_exists conversation)
 ;;
 
-let test_sweep_stale_temp_orphans_pid_and_age_safety () =
+let test_sweep_stale_temp_orphans_takes_what_dead_processes_left () =
   let temp_dir = fresh_dir "masc_temp_sweep" in
   let outside = fresh_dir "masc_temp_outside" in
   let outside_sentinel = Filename.concat outside "keep.txt" in
   Fs_compat.save_file outside_sentinel "precious";
-  let now = 1_800_000_000.0 in
-  let old_ts = now -. (48.0 *. 3600.0) in
-  let fresh_ts = now -. 600.0 in
-  let dead_review = Filename.concat temp_dir "masc-process-999991-completion-review-dead" in
-  let live_review = Filename.concat temp_dir "masc-process-888888-completion-review-live" in
-  let dead_claude = Filename.concat temp_dir "masc-claude-system-999991-dead.txt" in
-  let no_process = Filename.concat temp_dir "masc-process-unknown-old" in
-  let dead_home = Filename.concat temp_dir "masc-process-999991-account-verify-dead" in
-  let live_home = Filename.concat temp_dir "masc-process-888888-account-verify-live" in
-  let old_usage = Filename.concat temp_dir "masc-antigravity-usage-old" in
-  let fresh_usage = Filename.concat temp_dir "masc-antigravity-usage-fresh" in
-  let symlink_usage = Filename.concat temp_dir "masc-antigravity-usage-link" in
-  let unrelated = Filename.concat temp_dir "unrelated-file.txt" in
-  Fs_compat.mkdir_p dead_review;
-  Fs_compat.save_file (Filename.concat dead_review "scratch.txt") "x";
-  Fs_compat.mkdir_p live_review;
-  Fs_compat.save_file dead_claude "prompt";
-  Fs_compat.mkdir_p no_process;
-  Unix.utimes no_process old_ts old_ts;
-  (* A home made for one client holds links to the login, which stays. *)
+  let in_private = Filename.concat (Runtime_process_folder.private_dir_in temp_dir) in
+  let dead_root = in_private "999991-dead" in
+  let live_root = in_private "888888-live" in
+  let no_process = in_private "unknown-old" in
+  let link = in_private "999991-link" in
+  (* A Keeper's command may write here, and give a folder this name. *)
+  let in_the_shared_folder = Filename.concat temp_dir "999991-dead" in
+  let home_in root = Filename.concat root "account-verify-made" in
   List.iter
-    (fun home ->
-       Fs_compat.mkdir_p home;
-       Unix.symlink outside_sentinel (Filename.concat home "auth.json"))
-    [ dead_home; live_home ];
-  Fs_compat.mkdir_p old_usage;
-  Unix.utimes old_usage old_ts old_ts;
-  Fs_compat.mkdir_p fresh_usage;
-  Unix.utimes fresh_usage fresh_ts fresh_ts;
-  Unix.symlink outside symlink_usage;
-  Fs_compat.save_file unrelated "keep";
-  Unix.utimes unrelated old_ts old_ts;
+    (fun root ->
+       Fs_compat.mkdir_p (home_in root);
+       Fs_compat.save_file (Filename.concat root "claude-system-made.txt") "prompt";
+       (* A home made for one client holds links to the login, which stays. *)
+       Unix.symlink outside_sentinel (Filename.concat (home_in root) "auth.json"))
+    [ dead_root; live_root; in_the_shared_folder ];
+  Fs_compat.mkdir_p no_process;
+  Unix.symlink outside link;
   let report =
-    SM.sweep_stale_temp_orphans
-      ~temp_dir
-      ~min_age_seconds:Masc_time_constants.day
-      ~is_pid_alive:(fun pid -> pid = 888888)
-      ~now
-      ()
+    SM.sweep_stale_temp_orphans ~temp_dir ~is_pid_alive:(fun pid -> pid = 888888) ()
   in
-  Alcotest.(check int) "1 dead-pid temp file removed" 1 report.removed_files;
-  Alcotest.(check int) "3 temp dirs removed (dead review + dead home + aged usage)" 3 report.removed_dirs;
-  Alcotest.(check int) "3 live/fresh entries skipped (live review + live home + fresh usage)" 3 report.skipped_live;
+  Alcotest.(check int) "the dead process's folder removed" 1 report.removed_dirs;
+  Alcotest.(check int) "the live process's folder skipped" 1 report.skipped_live;
   Alcotest.(check int) "0 failures" 0 report.failed;
-  Alcotest.(check bool) "dead review dir removed" false (Sys.file_exists dead_review);
-  Alcotest.(check bool) "live review dir kept" true (Sys.file_exists live_review);
-  Alcotest.(check bool) "dead claude file removed" false (Sys.file_exists dead_claude);
+  Alcotest.(check bool) "a dead process's folder is gone" false (Sys.file_exists dead_root);
+  Alcotest.(check bool) "a live process's folder kept whole" true
+    (Sys.file_exists (home_in live_root));
   Alcotest.(check bool) "a folder that names no process kept" true (Sys.file_exists no_process);
-  Alcotest.(check bool) "dead-pid home removed" false (Sys.file_exists dead_home);
-  Alcotest.(check bool) "live-pid home kept" true (Sys.file_exists live_home);
-  Alcotest.(check bool) "aged usage dir removed" false (Sys.file_exists old_usage);
-  Alcotest.(check bool) "fresh usage dir kept" true (Sys.file_exists fresh_usage);
-  Alcotest.(check bool) "outside symlink target untouched" true (Sys.file_exists outside_sentinel);
-  Alcotest.(check bool) "unrelated file untouched" true (Sys.file_exists unrelated)
+  Alcotest.(check bool) "what a link names is untouched" true (Sys.file_exists outside_sentinel);
+  Alcotest.(check bool) "nothing removed where a Keeper's command writes" true
+    (Sys.file_exists (home_in in_the_shared_folder))
 
 (* Obtain a guaranteed-dead PID by spawning and reaping a trivial child process. *)
 let dead_pid_for_test () =
@@ -1880,23 +1856,14 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.save_file old_exec_file "{}";
        Unix.utimes old_exec_file old_ts old_ts;
        Unix.utimes old_exec_dir old_ts old_ts;
-       (* 5. Temp orphans in isolated temp dir *)
-       let dead_temp_file =
+       (* 5. A dead process's folder in the isolated temp dir *)
+       let dead_root =
          Filename.concat
-           isolated_temp
-           (Printf.sprintf "masc-claude-system-%d-dead.txt" dead_pid)
+           (Runtime_process_folder.private_dir_in isolated_temp)
+           (Printf.sprintf "%d-dead" dead_pid)
        in
-       let dead_temp_dir =
-         Filename.concat
-           isolated_temp
-           (Printf.sprintf "masc-process-%d-completion-review-dead" dead_pid)
-       in
-       let aged_usage_dir = Filename.concat isolated_temp "masc-antigravity-usage-old" in
-       Fs_compat.save_file dead_temp_file "prompt";
-       Fs_compat.mkdir_p dead_temp_dir;
-       Fs_compat.save_file (Filename.concat dead_temp_dir "scratch.txt") "x";
-       Fs_compat.mkdir_p aged_usage_dir;
-       Unix.utimes aged_usage_dir old_ts old_ts;
+       Fs_compat.mkdir_p dead_root;
+       Fs_compat.save_file (Filename.concat dead_root "scratch.txt") "x";
        (* Hold the shutdown operation write lock concurrently from an Eio fiber
           while [startup_sweep_orphan_hygiene] runs on a real OS systhread via
           [Systhread_host.run]. This exercises BOTH contended cross-context
@@ -1949,9 +1916,7 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Alcotest.(check bool) "phase 3: blocked shutdown op preserved" true (Sys.file_exists blocked_path);
        Alcotest.(check bool) "phase 4: aged settled verifier execution removed" false
          (Sys.file_exists old_exec_dir);
-       Alcotest.(check bool) "phase 5: dead-pid temp file removed" false (Sys.file_exists dead_temp_file);
-       Alcotest.(check bool) "phase 5: dead-pid temp dir removed" false (Sys.file_exists dead_temp_dir);
-       Alcotest.(check bool) "phase 5: aged usage temp dir removed" false (Sys.file_exists aged_usage_dir))
+       Alcotest.(check bool) "phase 5: dead process's folder removed" false (Sys.file_exists dead_root))
 
 let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   (* Execute every orphan hygiene sweep phase inside a real OS systhread
@@ -2026,8 +1991,13 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   Fs_compat.save_file exec_file "{}";
   Unix.utimes exec_file old_ts old_ts;
   Unix.utimes exec_dir old_ts old_ts;
-  let dead_temp_file = Filename.concat temp_dir "masc-claude-system-999991-raw.txt" in
-  Fs_compat.save_file dead_temp_file "prompt";
+  let dead_root =
+    Filename.concat
+      (Runtime_process_folder.private_dir_in temp_dir)
+      "999991-raw"
+  in
+  Fs_compat.mkdir_p dead_root;
+  Fs_compat.save_file (Filename.concat dead_root "claude-system-raw.txt") "prompt";
   let outcome = Atomic.make None in
   let worker =
     Thread.create
@@ -2048,12 +2018,7 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
                SM.prune_settled_verifier_executions ~now ~base_path ~days:30 ()
              in
              let temp =
-               SM.sweep_stale_temp_orphans
-                 ~temp_dir
-                 ~min_age_seconds:Masc_time_constants.day
-                 ~is_pid_alive:(fun _ -> false)
-                 ~now
-                 ()
+               SM.sweep_stale_temp_orphans ~temp_dir ~is_pid_alive:(fun _ -> false) ()
              in
              Ok (atomic, locks, current_tasks, shutdown_res, verifier_res, temp)
            with
@@ -2086,14 +2051,14 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
     (match verifier_res with
      | Error detail -> Alcotest.fail detail
      | Ok count -> Alcotest.(check int) "1 settled verifier execution pruned" 1 count);
-    Alcotest.(check int) "1 dead temp file removed" 1 temp.removed_files;
+    Alcotest.(check int) "1 dead process's folder removed" 1 temp.removed_dirs;
     Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
     Alcotest.(check bool) "dead .prepare.lock gone" false (Sys.file_exists dead_agy_lock);
     Alcotest.(check bool) "dead .checkpoint.lock gone" false (Sys.file_exists dead_trace_lock);
     Alcotest.(check bool) "settled shutdown op gone" false (Sys.file_exists settled_op_path);
     Alcotest.(check bool) "empty shutdown dir gone" false (Sys.file_exists empty_shutdown_dir);
     Alcotest.(check bool) "settled verifier dir gone" false (Sys.file_exists exec_dir);
-    Alcotest.(check bool) "dead temp file gone" false (Sys.file_exists dead_temp_file)
+    Alcotest.(check bool) "dead process's folder gone" false (Sys.file_exists dead_root)
 
 let () =
   Alcotest.run "server_runtime_startup_maintenance"
@@ -2126,8 +2091,8 @@ let () =
             test_sweep_stale_current_tasks_aborts_on_mid_sweep_change;
           Alcotest.test_case "Antigravity folders keep only the conversations" `Quick
             test_sweep_antigravity_folders_keeps_the_conversations;
-          Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick
-            test_sweep_stale_temp_orphans_pid_and_age_safety;
+          Alcotest.test_case "only what a dead process left in the private temporary folder is swept" `Quick
+            test_sweep_stale_temp_orphans_takes_what_dead_processes_left;
           Alcotest.test_case "startup_sweep_orphan_hygiene completes inside Systhread_host.run without Eio effects" `Quick
             test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects;
           Alcotest.test_case "all orphan hygiene phases complete in raw OS systhread outside Eio" `Quick

@@ -149,6 +149,61 @@ let test_add_rejects_blank_local_path () =
         Alcotest.(check bool) "names local_path" true
           (String_util.contains_substring error "local_path"))
 
+(* git runs in a registered folder on this host, and a sandbox writes its
+   Keeper's folder. *)
+let test_a_keepers_folder_is_no_place_for_a_repository () =
+  with_temp_base_path (fun base_path ->
+      let in_base = Filename.concat base_path in
+      let keeper = ".masc/playground/docker/analyst" in
+      List.iter
+        (fun dir -> Unix.mkdir (in_base dir) 0o755)
+        [ ".masc/playground"; ".masc/playground/docker"; keeper ];
+      Unix.symlink (in_base keeper) (in_base "linked");
+      match Repo_store.add ~base_path (sample_repo "kept") with
+      | Error error -> Alcotest.fail ("add failed: " ^ error)
+      | Ok kept ->
+        List.iter
+          (fun local_path ->
+            (match Repo_store.add ~base_path { (sample_repo "new") with local_path } with
+             | Ok _ -> Alcotest.failf "%s must not be registered" local_path
+             | Error _ -> ());
+            match Repo_store.update ~base_path kept.id { kept with local_path } with
+            | Ok _ -> Alcotest.failf "a repository must not move to %s" local_path
+            | Error _ -> ())
+          [ keeper ^ "/repos/masc"; in_base (keeper ^ "/repos/masc"); "linked/repos/masc" ];
+        (match Repo_store.load_all ~base_path with
+         | Error error -> Alcotest.fail ("load failed: " ^ error)
+         | Ok { Repo_store.repositories = stored; _ } ->
+           Alcotest.(check (list string)) "the catalog keeps the one it had" [ kept.local_path ]
+             (List.map (fun (repo : repository) -> repo.local_path) stored)))
+
+(* A Keeper can lead a link of its own somewhere else at any time. *)
+let test_git_works_in_the_folder_that_was_judged () =
+  with_temp_base_path (fun base_path ->
+      let in_base = Filename.concat (Unix.realpath base_path) in
+      let keeper = ".masc/playground/analyst" in
+      List.iter (fun dir -> Unix.mkdir (in_base dir) 0o755) [ ".masc/playground"; keeper; "repos" ];
+      Unix.symlink (in_base "repos") (in_base (keeper ^ "/link"));
+      let repo = { (sample_repo "linked") with local_path = keeper ^ "/link" } in
+      Alcotest.(check (result string string)) "the folder, not the link" (Ok (in_base "repos"))
+        (Repo_store.git_folder ~base_path repo))
+
+(* A row edited by hand, or registered before that was refused, still loads. *)
+let test_a_stored_row_in_a_keepers_folder_can_be_paused () =
+  with_temp_base_path (fun base_path ->
+      let get = function Ok value -> value | Error msg -> Alcotest.fail msg in
+      let keeper = ".masc/playground/docker/analyst/repos/" in
+      let stored = { (sample_repo "stored") with local_path = keeper ^ "masc" } in
+      Repo_store.save_all ~base_path [ stored ] |> get;
+      let update repository = Repo_store.update ~base_path stored.id repository in
+      let paused = update { stored with status = Paused; auto_sync = false } |> get in
+      Alcotest.(check bool) "the timer leaves it" false paused.auto_sync;
+      (match update { paused with local_path = keeper ^ "other" } with
+       | Ok _ -> Alcotest.fail "a repository must not move to a Keeper's folder"
+       | Error _ -> ());
+      let moved = update { paused with local_path = "repos/masc" } |> get in
+      Alcotest.(check string) "it can move out" "repos/masc" moved.local_path)
+
 let test_find_existing () =
   with_temp_base_path (fun base_path ->
       let repo = sample_repo "find-me" in
@@ -996,6 +1051,12 @@ let () =
           Alcotest.test_case "add duplicate fails" `Quick test_add_duplicate_fails;
           Alcotest.test_case "blank local_path fails" `Quick
             test_add_rejects_blank_local_path;
+          Alcotest.test_case "a Keeper's folder is no place for a repository" `Quick
+            test_a_keepers_folder_is_no_place_for_a_repository;
+          Alcotest.test_case "git works in the folder that was judged" `Quick
+            test_git_works_in_the_folder_that_was_judged;
+          Alcotest.test_case "a stored row in a Keeper's folder can be paused" `Quick
+            test_a_stored_row_in_a_keepers_folder_can_be_paused;
         ] );
       ( "find",
         [

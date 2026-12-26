@@ -52,12 +52,10 @@ type discovery =
    ceiling only after understanding what produced that many entries. *)
 let max_scanned_entries = 8_192
 
-(* Bounded by what happens downstream, not by the walk: [checkout_json] spends
-   six bounded git subprocesses per reported checkout, so 32 caps one status
-   render at 192 spawns. The live maximum is 12 checkouts for one keeper.
-
-   If this needs to grow, the thing to fix is running six git calls per
-   checkout inline on an HTTP path, not this constant. *)
+(* Bounded by what happens downstream, not by the walk: the sandbox probe
+   ([Keeper_sandbox_remote_checkouts]) runs git several times in every reported
+   checkout, a few checkouts at a time, within one budget. The live maximum is
+   12 checkouts for one keeper. *)
 let max_reported_checkouts = 32
 
 let strip_trailing_slash path =

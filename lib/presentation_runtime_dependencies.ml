@@ -33,7 +33,7 @@ let observe_command argv =
 let renderer_probe () =
   if not (Executable_path.command_available "soffice") then Missing "soffice"
   else
-    let directory = Filename.temp_dir ~perms:0o700 "masc-impress-probe-" "" in
+    let directory = Runtime_process_folder.create ~purpose:"impress-probe" in
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () ->
       let source = Filename.concat directory "probe.fodp" in
       Out_channel.with_open_bin source (fun out -> output_string out

@@ -1,13 +1,14 @@
-(** Discover and inspect git checkouts for an [Endpoint_owned] keeper.
-
-    For [Shared_mount] (Docker), checkouts sit on the host filesystem and are
-    discovered by {!Keeper_playground_checkouts.discover} and inspected via
-    host git subprocesses.
+(** Discover and inspect a keeper's git checkouts inside its sandbox, in a
+    single bounded pass.
 
     For [Endpoint_owned] (Micro_vm and Remote_ssh), checkouts sit exclusively
-    on the endpoint (in a guest VM work volume or on a remote machine). This
-    module executes discovery and inspection on the endpoint in a single
-    bounded pass. *)
+    on the endpoint (in a guest VM work volume or on a remote machine), and
+    the pass runs there.
+
+    For [Shared_mount] (Docker), checkouts sit in a folder of this host that
+    the sandbox writes. The pass runs in a read-only container over that
+    folder: [git status] starts the programs a repository's own configuration
+    names, so this host does not run it there. *)
 
 (** What the endpoint probe learned about a checkout's [origin] remote. *)
 type remote_origin =
@@ -23,7 +24,7 @@ val target_ref_stale_after_s : int
     must be reported as stale in both host and endpoint probes. *)
 
 val probe_budget_sec : float
-(** How long the endpoint probe may run as a whole. Separate from
+(** How long the probe may run as a whole. Separate from
     {!Repo_git.inspection_timeout_sec}, which budgets git subprocesses on this
     host. The measured basis is written next to the value. *)
 
@@ -44,7 +45,7 @@ val guest_state_timeout_sec : float
 type budgets =
   { guest_state_sec : float
       (** Guest admission and the absence check after a failure. *)
-  ; payload_sec : float  (** The shim's limit on the probe itself. *)
+  ; payload_sec : float  (** The limit on the probe itself. *)
   ; checkout_sec : float  (** One checkout's git reads, inside the probe. *)
   ; workers : int  (** Checkouts inspected at a time. *)
   }
@@ -112,9 +113,15 @@ val discover_and_inspect :
   ( (Keeper_playground_checkouts.discovery, Keeper_playground_checkouts.scan_error) result
     * inspected_checkout list
   , Keeper_playground_checkouts.scan_error ) result
-(** Acquire the keeper's attached endpoint, run the remote discovery and
-    inspection probe within [timeout_sec], and parse the results. The probe
-    inspects {!inspection_workers} checkouts at a time, and each checkout's
-    git reads share {!checkout_inspection_sec}. Guest admission and the
-    absence check after a failure each take {!guest_state_timeout_sec}, not
-    [timeout_sec]. *)
+(** Run the discovery and inspection probe in the keeper's sandbox within
+    [timeout_sec] and parse the results. The probe inspects
+    {!inspection_workers} checkouts at a time, and each checkout's git reads
+    share {!checkout_inspection_sec}.
+
+    [Endpoint_owned]: the attached endpoint. Guest admission and the absence
+    check after a failure each take {!guest_state_timeout_sec}, not
+    [timeout_sec].
+
+    [Shared_mount]: a one-shot container. A tree that holds no checkout is
+    answered without one. A container that could not run, or whose image has
+    no Python, is [Root_probe_unreachable]. *)

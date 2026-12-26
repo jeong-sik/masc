@@ -129,7 +129,7 @@ let of_audio format bytes =
   let* ogg, pcm =
     Eio.Switch.run (fun sw ->
       let* dir =
-        try Ok (Filename.temp_dir "masc-discord-voice-" "") with
+        try Ok (Runtime_process_folder.create ~purpose:"discord-voice") with
         | Sys_error detail -> Error ("voice clip scratch directory failed: " ^ detail)
       in
       Eio.Switch.on_release sw (fun () -> remove_scratch dir);

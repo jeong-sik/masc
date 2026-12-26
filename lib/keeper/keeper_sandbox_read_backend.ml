@@ -338,7 +338,7 @@ let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture request lau
     let output : Keeper_sandbox_exec_failure.docker_output =
       match capture with
       | Text _ -> Read_text (Keeper_turn_sandbox_runtime_run_argv.output_for_status ~stdout ~stderr)
-      | Bytes _ -> Read_bytes stdout
+      | Bytes _ -> Read_bytes { stdout; stderr }
     in
     Error (Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status ~output)
 

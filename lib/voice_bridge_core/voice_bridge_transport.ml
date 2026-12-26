@@ -206,7 +206,10 @@ let run_audio_http_request_to_file ~timeout_sec ~url ~headers ~body_json ~output
     | Sys_error _ | Unix.Unix_error _ ->
       Error (Request_not_sent, "Could not prepare the local TTS request file")
   in
-  let* body_file = prepare (fun () -> Filename.temp_file "masc_voice_request" ".json") in
+  let* body_file =
+    prepare (fun () ->
+      Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "voice-request-" ".json")
+  in
   Eio_guard.protect
     ~finally:(fun () ->
       try Sys.remove body_file with

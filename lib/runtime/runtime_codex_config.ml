@@ -14,7 +14,7 @@ type authorized_account =
 
 type full_shell_boundary =
   { refused : string list
-  ; reopened : string list
+  ; home : string
   }
 
 type config =

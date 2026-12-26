@@ -165,13 +165,13 @@ let test_required_native_none_never_degrades () =
       ~keeper_name:"required-native-posture" client
   in
   (match resolve (Keeper_native_posture.claude_code claude) with
-   | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
+   | Ok { Keeper_native_posture.posture = Native_none; mcp_servers = [] } -> ()
    | Ok _ -> fail "required none must override the normal runtime default"
    | Error error -> fail (Agent_core.Error.to_string error));
   (* Codex keeps a program's none too. Only a profile's none runs at read
      there ([test_native_surface_and_run_agree]). *)
   match resolve (Keeper_native_posture.codex codex) with
-  | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
+  | Ok { Keeper_native_posture.posture = Native_none; mcp_servers = [] } -> ()
   | Ok _ -> fail "a required none must never degrade to native reads"
   | Error error -> fail (Agent_core.Error.to_string error)
 ;;
@@ -390,7 +390,6 @@ let test_turn_uses_one_native_profile () =
   Out_channel.with_open_text path (fun out ->
     output_string out {|[keeper]
 instructions = "fixture"
-sandbox_profile = "docker"
 [keeper.tools]
 native = "read"
 [keeper.tools.mcp_servers]
@@ -406,14 +405,12 @@ docs = "https://example.org/mcp"
   let program = resolve (Runtime_native_tools.Program_defined Native_none) in
   write_posture ~base_path ~keeper_name Runtime_native_tools.Native_none;
   let next = resolve Runtime_native_tools.Declared_on_disk in
-  check bool "earlier read remains paired with its sandbox and servers" true
+  check bool "earlier read remains paired with its servers" true
     (first.posture = Native_read
-     && Option.map Keeper_types_profile.sandbox_profile_to_string first.sandbox_profile
-        = Some "docker"
      && List.map Runtime_external_mcp_server.name first.mcp_servers = ["docs"]);
   List.iter (fun (value : Keeper_native_posture.t) ->
     check bool "no inherited client configuration" true
-      (value.posture = Native_none && value.sandbox_profile = None && value.mcp_servers = []))
+      (value.posture = Native_none && value.mcp_servers = []))
     [program; next]
 ;;
 

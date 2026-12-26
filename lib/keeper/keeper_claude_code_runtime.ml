@@ -1021,7 +1021,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~runtime_id
       |> Keeper_rollover_anchor.supersede rollover ~runtime_id
     in
-    let* { Keeper_native_posture.posture = native_posture; sandbox_profile; mcp_servers } =
+    let* { Keeper_native_posture.posture = native_posture; mcp_servers } =
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.claude_code config)
@@ -1045,7 +1045,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let* native_cwd =
       Keeper_native_cwd.resolve ~config_dir:(Env_config_core.masc_config_dir_opt ())
-        ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Claude_code
+        ~base_path ~keeper_name Keeper_native_cwd.Claude_code
       |> Result.map_error (config_error ~field:"claude_code.native_workspace")
     in
     let* () = on_guidance_prepared () in

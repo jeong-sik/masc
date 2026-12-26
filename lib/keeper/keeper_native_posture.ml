@@ -272,7 +272,6 @@ let decide ?(allow_fallback = true) ?projection ~keeper_name client declaration 
 
 type t =
   { posture : Runtime_native_tools.posture
-  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
@@ -320,7 +319,7 @@ let resolve ~base_path ~keeper_name ~posture_source client =
   match (posture_source : Runtime_native_tools.posture_source) with
   | Program_defined declared ->
     let* (posture, _, _) = launch ~base_path ~keeper_name ~servers:[] client (Required declared) in
-    Ok { posture; sandbox_profile = None; mcp_servers = [] }
+    Ok { posture; mcp_servers = [] }
   | Declared_on_disk ->
     let* profile = load_profile ~base_path ~keeper_name in
     let* (posture, change, mcp_servers) =
@@ -333,7 +332,7 @@ let resolve ~base_path ~keeper_name ~posture_source client =
      | None -> Mutex.protect gate (fun () -> Hashtbl.remove contradictions (keeper_name, client.label))
      | Some (declared, reason) ->
        report_degradation ~keeper_name ~client_label:client.label ~declared ~effective:posture ~reason);
-    Ok { posture; sandbox_profile = profile.sandbox_profile; mcp_servers }
+    Ok { posture; mcp_servers }
 ;;
 
 let surface ?(allow_fallback = true) ~keeper_name ~runtime_id ~declared execution =

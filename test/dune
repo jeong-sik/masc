@@ -3892,7 +3892,7 @@
 (test
  (name test_tui_editor)
  (modules test_tui_editor)
- (libraries alcotest unix masc.cli_editor))
+ (libraries alcotest unix masc.cli_editor masc.masc_process))
 
 (test
  (name test_masc_cli_keeper_create)
@@ -4509,7 +4509,7 @@
 (test
  (name test_keeper_sandbox_remote_checkouts)
  (modules test_keeper_sandbox_remote_checkouts)
- (libraries alcotest masc masc.keeper_types_profile_sandbox masc.repo_manager unix))
+ (libraries masc_test_deps))
 
 (test
  (name test_monotonic_deadline)

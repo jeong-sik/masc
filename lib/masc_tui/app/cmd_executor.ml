@@ -527,7 +527,11 @@ let rec execute t = function
                     let write_res =
                       Eio_unix.run_in_systhread (fun () ->
                           try
-                            let tmp = Filename.temp_file "masc-media-" ext in
+                            let tmp =
+                              Filename.temp_file
+                                ~temp_dir:(Runtime_process_folder.temp_dir ())
+                                "media-" ext
+                            in
                             Out_channel.with_open_bin tmp (fun oc ->
                                 Out_channel.output_string oc bytes);
                             Ok tmp
@@ -580,7 +584,7 @@ let rec execute t = function
                             match Music_launch.executable () with
                             | Error detail -> Error detail
                             | Ok executable -> (
-                                match Filename.temp_dir "masc-midi-play-" "" with
+                                match Runtime_process_folder.create ~purpose:"midi-play" with
                                 | exception Sys_error detail -> Error detail
                                 | wav_dir -> (
                                     let wav_path =

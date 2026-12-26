@@ -93,12 +93,13 @@ let note_cut_document ~bytes = function
    2048 of its 22,344 bytes, and every cut [auth status] document the log
    recorded on 2026-11-05 stopped at exactly 512 bytes. A regular file
    takes each write whole, so the CLI's stdout is one: created 0600 in the
-   temporary directory and unlinked before the CLI starts, then read back
+   folder of this process and unlinked before the CLI starts, then read back
    through a second descriptor once it exits. [cwd] names that path, so it
-   must reach the temporary directory, as one built from [Eio.Stdenv.fs]
-   does. *)
+   must reach that folder, as one built from [Eio.Stdenv.fs] does. *)
 let open_stdout_capture ~sw ~cwd =
-  let path = Filename.temp_file "masc-claude-auth-status-" ".json" in
+  let path =
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "claude-auth-status-" ".json"
+  in
   Fun.protect
     ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
     (fun () ->

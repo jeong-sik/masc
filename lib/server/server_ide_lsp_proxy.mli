@@ -28,14 +28,16 @@ module For_testing : sig
   val workspace_root_for_initialize : base_path:string -> string -> string
 
   (** Who fixes a connection's document root: its URL ([Anchor_declared],
-      from [codebase], [repo_id] or [keeper]) or the client's [rootUri]. *)
+      from [codebase] or [repo_id]) or the client's [rootUri]. *)
   type anchor_authority =
     | Anchor_declared
     | Anchor_from_root_uri
 
   (** The anchor authority for a connection's resolved workspace source. A
       workspace the URL named that does not resolve is an [Error] naming the
-      reason, never a silent fallback to the project root. *)
+      reason, never a silent fallback to the project root. So is a Keeper's
+      folder: an endpoint Keeper's language server runs in its sandbox, and a
+      Docker Keeper has none. *)
   val anchor_authority_of_source :
     scope:Server_ide_scope.ide_scope option ->
     Server_routes_http_routes_workspace.source ->
@@ -79,6 +81,7 @@ module For_testing : sig
   type document_request_error =
     | Missing_document_uri
     | Document_uri_outside_workspace
+    | Document_in_a_keepers_folder
 
   type resolved_document_request =
     { uri : string
@@ -90,8 +93,11 @@ module For_testing : sig
   (** Decode the document URI, workspace-relative path, optional non-negative
       line, and language verdict once. Missing/out-of-workspace documents stay
       typed errors rather than becoming [""] paths, and malformed/negative
-      positions stay [None] rather than [-1]. *)
+      positions stay [None] rather than [-1]. No server on this host opens a
+      document in a Keeper's folder under [base_path], or one whose address
+      leads through such a folder, whatever the [anchor]. *)
   val resolve_document_request :
+    base_path:string ->
     anchor:string ->
     Yojson.Safe.t ->
     (resolved_document_request, document_request_error) result

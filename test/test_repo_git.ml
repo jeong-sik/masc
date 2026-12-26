@@ -350,6 +350,64 @@ let test_a_filter_driver_runs_only_for_a_work_tree_compare () =
     ignore (exact_read ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
     Alcotest.(check bool) "a work-tree diff runs the clean driver" true (ran marker))
 
+(* The workspace's repository can record a folder that a Keeper writes as a
+   submodule. Its files are compared, and its remote is asked, only by a git
+   that enters the folder and follows the configuration there. The second
+   remote makes a fetch of all start one fetch for each. *)
+let git_enters_no_submodule with_git () =
+  with_git (fun tmp ->
+    let git ~cwd args =
+      let who = [ "-c"; "user.name=Test User"; "-c"; "user.email=test@example.com" ] in
+      match run_cmd ~cwd ("git" :: who @ args) with
+      | Ok () -> ()
+      | Error e -> Alcotest.fail (String.concat " " args ^ ": " ^ e)
+    in
+    let ok what = function
+      | Ok value -> value
+      | Error e -> Alcotest.fail (what ^ ": " ^ e)
+    in
+    let source = Filename.concat tmp "source" in
+    init_local_repo source;
+    write_file (Filename.concat source ".gitmodules")
+      "[submodule \"inner\"]\n\tpath = inner\n\turl = ../inner\n";
+    git ~cwd:source [ "add"; ".gitmodules" ];
+    let source_moves_inner_to digit =
+      let commit = String.make 40 digit in
+      git ~cwd:source [ "update-index"; "--add"; "--cacheinfo"; "160000," ^ commit ^ ",inner" ];
+      git ~cwd:source [ "commit"; "-q"; "-m"; "inner" ]
+    in
+    source_moves_inner_to '1';
+    let repository = sample_repo ~url:source (Filename.concat tmp "repo") in
+    let repo = repository.local_path in
+    ok "clone" (Repo_git.clone ~repository);
+    git ~cwd:repo [ "remote"; "add"; "copy"; source ];
+    let inner = Filename.concat repo "inner" in
+    if Sys.file_exists inner then Unix.rmdir inner;
+    init_local_repo inner;
+    write_file (Filename.concat inner "a.txt") "one\n";
+    git ~cwd:inner [ "add"; "a.txt" ];
+    git ~cwd:inner [ "commit"; "-q"; "-m"; "a" ];
+    git ~cwd:repo [ "add"; "inner" ];
+    git ~cwd:repo [ "commit"; "-q"; "-m"; "inner" ];
+    (* As long as before, so only a filter tells that the file changed. *)
+    write_file (Filename.concat inner "a.txt") "two\n";
+    write_file (Filename.concat inner ".gitattributes") "* filter=named\n";
+    let program, marker = write_marker_program ~dir:tmp in
+    configure ~repo:inner
+      [ "filter.named.clean", program ^ " clean"
+      ; "remote.origin.url", "ssh://example.invalid/inner"
+      ; "core.sshCommand", program
+      ];
+    let changed () = (ok "status" (Repo_git.status_summary ~local_path:repo ())).changed_files in
+    Alcotest.(check int) "changes inside are not looked for" 0 (changed ());
+    ignore (ok "snapshot" (Repo_git.status_snapshot_at ~local_path:repo ()));
+    ignore (ok "diff" (exact_read ~cwd:repo [ "diff"; "HEAD" ]));
+    source_moves_inner_to '2';
+    ignore (ok "fetch" (Repo_git.fetch ~repository));
+    Alcotest.(check bool) "no named program ran" false (ran marker);
+    git ~cwd:inner [ "commit"; "-q"; "--allow-empty"; "-m"; "next" ];
+    Alcotest.(check int) "another commit shows" 1 (changed ()))
+
 (* Every git the runner starts carries the switches, whatever the caller
    passed: the on-demand fetch refused, fsmonitor off, and grep kept out of
    submodules. *)
@@ -1028,6 +1086,46 @@ let with_fake_git ~stdout ~exit_code f =
        Printf.sprintf "cat %s\nexit %d\n" (Filename.quote printed) exit_code)
     f
 
+(* The real git as an older one: it does not know GIT_NO_LAZY_FETCH. *)
+let an_older_git _ = "unset GIT_NO_LAZY_FETCH\nPATH=${PATH#*:}\nexec git \"$@\"\n"
+
+(* The real git as one before 2.41.0 with several remotes: this option does not
+   reach the fetches it starts. *)
+let a_git_without_the_submodule_option _ =
+  "for arg do shift; [ \"$arg\" = --no-recurse-submodules ] || set -- \"$@\" \"$arg\"; done\n\
+   PATH=${PATH#*:}\nexec git \"$@\"\n"
+
+(* The tip commit is gone, and git would fetch it from a promisor remote through
+   the transport that the repository's configuration names. *)
+let test_a_read_starts_no_transport_in_an_older_git () =
+  with_git_script an_older_git (fun tmp ->
+      let repo = Filename.concat tmp "repo" in
+      init_local_repo repo;
+      let program, marker = write_marker_program ~dir:tmp in
+      let tip =
+        match Repo_git.run_git ~cwd:repo [ "rev-parse"; "HEAD" ] with
+        | Ok [ tip ] -> tip
+        | Ok _ | Error _ -> Alcotest.fail "one name for the tip commit expected"
+      in
+      (match run_cmd ~cwd:repo [ "git"; "update-ref"; "refs/remotes/origin/main"; tip ] with
+       | Ok () -> ()
+       | Error e -> Alcotest.fail e);
+      configure ~repo
+        [ "remote.origin.url", "ssh://example.invalid/x"
+        ; "remote.origin.promisor", "true"
+        ; "core.sshCommand", program
+        ];
+      Sys.remove
+        (List.fold_left Filename.concat repo
+           [ ".git"; "objects"; String.sub tip 0 2; String.sub tip 2 (String.length tip - 2) ]);
+      (match Repo_git.ahead_behind ~local_path:repo ~branch:Branch.main () with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail "counted from a commit that is not there");
+      (match Repo_git.run_git ~cwd:repo [ "reflog"; "show"; "-1"; "main" ] with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail "showed a commit that is not there");
+      Alcotest.(check bool) "the named transport did not run" false (ran marker))
+
 let test_a_bounded_read_ends_a_stalled_git () =
   with_git_script
     (fun _ -> Printf.sprintf "sleep %d\n" stalled_git_sleep_sec)
@@ -1193,6 +1291,12 @@ let () =
             test_the_runner_carries_its_switches
         ; Alcotest.test_case "a filter driver runs only for a work-tree compare" `Quick
             test_a_filter_driver_runs_only_for_a_work_tree_compare
+        ; Alcotest.test_case "a read starts no transport in an older git" `Quick
+            test_a_read_starts_no_transport_in_an_older_git
+        ; Alcotest.test_case "git enters no submodule" `Quick
+            (git_enters_no_submodule with_temp_dir)
+        ; Alcotest.test_case "an older git enters no submodule" `Quick
+            (git_enters_no_submodule (with_git_script a_git_without_the_submodule_option))
         ] );
       ( "file_paths",
         [ Alcotest.test_case "preserves exact names and ignore policy" `Quick

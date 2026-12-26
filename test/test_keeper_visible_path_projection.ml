@@ -369,81 +369,6 @@ let test_repository_checkout_projection_ignores_symlinked_directory () =
   Alcotest.(check int) "symlink checkout excluded" 0 (List.length entries)
 ;;
 
-let test_repository_checkout_projection_shares_inspection_budget () =
-  setup
-  @@ fun ~config ~meta ~playground ~publication_recovery:_ ->
-  let fake_bin = Filename.concat playground "fake-bin" in
-  ensure_dir fake_bin;
-  let fake_git = Filename.concat fake_bin "git" in
-  let calls_path = Filename.concat playground "git-calls" in
-  write_file fake_git
-    ("#!/bin/sh\nprintf 'called\\n' >> " ^ Filename.quote calls_path
-     ^ "\nexec sleep 30\n");
-  Unix.chmod fake_git 0o755;
-  List.iter
-    (fun name ->
-       ensure_dir (Filename.concat playground ("repos/" ^ name ^ "/.git")))
-    [ "stalled-a"; "stalled-b" ];
-  let old_path = Sys.getenv "PATH" in
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv "PATH" old_path)
-    (fun () ->
-       Unix.putenv "PATH" (fake_bin ^ ":" ^ old_path);
-       let projection =
-         Keeper_sandbox_control.For_testing.repository_checkouts_json_with_budget
-           ~inspection_budget_sec:0.2
-           ~config
-           ~meta
-       in
-       Alcotest.(check string)
-         "projection reports the exhausted request budget"
-         "inspection_budget_exhausted"
-         (projection |> Json.member "state" |> Json.to_string);
-       Alcotest.(check int)
-         "both checkout identities remain visible"
-         2
-         (projection |> Json.member "entries" |> Json.to_list |> List.length);
-       (* Child cancellation includes its own termination grace. Count actual
-          inspections to prove the shared budget without timing that cleanup. *)
-       Alcotest.(check string)
-         "one stalled Git process exhausts the budget for both checkouts"
-         "called\n"
-         (Fs_compat.load_file calls_path))
-;;
-
-let test_repository_checkout_budget_starts_after_discovery () =
-  setup
-  @@ fun ~config ~meta ~playground ~publication_recovery:_ ->
-  let checkout = Filename.concat playground "repos/fast-checkout" in
-  ensure_dir checkout;
-  ignore (run_git_or_fail ~cwd:checkout [ "init"; "-b"; "main" ]);
-  ignore (run_git_or_fail ~cwd:checkout [ "config"; "user.email"; "test@example.com" ]);
-  ignore (run_git_or_fail ~cwd:checkout [ "config"; "user.name"; "Test" ]);
-  ignore
-    (run_git_or_fail ~cwd:checkout [ "commit"; "--allow-empty"; "-m"; "initial" ]);
-  ignore
-    (run_git_or_fail
-       ~cwd:checkout
-       [ "remote"; "add"; "origin"; "https://example.invalid/fast-checkout.git" ]);
-  let projection =
-    Keeper_sandbox_control.For_testing
-    .repository_checkouts_json_with_budget_after_discovery
-      ~before_git_inspection:(fun () -> Unix.sleepf 0.6)
-      ~inspection_budget_sec:0.5
-      ~config
-      ~meta
-  in
-  Alcotest.(check string)
-    "catalog and filesystem discovery do not spend Git inspection budget"
-    "available"
-    (projection |> Json.member "state" |> Json.to_string);
-  let entry = projection |> Json.member "entries" |> Json.to_list |> List.hd in
-  Alcotest.(check string)
-    "fast checkout remains inspectable after slow discovery"
-    "available"
-    (entry |> Json.member "inspection_state" |> Json.to_string)
-;;
-
 let test_visible_scratch_read_resolves_to_private_storage () =
   setup
   @@ fun ~config ~meta ~playground ~publication_recovery:_ ->
@@ -775,19 +700,6 @@ let test_equal_checkout_requires_recent_target_ref () =
     (head ^ "\t\tbranch 'main' of https://example.invalid/masc.git\n");
   Alcotest.(check string) "matching row without fetch receipt stays stale" "stale_ref"
     (entry () |> Json.member "state" |> Json.to_string);
-  let common_dir = Filename.concat checkout ".git" in
-  (match Repo_fetch_observation.write ~common_dir
-           { common_dir
-           ; origin_url = "https://example.invalid/masc.git"
-           ; target_ref = "origin/main"
-           ; oid = head
-           ; observed_at_unix = int_of_float (Unix.gettimeofday ())
-           } with
-   | Ok () -> ()
-   | Error message -> Alcotest.fail message);
-  Alcotest.(check string) "matching managed fetch receipt is current" "current"
-    (entry () |> Json.member "state" |> Json.to_string);
-  Sys.remove (Filename.concat common_dir Repo_fetch_observation.filename);
   let _ = run_git_or_fail ~cwd:checkout
     [ "update-ref"; "refs/remotes/origin/main"; "HEAD~1" ] in
   let _ = run_git_or_fail ~cwd:checkout
@@ -869,14 +781,6 @@ let () =
             "ignores symlinked checkout directories"
             `Quick
             test_repository_checkout_projection_ignores_symlinked_directory
-        ; Alcotest.test_case
-            "shares one inspection budget across checkouts"
-            `Quick
-            test_repository_checkout_projection_shares_inspection_budget
-        ; Alcotest.test_case
-            "starts inspection budget after discovery"
-            `Quick
-            test_repository_checkout_budget_starts_after_discovery
         ; Alcotest.test_case
             "equal checkout requires recent target ref" `Quick
             test_equal_checkout_requires_recent_target_ref

@@ -122,7 +122,7 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
         | Ok (network_args, network_label) ->
         (match
            Keeper_sandbox_runtime.docker_user_identity_mount_args
-             ~host_root:t.host_root
+             ~base_path:t.config.base_path
              ~uid:t.uid
              ~gid:t.gid
          with

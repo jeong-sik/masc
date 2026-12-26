@@ -65,7 +65,10 @@ async def _endings(voice, report: Report, eligible, progress):
         return b"", {}
     due = time.monotonic() + budget
     first = min(due, time.monotonic() + 60)
-    with tempfile.TemporaryDirectory() as temp:
+    # A station that a person's service manager starts has the system's temporary
+    # folder, where the commands of a Codex Keeper may write. What is read back
+    # here goes on the air.
+    with tempfile.TemporaryDirectory(prefix="radio-weather-", dir=voice.audio_dir) as temp:
         # Run the model once for the whole edition. No user activity can
         # start additional speech synthesis. Don't lose completed cities
         # when a busy machine reaches the end of the preparation window.

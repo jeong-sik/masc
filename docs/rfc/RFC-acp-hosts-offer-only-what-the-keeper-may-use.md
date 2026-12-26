@@ -74,7 +74,7 @@ TUI 도구 행에 오류가 두 가지로 쌓인다. Muse Keeper 에는 `omm:` �
 - 빈 폴더에만 쓴다. 폴더에 무엇이든 있으면 쓰지 않고 호스트를 띄우지 않는다. 파일은 새로 만들기만 한다.
   - `none` 의 작업 폴더는 늘 `create_isolated_workspace` 가 만든 빈 폴더다. `start` 를 부르는 네 곳이 모두 그렇다.
   - 그래서 비어 있지 않다는 것은 다른 폴더를 받았다는 뜻이다. 남의 폴더에 쓰지 않으려고 멈춘다.
-- `read`·`full` 은 바꾸지 않는다. 이 둘은 Keeper 자기 폴더에서 돈다. 그 폴더가 호스트 트리일 수 있어서 MASC 가 파일을 쓰지 않는다.
+- `read`·`full` 은 바꾸지 않는다. 이 둘은 host 가 끝나도 남는 Keeper 자기 폴더에서 돈다. MASC 는 그 폴더에 파일을 쓰지 않는다.
 - 이 결정으로 `none` Keeper 는 `TodoList`·`Skill`·`FetchURL`·`WebSearch`·`Read`·`Grep`·`Glob`·`AskUserQuestion`·`Agent` 를 잃는다. 같은 일은 MASC 도구로 한다. Muse `none` 이 이미 이렇게 돈다.
 - 배포 전에 만든 Kimi 세션은 불러와도 옛 도구 목록을 쓴다(실험 K2). 그래서 Kimi `none` 세션의 도구 표면 digest(`tool_surface_sha256`)에 이 profile 의 판을 넣는다.
   - 배포 뒤 첫 턴에 digest 가 달라져 Kimi `none` Keeper 는 새 세션으로 한 번 바뀐다.

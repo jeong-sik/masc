@@ -17,12 +17,15 @@ type probe_result =
 type authorized_account =
   Runtime_official_account.codex Runtime_account_access.authorized
 
-(** The folders a [Native_full] shell may not read, and the folders under
-    them it may read and write again. A Keeper's turn refuses the workspace's
-    [.masc], the user's MASC config directory and the account home, and
-    reopens the Keeper's own HOME; the turn's workspace roots are always
-    reopened. On both Linux and macOS, when the nearest of these folders
-    holding the client's {!executable_folder} is a refused folder [R]:
+(** The folders a [Native_full] shell may not read, and the [HOME] its
+    commands have, which they may read and write even under a refused folder.
+    A Keeper's turn refuses the workspace's [.masc], the user's MASC config
+    directory and the account home, and gives the Keeper's own folder as
+    [home] ([Keeper_native_cwd.codex_shell_home]); the turn's workspace roots
+    are always reopened. Only the commands have this [home]: the app-server
+    has the [user_home] of its {!config}.
+    On both Linux and macOS, when the nearest of these folders holding the
+    client's {!executable_folder} is a refused folder [R]:
     - if [executable_folder] equals [R], starting the client fails with
       [Invalid_config] before spawning rather than reopening [R];
     - if [executable_folder] lies strictly inside [R], [R] is replaced by deny
@@ -31,7 +34,7 @@ type authorized_account =
       Codex home), leaving [executable_folder] read-only under [:workspace]. *)
 type full_shell_boundary =
   { refused : string list
-  ; reopened : string list
+  ; home : string
   }
 
 type config =
@@ -99,12 +102,15 @@ type config =
   ; user_home : string option
     (** The [HOME] the app-server starts with, set over the environment of
         its account as [git_author_environment] is. Codex reads
-        [$HOME/.agents/skills] as a user skill root, and the commands it runs
-        read their settings through [HOME]. A Keeper's turn gives the
-        Keeper's own folder ([Keeper_native_cwd.codex_home]), so the session
-        lists no skill the operator installed in the server's HOME (#55195).
-        [CODEX_HOME], where the login is, does not change. [None] leaves the
-        app-server the HOME of the server. *)
+        [$HOME/.agents/skills] as a user skill root, and runs the user's shell
+        and git by itself, outside its sandbox, which start programs that
+        files in [HOME] name. So no command of a turn may write this folder:
+        a [Native_full] shell has the [home] of [full_shell_boundary]. A
+        Keeper's turn gives a folder of the Keeper's own
+        ([Keeper_native_cwd.codex_client_home]), so the session lists no skill
+        the operator installed in the server's HOME (#55195). [CODEX_HOME],
+        where the login is, does not change. [None] leaves the app-server the
+        HOME of the server. *)
   ; full_shell_boundary : full_shell_boundary option
     (** Required for [Native_full], the one posture that selects the full
         profile. *)

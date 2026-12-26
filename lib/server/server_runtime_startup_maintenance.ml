@@ -907,125 +907,46 @@ let sweep_stale_durable_locks ~base_path =
 ;;
 
 type temp_orphan_sweep_report =
-  { removed_files : int
-  ; removed_dirs : int
+  { removed_dirs : int
   ; skipped_live : int
   ; failed : int
   }
 
-type temp_entry_class =
-  | Temp_pid_dir of int
-  | Temp_pid_file of int
-  | Temp_aged_any
-  | Temp_unrelated
-
-let parse_positive_pid_after ~prefix ~sep ~suffix name =
-  if String.starts_with ~prefix name && String.ends_with ~suffix name
-  then (
-    let plen = String.length prefix in
-    let slen = String.length suffix in
-    let body_len = String.length name - plen - slen in
-    if body_len <= 1
-    then None
-    else (
-      let body = String.sub name plen body_len in
-      match String.index_opt body sep with
-      | Some idx when idx > 0 ->
-        let pid_str = String.sub body 0 idx in
-        if String.for_all (fun c -> c >= '0' && c <= '9') pid_str
-        then (
-          match int_of_string_opt pid_str with
-          | Some pid when pid > 0 -> Some pid
-          | Some _ | None -> None)
-        else None
-      | Some _ | None -> None))
-  else None
-;;
-
-let classify_temp_entry name =
-  match Runtime_process_folder.owner name with
-  | Some pid -> Temp_pid_dir pid
-  | None ->
-    (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
-     | Some pid -> Temp_pid_file pid
-     | None ->
-       if String.starts_with ~prefix:"masc-antigravity-usage-" name
-       then Temp_aged_any
-       else Temp_unrelated)
-;;
-
+(* Nothing in the rest of the temporary folder is removed. A tree is removed
+   path by path, and there the command of a Keeper may put a link in the way. *)
 let sweep_stale_temp_orphans
       ?(temp_dir = Filename.get_temp_dir_name ())
-      ?(min_age_seconds = Masc_time_constants.day)
       ?(is_pid_alive = Keeper_sandbox_runtime.pid_alive)
-      ?now
       ()
   =
-  let init = { removed_files = 0; removed_dirs = 0; skipped_live = 0; failed = 0 } in
-  (* NDT-OK: temp artifact age retention is wall-clock mtime based. *)
-  let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in
-  let cutoff = now -. Float.max 0.0 min_age_seconds in
   let my_pid = Unix.getpid () in
   let expected_uid = Unix.geteuid () in
-  match list_dir_entries_nofollow temp_dir with
-  | Error _ -> init
+  let private_dir = Runtime_process_folder.private_dir_in temp_dir in
+  let nothing = { removed_dirs = 0; skipped_live = 0; failed = 0 } in
+  match list_dir_entries_nofollow private_dir with
+  | Error _ -> nothing
   | Ok entries ->
     List.fold_left
       (fun acc name ->
-         let entry_class = classify_temp_entry name in
-         match entry_class with
-         | Temp_unrelated -> acc
-         | Temp_pid_dir pid | Temp_pid_file pid ->
-           if pid = my_pid || is_pid_alive pid
-           then { acc with skipped_live = acc.skipped_live + 1 }
-           else (
-             let path = Filename.concat temp_dir name in
-             match Unix.lstat path with
-             | exception Unix.Unix_error _ -> acc
-             | stat when stat.Unix.st_uid <> expected_uid -> acc
-             | stat ->
-               (match entry_class, stat.Unix.st_kind with
-                | Temp_pid_dir _, Unix.S_DIR ->
-                  (match remove_owned_tree_nofollow ~expected_uid path with
-                   | Ok () -> { acc with removed_dirs = acc.removed_dirs + 1 }
-                   | Error _ -> { acc with failed = acc.failed + 1 })
-                | Temp_pid_file _, Unix.S_REG ->
-                  (match remove_owned_tree_nofollow ~expected_uid path with
-                   | Ok () -> { acc with removed_files = acc.removed_files + 1 }
-                   | Error _ -> { acc with failed = acc.failed + 1 })
-                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_any | Temp_unrelated),
-                  (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-                  acc))
-         | Temp_aged_any ->
-           let path = Filename.concat temp_dir name in
+         match Runtime_process_folder.owner name with
+         | None -> acc
+         | Some pid when pid = my_pid || is_pid_alive pid ->
+           { acc with skipped_live = acc.skipped_live + 1 }
+         | Some (_ : int) ->
+           let path = Filename.concat private_dir name in
            (match Unix.lstat path with
             | exception Unix.Unix_error _ -> acc
             | stat when stat.Unix.st_uid <> expected_uid -> acc
-            | stat ->
-              let st_kind = stat.Unix.st_kind in
-              let kind_matches =
-                match entry_class, st_kind with
-                | Temp_aged_any, (Unix.S_DIR | Unix.S_REG) -> true
-                | (Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
-                  (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-                  false
-              in
-              if not kind_matches
-              then acc
-              else (
-                match tree_newest_mtime_nofollow ~expected_uid path with
-                | None -> { acc with skipped_live = acc.skipped_live + 1 }
-                | Some newest when newest > cutoff ->
-                  { acc with skipped_live = acc.skipped_live + 1 }
-                | Some _ ->
-                  (match remove_owned_tree_nofollow ~expected_uid path with
-                   | Ok () ->
-                     (match st_kind with
-                      | Unix.S_DIR -> { acc with removed_dirs = acc.removed_dirs + 1 }
-                      | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-                        { acc with removed_files = acc.removed_files + 1 })
-                   | Error _ -> { acc with failed = acc.failed + 1 }))))
-      init
+            | { Unix.st_kind = Unix.S_DIR; _ } ->
+              (match remove_owned_tree_nofollow ~expected_uid path with
+               | Ok () -> { acc with removed_dirs = acc.removed_dirs + 1 }
+               | Error _ -> { acc with failed = acc.failed + 1 })
+            | { Unix.st_kind =
+                  ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
+                  | Unix.S_SOCK )
+              ; _
+              } -> acc))
+      nothing
       entries
 ;;
 
@@ -1405,7 +1326,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
      locks_removed=%d locks_kept_held=%d locks_failed=%d \
      current_tasks_legacy=%b current_tasks_removed=%d current_tasks_kept=%d \
      shutdown_ops=%d shutdown_dirs=%d \
-     verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_files=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
+     verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
     atomic.deleted
     atomic.preserved
     (List.length atomic.failures)
@@ -1419,7 +1340,6 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     shutdown_dirs
     verifier_dirs
     addon_empty_body_scopes
-    temp.removed_files
     temp.removed_dirs
     temp.skipped_live
     temp.failed

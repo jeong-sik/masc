@@ -16,19 +16,27 @@
 
 1. **0.91.0이 도는 동안** [더 받지 않는 Keeper 이름](#더-받지-않는-keeper-이름)의 준비와 이름 검사를 실행하고,
    해당하는 1~4번을 마칩니다. 서비스 연결을 떼고 일을 옮기려면 옛 Keeper가 필요합니다.
-   [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)와
-   [계정으로 부르는 프로그램](#계정으로-부르는-프로그램)도 확인합니다.
+   [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
+   [계정으로 부르는 프로그램](#계정으로-부르는-프로그램),
+   [공식 클라이언트가 시작하는 폴더](#공식-클라이언트가-시작하는-폴더),
+   [Keeper 폴더에 등록한 저장소](#keeper-폴더에-등록한-저장소),
+   [Docker 샌드박스의 컨테이너](#docker-샌드박스의-컨테이너)도 확인합니다.
+   공식 클라이언트로 답하는 Keeper에 승인을 기다리는 요청이 있으면 멈추기 전에 답합니다. 까닭은 [켠 뒤](#켠-뒤)에
+   있습니다.
 2. **멈추고 백업합니다.** 준비를 마친 터미널에서 0.90 안내의
    [2단계](upgrade-0.89-to-0.90.ko.md#2-멈추고-백업하기)를 실행합니다.
    **[백업-1]의 `masc-0.89.0-backup.tar`를 `masc-0.91.0-backup.tar`로 바꿉니다.** 전에 만든 백업을 덮어쓰지 않게 합니다.
 3. **서버를 멈춘 채로 설정을 고칩니다.** [켜기 전에 고칠 설정](#켜기-전에-고칠-설정)과
    [환경 변수로 정하던 설정 열네 개](#환경-변수로-정하던-설정-열네-개)를 봅니다. 받지 않는 이름의 Keeper가
    있었으면 그 파일을 옮기고, 없었어도 [이름 검사](#더-받지-않는-keeper-이름)를 다시 실행합니다.
+   [Codex Keeper의 명령](#codex-keeper의-명령)도 봅니다.
 4. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서 [검사-1],
    [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치 끝에
-   `a carried Add-on package` 경고가 나오면 [설치-2]도 실행합니다.
+   `a carried Add-on package` 경고가 나오면 [설치-2]도 실행합니다. 설치기는 받은 파일을 설치하는
+   폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
 5. **TUI도 함께 0.92.0으로 설치합니다.** [켠 뒤](#켠-뒤)를 봅니다.
 6. **라디오를 쓰면** 새로 게시하기 전에 [라디오 방송국](#라디오-방송국)을 봅니다.
+7. **SSH나 microVM 샌드박스를 쓰면** 켠 뒤에 [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 
 돌아가려면 [되돌아가야 한다면](#되돌아가야-한다면)을 봅니다.
 
@@ -57,6 +65,9 @@ grep -rn --include='*.toml' 'keeper_tasks_audit' "$BASE/.masc/config"
 
 - 저장소 안의 폴더를 적었다면 저장소의 맨 위 폴더
 - `git worktree`로 만든 폴더를 적었다면 원래 저장소의 폴더
+
+**`macos_say` 음성의 `command`에 직접 만든 프로그램을 적었으면 그 프로그램을 봅니다.** 이제 말할 글 앞에 `--`가 하나
+더 옵니다.
 
 `scripts/run-local.sh`의 `--bootstrap-keepers`는 없어졌습니다. 쓰던 스크립트에서 뺍니다.
 
@@ -249,6 +260,72 @@ Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
 `masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.
 
+## 공식 클라이언트가 시작하는 폴더
+
+Docker 샌드박스를 쓰는 Keeper가 Claude Code나 Codex 같은 공식 클라이언트로 답할 때, 0.91.0은 그 클라이언트를
+샌드박스가 쓰는 폴더에서 시작했습니다. 0.92.0은 사용자 설정 폴더 아래 `masc/official-clients/`에 있는 Keeper 자기
+폴더에서 시작합니다. 다른 샌드박스를 쓰는 Keeper는 전부터 그랬습니다.
+
+**설정 폴더가 작업 공간 안에 있으면 다음 Keeper는 더 시작하지 않습니다.** 홈 폴더를 작업 공간으로 쓸 때 그렇습니다.
+
+- Docker 샌드박스에서 Claude Code로 답하는 Keeper
+- Docker 샌드박스에서 Kimi Code, Grok Build, Mistral Vibe로 답하고 `keeper.tools.native`가 `read`나 `full`인 Keeper
+
+0.91 안내의 [Antigravity Keeper의 폴더](upgrade-0.90-to-0.91.ko.md#antigravity-keeper의-폴더)에 있는 Python 확인을
+실행합니다. 그 절의 `driver` 줄은 보지 않습니다. 「괜찮습니다」가 나오면 할 일이 없습니다. 「작업 공간 안입니다」가
+나오면 그 절에 적힌 대로 설정 폴더를 작업 공간 밖으로 옮깁니다. Codex, Muse Code, Antigravity로 답하는 Keeper는
+0.91.0에서도 이 폴더가 작업 공간 밖에 있어야 했습니다.
+
+## Keeper 폴더에 등록한 저장소
+
+0.92.0은 Keeper의 작업 폴더(`.masc/playground`) 안에 있는 폴더를 저장소로 등록하지 않습니다. 이미 등록한 것은 더
+동기화하지 않고, 다음 동기화 때부터 저장소 화면에 이유가 오류로 나옵니다. 아래 명령에 아무것도 나오지 않으면 할 일이
+없습니다. 링크로 그 안을 가리키는 폴더도 거절하지만, 이 명령에는 나오지 않습니다.
+
+```sh
+BASE=/path/to/workspace
+grep -nE '^[[:space:]]*local_path.*\.masc/playground' "$BASE/.masc/config/repositories.toml"
+```
+
+나온 저장소는 「등록 해제」한 뒤 Git 주소로 다시 등록합니다. 서버가 `.masc/repos/` 아래에 새로 받습니다. Keeper가 쓰던
+체크아웃은 지워지지 않습니다.
+
+## Docker 샌드박스의 컨테이너
+
+Docker 샌드박스를 쓰는 Keeper가 없으면 이 절은 건너뜁니다.
+
+**0.92.0은 0.91.0이 만든 컨테이너를 쓰지 않고 Keeper마다 새로 만듭니다.** Keeper가 쓰는 이미지가 서버 컴퓨터에 있어야
+합니다. 작업 폴더의 파일은 그대로 있습니다.
+
+옛 컨테이너는 돌던 것이든 멈춘 것이든 그대로 남습니다. 새 컨테이너로 일하는 것을 본 뒤 지웁니다. 운영자로 연결한
+에이전트에서 `masc_keeper_sandbox_stop`을 부르고 `container_kind`에 `all`, `timeout_sec`에 기다릴 초(예: `60`)를
+적습니다. `name`을 적지 않으면 모든 Keeper의 컨테이너를 지웁니다. 새 컨테이너도 함께 지워지고, Keeper가 다음 명령을
+실행할 때 다시 만들어집니다. Keeper를 삭제하면 그 Keeper의 옛 컨테이너도 지워집니다.
+
+이미지를 직접 만들었으면 두 가지를 더 봅니다.
+
+- 이미지에 `python3`와 `git`이 있어야 합니다. 없으면 `masc_keeper_status`에 체크아웃 목록 대신 이유가 나옵니다.
+- **이미지가 `VOLUME`으로 적은 폴더에 남길 파일이 있으면 올리기 전에 Keeper의 작업 폴더로 옮깁니다.** 새 컨테이너에는
+  그 파일이 없습니다. 옮기지 않은 파일은 옛 컨테이너를 지울 때 함께 지워집니다.
+
+## Codex Keeper의 명령
+
+Codex로 답하고 `keeper.tools.native`가 `full`인 Keeper가 없으면 이 절은 건너뜁니다. 0.92.0은 그런 Keeper의 명령이
+masc가 잠시 쓰는 파일에 닿지 못하게 막습니다.
+
+**0.91.0을 멈춘 뒤, 0.92.0을 켜기 전에 그런 명령이 켜 둔 프로그램을 끝냅니다.** 아직 돌고 있는 프로그램은 막히지
+않습니다. 무엇이 남았는지 모르면 컴퓨터를 다시 시작합니다.
+
+켠 뒤에는 두 가지를 지킵니다. 지키지 않으면 그 Keeper의 명령이 아래 프로그램의 파일을 읽거나 바꿀 수 있습니다.
+
+- `masc` 명령과 TUI는 서버와 같은 `TMPDIR`로 켭니다. `TMPDIR` 없이 켜도 됩니다. `nix develop`처럼 `TMPDIR`을 바꾸는
+  셸에서는 켜지 않습니다.
+- 공식 클라이언트를 새로 설치하는 동안에는 그 Keeper를 멈춰 둡니다. 설치 프로그램이 받은 것을 시스템의 임시 폴더에
+  풀기 때문입니다. Linux에서 `masc setup`으로 설치할 때는 그대로 두어도 됩니다.
+
+그 Keeper의 명령에는 그 Keeper의 홈 폴더에 있는 `.zshrc`의 alias와 함수가 더 적용되지 않습니다. 필요한 것은
+`.zshenv`로 옮깁니다. 그 홈 폴더의 `.agents/skills`에 둔 스킬도 목록에 나오지 않습니다.
+
 ## 라디오 방송국
 
 라디오 Add-on을 쓰지 않으면 이 절은 건너뜁니다. 지금 도는 방송은 라디오를 새로 게시할 때 바뀝니다. **게시하기
@@ -278,6 +355,8 @@ python3 scripts/radio-ctl.py --base-path "$BASE" --masc-port "$PORT" agent-reque
 `human-requests`, `human-reply`, `agent-requests`, `agent-submit`은 0.92.0에서 없어집니다.
 
 **게시하는 명령에서 `--agent-clients`를 뺍니다** (#62908). `scripts/install-radio.py`가 이 옵션을 받지 않습니다.
+
+**방송국을 서비스 관리자로 따로 켜 두었으면** 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.
 
 **Keeper가 쓰던 라디오 도구가 없어집니다.** 그룹의 지침이나 직접 쓴 스킬에 이 이름이 있으면 고칩니다.
 
@@ -395,6 +474,29 @@ Keeper가 켜지지 않고 아래 오류가 나오면 이렇게 합니다.
 | `microvm_volume_record_unreadable` | 오류에 나온 파일을 masc가 읽지 못합니다. 권한과 내용을 봅니다 |
 | `microvm_volume_owner_unknown` | 옛 버전에서 지운 Keeper의 볼륨일 수 있습니다. 빈 볼륨으로 시작하려면 오류에 나온 볼륨을 지웁니다. 볼륨의 파일을 이어 쓰려면 오류에 나온 기록 파일을 지웁니다 |
 
+## SSH와 microVM 샌드박스
+
+SSH나 microVM 샌드박스를 쓰는 Keeper가 없으면 이 절은 건너뜁니다.
+
+**서버를 올린 뒤 SSH 엔드포인트마다 shim을 0.92.0의 것으로 바꿉니다.** 전의 shim으로도 돌지만, 이번에 고친 보안 문제
+가운데 shim에 있던 것은 바꾼 뒤에야 막힙니다. 0.92.0 릴리스의 shim을 받아 `masc-exec-ssh-bootstrap`을 처음과 같은
+인자로 다시 실행합니다. 받을 파일과 명령은 [SSH endpoint 운영서](../operations/ssh-endpoints-runbook.md)의 2절과
+3절에 있습니다. 엔드포인트의 설정과 Keeper의 폴더는 그대로 남습니다. microVM의 shim은 설치기가 서버와 함께 바꿉니다.
+
+Write와 Edit는 이제 엔드포인트와 microVM 안의 `mv -T`, `readlink -f`, `stat -c`, `sha256sum`, `flock`을 씁니다. 앞의 넷은
+GNU coreutils에, `flock`은 util-linux에 있습니다.
+
+**등록한 저장소의 주소에 비밀번호나 토큰을 적었으면 새로 발급해 바꾸고 옛것을 폐기합니다.** 0.91.0은 체크아웃 목록을
+만들 때 그 주소를 샌드박스 안의 프로그램에 그대로 넘겨서, 같은 샌드박스에서 도는 다른 프로그램이 볼 수 있었습니다.
+0.92.0은 그 부분을 빼고 넘깁니다.
+
+```sh
+BASE=/path/to/workspace
+grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/repositories.toml" | cut -d: -f1
+```
+
+나온 숫자는 주소에 계정이 적힌 줄 번호입니다. 토큰은 출력하지 않습니다.
+
 ## 켠 뒤
 
 - **TUI를 서버와 함께 설치하고, 열려 있던 TUI는 다시 켭니다.** 새 TUI의 모델 화면은 0.91.0 서버에 없는 칸을
@@ -404,8 +506,10 @@ Keeper가 켜지지 않고 아래 오류가 나오면 이렇게 합니다.
 - **0.88 이하에서 Slack으로 만든 예약은 원래 대화에서 다시 만듭니다.** 등록값이 빠져 Slack에 알리는 도구도
   쓸 수 없습니다. 수정해도 등록값은 그대로입니다. [Slack 예약을 다시 만들 때](slack-keeper-app.ko.md#slack-예약을-다시-만들-때)의
   순서로 중복 실행을 피합니다.
-- **Claude Code로 도는 Keeper는 새 대화를 한 번 엽니다.** 올릴 때 승인을 기다리던 채팅 요청은 까닭을 말하고
-  끝납니다. 다시 보냅니다.
+- **공식 클라이언트로 답하는 Keeper는 새 대화를 한 번 엽니다.** Claude Code, Codex, Kimi Code 같은 클라이언트가 모두
+  그렇고, 샌드박스가 무엇이든 같습니다. 0.91.0은 대화를 그때의 masc 도구에 묶어 저장했고, 0.92.0에서 도구의 설명이
+  바뀌었기 때문입니다. 올릴 때 승인을 기다리던 채팅 요청은 하던 대화에서 이어지지 않습니다. 남은 일은 Keeper의 다음
+  턴이 새 대화에서 맡습니다.
 - **`[voice.stt]`의 `send_on_stop`이 `true`이면 TUI에서 녹음을 마치자마자 메시지가 갑니다.** 전에는 이 설정을 적어도
   아무 일이 없었습니다. 보내기 전에 고치고 싶으면 `false`로 바꿉니다. 적지 않으면 `false`입니다.
 - **Keeper가 스스로 깨는 첫 간격은 `runtime.toml`에 적힌 값 그대로입니다.** 새로 설치하면 이제 300초가 아니라
@@ -413,6 +517,22 @@ Keeper가 켜지지 않고 아래 오류가 나오면 이렇게 합니다.
   `interval_sec`가 `300`이면 5분, 10분, 20분마다 깨어 모델을 부릅니다. 줄이려면 `1800`으로 바꿉니다. 이 줄이
   파일에 없으면 새 값을 따라 5분이 아니라 30분부터 셉니다. 전처럼 두려면 `interval_sec = 300`을 적습니다.
   메시지, 멘션, 예약은 이 간격을 기다리지 않습니다.
+- **0.91.0이 갑자기 꺼지면서 임시 폴더에 남긴 것을 지웁니다.** 로그인 사본이나 토큰이 들어 있을 수 있습니다.
+  0.92.0은 이런 파일을 임시 폴더 바로 아래에 만들지 않고, 남은 것을 치우지도 않습니다. 돌고 있는 0.91.0이 없을 때
+  아래 명령에 나온 것을 지웁니다.
+
+  ```sh
+  find "${TMPDIR:-/tmp}/" -maxdepth 1 -user "$(id -un)" \( -name 'masc-process-*' \
+    -o -name 'masc-antigravity-usage-*' -o -name 'masc-gh-tool-*' -o -name 'masc-claude-system-*' \
+    -o -name 'masc-muse-workspace-*' -o -name 'masc-setup-*' -o -name 'masc-remote-gh-token-*' \)
+  ```
+
+- **TUI에서 곡을 열거나 녹음하거나 Keeper가 WAV를 만든다면 0.92.0 소스에서 `scripts/install-alphatex.sh`를 다시
+  실행합니다.** TUI는 서버와 판이 다른 음악 프로그램(`masc-alphatex`)으로는 곡을 열지 않습니다. `masc-alphatex`를 직접
+  켜서 쓸 때도 다시 실행해야 이번에 고친 것이 들어갑니다.
+- `… is not a folder of the current user, and masc keeps there what its programs read`라는 오류가 나오면, 임시 폴더의
+  `masc-<사용자 번호>` 자리에 링크나 다른 사용자의 폴더가 있는 것입니다. 그것을 치우면 됩니다. 0.92.0은 공식
+  클라이언트, 음성, 사진과 영상, 브라우저, Music Studio가 잠시 쓰는 파일을 그 자리의 폴더에 둡니다.
 - `masc-tui --host`와 `MASC_HOST`에 포트나 `http://`를 함께 적었다면 주소만 남깁니다. 이제 시작할 때 거절하고
   고칠 방법을 알려 줍니다 (#62887).
 - 로그에 `keeper_warmup_sec`나 `keeper_stagger_sec` 줄을 지워도 된다고 나오면 `runtime.toml`의 `[bootstrap]`에서

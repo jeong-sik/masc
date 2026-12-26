@@ -474,28 +474,56 @@ let docker_sandbox_env_args ~base_path ~container_root =
   @ docker_mounted_stores_env_args ~base_path ~container_root
 ;;
 
-let docker_identity_dir ~host_root = Filename.concat host_root ".docker-identity"
+let docker_passwd_file ~uid ~gid =
+  Printf.sprintf
+    "root:x:0:0:root:/root:/bin/sh\nkeeper:x:%d:%d:MASC Keeper:/tmp:/bin/sh\n"
+    uid
+    gid
+;;
 
-let docker_user_identity_mount_args ~host_root ~uid ~gid =
-  let dir = docker_identity_dir ~host_root in
-  let passwd_path = Filename.concat dir "passwd" in
-  let group_path = Filename.concat dir "group" in
-  let passwd =
-    Printf.sprintf
-      "root:x:0:0:root:/root:/bin/sh\nkeeper:x:%d:%d:MASC Keeper:/tmp:/bin/sh\n"
-      uid
-      gid
+let docker_group_file ~gid = Printf.sprintf "root:x:0:\nkeeper:x:%d:\n" gid
+
+(* The files stay apart from every Keeper's tree: a sandbox writes its tree, and
+   Docker looks a mounted file up again by its name at each start of the
+   container. The folder is named by what the two files say, so all containers
+   of one user share it and nothing in it is ever replaced: a running container
+   whose mounted file is replaced loses the file (Docker Desktop on macOS). *)
+let docker_user_identity_dir ~base_path ~uid ~gid =
+  List.fold_left
+    Filename.concat
+    (Common.masc_dir_from_base_path ~base_path)
+    [ Config_dir_resolver.runtime_dirname
+    ; "docker-identity"
+    ; Agent_core_sha256.hex (docker_passwd_file ~uid ~gid ^ docker_group_file ~gid)
+    ]
+;;
+
+let docker_user_identity_mount_args ~base_path ~uid ~gid =
+  let dir = docker_user_identity_dir ~base_path ~uid ~gid in
+  let mount name content =
+    let path = Filename.concat dir name in
+    let mounted = Ok [ "-v"; path ^ ":/etc/" ^ name ^ ":ro" ] in
+    match Fs_compat.create_file_atomic_staged path content with
+    | Ok () | Error { Fs_compat.stage = Fs_compat.After_rename; _ } -> mounted
+    | Error
+        { Fs_compat.stage = Fs_compat.Before_rename
+        ; exception_ = Unix.Unix_error (code, _, _)
+        ; _
+        } when code = Unix.EEXIST -> mounted
+    | Error ({ Fs_compat.stage = Fs_compat.Before_rename; _ } as failure) ->
+      Error
+        (Printf.sprintf
+           "failed to write docker %s file: %s"
+           name
+           (Fs_compat.atomic_replace_failure_to_string failure))
   in
-  let group = Printf.sprintf "root:x:0:\nkeeper:x:%d:\n" gid in
   try
     Fs_compat.mkdir_p dir;
-    match Fs_compat.save_file_atomic passwd_path passwd with
-    | Error err -> Error (Printf.sprintf "failed to write docker passwd file: %s" err)
-    | Ok () ->
-      (match Fs_compat.save_file_atomic group_path group with
-       | Error err -> Error (Printf.sprintf "failed to write docker group file: %s" err)
-       | Ok () ->
-         Ok [ "-v"; passwd_path ^ ":/etc/passwd:ro"; "-v"; group_path ^ ":/etc/group:ro" ])
+    Result.bind
+      (mount "passwd" (docker_passwd_file ~uid ~gid))
+      (fun passwd_mount ->
+         mount "group" (docker_group_file ~gid)
+         |> Result.map (fun group_mount -> passwd_mount @ group_mount))
   with
   | Sys_error err | Unix.Unix_error (_, _, err) ->
     Error (Printf.sprintf "failed to prepare docker user identity: %s" err)

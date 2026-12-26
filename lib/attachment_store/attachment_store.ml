@@ -2356,7 +2356,7 @@ let transform_raster_bytes ~blocking ~raw_bytes ~max_px ~src_raster ~out_raster 
     if Eio_guard.is_eio_fiber () then Eio.Cancel.protect run else run ()
   in
   try
-    let dir = protected_io (fun () -> Filename.temp_dir ~perms:0o700 "masc_raster_" "") in
+    let dir = protected_io (fun () -> Runtime_process_folder.create ~purpose:"raster") in
     let in_file = Filename.concat dir ("src" ^ ext src_raster) in
     let out_file = Filename.concat dir ("view" ^ ext out_raster) in
     Fun.protect ~finally:(fun () -> protected_io (fun () -> Fs_compat.remove_tree dir))
@@ -2453,8 +2453,9 @@ let get_video_poster
        let generate () =
          let in_file, out_file =
            blocking.run_blocking (fun () ->
+             let temp_dir = Runtime_process_folder.temp_dir () in
              let in_file, in_oc =
-               Filename.open_temp_file ~mode:[ Open_binary ] "masc_vid_in_" src_ext
+               Filename.open_temp_file ~temp_dir ~mode:[ Open_binary ] "vid-in-" src_ext
              in
              (try
                 Fun.protect
@@ -2465,7 +2466,7 @@ let get_video_poster
                 remove_temp_quietly in_file;
                 raise exn);
              try
-               let out_file = Filename.temp_file "masc_vid_out_" ".png" in
+               let out_file = Filename.temp_file ~temp_dir "vid-out-" ".png" in
                in_file, out_file
              with
              | exn ->
@@ -2660,13 +2661,14 @@ let resize_png_to_cache_path
         | None ->
           let in_file, out_file =
             blocking.run_blocking (fun () ->
+              let temp_dir = Runtime_process_folder.temp_dir () in
               let in_file, in_oc =
-                Filename.open_temp_file ~mode:[ Open_binary ] "masc_doc_page_in_" ".png"
+                Filename.open_temp_file ~temp_dir ~mode:[ Open_binary ] "doc-page-in-" ".png"
               in
               Fun.protect
                 ~finally:(fun () -> close_out_noerr in_oc)
                 (fun () -> output_string in_oc png_bytes);
-              let out_file = Filename.temp_file "masc_doc_page_out_" ".png" in
+              let out_file = Filename.temp_file ~temp_dir "doc-page-out-" ".png" in
               in_file, out_file)
           in
           let res =

@@ -107,8 +107,10 @@ def inspect_git(path):
         if remaining <= 0:
             return None
         try:
-            return subprocess.run(['git', '-C', path] + list(args), capture_output=True, text=True,
-                                  timeout=remaining)
+            # A name git prints as it is stored need not be UTF-8. It must not
+            # end the probe, which reports the other checkouts too.
+            return subprocess.run(['git', '-C', path] + list(args), capture_output=True,
+                                  encoding='utf-8', errors='replace', timeout=remaining)
         except (subprocess.TimeoutExpired, OSError):
             # No git on the endpoint, or the call ran past the deadline:
             # that field is unavailable, the rest of the row still reports.
@@ -215,7 +217,9 @@ root_entries = sorted(os.listdir(root)) if mode == "layout" else None
 def git_link_at(path):
     try:
         kind = os.lstat(os.path.join(path, '.git')).st_mode
-    except FileNotFoundError:
+    except OSError:
+        # Not there, or in a folder that cannot be searched: listing that
+        # folder says which.
         return None
     if stat.S_ISDIR(kind): return 'directory'
     if stat.S_ISREG(kind): return 'pointer_file'
@@ -252,7 +256,11 @@ else:
             if e in ('.', '..'): continue
             c_full = os.path.join(full, e)
             # lstat never follows directory or .git symlinks out of the tree.
-            kind = os.lstat(c_full).st_mode
+            try:
+                kind = os.lstat(c_full).st_mode
+            except OSError:
+                # Gone since the listing: the Keeper works in this tree.
+                continue
             if stat.S_ISDIR(kind):
                 c_rel = os.path.join(rel, e) if rel else e
                 git_link = git_link_at(c_full)
@@ -260,6 +268,11 @@ else:
                     record_checkout(c_full, c_rel, git_link)
                     if len(checkouts) > checkout_budget:
                         break
+                    continue
+                # A .git that is a link is not a checkout, and still ends the
+                # walk there, as in the host walk: the files of such a
+                # worktree alone can use up the entry budget.
+                if os.path.islink(os.path.join(c_full, '.git')):
                     continue
                 queue.append(c_rel)
 
@@ -510,6 +523,9 @@ let parse_layout_json ~root raw_json =
     in
     Ok { entries; discovery }
 
+(* The probe runs in the Keeper's sandbox, where the Keeper's programs can read
+   its arguments. It compares addresses without their account, so the account
+   is not sent. *)
 let catalog_to_json_arg catalog =
   let repos =
     match catalog with
@@ -521,7 +537,7 @@ let catalog_to_json_arg catalog =
       (fun (r : Repo_manager_types.repository) ->
          `Assoc
            [ "id", `String r.id
-           ; "url", `String (r.url :> string)
+           ; "url", `String (Url_userinfo.redact (r.url :> string))
            ; "default_branch", `String (r.default_branch :> string)
            ])
       repos
@@ -670,9 +686,52 @@ let run_probe ?read_authority ~timeout_sec ~(config : Workspace.config)
         let detail = Printf.sprintf "remote probe stopped %d" signal in
         Error (Keeper_playground_checkouts.Root_unreadable { root; detail })
 
-let discover_and_inspect ~timeout_sec ~config ~meta ~catalog () =
-  run_probe ~timeout_sec ~config ~meta ~catalog ~mode:Inspect
-    ~parse:parse_probe_json ()
+(* A Docker Keeper's tree is a folder of this host, but its checkouts are the
+   Keeper's to configure, and git starts programs that a repository names when
+   it compares work-tree files. So git reads them in a container over that
+   tree, as every other sandbox's git does, and never on this host.
+
+   The walk here reads folder names only. It answers for a tree that holds no
+   checkout without a container, and for a folder that is not there: Docker
+   would make a missing mount source. *)
+let inspect_in_container ~timeout_sec ~config ~(meta : keeper_meta) ~catalog =
+  let root =
+    Keeper_sandbox.host_root_abs_of_meta ~config meta
+    |> Keeper_alerting_path.normalize_path_for_check_stripped
+  in
+  match Keeper_playground_checkouts.discover ~root with
+  | Error error -> Error error
+  | Ok (Keeper_playground_checkouts.Complete []) ->
+    Ok (Ok (Keeper_playground_checkouts.Complete []), [])
+  | Ok
+      ( Keeper_playground_checkouts.Complete (_ :: _)
+      | Keeper_playground_checkouts.Partial _ ) ->
+    let command_argv =
+      probe_argv
+        ~catalog_arg:(catalog_to_json_arg catalog)
+        ~mode:Inspect
+        ~budgets:(budgets ~timeout_sec)
+    in
+    (match
+       Keeper_sandbox_read_backend.run_command_bytes ~config ~meta ~command_argv
+         ~timeout_sec ()
+     with
+     | Error reason ->
+       Error (Keeper_playground_checkouts.Root_probe_unreachable { root; reason })
+     | Ok ((_ : Unix.process_status), stdout) ->
+       parse_probe_json ~root stdout
+       |> Result.map_error (fun detail ->
+         Keeper_playground_checkouts.Root_unreadable { root; detail }))
+;;
+
+let discover_and_inspect ~timeout_sec ~config ~(meta : keeper_meta) ~catalog () =
+  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
+  | Keeper_types_profile_sandbox.Shared_mount ->
+    inspect_in_container ~timeout_sec ~config ~meta ~catalog
+  | Keeper_types_profile_sandbox.Endpoint_owned ->
+    run_probe ~timeout_sec ~config ~meta ~catalog ~mode:Inspect
+      ~parse:parse_probe_json ()
+;;
 
 let discover_layout ?read_authority ~timeout_sec ~config ~meta () =
   run_probe ?read_authority ~timeout_sec ~config ~meta ~catalog:(Ok Repo_store.empty) ~mode:Layout

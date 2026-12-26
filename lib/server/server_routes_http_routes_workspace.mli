@@ -13,6 +13,8 @@ type keeper_tree =
     whose tree is in its sandbox: the children, file, files, search,
     branches, worktrees, log, blame and diff routes read it there, git status
     answers as for a playground (404), and a save is refused.
+    [`RepositoryMissing id] is a registered repository with no folder to open:
+    it is not on disk, or {!Repo_store.git_folder} refuses it.
     [`KeeperUnknown name] is a name no Keeper has, or a Keeper the caller may
     not open: one answer for both, so it does not say which. *)
 type source =
@@ -64,7 +66,7 @@ val classify_keeper_query :
     dashboard IDE repository picker. *)
 val classify_workspace_query :
   project_base:string ->
-  lookup_repository:(string -> string option) ->
+  lookup_repository:(string -> (string, string) result option) ->
   lookup_keeper_tree:(string -> keeper_tree option) ->
   exists_dir:(string -> bool) ->
   repo_param:string option ->
@@ -212,9 +214,10 @@ val host_level :
   base:string -> depth:int -> max_nodes:int -> string -> Yojson.Safe.t list
 
 (** [valid_git_ref s] is [true] iff [s] is a non-empty, ≤256-char string
-    drawn from the conservative ref/SHA charset and not starting with
-    ["-"]. Used to refuse query-string values that could be parsed as
-    git options (e.g. [?base_ref=-L1,9999]). Exposed for unit testing. *)
+    drawn from the conservative ref/SHA charset, not starting with ["-"] and
+    without [".."]. Used to refuse query-string values that could be parsed as
+    git options (e.g. [?base_ref=-L1,9999]) or that name a range. Exposed for
+    unit testing. *)
 val valid_git_ref : string -> bool
 
 module For_testing : sig
@@ -334,14 +337,13 @@ module For_testing_diff : sig
   (** Lowercase hex, 4 to 64 digits. *)
   val valid_commit_hash : string -> bool
 
-  (** [git_args_of_params ~base_ref ~commit ~rel] is the Git argument list the
-      route runs for the optional [base_ref] and [commit] query parameters, or
-      the message of the 400 it answers. [commit] and [base_ref] are exclusive;
-      neither means the working tree against [HEAD]. *)
+  (** [git_args_of_params ~base_ref ~commit] is the Git argument list the route
+      runs for the optional [base_ref] and [commit] query parameters, before
+      the file's path, or the message of the 400 it answers. [commit] and
+      [base_ref] are exclusive; neither means the working tree against [HEAD]. *)
   val git_args_of_params
     :  base_ref:string option
     -> commit:string option
-    -> rel:string
     -> (string list, string) result
 end
 

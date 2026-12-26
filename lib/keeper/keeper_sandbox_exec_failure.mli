@@ -6,13 +6,14 @@ val status_label : Unix.process_status -> string
 
 type docker_output =
   | Read_text of string
-  | Read_bytes of string
+  | Read_bytes of { stdout : string; stderr : string }
 
 val docker_exec_error :
   head_program:string -> status:Unix.process_status -> output:docker_output -> string
 (** Explain a failed command after the caller has applied its accepted exit
-    codes. Binary data contributes only its byte length and digest. Text
-    output keeps the mount-specific log allowance. *)
+    codes. The standard output of a byte read contributes only its length and
+    digest. Text output, and the standard error of a byte read, keep the
+    mount-specific log allowance. *)
 
 val payload_failure_message :
   prefix:string -> status:Unix.process_status -> stderr:string -> string

@@ -542,7 +542,12 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
 - `Edit` and `Write` follow the same rule as on the Keeper's own endpoint: a
   file in the Keeper's folder there is written without approval, and a path
   under that endpoint's `allowed_paths` asks the Gate. The approval names the
-  endpoint, and the approved write runs on that endpoint.
+  endpoint, and the approved write runs on that endpoint. A name whose folder
+  leads out of the Keeper's folder through a symbolic link is refused; in the
+  modes `overwrite` and `append` the refusal names the folder the link leads
+  to. When the name itself is such a link, `overwrite` puts a new file in its
+  place, and `append` and `patch` are refused. A name where a folder, a named
+  pipe or a device stands is refused too.
 
 ### When a keeper is deleted
 

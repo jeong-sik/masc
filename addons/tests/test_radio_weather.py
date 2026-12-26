@@ -294,13 +294,15 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_local_recordings_publish_in_batches_without_mastering_the_intro_again(self):
         report = parse_observations(table(), AT)
-        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        voice = Mock(audio_dir=self.db.audio_dir, synthesize=AsyncMock(return_value=("intro.mp3", 10)))
         primary = self.make_voice(None, report, lambda: True)
         child = Mock(returncode=0, wait=AsyncMock())
         pages = []
 
         async def spawn(*args, **kwargs):
             folder = Path(args[-1])
+            # Not in the temporary folder that a Keeper's commands share.
+            self.assertEqual(folder.parent, self.db.audio_dir)
             jobs = iter(weather_audio._jobs(report))
 
             async def next_line():
@@ -329,7 +331,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_late_or_withdrawn_reading_never_starts_another_batch(self):
         report = parse_observations(table(), AT)
-        voice = Mock(synthesize=AsyncMock(return_value=("intro.mp3", 10)))
+        voice = Mock(audio_dir=self.db.audio_dir, synthesize=AsyncMock(return_value=("intro.mp3", 10)))
         child = Mock(returncode=None, wait=AsyncMock())
         started = asyncio.Event()
 

@@ -138,7 +138,7 @@ let spawn_path client ~command =
 
 let install ~run client =
   try
-    let directory = Filename.temp_dir "masc-official-client-install-" "" in
+    let directory = Runtime_process_folder.create ~purpose:"official-client-install" in
     Eio_guard.protect
       ~finally:(fun () ->
         try Fs_compat.remove_tree directory with
@@ -154,7 +154,11 @@ let install ~run client =
       if info.st_kind <> Unix.S_REG || info.st_uid <> Unix.geteuid () || info.st_size = 0
       then Error "The official installer download was not a regular nonempty file."
       else (
-        let* () = run [shell; path]
+        (* The vendors' scripts unpack what they install, or fetch a second
+           script, in the temporary folder. In the system's one the commands of
+           a Codex Keeper may write. [mktemp] of macOS does not read this
+           variable and takes the system's all the same. *)
+        let* () = run ["env"; "TMPDIR=" ^ directory; shell; path]
           |> Result.map_error (fun _ -> "The vendor installer did not complete. Review its terminal output and retry.") in
         let* located = locate_bare client (name client) |> Result.map_error path_error_message in
         match located with

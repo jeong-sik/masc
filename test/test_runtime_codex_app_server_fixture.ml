@@ -390,12 +390,11 @@ let fixture_account ?account_home () =
   | Error detail -> failwith detail
 ;;
 
-(* The folders a full posture's shell may not read, for a fixture turn. The
-   client never runs a shell here; the argv carries them. *)
+(* The folders a full posture's shell may not read and the HOME its commands
+   have, for a fixture turn. The client never runs a shell here; the argv
+   carries them. *)
 let fixture_full_shell_boundary =
-  { Runtime_codex_config.refused = [ "/fixture/refused" ]
-  ; reopened = [ "/fixture/reopened" ]
-  }
+  { Runtime_codex_config.refused = [ "/fixture/refused" ]; home = "/fixture/home" }
 ;;
 
 let full_shell_boundary_of_posture = function

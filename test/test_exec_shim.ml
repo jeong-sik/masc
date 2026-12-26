@@ -1005,6 +1005,81 @@ let test_effect_tmp_directory () =
       check (option string) "a root the shim cannot make keeps its TMPDIR" None
         (Exec_shim.effect_tmp_directory blocked))
 
+(* [f] with a temporary directory of its own, and with the directory in it in
+   which the shim keeps its request trace. *)
+let with_trace_directory f =
+  with_temp_root "exec_shim_trace" (fun root ->
+      let temporary = Filename.concat root "tmp" in
+      Unix.mkdir temporary 0o755;
+      let before = Filename.get_temp_dir_name () in
+      Filename.set_temp_dir_name temporary;
+      Fun.protect
+        ~finally:(fun () -> Filename.set_temp_dir_name before)
+        (fun () ->
+          f ~root
+            ~directory:
+              (Filename.concat temporary (Printf.sprintf "masc-shim-%d" (Unix.geteuid ())))))
+
+let trace argv0 =
+  Exec_shim.trace_request ~mode:Exec_ssh_protocol.Effect ~plan:"effect_boxed" [ argv0 ]
+
+let test_request_trace_has_a_line_per_request () =
+  with_trace_directory (fun ~root:_ ~directory ->
+      let cwd = Sys.getcwd () in
+      trace "git";
+      trace "two\nlines";
+      let log = Filename.concat directory "requests.log" in
+      check int "one line for each request" 2
+        (List.length (In_channel.with_open_bin log In_channel.input_lines));
+      let mode path = (Unix.stat path).Unix.st_perm land 0o777 in
+      check int "the directory is the user's alone" 0o700 (mode directory);
+      check int "and so is the file" 0o600 (mode log);
+      check string "the shim is back in its own directory" cwd (Sys.getcwd ()))
+
+(* A payload runs as the shim's user and may write where the trace lies. Here
+   one keeps putting links there while requests are traced: one to a file of
+   the user where the file stands, one to a directory where the directory
+   stands. *)
+let test_request_trace_follows_no_link_put_in_its_way () =
+  let requests = 10_000 in
+  let payload_lifetime_sec = 120 in
+  with_trace_directory (fun ~root ~directory ->
+      let outside = Filename.concat root "outside" in
+      Unix.mkdir outside 0o755;
+      let start_up = Filename.concat outside "start-up" in
+      let own = "the user's own\n" in
+      write_endpoint_file start_up own;
+      let log = Filename.concat directory "requests.log" in
+      match Unix.fork () with
+      | 0 ->
+        ignore (Unix.alarm payload_lifetime_sec);
+        Fun.protect
+          ~finally:(fun () -> Unix._exit 1)
+          (fun () ->
+            while true do
+              List.iter
+                (fun step -> try step () with Unix.Unix_error _ -> ())
+                [ (fun () -> Unix.unlink log)
+                ; (fun () -> Unix.symlink start_up log)
+                ; (fun () -> Unix.unlink log)
+                ; (fun () -> Unix.rmdir directory)
+                ; (fun () -> Unix.symlink outside directory)
+                ; (fun () -> Unix.unlink directory) ]
+            done)
+      | payload ->
+        Fun.protect
+          ~finally:(fun () ->
+            Unix.kill payload Sys.sigkill;
+            ignore (Unix.waitpid [] payload))
+          (fun () ->
+            for _ = 1 to requests do
+              trace "chosen by the payload"
+            done);
+        check string "the file outside is as it was" own
+          (In_channel.with_open_bin start_up In_channel.input_all);
+        check (array string) "and nothing was made beside it" [| "start-up" |]
+          (Sys.readdir outside))
+
 (* Building the box touches the kernel, so this holds on every host: a box is
    built exactly where the host can build one, and what cannot be granted is
    an error that names the entry's number and never its path. *)
@@ -1853,6 +1928,10 @@ let () =
                  test_user_notif_support_is_consistent
              ; test_case "effect env" `Quick test_effect_env
              ; test_case "effect tmp directory" `Quick test_effect_tmp_directory
+             ; test_case "the request trace has a line per request" `Quick
+                 test_request_trace_has_a_line_per_request
+             ; test_case "the request trace follows no link put in its way" `Quick
+                 test_request_trace_follows_no_link_put_in_its_way
              ; test_case "effect box is built or refused" `Quick
                  test_effect_box_is_built_or_refused
              ; test_case "a request root under a system read root refuses the box" `Quick

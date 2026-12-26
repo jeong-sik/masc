@@ -93,6 +93,18 @@ let test_roundtrip_without_an_editor_is_not_a_cancel () =
         "editor-unavailable" (outcome result))
 ;;
 
+(* The text comes back through the file, so a Keeper's command that reached the
+   file could change what the operator submits. *)
+let test_the_file_lies_where_no_keeper_writes () =
+  with_editor (Some {|sh -c 'dirname "$0" > "$0"'|}) (fun () ->
+      let result =
+        Masc_cli_editor.roundtrip ~restore:Fun.id ~reenter:Fun.id "text"
+      in
+      check string "the editor is given a file in this process's own folder"
+        ("ok:" ^ Runtime_process_folder.temp_dir () ^ "\n")
+        (outcome result))
+;;
+
 let () =
   run
     "tui_editor"
@@ -103,6 +115,8 @@ let () =
             test_editor_command_empty_editor_falls_back_to_none
         ; test_case "exit 0 hands the bytes back in order" `Quick
             test_roundtrip_exit_zero_hands_bytes_back
+        ; test_case "the file lies where no Keeper writes" `Quick
+            test_the_file_lies_where_no_keeper_writes
         ; test_case "non-zero exit is a cancel" `Quick
             test_roundtrip_nonzero_exit_is_a_cancel
         ; test_case "a missing command is not a cancel" `Quick

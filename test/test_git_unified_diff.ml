@@ -17,8 +17,40 @@ let row_label = function
   | D.Added { new_line; text } -> Printf.sprintf "add %d %s" new_line text
   | D.Deleted { old_line; text } -> Printf.sprintf "del %d %s" old_line text
 
+let listed name = ":100644 100644 1111111 2222222 M\t" ^ name
+
+(* The patch of the file [x] with these lines. *)
+let patch_of lines =
+  match D.patch_of_file ~path:"x" (listed "x" :: lines) with
+  | Ok (Some patch) -> patch
+  | Ok None | Error _ -> fail "the patch of one file expected"
+
+(* Git answers for a folder too, and only its list of changed files shows it. *)
+let test_a_patch_is_of_the_asked_file () =
+  let read path lines =
+    match D.patch_of_file ~path lines with
+    | Ok (Some _) -> "its patch"
+    | Ok None -> "no change"
+    | Error D.Not_one_file -> "not one file"
+    | Error (D.Malformed _) -> "malformed"
+  in
+  List.iter
+    (fun (label, path, lines, expected) -> check string label expected (read path lines))
+    [ "the file", "lib/a.ml", [ listed "lib/a.ml"; "diff --git a/lib/a.ml b/lib/a.ml" ], "its patch"
+    ; "a folder", "lib", [ listed "lib/a.ml"; "diff --git a/lib/a.ml b/lib/a.ml" ], "not one file"
+    ; ( "a folder with its slash", "lib/", [ listed "lib/a.ml"; "diff --git a/lib/a.ml b/lib/a.ml" ]
+      , "not one file" )
+    ; ( "a file that became a folder", "lib", [ listed "lib"; listed "lib/a.ml"; "diff --git a/lib b/lib" ]
+      , "not one file" )
+    ; ( "a decomposed name, answered composed", "\u{1112}\u{1161}\u{11ab}.txt"
+      , [ listed {|"\355\225\234.txt"|}; {|diff --git "a/\355\225\234.txt" "b/\355\225\234.txt"|} ]
+      , "its patch" )
+    ; "lines without the list", "lib/a.ml", [ "contents" ], "malformed"
+    ; "nothing", "lib/a.ml", [], "no change"
+    ]
+
 let parse_ok lines =
-  match D.parse lines with
+  match D.parse (patch_of lines) with
   | Ok rows -> List.map row_label rows
   | Error e -> fail e
 
@@ -45,7 +77,7 @@ let test_no_newline_marker_is_not_a_row () =
     (parse_ok [ "@@ -1 +1 @@"; "-a"; "\\ No newline at end of file"; "+b";
                 "\\ No newline at end of file" ])
 
-let is_error lines = match D.parse lines with Ok _ -> false | Error _ -> true
+let is_error lines = match D.parse (patch_of lines) with Ok _ -> false | Error _ -> true
 
 let test_malformed_input_is_an_error () =
   check bool "malformed header" true (is_error [ "@@ -x +1 @@"; "+a" ]);
@@ -59,7 +91,7 @@ let test_malformed_input_is_an_error () =
 
 let test_json_kinds () =
   let json =
-    match D.parse [ "@@ -1 +1 @@ f"; "-a"; "+b" ] with
+    match D.parse (patch_of [ "@@ -1 +1 @@ f"; "-a"; "+b" ]) with
     | Ok rows -> List.map D.row_to_json rows
     | Error e -> fail e
   in
@@ -73,7 +105,7 @@ let test_file_headers_without_hunks () =
   let check_change name lines expected =
     let lines = header :: lines in
     check (list string) name [] (parse_ok lines);
-    let encoded = Option.map D.no_hunk_change_to_json (D.classify_no_hunk_change lines) in
+    let encoded = Option.map D.no_hunk_change_to_json (D.classify_no_hunk_change (patch_of lines)) in
     check (option string) name (Option.map Yojson.Safe.to_string expected)
       (Option.map Yojson.Safe.to_string encoded)
   in
@@ -96,7 +128,8 @@ let test_file_headers_without_hunks () =
 let () =
   run "git_unified_diff"
     [ ( "parse",
-        [ test_case "two hunks" `Quick test_two_hunks_keep_headers_and_coordinates;
+        [ test_case "the asked file" `Quick test_a_patch_is_of_the_asked_file;
+          test_case "two hunks" `Quick test_two_hunks_keep_headers_and_coordinates;
           test_case "deleted -- line" `Quick test_a_deleted_dash_dash_line_is_a_deletion;
           test_case "added ++ line" `Quick test_an_added_plus_plus_line_is_an_addition;
           test_case "no newline marker" `Quick test_no_newline_marker_is_not_a_row;

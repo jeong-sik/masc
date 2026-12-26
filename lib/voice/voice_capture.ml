@@ -65,8 +65,9 @@ let with_noise_reduced_audio ~audio_file ~f =
      removed when [f] returns, whatever it returns. The old shape handed the
      reduced file to its caller and nobody removed it — every noise-reduced
      capture left a masc_nr_*.wav behind forever. *)
-  let profile = Filename.temp_file "masc_nr_" ".prof" in
-  let reduced = Filename.temp_file "masc_nr_" ".wav" in
+  let temp_dir = Runtime_process_folder.temp_dir () in
+  let profile = Filename.temp_file ~temp_dir "masc_nr_" ".prof" in
+  let reduced = Filename.temp_file ~temp_dir "masc_nr_" ".wav" in
   let cleanup () =
     List.iter (fun p -> try Sys.remove p with Sys_error _ -> ()) [ profile; reduced ]
   in
@@ -462,7 +463,8 @@ let record_and_transcribe
      that exists and does not parse names its reason. *)
   let* capture = capture_config () in
   let audio_file =
-    Filename.temp_file (Printf.sprintf "masc_stt_%s_" (safe_agent_id agent_id)) ".wav"
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ())
+      (Printf.sprintf "masc_stt_%s_" (safe_agent_id agent_id)) ".wav"
   in
   (* Pinned rather than left to sox, which chooses 32-bit when it is not told.
      The reader that measures this file decodes 16-bit, and a mismatch is not

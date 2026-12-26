@@ -15,14 +15,13 @@ import {
   taskHistoryDisclosure,
   toggleTaskHistory,
 } from '../../test-support/task-history'
-import { TaskHistorySection } from './task-history-section'
+import { TASK_HISTORY_ACTION, TaskHistorySection } from './task-history-section'
 
 // The way through the tab (open, next page, another Task) is in work.test.ts.
 // Here are the answers without a history, and reads that fail.
 
 const TASK = 'task-7'
-const REREAD = '처음부터 다시 불러오기'
-const MORE = '이전 이력 더 불러오기'
+const { reread: REREAD, more: MORE } = TASK_HISTORY_ACTION
 const NO_HISTORY = '기록된 이력이 없습니다.'
 
 const step = (n: number) => ({ older: n, event: { type: `step-${n}` } })
@@ -66,8 +65,7 @@ function drawSection(answers: readonly (Response | Promise<Response>)[]) {
     summary: () => disclosure().querySelector('summary')!.textContent ?? '',
     alerts: () => within(disclosure()).queryAllByRole('alert').map((alert) => alert.textContent ?? ''),
     says: (text: string) => within(disclosure()).queryByText(text) !== null,
-    /** The first button of that name: the one above the events, when a notice repeats it. */
-    button: (name: string) => within(disclosure()).getAllByRole<HTMLButtonElement>('button', { name })[0]!,
+    button: (name: string) => within(disclosure()).getByRole<HTMLButtonElement>('button', { name }),
   }
 }
 type DrawnSection = ReturnType<typeof drawSection>

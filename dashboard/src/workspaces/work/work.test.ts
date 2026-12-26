@@ -79,6 +79,7 @@ import {
   taskHistoryDisclosure,
   toggleTaskHistory,
 } from '../../test-support/task-history'
+import { TASK_HISTORY_ACTION } from './task-history-section'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -1773,8 +1774,7 @@ describe('workspaces/work', () => {
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
-    const historyButton = (name: string) => [...taskHistoryDisclosure(container).querySelectorAll<HTMLButtonElement>('button')]
-      .filter((button) => button.textContent?.trim() === name)
+    const history = () => within(taskHistoryDisclosure(container))
     const loadedCount = () => /\d+/.exec(taskHistoryDisclosure(container).querySelector('summary')!.textContent ?? '')?.[0]
 
     render(
@@ -1791,7 +1791,7 @@ describe('workspaces/work', () => {
     expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2'])
     expect(loadedCount()).toBe('2')
 
-    historyButton('이전 이력 더 불러오기')[0]!.click()
+    fireEvent.click(history().getByRole('button', { name: TASK_HISTORY_ACTION.more }))
     await flushUi()
     expect(historyReads[1]).toEqual({
       op: 'TaskHistorySectionNextPageQuery',
@@ -1800,13 +1800,13 @@ describe('workspaces/work', () => {
     expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
     expect(loadedCount()).toBe('3')
 
-    expect(historyButton('이전 이력 더 불러오기')).toEqual([])
+    expect(history().queryByRole('button', { name: TASK_HISTORY_ACTION.more })).toBeNull()
 
-    historyButton('처음부터 다시 읽기')[0]!.click()
+    fireEvent.click(history().getByRole('button', { name: TASK_HISTORY_ACTION.reread }))
     await flushUi()
     expect(historyReads[2]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
     expect(shownTaskHistory(container)).toEqual(['step-4', 'step-3'])
-    expect(historyButton('이전 이력 더 불러오기')).toHaveLength(1)
+    expect(history().getByRole('button', { name: TASK_HISTORY_ACTION.more })).not.toBeNull()
 
     // Another Task starts closed and unread.
     ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]

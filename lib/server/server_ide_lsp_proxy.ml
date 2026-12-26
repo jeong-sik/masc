@@ -47,6 +47,7 @@ type resolved_lang =
 type document_request_error =
   | Missing_document_uri
   | Document_uri_outside_workspace
+  | Document_in_a_keepers_folder
 
 type resolved_document_request =
   { uri : string
@@ -185,8 +186,8 @@ let lsp_method_classification = Lsp_method_catalog.classification
 
 (* Who fixes the workspace tree document paths are relative to. The
    connection URL declares it when it names an IDE scope ([codebase]) or a
-   workspace ([repo_id]/[keeper]); only a connection that declared neither
-   lets the client's [rootUri] choose. *)
+   repository ([repo_id]); only a connection that declared neither lets the
+   client's [rootUri] choose. *)
 type anchor_authority =
   | Anchor_declared
   | Anchor_from_root_uri
@@ -230,7 +231,7 @@ let anchor_authority_of_source ~scope source =
   | `RepositoryMissing repo_id, _ ->
     refuse
       Server_refusal.Code.(Repository Repository_missing)
-      ("Repository has no local checkout: " ^ repo_id)
+      ("Repository has no local checkout to open: " ^ repo_id)
   | `KeeperUnknown name, _ ->
     refuse Server_refusal.Code.(Ide Keeper_unknown) ("Unknown keeper: " ^ name)
   | `PlaygroundMissing name, _ ->
@@ -238,13 +239,20 @@ let anchor_authority_of_source ~scope source =
       Server_refusal.Code.(Ide Playground_missing)
       ("Keeper playground directory is missing: " ^ name)
   | `Sandbox name, _ ->
-    (* A language server on this host would read the empty host playground;
-       a Keeper's server runs in its sandbox, asked through
-       /api/v1/lsp/question (#57136). *)
+    (* An endpoint Keeper's language server runs in its sandbox, asked through
+       /api/v1/lsp/question. One on this host would read an empty folder
+       (#57136). *)
     refuse
       Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
-      ("Keeper " ^ name ^ " keeps its tree in its sandbox; ask its language server through /api/v1/lsp/question")
-  | (`Repository _ | `Playground _), _ | `Project, Some _ -> Ok Anchor_declared
+      ("Keeper " ^ name ^ " has its language server in its sandbox; ask it through /api/v1/lsp/question")
+  | `Playground name, _ ->
+    (* A Docker Keeper has none: /api/v1/lsp/question refuses it too, since no
+       server runs in its container. *)
+    refuse
+      Server_refusal.Code.(Ide Keeper_language_server_not_run)
+      ("Keeper " ^ name
+       ^ " has no language server: a server runs code from the folder it opens, and the Keeper's sandbox writes that folder")
+  | `Repository _, _ | `Project, Some _ -> Ok Anchor_declared
   | `Project, None -> Ok Anchor_from_root_uri
 ;;
 
@@ -690,32 +698,32 @@ let document_address_of_uri uri =
   | None -> Workspace_relative
 ;;
 
-(** Resolve a document URI to a path relative to [base], or [None] when it
-    names nothing inside [base]. Every accepted spelling goes through the
-    same Fpath normalization and [fpath_within] containment, which also
-    rejects traversal introduced by percent-decoded separators such as
-    [%2F..]. *)
-let resolve_relative ~base uri =
-  let contained candidate =
-    match fpath_within ~base candidate with
-    | Some _ ->
-      Option.map relative_to_string (physical_relative_within ~base candidate)
-    | None -> None
-  in
+(* The absolute path a document URI names, its links not followed. A relative
+   one is joined onto the root, and an absolute path replaces the root in the
+   join. *)
+let named_path ~base uri =
   match document_address_of_uri uri with
   | Foreign_scheme -> None
   | File_uri ->
     (match Fpath.of_string (path_of_file_uri uri) with
-     | Ok full when Fpath.is_abs full -> contained (Fpath.to_string full)
+     | Ok full when Fpath.is_abs full -> Some (Fpath.to_string full)
      | Ok _ | Error _ -> None)
   | Workspace_relative ->
-    (* Joined onto the root, then normalized by [fpath_within]: a parent
-       segment that climbs out of the root is rejected like any other
-       escape, and an absolute path (which replaces the root in the join)
-       is held to the same containment. *)
     (match Fpath.of_string base, Fpath.of_string uri with
-     | Ok root, Ok path -> contained (Fpath.to_string (Fpath.append root path))
+     | Ok root, Ok path -> Some (Fpath.to_string (Fpath.append root path))
      | Ok _, Error _ | Error _, _ -> None)
+;;
+
+(** Resolve a document URI to a path relative to [base], or [None] when it
+    names nothing inside [base]. Every accepted spelling goes through the
+    same Fpath normalization and [fpath_within] containment: a parent segment
+    that climbs out of the root is rejected like any other escape, and so is
+    traversal introduced by percent-decoded separators such as [%2F..]. *)
+let resolve_relative ~base uri =
+  match named_path ~base uri with
+  | Some candidate when Option.is_some (fpath_within ~base candidate) ->
+    Option.map relative_to_string (physical_relative_within ~base candidate)
+  | Some _ | None -> None
 ;;
 
 let resolve_lang relative =
@@ -779,13 +787,59 @@ let extract_line params =
   | _ -> None
 ;;
 
-let resolve_document_request ~anchor params =
+(* Linux follows this many links in one path, and macOS fewer. *)
+let links_in_one_path = 40
+
+(* A language server runs code of the tree it reads: build scripts, plugins,
+   configuration. It is given a document's address as the client wrote it, and
+   looks for a project in the folders on the way. A sandbox writes its Keeper's
+   folder, so no server on this host opens a document there, nor one whose
+   address leads through there, whichever root the connection has (RFC
+   keeper-lsp-runs-inside-the-sandbox D6). A place that cannot be resolved is
+   not known to lie elsewhere. *)
+let through_a_keepers_folder ~base_path path =
+  match physical_path_allow_missing (Filename.concat base_path Playground_paths.all_playgrounds_prefix) with
+  | None -> true
+  | Some folders ->
+    let in_folders real = Option.is_some (fpath_within ~base:folders real) in
+    (* Takes one name after another, as the system does: [dir] is a real folder
+       outside the Keepers', and [names] is what is left. Where a whole link
+       ends says too little. It may lead to a link in a Keeper's folder, and
+       that one out again. *)
+    let rec enters ~links dir = function
+      | [] -> false
+      | ("" | ".") :: names -> enters ~links dir names
+      | ".." :: names -> enters ~links (Filename.dirname dir) names
+      | name :: names ->
+        let place = Filename.concat dir name in
+        (match Unix.readlink place with
+         | target ->
+           let from = if Filename.is_relative target then dir else Filename.dir_sep in
+           links = 0
+           || enters ~links:(links - 1) from (String.split_on_char '/' target @ names)
+         | exception Unix.Unix_error ((Unix.EINVAL | Unix.ENOENT), _, _) ->
+           (match physical_path_allow_missing place with
+            | None -> true
+            | Some real -> in_folders real || enters ~links real names)
+         | exception Unix.Unix_error _ -> true)
+    in
+    (match physical_path_allow_missing path with
+     | None -> true
+     (* No link on the way. *)
+     | Some real when String.equal real path -> in_folders real
+     | Some _ ->
+       enters ~links:links_in_one_path Filename.dir_sep (String.split_on_char '/' path))
+;;
+
+let resolve_document_request ~base_path ~anchor params =
   match extract_uri params with
   | None -> Error Missing_document_uri
   | Some uri ->
-    (match resolve_relative ~base:anchor uri with
-     | None -> Error Document_uri_outside_workspace
-     | Some relative_path ->
+    (match named_path ~base:anchor uri, resolve_relative ~base:anchor uri with
+     | None, _ | _, None -> Error Document_uri_outside_workspace
+     | Some named, Some _ when through_a_keepers_folder ~base_path named ->
+       Error Document_in_a_keepers_folder
+     | Some _, Some relative_path ->
        let line =
          match extract_line params with
          | Some line when line >= 0 -> Some line
@@ -947,7 +1001,7 @@ let forward_notification cs lang_id method_ params =
 
 let forward_document_sync_notification cs method_ params =
   let wire_method = lsp_method_to_string method_ in
-  match resolve_document_request ~anchor:(document_root cs) params with
+  match resolve_document_request ~base_path:cs.base_path ~anchor:(document_root cs) params with
   | Error _ -> ()
   | Ok request ->
     (match request.language with
@@ -1045,15 +1099,21 @@ let reject_document_outside_workspace cs id =
   send_error cs id Mcp_error_code.(to_wire_code Invalid_params) "Path is outside the workspace"
 ;;
 
+let reject_document_in_a_keepers_folder cs id =
+  send_error cs id Mcp_error_code.(to_wire_code Invalid_params)
+    "No language server on this host opens a file in a Keeper's folder"
+;;
+
 (* The textDocument methods below answer empty instead of erroring while the
    language server for the file is unavailable or the file has no server: a
    JSON-RPC error on hover reads to the client as a broken connection, while
    an empty hover is a quiet line. The degradation is still recorded per
    language for [masc/lspStatus]. [empty] is the method's own empty result. *)
 let relay_or_empty cs ~method_ ~(empty : Yojson.Safe.t) params id =
-  match resolve_document_request ~anchor:(document_root cs) params with
+  match resolve_document_request ~base_path:cs.base_path ~anchor:(document_root cs) params with
   | Error Missing_document_uri -> send_response cs id empty
   | Error Document_uri_outside_workspace -> reject_document_outside_workspace cs id
+  | Error Document_in_a_keepers_folder -> reject_document_in_a_keepers_folder cs id
   | Ok request ->
     (match request.language with
      | Unknown_lang -> send_response cs id empty
@@ -1142,13 +1202,15 @@ let dispatch_fields cs fields =
                Mcp_error_code.(to_wire_code Method_not_found)
                ("Read-only LSP proxy: unknown method not permitted: " ^ unknown)
            | Forward_read_only ->
-             (match resolve_document_request ~anchor:(document_root cs) params with
+             (match resolve_document_request ~base_path:cs.base_path ~anchor:(document_root cs) params with
               | Error Missing_document_uri ->
                 send_error cs n
                   Mcp_error_code.(to_wire_code Method_not_found)
                   ("Unhandled method: " ^ method_str)
               | Error Document_uri_outside_workspace ->
                 reject_document_outside_workspace cs n
+              | Error Document_in_a_keepers_folder ->
+                reject_document_in_a_keepers_folder cs n
               | Ok request ->
                 (match request.language with
                  | Known_lang lang_id ->
@@ -1368,6 +1430,7 @@ module For_testing = struct
   type nonrec document_request_error = document_request_error =
     | Missing_document_uri
     | Document_uri_outside_workspace
+    | Document_in_a_keepers_folder
 
   type nonrec resolved_document_request = resolved_document_request =
     { uri : string

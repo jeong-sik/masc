@@ -407,20 +407,28 @@ Qed.
 
 (** ---- The hours an operator or presenter may read ---- *)
 
-Inductive access (limits : Type) :=
+Inductive access (limits query : Type) :=
 | Counting_off
-| Unknown_channel
-| Show (settings : limits).
+| Invalid_values (why : string)
+| Unknown_channel (asked : query)
+| Show (settings : limits) (asked : query).
 
-Arguments Counting_off {limits}.
-Arguments Unknown_channel {limits}.
-Arguments Show {limits} _.
+Arguments Counting_off {limits query}.
+Arguments Invalid_values {limits query} _.
+Arguments Unknown_channel {limits query} _.
+Arguments Show {limits query} _ _.
 
-Definition report {limits : Type} (counting : option limits) (known : bool)
-  : access limits :=
+(** The worker has already checked the field names. A station which
+    does not count receivers never asks for the values of those fields. *)
+Definition report {limits query : Type} (counting : option limits)
+  (read : unit -> query + string) (known : query -> bool) : access limits query :=
   match counting with
   | None => Counting_off
-  | Some settings => if known then Show settings else Unknown_channel
+  | Some settings =>
+      match read tt with
+      | inl asked => if known asked then Show settings asked else Unknown_channel asked
+      | inr why => Invalid_values why
+      end
   end.
 
 Definition includes (requested : option string) (channel : string) : bool :=
@@ -429,14 +437,31 @@ Definition includes (requested : option string) (channel : string) : bool :=
   | None => true
   end.
 
-Theorem only_a_counted_station_can_be_read :
-  forall (limits : Type) counting known (settings : limits),
-    report counting known = Show settings ->
-    counting = Some settings /\ known = true.
+Theorem counting_off_precedes_the_values :
+  forall (limits query : Type) read known,
+    @report limits query None read known = Counting_off.
+Proof. reflexivity. Qed.
+
+Theorem invalid_values_precede_channel_lookup :
+  forall (limits query : Type) settings read known why,
+    read tt = inr why ->
+    @report limits query (Some settings) read known = Invalid_values why.
 Proof.
-  intros limits [given|] known settings E; [|discriminate E].
-  destruct known; [|discriminate E]. cbn [report] in E.
-  injection E as E. subst. split; reflexivity.
+  intros limits query settings read known why E.
+  cbn [report]. rewrite E. reflexivity.
+Qed.
+
+Theorem only_a_counted_station_can_be_read :
+  forall (limits query : Type) counting read known settings asked,
+    @report limits query counting read known = Show settings asked ->
+    counting = Some settings /\ read tt = inl asked /\ known asked = true.
+Proof.
+  intros limits query [given|] read known settings asked E; [|discriminate E].
+  cbn [report] in E.
+  destruct (read tt) as [q|why] eqn:input; [|discriminate E].
+  destruct (known q) eqn:channel; [|discriminate E].
+  injection E as Es Eq. subst settings. subst asked.
+  repeat split; assumption.
 Qed.
 
 Theorem no_other_channel_is_shown :

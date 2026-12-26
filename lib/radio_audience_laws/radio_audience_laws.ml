@@ -124,16 +124,23 @@ let counts_from gone now = function
 let due =
   (<=)
 
-type 'limits access =
+type ('limits, 'query) access =
 | Counting_off
-| Unknown_channel
-| Show of 'limits
+| Invalid_values of string
+| Unknown_channel of 'query
+| Show of 'limits * 'query
 
-(** val report : 'a1 option -> bool -> 'a1 access **)
+(** val report :
+    'a1 option -> (unit -> ('a2, string) result) -> ('a2 -> bool) -> ('a1,
+    'a2) access **)
 
-let report counting known =
+let report counting read known =
   match counting with
-  | Some settings -> if known then Show settings else Unknown_channel
+  | Some settings ->
+    (match read () with
+     | Ok asked ->
+       if known asked then Show (settings, asked) else Unknown_channel asked
+     | Error why -> Invalid_values why)
   | None -> Counting_off
 
 (** val includes : string option -> string -> bool **)
@@ -147,8 +154,9 @@ let includes requested channel =
 
 let first_hour width current hours =
   (fun a b -> if a <= b then 0 else a - b) current
-    (( * ) ((fun a b -> if a <= b then 0 else a - b) hours (Stdlib.Int.succ
-      0)) width)
+    (( * )
+      ((fun a b -> if a <= b then 0 else a - b) hours (Stdlib.Int.succ 0))
+      width)
 
 (** val complete : int -> int -> int -> bool **)
 

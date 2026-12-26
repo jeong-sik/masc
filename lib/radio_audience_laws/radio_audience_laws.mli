@@ -44,12 +44,15 @@ val counts_from : int -> int -> int option -> int
 
 val due : int -> int -> bool
 
-type 'limits access =
+type ('limits, 'query) access =
 | Counting_off
-| Unknown_channel
-| Show of 'limits
+| Invalid_values of string
+| Unknown_channel of 'query
+| Show of 'limits * 'query
 
-val report : 'a1 option -> bool -> 'a1 access
+val report :
+  'a1 option -> (unit -> ('a2, string) result) -> ('a2 -> bool) -> ('a1, 'a2)
+  access
 
 val includes : string option -> string -> bool
 

@@ -13,6 +13,8 @@ Print Assumptions an_hour_gets_the_time_in_it.
 Print Assumptions another_hour_gets_nothing.
 Print Assumptions the_average_is_between_the_lowest_and_the_highest.
 Print Assumptions the_count_waits_only_for_every_receiver.
+Print Assumptions counting_off_precedes_the_values.
+Print Assumptions invalid_values_precede_channel_lookup.
 Print Assumptions only_a_counted_station_can_be_read.
 Print Assumptions no_other_channel_is_shown.
 Print Assumptions one_hour_means_the_current_hour.

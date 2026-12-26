@@ -5,6 +5,7 @@
 From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
 From MascRadioAudience Require Import RadioAudienceLaws.
 
+Extract Inductive sum => "result" [ "Ok" "Error" ].
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n <= 0 then z () else s (n - 1))".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".

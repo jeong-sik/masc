@@ -8,8 +8,10 @@ type trouble =
 type request
 
 val request : Yojson.Safe.t -> (request, trouble) result
-(** [hours] includes the current hour, defaults to 24 and ranges from 1 to
-    168. [channel] selects the per-channel detail, never the station total. *)
+(** Check the object and its field names. [answer] reads the values only
+    at a station that counts listeners. [hours] includes the current hour,
+    defaults to 24 and ranges from 1 to 168. [channel] selects the
+    per-channel detail, never the station total. *)
 
 val answer :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_store_audience.t -> now:float ->

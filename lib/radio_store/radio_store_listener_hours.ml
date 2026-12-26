@@ -1,6 +1,7 @@
 module Audience = Radio_store_audience
 module Config = Radio_station.Config
 module Date = Radio_store_date
+module Fields = Radio_store_fields
 module Hours = Map.Make (Int)
 module Instant = Radio_store_instant
 module Laws = Radio_audience_laws
@@ -14,9 +15,18 @@ type trouble =
   | Refused of { code : string; reason : string }
   | Failed of string
 
-type request = { hours : int; channel : string option }
+type request = Fields.fields
+type window = { hours : int; channel : string option }
 
-let parsed fields =
+let request value =
+  let check code = Result.map_error (fun reason -> Refused { code; reason }) in
+  let* fields = check "invalid_input" (Fields.as_object Result.ok "radio_listeners" value) in
+  let+ () = check "invalid_fields" (Fields.only [ "hours"; "channel" ] fields) in
+  fields
+
+let parsed values () =
+  let* document = Table.of_json (`Assoc values) in
+  let* fields = Table.table "radio_listeners" document in
   let* hours = Table.whole ~least:1 ~most:168 ~default:24 fields "hours" in
   let name value =
     if Json.is_blank value || String.contains value '\000' || List.compare_length_with (Text.scalars value) 64 > 0
@@ -24,12 +34,6 @@ let parsed fields =
     else Ok value in
   let+ channel = Table.given name fields "channel" in
   { hours; channel }
-
-let request value =
-  let check code = Result.map_error (fun reason -> Refused { code; reason }) in
-  let* fields = check "invalid_input" (Result.bind (Table.of_json value) (Table.table "radio_listeners")) in
-  let* () = check "invalid_fields" (Table.only [ "hours"; "channel" ] fields) in
-  check "invalid_input" (parsed fields)
 
 let width = Audience.seconds_in_an_hour
 
@@ -76,17 +80,18 @@ let page (limits : Config.listener_limits) (counts : Audience.counts) omitted ho
   `Assoc ([ "sample_seconds", `Int limits.period; "now", listening; "hours", `List hours ] @ left)
 
 let answer db (station : Config.t) audience ~now ~fits request =
-  let known = match request.channel with
+  let known window = match window.channel with
     | None -> true
     | Some name -> List.exists (fun (ch : Config.channel) -> String.equal ch.id name) station.channels in
-  match Laws.report station.listener_counts known with
+  match Laws.report station.listener_counts (parsed request) known with
   | Counting_off -> Error (Refused { code = "listener_counts_off"; reason = "This station does not count listeners" })
-  | Unknown_channel ->
+  | Invalid_values reason -> Error (Refused { code = "invalid_input"; reason })
+  | Unknown_channel request ->
     let reason = match request.channel with
       | Some name when Result.is_ok (Text.slug name) -> "Unknown channel: " ^ name
       | None | Some _ -> "Invalid channel: use lowercase letters, digits, and hyphens" in
     Error (Refused { code = "refused"; reason })
-  | Show limits ->
+  | Show (limits, request) ->
     let last = Audience.hour_start now in
     let first = Laws.first_hour width last request.hours in
     let counts = Audience.counts ~limits ~now audience in

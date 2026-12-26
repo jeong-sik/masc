@@ -22,10 +22,11 @@ from inputs import Refusal, fields  # noqa: E402
 from listener_tally import SECONDS_PER_HOUR as HOUR  # noqa: E402
 from models import StationConfig  # noqa: E402
 import radio_mcp  # noqa: E402
+from radio_tools import TOOL_SPECS  # noqa: E402
+from station_status import listeners_payload  # noqa: E402
 import test_radio_audience_in_ocaml as audience  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from store import RadioStore  # noqa: E402
-from worker import RadioWorker, TOOL_SPECS  # noqa: E402
 
 type Step = audience.Step
 type Fields = dict[str, object]
@@ -80,12 +81,11 @@ class ListenerHoursInOcaml(unittest.TestCase):
         self.assertEqual(records.ask(self.ours, commands), [{"ok": 1} for _ in commands])
 
     def python(self, args: Fields) -> dict:
-        worker = SimpleNamespace(air=SimpleNamespace(clock=lambda: self.when),
-                                 config=SimpleNamespace(station=self.config),
-                                 store=SimpleNamespace(listeners=self.station.tally))
+        air = SimpleNamespace(clock=lambda: self.when, config=SimpleNamespace(station=self.config),
+                              store=SimpleNamespace(listeners=self.station.tally))
         try:
             fields(args, (), TOOL_SPECS["radio_listeners"][1]["properties"].keys())
-            return RadioWorker._listeners_payload(worker, args)
+            return listeners_payload(air, args)
         except Refusal as why:
             return {"code": why.code}
         except ValueError:
@@ -160,8 +160,17 @@ class ListenerHoursInOcaml(unittest.TestCase):
                                {"channel": "absent"}, {"channel": ""}, {"channel": None}, {"channel": "MAIN"},
                                {"typo": 1})
         self.assertTrue(all("code" in reply for reply in refused))
+
+    def test_field_names_then_station_policy_then_values_then_channel(self) -> None:
+        bad_values = [{"hours": 0}, {"hours": None}, {"channel": ""}, {"channel": None},
+                      {"hours": False, "channel": "absent"}]
+        extras = [{"typo": 1}, {"typo": None, "hours": 0}]
+        self.assertEqual(self.compare(*bad_values), [{"code": "invalid_input"}] * len(bad_values))
+        self.assertEqual(self.compare(*extras), [{"code": "invalid_fields"}] * len(extras))
         self.configure("Asia/Seoul", on=False)
-        self.assertEqual(self.compare({}), [{"code": "listener_counts_off"}])
+        queries = [{}, {"channel": "absent"}, *bad_values]
+        self.assertEqual(self.compare(*queries), [{"code": "listener_counts_off"}] * len(queries))
+        self.assertEqual(self.compare(*extras), [{"code": "invalid_fields"}] * len(extras))
 
     def test_the_longest_suffix_is_measured_inside_the_actual_frame(self) -> None:
         self.saved(*[(None, REPEATED - i * HOUR, 1, i, i, i) for i in range(12)])

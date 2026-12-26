@@ -277,6 +277,37 @@ describe('Pele 33-type diagram support & theme variables', () => {
     expect(errCard.querySelector('pre code')?.textContent).toContain('totally_unknown_directive')
   })
 
+  it('repaints an open diagram when only the picture is hidden and restored', async () => {
+    const style = document.createElement('style')
+    style.textContent = `
+      .rich-code-card { --fg-1: #111111; }
+      html[data-dashboard-look="ink"] .rich-code-card { --fg-1: #203e54; }
+    `
+    document.head.append(style)
+    const root = document.documentElement
+    root.dataset.dashboardLook = 'ink'
+    try {
+      const view = render(html`
+        <${RichCodePreviewCard} kind="diagram" lang="mermaid" source=${'flowchart LR\n  A --> B'} />
+      `)
+      const image = await view.findByRole('img', {}, { timeout: 10000 })
+      const foreground = () => {
+        const url = image.getAttribute('src') ?? ''
+        const xml = decodeURIComponent(url.slice(url.indexOf(',') + 1))
+        const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').querySelector('svg')
+        return svg?.style.getPropertyValue('--pele-fg')
+      }
+      expect(foreground()).toBe('#203e54')
+      delete root.dataset.dashboardLook
+      await waitFor(() => expect(foreground()).toBe('#111111'))
+      root.dataset.dashboardLook = 'ink'
+      await waitFor(() => expect(foreground()).toBe('#203e54'))
+    } finally {
+      delete root.dataset.dashboardLook
+      style.remove()
+    }
+  })
+
   it('mounts and cleans up rich previews cleanly via enhanceRichCode', async () => {
     const root = document.createElement('div')
     root.innerHTML = '<pre><code class="language-chart">{"type":"bar","title":"Q1","labels":["A","B"],"series":[{"label":"Rev","values":[10,20]}]}</code></pre>'

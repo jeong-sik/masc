@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
@@ -1146,6 +1147,7 @@ function ScoreSvgSurface({
   const [chunks, setChunks] = useState<readonly string[]>([])
   const [renderError, setRenderError] = useState<string | null>(null)
   const [widthTick, setWidthTick] = useState(0)
+  const themeRevision = useThemeRevision()
 
   useEffect(() => {
     const host = hostRef.current
@@ -1178,7 +1180,7 @@ function ScoreSvgSurface({
       setChunks([])
       setRenderError(err instanceof Error ? err.message : '악보 SVG 렌더링에 실패했습니다.')
     }
-  }, [alphaTab, score, profile, widthTick])
+  }, [alphaTab, score, profile, widthTick, themeRevision])
 
   useEffect(() => {
     const host = hostRef.current

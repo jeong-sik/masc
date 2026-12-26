@@ -1,0 +1,113 @@
+// Computes what the names of a foundation come to, in an order that names each
+// one after what it needs.
+import { type Colour, clear, contrast, mix } from './colour.ts'
+import { type Expression, namesIn, Refusal, refuse, type Span, type Unit, type Value } from './expression.ts'
+import { type Foundation, type Problem, type Read, SCREEN } from './foundation.ts'
+
+export interface Settled { readonly light: Value; readonly dark: Value | undefined }
+export type Values = ReadonlyMap<string, Settled>
+
+function combine(op: '+' | '-' | '*' | '/', a: Value, b: Value): Value {
+  if (a.kind !== 'number' || b.kind !== 'number') return refuse('only numbers can be calculated with')
+  const each = (f: (x: number, y: number) => number, unit: Unit): Span =>
+    ({ kind: 'number', unit, narrow: f(a.narrow, b.narrow), wide: f(a.wide, b.wide) })
+  switch (op) {
+    case '+': case '-': {
+      // Zero has every unit; it is also what a minus sign starts from.
+      const zero = (s: Span) => s.unit === '' && s.narrow === 0 && s.wide === 0
+      if (a.unit !== b.unit && !zero(a) && !zero(b)) return refuse(`cannot add or subtract ${a.unit || 'a plain number'} and ${b.unit || 'a plain number'}`)
+      return each(op === '+' ? (x, y) => x + y : (x, y) => x - y, zero(a) ? b.unit : a.unit)
+    }
+    case '*':
+      if (a.unit !== '' && b.unit !== '') return refuse('only one side of a product has a unit')
+      return each((x, y) => x * y, a.unit || b.unit)
+    case '/':
+      if (b.narrow === 0 || b.wide === 0) return refuse('cannot divide by 0')
+      if (b.unit !== '' && b.unit !== a.unit) return refuse('cannot divide by a value of another unit')
+      return each((x, y) => x / y, b.unit === '' ? a.unit : '')
+  }
+}
+
+const asShare = (value: Value): number => {
+  if (value.kind !== 'number' || value.narrow !== value.wide) return refuse('a share is one number')
+  return value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
+}
+const MOST_CONTRAST = 21
+const asRatio = (value: Value): number => {
+  if (value.kind !== 'number' || value.unit !== '' || value.narrow !== value.wide) return refuse('a contrast is one plain number, such as 4.5')
+  return value.narrow >= 1 && value.narrow <= MOST_CONTRAST ? value.narrow : refuse(`a contrast runs from 1 to ${MOST_CONTRAST}`)
+}
+const asColour = (value: Value): Colour => (value.kind === 'colour' ? value.colour : refuse('expected a colour here'))
+const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
+
+function compute(expression: Expression, look: (name: string) => Value): Value {
+  switch (expression.kind) {
+    case 'value': return expression.value
+    case 'name': return look(expression.name)
+    case 'sum': return combine(expression.op, compute(expression.left, look), compute(expression.right, look))
+    case 'range': {
+      const narrow = compute(expression.narrow, look), wide = compute(expression.wide, look)
+      if (narrow.kind !== 'number' || wide.kind !== 'number') return refuse('both sides of ".." are numbers')
+      if (narrow.unit !== wide.unit) return refuse('the two sides of ".." have different units')
+      return { kind: 'number', unit: narrow.unit, narrow: narrow.narrow, wide: wide.wide }
+    }
+    case 'call': {
+      const [first, second, third, fourth] = expression.inputs.map(input => compute(input, look))
+      switch (expression.name) {
+        case 'mix': return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
+        case 'alpha': return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
+        case 'over': {
+          const ground = asColour(first!), one = asColour(second!), other = asColour(third!)
+          return { kind: 'colour', colour: contrast(other, ground) > contrast(one, ground) ? other : one }
+        }
+        case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asColour(second!), asRatio(third!)) }
+        case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
+      }
+    }
+  }
+}
+
+/** Computes every value in this order, which names each one after what it needs. */
+export function settle(foundation: Foundation, names: readonly string[]): Read<Values> {
+  const values = new Map<string, Settled>(), problems: Problem[] = []
+  const written = new Map(foundation.definitions.map(d => [d.name, d]))
+  for (const name of names) {
+    const d = written.get(name)
+    if (!d) continue
+    const from = (scheme: 'light' | 'dark') => (wanted: string): Value => {
+      const settled = values.get(wanted)
+      return settled ? (scheme === 'dark' ? settled.dark : undefined) ?? settled.light : refuse(`needs ${wanted}, which has no value`)
+    }
+    try {
+      const light = compute(d.value, from('light'))
+      // A value made of names that change in the dark changes with them.
+      const follows = namesIn(d.value).some(n => values.get(n)?.dark)
+      const dark = d.dark ? compute(d.dark, from('dark')) : follows ? compute(d.value, from('dark')) : undefined
+      if (dark && dark.kind !== light.kind) refuse('the light and the dark value are of different kinds')
+      values.set(name, { light, dark })
+    } catch (problem) {
+      if (!(problem instanceof Refusal)) throw problem
+      problems.push({ line: d.line, why: problem.message })
+    }
+  }
+  const screen = values.get(SCREEN)?.light
+  if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow >= screen.wide)) {
+    problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
+  }
+  for (const p of foundation.promises) {
+    for (const wanted of p.of) {
+      const value = values.get(wanted)
+      if (!value) problems.push({ line: p.line, why: `no line decides ${wanted}, which this promise names` })
+      else if (value.light.kind !== 'colour') problems.push({ line: p.line, why: `${wanted} is not a colour` })
+    }
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, value: values }
+}
+
+/** The screens a range of values runs between when a foundation names none. */
+export const USUAL_SCREEN: Span = { kind: 'number', unit: 'px', narrow: 390, wide: 1440 }
+
+export function screenOf(values: Values): Span {
+  const named = values.get(SCREEN)?.light
+  return named?.kind === 'number' ? named : USUAL_SCREEN
+}

@@ -28,6 +28,11 @@
  (modules test_file_fixture))
 
 (library
+ (name file_cache_fixture)
+ (modules file_cache_fixture)
+ (libraries alcotest unix mtime mtime.clock.os masc.masc_core))
+
+(library
  (name closed_turns_fixture)
  (modules closed_turns_fixture)
  (libraries masc masc.agent_core))

@@ -722,17 +722,15 @@ let test_wiki_page_log_lint_and_index_caches_stay_fresh () =
       write_text log_path
         "## [2026-10-13 20:00] create r1 | alpha | codex | initial\n\
          ## [2026-10-13 20:00] create r1 | beta | codex | initial\n";
-      let raw1 =
+      let read_log () =
         match Masc.Wiki_log_page.read_raw ~base_path with
-        | Ok pair -> pair
+        | Ok (_, log) -> log
         | Error msg -> fail msg
       in
-      let raw2 =
-        match Masc.Wiki_log_page.read_raw ~base_path with
-        | Ok pair -> pair
-        | Error msg -> fail msg
-      in
-      check bool "unchanged log.md reuses parsed Wiki_log.t" true (snd raw1 == snd raw2);
+      check int "the fresh log is readable immediately" 2 (List.length (read_log ()).Log.lines);
+      File_cache_fixture.await_settled [ alpha_path; beta_path; log_path ];
+      let first = read_log () in
+      check bool "unchanged log.md reuses parsed Wiki_log.t" true (first == read_log ());
       let pages1 =
         match Masc.Wiki_pages.load ~base_path with
         | Ok pages -> pages

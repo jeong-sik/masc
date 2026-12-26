@@ -4,10 +4,12 @@ open Wire_models
 open Wire_models_write
 open Models_items
 
+type chosen = { call : Models_edit.call; limit : int option }
+
 type purpose =
   | Change of Models_edit.at
   | Add of owner
-  | First_of of string option
+  | New_order of chosen list
   | Everywhere of { service : string; model : string }
   | Describe of { service : string; model : string }
 
@@ -36,7 +38,7 @@ let needs_of = function
 
 let needs settings t =
   match t.purpose with
-  | First_of _ -> [ Tools ]
+  | New_order _ -> [ Tools ]
   | Change { owner; _ } | Add owner -> needs_of owner
   | Everywhere { service; model } | Describe { service; model } ->
       List.concat_map
@@ -48,7 +50,7 @@ let needs settings t =
 let present = function
   | Change { was; _ } -> Some (was.service, was.model)
   | Everywhere { service; model } | Describe { service; model } -> Some (service, model)
-  | Add _ | First_of _ -> None
+  | Add _ | New_order _ -> None
 
 let is_present t line =
   Option.equal
@@ -103,9 +105,14 @@ let typed_size t line =
    models in it would read less for the sake of the one that is put in. *)
 let typed_limit t line =
   match t.purpose, known_size t line with
-  | First_of _, Some _ -> Models_typed.tokens (typed t line)
-  | First_of _, None | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
+  | New_order _, Some _ -> Models_typed.tokens (typed t line)
+  | New_order _, None | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
       None
+
+let limit typed =
+  match List.filter_map Fun.id typed with
+  | [] -> None
+  | first :: rest -> Some (List.fold_left Int.min first rest)
 
 (* {1 How hard it reasons} *)
 
@@ -119,7 +126,7 @@ let manner_of (spec : spec) =
 let own t line =
   match t.purpose with
   | Change { was; _ } when is_present t line -> Some was
-  | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ -> None
+  | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ -> None
 
 (* The efforts it takes, and whether its thinking can be turned off. *)
 let said_of_effort = function
@@ -148,7 +155,7 @@ let taken_manners t line =
   match t.purpose with
   | Describe _ -> []
   | Everywhere _ when plain <> [] -> As_each_step_says :: plain
-  | Everywhere _ | Change _ | Add _ | First_of _ -> plain
+  | Everywhere _ | Change _ | Add _ | New_order _ -> plain
 
 (* With an effort of [none] a step turns the thinking off, also of a model that
    only has the switch for it. *)
@@ -201,7 +208,7 @@ let manner_lost t line =
         | As_each_step_says | Up_to_service | Reasons _ | Thinks false ->
             Models_words.manner ~effort:was.effort ~thinking:was.thinking)
   | Change _, Some (As_each_step_says | Reasons _ | Thinks _)
-  | (Add _ | First_of _ | Everywhere _ | Describe _), _ ->
+  | (Add _ | New_order _ | Everywhere _ | Describe _), _ ->
       None
 
 let sends_an_effort settings t line =
@@ -211,7 +218,7 @@ let sends_an_effort settings t line =
       List.exists
         (fun (at : Models_edit.at) -> Option.is_some at.was.effort)
         (Models_edit.steps_calling settings ~service ~model)
-  | Some As_each_step_says, (Change _ | Add _ | First_of _ | Describe _)
+  | Some As_each_step_says, (Change _ | Add _ | New_order _ | Describe _)
   | (Some (Up_to_service | Thinks _) | None), _ ->
       false
 
@@ -243,12 +250,12 @@ let called_there settings = function
       Models_edit.steps settings owner
       |> Result.fold ~error:(fun _ -> [])
            ~ok:(List.map (fun (step : step) -> step.spec.service))
-  | First_of _ -> []
+  | New_order chosen -> List.map (fun ({ call; _ } : chosen) -> call.spec.service) chosen
 
 let wanted settings t =
   match t.purpose with
   | Describe { service; model } -> Only { service; model }
-  | Change _ | Add _ | First_of _ | Everywhere _ ->
+  | Change _ | Add _ | New_order _ | Everywhere _ ->
       Any
         {
           needs = needs settings t;
@@ -370,12 +377,12 @@ let images line =
 let own_accounts t (service : service) =
   match t.purpose with
   | Change { was; _ } when String.equal was.service service.name -> was.accounts
-  | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ -> None
+  | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ -> None
 
 let callers t line =
   match t.purpose with
   | Everywhere _ | Describe _ -> []
-  | Change _ | Add _ | First_of _ -> (
+  | Change _ | Add _ | New_order _ -> (
       let service = service_of line in
       let alone = List.map (fun (a : account) -> Some [ a.name ]) service.accounts in
       match own_accounts t service, alone with
@@ -398,7 +405,7 @@ let own_values settings t =
       |> List.fold_left
            (fun values value -> if List.mem value values then values else values @ [ value ])
            []
-  | Add _ | First_of _ | Describe _ -> []
+  | Add _ | New_order _ | Describe _ -> []
 
 let leaves_service t line =
   match present t.purpose with
@@ -415,12 +422,12 @@ let accounts_left settings t line =
         (fun (at : Models_edit.at) -> Option.value ~default:[] at.was.accounts)
         (Models_edit.steps_calling settings ~service ~model)
       |> List.sort_uniq String.compare
-  | Everywhere _ | Change _ | Add _ | First_of _ | Describe _ -> []
+  | Everywhere _ | Change _ | Add _ | New_order _ | Describe _ -> []
 
 let values settings t line =
   match t.purpose with
   | Everywhere _ when not (leaves_service t line) -> own_values settings t
-  | Everywhere _ | Change _ | Add _ | First_of _ | Describe _ -> []
+  | Everywhere _ | Change _ | Add _ | New_order _ | Describe _ -> []
 
 let turn_values t = { t with drops_values = not t.drops_values }
 
@@ -466,7 +473,28 @@ let said_so_far t line =
   | None -> said
 
 let ask ?(said = nothing_said) t =
-  match t.question with Some _ -> t | None -> { t with question = Some said }
+  match t.question, t.cursor with
+  | Some _, _ | None, None -> t
+  | None, Some _ -> { t with question = Some said }
+
+let has_chosen t =
+  match t.purpose with
+  | New_order (_ :: _) -> true
+  | New_order [] | Change _ | Add _ | Everywhere _ | Describe _ -> false
+
+(* Where nothing is typed, Enter makes the new order of the models it has. The first of
+   the list would go into it with them. *)
+let on_first t =
+  let is_made = has_chosen t && String.equal (String.trim t.query) "" in
+  { t with cursor = (if is_made then None else Some 0) }
+
+let ready t =
+  match t.purpose, t.cursor with
+  | New_order (first :: next), None -> Some (first, next)
+  | New_order [], None
+  | New_order _, Some _
+  | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
+      None
 
 let start settings purpose =
   let t =
@@ -488,7 +516,7 @@ let start settings purpose =
         { t with manner = manner_of was; accounts = was.accounts }
   | Everywhere { service; model } ->
       on_model settings ~service ~model { t with manner = As_each_step_says }
-  | Add _ | First_of _ -> t
+  | Add _ | New_order _ -> on_first t
   | Describe _ ->
       Option.fold ~none:t
         ~some:(fun line -> ask ~said:(said_so_far t line) t)
@@ -545,13 +573,18 @@ let turn_accounts settings by t =
 let type_text text t =
   match t.question with
   | Some question -> { t with question = Some { question with window = question.window ^ text } }
-  | None -> { t with query = t.query ^ text; cursor = Some 0 }
+  | None -> on_first { t with query = t.query ^ text }
 
 let backspace t =
   match t.question with
   | Some question ->
       { t with question = Some { question with window = Models_words.without_last question.window } }
-  | None -> { t with query = Models_words.without_last t.query; cursor = Some 0 }
+  | None -> (
+      match t.query, t.purpose with
+      | "", New_order (_ :: _ as chosen) ->
+          on_first { t with purpose = New_order (List.take (List.length chosen - 1) chosen) }
+      | _, (New_order _ | Change _ | Add _ | Everywhere _ | Describe _) ->
+          on_first { t with query = Models_words.without_last t.query })
 
 let turn_tools t =
   match t.question with

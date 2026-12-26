@@ -49,7 +49,7 @@ let test_an_order_reads_as_much_as_its_narrowest_step () =
   is_narrowed "a model replaced everywhere narrows each order that called it"
     (chosen (Everywhere { service = "claude-code"; model = "claude-opus-5-6" }) mini)
     [ ("main", 400_000, 262_144); ("reviewers", 272_000, 262_144) ];
-  is_narrowed "a new order had no size before" (chosen (First_of None) mini) []
+  is_narrowed "a new order had no size before" (chosen (New_order []) mini) []
 
 (* The server makes nothing of an account that is off, and counts no step of it. *)
 let test_a_step_nobody_calls_holds_no_order_back () =

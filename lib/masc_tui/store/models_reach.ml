@@ -285,7 +285,7 @@ let effort_goes settings (choice : Models_choice.t) line =
                      cleared."
                     manner.en))
       |> Option.to_list
-  | Add _ | First_of _ | Describe _ -> []
+  | Add _ | New_order _ | Describe _ -> []
 
 let released (tense : Models_drop.tense) settings =
   match List.length (Models_edit.set_apart settings) with
@@ -370,11 +370,63 @@ let warnings settings choice line ~room ~height =
      @ loses settings choice line
      @ Models_found.not_called settings choice line)
 
+(* {1 A new order} *)
+
+let limits = List.map (fun ({ limit; _ } : Models_choice.chosen) -> limit)
+
+let limited typed =
+  Models_choice.limit typed
+  |> Option.map (fun count ->
+         let count = Models_words.tokens count in
+         Say.make
+           ~ko:(Printf.sprintf "이 순서는 컨텍스트를 %s까지만 사용합니다." count)
+           ~en:(Printf.sprintf "This order uses at most %s of context." count))
+  |> Option.to_list
+
+(* The two keys that make it differ only in who uses it. *)
+let who_uses (settings : Wire_models.t) name =
+  match settings.orders, settings.keepers with
+  | [], [] ->
+      [
+        Say.make
+          ~ko:
+            "아직 Keeper가 없습니다. 따로 지정하지 않은 Keeper와 내부 작업은 모두 이 순서를 \
+             사용하게 됩니다."
+          ~en:
+            "There is no Keeper yet. Every Keeper and internal job without a custom order \
+             will use this order.";
+      ]
+  | [], _ :: _ ->
+      [ Say.make ~ko:"모든 Keeper가 이 순서를 사용합니다." ~en:"Every Keeper uses this order." ]
+  | _ :: _, [] -> []
+  | _ :: _, _ :: _ ->
+      let moved = Say.concat ~sep:" " (along settings (For_everybody name)) in
+      [
+        Say.make ~ko:"Enter로 만들면 Keeper는 지금 순서를 그대로 사용합니다."
+          ~en:"With Enter, Keepers stay on the orders they use now.";
+        Say.make ~ko:("*로 만들면 " ^ moved.ko) ~en:("With *, " ^ moved.en);
+      ]
+
+let ready settings ~(first : Models_choice.chosen) ~next =
+  let name = Models_decision.new_name settings ~first:first.call.spec.model in
+  let count = 1 + List.length next in
+  limited (limits (first :: next))
+  @ [
+      Say.make
+        ~ko:
+          (Printf.sprintf "「%s」 순서를 모델 %d개로 만듭니다. 모델을 더 넣으려면 이름을 입력하세요."
+             name count)
+        ~en:
+          (Printf.sprintf "Creates “%s” with %s. Type a name to add another." name
+             (if count = 1 then "1 model" else Printf.sprintf "%d models" count));
+    ]
+  @ who_uses settings name
+
 let choice settings (choice : Models_choice.t) line =
   let settled =
     match choice.purpose, Models_choice.caller choice line with
     | Describe _, _ | _, Some _ -> []
-    | (Change _ | Add _ | First_of _ | Everywhere _), None ->
+    | (Change _ | Add _ | New_order _ | Everywhere _), None ->
         settles (Models_items.service_of line)
   in
   let shared = Models_beyond.shared settings choice line in
@@ -390,36 +442,22 @@ let choice settings (choice : Models_choice.t) line =
           | Error _ -> 0
         in
         Option.to_list (step owner count) @ followers settings [ owner ]
-    | First_of named ->
-        let name = Models_decision.new_name settings named line in
-        let next =
-          if settings.orders = [] && settings.keepers = [] then
-            Say.make
-              ~ko:
-                "아직 Keeper가 없습니다. 따로 지정하지 않은 Keeper와 내부 작업은 모두 이 순서를 \
-                 사용하게 됩니다."
-              ~en:
-                "There is no Keeper yet. Every Keeper and internal job without a custom order \
-                 will use this order."
-          else if settings.orders = [] then
-            Say.make ~ko:"모든 Keeper가 이 순서를 사용합니다." ~en:"Every Keeper uses this order."
-          else Say.make ~ko:"다음 모델은 +로 추가합니다." ~en:"Add more with +."
+    | New_order chosen ->
+        let first =
+          match chosen with
+          | { call; _ } :: _ -> call.spec.model
+          | [] -> Models_items.model_of line
         in
-        let limit =
-          Option.map
-            (fun count ->
-              let count = Models_words.tokens count in
-              Say.make
-                ~ko:(Printf.sprintf "이 순서는 컨텍스트를 %s까지만 사용합니다." count)
-                ~en:(Printf.sprintf "This order uses at most %s of context." count))
-            (Models_choice.typed_limit choice line)
-        in
-        Option.to_list limit
-        @ [
-            Say.make
-              ~ko:(Printf.sprintf "「%s」 순서의 1번이 됩니다. %s" name next.ko)
-              ~en:(Printf.sprintf "Becomes number 1 of “%s”. %s" name next.en);
-          ]
+        let name = Models_decision.new_name settings ~first in
+        let nth = List.length chosen + 1 in
+        let becomes =
+          Say.make
+            ~ko:(Printf.sprintf "「%s」 순서의 %d번이 됩니다." name nth)
+            ~en:(Printf.sprintf "Becomes number %d of “%s”." nth name)
+        and next = Say.make ~ko:"다음 모델은 +로 추가합니다." ~en:"Add more with +." in
+        limited (Models_choice.typed_limit choice line :: limits chosen)
+        @ [ (if chosen = [] then Say.concat ~sep:" " [ becomes; next ] else becomes) ]
+        @ who_uses settings name
     | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in

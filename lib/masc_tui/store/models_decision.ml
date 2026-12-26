@@ -55,7 +55,7 @@ let what_is_known settings choice line ~is_refused =
       | (Has_to_have | Not_known), Some _ -> goes_along max_context takes_tools
       | (Has_to_have | Not_known), None -> Has_to_be_asked)
 
-let new_name (settings : Wire_models.t) named line =
+let new_name (settings : Wire_models.t) ~first =
   (* The server takes no two names that differ only in case. *)
   let is_taken name =
     let is_it (o : order) =
@@ -63,16 +63,14 @@ let new_name (settings : Wire_models.t) named line =
     in
     List.exists is_it settings.orders
   in
-  match named with
-  | Some name -> name
-  | None when settings.orders = [] -> Models_edit.first_order
-  | None ->
-      let name = without_maker (model_of line) in
-      let rec free nth =
-        let numbered = Printf.sprintf "%s-%d" name nth in
-        if is_taken numbered then free (nth + 1) else numbered
-      in
-      if is_taken name then free 2 else name
+  if settings.orders = [] then Models_edit.first_order
+  else
+    let name = without_maker first in
+    let rec free nth =
+      let numbered = Printf.sprintf "%s-%d" name nth in
+      if is_taken numbered then free (nth + 1) else numbered
+    in
+    if is_taken name then free 2 else name
 
 let no_match = Say.make ~ko:"일치하는 모델이 없습니다." ~en:"No matching model."
 
@@ -107,6 +105,7 @@ let why_nothing settings choice =
 
 type decision =
   | Save of Models_edit.t
+  | Make of { first : chosen; next : chosen list }
   | Ask_first of Models_choice.t
   | Same_as_now
   | Nothing_chosen
@@ -129,7 +128,7 @@ let spec_of (choice : Models_choice.t) line : spec =
       if String.equal was.model model && keeps_manner choice line was then
         { was with accounts }
       else { was with model; effort; thinking; accounts }
-  | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ ->
+  | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ ->
       { service; model; effort; thinking; accounts; request = [] }
 
 let replacement_of settings (choice : Models_choice.t) line : replacement =
@@ -158,10 +157,11 @@ let save settings (choice : Models_choice.t) line describe =
   | Change { was; _ } when describe = None && equal_spec was call.spec -> Same_as_now
   | Change at -> Save (Change_step { at; call })
   | Add owner -> Save (Add_step { owner; call })
-  | First_of named ->
-      Save
-        (New_order
-           { name = new_name settings named line; call; limit = typed_limit choice line })
+  | New_order chosen -> (
+      let last = { call; limit = typed_limit choice line } in
+      match chosen with
+      | [] -> Make { first = last; next = [] }
+      | first :: next -> Make { first; next = next @ [ last ] })
   | Everywhere { service; model } ->
       let with_ = replacement_of settings choice line in
       let same = String.equal with_.service service && String.equal with_.model model in
@@ -188,7 +188,7 @@ let is_refused settings (choice : Models_choice.t) line =
   | Change at when is_present choice line ->
       Option.bind (Models_edit.place settings at) (Models_edit.step_at settings at.owner)
       |> Option.fold ~none:false ~some:(fun (step : step) -> Option.is_some step.refusal)
-  | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ -> false
+  | Change _ | Add _ | New_order _ | Everywhere _ | Describe _ -> false
 
 (* What stands and is called needs nothing written down. *)
 let described settings choice line =
@@ -250,7 +250,10 @@ let answer settings choice line asked =
 
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
-  | None, (Some _ | None) -> Nothing_chosen
+  | None, (Some _ | None) -> (
+      match ready choice with
+      | Some (first, next) -> Make { first; next }
+      | None -> Nothing_chosen)
   | Some line, Some asked -> answer settings choice line asked
   | Some line, None -> (
       match described settings choice line with
@@ -265,5 +268,15 @@ let decide settings (choice : Models_choice.t) =
               (* The size was typed along, so only what is left is asked. *)
               match answer settings choice line said with
               | No_window | No_tools -> ask_first
-              | (Save _ | Ask_first _ | Same_as_now | Nothing_chosen) as decision ->
+              | (Save _ | Make _ | Ask_first _ | Same_as_now | Nothing_chosen) as decision ->
                   decision)))
+
+let new_order settings ~first ~next ~for_everybody : Models_edit.t =
+  New_order
+    {
+      name = new_name settings ~first:first.call.spec.model;
+      first = first.call;
+      next = List.map (fun (chosen : chosen) -> chosen.call) next;
+      limit = Models_choice.limit (List.map (fun (chosen : chosen) -> chosen.limit) (first :: next));
+      for_everybody;
+    }

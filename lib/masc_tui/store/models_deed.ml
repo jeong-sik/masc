@@ -148,7 +148,11 @@ let of_edit settings : Models_edit.t -> Say.t = function
       say
         ~ko:(Printf.sprintf "%s에서 %s 모델을 제거한 것" where.ko model.ko)
         ~en:(Printf.sprintf "removing %s from %s" model.en where.en)
-  | New_order { name; _ } ->
+  | New_order { name; for_everybody = true; _ } ->
+      say
+        ~ko:(Printf.sprintf "「%s」 순서를 만들고 모든 Keeper를 옮긴 것" name)
+        ~en:(Printf.sprintf "creating “%s” and moving every Keeper to it" name)
+  | New_order { name; for_everybody = false; _ } ->
       say
         ~ko:(Printf.sprintf "「%s」 순서를 만든 것" name)
         ~en:(Printf.sprintf "creating “%s”" name)

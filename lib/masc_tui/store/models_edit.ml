@@ -21,7 +21,13 @@ type t =
   | Drop_values of at
   | Move_step of { at : at; by : direction }
   | Remove_step of at
-  | New_order of { name : string; call : call; limit : int option }
+  | New_order of {
+      name : string;
+      first : call;
+      next : call list;
+      limit : int option;
+      for_everybody : bool;
+    }
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
   | Put_keepers of { keepers : string list; order : string }
@@ -322,15 +328,16 @@ let for_everybody settings order =
 
 let first_order = "main"
 
-let new_order (settings : Wire_models.t) name ~limit spec =
-  Set_order { order = name; steps = [ spec ]; max_context = limit }
-  :: (if settings.orders = [] then for_everybody settings name else [])
+let new_order (settings : Wire_models.t) name ~limit ~is_for_everybody steps =
+  Set_order { order = name; steps; max_context = limit }
+  :: (if is_for_everybody || settings.orders = [] then for_everybody settings name else [])
 
 let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
 let begun_with (settings : Wire_models.t) spec =
-  if settings.orders = [] then new_order settings first_order ~limit:None spec
+  if settings.orders = [] then
+    new_order settings first_order ~limit:None ~is_for_everybody:true [ spec ]
   else []
 
 let put_keepers settings keepers order =
@@ -383,10 +390,16 @@ let changes settings = function
       on_step settings at (fun index specs -> moved index by specs)
   | Remove_step at ->
       on_step settings at (fun index specs -> Some (without index specs))
-  | New_order { name; call; limit } -> (
+  | New_order { name; first; next; limit; for_everybody = is_for_everybody } -> (
       match order_named settings name with
       | Some _ -> Error (Order_taken name)
-      | None -> Ok (calling settings call @ new_order settings name ~limit call.spec))
+      | None ->
+          let calls = first :: next in
+          let steps = List.map (fun call -> call.spec) calls in
+          (* Two models of one service ask the same of it. *)
+          let once said change = if List.mem change said then said else said @ [ change ] in
+          let said = List.fold_left once [] (List.concat_map (calling settings) calls) in
+          Ok (said @ new_order settings name ~limit ~is_for_everybody steps))
   | Limit_order { order; tokens } ->
       let* steps = specs settings (In_order order) in
       Ok [ Set_order { order; steps; max_context = tokens } ]

@@ -64,7 +64,7 @@ let plain_spec ?effort service model : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
 let test_a_new_order_takes_the_name_of_its_model () =
-  let keys = letters "n" @ [ enter ] @ letters "grok-4.7" @ [ enter ] in
+  let keys = letters "ngrok-4.7" @ [ enter ] in
   let _, requests = press keys (opened Fixture.settings) in
   Alcotest.check sent "nobody typed a name"
     (writes
@@ -89,11 +89,44 @@ let test_one_model_after_another () =
   Alcotest.(check bool) "and the list is open for the next one" true
     (open_now store = Model (Models_choice.start settings (Add (In_order "main"))))
 
+let test_a_new_order_is_saved_whole () =
+  let settings = Fixture.settings in
+  let sol = plain_spec ~effort:Effort_high "codex" "gpt-6.2-sol" in
+  let grok = plain_spec "openrouter" "x-ai/grok-4.7" in
+  let order steps =
+    Set_order { order = "gpt-6.2-sol"; steps; max_context = Some 180_000 }
+  in
+  let first = letters "nsol high 180k+" in
+  let _, requests = press (first @ letters "grok-4.7+") (opened settings) in
+  Alcotest.check sent "no model is saved before the order is" [] requests;
+  let made keys = snd (press (first @ letters "grok-4.7+" @ keys) (opened settings)) in
+  Alcotest.check sent "Enter makes it of those that were chosen, and of no other"
+    (writes [ order [ sol; grok ] ])
+    (made [ enter ]);
+  Alcotest.check sent "one key makes it for everybody"
+    (writes
+       [
+         order [ sol; grok ];
+         Setting (Set_default { order = "gpt-6.2-sol" });
+         Assign { keepers = Models_edit.set_apart settings; order = None };
+       ])
+    (made (letters "*"));
+  let back = plain Backspace in
+  Alcotest.check sent "the last one can be taken out again"
+    (writes [ order [ sol ] ])
+    (made [ back; enter ]);
+  Alcotest.check sent "with the context that was typed after it"
+    (writes
+       [
+         Set_order { order = "grok-4.7"; steps = [ grok ]; max_context = None };
+       ])
+    (made (back :: back :: letters "grok-4.7" @ [ enter ]))
+
 (* The screen reads the name of a model, how hard it reasons and its context from one
    line. *)
 let test_a_model_with_its_effort_and_context () =
   let settings = Fixture.settings in
-  let new_order text = snd (press (letters "n" @ [ enter ] @ letters text @ [ enter ]) (opened settings)) in
+  let new_order text = snd (press (letters ("n" ^ text) @ [ enter ]) (opened settings)) in
   let order name spec max_context = writes [ Set_order { order = name; steps = [ spec ]; max_context } ] in
   let sol = plain_spec ~effort:Effort_xhigh "codex" "gpt-6.2-sol" in
   Alcotest.check sent "both are saved with the model"
@@ -104,7 +137,7 @@ let test_a_model_with_its_effort_and_context () =
     (order "gpt-6.2-sol" { sol with effort = Some Effort_max } (Some 180_000))
     (snd
        (press
-          (letters "n" @ [ enter ] @ letters "sol xhigh 180k" @ [ plain Right; enter ])
+          (letters "nsol xhigh 180k" @ [ plain Right; enter ])
           (opened settings)));
   let added = letters "+grok-4.7 high" @ [ enter ] in
   let steps =
@@ -156,7 +189,7 @@ let test_a_model_nobody_lists_goes_where_its_family_is () =
   through "and of one that is like nobody's, nothing is saved" [] (put_in "nova-7 300k")
 
 let test_a_new_order_does_not_guess_the_service () =
-  let keys = letters "n" @ [ enter ] @ letters "gpt-nova-7 high 300k" @ [ enter ] in
+  let keys = letters "ngpt-nova-7 high 300k" @ [ enter ] in
   let _, requests = press keys (opened Fixture.settings) in
   let is_write : Models_request.t -> bool = function
     | Settings (Write _) -> true
@@ -243,7 +276,7 @@ let test_the_name_of_a_service_is_no_effort () =
 
 let test_a_version_is_no_size () =
   let _, requests =
-    press (letters "n" @ [ enter ] @ letters "sol 2507" @ [ enter ]) (opened Fixture.settings)
+    press (letters "nsol 2507" @ [ enter ]) (opened Fixture.settings)
   in
   let saves : Models_request.t -> bool = function Settings (Write _) -> true | _ -> false in
   Alcotest.(check bool) "nothing is saved with a limit of 2507" false
@@ -784,6 +817,7 @@ let () =
         [
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
+          case "a new order is saved whole" test_a_new_order_is_saved_whole;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
           case "a model nobody lists, by its family"

@@ -4,7 +4,6 @@ open Wire_models
 open Wire_models_write
 
 type t =
-  | Name_of_new_order
   | Name_of_order of string
   | Context_of_order of string
   | Context_of_every_order
@@ -26,7 +25,6 @@ let answer_limit settings name =
 let tokens = function None -> "" | Some count -> Models_words.exact_tokens count
 
 let now settings = function
-  | Name_of_new_order -> ""
   | Name_of_order order -> order
   | Context_of_order order ->
       tokens (Option.bind (order_named settings order) (fun o -> o.context_limit))
@@ -43,7 +41,6 @@ let now settings = function
 (* {1 Words} *)
 
 let title settings = function
-  | Name_of_new_order -> Say.make ~ko:"새 순서 이름" ~en:"New order name"
   | Name_of_order order ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서 새 이름" order)
@@ -74,16 +71,6 @@ let context =
     ~en:"Context is how many tokens a model can read at once."
 
 let note (settings : Wire_models.t) = function
-  | Name_of_new_order when settings.orders = [] ->
-      let name = Models_edit.first_order in
-      Some
-        (Say.make
-           ~ko:(Printf.sprintf "비워 두면 이름은 「%s」입니다." name)
-           ~en:(Printf.sprintf "If left empty, it will be named “%s”." name))
-  | Name_of_new_order ->
-      Some
-        (Say.make ~ko:"비워 두면 첫 모델의 이름을 사용합니다."
-           ~en:"If left empty, it uses the name of the first model.")
   | Name_of_order _ | Label_of_account _ -> None
   | Context_of_order name ->
       let how =
@@ -147,17 +134,10 @@ let note (settings : Wire_models.t) = function
 type reading =
   | Same
   | Change of Models_edit.t
-  | Named of string option
   | Unreadable of Say.t
 
 let name_taken =
   Say.make ~ko:"이미 사용 중인 이름입니다." ~en:"An order with this name already exists."
-
-let read_order_name settings text keep =
-  match String.trim text with
-  | "" -> keep None
-  | name when Option.is_some (order_named settings name) -> Unreadable name_taken
-  | name -> keep (Some name)
 
 (* An empty text takes the limit away. *)
 let read_context ~now text change =
@@ -171,16 +151,16 @@ let read_context ~now text change =
 
 let read settings value ~opened_with text =
   match value with
-  | Name_of_new_order -> read_order_name settings text (fun name -> Named name)
   | Name_of_order _ | Context_of_order _ | Context_of_every_order | Label_of_account _
   | Calls_of_account _ | Answer_of_job _
     when String.equal text opened_with ->
       Same
-  | Name_of_order order when String.equal (String.trim text) order -> Same
-  | Name_of_order order ->
-      read_order_name settings text (function
-        | None -> Same
-        | Some name -> Change (Set (Rename_order { order; name })))
+  | Name_of_order order -> (
+      match String.trim text with
+      | "" -> Same
+      | name when String.equal name order -> Same
+      | name when Option.is_some (order_named settings name) -> Unreadable name_taken
+      | name -> Change (Set (Rename_order { order; name })))
   | Context_of_order order ->
       let now = Option.bind (order_named settings order) (fun o -> o.context_limit) in
       read_context ~now text (fun tokens -> Limit_order { order; tokens })

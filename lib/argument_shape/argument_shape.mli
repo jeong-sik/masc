@@ -8,6 +8,9 @@ val schema : 'a t -> Yojson.Safe.t
 val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
 (** The string names the value in the refusal. *)
 
+val told : string -> 'a t -> 'a t
+(** With these words about it in its schema. *)
+
 val text : string t
 (** Not blank, and UTF-8. *)
 
@@ -61,6 +64,9 @@ val as_sent : 'a fields -> ('a * (string * Yojson.Safe.t) list) fields
 
 val closed : 'a fields -> 'a t
 (** An object with these fields and no other. *)
+
+val by_name : 'a t -> (string * 'a) list t
+(** An object whose fields have the names that the caller gives them. *)
 
 val by_kind : (string * 'a fields) list -> 'a t
 (** An object whose ["kind"] says which of these fields it has. *)

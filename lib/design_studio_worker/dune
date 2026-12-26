@@ -13,16 +13,26 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  base64
   digestif
   eio
   masc.addon_database
   masc.addon_records
+  masc.addon_worker
   masc.argument_shape
   masc.design_lines_laws
   masc.design_records_laws
+  masc.fs_compat
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_reply
   masc.line_program
+  masc.media_format
+  masc.result_list
   masc.sqlite_file
   masc.string_util
   masc.studio_arrangement_laws
+  masc.tool_types
+  mcp_protocol
   unix
   yojson))

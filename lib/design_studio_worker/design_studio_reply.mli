@@ -1,0 +1,51 @@
+(** What a Keeper reads: one text of at most {!most} bytes, since some clients
+    cut a longer one, and pictures beside it. *)
+
+module S = Mcp_protocol.Mcp_types
+
+val most : int
+
+(** A text that can be longer than an answer. *)
+type long = {
+  title : string option;  (** A line above it, when it does not stand alone. *)
+  text : string;
+  from : int;  (** The byte that this answer begins at. *)
+  call : int -> string;  (** The call that reads on from a byte. *)
+}
+
+type part =
+  | Lines of string list  (** They find room first, wherever they stand. *)
+  | Long of long  (** As many whole lines as there is room for, and then where to read on. *)
+
+type picture = {
+  webp : string;
+  instead : string;  (** What to say when it finds no room. *)
+}
+
+type answer = { parts : part list; pictures : picture list }
+
+val lines : string list -> answer
+
+val some : string list -> string
+(** The first of these names, and how many more there are. *)
+
+val clipped : string -> string
+(** For a line of a list. *)
+
+(** Nothing was kept or changed. *)
+type refusal =
+  | Wrong of string  (** Somebody can ask in another way. *)
+  | Down of string  (** Something on this machine does not work. *)
+
+val call : string -> (string * Yojson.Safe.t) list -> string
+(** A call of a tool, as a Keeper writes it. *)
+
+val start_of : long -> (int, string) result
+(** The byte that it can begin at: letters stay whole. *)
+
+val result :
+  ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> (answer, refusal) result -> S.tool_result
+(** A picture that finds no room in the reply gives way to its words. *)
+
+val observed : (Yojson.Safe.t, string) result -> S.tool_result
+(** For the host. *)

@@ -21,17 +21,27 @@ let test_edit () =
   Alcotest.check answer "show a label" (Ok ("소식", true, 2))
     (send ~label:(`String "소식") ~display:"show" ~columns:2 ())
 
+let refuses what reply = Alcotest.(check bool) what true (Result.is_error reply)
+
 let test_refusals () =
-  let refuses what reply = Alcotest.(check bool) what true (Result.is_error reply) in
   refuses "missing text is different from empty text" (send ~label:`Null ());
   refuses "invalid UTF-8" (send ~label:(`String "\xff") ());
   refuses "undeclared display" (send ~display:"toggle" ());
   refuses "valid count refused by the worker" (send ~columns:0 ());
   refuses "invalid count refused before the worker" (send ~columns:(-1) ())
 
+(* Whoever draws a page names its parts. One name for two would lose one of them. *)
+let test_names_of_the_caller () =
+  let parts given = read (by_name any_text) "parts" (`Assoc given) in
+  Alcotest.(check (result (list (pair string string)) string)) "in the order that they came"
+    (Ok [ "하단", "<p>"; "card", "" ]) (parts [ "하단", `String "<p>"; "card", `String "" ]);
+  refuses "one name for two" (parts [ "card", `String "<p>"; "card", `String "<b>" ]);
+  refuses "another kind of value" (parts [ "card", `Int 1 ])
+
 let () =
   Alcotest.run "Add-on arguments"
     [ "edit",
       [ Alcotest.test_case "accepted values" `Quick test_edit
       ; Alcotest.test_case "refused values" `Quick test_refusals
+      ; Alcotest.test_case "names that the caller chooses" `Quick test_names_of_the_caller
       ] ]

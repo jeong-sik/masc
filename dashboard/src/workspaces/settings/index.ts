@@ -33,7 +33,8 @@ import {
   resourceCache,
   sessionEpoch,
 } from '../../core'
-import { useUnnamedReads } from '../../core/followed-reads'
+import { useFollowedReads } from '../../core/followed-reads'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
@@ -92,6 +93,8 @@ const TARGET = 'runtime'
 const SCHEMA_CACHE_KEY = `settings:schema:${TARGET}`
 const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
+const SETTINGS_READS: readonly ServerRead[] = ['settings']
+
 /** Pages that list no setting of runtime.toml, so they wait for none. */
 const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'file'])
 /** Pages that hold more than settings: cards, lists or an editor of their own. */
@@ -159,12 +162,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
   const pageHeading = useRef<HTMLHeadingElement>(null)
-  const toHeading = useRef(false)
+  /** The page whose heading takes the focus once it is drawn. */
+  const toHeading = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!toHeading.current) return
-    toHeading.current = false
+    if (toHeading.current !== (pageId ?? HOME_ID)) return
+    toHeading.current = null
     pageHeading.current?.focus()
-  }, [pageId])
+  }, [pageId, search])
 
   // A control to focus once its page draws it. The page of an address is drawn a moment after the address moves.
   const pendingFocus = useRef<{ readonly page: SettingsPageId | null; readonly id: string } | null>(null)
@@ -181,10 +185,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const openAtHeading = useCallback((id: string) => {
     pendingFocus.current = null
     setSearch({ page: null, text: '' })
-    if (id === (pageId ?? HOME_ID)) pageHeading.current?.focus()
-    else toHeading.current = true
+    toHeading.current = id
     onNavigate(addressOfPage(id))
-  }, [onNavigate, pageId])
+  }, [onNavigate])
 
   // Kept outside this component, so another screen and back finds the edits.
   const staged = stagedEdits()
@@ -210,7 +213,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return resourceCache.fetch<ConfigSchemaData>(
       SCHEMA_CACHE_KEY,
       (signal) => fetchConfigSchemaApi(TARGET, signal),
-      { ttlMs: 15_000, topics: ['config'], reason },
+      { ttlMs: 15_000, topics: noticeNamesFor(SETTINGS_READS), reason },
     )
   }
 
@@ -229,7 +232,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (!adminLocked) void loadSchema('mount')
   }, [epoch, adminLocked])
-  useUnnamedReads(() => { void loadSchema('mount') })
+  // A save of this screen reads the file itself once it is answered.
+  useFollowedReads(SETTINGS_READS, () => { if (busy !== 'apply') void loadSchema('mount') })
 
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 

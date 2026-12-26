@@ -15,6 +15,8 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
 import { SettingsWorkspace } from './index'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
@@ -644,6 +646,38 @@ describe('workspaces/settings', () => {
 
     expect(schemaFetches).toBe(2)
     expect(container.querySelector('[data-testid="settings-cas-conflict"]')).toBeNull()
+  })
+
+  it('shows a value somebody else saved while the screen is open', async () => {
+    let logLevel = 'info'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).startsWith('/api/v1/config/schema')) return jsonResponse({})
+      const [records, connectors] = SAMPLE_SCHEMA.categories
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+        data: {
+          ...SAMPLE_SCHEMA,
+          file_sha256: `sha256-${logLevel}`,
+          categories: [{ ...records!, fields: [{ ...records!.fields[0]!, current_value: logLevel }] }, connectors],
+        },
+      })
+    }) as typeof fetch
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ autoReconnect: false, fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c } }), { headers: observerHeaders }) })
+    try {
+      await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+      render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const shown = () => container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')?.value
+      await vi.waitFor(() => expect(shown()).toBe('info'), { timeout: 3000 })
+
+      logLevel = 'error'
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })}\n\n`))
+      await vi.waitFor(() => expect(shown()).toBe('error'), { timeout: 3000 })
+    } finally {
+      stopObserverStream()
+      await stream
+    }
   })
 
   // Another admin can change the same value while an edit waits. The hash of the file read last would let the save
@@ -1345,6 +1379,18 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-file-panel"]')).not.toBeNull())
     expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('설정 파일')
     expect(container.querySelector('.set-nav-divider')?.getAttribute('role')).toBe('separator')
+
+    // Found by its name while it is open, it takes the focus from the result that goes away.
+    const file = SETTINGS_PAGES.find((page) => page.id === 'file')!
+    fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value: file.title.ko } })
+    const result = await vi.waitFor(() => {
+      const link = container.querySelector<HTMLAnchorElement>('.set-home-page[data-page="file"] a')
+      expect(link).not.toBeNull()
+      return link!
+    })
+    fireEvent.click(result)
+    expect(container.querySelector('.set-home-page')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('.set-page-head h2'))
   })
 
   it('reports clipboard copy failure without showing a check mark and confirms copy on success', async () => {

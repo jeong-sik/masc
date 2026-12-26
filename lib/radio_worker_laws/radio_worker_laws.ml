@@ -7,6 +7,7 @@ type caller =
 type desk =
 | Settings
 | Voices
+| Configure
 | Listeners
 | Shifts
 | Request_reply
@@ -24,6 +25,7 @@ type admission =
 let private_desk = function
 | Settings -> true
 | Voices -> true
+| Configure -> true
 | Listeners -> false
 | Shifts -> false
 | Request_reply -> false
@@ -71,6 +73,11 @@ let after_call d what =
   match d with
   | Settings -> after_edit what
   | Voices -> after_edit what
+  | Configure ->
+    (match what with
+     | No_edit -> Observe
+     | Preview -> Observe
+     | Save -> Reload)
   | Listeners -> Reads_only
   | Shifts -> Observe
   | Request_reply -> Observe

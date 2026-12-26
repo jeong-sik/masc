@@ -4,7 +4,7 @@
 From Stdlib Require Import Bool.
 
 Inductive caller := Operator | Keeper | Unverified.
-Inductive desk := Settings | Voices | Listeners | Shifts | Request_reply.
+Inductive desk := Settings | Voices | Configure | Listeners | Shifts | Request_reply.
 Inductive admission :=
 | Invalid_caller
 | Busy
@@ -15,7 +15,7 @@ Inductive admission :=
 
 Definition private_desk (d : desk) : bool :=
   match d with
-  | Settings | Voices => true
+  | Settings | Voices | Configure => true
   | Listeners | Shifts | Request_reply => false
   end.
 
@@ -62,9 +62,10 @@ Proof.
   apply the_two_ports_cannot_be_confused in H. destruct H as [_ [_ [E _]]]. discriminate.
 Qed.
 
-(** The response to a successful operation. A preview starts real work
-    but does not change station.toml. Listing shifts keeps the ordinary
-    post-call observation, just like booking one. *)
+(** The response to a successful operation. The host observes both
+    configuration status and a change of schedule. Only a change
+    refreshes the active settings. The two settings pages have a
+    separate read-only marker in the host protocol. *)
 Inductive edit := No_edit | Preview | Save.
 Inductive observation := Reads_only | Observe | Reload.
 
@@ -74,6 +75,7 @@ Definition after_edit (what : edit) : observation :=
 Definition after_call (d : desk) (what : edit) : observation :=
   match d with
   | Settings | Voices => after_edit what
+  | Configure => match what with Save => Reload | No_edit | Preview => Observe end
   | Listeners => Reads_only
   | Shifts | Request_reply => Observe
   end.
@@ -84,12 +86,11 @@ Proof. destruct d, what; cbn; split; intros; try reflexivity; intuition discrimi
 
 Theorem reads_do_not_hide_mutations :
   forall d what, after_call d what = Reads_only <->
-    d = Listeners \/ (private_desk d = true /\ what = No_edit).
+    d = Listeners \/ ((d = Settings \/ d = Voices) /\ what = No_edit).
 Proof. destruct d, what; cbn; split; intros; intuition discriminate. Qed.
 
-(** Only a save that reached the write can have changed station.toml.
-    The worker must also refresh after an uncertain write. A read, a
-    preview and a save of the same bytes need no refresh. *)
+(** Only a save that reached its effect can have changed the settings.
+    A read, a preview and a save of the same bytes need no refresh. *)
 Definition refresh (observe : observation) (attempted : bool) : bool :=
   match observe with Reload => attempted | Reads_only | Observe => false end.
 
@@ -97,3 +98,9 @@ Theorem refresh_exactly_the_possible_changes :
   forall d what attempted, refresh (after_call d what) attempted = true <->
     private_desk d = true /\ what = Save /\ attempted = true.
 Proof. destruct d, what, attempted; cbn; intuition discriminate. Qed.
+
+Theorem configuration_changes_are_private_and_observed :
+  ask Keeper false false (Some Configure) = Operator_only /\
+  after_call Configure No_edit = Observe /\
+  after_call Configure Save = Reload.
+Proof. split; [reflexivity|split; reflexivity]. Qed.

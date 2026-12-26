@@ -7,6 +7,7 @@ type caller =
 type desk =
 | Settings
 | Voices
+| Configure
 | Listeners
 | Shifts
 | Request_reply

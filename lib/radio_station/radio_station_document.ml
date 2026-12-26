@@ -77,12 +77,14 @@ let recording (recording : Config.recording) =
 
 let named write pairs = `Assoc (List.map (fun (name, value) -> name, write value) pairs)
 
+let delivery : Config.delivery -> string = function Scripted -> "scripted" | Ad_lib -> "ad_lib"
+
 let to_json (station : Config.t) =
   `Assoc
     ([ "name", text station.name; "motto", text station.motto; "timezone", text station.timezone;
        "outlet", text station.outlet; "language", text station.language; "country", text station.country;
        "device_name", text station.device_name;
-       "script_delivery", text (match station.script_delivery with Scripted -> "scripted" | Ad_lib -> "ad_lib");
+       "script_delivery", text (delivery station.script_delivery);
        "review_repeated_questions", flag station.review_repeated_questions;
        "recover_unread_reviews", flag station.recover_unread_reviews;
        "explicit_panel_turns", flag station.explicit_panel_turns;

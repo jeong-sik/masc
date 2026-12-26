@@ -1,6 +1,6 @@
 /** Writes a new post. What was typed stays while the form is closed. */
 
-import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
 import { AttachmentComposer } from '../../../components/attachments'
@@ -40,8 +40,11 @@ export function BoardPostComposer(props: {
   const [hearth, setHearth] = useState('')
   const [body, setBody] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
-  const form = useRef<HTMLFormElement>(null)
   const files = useDraftAttachments()
+  // A reply belongs to the entire submitted draft. Editing any field, leaving
+  // the screen or reopening the form ends that association, even on an undo.
+  const submitted = useRef<symbol | null>(null)
+  useLayoutEffect(() => () => { submitted.current = null }, [props.open, title, hearth, body, files.items])
   if (!props.open) return null
   const empty = title.trim() === '' || body.trim() === ''
 
@@ -52,10 +55,12 @@ export function BoardPostComposer(props: {
     setFailure(refusal)
     if (refusal !== null) return
     const epoch = currentSessionEpoch()
-    // The form can be closed, or its screen left, before the answer comes.
+    const request = Symbol()
+    submitted.current = request
     const tell = (what: string) => {
-      if (form.current) setFailure(what)
-      else if (isEpochCurrent(epoch)) pushShellToast(what, 'error')
+      if (!isEpochCurrent(epoch)) return
+      if (submitted.current === request) setFailure(what)
+      else pushShellToast(what, 'error')
     }
     commit({
       variables: {
@@ -63,15 +68,17 @@ export function BoardPostComposer(props: {
       },
       onError: (error) => tell(`게시글 작성 실패: ${error.message}`),
       onCompleted: ({ createBoardPost: answer }) => {
+        if (!isEpochCurrent(epoch)) return
         switch (answer.__typename) {
           case 'BoardPostCreated':
-            // What was typed since it was sent is another draft.
-            setTitle((now) => now === title ? '' : now)
-            setHearth((now) => now === hearth ? '' : now)
-            setBody((now) => now === body ? '' : now)
-            files.clear()
+            if (submitted.current === request) {
+              setTitle('')
+              setHearth('')
+              setBody('')
+              files.clear()
+              props.onClose()
+            }
             pushShellToast('게시글을 작성했습니다.', 'success')
-            props.onClose()
             props.onPosted()
             return
           case 'BoardPostCreationUnconfirmed':
@@ -94,7 +101,7 @@ export function BoardPostComposer(props: {
   }
 
   return html`
-    <form ref=${form} className="kn-section kn-inset" onSubmit=${send}>
+    <form className="kn-section kn-inset" onSubmit=${send}>
       <h2 className="kn-section-title">새 게시글 작성</h2>
       <input
         type="text"

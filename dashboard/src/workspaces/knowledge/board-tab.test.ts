@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -642,27 +642,86 @@ describe('files', () => {
 })
 
 describe('a new post', () => {
-  /** Opens the Board and sends a post. */
-  async function send(answer?: () => Response) {
-    openBoard([fakePost('p-1')])
+  const creation = 'BoardPostComposerCreateMutation'
+  const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
+  const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
+  const publish = () => press(list().getByRole('button', { name: '게시' }))
+  async function openDraft() {
+    const view = openBoard([fakePost('p-1')])
     await screen.findByText('Body of p-1')
-    if (answer !== undefined) board.instead.set('BoardPostComposerCreateMutation', answer)
     press(list().getByRole('button', { name: /새 글/ }))
-    write(list().getByPlaceholderText('제목'), 'My post')
-    write(list().getByPlaceholderText(/Markdown/), 'What I say')
-    press(list().getByRole('button', { name: '게시' }))
+    write(title(), 'My post')
+    write(body(), 'What I say')
+    return view
+  }
+
+  async function holdPost() {
+    const { unmount } = await openDraft()
+    const release = hold(creation)
+    publish()
+    await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(1))
+    return { release, unmount }
   }
 
   it('comes into the list, and the form closes', async () => {
-    await send()
+    await openDraft()
+    publish()
     await list().findByText('My post')
     expect(list().queryByPlaceholderText('제목')).toBeNull()
   })
 
+  it('refreshes the list on success without closing or partially clearing the next draft', async () => {
+    const { release } = await holdPost()
+    write(body(), 'What I say next')
+    await release()
+    await list().findByText('My post')
+    expect(board.posts[0]?.body).toBe('What I say')
+    expect(title().value).toBe('My post')
+    expect(body().value).toBe('What I say next')
+    publish()
+    await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(2))
+    expect(board.variablesOf(creation)[1]?.input).toMatchObject({ title: 'My post', body: 'What I say next' })
+  })
+
+  it('does not attach a late refusal to a reopened form with the same text', async () => {
+    const { release } = await holdPost()
+    press(list().getByRole('button', { name: '취소' }))
+    press(list().getByRole('button', { name: /새 글/ }))
+    const refusal = 'post refused before the form reopened'
+    board.refusal = refusal
+    await release()
+    await waitFor(() => expect(shellToasts.peek().some((item) => item.message.includes(refusal))).toBe(true))
+    expect(list().queryByRole('alert')).toBeNull()
+    expect(title().value).toBe('My post')
+    expect(body().value).toBe('What I say')
+    expect(board.posts).toHaveLength(1)
+  })
+
+  it('does not fetch a list that has been left when a post is accepted', async () => {
+    const { release, unmount } = await holdPost()
+    unmount()
+    await release()
+    await waitFor(() => expect(shellToasts.peek()).toHaveLength(1))
+    expect(board.posts[0]?.title).toBe('My post')
+    expect(board.variablesOf('BoardListQuery')).toHaveLength(1)
+  })
+
+  it('leaves a later session alone even when the earlier post was accepted', async () => {
+    const { release } = await holdPost()
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    await release()
+    expect(board.posts[0]?.title).toBe('My post')
+    expect(board.variablesOf('BoardListQuery')).toHaveLength(2)
+    expect(shellToasts.peek()).toEqual([])
+  })
+
   it('leaves its draft open when nobody knows whether the Board has it, and reads the list again', async () => {
-    await send(() => Response.json({ data: {
+    await openDraft()
+    board.instead.set(creation, () => Response.json({ data: {
       createBoardPost: { __typename: 'BoardPostCreationUnconfirmed', detail: 'the Board did not say' },
     } }))
+    publish()
     await list().findByText(/the Board did not say/)
     expect((list().getByPlaceholderText('제목') as HTMLInputElement).value).toBe('My post')
     await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))

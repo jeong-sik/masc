@@ -96,7 +96,9 @@ export function BoardList(props: BoardListProps) {
           : html`<${BoardHearths} query=${null} picked=${filters.hearth} onPick=${(hearth: string) => onFilter({ hearth })} />`}
       <//>
       ${canWrite && html`
-        <${BoardPostComposer} open=${writing} onClose=${() => setWriting(false)} onPosted=${() => void list.reread('press')} />
+        <${BoardPostComposer} open=${writing} onClose=${() => setWriting(false)} onPosted=${() => {
+          if (pane.current !== null) void list.reread('press')
+        }} />
       `}
       ${queryRef && html`<${Posts} queryRef=${queryRef} list=${list} openPostId=${props.openPostId} onOpen=${props.onOpen} />`}
       <${ReadState}

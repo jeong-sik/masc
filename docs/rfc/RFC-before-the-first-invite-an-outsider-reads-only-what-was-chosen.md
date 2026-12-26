@@ -128,7 +128,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
   - `.masc` 나 `.env` 로 시작하는 것
   - 이름에 `credentials` 가 든 것
 - 내용 검색은 git 으로 찾은 줄마다 같은 규칙으로 파일을 다시 검증하고, 읽을 수 있는 것만 돌려준다(`workspace_search`, 소스).
-- `git/diff` 는 내용 검색과 달리 파일마다 검사하지 않는다. 디렉터리 경로도 받고, 규칙은 요청한 경로의 조각만 본다. 결과에는 파일 이름이 없고 바뀐 줄만 이어서 나온다(`Git_unified_diff.parse` 가 파일 머리를 건너뛴다). git 에 올라간 `credentials*` 파일의 바뀐 줄이 diff 로 나올 수 있다(소스, 실행하지 않았다).
+- `git/diff` 는 파일 하나의 바뀐 줄만 돌려준다. git 이 먼저 적는 「바뀐 파일 목록」에 요청한 파일 말고 다른 것이 있으면 400 `Invalid path` 로 거절한다. 그래서 폴더 경로로는 그 아래 `credentials*` 의 줄을 볼 수 없다. 경로에 든 `*` 같은 글자는 글자 그대로 읽는다(`Git_unified_diff.patch_of_file`, 소스).
 - 이 규칙은 「비밀 이름 거부 목록」이다. 「보여도 되는 곳 허용 목록」이 아니다. 이름이 비밀처럼 보이지 않는 개인 기록은 막지 않는다.
 - 실측: 운영 서버와 같은 0.83.26 빌드로 임시 폴더에 scratch 서버를 띄웠다(`--port 18950`, 운영 서버는 건드리지 않았다). 폴더에 `memory/private.md`, `docs/public.md`, `.env` 를 두고, 서버를 멈춘 사이에 Service 자격을 발급해서(`masc auth service-credential issue`) 그 자격으로 불렀다.
   - 200: `workspace/file?path=memory/private.md` 가 파일 내용을 돌려줬다. `workspace/search`, `workspace/tree`, `git/log`, `git/branches`, `git/diff` 도 200 이었다.

@@ -92,17 +92,16 @@ type discovery =
       }
 
 val max_reported_checkouts : int
-(** Bounded by downstream cost rather than by the scan: each reported checkout
-    costs six bounded git subprocesses in
-    {!Keeper_sandbox_control.checkout_json}. Live maximum is 12.
+(** Bounded by downstream cost rather than by the scan: the probe in
+    {!Keeper_sandbox_remote_checkouts} runs git several times in every
+    reported checkout. Live maximum is 12.
 
-    Exposed because a test builds one checkout past it and because the
-    endpoint probe in {!Keeper_sandbox_remote_checkouts} receives it as an
-    argument. *)
+    Exposed because a test builds one checkout past it and because that probe
+    receives it as an argument. *)
 
 val max_scanned_entries : int
 (** The safety stop on directory entries one discovery walk reads. Exposed
-    only so the endpoint probe stops at the same number as the host walk. *)
+    only so the sandbox probe stops at the same number as the host walk. *)
 
 val discover : root:string -> (discovery, scan_error) result
 (** [discover ~root] walks [root] and reports the git checkouts under it,

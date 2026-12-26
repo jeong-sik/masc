@@ -299,6 +299,28 @@ let test_sync_refuses_diverged_clone () =
             "diverged commit preserved" "local commit\n"
             (read_file (Filename.concat clone "file.txt"))))
 
+(* A stored row can name a Keeper's folder, which its sandbox writes. *)
+let test_sync_refuses_a_keepers_folder () =
+  with_temp_base_path (fun base_path ->
+      let origin = Filename.concat base_path "origin" in
+      let clone = Filename.concat base_path ".masc/playground/docker/analyst/repos/masc" in
+      init_origin origin;
+      git ~cwd:base_path [ "clone"; origin; clone ];
+      commit_origin origin "two\n" "second";
+      let repo = fixture_repo ~origin ~clone "r1" in
+      (match Repo_store.save_all ~base_path [ repo ] with
+       | Ok () -> ()
+       | Error e -> Alcotest.fail ("save_all failed: " ^ e));
+      (match Repo_sync.sync_repository ~base_path repo with
+       | Ok _ -> Alcotest.fail "git worked in a Keeper's folder"
+       | Error _ -> ());
+      Alcotest.(check string) "the Keeper's tree is as it was" "one\n"
+        (read_file (Filename.concat clone "file.txt"));
+      match Repo_store.find ~base_path repo.id with
+      | Ok { status = Error _; _ } -> ()
+      | Ok _ -> Alcotest.fail "the row must show the refusal"
+      | Error e -> Alcotest.fail ("find failed: " ^ e))
+
 let test_sync_skips_non_default_branch () =
   with_temp_base_path (fun base_path ->
       with_advance_fixture base_path (fun ~origin ~clone repo ->
@@ -437,6 +459,7 @@ let () =
           Alcotest.test_case "already current" `Quick test_sync_already_current;
           Alcotest.test_case "preserves dirty tree" `Quick test_sync_preserves_dirty_tree;
           Alcotest.test_case "refuses diverged clone" `Quick test_sync_refuses_diverged_clone;
+          Alcotest.test_case "refuses a Keeper's folder" `Quick test_sync_refuses_a_keepers_folder;
           Alcotest.test_case "skips non-default branch" `Quick test_sync_skips_non_default_branch;
           Alcotest.test_case "a sync cancelled at its last write is tried again" `Quick
             test_a_sync_cancelled_at_its_last_write_is_tried_again;

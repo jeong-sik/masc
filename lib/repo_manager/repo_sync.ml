@@ -92,6 +92,15 @@ let persist_sync_failure ~base_path repo_id reason =
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> not_stored (Printexc.to_string exn)
 
+(* The folder to sync, or its refusal, which the row then shows as it shows a
+   failed fetch. *)
+let folder_to_sync ~base_path repo =
+  match Repo_store.git_folder ~base_path repo with
+  | Stdlib.Ok _ as folder -> folder
+  | Stdlib.Error reason as refused ->
+      let* () = Repo_store.update_status ~base_path repo.id (Error reason) in
+      refused
+
 let cancelled = function
   | Eio.Cancel.Cancelled _ -> true
   | _ -> false
@@ -101,7 +110,7 @@ let cancelled = function
    has done nothing, and the row stays as it was: a paused repository stays
    paused. *)
 let run_sync ~base_path repo : (advance_outcome, string) result =
-  let local_path = Repo_store.local_path ~base_path repo in
+  let* local_path = folder_to_sync ~base_path repo in
   let repo_with_path = { repo with local_path } in
   let* () = Repo_store.update_status ~base_path repo.id Cloning in
   try

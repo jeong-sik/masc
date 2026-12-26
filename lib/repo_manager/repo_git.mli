@@ -22,8 +22,6 @@ module Inspection_budget : sig
   val remaining_timeout : t -> (float, string) result
   (** Return the positive timeout still available to the next Git subprocess,
       capped by {!inspection_timeout_sec}. *)
-
-  val is_exhausted : t -> bool
 end
 
 type status_summary = {
@@ -58,10 +56,12 @@ val run_git :
 (** [run_git ~cwd args] runs [git -C cwd args] through the repo-manager Git
     execution wrapper and returns non-empty stdout lines. Every git this
     module starts runs no program a repository's configuration names, as far
-    as an option can say so: [core.fsmonitor] is off, the pager is off, and
+    as an option can say so: [core.fsmonitor] is off, the pager is off,
     diff, show, log and blame do not run textconv or external diff drivers,
-    grep does not enter submodules, and [GIT_NO_LAZY_FETCH=1] refuses a
-    partial clone's on-demand fetch (git 2.44+; older git ignores it). A
+    status, diff, grep and fetch do not enter submodules (one that stands on
+    another commit still shows as changed), and no git but those of {!clone}
+    and {!fetch} may use a protocol, so a partial clone fetches nothing on
+    demand. An [env] takes the place of that last switch. A
     filter driver named by attributes still runs when git reads a work-tree
     file to compare it, so this protects the operator's own repositories,
     not a tree someone else writes. Callers must pass

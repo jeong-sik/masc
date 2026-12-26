@@ -49,6 +49,28 @@ let replace_row catalog (changed : repository) =
         catalog.repositories
   }
 
+(* The folder that [local_path] leads to. Its links are followed here, once, so
+   that git works in the very folder that was judged. *)
+let folder_outside_keepers ~base_path local_path =
+  let resolved path =
+    Fs_compat.realpath_lenient
+      (if Filename.is_relative path then Filename.concat base_path path else path)
+  in
+  if String.trim local_path = "" then
+    Stdlib.Error "Repository local_path must be non-empty"
+  else
+    let keepers = resolved Playground_paths.all_playgrounds_prefix in
+    let folder = resolved local_path in
+    if String.equal folder keepers || String.starts_with ~prefix:(keepers ^ "/") folder
+    then
+      Stdlib.Error
+        "Repository local_path must not be in a Keeper's folder: masc runs git in a \
+         registered folder on this host"
+    else Ok folder
+
+let validate_local_path ~base_path local_path =
+  Result.map ignore (folder_outside_keepers ~base_path local_path)
+
 let string_of_status = function
   | Active -> "Active"
   | Paused -> "Paused"
@@ -358,10 +380,8 @@ let find ~base_path id =
   | None -> not_found id
 
 let add ~base_path (repo : repository) =
-  if String.trim repo.local_path = "" then
-    Stdlib.Error "Repository local_path must be non-empty"
-  else
-    with_store_lock ~base_path (fun () ->
+  let* () = validate_local_path ~base_path repo.local_path in
+  with_store_lock ~base_path (fun () ->
       let* catalog = load_all ~base_path in
       if List.exists (String.equal repo.id) (row_ids catalog) then
         Error (Printf.sprintf "Repository already exists: %s" repo.id)
@@ -417,11 +437,8 @@ let end_sync ~base_path id status =
     | Cloning | Error _ -> Some status
     | Active | Paused -> None)
 
-let update_with ~base_path id (repo : repository) choose =
-  if String.trim repo.local_path = "" then
-    Stdlib.Error "Repository local_path must be non-empty"
-  else
-    with_store_lock ~base_path (fun () ->
+let update_with ~base_path id choose =
+  with_store_lock ~base_path (fun () ->
       let* catalog = load_all ~base_path in
       let* found = find_row catalog id in
       match found with
@@ -430,6 +447,12 @@ let update_with ~base_path id (repo : repository) choose =
         match choose current with
         | None -> Ok None
         | Some repo ->
+          (* The folder a row already has is not asked about again: a row stored
+             in one that is refused now can still be paused. *)
+          let* () =
+            if String.equal repo.local_path current.local_path then Ok ()
+            else validate_local_path ~base_path repo.local_path
+          in
           let persisted =
             { repo with id; created_at = current.created_at; updated_at = now_unix_seconds () }
           in
@@ -437,13 +460,13 @@ let update_with ~base_path id (repo : repository) choose =
           Ok (Some persisted))
 
 let update ~base_path id repo =
-  let* result = update_with ~base_path id repo (fun _ -> Some repo) in
+  let* result = update_with ~base_path id (fun _ -> Some repo) in
   match result with
   | Some persisted -> Ok persisted
   | None -> not_found id
 
 let update_if_current ~base_path id ~matches (repo : repository) =
-  update_with ~base_path id repo (fun current ->
+  update_with ~base_path id (fun current ->
     if matches current then Some { repo with status = current.status } else None)
 
 let local_path ~base_path repo =
@@ -452,9 +475,12 @@ let local_path ~base_path repo =
   else
     repo.local_path
 
+let git_folder ~base_path (repo : repository) =
+  folder_outside_keepers ~base_path repo.local_path
+
 let list_branches ~base_path id : (string list, string) result =
   let* repo = find ~base_path id in
-  let path = local_path ~base_path repo in
+  let* path = git_folder ~base_path repo in
   let* branches = Repo_git.get_branches ~repository:{ repo with local_path = path } in
   let normalize b =
     if String.starts_with ~prefix:"origin/" b then

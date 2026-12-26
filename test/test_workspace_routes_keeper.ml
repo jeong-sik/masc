@@ -26,7 +26,7 @@ let always_missing _ = false
 let lookup_for known name = if name = known then Some (W.Host_tree playground_root) else None
 let lookup_sandbox_for known name =
   if name = known then Some (W.Sandbox_tree playground_root) else None
-let lookup_repo_for known name = if name = known then Some repository_root else None
+let lookup_repo_for known name = if name = known then Some (Ok repository_root) else None
 let exists_only path expected = path = expected
 
 let contains needle haystack =
@@ -1167,11 +1167,11 @@ let test_history_arguments_and_missing_lines () =
     | Error detail -> Alcotest.fail (what ^ ": " ^ detail)
   in
   Alcotest.(check (list string)) "a diff against HEAD lists HEAD alone"
-    [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "HEAD" ]
+    [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "HEAD^{commit}" ]
     (args "default" ~base_ref:None ~commit:None);
   Alcotest.(check (list string)) "a commit's diff lists it and its first parent"
     [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "--ignore-missing"
-    ; "f8f7c32"; "f8f7c32^1" ]
+    ; "f8f7c32^{commit}"; "f8f7c32^1" ]
     (args "commit" ~base_ref:None ~commit:(Some "f8f7c32"));
   Alcotest.(check bool) "an option as a base_ref is refused" true
     (Result.is_error (G.diff_history_args ~base_ref:(Some "--all") ~commit:None))

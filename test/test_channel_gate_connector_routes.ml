@@ -297,6 +297,35 @@ let write_bindable_keeper (config : Workspace.config) name =
     output_string oc
       "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"gate route fixture\"\n")
 
+(* A lane's row names the machine a Keeper runs on and what failed there. *)
+let test_the_shim_fleet_is_for_who_reaches_the_sandbox () =
+  with_temp_base_path (fun env dir state fx ->
+    Masc_test_rbac_fixture.register_operator_keeper fx "luna";
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"nova" ~engine_name:"nova";
+    Masc_test_deps.with_workspace dir (fun () ->
+      List.iter
+        (write_bindable_keeper (Mcp_server.workspace_config state))
+        [ "luna"; "nova" ];
+      let clock = Eio.Stdenv.clock env in
+      Eio.Switch.run (fun sw ->
+        List.iter
+          (fun (who, headers, expected) ->
+             let status, json =
+               parse_http_response
+                 (dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-shims")
+             in
+             check int (who ^ " is answered") 200 status;
+             check (list string) (who ^ " reads these lanes") expected
+               U.(member "keepers" json |> to_list
+                  |> List.map (fun row -> to_string (member "keeper" row))))
+          [ "the operator", Masc_test_rbac_fixture.admin_headers fx, [ "luna"; "nova" ]
+          ; "a member", Masc_test_rbac_fixture.worker_headers fx, [ "nova" ]
+          ; ( "a service"
+            , Masc_test_rbac_fixture.service_headers fx.service_credential
+            , [] )
+          ])))
+
 (* RFC slack-reaches-a-keeper-only-through-its-own-app §6: Slack keeps no
    binding rows, so the bind and unbind routes refuse it before reading the
    body's target. *)
@@ -1226,6 +1255,8 @@ let () =
           test_case "Discord/Telegram/iMessage admin routes enforce RBAC, 0600 credentials, and iMessage config hot-reload" `Quick
             test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config;
           test_case "MCP check rechecks the session" `Quick test_check_session_expiry;
+          test_case "the shim fleet is for who reaches the sandbox" `Quick
+            test_the_shim_fleet_is_for_who_reaches_the_sandbox;
         ] );
 
       ( "resolve_connector_status_name",

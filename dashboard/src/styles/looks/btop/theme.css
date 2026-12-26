@@ -1,7 +1,7 @@
 /* The monitor's phosphor sits on the glass behind the text. */
 @font-face {
   font-family: 'Dashboard Martian';
-  src: url('../../../workspaces/lanes/looks/fonts/martian.woff2') format('woff2');
+  src: url('../../../assets/fonts/martian.woff2') format('woff2');
   font-weight: 100 800;
   font-display: swap;
 }

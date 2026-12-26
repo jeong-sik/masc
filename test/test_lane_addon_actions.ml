@@ -230,6 +230,55 @@ let test_private_read_does_not_publish_an_observation () = with_fixture (fun clo
        [marker,str "may_change";"result",str "kept";marker,str "reads_only"]];
     detach clock fixture id))
 
+(* Closing a screen ends its request, and over HTTP/2 that cancels the fiber
+   that waits for the worker's answer. The worker has the call by then and
+   answers it. For everybody else it is as if the person had stayed: the worker
+   keeps serving, what the call changed is observed, and the next person is
+   answered. Only an outcome nobody knows ends the installation, whoever still
+   waits for it. *)
+let test_a_call_outlives_the_person_who_left () = with_fixture (fun clock fixture ->
+  let stops = ref 0 in
+  let answer = ref (fun () -> Ok (obj [])) in
+  let operator (c : Runtime.For_testing.connection) = {c with
+    operator_schema = (fun () -> Some (obj ["type",str "object"]));
+    call_operator = (fun ~admit ~arguments:_ -> Result.bind (admit ()) (fun () -> !answer ()));
+    stop = (fun () -> incr stops; c.stop ())} in
+  let base = backend fixture in
+  let start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority
+      ~is_live_instance ~on_created =
+    base.start ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority
+      ~is_live_instance ~on_created:(fun c -> on_created (operator c))
+    |> Result.map operator in
+  Runtime.For_testing.with_backend {base with start} (fun () ->
+    let id = attach clock fixture ~acting:false in
+    let call () = Lane_addon_tool_call.call_operator ~config:fixture.config
+      ~access:Lane_addon_sources.Operator_configuration ~instance_id:id
+      ~expected_incarnation:id ~arguments:(obj []) in
+    let leave_before outcome =
+      let received, receive = Eio.Promise.create () and answered, reply = Eio.Promise.create () in
+      answer := (fun () -> Eio.Promise.resolve receive (); Eio.Promise.await answered);
+      let request, open_request = Eio.Promise.create () in
+      Eio.Switch.run (fun sw ->
+        let person = Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Cancel.sub (fun context -> Eio.Promise.resolve open_request context; call ())) in
+        Eio.Promise.await received;
+        Eio.Cancel.cancel (Eio.Promise.await request) Exit;
+        Eio.Promise.resolve reply outcome;
+        match Eio.Promise.await person with
+        | Error (Eio.Cancel.Cancelled _) -> ()
+        | Error exn -> raise exn
+        | Ok _ -> fail "a person who left was given an answer") in
+    let observed () = number "observation_seq" (inspect fixture id) in
+    let before = observed () in
+    leave_before (Ok (obj ["saved",`Bool true]));
+    check int "the worker is not stopped" 0 !stops;
+    await clock (fun () -> observed () > before);
+    let saved = obj ["saved",`Bool false] in
+    answer := (fun () -> Ok saved);
+    check bool "the next person is answered" true (call () = Ok saved);
+    leave_before (Error Lane_addon_instance.Operator_outcome_unknown);
+    await clock (fun () -> text "kind" (member "phase" (inspect fixture id)) = "detached")))
+
 let test_one_request_one_effect () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   let barrier, release = Eio.Promise.create () in fixture.barrier := Some barrier;
@@ -1343,6 +1392,7 @@ let () = run "Lane action workflow" ["canonical request identity",[
   "optional world actions",[
   test_case "an unavailable observation keeps the previous rows" `Quick test_receipt_without_observation;
   test_case "a private read keeps the last observation" `Quick test_private_read_does_not_publish_an_observation;
+  test_case "a call outlives the person who left" `Quick test_a_call_outlives_the_person_who_left;
   test_case "a machine's viewers hear only what they can tell apart" `Quick test_machine_viewers_hear_only_what_they_can_tell_apart;
   test_case "every commit announces its own instance" `Quick test_every_commit_announces_its_own_instance;
   test_case "private Add-on events stay with their readers" `Quick test_private_addon_events_are_scoped_to_their_readers;

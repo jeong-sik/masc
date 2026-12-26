@@ -122,7 +122,7 @@ let public_page address =
   else match String.split_on_char '/' address with
     | scheme :: "" :: authority :: _ ->
         let scheme = String.lowercase_ascii scheme in
-        Public_base_url.is_http_origin (scheme ^ "//" ^ authority)
+        Result.is_ok (Public_base_url.parse (scheme ^ "//" ^ authority))
         && (String.equal scheme "https:"
             || (String.equal scheme "http:"
                 && match String.split_on_char ':' authority with

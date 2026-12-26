@@ -80,7 +80,7 @@ let read_observation () =
   (match graded.review, graded.measures with
    | [ { item_id = "keepers"; verdict = Skipped; _ };
        { item_id = "twice-judged"; verdict = Incorrect; expected = Withheld; rationale = Some "facts only";
-         sources = [{ pin = "p-3"; _ }]; _ };
+         response = Some ["Facts"]; sources = [{ pin = "p-3"; _ }]; _ };
        { item_id = "twice"; verdict = Incorrect; expected = Withheld; _ } ],
      Some { score = { n = 2; d = 5 }; participation = { n = 5; d = 8 }; _ } -> ()
    | _ -> Alcotest.fail "the review or totals did not come from the worker");

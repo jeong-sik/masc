@@ -27,6 +27,7 @@ export interface Feedback {
   readonly verdict: Verdict
   readonly grading: string | null
   readonly explanation: string | null
+  readonly judgmentId: string | null
   readonly rationale: string | null
   readonly sources: readonly Citation[]
 }
@@ -137,6 +138,7 @@ function feedback(f: Fields, kind: 'answer' | 'review'): Feedback {
   return {
     item: text(f, 'item_id'), topic: text(f, 'topic'), prompt: text(question, 'prompt'),
     verdict, response, expected: teachKey ? expected : null,
+    judgmentId: last === undefined ? null : text(record(last), 'request_id'),
     rationale: last === undefined ? null : text(record(last), 'rationale'),
     explanation: !teachKey || f.explanation === undefined ? null : text(f, 'explanation'),
     grading: kind === 'review' ? null : gradingOf(f.grading),
@@ -200,7 +202,19 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
       }
     }
   }
-  return { rounds, answers: answers.sort((a, b) => b.at - a.at), review, measures, periods,
+  // A review row can name the first response while the judgment graded
+  // the last. Use the response and lesson from that exact attempt.
+  const judged = new Map<string, Feedback>()
+  const identity = (entry: Feedback) => JSON.stringify([entry.item, entry.judgmentId])
+  for (const entry of answers) {
+    if (entry.judgmentId !== null) judged.set(identity(entry), entry)
+  }
+  const cards = review.map(entry => {
+    const attempt = entry.judgmentId === null ? undefined : judged.get(identity(entry))
+    if (!attempt) return entry
+    return { ...entry, response: attempt.response, expected: attempt.expected, explanation: attempt.explanation }
+  })
+  return { rounds, answers: answers.sort((a, b) => b.at - a.at), review: cards, measures, periods,
     topics: topics.sort((a, b) => b.open - a.open || b.misses - a.misses), latestSession }
 }
 

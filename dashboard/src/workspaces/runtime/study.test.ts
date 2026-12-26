@@ -312,6 +312,9 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(results.answers.find(item => item.askId === 's03-ask')).toMatchObject({
     verdict: 'incorrect', expected: null, rationale: 'facts only',
   })
+  expect(results.review.find(item => item.item === 'twice-judged')).toMatchObject({
+    verdict: 'incorrect', response: 'Facts', expected: null, explanation: null, rationale: 'facts only',
+  })
   const amended = rows.map((row) => {
     if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
     return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }

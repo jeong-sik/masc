@@ -204,13 +204,15 @@ let snapshot target json =
   let review_lane = lane target.study.review_lane in
   let scores = lane target.study.measures_lane in
   (* For repeated answers to one question, the review can carry the first
-     response while the graded row carries the last. Never reinstate a key
-     contradicted by that same judgment. Other attempts stay independent. *)
-  let withheld = Hashtbl.create 8 in
+     response while the graded row carries the last. Show the response and
+     lesson from that exact judgment. Other attempts stay independent. *)
+  let judged = Hashtbl.create 8 in
   let review_card (card, judgment) =
-    if Option.exists (Hashtbl.mem withheld) judgment then
-      { card with expected = Withheld; explanation = None }
-    else card
+    match Option.bind judgment (Hashtbl.find_opt judged) with
+    | Some (answer : card) ->
+        { card with response = answer.response; expected = answer.expected;
+                    explanation = answer.explanation }
+    | None -> card
   in
   let rec read round review stats = function
     | [] ->
@@ -224,9 +226,7 @@ let snapshot target json =
           let* judgments = optional_list_field fields "judgments" in
           if selected || judgments <> [] then
             let* answer, judgment = card ~field:"verdict" fields in
-            (match answer.expected, judgment with
-             | Withheld, Some id -> Hashtbl.replace withheld id ()
-             | Withheld, None | (Choices _ | Rubric _), (Some _ | None) -> ());
+            Option.iter (fun id -> Hashtbl.replace judged id answer) judgment;
             read (if selected then answer :: round else round) review stats rest
           else read round review stats rest
         else if String.equal id review_lane then

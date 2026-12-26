@@ -8,11 +8,11 @@
  * - Single Read-Only `QuickPeekDrawer` host (`inspect | queue_context | incidents`).
  */
 
-import { html, lazy } from './lib/html'
+import { html } from './lib/html'
 import { focusShortcutSearchInput, isDisabledOrHiddenSearchTarget } from './lib/shortcut-search'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { getRelayEnvironment } from './core/relay-environment'
-import { loadFailureShown } from './lib/lazy-component'
+import { CodeLoadError, createPreloadableLazy, loadFailureShown } from './lib/lazy-component'
 import {
   Component,
   type ReactNode,
@@ -37,8 +37,8 @@ import {
   type AuthSession,
 } from './core/auth'
 import { startObserverStream, stopObserverStream } from './core/observer'
-import { serverBoot } from './core/server-boot'
-import { startServerBootWatch } from './core/server-boot-watch'
+import { isServerAway, serverBoot } from './core/server-boot'
+import { askServerBoot, startServerBootWatch } from './core/server-boot-watch'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
 import {
@@ -58,7 +58,7 @@ import {
 } from './routes/router'
 import { resolveCopy } from './lib/copy'
 import { screenName } from './routes/screen-name'
-import { entryPreloader, getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
+import { entryPreloader, getWorkspaceComponent, preloadWorkspace } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
@@ -66,6 +66,7 @@ import { readLaneAddons } from './workspaces/runtime/addon-address'
 import { installShellNotifications, refreshShellNotifications } from './shell/notifications/install'
 import { NavRail } from './shell/nav-rail'
 import { ServerBootCard } from './shell/server-boot-view'
+import { ShellPart } from './shell/shell-part'
 import { TopBar } from './shell/top-bar'
 import {
   closeActiveOverlay,
@@ -84,6 +85,7 @@ import {
   refreshPendingHitl,
   resumeShellToastTimer,
   shellToasts,
+  type ShellOverlay,
   shortcutHelpMounted,
   shortcutHelpOpen,
   toggleCommandPalette,
@@ -91,42 +93,21 @@ import {
   toggleQueueContextOverlay,
   toggleRail,
   toggleShortcutHelp,
+  unmountCommandPalette,
+  unmountShortcutHelp,
 } from './shell/shell-state'
 
 import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
 import { ROUTE, keeperPath } from './routes/paths'
 
-const LazyFastApprovalStrip = lazy(async () => ({
-  default: (await import('./shell/fast-approval-strip')).FastApprovalStrip,
-}))
-
-const LazyCommandPalette = lazy(async () => ({
-  default: (await import('./shell/command-palette')).CommandPalette,
-}))
-
-const LazyShortcutHelpModal = lazy(async () => ({
-  default: (await import('./shell/shortcut-help-modal')).ShortcutHelpModal,
-}))
-
-const LazyQuickPeekDrawer = lazy(async () => ({
-  default: (await import('./components/primitives/quick-peek-drawer')).QuickPeekDrawer,
-}))
-
-const LazyStructuredPayloadView = lazy(async () => ({
-  default: (await import('./components/primitives/structured-payload')).StructuredPayloadView,
-}))
-
-const LazyQueueContextOverlayBody = lazy(async () => ({
-  default: (await import('./shell/queue-context-overlay')).QueueContextOverlayBody,
-}))
-
-const LazyIncidentsOverlayBody = lazy(async () => ({
-  default: (await import('./shell/incidents-overlay')).IncidentsOverlayBody,
-}))
-
-const LazyNotificationsOverlayBody = lazy(async () => ({
-  default: (await import('./shell/notifications-overlay')).NotificationsOverlayBody,
-}))
+const LazyFastApprovalStrip = createPreloadableLazy(async () => (await import('./shell/fast-approval-strip')).FastApprovalStrip).Component
+const LazyCommandPalette = createPreloadableLazy(async () => (await import('./shell/command-palette')).CommandPalette).Component
+const LazyShortcutHelpModal = createPreloadableLazy(async () => (await import('./shell/shortcut-help-modal')).ShortcutHelpModal).Component
+const LazyQuickPeekDrawer = createPreloadableLazy(async () => (await import('./components/primitives/quick-peek-drawer')).QuickPeekDrawer).Component
+const LazyStructuredPayloadView = createPreloadableLazy(async () => (await import('./components/primitives/structured-payload')).StructuredPayloadView).Component
+const LazyQueueContextOverlayBody = createPreloadableLazy(async () => (await import('./shell/queue-context-overlay')).QueueContextOverlayBody).Component
+const LazyIncidentsOverlayBody = createPreloadableLazy(async () => (await import('./shell/incidents-overlay')).IncidentsOverlayBody).Component
+const LazyNotificationsOverlayBody = createPreloadableLazy(async () => (await import('./shell/notifications-overlay')).NotificationsOverlayBody).Component
 
 /**
  * Pure predicate guarding the first `⌘K` / `Ctrl+K` Command Palette bootstrap shortcut
@@ -235,43 +216,62 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   override render() {
-    if (this.state.error) {
-      const loadFailed = this.state.error instanceof WorkspaceLoadError
-        || /dynamically imported module|Loading chunk/i.test(this.state.error.message)
-      return html`
-        <section className="ap-gate" role="alert">
-          <div className="ap-card">
-            <h1 className="ap-card-title">
-              ${loadFailed ? '대시보드가 새 버전으로 업데이트되었습니다' : '화면을 표시하는 중 오류가 발생했습니다'}
-            </h1>
-            <p className="ap-muted mono">
-              ${loadFailed
-                ? '이전 번들 청크가 교체되어 새로고침이 필요합니다. 아래 버튼을 눌러 최신 화면을 불러오세요.'
-                : this.state.error.message}
-            </p>
-            <div className="ap-placeholder-actions">
-              <button type="button" className="btn-primary" onClick=${() => {
-                if (loadFailed) window.location.reload()
-                else this.setState(NO_CARD)
-              }}>
-                ${loadFailed ? '새로고침' : '다시 시도'}
-              </button>
-              <button type="button" className="btn-ghost" onClick=${() => {
-                navigate(ROUTE.lanes)
-                // When the screen inside is Lanes already, nothing changes above: the card is cleared here.
-                // The card of any other screen leaves with it. Cleared now, it would draw the failed screen
-                // again until Lanes is ready.
-                if (this.props.address === ROUTE.lanes) this.setState(NO_CARD)
-              }}>
-                Lanes로 이동
-              </button>
-            </div>
-          </div>
-        </section>
-      `
-    }
-    return this.props.children
+    if (this.state.error === null) return this.props.children
+    return html`
+      <${WorkspaceErrorCard}
+        error=${this.state.error}
+        onRetry=${() => this.setState(NO_CARD)}
+        onLanes=${() => {
+          navigate(ROUTE.lanes)
+          // When the screen inside is Lanes already, nothing changes above: the card is cleared here.
+          // The card of any other screen leaves with it. Cleared now, it would draw the failed screen
+          // again until Lanes is ready.
+          if (this.props.address === ROUTE.lanes) this.setState(NO_CARD)
+        }}
+      />
+    `
   }
+}
+
+function WorkspaceErrorCard({ error, onRetry, onLanes }: {
+  readonly error: Error
+  readonly onRetry: () => void
+  readonly onLanes: () => void
+}): ReactElement {
+  const isCodeMissing = error instanceof CodeLoadError
+  const isAway = isServerAway(serverBoot.value)
+  // Whether the server was away when the code did not come. Null until it was asked.
+  const [wasAway, setWasAway] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!isCodeMissing) return
+    let isShown = true
+    void askServerBoot().then((boot) => {
+      if (isShown) setWasAway(isServerAway(boot))
+    })
+    return () => { isShown = false }
+  }, [isCodeMissing])
+  useEffect(() => {
+    // A server that is back brings the screen, unless a newer dashboard came with it: then a reload does.
+    if (wasAway && !isAway) onRetry()
+  })
+  if (isCodeMissing && wasAway === null) return html`<${WorkspaceLoading} />`
+  const card = {
+    render: { title: '화면을 표시하는 중 오류가 발생했습니다', text: error.message, action: '다시 시도', run: onRetry },
+    server_away: { title: '서버가 응답하지 않습니다', text: '서버가 돌아오면 이 화면이 열립니다.', action: '다시 시도', run: onRetry },
+    code_missing: { title: '화면을 불러오지 못했습니다', text: '새로고침하면 열립니다.', action: '새로고침', run: () => window.location.reload() },
+  }[!isCodeMissing ? 'render' : wasAway ? 'server_away' : 'code_missing']
+  return html`
+    <section className="ap-gate" role="alert">
+      <div className="ap-card">
+        <h1 className="ap-card-title">${card.title}</h1>
+        <p className=${`ap-muted${isCodeMissing ? '' : ' mono'}`}>${card.text}</p>
+        <div className="ap-placeholder-actions">
+          <button type="button" className="btn-primary" onClick=${card.run}>${card.action}</button>
+          <button type="button" className="btn-ghost" onClick=${onLanes}>Lanes로 이동</button>
+        </div>
+      </div>
+    </section>
+  `
 }
 
 function SkipLink(): ReactElement {
@@ -313,6 +313,9 @@ export function ShellToastHost(): ReactElement | null {
           }}
         >
           <span>${toast.message}</span>
+          ${toast.action && html`
+            <button type="button" className="btn-ghost btn-compact" onClick=${toast.action.run}>${toast.action.label}</button>
+          `}
           <button
             type="button"
             className="ap-toast-close"
@@ -608,7 +611,7 @@ function FastApprovalHost(): ReactElement | null {
   const route = currentRoute.value
   if (!needed || (isMobileViewport.value && route.workspace === 'work' && route.subroute === 'inbox')) return null
   return html`
-    <${Suspense} fallback=${null}>
+    <${ShellPart} name="승인 · 질문" resetKey=${inboxPendingCount.value}>
       <${LazyFastApprovalStrip} />
     <//>
   `
@@ -678,6 +681,24 @@ function QuickPeekHost(): ReactElement | null {
               testId="quick-peek-inspect-payload"
             />`}
       <//>
+    <//>
+  `
+}
+
+/** What a drawer is called when it cannot be shown. The list of incidents outlives the account: no title of a record. */
+const DRAWER_NAMES: Readonly<Record<NonNullable<ShellOverlay>['kind'], string>> = {
+  queue_context: '대기열과 컨텍스트',
+  incidents: '장애 기록',
+  notifications: '알림',
+  inspect: '자세히 보기',
+}
+
+function QuickPeekPart(): ReactElement | null {
+  const overlay = currentShellOverlay.value
+  if (overlay === null) return null
+  return html`
+    <${ShellPart} name=${DRAWER_NAMES[overlay.kind]} onFail=${closeActiveOverlay}>
+      <${QuickPeekHost} />
     <//>
   `
 }
@@ -875,7 +896,7 @@ export function App(): ReactElement {
         <div className="ap-stage">
           ${!mobile && html`<${NavRail} />`}
           <${WorkspaceHost} />
-          <${QuickPeekHost} />
+          <${QuickPeekPart} />
         </div>
 
         ${mobile && !dive && html`<${MobileNav} />`}
@@ -883,12 +904,12 @@ export function App(): ReactElement {
         <${DocumentPageViewerHost} />
 
         ${paletteMounted && html`
-          <${Suspense} fallback=${null}>
+          <${ShellPart} name="검색" onFail=${unmountCommandPalette}>
             <${LazyCommandPalette} />
           <//>
         `}
         ${helpMounted && html`
-          <${Suspense} fallback=${null}>
+          <${ShellPart} name="키보드 단축키" onFail=${unmountShortcutHelp}>
             <${LazyShortcutHelpModal} workspace=${route.workspace} subroute=${route.subroute} />
           <//>
         `}

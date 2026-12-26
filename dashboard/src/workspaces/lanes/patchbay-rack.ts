@@ -14,8 +14,6 @@
  */
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -27,7 +25,9 @@ import {
 } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
+import { ShellPart } from '../../shell/shell-part'
 import { pushShellToast } from '../../shell/shell-state'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
@@ -164,9 +164,7 @@ export interface PatchbayRackProps {
 }
 
 // The Keepers page's dialog. A workspace starts with no Keeper and setup ends here, so the shelf makes the first one.
-const LazyCreateKeeperModal = lazy(async () => ({
-  default: (await import('../keepers/create-keeper-modal')).CreateKeeperModal,
-}))
+const createKeeperModal = createPreloadableLazy(async () => (await import('../keepers/create-keeper-modal')).CreateKeeperModal)
 
 const NO_GROUPS: readonly PatchbayGroup[] = []
 const NO_NAMES: readonly string[] = []
@@ -1285,8 +1283,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </div>
       `}
       ${forms.creatingKeeper && html`
-        <${Suspense} fallback=${null}>
-          <${LazyCreateKeeperModal}
+        <${ShellPart} name="Keeper 만들기" onFail=${() => forms.setCreatingKeeper(false)}>
+          <${createKeeperModal.Component}
             onClose=${() => forms.setCreatingKeeper(false)}
             onCreated=${() => {
               forms.setCreatingKeeper(false)

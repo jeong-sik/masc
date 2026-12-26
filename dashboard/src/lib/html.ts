@@ -1,6 +1,6 @@
 // The dashboard's templates: htm bound to React.
 //
-// Every function component rendered through `html`, `h` or `lazy` re-renders
+// Every function component rendered through `html` or `h` re-renders
 // when a signal it read during render changes. The signals Babel transform does
 // this for JSX components; the dashboard writes htm templates, which that
 // transform does not recognise, so the same wrapping happens here, once.
@@ -10,8 +10,8 @@
 // React.memo or React.forwardRef.
 
 import htm from 'htm'
-import { Component, Fragment, createElement, lazy as reactLazy } from 'react'
-import type { Attributes, ComponentType, FunctionComponent, LazyExoticComponent, ReactElement, ReactNode } from 'react'
+import { Component, Fragment, createElement } from 'react'
+import type { Attributes, ComponentType, FunctionComponent, ReactElement, ReactNode } from 'react'
 import { useSignals } from '@preact/signals-react/runtime'
 
 // useSignals(1) is the "managed component" form the signals transform emits:
@@ -71,11 +71,4 @@ const parse = htm.bind(h) as (strings: TemplateStringsArray, ...values: unknown[
 export function html(strings: TemplateStringsArray, ...values: unknown[]): ReactElement {
   const parsed = parse(strings, ...values)
   return Array.isArray(parsed) ? createElement(Fragment, null, ...parsed) : parsed
-}
-
-/** React.lazy whose loaded component follows signals like any other. */
-export function lazy<P extends object>(
-  load: () => Promise<{ default: ComponentType<P> }>,
-): LazyExoticComponent<ComponentType<P>> {
-  return reactLazy(async () => ({ default: following((await load()).default) }))
 }

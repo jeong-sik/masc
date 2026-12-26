@@ -100,6 +100,21 @@ function sameBoot(a: ServerBoot, b: ServerBoot): boolean {
   return true
 }
 
+/** Whether the server can bring nothing now. */
+export function isServerAway(boot: ServerBoot | null): boolean {
+  switch (boot?.kind) {
+    case 'unreachable':
+    case 'not_ready':
+    case 'booting':
+      return true
+    case 'serving':
+    case 'settling':
+    case 'degraded':
+    case undefined:
+      return false
+  }
+}
+
 const bootObservation = signal<{ readonly epoch: number; readonly boot: ServerBoot } | null>(null)
 
 export const serverBoot = computed<ServerBoot | null>(() => {

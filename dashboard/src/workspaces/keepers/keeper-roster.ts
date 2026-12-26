@@ -9,7 +9,6 @@ import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -28,13 +27,15 @@ import { NO_MODEL_SETTINGS } from '../../api/keeper-diagnostics'
 import { useLateRead } from '../../core/late-read'
 import { RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
 import { compareKeeperGroupNames, type KeeperGroupName } from '../../lib/keeper-group'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ROUTE } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
+import { ShellPart } from '../../shell/shell-part'
 import { isMobileViewport } from '../../shell/shell-state'
 import { dragged, dragProps, letGo } from '../models/dragging'
 import { SettingsLink } from '../settings/settings-link'
@@ -69,9 +70,7 @@ import { filterAndSortRoster } from './keeper-roster-view'
 import type { KeeperTurnsObservation } from './turn-elapsed'
 import type { KeeperRosterItem, RosterMode } from './types'
 
-const LazyCreateKeeperModal = lazy(async () => ({
-  default: (await import('./create-keeper-modal')).CreateKeeperModal,
-}))
+const createKeeperModal = createPreloadableLazy(async () => (await import('./create-keeper-modal')).CreateKeeperModal)
 
 export interface KeeperRosterProps {
   readonly scopeSlot?: ReactNode
@@ -525,8 +524,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${settingsOf !== null && html`<${KeeperGroupSettings} key=${settingsOf} groupId=${settingsOf} onClose=${() => setSettingsOf(null)} />`}
 
       ${!adminLocked && createOpen && html`
-        <${Suspense} fallback=${null}>
-          <${LazyCreateKeeperModal}
+        <${ShellPart} name="Keeper 만들기" onFail=${closeCreate}>
+          <${createKeeperModal.Component}
             onClose=${closeCreate}
             onCreated=${(name: string) => {
               closeCreate()

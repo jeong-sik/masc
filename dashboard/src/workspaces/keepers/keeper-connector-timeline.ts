@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath, type ConnectorTimelineTarget } from '../../routes/paths'
 import { navigate, type ResolvedRoute } from '../../routes/router'
+import { ShellPart } from '../../shell/shell-part'
 import { callNames, loadCallNames } from '../runtime/model-names'
 import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
@@ -216,6 +217,7 @@ function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | u
 function ConnectedTimeline(props: ConnectedProps) {
   const { query } = props.route
   const target = connectorTimelineTarget(query)
+  const closeSetup = () => navigate(connectorTimelinePath(target, props.personal), { replace: true })
   // Setup can be opened from the command palette on a personal or
   // unavailable link. Never replay its activity id in a wider scope.
   return html`
@@ -228,9 +230,10 @@ function ConnectedTimeline(props: ConnectedProps) {
     </nav>
     ${timelineBody(props, target)}
     ${query.setup === 'add' && canManageWorkspaceContent(authSession.value) && html`
-      <${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
-        <${setup.Component} operators=${props.operators}
-          onClose=${() => navigate(connectorTimelinePath(target, props.personal), { replace: true })} />
+      <${ShellPart} name="연결 추가" onFail=${closeSetup}>
+        <${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
+          <${setup.Component} operators=${props.operators} onClose=${closeSetup} />
+        <//>
       <//>
     `}
   `

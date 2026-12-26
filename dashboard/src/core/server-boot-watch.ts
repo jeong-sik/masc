@@ -55,6 +55,14 @@ export async function probeServerBoot(
   }
 }
 
+/** Asks the server now whether it is there, after something that should have come from it did not. */
+export async function askServerBoot(): Promise<ServerBoot> {
+  const epoch = currentSessionEpoch()
+  const { boot } = await probeServerBoot()
+  if (isEpochCurrent(epoch)) setServerBoot(boot)
+  return boot
+}
+
 export function startServerBootWatch(): () => void {
   let wasConnected = false
   let epoch = currentSessionEpoch()

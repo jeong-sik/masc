@@ -42,9 +42,11 @@ import {
   commandPaletteOpen,
   historicalIncidents,
   inboxPendingCount,
+  openInspectDrawer,
   railExpanded,
   refreshPendingHitl,
   resetShellStateForTests,
+  shellToasts,
 } from './shell/shell-state'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -526,7 +528,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   }, 60_000)
 
   it('reloads the document when a workspace chunk fails to load', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ version: '0.81.0' }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ready: true }))
     const load = vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockRejectedValueOnce(new Error('Chunk unavailable'))
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
     window.location.hash = '#/account'
@@ -540,6 +542,43 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     fireEvent.click(within(alert).getByRole('button', { name: '새로고침' }))
     expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no reload while the server is away, and opens the screen once the server is back', async () => {
+    let isReady = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ready: isReady }, isReady ? 200 : 503))
+    vi.spyOn(WORKSPACE_LOADERS.account, 'load')
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockResolvedValue({ default: () => h('p', {}, 'the account') })
+    window.location.hash = '#/account'
+    resetRouterForTests('/account')
+
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+    const alert = await within(container).findByRole('alert')
+    expect(within(alert).queryByRole('button', { name: '새로고침' })).toBeNull()
+
+    isReady = true
+    await within(container).findByText('the account', {}, { timeout: SERVER_BOOT_POLL_MS * 5 })
+  })
+
+  it('keeps the page when an inspected record cannot be drawn', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ready: true }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockResolvedValue({ default: () => h('p', {}, 'the account') })
+    window.location.hash = '#/account'
+    resetRouterForTests('/account')
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+    await within(container).findByText('the account')
+
+    await act(async () => {
+      openInspectDrawer({ title: 'record', kind: 'record', render: () => { throw new Error('no such field') } })
+    })
+    await waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(within(container).queryByText('the account')).not.toBeNull()
   })
 
   it('draws the workspace again when the address changes under its error card, by the query alone', async () => {

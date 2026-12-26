@@ -56,14 +56,15 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~focused =
   let badge =
     match Observed.to_option k.world_memory with
-    | Some { conflicts_count; _ } when conflicts_count > 0 ->
+    | Some { conflicts = _ :: _ as conflicts; _ } ->
+        let conflicts_n = List.length conflicts in
         Some
           (H.make_badge ~glyph:Glyph.Action_required ~tone:Theme.Status_attention
              (Say.resolve lang
                 (Say.make
-                   ~ko:(Printf.sprintf "%d 실시간 충돌" conflicts_count)
-                   ~en:(Printf.sprintf "%d LIVE CONFLICTS" conflicts_count))))
-    | Some _ ->
+                   ~ko:(Printf.sprintf "%d 실시간 충돌" conflicts_n)
+                   ~en:(Printf.sprintf "%d LIVE CONFLICTS" conflicts_n))))
+    | Some { conflicts = []; _ } ->
         Some
           (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
              (Say.resolve lang (Say.make ~ko:"충돌 0" ~en:"0 conflicts")))
@@ -119,25 +120,22 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             cx := !cx + adv
           in
           let dot_s = H.whisper_style ~theme ~italic:false () in
-          put_seg (H.anchor_style ~theme ()) (string_of_int wm.claims_count);
+          put_seg (H.anchor_style ~theme ()) (string_of_int (List.length wm.claims));
           put_seg (H.secondary_style ~theme ())
             (" " ^ Say.resolve lang (Say.make ~ko:"주장" ~en:"claims"));
           put_seg dot_s Typography.sep_dot;
-          put_seg (H.anchor_style ~theme ()) (string_of_int wm.facts_count);
-          put_seg (H.secondary_style ~theme ())
-            (" " ^ Say.resolve lang (Say.make ~ko:"사실" ~en:"facts"));
-          put_seg dot_s Typography.sep_dot;
+          let conflicts_n = List.length wm.conflicts in
           let conf_tone =
-            if wm.conflicts_count > 0 then Theme.Status_attention
+            if conflicts_n > 0 then Theme.Status_attention
             else Theme.Status_ok
           in
           put_seg
             (H.status_style ~theme ~attrs:Attr.bold conf_tone)
             (Printf.sprintf "%s %d %s"
                (Glyph.to_utf8
-                  (if wm.conflicts_count > 0 then Glyph.Action_required
+                  (if conflicts_n > 0 then Glyph.Action_required
                    else Glyph.Live_healthy))
-               wm.conflicts_count
+               conflicts_n
                (Say.resolve lang (Say.make ~ko:"충돌" ~en:"conflicts")));
           incr y
         end;
@@ -213,10 +211,9 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   else ""
                 in
                 let hdr =
-                  Printf.sprintf "%s%s #%s (%d) %s" prefix
+                  Printf.sprintf "%s%s %s" prefix
                     (Glyph.to_utf8 Glyph.Action_required)
-                    (H.short_hash ~len:8 c.conflict_id)
-                    c.member_count c.description
+                    c.reason
                 in
                 let hdr_style =
                   if is_sel then
@@ -231,7 +228,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      ~style:hdr_style hdr);
                 incr y;
                 let draw_claim_rail ~tag ~tone
-                    (cl : Wire_world_memory.competing_claim) =
+                    (claim : Wire_world_memory.world_claim) =
                   if !y + writer_reserve < bottom then begin
                     let rows_used =
                       if two_line_claims && !y + 1 + writer_reserve < bottom
@@ -240,17 +237,17 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     in
                     Card.draw_left_rail ~tone grid ~x:content.x ~y:!y
                       ~h:rows_used ~theme;
-                    let orig = cl.origin in
-                    let txt = cl.claim in
+                    let txt = claim.claim in
                     let tx = content.x + 2 in
                     let tw = Int.max 0 (content.w - 2) in
                     if rows_used >= 2 then begin
                       let head_left =
-                        Printf.sprintf "%s · @%s" tag cl.keeper_id
+                        String.concat " · "
+                          (tag :: List.map (fun k -> "@" ^ k) claim.supporting_keepers)
                       in
                       let head_meta =
-                        Printf.sprintf "%s · %s" orig
-                          (H.short_hash ~len:6 cl.claim_sha256)
+                        Printf.sprintf "%s · %s" claim.stage
+                          (H.short_hash ~len:6 claim.claim_id)
                       in
                       let adv =
                         H.put_clipped ~grid ~clip:content ~x:tx ~y:!y ~max_w:tw
@@ -272,9 +269,16 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       end
                     end
                     else begin
-                      let prefix =
-                        Printf.sprintf "%s · @%s: " tag cl.keeper_id
+                      (* One line has room for the claim or for every Keeper
+                         that supports it, not for both. *)
+                      let keepers =
+                        match claim.supporting_keepers with
+                        | [] -> ""
+                        | [ only ] -> " · @" ^ only
+                        | first :: others ->
+                            Printf.sprintf " · @%s +%d" first (List.length others)
                       in
+                      let prefix = tag ^ keepers ^ ": " in
                       let adv =
                         H.put_clipped ~grid ~clip:content ~x:tx ~y:!y ~max_w:tw
                           ~style:(H.status_style ~theme ~attrs:Attr.bold tone)
@@ -289,17 +293,13 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     end
                   end
                 in
-                match c.competing_claims with
-                | a :: b :: _ ->
-                    draw_claim_rail ~tag:"A" ~tone:Theme.Status_ai a;
-                    draw_claim_rail ~tag:"B" ~tone:Theme.Status_attention b
-                | [ a ] -> draw_claim_rail ~tag:"A" ~tone:Theme.Status_ai a
-                | [] -> ()
+                draw_claim_rail ~tag:"A" ~tone:Theme.Status_ai c.from_claim;
+                draw_claim_rail ~tag:"B" ~tone:Theme.Status_attention c.to_claim
               end)
             (List.drop start_c conflicts |> List.take max_conflicts)
         end
         else if
-          wm.active_conflicts <> []
+          wm.conflicts <> []
           && not (String.equal (String.trim k.filter_query) "")
           && !y + writer_reserve < bottom
         then begin

@@ -32,7 +32,7 @@ import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
-import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
+import { isWorldMemoryGraphql, type WorldMemorySaid, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import {
   isPublishedArtifactDetailGqlUrl,
   isPublishedArtifactsListGqlUrl,
@@ -799,48 +799,26 @@ describe('workspaces/knowledge', () => {
     let failSevenDayRead!: (response: Response) => void
     let worldAvailable = true
 
-    const mvccWorld = {
-      schema_version: 1,
-      instance_id: 'inst-1',
-      generated_at_unix: 1732430000,
-      data: {
-        source: 'world_memory_db',
-        ledger_state: 'available',
-        inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 1, facts_count: 4, conflicts_count: 1, excluded_count: 0 },
-        world_mvcc: { digest_revision: 19, digest_sha256: 'dig-1', edges_count: 8, index_count: 4, canonical_count: 3, wiki_count: 2, artifact_count: 1, resource_count: 0 },
-        claims: [
-          { claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 3, has_source_bound: true },
-        ],
-        active_conflicts: [
-          {
-            conflict_id: 'cf-1',
-            description: 'Competing port numbers',
-            member_count: 2,
-            competing_claims: [
-              { store_kind: 'source_bound', keeper_id: 'sangsu', path: 'docs/a.md', claim_sha256: 'aaa111', resolved: false, claim: 'Port is 8935' },
-              { store_kind: 'ordinary', keeper_id: 'dreamer', path: null, claim_sha256: 'bbb222', resolved: false, claim: 'Port is 8080' },
-            ],
-          },
-        ],
-        briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
-        recent_batches: { status: 'available', error: null, last_committed_seq: 10, committed_changes_count: 2, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-        librarian_writers: {
-          writers: 'running',
-          error: 1,
-          warn: 0,
-          keepers: [
-            {
-              keeper: 'sangsu',
-              row: {
-                state: 'stopped',
-                stop: 'snapshot_mismatch',
-                available_acts: ['resume', 'adopt'],
-                snapshot_file: { sha: 'snapsha999', bytes: 2048 },
-              },
-            },
-          ],
-        },
+    const world: WorldMemorySaid = {
+      digest: { text: 'System healthy.', factCount: 1, digestRevision: 19 },
+      claims: [
+        { claimId: 'c-1', claim: 'main is squash-only', supportingKeepers: ['sangsu'] },
+        { claimId: 'port-a', claim: 'Port is 8935', supportingKeepers: ['sangsu', 'atlas'] },
+        { claimId: 'port-b', claim: 'Port is 8080', supportingKeepers: ['dreamer'] },
+      ],
+      edges: [
+        { fromFactId: 'port-a', toFactId: 'port-b', kind: 'CONTRADICTS', reason: 'Competing port numbers' },
+        { fromFactId: 'port-a', toFactId: 'c-1', kind: 'REFINES', reason: 'Names the port' },
+      ],
+      writers: {
+        errorCount: 1,
+        warnCount: 0,
+        keepers: [{
+          keeper: 'sangsu', state: 'STOPPED', stopReason: 'snapshot_mismatch', availableActs: ['RESUME', 'ADOPT'],
+          snapshotFile: { kind: 'PRESENT', sha: 'snapsha999', bytes: 2048 },
+        }],
       },
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: 10 },
     }
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -848,7 +826,7 @@ describe('workspaces/knowledge', () => {
       fetchedUrls.push(url)
       if (isWorldMemoryGraphql(input)) {
         return worldAvailable
-          ? jsonResponse(worldMemoryGraphqlBody(mvccWorld))
+          ? jsonResponse(worldMemoryGraphqlBody(world))
           : jsonResponse({ error: 'world unavailable' }, 500)
       }
       if (log.asks(input, init)) {
@@ -898,18 +876,14 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => expect(readState()).toBeNull())
     expect(container.textContent).toContain('main is squash-only')
 
-    // Active Conflicts tab shows side-by-side claims + honest read-only notice
-    const conflictsTab = await vi.waitFor(() => {
-      const tab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-        .find((b) => b.textContent?.includes('충돌'))
-      expect(tab).toBeDefined()
-      return tab!
-    })
-    conflictsTab.click()
-    await flushUi(2)
-    expect(container.textContent).toContain('읽기 전용 충돌 비교')
-    expect(container.textContent).toContain('Port is 8935')
-    expect(container.textContent).toContain('Port is 8080')
+    // The one contradiction, with both memories and every Keeper behind each.
+    within(container).getByRole('tab', { name: '충돌' }).click()
+    const conflicts = within(await within(container).findByRole('region', { name: '활성 충돌 비교' }))
+    await conflicts.findByText('Competing port numbers')
+    const [portA, portB, ...others] = conflicts.getAllByRole('article').map((card) => card.textContent)
+    expect(others).toEqual([])
+    for (const said of ['Port is 8935', 'sangsu', 'atlas', 'port-a']) expect(portA).toContain(said)
+    for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
     // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
     const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
@@ -969,19 +943,7 @@ describe('workspaces/knowledge', () => {
         })
       }
       if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            source_kind: 'world_memory_db',
-            inventory: { ledger_sha256: 'sha-world', claims_count: 1, facts_count: 1, conflicts_count: 0, excluded_count: 0 },
-            claims: [],
-            active_conflicts: [],
-            briefing: { status: 'current', text: 'Briefing', source_ids_count: 1 },
-            writers: { mode: 'running', error_count: 0, warn_count: 0, rows: [] },
-          },
-        }))
+        return jsonResponse(worldMemoryGraphqlBody({}))
       }
       return log.asks(input, init) ? log.answer(input, init) : jsonResponse({})
     }) as typeof fetch
@@ -1183,19 +1145,10 @@ describe('workspaces/knowledge', () => {
       frameListeners.add(listener)
       return () => { frameListeners.delete(listener) }
     })
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    // Bodies that decode, so the reads hold values and a re-read must get past the cache.
-    const world = { ...envelope, data: {
-      source: 'world_memory_db',
-      ledger_state: 'available',
-      inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 1, facts_count: 1, conflicts_count: 0, excluded_count: 0 },
-      world_mvcc: { digest_revision: 1, digest_sha256: 'dig-1', edges_count: 0, index_count: 1, canonical_count: 1, wiki_count: 0, artifact_count: 0, resource_count: 0 },
-      claims: [{ claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 1, has_source_bound: true }],
-      active_conflicts: [],
-      briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
-      recent_batches: { status: 'available', error: null, last_committed_seq: 1, committed_changes_count: 0, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-      librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
-    } }
+    const world: WorldMemorySaid = {
+      claims: [{ claimId: 'c-1', claim: 'main is squash-only', supportingKeepers: ['sangsu'] }],
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: 1 },
+    }
     const log = fakeWorldLog()
     let worldReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

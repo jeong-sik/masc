@@ -14,7 +14,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
 import { renderInShell } from '../../test-support/relay-shell'
 import { addedEdge, claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
-import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
+import { isWorldMemoryGraphql, type WorldMemorySaid, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { workspaceEntry } from '../registry'
 import * as memoryDependencyLayout from './memory-dependency-layout'
@@ -61,7 +61,7 @@ const pathname = (input: RequestInfo | URL) =>
 
 /** Answers the tab: the map as `world` tells it, and the World log. `held` keeps an answer of the log back. */
 function serveWorld(
-  world: () => unknown,
+  world: () => WorldMemorySaid,
   log: WorldLog,
   held: (asked: Readonly<Record<string, unknown>>) => Promise<void> | undefined = () => undefined,
   curator: () => unknown = () => null,
@@ -89,8 +89,7 @@ function stubDirectPicker(
   const roster = vi.fn(peers)
   const requests = vi.fn()
   const claims = publicKeepers.map((keeper) => ({
-    claim_id: keeper, claim: `Public claim from ${keeper}`, category: 'fact',
-    stage: 'canonical', supporting_keepers: [keeper],
+    claimId: keeper, claim: `Public claim from ${keeper}`, supportingKeepers: [keeper],
   }))
   const log = fakeWorldLog()
   globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
@@ -178,7 +177,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('asks how the sorting went with every reading, also one that finds the same memories', async () => {
     let classification: Record<string, string> = { kind: 'host_failed', detail: 'the ledger is locked' }
-    serveWorld(() => ({ claims: [{ claim_id: 'stable', claim: 'Active shared text' }] }),
+    serveWorld(() => ({ claims: [{ claimId: 'stable', claim: 'Active shared text' }] }),
       fakeWorldLog(), undefined, () => ({
         pending: false, set_aside: 0, activity: { kind: 'waiting' },
         last_pass: { ended_at: '2026-12-28T00:01:00Z', outcome: { kind: 'ended', classification } },
@@ -196,8 +195,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
     const prepareGraph = vi.spyOn(graphModel, 'prepareWorldRelationGraph')
     serveWorld(() => ({ claims: [
-      { claim_id: 'stable', claim: 'Active shared text', supporting_keepers: ['alpha', 'beta'] },
-      { claim_id: 'same-text', claim: 'Active shared text', supporting_keepers: ['alpha'] },
+      { claimId: 'stable', claim: 'Active shared text', supportingKeepers: ['alpha', 'beta'] },
+      { claimId: 'same-text', claim: 'Active shared text', supportingKeepers: ['alpha'] },
     ] }), fakeWorldLog([
       claimChange({ seq: 2, at: '2026-12-02T02:00:00Z', kind: 'ADDED', claimId: 'same-text', claim: 'Active shared text' }),
       claimChange({ seq: 3, at: '2026-12-02T03:00:00Z', claimId: 'stable', claim: 'Earlier wording' }),
@@ -278,7 +277,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     ])
     let changeAnswers = Promise.resolve()
     const request = serveWorld(
-      () => ({ claims: [{ claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }] }),
+      () => ({ claims: [{ claimId: 'wf-linked', claim: 'Current calibration', revision: 3 }] }),
       log, ({ seq }) => seq === undefined ? undefined : changeAnswers,
     )
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -355,16 +354,16 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('keeps the reply origin independent of the visited memory and its pending history', async () => {
     resetRouterForTests('/knowledge/memory?claim=wf-origin&claim_revision=2&claim_seq=42')
-    const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
-    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    const origin = { claimId: 'wf-origin', claim: 'Current reply source', revision: 3 }
+    const neighbor = { claimId: 'wf-neighbor', claim: 'Related observation', revision: 1 }
     let currentRevision = origin.revision
     let releaseHistory = () => {}
     const historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
     serveWorld(() => ({
       claims: [{ ...origin, revision: currentRevision }, neighbor],
-      edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
+      edges: [{ fromFactId: origin.claimId, toFactId: neighbor.claimId, kind: 'REFINES', createdSeq: 50 }],
     }), fakeWorldLog([
-      claimChange({ seq: 42, at: '2026-11-20T09:00:00Z', claimId: origin.claim_id, claim: 'Reply source wording', revision: 2 }),
+      claimChange({ seq: 42, at: '2026-11-20T09:00:00Z', claimId: origin.claimId, claim: 'Reply source wording', revision: 2 }),
     ]), ({ seq }) => seq === undefined ? undefined : historyPending)
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
@@ -418,15 +417,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('keeps the memory a reader has open until an answer has the linked change', async () => {
     resetRouterForTests('/knowledge/memory?claim=wf-origin&claim_revision=9&claim_seq=42')
-    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    const neighbor = { claimId: 'wf-neighbor', claim: 'Related observation', revision: 1 }
     const log = fakeWorldLog([
       claimChange({ seq: 30, at: '2026-11-20T09:00:00Z', kind: 'ADDED', claimId: 'wf-origin', claim: 'First wording', revision: 1 }),
       claimChange({ seq: 42, at: '2026-12-02T08:00:00Z', claimId: 'wf-origin', claim: 'Reply source wording', revision: 2 }),
       claimChange({ seq: 43, at: '2026-12-02T09:00:00Z', claimId: 'wf-origin', claim: 'Current reply source', revision: 3 }),
     ])
     serveWorld(() => ({
-      claims: [{ claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }, neighbor],
-      edges: [{ from_fact_id: 'wf-origin', to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
+      claims: [{ claimId: 'wf-origin', claim: 'Current reply source', revision: 3 }, neighbor],
+      edges: [{ fromFactId: 'wf-origin', toFactId: neighbor.claimId, kind: 'REFINES', createdSeq: 50 }],
     }), log)
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
@@ -472,11 +471,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   describe('a linked change that comes later than the press', () => {
-    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
-    const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
-    const both = {
+    const neighbor = { claimId: 'wf-neighbor', claim: 'Related observation', revision: 1 }
+    const origin = { claimId: 'wf-origin', claim: 'Current reply source', revision: 3 }
+    const both: WorldMemorySaid = {
       claims: [origin, neighbor],
-      edges: [{ from_fact_id: 'wf-origin', to_fact_id: 'wf-neighbor', kind: 'refines', created_seq: 50 }],
+      edges: [{ fromFactId: 'wf-origin', toFactId: 'wf-neighbor', kind: 'REFINES', createdSeq: 50 }],
     }
 
     async function openLink(claimId: string, world: Parameters<typeof serveWorld>[0], recent: WorldLog['changes'] = []) {
@@ -504,7 +503,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     }
 
     async function pressWithNeighborOpen(world: Parameters<typeof serveWorld>[0]) {
-      const opened = await openLink(origin.claim_id, world)
+      const opened = await openLink(origin.claimId, world)
       const { view, press } = opened
       const inspector = within(await view.findByTestId('mg-inspector'))
       fireEvent.click(await inspector.findByRole('button', { name: /Related observation/ }))
@@ -538,7 +537,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       } },
       { way: 'zooming', move: (map: Element) => { fireEvent.wheel(map, { ctrlKey: true, deltaY: -40 }) } },
     ])('leaves a reader who is $way the map', async ({ move }) => {
-      const { view, press, answer } = await openLink(origin.claim_id, () => both)
+      const { view, press, answer } = await openLink(origin.claimId, () => both)
       const map = await view.findByTestId('mg-svg-canvas')
       vi.spyOn(map, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 840, 280))
       await press()
@@ -548,10 +547,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
 
     it('leaves a reader with the replacement of the linked memory open on the map', async () => {
-      const successor = { claim_id: 'wf-after', claim: 'Independently verified finding', stage: 'canonical' }
+      const successor = { claimId: 'wf-after', claim: 'Independently verified finding' }
       const { view, press, answer } = await openLink('wf-before', () => ({
-        claims: [successor], recent_batches: { status: 'available', last_committed_seq: 48 },
-      }), [addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: successor.claim_id, replacement: {
+        claims: [successor], log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: 48 },
+      }), [addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: successor.claimId, replacement: {
         predecessorFactId: 'wf-before', predecessorClaim: 'Reply source wording', successorClaim: successor.claim,
       } })])
       fireEvent.click(await view.findByRole('button', { name: '최근 대체 관계 보기' }))
@@ -578,12 +577,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const drawMap = vi.spyOn(memoryDependencyLayout, 'layoutMemoryDependencies')
     let failedWriters = 0
     const claims = [
-      { claim_id: 'wf-source', claim: 'Measured calibration', stage: 'canonical' },
-      { claim_id: 'wf-result', claim: 'Recorded adjustment', stage: 'canonical' },
+      { claimId: 'wf-source', claim: 'Measured calibration' },
+      { claimId: 'wf-result', claim: 'Recorded adjustment' },
     ]
     serveWorld(() => ({
-      claims, edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
-      librarian_writers: { writers: 'running', error: failedWriters, warn: 0, keepers: [] },
+      claims, edges: [{ fromFactId: 'wf-result', toFactId: 'wf-source', kind: 'REFINES', createdSeq: 42 }],
+      writers: { errorCount: failedWriters, warnCount: 0, keepers: [] },
     }), fakeWorldLog())
     await renderDive(container)
     const view = within(container)
@@ -611,19 +610,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       failedWriters += 1
       rereadMountedViews()
       await vi.waitFor(() => expect(resourceCache.observe('kn:memory:world').value)
-        .toMatchObject({ stale: false, data: { world: { writersErrorCount: failedWriters } } }))
+        .toMatchObject({ stale: false, data: { world: { writers: { errorCount: failedWriters } } } }))
     }
     await readAgain()
     expect(drawMap).toHaveBeenCalledTimes(firstMapCalls)
-    claims.push({ claim_id: 'wf-new', claim: 'Second adjustment', stage: 'canonical' })
+    claims.push({ claimId: 'wf-new', claim: 'Second adjustment' })
     await readAgain()
     await vi.waitFor(() => expect(drawMap.mock.calls.length).toBeGreaterThan(firstMapCalls))
   })
 
   it('opens a linked public claim by exact ID and copies only its date window', async () => {
     const claims = [
-      { claim_id: 'wf-first', claim: '같은 문장의 기억', category: 'fact', stage: 'canonical' },
-      { claim_id: 'wf-second', claim: '같은 문장의 기억', category: 'decision', stage: 'canonical' },
+      { claimId: 'wf-first', claim: '같은 문장의 기억', category: 'fact' },
+      { claimId: 'wf-second', claim: '같은 문장의 기억', category: 'decision' },
     ]
     const log = fakeWorldLog()
     let releaseWorld: (() => void) | undefined
@@ -686,7 +685,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   it('pages and searches bundle filters while preserving selections outside the current page', async () => {
     const claims = Array.from({ length: 14 }, (_, index) => {
       const number = String(index).padStart(2, '0')
-      return { claim_id: `wf-${number}`, claim: `Bundle ${number}`, category: 'fact', stage: 'canonical' }
+      return { claimId: `wf-${number}`, claim: `Bundle ${number}`, category: 'fact' }
     })
     let snapshotClaims = claims
     serveWorld(() => ({ claims: snapshotClaims }), fakeWorldLog())
@@ -765,7 +764,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   it('shows Librarian status without offering recovery on a shared-source server', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     const fetchMock = serveWorld(() => ({
-      librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
+      writers: {
+        errorCount: 1, warnCount: 0,
+        keepers: [{ keeper: 'atlas', state: 'STOPPED', stopReason: null, availableActs: [], snapshotFile: null }],
+      },
     }), fakeWorldLog())
 
     await renderDive(container)
@@ -804,7 +806,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const reason = 'the World log is being repaired'
     const log = fakeWorldLog([claimChange({ seq: 1, at: '2026-12-02T07:00:00Z', kind: 'ADDED', claimId: 'wf-1', claim })])
     log.unavailable = reason
-    serveWorld(() => ({ claims: [{ claim_id: 'wf-1', claim, stage: 'canonical' }] }), log)
+    serveWorld(() => ({ claims: [{ claimId: 'wf-1', claim }] }), log)
     await renderDive(container)
     const view = within(container)
     const chronology = within(await view.findByTestId('world-memory-chronology'))
@@ -872,7 +874,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       previousClaim: 'Required a second runtime', claim: 'Second runtime is optional',
     }
     const newer = { seq: 32, at: '2026-12-02T07:00:00Z', claimId: 'wf-1', claim: 'Use the current runtime policy' }
-    serveWorld(() => ({ claims: [{ claim_id: 'wf-1', claim: newer.claim, stage: 'canonical', supporting_keepers: ['beta'], revision: 4 }] }),
+    serveWorld(() => ({ claims: [{ claimId: 'wf-1', claim: newer.claim, supportingKeepers: ['beta'], revision: 4 }] }),
       fakeWorldLog([claimChange(older), claimChange(newer)]))
 
     await renderDive(container)
@@ -924,7 +926,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     ])
     log.missingEvidence = 2
     serveWorld(() => ({
-      claims: ['source-claim', 'same-name'].map((claim_id) => ({ claim_id, claim, category: 'fact', stage: 'canonical' })),
+      claims: ['source-claim', 'same-name'].map((claimId) => ({ claimId, claim, category: 'fact' })),
     }), log)
     await renderDive(container)
     const world = within(container)
@@ -984,10 +986,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('returns from the map to the same filtered chronology page', async () => {
     const facts = [
-      { claim_id: 'wf-fact', claim: 'Observed fact', category: 'fact' },
-      { claim_id: 'wf-rule', claim: 'Operating rule', category: 'constraint' },
+      { claimId: 'wf-fact', claim: 'Observed fact', category: 'fact' },
+      { claimId: 'wf-rule', claim: 'Operating rule', category: 'constraint' },
     ]
-    serveWorld(() => ({ claims: facts.map((fact) => ({ ...fact, stage: 'canonical' })) }), fakeWorldLog([
+    serveWorld(() => ({ claims: facts.map((fact) => ({ ...fact })) }), fakeWorldLog([
       ...Array.from({ length: 14 }, (_, index) => claimChange({
         seq: index + 1, at: `2026-12-02T08:${String(40 - index).padStart(2, '0')}:00Z`, claimId: 'wf-fact', claim: `Observed change ${index + 1}`,
       })),
@@ -1137,10 +1139,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after' })])
     serveWorld(() => ({
       claims: [
-        { claim_id: 'wf-after', claim: 'Verified finding', stage: 'canonical' },
-        ...(priorIsPublic ? [{ claim_id: 'wf-before', claim: 'Original assumption', stage: 'canonical' }] : []),
+        { claimId: 'wf-after', claim: 'Verified finding' },
+        ...(priorIsPublic ? [{ claimId: 'wf-before', claim: 'Original assumption' }] : []),
       ],
-      edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
+      edges: priorIsPublic ? [{ fromFactId: 'wf-after', toFactId: 'wf-before', kind: 'SUPERSEDES', createdSeq: 48 }] : [],
     }), log)
     await renderDive(container)
     const world = within(container)
@@ -1179,10 +1181,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let changeAnswers = Promise.resolve()
     serveWorld(() => ({
       claims: [
-        { claim_id: 'wf-after', claim: 'Verified finding', stage: 'canonical' },
-        { claim_id: 'wf-before', claim: 'Original assumption', stage: 'canonical' },
+        { claimId: 'wf-after', claim: 'Verified finding' },
+        { claimId: 'wf-before', claim: 'Original assumption' },
       ],
-      edges: [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }],
+      edges: [{ fromFactId: 'wf-after', toFactId: 'wf-before', kind: 'SUPERSEDES', createdSeq: 48 }],
     }), log, ({ seq }) => seq === undefined ? undefined : changeAnswers)
     await renderDive(container)
     const world = within(container)
@@ -1209,14 +1211,17 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   it('opens a retired public memory from a reply link and hides its replacement while the reads disagree', async () => {
     resetRouterForTests('/knowledge/memory?claim=wf-before&claim_revision=1&claim_seq=12')
     let worldRev = 49
+    let worldLogReadable = true
     const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after', replacement: {
       predecessorFactId: 'wf-before', predecessorClaim: 'Original public assumption',
       successorClaim: 'Independently verified finding',
     } })])
     log.observedRev = worldRev
     serveWorld(() => ({
-      claims: [{ claim_id: 'wf-after', claim: 'Independently verified finding', category: 'fact', stage: 'canonical' }],
-      recent_batches: { status: 'available', last_committed_seq: worldRev },
+      claims: [{ claimId: 'wf-after', claim: 'Independently verified finding', category: 'fact' }],
+      log: worldLogReadable
+        ? { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: worldRev }
+        : { __typename: 'WorldMemoryLogUnavailable', error: 'log table locked' },
     }), log)
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
@@ -1248,23 +1253,33 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     rereadMountedViews()
     await view.findByRole('button', { name: '최근 대체 관계 보기' })
     expect(view.getAllByText('Original public assumption')).not.toEqual([])
+    // Two reads cannot agree while one of them does not say what it saw.
+    worldLogReadable = false
+    rereadMountedViews()
+    await vi.waitFor(() => {
+      for (const read of ['kn:memory:world', 'kn:memory:diff:24h']) {
+        expect(resourceCache.observe(read).value).toMatchObject({ kind: 'value', stale: false })
+      }
+    })
+    await act(async () => {})
+    expect(view.queryByText('Original public assumption')).toBeNull()
   })
 
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {
     const claims = [
-      { claim_id: 'wf-result', claim: 'Current result of the relation', keeper: 'atlas' },
-      { claim_id: 'wf-source', claim: 'Recorded public source', keeper: 'beta' },
+      { claimId: 'wf-result', claim: 'Current result of the relation', keeper: 'atlas' },
+      { claimId: 'wf-source', claim: 'Recorded public source', keeper: 'beta' },
     ].map(({ keeper, ...claim }) => ({
-      ...claim, category: 'fact', stage: 'canonical', supporting_keepers: [keeper],
+      ...claim, category: 'fact', supportingKeepers: [keeper],
     }))
     const log = fakeWorldLog([addedEdge({ seq: 12, at: '2026-11-28T04:00:00Z', fromFactId: 'wf-result' })])
     let resultIsPublic = true
     let releasePeriod: () => void = () => {}
     const periodRefresh = new Promise<void>((resolve) => { releasePeriod = resolve })
     serveWorld(() => ({
-      claims: resultIsPublic ? claims : [claims[1]],
+      claims: resultIsPublic ? claims : [claims[1]!],
       edges: resultIsPublic ? [{
-        from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 12,
+        fromFactId: 'wf-result', toFactId: 'wf-source', kind: 'REFINES', createdSeq: 12,
         reason: 'Explains relation evidence',
       }] : [],
     }), log, () => resultIsPublic ? undefined : periodRefresh)
@@ -1372,33 +1387,30 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     serveWorld(() => ({
       claims: [
         {
-          claim_id: 'wf-1',
+          claimId: 'wf-1',
           claim: 'Use strict OKLCH tokens across Dashboard CSS',
-          stage: 'canonical',
-          supporting_keepers: ['atlas'],
-          support_count: 1,
+          supportingKeepers: ['atlas'],
           category: 'constraint',
           facets: ['css'],
           revision: 3,
         },
         {
-          claim_id: 'wf-2',
+          claimId: 'wf-2',
           claim: 'Synthesized multi-node memory visualization contract',
-          stage: 'consolidated',
-          supporting_keepers: ['atlas', 'ocaml-dev'],
-          support_count: 2,
+          stage: 'CONSOLIDATED' as const,
+          supportingKeepers: ['atlas', 'ocaml-dev'],
           category: 'validated_approach',
           facets: ['graph'],
           revision: 4,
         },
-      ].filter(({ claim_id }) => sourceIsPublic || claim_id !== 'wf-1'),
+      ].filter(({ claimId }) => sourceIsPublic || claimId !== 'wf-1'),
       edges: sourceIsPublic ? [
         {
-          from_fact_id: 'wf-2',
-          to_fact_id: 'wf-1',
-          kind: 'refines',
+          fromFactId: 'wf-2',
+          toFactId: 'wf-1',
+          kind: 'REFINES',
           reason: 'Derived UI spec from OKLCH policy',
-          created_seq: 12,
+          createdSeq: 12,
         },
       ] : [],
     }), log)
@@ -1538,35 +1550,20 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(650)
     const claims = [
       {
-        claim_id: 'wf-shared', claim: 'Shared integration', category: 'validated_approach',
-        supporting_keepers: ['atlas', 'beta'], facets: ['architecture'],
-        provenance: {
-          kind: 'proposed_by_keepers',
-          proposals: [
-            { keeper_id: 'atlas', source_fact_ids: [] },
-            { keeper_id: 'beta', source_fact_ids: [] },
-          ],
-        },
+        claimId: 'wf-shared', claim: 'Shared integration', category: 'validated_approach',
+        supportingKeepers: ['atlas', 'beta'], facets: ['architecture'],
       },
       {
-        claim_id: 'wf-source', claim: 'Public foundation', category: 'world_state',
-        supporting_keepers: ['atlas'], facets: ['architecture'],
-        provenance: { kind: 'proposed_by', keeper_id: 'atlas', source_fact_ids: [] },
+        claimId: 'wf-source', claim: 'Public foundation', category: 'world_state',
+        supportingKeepers: ['atlas'], facets: ['architecture'],
       },
-      { claim_id: 'wf-atlas', claim: 'Atlas-only claim', category: 'constraint', supporting_keepers: ['atlas'], facets: ['policy'] },
-      { claim_id: 'wf-beta', claim: 'Beta-only claim', category: 'fact', supporting_keepers: ['beta'], facets: [] },
-      { claim_id: 'wf-unrelated', claim: 'Unrelated claim', category: 'lesson_learned', supporting_keepers: ['gamma'], facets: [] },
-    ].map((claim) => ({
-      ...claim,
-      stage: 'canonical',
-      scope: 'workspace',
-      revision: 1,
-      support_count: claim.supporting_keepers.length,
-      has_source_bound: false,
-    }))
+      { claimId: 'wf-atlas', claim: 'Atlas-only claim', category: 'constraint', supportingKeepers: ['atlas'], facets: ['policy'] },
+      { claimId: 'wf-beta', claim: 'Beta-only claim', category: 'fact', supportingKeepers: ['beta'], facets: [] },
+      { claimId: 'wf-unrelated', claim: 'Unrelated claim', category: 'lesson_learned', supportingKeepers: ['gamma'], facets: [] },
+    ]
     let snapshotClaims = claims
     const request = serveWorld(() => ({
-      claims: snapshotClaims, edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'refines' }],
+      claims: snapshotClaims, edges: [{ fromFactId: 'wf-shared', toFactId: 'wf-source', kind: 'REFINES' }],
     }), fakeWorldLog())
 
     const scopeControl = (id: string) => container.querySelector<HTMLElement>(`[data-testid="world-scope-${id}"]`)
@@ -1646,7 +1643,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(treeRows()).toHaveLength(1)
       expect(treeRow('Atlas-only claim')).toBeDefined()
     })
-    snapshotClaims = claims.filter((claim) => claim.claim_id !== 'wf-atlas')
+    snapshotClaims = claims.filter((claim) => claim.claimId !== 'wf-atlas')
     rereadMountedViews()
     await vi.waitFor(() => {
       expect(scopeControl('match-count')).toBeNull()
@@ -1665,7 +1662,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       at: ['2026-11-27T06:30:00Z', '2026-11-27T11:50:00Z', '2026-12-01T13:00:00Z'] },
   ])('puts World changes that came $apart into bars of $bar', async ({ at: [first, second, last] }) => {
     serveWorld(() => ({ claims: [
-      { claim_id: 'wf-1', claim: 'Claim A', stage: 'canonical', supporting_keepers: ['atlas'], category: 'constraint' },
+      { claimId: 'wf-1', claim: 'Claim A', supportingKeepers: ['atlas'], category: 'constraint' },
     ] }), fakeWorldLog([
       claimChange({ seq: 1, at: first!, kind: 'ADDED', claimId: 'wf-1', claim: 'Claim A' }),
       claimChange({ seq: 2, at: second!, kind: 'ADDED', claimId: 'wf-2', claim: 'Claim B' }),
@@ -1709,8 +1706,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     // Exercise a nullable wire date without changing the log's period selection.
     if (undated) log.recordedAt = change => change.seq === third.seq ? null : change.recordedAt
     serveWorld(() => ({ claims: [
-      { claim_id: 'wf-1', claim: 'Claim A', stage: 'canonical', supporting_keepers: ['atlas'], category: 'constraint' },
-      { claim_id: 'wf-2', claim: 'Claim B', stage: 'consolidated', supporting_keepers: ['atlas'], category: 'fact' },
+      { claimId: 'wf-1', claim: 'Claim A', supportingKeepers: ['atlas'], category: 'constraint' },
+      { claimId: 'wf-2', claim: 'Claim B', stage: 'CONSOLIDATED', supportingKeepers: ['atlas'], category: 'fact' },
     ] }), log)
 
     await renderDive(container)

@@ -291,13 +291,9 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     let wm : Wire_world_memory.world_memory =
       {
         ledger_state = Wire_world_memory.World_ledger_available;
-        ledger_sha256 = Some "sha-wm";
-        claims_count = 0;
-        facts_count = 0;
-        conflicts_count = 0;
         claims = [];
         edges = [];
-        active_conflicts = [];
+        conflicts = [];
         briefing =
           {
             status = Wire_world_memory.Briefing_missing;

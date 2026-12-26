@@ -91,7 +91,7 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
       })
     case 'PulseDataWorldMemoryQuery':
       return data<PulseDataWorldMemoryQuery$data>({
-        worldMemory: { state: 'MISSING', digest: null, claims: [], conflicts: [] },
+        worldMemory: { state: 'AVAILABLE', digest: null, claims: [], edges: [] },
       })
     case 'PulseGoalsQuery':
       return data<PulseGoalsQuery$data>({ goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] } })

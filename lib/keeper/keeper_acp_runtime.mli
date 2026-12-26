@@ -118,10 +118,8 @@ module For_testing : sig
 
   val native_cwd_of_posture
     :  config_dir:string option
-    -> temp_dir:string
     -> base_path:string
     -> keeper_name:string
-    -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
     -> driver:Runtime_acp_driver.driver
     -> posture_source:Runtime_native_tools.posture_source
     -> Runtime_native_tools.posture
@@ -351,12 +349,15 @@ module For_testing : sig
        * (unit -> Yojson.Safe.t)
 
   (** The digest also carries a profile masc writes for the host: a Kimi Code
-      [Native_none] host's {!Runtime_kimi_agent_profile.surface_revision}. *)
+      [Native_none] host's {!Runtime_kimi_agent_profile.surface_revision}. It
+      carries the [Keeper_folder] the host works in, whatever tools the host
+      has of its own, so a session made in another folder is not resumed. *)
   val reconcile_prepared_tools
     :  ?account_home:string
     -> ?continuation:Keeper_semantic_execution.official_client_checkpoint
     -> driver:Runtime_acp_driver.driver
     -> native_posture:Runtime_native_tools.posture
+    -> cwd:Keeper_acp_pool.host_cwd
     -> claim_plan:Keeper_official_client_session_store.claim_plan
     -> Keeper_official_client_host.prepared_turn
     -> ( Keeper_official_client_session_store.claim_plan * Agent_core_sha256.t

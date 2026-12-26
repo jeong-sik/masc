@@ -182,7 +182,6 @@ let test_turn_runs_in_the_keeper_folder_outside_the_base_path () =
                    ~config_dir:(Env_config_core.masc_config_dir_opt ())
                    ~base_path
                    ~keeper_name:"claude-fixture"
-                   ~sandbox_profile:None
                    Keeper_native_cwd.Claude_code
                with
                | Ok folder -> Unix.realpath folder

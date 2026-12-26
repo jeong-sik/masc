@@ -113,9 +113,22 @@ let host_tool_profile ~driver native_posture =
       | Runtime_native_tools.Native_full ) ) -> None
 ;;
 
-let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture ~claim_plan
+(* The folder a session's digest names: the one its Keeper's hosts share.
+   Muse goes on in the folder a session was made in, whatever folder
+   session/resume or session/load names (muse acp 1.5.5, echo provider,
+   2026-12-25), and reads the settings that lie there whatever tools it has.
+   So a session made in another folder is not resumed. *)
+let session_folder : Keeper_acp_pool.host_cwd -> string option = function
+  | Keeper_acp_pool.Keeper_folder dir -> Some dir
+  | Keeper_acp_pool.Isolated_per_spawn -> None
+;;
+
+let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture ~cwd ~claim_plan
       (prepared : Host.prepared_turn) =
-  let digest = Session_store.tool_surface_sha256 ?account_home ~native_posture prepared.tools in
+  let digest =
+    Session_store.tool_surface_sha256 ?account_home
+      ?native_cwd:(session_folder cwd) ~native_posture prepared.tools
+  in
   let prepared_digest =
     match prepared.tools with
     | [] -> digest
@@ -299,7 +312,7 @@ let run_without_lifecycle
   let posture_source =
     Runtime_native_tools.posture_source_of_required required_native_posture
   in
-  let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
+  let* { Keeper_native_posture.posture = native_posture; _ } =
     Keeper_native_posture.resolve ~base_path ~keeper_name ~posture_source native_client
     |> Keeper_official_client_attempt.before_input
          ~input_started:!input_started ~on_input_never_sent
@@ -314,8 +327,7 @@ let run_without_lifecycle
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =
     Keeper_acp_host.native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ())
-      ~temp_dir:(Filename.get_temp_dir_name ()) ~base_path ~keeper_name ~sandbox_profile
-      ~driver:config.driver ~posture_source native_posture
+      ~base_path ~keeper_name ~driver:config.driver ~posture_source native_posture
   in
   let* skills_dirs =
     match native_posture with
@@ -415,7 +427,7 @@ let run_without_lifecycle
   in
   let* claim_plan, tool_surface_sha256 =
     reconcile_prepared_tools ?account_home:config.oauth_source ?continuation:official_client_continuation
-      ~driver:config.driver ~native_posture ~claim_plan prepared
+      ~driver:config.driver ~native_posture ~cwd:native_cwd ~claim_plan prepared
   in
   let system_guard =
     Host.canonical_system_guard

@@ -97,13 +97,15 @@ let cli_overrides ~home =
 
 (* Codex's documented Unix system configuration layer is independent of
    CODEX_HOME, and the CLI overrides below outrank it. It is the only layer
-   beside the private home that a client MASC starts reads: every client is
-   given [project_root_markers=[]], and codex-cli 0.180.0 then loaded no
-   server from the [.codex/config.toml] of the working folder or of a folder
-   above it. A server named here that no layer defines stops the client: Codex
-   requires a transport even of a disabled server ("invalid transport"). So
-   the account's own servers, and those of a folder above the private home,
-   are not named. *)
+   beside the private home that a client MASC starts reads in a folder it does
+   not trust: every client is given [project_root_markers=[]], and codex-cli
+   0.180.0 then loaded no server from the [.codex/config.toml] of the working
+   folder or of a folder above it. The full posture of a Keeper makes Codex
+   trust the work folder, and it loads that folder's file then; no command of
+   the Keeper can make one, because Codex lets none write [.codex] there. A
+   server named here that no layer defines stops the client: Codex requires a
+   transport even of a disabled server ("invalid transport"). So the account's
+   own servers, and those of a folder above the private home, are not named. *)
 let system_config_path = "/etc/codex/config.toml"
 
 let system_server_names () =

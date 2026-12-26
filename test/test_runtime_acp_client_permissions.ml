@@ -25,8 +25,8 @@ let acp_execution_of_driver driver =
    from it never enters [<base_path>/.masc/auth] (#39314). At none the host
    gets a new empty folder each time it spawns, except the one a Keeper's own
    turns run on Muse Code, which resumes no session whose first folder is
-   gone. That one is in the temporary folder, so no repository the operator
-   keeps their home or config directory in is above it. *)
+   gone. That one is the Keeper's own too, beside the folder of read and
+   full. *)
 let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let module Acp = Keeper_acp_runtime.For_testing in
   let host_cwd =
@@ -39,14 +39,13 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let base_path = Filename.temp_dir "acp-native-cwd-" "" in
   let config_home = Filename.temp_dir "acp-native-cwd-config-" "" |> Unix.realpath in
   let config_dir = Filename.concat config_home "masc" in
-  let temp_dir = Filename.temp_dir "acp-native-cwd-temp-" "" |> Unix.realpath in
   Fun.protect
-    ~finally:(fun () -> List.iter Fs_compat.remove_tree [ base_path; config_home; temp_dir ])
+    ~finally:(fun () -> List.iter Fs_compat.remove_tree [ base_path; config_home ])
     (fun () ->
     let keeper_name = "keeper-a" in
     let resolve ~driver ~posture_source posture =
-      Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~temp_dir ~base_path
-        ~keeper_name ~sandbox_profile:None ~driver ~posture_source posture
+      Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~base_path
+        ~keeper_name ~driver ~posture_source posture
     in
     let cwd ~driver ~posture_source posture =
       match resolve ~driver ~posture_source posture with
@@ -55,15 +54,12 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
     in
     let sha256 text = Agent_core_sha256.hex text in
     let canonical_base = Unix.realpath base_path in
-    let private_folder =
+    let keepers_own folder =
       List.fold_left Filename.concat config_dir
-        [ "official-clients"; sha256 canonical_base; "acp-workspaces"; sha256 keeper_name ]
+        [ "official-clients"; sha256 canonical_base; folder; sha256 keeper_name ]
     in
-    let muse_none_folder =
-      Filename.concat temp_dir
-        (String.concat "-"
-           [ "masc-muse-workspace"; sha256 canonical_base; sha256 keeper_name ])
-    in
+    let private_folder = keepers_own "acp-workspaces" in
+    let muse_none_folder = keepers_own "muse-workspaces" in
     let is_private dir =
       check int "the folder is the current user's alone" 0o700
         ((Unix.lstat dir).Unix.st_perm land 0o777)
@@ -103,15 +99,16 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
         ~posture_source:Runtime_native_tools.Declared_on_disk Runtime_native_tools.Native_none
     in
     Unix.rmdir muse_none_folder;
-    check bool "a folder the system cleaned away is made again" true
+    check bool "a folder that is gone is made again" true
       (Result.is_ok (muse_none ()) && Sys.is_directory muse_none_folder);
     Unix.rmdir muse_none_folder;
     Unix.symlink private_folder muse_none_folder;
     (match muse_none () with
      | Ok _ -> fail "a link put in its place was accepted"
      | Error err ->
-       check bool "the refusal names the link put in its place" true
-         (String_util.contains_substring (Agent_core.Error.to_string err) muse_none_folder));
+       check bool "the refusal says why" true
+         (String_util.contains_substring (Agent_core.Error.to_string err)
+            "the Keeper Muse workspace must not traverse symbolic links"));
     check bool "no folder was made under the base path" false
       (Sys.file_exists
          (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))

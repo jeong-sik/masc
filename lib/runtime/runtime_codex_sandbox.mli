@@ -6,7 +6,7 @@ val permissions_profile_of_posture : full_shell_boundary:Runtime_codex_config.fu
 
 type resolved_full_boundary =
   { denied : string list
-  ; reopened : string list
+  ; home : string
   }
 
 val resolve_full_boundary : cli_path:string -> exec_folder:string -> codex_homes:string list -> Runtime_codex_config.full_shell_boundary -> (resolved_full_boundary, Runtime_codex_error.error) result

@@ -408,8 +408,113 @@ let test_an_isolated_host_folder_goes_with_the_host host_switch () =
       let cwd = read_file cwd_marker in
       check string "the eviction" "closed" (outcome_label outcome);
       check bool "the host ran in a folder made for it" true
-        (Option.is_some (Runtime_process_folder.owner (Filename.basename cwd)));
+        (Option.is_some (Runtime_process_folder.owner (Filename.basename (Filename.dirname cwd))));
       check bool "that folder is gone" false (exists cwd)))
+;;
+
+let git args =
+  let output =
+    Unix.open_process_args_full "git"
+      (Array.of_list ("git" :: args))
+      [| "PATH=" ^ Sys.getenv "PATH"; "GIT_CONFIG_NOSYSTEM=1"; "GIT_CONFIG_GLOBAL=/dev/null" |]
+  in
+  let stdout, _, _ = output in
+  let text = String.trim (In_channel.input_all stdout) in
+  match Unix.close_process_full output with
+  | Unix.WEXITED 0 -> text
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    failf "git %s failed" (String.concat " " args)
+;;
+
+(* Muse Code and Kimi Code read files in the folders above their cwd, up to
+   the nearest repository, and Muse Code starts the programs one of them
+   names. A Keeper's commands can make a repository of the temporary folder,
+   and could leave files in the private one before it was closed to them. *)
+let test_a_walk_up_from_a_made_folder_ends_at_our_own () =
+  let temp_dir = Filename.temp_dir "masc-walk-up-" "" |> Unix.realpath in
+  let before = Filename.get_temp_dir_name () in
+  Filename.set_temp_dir_name temp_dir;
+  Fun.protect
+    ~finally:(fun () ->
+      Filename.set_temp_dir_name before;
+      Fs_compat.remove_tree temp_dir)
+  @@ fun () ->
+  let private_dir = Runtime_process_folder.private_dir_in temp_dir in
+  Unix.mkdir private_dir 0o755;
+  List.iter
+    (fun folder ->
+       ignore (git [ "init"; "--quiet"; folder ]);
+       Fs_compat.save_file (Filename.concat folder ".mcp.json") "{}")
+    [ temp_dir; private_dir ];
+  let repository_of folder = git [ "-C"; folder; "rev-parse"; "--show-toplevel" ] in
+  let folder = Runtime_process_folder.create ~purpose:"walk" in
+  let own = Filename.dirname folder in
+  check (array string) "the folder is empty" [||] (Sys.readdir folder);
+  check string "the nearest repository is this process's own" own (repository_of folder);
+  check (list string) "nothing left before is in it" [ ".git"; Filename.basename folder ]
+    (Sys.readdir own |> Array.to_list |> List.sort String.compare);
+  check string "it lies in the private folder" private_dir (Filename.dirname own);
+  check int "which is this user's alone" 0o700 ((Unix.stat private_dir).Unix.st_perm land 0o777);
+  check string "the next folder lies beside it" own
+    (Filename.dirname (Runtime_process_folder.create ~purpose:"walk"));
+  Fs_compat.remove_tree own;
+  let again = Runtime_process_folder.create ~purpose:"walk" in
+  check string "a folder the system cleaned away is made again" (Filename.dirname again)
+    (repository_of again);
+  Fs_compat.remove_tree private_dir;
+  Unix.symlink temp_dir private_dir;
+  (match Runtime_process_folder.create ~purpose:"walk" with
+   | (_ : string) -> fail "a link put in its place was taken"
+   | exception Sys_error detail ->
+     check bool "the refusal names it" true (String_util.contains_substring detail private_dir));
+  Unix.unlink private_dir
+;;
+
+(* Some of these programs are masc again. A folder one of them leaves behind
+   goes with ours, so it lies beside ours. *)
+let test_a_program_with_our_temporary_folder_works_in_the_same_one () =
+  let temp_dir = Filename.temp_dir "masc-own-temp-" "" |> Unix.realpath in
+  let before = Filename.get_temp_dir_name () in
+  Filename.set_temp_dir_name temp_dir;
+  Fun.protect
+    ~finally:(fun () ->
+      Filename.set_temp_dir_name before;
+      Fs_compat.remove_tree temp_dir)
+  @@ fun () ->
+  let private_dir = Runtime_process_folder.private_dir_in temp_dir in
+  check
+    (result (array string) string)
+    "its variables name the private folder"
+    (Ok [| "TMPDIR=" ^ private_dir; "PATH=/bin"; "TMP=/elsewhere" |])
+    (Runtime_process_folder.environment [| "PATH=/bin"; "TMPDIR=/shared"; "TMP=/elsewhere" |]);
+  Filename.set_temp_dir_name private_dir;
+  check (result string string) "which is private to it too" (Ok private_dir)
+    (Runtime_process_folder.private_dir ());
+  check string "its own folder lies in it" private_dir
+    (Filename.dirname (Runtime_process_folder.temp_dir ()))
+;;
+
+(* An operator may keep the user's config directory in a repository of their
+   own. Muse Code takes no file from it, and git there passes the Keepers'
+   folders by, where it would fail on a repository that has no commit. *)
+let test_muse_codes_folder_in_a_repository_of_the_operators () =
+  let keeper_name = "muse-in-a-repository" in
+  with_keeper keeper_name (fun ~config_dir ~base_path ~script:_ ~cwd_marker:_ ->
+    let operators = Filename.dirname config_dir in
+    ignore (git [ "init"; "--quiet"; operators ]);
+    Fs_compat.save_file (Filename.concat operators "AGENTS.md") "The operator's.\n";
+    match
+      Keeper_native_cwd.muse_empty_workspace ~config_dir:(Some config_dir) ~base_path ~keeper_name
+    with
+    | Error detail -> fail detail
+    | Ok folder ->
+      check (array string) "the folder is empty" [||] (Sys.readdir folder);
+      check string "the nearest repository holds the Keepers' folders only"
+        (Filename.dirname folder)
+        (git [ "-C"; folder; "rev-parse"; "--show-toplevel" ]);
+      ignore (git [ "-C"; operators; "add"; "--all" ]);
+      check string "the operator's repository takes their own file only" "AGENTS.md"
+        (git [ "-C"; operators; "ls-files" ]))
 ;;
 
 (* What a run that nothing resumes was given goes with its host. A Keeper's
@@ -490,7 +595,7 @@ let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
     let open Keeper_request_source in
     let review = home_of (Sessionless Completion_review) in
     check bool "a review's home is made for its host" true
-      (Option.is_some (Runtime_process_folder.owner (Filename.basename review)));
+      (Option.is_some (Runtime_process_folder.owner (Filename.basename (Filename.dirname review))));
     check bool "it goes with the host" false (exists review);
     let turn = home_of (Keeper_history { trace_id = keeper_name }) in
     check bool "the Keeper's home stays" true (exists turn);
@@ -843,10 +948,8 @@ let test_the_keepers_folder_stays host_switch () =
       match
         Keeper_acp_runtime.For_testing.native_cwd_of_posture
           ~config_dir:(Some config_dir)
-          ~temp_dir:base_path
           ~base_path
           ~keeper_name
-          ~sandbox_profile:None
           ~driver:Runtime_acp_driver.Antigravity
           ~posture_source:(Runtime_native_tools.Program_defined Native_read)
           Runtime_native_tools.Native_read
@@ -879,13 +982,6 @@ let test_the_keepers_folder_stays host_switch () =
 let test_the_next_muse_host_runs_in_the_same_folder host_switch () =
   let keeper_name = "muse-folder-" ^ host_switch_name host_switch in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
-    Fun.protect
-      ~finally:(fun () ->
-        if exists cwd_marker
-        then (
-          let cwd = read_file cwd_marker in
-          if exists cwd then Unix.rmdir cwd))
-    @@ fun () ->
     Eio_main.run (fun env ->
       let folder_of_a_host () =
         let outcome =
@@ -1822,6 +1918,14 @@ let () =
                 (test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
+     @ [ "made folders"
+         , [ test_case "a walk up from one ends at masc's own" `Quick
+               test_a_walk_up_from_a_made_folder_ends_at_our_own
+           ; test_case "a program with our temporary folder works in the same one" `Quick
+               test_a_program_with_our_temporary_folder_works_in_the_same_one
+           ; test_case "Muse Code's folder in a repository of the operator's" `Quick
+               test_muse_codes_folder_in_a_repository_of_the_operators
+           ] ]
      @ [ "declared folders"
          , [ test_case "declared folders stay out of private folders" `Quick
                test_declared_folders_stay_out_of_private_folders

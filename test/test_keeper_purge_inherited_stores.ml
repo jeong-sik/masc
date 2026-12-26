@@ -133,7 +133,7 @@ let test_purge_removes_the_private_client_folders () =
   let folders_of keeper_name =
     let config_dir = Some config_dir in
     let workspace client =
-      Native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile:None client
+      Native_cwd.resolve ~config_dir ~base_path ~keeper_name client
     in
     List.map
       (fun (label, folder) ->
@@ -143,8 +143,10 @@ let test_purge_removes_the_private_client_folders () =
       [ "Codex workspace", workspace Native_cwd.Codex_app_server
       ; "Claude Code workspace", workspace Native_cwd.Claude_code
       ; "ACP workspace", workspace Native_cwd.Acp
-      ; "Codex home", Native_cwd.codex_home ~config_dir ~base_path ~keeper_name
+      ; "Codex home", Native_cwd.codex_client_home ~config_dir ~base_path ~keeper_name
+      ; "Codex shell home", Native_cwd.codex_shell_home ~config_dir ~base_path ~keeper_name
       ; "Muse home", Native_cwd.muse_home ~config_dir ~base_path ~keeper_name
+      ; "Muse workspace", Native_cwd.muse_empty_workspace ~config_dir ~base_path ~keeper_name
       ; "Antigravity folder", Native_cwd.antigravity_dir ~config_dir ~base_path ~keeper_name
       ]
   in
@@ -156,13 +158,13 @@ let test_purge_removes_the_private_client_folders () =
 ;;
 
 (* Go makes the folders of its module cache read-only, and the commands a
-   Codex Keeper runs find that cache through the Keeper's own HOME. *)
+   Codex Keeper runs find that cache through the HOME they have. *)
 let test_purge_removes_a_folder_without_the_write_bit () =
   with_base_path @@ fun config base_path ->
   Masc_test_deps.with_user_config_dir @@ fun config_dir ->
   let home =
-    Native_cwd.codex_home ~config_dir:(Some config_dir) ~base_path ~keeper_name:purged
-    |> made "Codex home"
+    Native_cwd.codex_shell_home ~config_dir:(Some config_dir) ~base_path ~keeper_name:purged
+    |> made "Codex shell home"
   in
   let cached = Filename.concat home "go/pkg/mod/example.org@v1.0.0" in
   write (Filename.concat cached "go.mod") "module example.org\n";

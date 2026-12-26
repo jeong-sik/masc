@@ -92,10 +92,10 @@ let sub_agent_overrides =
 (* Codex finds a project root by walking up from the cwd to the first
    [project_root_markers] entry (default [.git]) and reads every AGENTS.md and
    repo [.agents/skills] between that root and the cwd. An empty list keeps
-   the walk at the cwd. A Keeper's cwd lies under the base path, and the base
-   path can be a checkout whose root holds the operator's own AGENTS.md and
-   skills. Codex reads this setting from non-project layers only, so the
-   session flag holds.
+   the walk at the cwd. A Keeper's cwd lies in the user's config directory
+   ([Keeper_native_cwd]), and an operator can keep that directory or their home
+   in a repository whose root holds their own AGENTS.md and skills. Codex reads
+   this setting from non-project layers only, so the session flag holds.
    Upstream: codex-rs/core/src/agents_md.rs (agents_md_paths),
    codex-rs/config/src/project_root_markers.rs,
    codex-rs/ext/skills/src/host_roots.rs (repo_agents_skill_roots). *)

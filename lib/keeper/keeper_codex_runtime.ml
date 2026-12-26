@@ -1231,7 +1231,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        [Host.prepare_turn] returns the same list it was given -- it only
        validates forced tool choice -- so hashing the input here is the digest
        that reaches [claim]. *)
-    let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
+    let* { Keeper_native_posture.posture = native_posture; _ } =
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.codex config)
@@ -1253,12 +1253,29 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let config_dir = Env_config_core.masc_config_dir_opt () in
     let* native_cwd =
       Keeper_native_cwd.resolve ~config_dir
-        ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Codex_app_server
+        ~base_path ~keeper_name Keeper_native_cwd.Codex_app_server
       |> Result.map_error (config_error ~field:"codex_app_server.native_workspace")
     in
-    let* user_home =
-      Keeper_native_cwd.codex_home ~config_dir ~base_path ~keeper_name
+    let* client_home =
+      Keeper_native_cwd.codex_client_home ~config_dir ~base_path ~keeper_name
       |> Result.map_error (config_error ~field:"codex_app_server.native_home")
+    in
+    (* Only [Native_full] runs commands. They have a HOME, and they may write
+       in the temporary folder and in /tmp, except in the one folder of each
+       that holds what masc makes for the programs it starts. *)
+    let* shell_folders =
+      match native_posture with
+      | Runtime_native_tools.Native_full ->
+        let* home =
+          Keeper_native_cwd.codex_shell_home ~config_dir ~base_path ~keeper_name
+          |> Result.map_error (config_error ~field:"codex_app_server.native_shell_home")
+        in
+        let* process_folders =
+          Runtime_process_folder.private_dirs ()
+          |> Result.map_error (config_error ~field:"codex_app_server.native_temporary_folder")
+        in
+        Ok (Some (home, process_folders))
+      | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> Ok None
     in
     let process_cwd = Eio.Path.(Eio.Stdenv.fs env / native_cwd) in
     let* () = on_guidance_prepared () in
@@ -1487,23 +1504,25 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     (* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2: a Yolo
        Keeper's shell reads the system but not the server's private folders
-       (the workspace's .masc and the user's MASC config directory) nor the
+       (the workspace's .masc, the user's MASC config directory and the
+       folders of masc's processes in the temporary folder and in /tmp) nor the
        account home that holds the sign-in. Its own folder and HOME lie under
        the config directory and are reopened; the profile reopens the
-       workspace roots itself. On codex-cli 0.179.0 the client still runs
-       with its account home refused, and the shell cannot read it. *)
+       workspace roots itself. The HOME the client has lies there too and
+       stays refused. On codex-cli 0.179.0 the client still runs with its
+       account home refused, and the shell cannot read it. *)
     let full_shell_boundary =
-      match native_posture with
-      | Runtime_native_tools.Native_full ->
-        Some
-          { Runtime_codex_config.refused =
-              List.map Fs_compat.realpath_lenient
-                (Common.masc_dir_from_base_path ~base_path
-                 :: Runtime_official_account.home (Runtime_account_access.account account)
-                 :: Option.to_list config_dir)
-          ; reopened = [ Fs_compat.realpath_lenient user_home ]
-          }
-      | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> None
+      Option.map
+        (fun (shell_home, process_folders) ->
+           { Runtime_codex_config.refused =
+               List.map Fs_compat.realpath_lenient
+                 ((Common.masc_dir_from_base_path ~base_path
+                   :: Runtime_official_account.home (Runtime_account_access.account account)
+                   :: process_folders)
+                  @ Option.to_list config_dir)
+           ; home = Fs_compat.realpath_lenient shell_home
+           })
+        shell_folders
     in
     let client_config =
       { Runtime_codex_config.cli_path = config.cli_path
@@ -1518,7 +1537,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          downstream parses its text against a domain schema. *)
       ; output_schema = None
       ; git_author_environment
-      ; user_home = Some user_home
+      ; user_home = Some client_home
       ; full_shell_boundary
       }
     in

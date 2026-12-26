@@ -52,7 +52,9 @@ let apply_history ~observed_at (snap : Wire_lane_addons.lane_addons_snapshot) (t
   let addon_history = Observed.settle (Observed.answer ~observed_at retained) t.addon_history in
   let next = { t with addon_history } in
   match t.addon_view with
-  | History | Logs `History -> Runtime_addon_rows.selection_after ~before:t next
+  | History | Logs `History ->
+      if Observed.is_value t.addon_history then Runtime_addon_rows.selection_after ~before:t next
+      else Runtime_addon_rows.restore t.history_cursor next
   | Installations | Catalog | Browser | Logs `Current -> next
 
 let apply_lane_addon_asks ~observed_at asks t =
@@ -172,7 +174,7 @@ let apply_machine_screen ~subscription result t =
 let set_view addon_view (t : Runtime_state.t) =
   let history view = Runtime_state.without_logs view = History in
   let changed_list = history t.addon_view <> history addon_view in
-  { t with
+  let next = { t with
     addon_view;
     addon_detail = None;
     addon_history = (if changed_list then Observed.unreported else t.addon_history);
@@ -180,7 +182,19 @@ let set_view addon_view (t : Runtime_state.t) =
     addon_scroll_offset = (if changed_list then 0 else t.addon_scroll_offset);
     addon_catalog_selected_index = 0;
     addon_catalog_scroll_offset = 0;
-    detail_scroll_offset = 0 }
+    detail_scroll_offset = 0 } in
+  if not changed_list then next
+  else if history addon_view then
+    let current_cursor = Runtime_addon_rows.cursor { t with addon_view = Installations } in
+    { next with current_cursor }
+  else
+    let history_cursor =
+      if Observed.is_value t.addon_history then Runtime_addon_rows.cursor t
+      else t.history_cursor
+    in
+    let restored = Runtime_addon_rows.restore t.current_cursor
+        { next with addon_view = Installations; history_cursor } in
+    { restored with addon_view }
 
 let apply_addon_package_catalog ~observed_at cat t =
   let len = List.length cat.Wire_lane_addon_packages.entries in

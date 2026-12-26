@@ -106,6 +106,23 @@ let test_history_and_browser () =
   Alcotest.(check bool) "browser inventory is opt-in" true
     (browser.runtime.addon_view = Browser && has browser Get_browser_lane cmds)
 
+let test_list_cursors () =
+  let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
+  let second, _ = press loaded "j" in
+  let browse, _ = press second "H" in
+  let past = worker "next" None Addon_retained in
+  let records = { (inventory []) with instances = [previous; past] } in
+  let browse, _ = reply browse (Reply_addon_history (Ok records)) in
+  let chosen, _ = press browse "j" in
+  let changed, _ = load chosen [disabled; active] in
+  let back, _ = press changed "H" in
+  Alcotest.(check bool) "return to the same installation even when rows moved" true
+    (Runtime_addon_rows.declaration back.runtime = Some disabled);
+  let again, _ = press back "H" in
+  let again, _ = reply again (Reply_addon_history (Ok {records with instances = [past; previous]})) in
+  Alcotest.(check bool) "return to the matching history record" true
+    (Runtime_addons_store.inspected_instance again.runtime = Some past)
+
 let test_detail () =
   let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
   let next, _ = press loaded "j" in
@@ -325,6 +342,7 @@ let () =
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
       "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
       "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
+                     Alcotest.test_case "independent list positions" `Quick test_list_cursors;
                      Alcotest.test_case "connection changes" `Quick test_connection_changes;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
       "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;

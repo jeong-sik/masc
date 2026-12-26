@@ -43,14 +43,17 @@ export function playable({ tuning, capo, frets }, string, pitch) {
   return Number.isInteger(string) && open !== undefined && pitch >= open + capo && pitch <= open + frets
 }
 
-function positionsFor(track, instrument, positions, carry) {
+// An edit can remove a note or transpose it out of reach. A collision
+// between two otherwise valid choices needs a decision by the musician.
+// Only a projection from a different editor can lack that information.
+function positionsFor(track, instrument, positions, mode) {
   const notes = new Map(track.notes.map(note => [note.id, note]))
   const chosen = new Map(), occupied = new Map()
   for (const { id, string } of positions) {
     const note = notes.get(id)
     if (chosen.has(id) || typeof id !== 'string' || !id) throw new Error('음표마다 연주할 줄을 하나만 고르세요.')
     if (!note || !playable(instrument, string, note.pitch)) {
-      if (carry) continue
+      if (mode !== 'write') continue
       throw new Error('음표와 선택한 줄의 음역이 맞지 않습니다.')
     }
     chosen.set(id, { id, string })
@@ -61,7 +64,7 @@ function positionsFor(track, instrument, positions, carry) {
     let until = 0
     for (const note of group.sort((a, b) => a.tick - b.tick)) {
       if (note.tick < until) {
-        if (!carry) throw new Error(string + '번 줄에서 다른 음이 울리고 있습니다. 줄이나 길이를 바꾸세요.')
+        if (mode !== 'carry') throw new Error(string + '번 줄에서 다른 음이 울리고 있습니다. 줄이나 길이를 바꾸세요.')
         chosen.delete(note.id)
       } else until = note.tick + note.duration
     }
@@ -70,7 +73,7 @@ function positionsFor(track, instrument, positions, carry) {
 }
 
 export function withStaff(sheet, track, instrument, strings) {
-  const positions = positionsFor(track, instrument, Array.from(strings, ([id, string]) => ({ id, string })), false)
+  const positions = positionsFor(track, instrument, Array.from(strings, ([id, string]) => ({ id, string })), 'write')
   return { ...sheet, staves: [...sheet.staves.filter(s => s.id !== track.id), { id: track.id, instrument, positions }] }
 }
 
@@ -97,16 +100,16 @@ export function withSection(sheet, { startTick, endTick }, choice) {
 
 // A Keeper or terminal edit can remove a note or part. Only choices still
 // attached to a playable note survive it. Explicit writes are checked strictly.
-export function keepStaves(sheet, tracks, carry = true) {
+export function keepStaves(sheet, tracks, mode = 'carry') {
   if (!sheet?.staves.length) return sheet
   const byId = new Map(tracks.map(t => [t.id, t])), seen = new Set()
   const staves = sheet.staves.flatMap(({ id, instrument, positions }) => {
     if (seen.has(id)) throw new Error('트랙에 두 개의 튜닝을 지정했습니다.')
     seen.add(id)
     const track = byId.get(id)
-    if (!track && carry) return []
+    if (!track && mode !== 'write') return []
     if (!track || track.channel === 9 || !Array.isArray(positions)) throw new Error('악보의 현악기 트랙을 선택하세요.')
-    return [{ id, instrument: checkedInstrument(instrument), positions: positionsFor(track, instrument, positions, carry) }]
+    return [{ id, instrument: checkedInstrument(instrument), positions: positionsFor(track, instrument, positions, mode) }]
   })
   return { ...sheet, staves }
 }

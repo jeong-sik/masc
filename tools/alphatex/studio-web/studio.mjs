@@ -551,8 +551,8 @@ export function mountStudio(host, bridge) {
     },
     enter: () => ui.insert.click(),
     rest: enterRest,
-    tie: tieNotes,
-    quantize: quantizeNotes,
+    tie: () => editFromRoll(tieNotes),
+    quantize: () => editFromRoll(quantizeNotes),
     remove: removeNotes,
     copy: copyNotes,
     cut() {
@@ -942,7 +942,11 @@ export function mountStudio(host, bridge) {
     previewNote(lead())
     return 'draft_changed'
   }
-  const changeBy = (by) => changeNotes(shifted(pickedNotes(), by, step()))
+  function editFromRoll(edit) {
+    try { return edit() }
+    catch (error) { fail(error); return 'invalid_edit' }
+  }
+  const changeBy = (by) => editFromRoll(() => changeNotes(shifted(pickedNotes(), by, step())))
   function applyValues() {
     const from = lead(), to = values()
     // Notes keep their places to each other. A length or velocity is typed for all.

@@ -8,7 +8,7 @@ import { studioCommand } from '../studio-command.mjs'
 import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
 import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
 import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
-import { checkedDraft, fingering, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
+import { checkedDraft, fingering, keptNotation, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
 import { phraseOf, placed } from '../studio-web/note-edits.mjs'
 import { stepTo, stepsAfterSave, takenIn } from '../studio-web/song-merge.mjs'
 
@@ -82,6 +82,20 @@ test('a silent bar and a string choice survive the library, a later Keeper save 
   assert.equal(stringsFor(removed.sheet, lead).size, 0)
   assert.deepEqual(removed.sheet.sections, opened.sheet.sections)
   await assert.rejects(save(run, song, draft), { studioCode: 'conflict' })
+})
+
+test('moving or stretching a pinned note cannot take a string from another note', () => {
+  const first = note('one', 0, 64, 240), next = note('two', 480, 66, 240)
+  const guitar = { id: 'g', program: 27, channel: 0, notes: [first, next] }
+  const pins = guitar.notes.map(n => ({ id: n.id, string: 2 }))
+  const song = fingering({ tracks: [], parts: [guitar] }, guitar, pins)
+  const edit = notes => keptNotation({ ...song, parts: [{ ...guitar, notes }] })
+  assert.throws(() => edit([{ ...first, duration: 481 }, next]))
+  assert.throws(() => edit([first, { ...next, tick: 239 }]))
+  assert.deepEqual(edit([first, { ...next, tick: 240 }]).sheet.staves[0].positions, pins)
+  assert.deepEqual(edit([next]).sheet.staves[0].positions, [pins[1]])
+  assert.deepEqual(edit([{ ...first, pitch: 58 }, next]).sheet.staves[0].positions, [pins[1]])
+  assert.deepEqual(song.sheet.staves[0].positions, pins)
 })
 
 test('failed string, timing and section changes leave the same revision and sounding notes', async t => {

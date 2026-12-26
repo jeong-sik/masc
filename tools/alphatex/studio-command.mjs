@@ -430,7 +430,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const projection = describePerformance({ ...info, sheet: score }, midi, sounds)
   validatePartRoutes(parts, projection.tracks)
   const carried = request.sheet === undefined && (request.parts !== undefined || request.edits !== undefined)
-  const sheet = keepStaves(score, [...projection.tracks, ...parts], carried)
+  const sheet = keepStaves(score, [...projection.tracks, ...parts], carried ? 'carry' : 'write')
   if (request.op === 'save-as') {
     if (request.format === 'midi' && info.kind === 'gp') {
       const { editableGuitarPro } = await import('./studio-gp-copy.mjs')

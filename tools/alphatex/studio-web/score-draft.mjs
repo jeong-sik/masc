@@ -75,7 +75,7 @@ export function retuned(draft, track, instrument) {
 }
 
 export function keptNotation(draft) {
-  const sheet = keepStaves(draft.sheet, [...draft.tracks, ...draft.parts])
+  const sheet = keepStaves(draft.sheet, [...draft.tracks, ...draft.parts], 'edit')
   return sheet === draft.sheet ? draft : { ...draft, sheet }
 }
 

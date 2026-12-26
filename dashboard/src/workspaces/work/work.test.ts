@@ -89,7 +89,7 @@ import {
   formatMilliCandles,
   parseCandleMilli,
   preloadWorkSubroute,
-  validateNewGoalInput,
+  validateGoalInput,
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
@@ -597,7 +597,7 @@ describe('workspaces/work', () => {
   })
 
   it('Goal creation validation enforces measure and non-empty procedure per constitution.xml', () => {
-    const missingProc = validateNewGoalInput({
+    const missingProc = validateGoalInput({
       title: 'Ship renewal',
       measureKind: 'done_when',
       condition: 'All tests pass',
@@ -611,7 +611,7 @@ describe('workspaces/work', () => {
     })
     expect(missingProc.ok).toBe(false)
 
-    const valid = validateNewGoalInput({
+    const valid = validateGoalInput({
       title: 'Keep DOM under 1200',
       measureKind: 'quantity',
       condition: '',

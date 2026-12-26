@@ -32,6 +32,8 @@ import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalE
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
+import { canEditGoal, GoalEditor, type GoalEditorTarget } from './goal-editor'
+import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -62,7 +64,6 @@ import { ReadState } from '../../components/common/read-state'
 import {
   GOAL_PHASES,
   availableGoalActions,
-  callMcpToolViaCore,
   decodeGoalConfirmation,
   goalActivitySourceLabel,
   goalPhaseIsOpen,
@@ -70,7 +71,6 @@ import {
   goalPhaseTone,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
-  validateNewGoalInput,
   type GoalAction,
   type GoalActivity,
   type GoalConfirmationEvidence,
@@ -481,20 +481,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(props.entityId ?? null)
   const selectedGoalRef = useRef<string | null>(null)
 
-  // Create Goal form state
-  const [showCreate, setShowCreate] = useState(false)
-  const [title, setTitle] = useState('')
-  const [measureKind, setMeasureKind] = useState<'done_when' | 'count' | 'quantity'>('done_when')
-  const [condition, setCondition] = useState('')
-  const [noun, setNoun] = useState('')
-  const [total, setTotal] = useState('1')
-  const [unit, setUnit] = useState('')
-  const [direction, setDirection] = useState<'at_least' | 'at_most'>('at_least')
-  const [target, setTarget] = useState('1')
-  const [procedure, setProcedure] = useState('')
-  const [priority, setPriority] = useState(2)
-  const [createError, setCreateError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [editor, setEditor] = useState<GoalEditorTarget | null>(null)
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
@@ -672,56 +659,7 @@ export function GoalsTab(props: GoalsTabProps) {
     return () => confirmAbortRef.current?.abort()
   }, [selectedGoal?.id, selectedGoal?.phase, goalObservation, loadConfirmation, canAdminGoal])
 
-  const handleCreateGoal = async (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
-    setCreateError(null)
-    const validated = validateNewGoalInput({
-      title,
-      measureKind,
-      condition,
-      noun,
-      total,
-      unit,
-      direction,
-      target,
-      procedure,
-      priority,
-    })
-    if (!validated.ok) {
-      setCreateError(validated.error)
-      return
-    }
-    setCreating(true)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      setCreating(false)
-      setCreateError(wsRes.error.message)
-      return
-    }
-    const goalId = `goal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const callRes = await callMcpToolViaCore('masc_goal_upsert', {
-      id: goalId,
-      if_absent: true,
-      expected_workspace: toExpectedWorkspaceBody(wsRes.value),
-      title: validated.value.title,
-      measure: validated.value.measure,
-      procedure: validated.value.procedure,
-      priority: validated.value.priority,
-    })
-    if (!isEpochCurrent(epoch)) return
-    setCreating(false)
-    if (!callRes.ok) {
-      setCreateError(callRes.error.message)
-      return
-    }
-    pushShellToast(`목표 "${validated.value.title}" 생성 완료`, 'success')
-    setTitle('')
-    setCondition('')
-    setNoun('')
-    setProcedure('')
-    setShowCreate(false)
+  const refreshEditedGoals = () => {
     resourceCache.invalidateTopic('goals')
     void loadData('manual')
   }
@@ -858,7 +796,7 @@ export function GoalsTab(props: GoalsTabProps) {
         : null
     : null
 
-  const createFace = createButtonFace(isMobileViewport.value, showCreate, '새 목표')
+  const createFace = createButtonFace(isMobileViewport.value, false, '새 목표')
   const readState = html`
     <${ReadState}
       reads=${[{
@@ -919,7 +857,8 @@ export function GoalsTab(props: GoalsTabProps) {
             aria-label="목표 검색"
           />
           ${canWriteGoals && html`
-            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreate((v) => !v)}>
+            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel}
+              aria-haspopup="dialog" onClick=${() => setEditor({ kind: 'create', id: `goal-${randomUuid()}` })}>
               ${createFace.content}
             </button>
           `}
@@ -930,119 +869,6 @@ export function GoalsTab(props: GoalsTabProps) {
           </div>
         `}
       </div>
-
-      ${canWriteGoals && showCreate && html`
-        <form className="wk-form wk-inset" onSubmit=${handleCreateGoal}>
-          <div className="wk-section-title">새 목표 생성</div>
-          <div className="wk-field">
-            <label htmlFor="goal-title">제목</label>
-            <input
-              id="goal-title"
-              className="wk-input"
-              required
-              value=${title}
-              onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)}
-              placeholder="예: 대시보드 DOM 1,200 이하 달성"
-            />
-          </div>
-          <div className="wk-form-grid">
-            <div className="wk-field">
-              <label htmlFor="goal-measure-kind">성공 조건 유형</label>
-              <select
-                id="goal-measure-kind"
-                className="wk-select"
-                value=${measureKind}
-                onChange=${(e: SyntheticEvent) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
-              >
-                <option value="done_when">완료 조건</option>
-                <option value="count">개수 달성</option>
-                <option value="quantity">수량 기준</option>
-              </select>
-            </div>
-            <div className="wk-field">
-              <label htmlFor="goal-priority">우선순위 (1=최고)</label>
-              <input
-                id="goal-priority"
-                type="number"
-                min="1"
-                max="5"
-                className="wk-input tnum"
-                value=${priority}
-                onInput=${(e: SyntheticEvent) => setPriority(Number((e.target as HTMLInputElement).value))}
-              />
-            </div>
-          </div>
-
-          ${measureKind === 'done_when' && html`
-            <div className="wk-field">
-              <label htmlFor="goal-measure-cond">완료 조건</label>
-              <input
-                id="goal-measure-cond"
-                className="wk-input"
-                value=${condition}
-                onInput=${(e: SyntheticEvent) => setCondition((e.target as HTMLInputElement).value)}
-                placeholder="참/거짓으로 판정 가능한 한 줄 조건"
-              />
-            </div>
-          `}
-          ${measureKind === 'count' && html`
-            <div className="wk-form-grid">
-              <div className="wk-field">
-                <label htmlFor="goal-measure-noun">단위 명사</label>
-                <input id="goal-measure-noun" className="wk-input" value=${noun} onInput=${(e: SyntheticEvent) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-total">목표 개수</label>
-                <input id="goal-measure-total" type="number" min="1" className="wk-input tnum" value=${total} onInput=${(e: SyntheticEvent) => setTotal((e.target as HTMLInputElement).value)} />
-              </div>
-            </div>
-          `}
-          ${measureKind === 'quantity' && html`
-            <div className="wk-form-grid">
-              <div className="wk-field">
-                <label htmlFor="goal-measure-dir">방향</label>
-                <select id="goal-measure-dir" className="wk-select" value=${direction} onChange=${(e: SyntheticEvent) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
-                  <option value="at_least">이상 (≥)</option>
-                  <option value="at_most">이하 (≤)</option>
-                </select>
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-target">목표 수치</label>
-                <input id="goal-measure-target" type="number" step="any" className="wk-input tnum" value=${target} onInput=${(e: SyntheticEvent) => setTarget((e.target as HTMLInputElement).value)} />
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-unit">단위</label>
-                <input id="goal-measure-unit" className="wk-input" value=${unit} onInput=${(e: SyntheticEvent) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
-              </div>
-            </div>
-          `}
-
-          <div className="wk-field">
-            <label htmlFor="goal-procedure">측정 절차 (필수)</label>
-            <textarea
-              id="goal-procedure"
-              className="wk-textarea"
-              value=${procedure}
-              onInput=${(e: SyntheticEvent) => setProcedure((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: ReactKeyboardEvent) => {
-                if (isImeComposing(e)) return
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !creating) {
-                  e.preventDefault()
-                  void handleCreateGoal(e)
-                }
-              }}
-              placeholder="Verifier가 실재성·도달 가능성을 검증할 수 있는 구체적 측정 절차"
-            />
-          </div>
-          ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
-          <div className="wk-actions">
-            <button type="submit" className="btn-primary" disabled=${creating}>
-              ${creating ? '생성 중…' : '목표 저장'}
-            </button>
-            <button type="button" className="btn-ghost" onClick=${() => setShowCreate(false)}>취소</button>
-          </div>
-        </form>
-      `}
 
       ${goalRead !== null && html`
             <${VirtualList}
@@ -1153,6 +979,11 @@ export function GoalsTab(props: GoalsTabProps) {
                 ${goalPhaseLabel(selectedGoal.phase)}
                 ${selectedGoal.resumePhase ? ` (보존: ${selectedGoal.resumePhase})` : ''}
               </span>
+              ${canWriteGoals && canEditGoal(selectedGoal) && html`
+                <button type="button" className="btn-ghost" aria-haspopup="dialog"
+                  disabled=${!goalsCurrent || actionBusy !== null}
+                  onClick=${() => setEditor({ kind: 'edit', goal: selectedGoal })}>목표 수정</button>
+              `}
               <${PopoverMenu}
                 align="right"
                 triggerLabel="⋯"
@@ -1549,6 +1380,16 @@ export function GoalsTab(props: GoalsTabProps) {
         detailLabel="목표 상세"
         emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}
       />
+      ${canWriteGoals && editor && html`
+        <${GoalEditor} target=${editor} epoch=${epoch} onClose=${() => setEditor(null)}
+          onRefresh=${refreshEditedGoals}
+          onSaved=${(id: string, title: string) => {
+            setEditor(null)
+            setSelectedGoalId(id)
+            pushShellToast(`목표 “${title}”을 저장했습니다.`, 'success')
+            refreshEditedGoals()
+          }} />
+      `}
     </div>
   `
 }

@@ -91,7 +91,7 @@ let () =
    | Error (first, rest) ->
      prerr_endline (String.concat "; " (first :: rest));
      exit 2);
-  let config_path = Masc.Fusion_config_loader.runtime_toml_path ~base_path:base_dir in
+  let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:base_dir in
   let case =
     match List.assoc_opt !lane cases with
     | Some build -> build ()

@@ -307,14 +307,31 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         for refused in (waiting, talk, old, "f" * 64):
             self.assertEqual(await self.page(refused), 404)
 
-    async def test_a_song_from_another_service_borrows_the_video_of_its_recording(self):
+    async def test_only_a_linked_recording_can_supply_another_services_cover(self) -> None:
         self.keep()
         apple = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC, artist="The Jam",
                                         title="Town Called Malice", seconds=170, isrc=ISRC)
+        song = self.aired(SegmentKind.TRACK, self.now - 10, track=apple, status=SegmentStatus.PLAYING)
+        # Matching title, artist and ISRC alone do not establish a recording link.
+        self.assertEqual(song_notes.songs_ahead(self.store.db), [Song(None, ISRC)])
+        self.assertIsNone((await self.page(song))["cover"])
+
         self.store.link_recordings(f"isrc:{ISRC}", [VIDEO, apple["id"]], isrc=ISRC)
-        song = self.aired(SegmentKind.TRACK, self.now - 10, track=apple)
+        self.assertEqual(song_notes.songs_ahead(self.store.db), [Song(VIDEO, ISRC)])
         self.assertEqual((await self.page(song))["cover"], song_notes.picture_path(self.shelf.answers(
             [f"cover:{VIDEO}"], 0.0)[f"cover:{VIDEO}"]))
+
+    async def test_listings_survive_an_unreadable_notes_database(self) -> None:
+        intro = self.aired(SegmentKind.VOICE, self.now - 20, words="The next song.")
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        self.shelf.path.write_bytes(b"invalid database")
+        for path, expected in (("/playlist", [song]), (f"/replays/{'a' * 64}", [intro, song])):
+            with self.subTest(path=path), self.assertLogs("radio.song_notes", "WARNING"):
+                reply = await self.client.get(f"{path}?ch=main")
+                self.assertEqual(reply.status, 200)
+                listed = await reply.json()
+                self.assertEqual([item["id"] for item in listed["items"]], expected)
+                self.assertNotIn("cover", listed["items"][-1])
 
     async def test_the_station_reads_ahead_and_waits_before_it_asks_a_silent_service_again(self):
         self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=self.track["id"], now=self.now)

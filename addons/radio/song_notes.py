@@ -57,9 +57,11 @@ SENTENCE_END = re.compile(r"[.!?。](?=\s|$)")
 
 # A song's number and its video. A song picked on another service borrows the video that
 # the station keeps for the same recording.
-SONG = """COALESCE(l.isrc, t.isrc) AS isrc, CASE WHEN t.source='youtube' THEN t.id ELSE COALESCE(t.fallback_video,
-    (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
-      WHERE o.recording_key=l.recording_key AND y.source='youtube')) END AS video"""
+SONG = """COALESCE(l.isrc, t.isrc) AS isrc,
+    CASE WHEN t.source='youtube' THEN t.id ELSE
+        (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
+         WHERE o.recording_key=l.recording_key AND y.source='youtube')
+    END AS video"""
 SONG_TABLES = "segments s JOIN tracks t ON t.id=s.track_id LEFT JOIN recording_links l ON l.track_id=t.id"
 
 type Fetch = Callable[[str], dict | list | None]
@@ -322,7 +324,15 @@ def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> di
         rows = db.execute(f"SELECT s.id, {SONG} FROM {SONG_TABLES} WHERE s.id IN (SELECT value FROM json_each(?))",
                           (json.dumps(segments),)).fetchall()
     asked = {row["id"]: f"cover:{video}" for row in rows if (video := Song.of(row).video)}
-    kept = shelf.answers(list(set(asked.values())), now - KEEP_SECONDS)
+    if not asked:
+        return {}
+    try:
+        kept = shelf.answers(list(set(asked.values())), now - KEEP_SECONDS)
+    except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
+        # The playlist and replay come from the station archive. Only the
+        # optional artwork depends on the separate notes database.
+        LOG.warning("Cannot read cover artwork from the notes shelf: %s", error)
+        return {}
     return {segment: picture_path(kept[key]) for segment, key in asked.items() if kept.get(key)}
 
 

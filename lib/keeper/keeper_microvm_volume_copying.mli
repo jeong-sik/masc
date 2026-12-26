@@ -70,8 +70,10 @@ val go_on_without_copy :
   base_path:string ->
   keeper_name:string ->
   created_at:string ->
+  record:Keeper_microvm_volume_record.t option ->
   (unit, string) result
-(** After a copy made [while_working] stopped, the record does not name it as
+(** [record] is the one for which the question was saved. If it changed,
+    refuse the cleanup. After a copy made [while_working] stopped, the record does not name it as
     being made any more, and it is deleted; one that cannot be deleted stays on
     the list of leftovers. Nothing when there is no such copy. The caller knows
     that no copy is running. *)

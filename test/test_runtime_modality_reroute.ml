@@ -686,7 +686,7 @@ supports-multimodal-inputs = true
     let codex =
       runtime "codex.vision"
         (Runtime_execution.Codex_app_server
-           { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = Some "vision"; timeout_s = 30. })
+           { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = Some "vision"; speed = None; timeout_s = 30. })
     in
     let image = Agent_core.Types.image_block ~media_type:"image/png" ~source:((stored_source ~media_type:"image/png" "abc")) in
     let text_caps =

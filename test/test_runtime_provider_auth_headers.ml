@@ -102,6 +102,7 @@ let qwen_model =
   ; tail_window_messages = None
   ; compaction_keep_ratio = None
   ; agent_compaction_threshold = None
+  ; speed = None
   }
 
 let runpod_binding =

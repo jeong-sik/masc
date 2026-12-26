@@ -524,6 +524,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                { cli_path = exec.cli_path
                ; isolated_home = None
                ; model = exec.model
+               ; speed = None
                ; context_window = Some (Runtime_instance.max_context_of_runtime rt)
                ; native = Runtime_native_tools.codex_default
                ; developer_instructions = None

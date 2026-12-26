@@ -113,7 +113,7 @@ let claude_lane =
 
 let codex_lane =
   Runtime_execution.Codex_app_server
-    { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
+    { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1.0 }
 
 (* The ceiling of the projection the Keeper tool bundle builds for an
    Official-client lane: [Store_above] at that lane's inline ceiling. *)

@@ -54,6 +54,7 @@ let probe_protocol io =
 type listed_model = {
   id : string; model : string; is_default : bool;
   supported_reasoning_efforts : string list;
+  service_tiers : string list;
 }
 
 let read_model_pages io ~request_id =
@@ -74,9 +75,24 @@ let read_model_pages io ~request_id =
         Ok (List.rev reversed)
       | _ -> Runtime_codex_error.protocol_error stage "missing or invalid reasoning efforts"
     in
+    (* Read for a step that says a speed, so a list without them, as an older
+       Codex sends it, refuses no turn. *)
+    let service_tiers =
+      match List.assoc_opt "serviceTiers" fields with
+      | Some (`List tiers) ->
+        List.filter_map
+          (function
+            | `Assoc tier ->
+              (match List.assoc_opt "id" tier with
+               | Some (`String id) -> Some id
+               | Some _ | None -> None)
+            | _ -> None)
+          tiers
+      | Some _ | None -> []
+    in
     match List.assoc_opt "isDefault" fields with
     | Some (`Bool is_default) ->
-      Ok {id; model; is_default; supported_reasoning_efforts}
+      Ok {id; model; is_default; supported_reasoning_efforts; service_tiers}
     | _ -> Runtime_codex_error.protocol_error stage "invalid default marker"
   in
   let rec page request_id cursor seen rows =
@@ -117,16 +133,39 @@ let resolve_reasoning_effort row effort =
       | first :: rest -> List.fold_left maximum first rest)
 ;;
 
-let admit_reasoning_effort io ~model ~requested ~request_id =
-  match requested with
-  | None -> Ok (None, request_id)
-  | Some effort ->
+let service_tier : Runtime_speed.t -> string = function
+  | Fast -> "priority"
+  | Ultrafast -> "ultrafast"
+;;
+
+(* Codex drops a tier its list does not have without a word and answers at
+   ordinary speed, so MASC asks only for one that is there. *)
+let offered_speed row asked =
+  List.find_opt
+    (fun speed -> List.mem (service_tier speed) row.service_tiers)
+    (Runtime_speed.not_above asked)
+;;
+
+type admitted =
+  { effort : Llm_provider.Reasoning_effort.t option
+  ; speed : Runtime_speed.t option
+  }
+
+let admit io ~model ~effort ~speed ~request_id =
+  match effort, speed with
+  | None, None -> Ok ({ effort = None; speed = None }, request_id)
+  | Some _, (Some _ | None) | None, Some _ ->
     let* rows, next_request_id = read_model_pages io ~request_id in
-    let* row = match List.find_opt (fun row -> String.equal row.model model) rows with
-      | Some row -> Ok row
-      | None -> Runtime_codex_error.protocol_error "model/list" "selected model has no advertised reasoning metadata" in
-    let* effective = resolve_reasoning_effort row effort in
-    Ok (Some effective, next_request_id)
+    let row = List.find_opt (fun row -> String.equal row.model model) rows in
+    let* effort =
+      match effort, row with
+      | None, (Some _ | None) -> Ok None
+      | Some effort, Some row -> Result.map Option.some (resolve_reasoning_effort row effort)
+      | Some _, None ->
+        Runtime_codex_error.protocol_error "model/list" "selected model has no advertised reasoning metadata"
+    in
+    let speed = Option.bind row (fun row -> Option.bind speed (offered_speed row)) in
+    Ok ({ effort; speed }, next_request_id)
 ;;
 
 (* [account/rateLimits/read] after account admission: the account's usage

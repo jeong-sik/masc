@@ -1134,6 +1134,16 @@ let note_admitted_effort ~keeper_name ~raw_trace_run ~model ~requested ~effectiv
     raw_trace_run
 ;;
 
+(* A faster answer uses more of the plan, so a turn that asked for one says
+   which it got. *)
+let note_admitted_speed ~keeper_name ~model ~asked ~admitted =
+  Log.Keeper.info ~keeper_name
+    "Codex speed: model=%s asked=%s answered_at=%s"
+    model
+    (Runtime_speed.to_string asked)
+    (Option.fold ~none:"ordinary" ~some:Runtime_speed.to_string admitted)
+;;
+
 (* The receipt is committed even if this cannot commit: startup and the
    maintenance pulse find it again. *)
 let wake_for_retained_result ~base_path ~keeper_name =
@@ -1499,6 +1509,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       { Runtime_codex_config.cli_path = config.cli_path
       ; isolated_home = None
       ; model = config.model
+      ; speed = config.speed
       ; context_window
       ; native = native_posture
       ; developer_instructions
@@ -1772,6 +1783,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~dynamic_tools
          ?reasoning_effort:requested_reasoning_effort
          ~on_reasoning_effort_resolved:(note_admitted_effort ~keeper_name ~raw_trace_run)
+         ~on_speed_resolved:(note_admitted_speed ~keeper_name)
          ~thread
          ~history
          ~developer_context

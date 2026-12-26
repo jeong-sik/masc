@@ -1571,6 +1571,7 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
        { cli_path = command
        ; account_home
        ; model = Some spec.api_name
+       ; speed = spec.speed
        ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;
@@ -1596,6 +1597,7 @@ let codex_app_server_person_execution
              ~integration_id
              ~account_home:home
        ; model = Some spec.api_name
+       ; speed = spec.speed
        ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;

@@ -63,7 +63,13 @@ val run_turn :
      before turn input is sent. Unsupported values snap to the nearest known
      lower advertised tier, or the lowest known tier. Unknown upstream strings
      remain discovery metadata; they never acquire an invented rank. An unset
-     request leaves Codex's default in charge and sends no model/list request. *)
+     request leaves Codex's default in charge and sends no model/list request,
+     unless the config asks for a speed. *)
+  ?on_speed_resolved:(model:string ->
+    asked:Runtime_speed.t -> admitted:Runtime_speed.t option -> unit) ->
+  (* Called before the turn input when the config asks for a speed.
+     [admitted] is the fastest one the account lists for the model that is not
+     above [asked]; [None] is ordinary speed. No turn is refused for a speed. *)
   ?on_thread_ready:(thread_id:string -> (unit, string) result) ->
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->

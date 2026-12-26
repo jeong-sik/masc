@@ -424,6 +424,9 @@ type model_spec =
   ; tail_window_messages : int option
   ; compaction_keep_ratio : float option
   ; agent_compaction_threshold : float option
+  ; speed : Runtime_speed.t option
+    (** [speed] of a step. [None] asks for nothing. Only Codex is asked, so a
+        step of any other service that says it is refused. *)
   ; explicit_context_cache_ttl_s : int option
     (** [explicit-context-cache-ttl-s] of a step — positive TTL in seconds for
         Gemini/Vertex explicit [cachedContents] resources, overriding the

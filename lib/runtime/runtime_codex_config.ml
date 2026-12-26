@@ -21,6 +21,7 @@ type config =
   { cli_path : string
   ; isolated_home : string option
   ; model : string option
+  ; speed : Runtime_speed.t option
   ; context_window : int option
   ; developer_instructions : string option
   ; native : Runtime_native_tools.posture
@@ -35,6 +36,7 @@ let default_config () =
   { cli_path = "codex"
   ; isolated_home = None
   ; model = None
+  ; speed = None
   ; context_window = None
   ; developer_instructions = None
   ; native = Runtime_native_tools.codex_default

@@ -59,5 +59,9 @@ let parse_uri url =
              | Http -> 80
              | Https -> 443)
       in
-      Ok { uri; url; scheme; host; port }
+      (* The connection is opened to the host and the port that were read, so
+         they have to be the ones in the text. *)
+      if Option.is_none (Url_text.read_as_written url)
+      then invalid_url url Url_text.readable_server
+      else Ok { uri; url; scheme; host; port }
 ;;

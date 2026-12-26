@@ -16,17 +16,6 @@ type 'callback_error error =
 
 type connection = [ `Close | `Flow | `R | `Shutdown | `W ] Eio.Resource.t
 
-type origin_scheme =
-  | Origin_http
-  | Origin_https
-
-type validated_origin =
-  { uri : Uri.t
-  ; scheme : origin_scheme
-  ; host : string
-  ; port : int
-  }
-
 let create_dispatch_intent ~commit_fence ~mark_dispatch_started =
   { committed = Atomic.make false
   ; dispatch_started = Atomic.make false
@@ -54,45 +43,6 @@ let transport_exception_disposition exn =
             { kind = Unknown_provider_failure { reason = Some (Printexc.to_string exn) }
             ; message = "unclassified transport exception"
             }))
-;;
-
-let invalid_url url detail =
-  Error
-    (NetworkError
-       { message = Printf.sprintf "invalid URL %S: %s" url detail; kind = Unknown })
-;;
-
-let validate_uri url =
-  if String.exists (fun c -> c = '\n' || c = '\r') url
-  then invalid_url url "contains line break"
-  else
-    match Url_text.read url with
-    | None -> invalid_url url "unreadable host"
-    | Some uri ->
-      let* scheme =
-        match Option.map String.lowercase_ascii (Uri.scheme uri) with
-        | Some "http" -> Ok Origin_http
-        | Some "https" -> Ok Origin_https
-        | Some unsupported ->
-          invalid_url url (Printf.sprintf "unsupported scheme %S" unsupported)
-        | None -> invalid_url url "missing HTTP scheme"
-      in
-      let* host =
-        match Uri.host uri with
-        | Some host when String.trim host <> "" -> Ok host
-        | Some _ | None -> invalid_url url "missing host"
-      in
-      let* port =
-        match Uri.port uri with
-        | Some port when port > 0 && port <= 65535 -> Ok port
-        | Some port -> invalid_url url (Printf.sprintf "invalid port %d" port)
-        | None ->
-          Ok
-            (match scheme with
-             | Origin_http -> 80
-             | Origin_https -> 443)
-      in
-      Ok { uri; scheme; host; port }
 ;;
 
 let validate_headers_and_body headers body =
@@ -130,9 +80,10 @@ let https_init_error_network_kind = function
   | Api_common.Ca_certs_unavailable _ | Api_common.Tls_config_unavailable _ -> Tls_error
 ;;
 
-let resolve_origin net ({ uri; scheme; host; port } : validated_origin) =
+let resolve_origin net (origin : Http_request_url.validated_uri) =
   let net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
-  let service = Int.to_string port in
+  let host = origin.Http_request_url.host in
+  let service = Int.to_string origin.Http_request_url.port in
   let* addresses =
     try
       match Eio.Net.getaddrinfo_stream ~service net host with
@@ -147,14 +98,15 @@ let resolve_origin net ({ uri; scheme; host; port } : validated_origin) =
     | exn -> Http_error.connection_failure exn (Printexc.get_raw_backtrace ())
   in
   let* tls_wrap =
-    match scheme with
-    | Origin_https ->
+    match origin.Http_request_url.scheme with
+    | Http_request_url.Https ->
+      let safe_url = Api_common.sanitize_url_for_log origin.Http_request_url.url in
       let wrap_error reason =
         Connect_failed
           { message =
               Printf.sprintf
                 "HTTPS requested but TLS not available for %s: %s"
-                (Uri.to_string uri)
+                safe_url
                 (Api_common.https_init_error_to_string reason)
           ; kind = https_init_error_network_kind reason
           }
@@ -169,12 +121,12 @@ let resolve_origin net ({ uri; scheme; host; port } : validated_origin) =
                       "https host %S of %s is neither an address nor a host name; the \
                        certificate cannot be checked against it: %s"
                       host
-                      (Uri.to_string uri)
+                      safe_url
                       reason
                 ; kind = Tls_error
                 })
            (Api_common.tls_peer_of_host host)
-    | Origin_http -> Ok None
+    | Http_request_url.Http -> Ok None
   in
   Ok (net, addresses, tls_wrap)
 ;;
@@ -341,7 +293,7 @@ let post_sync_once_after_commit
             client
             ~headers:header
             ~body:request_body
-            origin.uri
+            origin.Http_request_url.uri
         in
         let response_status =
           Cohttp.Response.status response |> Cohttp.Code.code_of_status
@@ -435,7 +387,7 @@ let post_sync_once
      with
      | Error error -> before_dispatch error
      | Ok body_deadline ->
-       (match validate_uri url with
+       (match Http_request_url.parse_uri url with
         | Error error -> before_dispatch error
         | Ok origin ->
           (match validate_headers_and_body headers body with

@@ -506,6 +506,29 @@ let test_with_post_stream_invalid_url_returns_network_error () =
   | Ok _ -> Alcotest.fail "expected invalid URL to fail before opening a stream"
 ;;
 
+(* The connection goes to the host that was read. For these addresses that is
+   not the host they are written with. *)
+let test_a_server_not_read_as_it_is_written_is_refused () =
+  List.iter
+    (fun url ->
+       match Http_client.prepare_sync_request ~url ~headers:[] ~body:"{}" with
+       | Error (Http_error.NetworkError { message; _ }) ->
+         Alcotest.(check bool)
+           (url ^ ": says what a host name is")
+           true
+           (Agent_core_strings.contains_substring_ci ~haystack:message ~needle:"host name")
+       | Error
+           ( Http_error.HttpError _
+           | Http_error.Connect_failed _
+           | Http_error.TimeoutError _
+           | Http_error.AcceptRejected _
+           | Http_error.ProviderTerminal _
+           | Http_error.ProviderFailure _ ) ->
+         Alcotest.failf "%s: refused for another reason" url
+       | Ok _ -> Alcotest.failf "%s: the request would go to another server" url)
+    [ "http://192.0.2.7.sslip.example:8080/v1"; "https://models%2Eexample.com/v1" ]
+;;
+
 let test_http_deadlines_without_clock_are_rejected () =
   Eio_main.run
   @@ fun env ->
@@ -1128,6 +1151,10 @@ let () =
             "invalid url returns network error"
             `Quick
             test_with_post_stream_invalid_url_returns_network_error
+        ; Alcotest.test_case
+            "a server not read as it is written is refused"
+            `Quick
+            test_a_server_not_read_as_it_is_written_is_refused
         ] )
     ; ( "read_ndjson"
       , [ Alcotest.test_case

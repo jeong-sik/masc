@@ -9,6 +9,7 @@
 
 - The sign-in code, the client secret and the refresh token of a login go only to `https` addresses. MASC used the addresses that a service publishes for them without asking for `https`.
 - A voice endpoint written without `http://` or `https://` is refused. It loaded, and its key went out unencrypted.
+- A model request goes only to the server that its address names. With a host name that starts with an IPv4 address it went to that IP address on the default port, with the key of the provider. It is refused now, and the message says what a host name is made of.
 - One MCP session that followed a resource address MASC cannot read turned the finished tool calls of every session into internal errors. The calls are answered now.
 - Whoever reviews an answer to a guest reads each link with the server that the link names. It could be shown with another one.
 - A reply that holds a link MASC cannot read is stored. The finished reply was lost and the turn failed. A web page, a search, a Slack message and the link previews of a screen also keep the rest when one address in them cannot be read.

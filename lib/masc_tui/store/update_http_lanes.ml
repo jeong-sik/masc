@@ -168,6 +168,7 @@ let lane_addons ~now
 let lane_addon_asks ~now
     (result : (Wire_lane_addons.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
   match result with
+  | Ok _ when not (Rbac.can_admin m.auth_session) -> m, []
   | Ok asks ->
       let runtime = Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime in
       (* The executor can join identical reads. A notice received while the

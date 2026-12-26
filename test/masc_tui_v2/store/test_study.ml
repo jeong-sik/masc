@@ -130,6 +130,48 @@ let test_notice () =
     (Option.is_none writing.nav.overlay && Drafts.is_focused writing.drafts
      && String.equal (Drafts.current_draft writing.drafts).text "draft")
 
+let test_operator_questions () =
+  let open_read = Cmd.Get_lane_addon_asks { include_resolved = false } in
+  let history = Cmd.Get_lane_addon_asks { include_resolved = true } in
+  let slash session include_resolved =
+    Rbac_policy.decide_slash_parsed session (Slash.Addon (Slash.Addon_asks { include_resolved }))
+  in
+  Alcotest.(check bool) "the operator can inspect pending and answered questions" true
+    (Rbac_policy.can_fetch_get Rbac.admin_session history
+     && slash Rbac.admin_session false = Rbac.Allowed && slash Rbac.admin_session true = Rbac.Allowed);
+  let inbox = with_ask (session Nav.Pulse) in
+  let sheet, _ = key inbox (Keymap.Input.Function 9) in
+  let question = opened inbox in
+  List.iter (fun auth_session ->
+    let pulse = session ~auth_session Nav.Pulse in
+    let addons = { pulse with nav = { pulse.nav with workspace = Nav.Runtime };
+      runtime = Runtime_state.set_tab Nav.Runtime_addons_browser pulse.runtime } in
+    let current = View_fetches.fetches_for_current_view ~force:true addons in
+    let _, notified = questions_changed pulse in
+    let late = with_ask pulse in
+    let next, shortcut = key late (Keymap.Input.Function 7) in
+    Alcotest.(check bool) "ordinary add-ons remain readable but both question routes are private"
+      true (Cmd.reads Cmd.Get_lane_addons current
+            && not (Rbac_policy.can_fetch_get auth_session history)
+            && not (Rbac_policy.can_fetch_get auth_session open_read)
+            && slash auth_session true <> Rbac.Allowed && slash auth_session false <> Rbac.Allowed);
+    Alcotest.(check bool) "bootstrap, screen refresh, notices and F7 skip private reads" true
+      (List.for_all (fun commands -> not (Cmd.reads open_read commands))
+         [View_fetches.bootstrap_fetches pulse; current; notified; shortcut]
+       && not (Rbac_policy.can_run_keymap_action_in_model pulse Keymap.Open_addon_question)
+       && Option.is_none next.nav.overlay && Option.is_none (Study_window.announced next)
+       && Option.is_none (Observed.to_option next.runtime.lane_addon_asks));
+    List.iter (fun active ->
+      let cleared, effects = Update_session.apply_auth_session_transition
+          ~now ~next_session:auth_session active in
+      Alcotest.(check bool) "leaving the operator session clears both the question and grades"
+        true (Option.is_none cleared.ask_modal && Option.is_none cleared.nav.overlay
+              && Option.is_none (Observed.to_option cleared.runtime.lane_addon_asks)
+              && cleared.runtime.study_session.page = Dormant
+              && not (Cmd.reads open_read effects) && study_reads effects = []))
+      [question; sheet])
+    [Rbac.worker_session; Rbac.admin_pat; Rbac.worker_pat; Rbac.service_worker]
+
 let test_answers_and_review () =
   let model = submitted () in
   let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
@@ -269,7 +311,8 @@ let test_change_during_lookup () =
 
 let () =
   Alcotest.run "study"
-    [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice];
+    [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
+                   Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
       "result", [Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
                  Alcotest.test_case "changes during empty and failed lookups" `Quick test_change_during_lookup;
                  Alcotest.test_case "history, late replies, retries and access" `Quick test_history_and_failures] ]

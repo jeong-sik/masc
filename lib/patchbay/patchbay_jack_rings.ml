@@ -132,11 +132,18 @@ let asked asks owner wanted =
           FC.equal_module_addr target owner && wanted action_id)
         pairs
 
-let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
+(* A panel's named outputs and its [out.all] have the same scope. *)
+let declared_here ~panels = function
+  | FC.Mod_fusion preset -> List.exists (FC.equal_slug preset) panels
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
+  | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> true
+
+let rings ~installed ~kinds ~walks ~panels ~asks ~fired (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ~utilities:kinds ~walks jack)
   &&
   match source jack with
-  | Observer -> Patchbay_producer.produces ~walks jack
+  | Observer -> declared_here ~panels jack.owner && Patchbay_producer.produces ~walks jack
   | Connector_path | Owner_mention | Tool_input -> true
   | Utility_output -> fired jack
   | Addon_output output_id ->
@@ -233,10 +240,10 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
   let arrive (cable : S.cable) =
     match cable.to_jack.target with
     | FC.Mod_utility uid -> arrive_utility (FC.slug_to_string uid) cable.to_jack.port
-    | FC.Mod_fusion profile ->
+    | FC.Mod_fusion preset ->
         if FC.equal_in_port cable.to_jack.port FC.In_fusion_deliberate then
           List.iter (fun uid -> arrive_utility uid FC.In_utility_trigger)
-            (Hashtbl.find_all fusion_inputs (FC.slug_to_string profile))
+            (Hashtbl.find_all fusion_inputs (FC.slug_to_string preset))
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
     | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
     | FC.Mod_walk _ -> ()
@@ -259,7 +266,7 @@ let no_utility_fires (_ : FC.out_jack) = false
 let can_ring ~installed place =
   match place with
   | Outside_patch ->
-      rings ~installed ~kinds:[] ~walks:[] ~asks:Any_act
+      rings ~installed ~kinds:[] ~walks:[] ~panels:[] ~asks:Any_act
         ~fired:no_utility_fires
   | In_patch { patch; others } ->
       let kinds =
@@ -270,10 +277,12 @@ let can_ring ~installed place =
       let walks =
         List.map (fun (walk : Patchbay_walks.walk) -> walk.id) patch.walks
       in
+      let panels = Patchbay_fusion_wiring.presets ~utilities:patch.utilities in
       let asks = Asked (asks_around ~patch ~others) in
+      let rings = rings ~installed ~kinds ~walks ~panels ~asks in
       let fired =
         utilities_that_fire
-          ~rings_alone:(rings ~installed ~kinds ~walks ~asks ~fired:no_utility_fires)
+          ~rings_alone:(rings ~fired:no_utility_fires)
           ~utilities:patch.utilities ~cables:patch.cables
       in
-      rings ~installed ~kinds ~walks ~asks ~fired
+      rings ~fired

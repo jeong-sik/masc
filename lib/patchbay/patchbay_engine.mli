@@ -452,7 +452,7 @@ val step_panel_end : patch_id:string -> step
 
 val step_walk_end : patch_id:string -> cable_ids:string list -> step
 (** Routes an event a walk made through the cables [cable_ids] of the patch
-    [patch_id], as {!step_trigger} routes any other event through every
+    [patch_id], as {!step_trigger} routes a workspace event through every
     cable: each cable's filter, its gate, its delivery, and on through the
     Gates and Switches it reaches in that patch. It is one step, so wakes of
     one Keeper by several of the cables merge as {!step_trigger} merges them;

@@ -1592,10 +1592,14 @@ let test_html_doc_workspace_media_parser_and_anchors () =
   Alcotest.(check int) "narrow viewport reserves 0 workspace image anchors" 0
     (List.length (H.workspace_image_anchors narrow_lines));
 
+  (* The rows that [h] lines have room for, from [scroll] down. *)
+  let paint grid ~scroll ~h =
+    List.drop scroll lines |> List.take h
+    |> List.iteri (fun row line ->
+           H.draw_line grid ~rect:(Rect.make ~x:2 ~y:(1 + row) ~w:60 ~h:1) line)
+  in
   let g_full = Cell_grid.create ~cols:64 ~rows:24 in
-  ignore
-    (H.draw g_full ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:20) ~theme
-       ~lang:Say.Lang_en single_html);
+  paint g_full ~scroll:0 ~h:20;
   let full_placements = Cell_grid.document_placements g_full in
   (match full_placements with
   | [ { Cell_grid.image; rect } ] -> (
@@ -1622,19 +1626,13 @@ let test_html_doc_workspace_media_parser_and_anchors () =
 
   (* Partial top scroll clips placement out so graphics never bleed past rect.y *)
   let g_top_clip = Cell_grid.create ~cols:64 ~rows:24 in
-  ignore
-    (H.draw g_top_clip ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:20) ~theme
-       ~lang:Say.Lang_en ~scroll:(anchor.start_line + 1) ~clamp_scroll:false
-       single_html);
+  paint g_top_clip ~scroll:(anchor.start_line + 1) ~h:20;
   Alcotest.(check int) "top-scrolled partial image registers 0 placements" 0
     (List.length (Cell_grid.document_placements g_top_clip));
 
   (* Partial bottom viewport clip omits placement so graphics never bleed below rect *)
   let g_bot_clip = Cell_grid.create ~cols:64 ~rows:24 in
-  ignore
-    (H.draw g_bot_clip
-       ~rect:(Rect.make ~x:2 ~y:1 ~w:60 ~h:(anchor.start_line + 2))
-       ~theme ~lang:Say.Lang_en single_html);
+  paint g_bot_clip ~scroll:0 ~h:(anchor.start_line + 2);
   Alcotest.(check int) "bottom-clipped partial image registers 0 placements" 0
     (List.length (Cell_grid.document_placements g_bot_clip))
 

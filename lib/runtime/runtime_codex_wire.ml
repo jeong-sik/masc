@@ -80,21 +80,6 @@ let context_submission_method_label = function
   | Dynamic_tool_response -> "item/tool/call"
 ;;
 
-type outbound_frame =
-  | Control
-  | Context of context_submission_method
-
-type io =
-  { send :
-      ?on_write_start:(unit -> unit)
-      -> ?on_response_sent:(unit -> unit)
-      -> outbound_frame
-      -> Yojson.Safe.t
-      -> unit
-  ; receive : unit -> (wire_message, Runtime_codex_error.error) result
-  ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
-  }
-
 (* Requests that carry model context. The wire method comes from the
    constructor, so a frame and its callback cannot name different methods. *)
 type context_request = Start_thread | Resume_thread | Inject_items | Start_turn
@@ -106,18 +91,32 @@ let context_request_method = function
   | Start_turn -> Turn_start
 ;;
 
+type outbound_frame =
+  | Control
+  | Tool_response
+
+type io =
+  { send : ?on_response_sent:(unit -> unit) -> outbound_frame -> Yojson.Safe.t -> unit
+  ; send_context :
+      ?on_write_start:(unit -> unit)
+      -> context_request
+      -> Yojson.Safe.t
+      -> (unit, Runtime_codex_error.error) result
+  ; receive : unit -> (wire_message, Runtime_codex_error.error) result
+  ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
+  }
+
 let send_control_request io ~id ~method_ ~params =
   io.send Control (`Assoc [ "id", `Int id; "method", `String method_; "params", params ])
 ;;
 
 let send_context_request ?on_write_start io request ~id ~params =
-  let method_ = context_request_method request in
-  io.send
+  io.send_context
     ?on_write_start
-    (Context method_)
+    request
     (`Assoc
        [ "id", `Int id
-       ; "method", `String (context_submission_method_label method_)
+       ; "method", `String (context_submission_method_label (context_request_method request))
        ; "params", params
        ])
 ;;

@@ -41,32 +41,42 @@ type wire_message =
 
 val parse_wire_line : string -> (wire_message, Runtime_codex_error.error) result
 
+type context_request = Start_thread | Resume_thread | Inject_items | Start_turn
+
+val context_request_method : context_request -> context_submission_method
+
+(** What [send] writes. A {!context_request} is not one of them: it goes through
+    [send_context], which asks first. *)
 type outbound_frame =
   | Control
-  | Context of context_submission_method
+  | Tool_response  (** The answer to the app-server's [item/tool/call]. *)
 
 type io =
-  { send :
+  { send : ?on_response_sent:(unit -> unit) -> outbound_frame -> Yojson.Safe.t -> unit
+      (** Encodes the frame, then writes it. *)
+  ; send_context :
       ?on_write_start:(unit -> unit)
-      -> ?on_response_sent:(unit -> unit)
-      -> outbound_frame
+      -> context_request
       -> Yojson.Safe.t
-      -> unit
-      (** Encodes the frame, then writes it. [on_write_start] runs between the
-          two: a failure before it wrote nothing, and after it the delivery is
+      -> (unit, Runtime_codex_error.error) result
+      (** Encodes a request that carries the input, which can wait for a
+          worker, asks whether it may still be written, then writes it. A
+          refusal is the [Error]. [on_write_start] runs right before the write:
+          a failure before it wrote nothing, and after it the delivery is
           unknown. *)
   ; receive : unit -> (wire_message, Runtime_codex_error.error) result
   ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
   }
 
-type context_request = Start_thread | Resume_thread | Inject_items | Start_turn
-
-val context_request_method : context_request -> context_submission_method
-
 val send_control_request : io -> id:int -> method_:string -> params:Yojson.Safe.t -> unit
 
 val send_context_request :
-  ?on_write_start:(unit -> unit) -> io -> context_request -> id:int -> params:Yojson.Safe.t -> unit
+  ?on_write_start:(unit -> unit) ->
+  io ->
+  context_request ->
+  id:int ->
+  params:Yojson.Safe.t ->
+  (unit, Runtime_codex_error.error) result
 
 val send_notification : io -> string -> unit
 

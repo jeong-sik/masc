@@ -1077,10 +1077,11 @@ let test_sleep_item_is_not_a_tool () =
           | _ -> fail "a sleep was projected as a tool"))
 ;;
 
-(* [f] on a pool of one worker. [hold ()] keeps that worker busy until [f] is
-   over. The release comes before the switch joins the held job, a failed
-   assertion included. The time limit is longer than the admission bounds and
-   the cleanup of the client together, so it ends only a wait with no bound. *)
+(* [f] on a pool of one worker. [hold ()] keeps that worker busy until
+   [release ()], or until [f] is over. The release comes before the switch
+   joins the held job, a failed assertion included. The time limit is longer
+   than the admission bounds and the cleanup of the client together, so it ends
+   only a wait with no bound. *)
 let with_one_worker f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1091,18 +1092,19 @@ let with_one_worker f =
     | Some pool -> Domain_pool_ref.set pool);
   let pool = Domain_pool.create ~sw ~domain_count:1 env#domain_mgr in
   Domain_pool_ref.set pool;
-  let release, release_worker = Eio.Promise.create () in
+  let released, release_worker = Eio.Promise.create () in
+  let release () = ignore (Eio.Promise.try_resolve release_worker () : bool) in
   let hold () =
     let started, announce_started = Eio.Promise.create () in
     let _ : unit Eio.Promise.or_exn =
       Domain_pool.submit_cpu_async ~name:__FUNCTION__ ~sw pool (fun () ->
         Eio.Promise.resolve announce_started ();
-        Eio.Promise.await release)
+        Eio.Promise.await released)
     in
     Eio.Promise.await started
   in
-  Fun.protect ~finally:(fun () -> Eio.Promise.resolve release_worker ()) (fun () ->
-    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () -> f ~env ~hold))
+  Fun.protect ~finally:release (fun () ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () -> f ~env ~hold ~release))
 ;;
 
 let check_ended_at_the_admission_bound ~name ~admission_timeout_s ~sent outcome =
@@ -1120,7 +1122,7 @@ let test_a_wait_for_a_worker_is_bounded () =
     with_fixture ~capture_path:captured
       [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
       (fun path ->
-        with_one_worker @@ fun ~env ~hold ->
+        with_one_worker @@ fun ~env ~hold ~release:_ ->
         hold ();
         List.iter
           (fun (name, thread, native) ->
@@ -1160,7 +1162,7 @@ let test_a_request_waits_for_a_worker_within_admission () =
     with_fixture ~capture_path:captured
       [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
       (fun path ->
-        with_one_worker @@ fun ~env ~hold ->
+        with_one_worker @@ fun ~env ~hold ~release:_ ->
         (* The client also has to start and answer within this bound. *)
         let admission_timeout_s = 2.0 in
         let sent = ref 0 in
@@ -1189,6 +1191,81 @@ let test_a_request_waits_for_a_worker_within_admission () =
         in
         check bool "the thread was asked for" true (List.mem "thread/start" methods);
         check bool "the turn was not" false (List.mem "turn/start" methods)))
+;;
+
+(* Codex answers something before each of the three requests that carry the
+   input, and the permission to send it can end in that wait. *)
+let test_a_refused_input_is_not_written () =
+  let label = Runtime_codex_wire.context_submission_method_label in
+  let carrying =
+    List.map label Runtime_codex_wire.[ Thread_start; Thread_inject_items; Turn_start ]
+  in
+  let run ~allowed =
+    with_fixture ~inject_items:true
+      [ init_result; account_chatgpt; thread_result
+      ; {|{"id":4,"result":{}}|}
+      ; {|{"id":5,"result":{"turn":{"id":"turn-1"}}}|}
+      ; item_completed; turn_completed ]
+      (fun path ->
+         let written = ref [] in
+         let result =
+           run_fixture path ~developer_context:[ "current fact" ]
+             ~authorize_input:(fun () ->
+               if List.length !written < allowed then Ok () else Error "withdrawn")
+             ~on_context_submission:(fun method_ -> written := label method_ :: !written)
+         in
+         List.rev !written, result)
+  in
+  List.iteri
+    (fun allowed next ->
+       let written, result = run ~allowed in
+       (match result with
+        | Error (Runtime_codex_error.Protocol_error { stage = "client input admission"; _ }) -> ()
+        | Error error -> fail (Runtime_codex_error.error_to_string error)
+        | Ok _ -> failf "the turn ran although %s was refused" next);
+       check (list string) ("nothing from " ^ next ^ " on") (List.take allowed carrying) written)
+    carrying;
+  let written, result = run ~allowed:(List.length carrying) in
+  check bool "an allowed input completes" true (Result.is_ok result);
+  check (list string) "an allowed input is written whole" carrying written
+;;
+
+(* The permission can also end after everything Codex had to answer, while the
+   request waits for a worker to encode it. *)
+let test_an_input_refused_while_it_waits_for_a_worker_is_not_written () =
+  with_fixture
+    [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
+    (fun path ->
+      with_one_worker @@ fun ~env ~hold ~release ->
+      Eio.Switch.run @@ fun sw ->
+      let clock = Eio.Stdenv.clock env in
+      let allowed = ref true and written = ref [] in
+      let outcome =
+        Runtime_codex_app_server.run_turn
+          ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
+          ~mgr:(Eio.Stdenv.process_mgr env) ~clock
+          ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+          ~authorize_input:(fun () -> if !allowed then Ok () else Error "withdrawn")
+          ~on_turn_starting:(fun ~thread_id:_ ->
+            hold ();
+            Eio.Fiber.fork ~sw (fun () ->
+              (* By then the turn's request waits. If it does not yet, it finds
+                 the permission gone all the same. *)
+              Eio.Time.sleep clock 0.05;
+              allowed := false;
+              release ());
+            Ok ())
+          ~on_context_submission:(fun method_ -> written := method_ :: !written)
+          ~account:(fixture_account ())
+          { (Runtime_codex_config.default_config ()) with cli_path = path }
+          ~prompt:"fixture" ~images:[]
+      in
+      (match outcome with
+       | Error (Runtime_codex_error.Protocol_error { stage = "client input admission"; _ }) -> ()
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
+       | Ok _ -> fail "the turn ran although its input was refused");
+      check (list string) "the thread was written and the turn was not" [ "thread/start" ]
+        (List.map Runtime_codex_wire.context_submission_method_label !written))
 ;;
 
 let test_worker_rejects_invalid_developer_instructions () =
@@ -1681,6 +1758,14 @@ let suites =
             "a busy worker does not hold a turn's request past admission"
             `Quick
             test_a_request_waits_for_a_worker_within_admission
+      ; test_case
+            "a refused input is not written"
+            `Quick
+            test_a_refused_input_is_not_written
+      ; test_case
+            "an input refused while it waits for a worker is not written"
+            `Quick
+            test_an_input_refused_while_it_waits_for_a_worker_is_not_written
       ; test_case
             "worker rejects invalid developer instructions before writing"
             `Quick

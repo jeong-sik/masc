@@ -21,8 +21,8 @@ type start_error =
           back on. Carries the issuer, because that is what an operator
           would go look at. *)
   | No_registration of { issuer : string; unusable : string option }
-      (** No usable client or registration endpoint. [unusable] is the address
-          {!Keeper_oauth_discovery.Unusable} holds, when the server names one. *)
+      (** No usable client or registration endpoint. [unusable] describes the
+          failed validation when the server provides an unusable endpoint. *)
   | Superseded_by_newer_start
       (** A later start for the same Keeper and provider was admitted while
           this one was still discovering or registering, and is already

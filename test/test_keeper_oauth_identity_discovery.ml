@@ -422,6 +422,33 @@ let test_a_refused_address_does_not_show_its_password () =
         ~authorization_server:(with_account "as.example.com")
     ]
 
+let test_rejected_discovery_values_stay_out_of_error_text () =
+  let module D = Keeper_oauth_discovery in
+  let published = "http://private-discovery.example.invalid/internal" in
+  List.iter
+    (fun key ->
+       let get ~url =
+         if String.starts_with ~prefix:"https://mcp.example.com/" url
+         then Ok (200, {|{"authorization_servers":["https://issuer.example.com"]}|})
+         else
+           Ok (200, Yojson.Safe.to_string (`Assoc
+             (List.map
+                (fun (name, valid) -> name, `String (if name = key then published else valid))
+                [ "issuer", "https://issuer.example.com"
+                ; "authorization_endpoint", "https://issuer.example.com/auth"
+                ; "token_endpoint", "https://issuer.example.com/token"
+                ])))
+       in
+       match D.discover ~get ~ask:no_header ~mcp_url:"https://mcp.example.com/mcp" () with
+       | Ok _ -> Alcotest.fail "unexpected discovery success"
+       | Error err ->
+           let text = D.error_to_string err in
+           check Alcotest.bool "names the rejected field" true
+             (String_util.string_contains_substring ~needle:key text);
+           check Alcotest.bool "omits the rejected value" false
+             (String_util.string_contains_substring ~needle:"private-discovery" text))
+    [ "issuer"; "authorization_endpoint"; "token_endpoint" ]
+
 let test_discovery_names_a_server_that_publishes_nothing () =
   match
     Keeper_oauth_discovery.discover
@@ -783,6 +810,8 @@ let suites =
             test_discovery_refuses_a_plaintext_server
       ; Alcotest.test_case "a refused address does not show its password" `Quick
             test_a_refused_address_does_not_show_its_password
+      ; Alcotest.test_case "discovery refusals omit published values" `Quick
+            test_rejected_discovery_values_stay_out_of_error_text
       ; Alcotest.test_case "names a server that publishes nothing" `Quick
             test_discovery_names_a_server_that_publishes_nothing
       ; Alcotest.test_case "names a resource with no authorization server"

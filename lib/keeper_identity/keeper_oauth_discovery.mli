@@ -50,8 +50,7 @@ type optional_endpoint =
   | Not_offered
   | Offered of Https_address.t
   | Unusable of string
-      (** What the metadata says there, as it can be shown: it is no
-          {!Https_address.t}, so nothing is sent to it. *)
+      (** Which field failed validation and what it requires. *)
 
 type t = {
   resource : string;  (** the MCP endpoint this authorizes *)

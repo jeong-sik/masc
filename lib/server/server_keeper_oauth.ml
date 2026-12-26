@@ -1598,10 +1598,8 @@ let revoke_login ?transports ~clock ~(config : Workspace.config) ~(provider : Pr
      | Ok discovered ->
        (match discovered.Keeper_oauth_discovery.revocation_endpoint with
         | Keeper_oauth_discovery.Not_offered -> Revoke_not_published
-        | Keeper_oauth_discovery.Unusable address ->
-          Revoke_not_sent
-            (Printf.sprintf "the revocation endpoint is %s, which is not %s" address
-               Https_address.expected)
+        | Keeper_oauth_discovery.Unusable requirement ->
+          Revoke_not_sent requirement
         | Keeper_oauth_discovery.Offered url ->
           (* RFC 7009 has the client identify itself, and the token belongs to
              the client this login used. When that client cannot be named, a

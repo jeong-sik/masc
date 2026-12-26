@@ -86,9 +86,7 @@ let format_start_error ?provider_label ?client_name ?redirect_uri = function
     let missing =
       match unusable with
       | None -> issuer ^ " offers no registration endpoint"
-      | Some address ->
-        Printf.sprintf "%s offers registration at %s, which is not %s" issuer address
-          Https_address.expected
+      | Some requirement -> requirement
     in
     Printf.sprintf
       "no usable client is configured and %s. For CIMD, check the public HTTPS base URL and callback. Otherwise save your app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client"
@@ -150,7 +148,7 @@ let start
         in
         (match discovered.Discovery.registration_url with
          | Discovery.Not_offered -> no_registration None
-         | Discovery.Unusable address -> no_registration (Some address)
+         | Discovery.Unusable requirement -> no_registration (Some requirement)
          | Discovery.Offered registration_url ->
            Result.map
              (fun (r : Registration.registered) ->

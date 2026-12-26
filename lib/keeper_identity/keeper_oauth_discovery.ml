@@ -1,9 +1,6 @@
 (** See keeper_oauth_discovery.mli. Two public hops, no credential involved:
     this runs before anyone has one. *)
 
-(* An address of another server's document, for the text that refuses it. *)
-let shown address = Keeper_oauth_answer_text.display (Url_userinfo.redact address)
-
 type error =
   | Bad_mcp_url
   | Bad_authorization_server of string
@@ -16,12 +13,8 @@ type error =
 
 let error_to_string = function
   | Bad_mcp_url -> "mcp_url must be " ^ Https_address.expected
-  | Bad_authorization_server issuer ->
-    Printf.sprintf
-      "the MCP server names the authorization server %s, whose address must have no query and \
-       no fragment and be %s"
-      (shown issuer)
-      Https_address.expected
+  | Bad_authorization_server _ ->
+    "authorization_servers must name " ^ Https_address.expected ^ " without a query or fragment"
   | Transport { url; detail } ->
     Printf.sprintf "could not reach %s: %s" url detail
   | Not_published { url; status } ->
@@ -34,10 +27,7 @@ let error_to_string = function
       url status
   | Malformed { url; detail } ->
     Printf.sprintf "%s answered with something unreadable: %s" url detail
-  | Issuer_mismatch { url; expected; actual } ->
-    Printf.sprintf
-      "%s returned metadata for issuer %s, which does not match expected authorization server %s"
-      url (Keeper_oauth_answer_text.display actual) (Keeper_oauth_answer_text.display expected)
+  | Issuer_mismatch _ -> "issuer must match the advertised authorization server"
   | No_authorization_server resource ->
     Printf.sprintf
       "%s published its metadata but named no authorization server" resource
@@ -361,8 +351,7 @@ let required_endpoint ~url pairs key =
         (Malformed
            { url
            ; detail =
-               Printf.sprintf "%s must be %s, got %s" key Https_address.expected
-                 (shown published)
+               Printf.sprintf "%s must be %s" key Https_address.expected
            })
       (Https_address.of_string published)
 
@@ -372,7 +361,7 @@ let optional_endpoint pairs key =
   | Some published ->
     (match Https_address.of_string published with
      | Some address -> Offered address
-     | None -> Unusable (shown published))
+     | None -> Unusable (Printf.sprintf "%s must be %s" key Https_address.expected))
 
 (* Try [primary], then [fallbacks]. Only 404 (Not_published) advances from the primary URL
    to fallbacks: a non-404 on the primary endpoint means the endpoint answered

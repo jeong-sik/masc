@@ -5,7 +5,8 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { callMcpToolViaCore, readWorkspacePrecondition } from './types'
-import { GoalEditor, type GoalEditorTarget } from './goal-editor'
+import { GoalEditor } from './goal-editor'
+import type { EditableGoal, GoalEditorTarget } from './goal-editor-fields'
 
 vi.mock('./types', async (importOriginal) => ({
   ...await importOriginal<typeof import('./types')>(),
@@ -32,14 +33,18 @@ function openEditor(target: GoalEditorTarget) {
   const saved = vi.fn()
   const close = vi.fn()
   const refresh = vi.fn()
-  const view = render(html`<${GoalEditor} target=${target} epoch=${currentSessionEpoch()}
-    onClose=${close} onSaved=${saved} onRefresh=${refresh} />`)
+  const formFor = (latest: EditableGoal | null) => html`
+    <${GoalEditor} target=${target} latest=${latest} epoch=${currentSessionEpoch()}
+      onClose=${close} onSaved=${saved} onRefresh=${refresh} />
+  `
+  const view = render(formFor(target.kind === 'edit' ? target.goal : null))
+  const receive = (latest: EditableGoal | null) => view.rerender(formFor(latest))
   const form = view.container.querySelector('form')
   if (!form) throw new Error('missing goal editor')
   const input = (label: string | RegExp, value: string) => {
     fireEvent.input(view.getByLabelText(label), { target: { value } })
   }
-  return { ...view, saved, close, refresh, input, submit: () => fireEvent.submit(form) }
+  return { ...view, saved, close, refresh, input, receive, submit: () => fireEvent.submit(form) }
 }
 
 describe('Goal editor', () => {
@@ -111,6 +116,47 @@ describe('Goal editor', () => {
     await waitFor(() => expect(editor.refresh).toHaveBeenCalledTimes(2))
     expect(editor.saved).not.toHaveBeenCalled()
     expect(editor.close).not.toHaveBeenCalled()
+  })
+
+  it('preserves typed fields while adopting the new deadline and resume phase before saving', async () => {
+    const editor = openEditor({ kind: 'edit', goal })
+    editor.input('제목', 'My title')
+    editor.receive(null)
+    editor.submit()
+    expect(readWorkspacePrecondition).not.toHaveBeenCalled()
+    editor.receive({ ...goal, dueDate: null, resumePhase: 'Executing' })
+    editor.submit()
+    expect(readWorkspacePrecondition).not.toHaveBeenCalled()
+    fireEvent.click(editor.getByRole('button', { name: '내 입력을 두고 새 값 반영' }))
+    expect(editor.getByDisplayValue('My title')).toBeTruthy()
+    expect(callMcpToolViaCore).not.toHaveBeenCalled()
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, title: 'My title',
+      expected_goal: { ...expected, due_date: null, resume_phase: 'executing' },
+    })
+  })
+
+  it.each([true, false])('lets the editor decide which complete measure to keep (mine=%s)', async mine => {
+    const editor = openEditor({ kind: 'edit', goal })
+    editor.input('목표 수치', '2')
+    editor.input(/마감일/, '')
+    editor.receive({
+      ...goal, criterionRevision: 'rev-two', priority: 1,
+      measure: { kind: 'count', noun: 'requests', total: 20 },
+    })
+    editor.submit()
+    expect(callMcpToolViaCore).not.toHaveBeenCalled()
+    fireEvent.click(editor.getByRole('button', { name: mine ? '겹친 칸에 내 입력 유지' : '겹친 칸에 새 값 사용' }))
+    expect(editor.getByDisplayValue(mine ? 'ms' : 'requests')).toBeTruthy()
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, due_date: null,
+      expected_goal: { ...expected, criterion_revision: 'rev-two', priority: 1 },
+      ...(mine ? { measure: { ...goal.measure, target: 2 } } : {}),
+    })
   })
 
   it('does not send the previous account’s edits after the workspace read', async () => {

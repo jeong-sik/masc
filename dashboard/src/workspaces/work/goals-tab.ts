@@ -32,7 +32,8 @@ import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalE
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
-import { canEditGoal, GoalEditor, type GoalEditorTarget } from './goal-editor'
+import { GoalEditor } from './goal-editor'
+import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
 import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
@@ -482,6 +483,8 @@ export function GoalsTab(props: GoalsTabProps) {
   const selectedGoalRef = useRef<string | null>(null)
 
   const [editor, setEditor] = useState<GoalEditorTarget | null>(null)
+  const editingGoal = editor?.kind === 'edit' && goalsCurrent
+    ? goals.find(goal => goal.id === editor.goal.id) : null
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
@@ -1382,6 +1385,7 @@ export function GoalsTab(props: GoalsTabProps) {
       />
       ${canWriteGoals && editor && html`
         <${GoalEditor} target=${editor} epoch=${epoch} onClose=${() => setEditor(null)}
+          latest=${editingGoal && canEditGoal(editingGoal) ? editingGoal : null}
           onRefresh=${refreshEditedGoals}
           onSaved=${(id: string, title: string) => {
             setEditor(null)

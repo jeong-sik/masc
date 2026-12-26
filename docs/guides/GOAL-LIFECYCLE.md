@@ -47,8 +47,11 @@ falls due at 23:59:59 UTC. Clear the date input to remove the deadline.
 The editor submits only changed fields. It includes the observed criterion
 revision, priority, deadline and phase in `expected_goal`. For a suspended
 Goal this includes the phase it would resume. The server checks those values
-under the write lock. If they changed, the form keeps your input. Copy any
-edits you want to keep and reopen the current Goal before saving again.
+under the write lock. If they changed, the form keeps your input and shows
+what changed. You can also load the latest Goal with **목표 다시 읽기**.
+Review the new values and choose which edits to keep where both versions
+changed. The measure, including its unit and target, stays together.
+Reviewing updates the form. Use **목표 저장** to submit it.
 
 Goal JSON retains a string `phase`. A suspended row additionally requires a
 `resume_phase` naming one of the three live states; live/terminal rows omit it.

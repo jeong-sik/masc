@@ -7,70 +7,23 @@ import { isRecord } from '../../lib/type-guards'
 import { useOneWrite } from '../../lib/use-request'
 import {
   callMcpToolViaCore, readWorkspacePrecondition, toExpectedWorkspaceBody, validateGoalInput,
-  type GoalFormFields, type GoalItem, type GoalMeasure,
 } from './types'
-
-type EditableGoal = Pick<GoalItem, 'id' | 'title' | 'procedure' | 'priority' | 'dueDate' | 'phase' | 'resumePhase'>
-  & { readonly measure: GoalMeasure; readonly criterionRevision: string }
-
-export function canEditGoal(goal: GoalItem): goal is GoalItem & EditableGoal {
-  return goal.measure !== null && goal.criterionRevision !== null && goal.criterionRevision.trim() !== ''
-}
-
-export type GoalEditorTarget =
-  | { kind: 'create'; id: string }
-  | { kind: 'edit'; goal: EditableGoal }
+import {
+  compareEdits, expectedGoal, initialDraft, sameMeasure,
+  type Draft, type EditableGoal, type GoalEditorTarget,
+} from './goal-editor-fields'
 
 interface Props {
   target: GoalEditorTarget
+  latest: EditableGoal | null
   epoch: number
   onClose: () => void
   onSaved: (id: string, title: string) => void
   onRefresh: () => void
 }
 
-type Draft = Omit<GoalFormFields, 'priority'> & { priority: string; dueDate: string }
-
-function initialDraft(goal: EditableGoal | null): Draft {
-  const measure = goal?.measure
-  return {
-    title: goal?.title ?? '',
-    procedure: goal?.procedure ?? '',
-    priority: String(goal?.priority ?? 2),
-    dueDate: goal?.dueDate ?? '',
-    measureKind: measure?.kind ?? 'done_when',
-    condition: measure?.kind === 'done_when' ? measure.condition : '',
-    noun: measure?.kind === 'count' ? measure.noun : '',
-    total: measure?.kind === 'count' ? String(measure.total) : '1',
-    direction: measure?.kind === 'quantity' ? measure.direction : 'at_least',
-    target: measure?.kind === 'quantity' ? String(measure.target) : '1',
-    unit: measure?.kind === 'quantity' ? measure.unit : '',
-  }
-}
-
-function sameMeasure(left: GoalMeasure, right: GoalMeasure): boolean {
-  switch (left.kind) {
-    case 'done_when': return right.kind === 'done_when' && left.condition === right.condition
-    case 'count': return right.kind === 'count' && left.noun === right.noun && left.total === right.total
-    case 'quantity': return right.kind === 'quantity' && left.unit === right.unit
-      && left.direction === right.direction && left.target === right.target
-  }
-}
-
-// A phase change can make an edit invalidate proof. Keep the values the
-// person opened even if the list receives a fresh answer in the meantime.
-function expectedGoal(goal: EditableGoal) {
-  return {
-    criterion_revision: goal.criterionRevision,
-    priority: goal.priority,
-    due_date: goal.dueDate,
-    phase: goal.phase.toLowerCase(),
-    ...(goal.resumePhase === null ? {} : { resume_phase: goal.resumePhase.toLowerCase() }),
-  }
-}
-
-export function GoalEditor({ target, epoch, onClose, onSaved, onRefresh }: Props) {
-  const goal = target.kind === 'edit' ? target.goal : null
+export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh }: Props) {
+  const [goal, setGoal] = useState(target.kind === 'edit' ? target.goal : null)
   const id = target.kind === 'edit' ? target.goal.id : target.id
   const [draft, setDraft] = useState(() => initialDraft(goal))
   const [error, setError] = useState<string | null>(null)
@@ -98,10 +51,19 @@ export function GoalEditor({ target, epoch, onClose, onSaved, onRefresh }: Props
   const criterionChanges = 'title' in changes || 'procedure' in changes || 'measure' in changes
   const canSave = () => isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
   const close = () => { if (!write.inFlight()) onClose() }
+  const current = latest?.id === id ? latest : null
+  const review = goal && current ? compareEdits(goal, draft, current) : null
+  const needsReview = goal !== null && (!current || review !== null)
+  const accept = (next: Draft) => {
+    if (!current || write.inFlight()) return
+    setGoal(current)
+    setDraft(next)
+    setError(null)
+  }
 
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!canSave() || write.inFlight()) return
+    if (!canSave() || needsReview || write.inFlight()) return
     if (!valid.ok) return setError(valid.error)
     if (goal && Object.keys(changes).length === 0) return setError('변경한 내용이 없습니다.')
     setError(null)
@@ -226,10 +188,33 @@ export function GoalEditor({ target, epoch, onClose, onSaved, onRefresh }: Props
         ${criterionChanges && html`<p className="wk-notice wk-notice--warn" role="status">
           제목이나 성공 조건, 측정 방법을 바꾸면 기준을 다시 심사합니다. 기존 완료 증명은 새 기준에 적용되지 않습니다.
         </p>`}
-        ${error && html`<div className="wk-notice wk-notice--err" role="alert">${error}</div>`}
+        ${!busy && review && html`
+          <div role="alert" className="wk-notice wk-notice--warn">
+            <p>그사이 목표가 바뀌었습니다. 새로 저장된 값을 확인해 주세요.</p>
+            <ul className="my-2 whitespace-pre-wrap break-words">
+              ${review.changes.map(change => html`
+                <li key=${change.label}><strong>${change.label}${change.conflict ? ' (양쪽에서 수정)' : ''}</strong> · ${change.value}</li>
+              `)}
+            </ul>
+            <div className="wk-actions">
+              <button type="button" className="btn-ghost" onClick=${() => accept(review.mine)}>
+                ${review.overlaps ? '겹친 칸에 내 입력 유지' : '내 입력을 두고 새 값 반영'}
+              </button>
+              ${review.overlaps && html`
+                <button type="button" className="btn-ghost" onClick=${() => accept(review.theirs)}>겹친 칸에 새 값 사용</button>
+              `}
+            </div>
+          </div>
+        `}
+        ${!busy && !review && (error || needsReview) && html`
+          <div className="wk-notice wk-notice--err" role="alert">
+            ${needsReview ? '현재 목표를 확인할 수 없습니다. 다시 읽어 주세요.' : error}
+            ${goal && html`<button type="button" className="btn-ghost" onClick=${onRefresh}>목표 다시 읽기</button>`}
+          </div>
+        `}
         <div className="wk-actions justify-end">
           <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>취소</button>
-          <button type="submit" className="btn-primary" disabled=${busy} onKeyDown=${preventRepeatedEnter}>
+          <button type="submit" className="btn-primary" disabled=${busy || needsReview} onKeyDown=${preventRepeatedEnter}>
             ${busy ? '저장 중…' : '목표 저장'}
           </button>
         </div>

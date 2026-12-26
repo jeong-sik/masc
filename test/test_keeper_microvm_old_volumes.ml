@@ -37,6 +37,7 @@ let standing = function
   | Old.Uses_it -> "uses it"
   | Old.Not_answered -> "not answered"
   | Old.Folder_missing -> "folder missing"
+  | Old.Unverified detail -> "unreadable " ^ detail
   | Old.Left -> "left"
 ;;
 

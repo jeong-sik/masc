@@ -32,6 +32,7 @@ const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" hei
 const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
   ['a page whose words fell into a style', ['blank'], `<style>p { margin: 0 <p>${TEXT}</p>`],
   ['lines of one text that are set too tight', ['tight'], `<p style="width:20em;line-height:.5">${TEXT}</p>`],
+  ['a heading in small capitals', [], heading('font-variant:small-caps', 'Slow Bread Bakery')],
   ['two lines that are broken by hand and set too tight', ['tight'], heading('line-height:.4', 'Half often<br>flour and salt')],
   ['two parts of a word that touch in one line', [], heading('font-style:italic', 'Half <b>f</b><span style="margin-left:-.12em">lour</span>')],
   ['a box in the colour of the letters, with words of its own, over a text', ['covered'],

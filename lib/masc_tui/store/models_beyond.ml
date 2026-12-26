@@ -57,7 +57,7 @@ let shared settings (choice : Models_choice.t) line =
         ]
   in
   match choice.purpose with
-  | Add _ | First_of _ -> go_along steps
+  | Add _ | New_order _ -> go_along steps
   | Change here ->
       let is_here (at : Models_edit.at) =
         at.owner = here.owner && Models_edit.place settings here = Some at.step
@@ -141,7 +141,7 @@ let narrowed (settings : Wire_models.t) (choice : Models_choice.t) line =
           (* The accounts of a step stay while the service does. *)
           chosen
             (if String.equal given_up.service service.name then step.spec.accounts else None)
-      | Change _ | Everywhere _ | Add _ | First_of _ | Describe _ ->
+      | Change _ | Everywhere _ | Add _ | New_order _ | Describe _ ->
           if is_new_size && calls ~service:service.name ~model step then
             chosen step.spec.accounts
           else step.window
@@ -149,7 +149,7 @@ let narrowed (settings : Wire_models.t) (choice : Models_choice.t) line =
     let added =
       match choice.purpose with
       | Add owner when is_here owner -> [ chosen caller ]
-      | Add _ | Change _ | First_of _ | Everywhere _ | Describe _ -> []
+      | Add _ | Change _ | New_order _ | Everywhere _ | Describe _ -> []
     in
     drop_to order (List.mapi afterwards order.steps @ added)
   in
@@ -211,7 +211,7 @@ let narrows settings (choice : Models_choice.t) line =
   let is_here order =
     match choice.purpose with
     | Change { owner; _ } | Add owner -> owner = In_order order
-    | First_of _ | Everywhere _ | Describe _ -> false
+    | New_order _ | Everywhere _ | Describe _ -> false
   in
   in_words Models_drop.Will ~is_here (narrowed settings choice line)
 

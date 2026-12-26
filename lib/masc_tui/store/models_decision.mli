@@ -15,8 +15,8 @@ val tools : Wire_models.t -> Models_choice.t -> Models_items.line -> ability
 val images : Wire_models.t -> Models_choice.t -> Models_items.line -> ability
 (** Whether it reads them. Unlike with tools, nobody has to say it. *)
 
-val new_name : Wire_models.t -> string option -> Models_items.line -> string
-(** What a new order that starts with the line is called: {!Models_edit.first_order}
+val new_name : Wire_models.t -> first:string -> string
+(** What a new order that starts with this model is called: {!Models_edit.first_order}
     when there is no other, or else a name after the model that no order has. *)
 
 val why_nothing : Wire_models.t -> Models_choice.t -> Say.t
@@ -43,6 +43,8 @@ val replacement_of :
 
 type decision =
   | Save of Models_edit.t
+  | Make of { first : Models_choice.chosen; next : Models_choice.chosen list }
+      (** The models of the new order, with the one that is chosen now. *)
   | Ask_first of Models_choice.t
       (** The question has to be answered before this is saved. *)
   | Same_as_now
@@ -51,3 +53,10 @@ type decision =
   | No_tools  (** Nobody said whether the model takes tools. *)
 
 val decide : Wire_models.t -> Models_choice.t -> decision
+
+val new_order :
+  Wire_models.t ->
+  first:Models_choice.chosen ->
+  next:Models_choice.chosen list ->
+  for_everybody:bool ->
+  Models_edit.t

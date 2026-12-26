@@ -14,51 +14,71 @@ let no_tools =
   Say.make ~ko:"도구 지원 여부를 Tab으로 선택해 주세요."
     ~en:"Press Tab to choose whether this model supports tools."
 
-(* Saves what was chosen. [then_] is what is open after it. *)
-let choose settings (choice : Models_choice.t) ~then_ : act =
+let ask_for choice edit = Models_store.ask_from (Some (Models_panel.Model choice)) (Change edit)
+
+(* [save] has a change made. [then_] is what is open where there is nothing to save. *)
+let choose settings (choice : Models_choice.t) ~save ~make ~then_ : act =
   match Models_decision.decide settings choice with
-  | Save edit ->
-      fun t ->
-        let t, requests =
-          Models_store.ask_from (Some (Model choice)) (Change edit) t
-        in
-        (then_ t, requests)
+  | Save edit -> save edit
+  | Make { first; next } -> make ~first ~next
   | Ask_first asked -> show (Model asked)
   | Same_as_now -> quiet then_
   | Nothing_chosen -> tell (Models_decision.why_nothing settings choice)
   | No_window -> tell no_context
   | No_tools -> tell no_tools
 
-(* The list the next model goes to, when one more can follow this one. *)
-let next_owner settings (choice : Models_choice.t) =
-  match choice.purpose, Models_choice.current settings choice with
-  | Add (In_order _ | In_job _ as owner), Some _ -> Some owner
-  | First_of named, Some line ->
-      Some (Wire_models_write.In_order (Models_decision.new_name settings named line))
-  | (Add (In_order _ | In_job _) | First_of _), None
-  | Add (In_seat _), _
-  | (Change _ | Everywhere _ | Describe _), _ ->
-      None
+let choose_and_save settings choice ~for_everybody =
+  let make ~first ~next =
+    ask_for choice (Models_decision.new_order settings ~first ~next ~for_everybody)
+  in
+  choose settings choice ~save:(ask_for choice) ~make ~then_:Fun.id
 
 let saves settings (choice : Models_choice.t) =
   let ko, en =
     match choice.purpose with
     | Change _ | Describe _ -> ("저장", "Save")
     | Add _ -> ("추가", "Add")
-    | First_of _ -> ("만들기", "Create")
+    | New_order _ -> ("만들기", "Create")
     | Everywhere _ -> ("모두 바꾸기", "Replace all")
   in
-  on ~key:Enter "Enter" ~ko ~en (choose settings choice ~then_:Fun.id)
+  on ~key:Enter "Enter" ~ko ~en (choose_and_save settings choice ~for_everybody:false)
 
-let one_more settings choice =
-  match next_owner settings choice with
-  | None -> []
-  | Some owner ->
-      let next = Models_panel.Model (Models_choice.start settings (Add owner)) in
+(* The next model goes to the same list. A new order is saved with its last one. *)
+let one_more settings (choice : Models_choice.t) =
+  let next purpose = Models_panel.Model (Models_choice.start settings purpose) in
+  let goes_on ~ko ~en ~then_ =
+    let save edit t =
+      let t, requests = ask_for choice edit t in
+      (then_ t, requests)
+    in
+    let make ~first ~next:others = show (next (New_order (first :: others))) in
+    [ on "+" ~ko ~en (choose settings choice ~save ~make ~then_) ]
+  in
+  match choice.purpose, Models_choice.current settings choice with
+  | Add ((In_order _ | In_job _) as owner), Some _ ->
+      goes_on ~ko:"저장하고 하나 더" ~en:"Save and add another"
+        ~then_:(Models_store.show (next (Add owner)))
+  | New_order _, Some _ -> goes_on ~ko:"모델 하나 더" ~en:"One more model" ~then_:Fun.id
+  | (Add (In_order _ | In_job _) | New_order _), None
+  | Add (In_seat _), _
+  | (Change _ | Everywhere _ | Describe _), _ ->
+      []
+
+(* The first order there is becomes everybody's by itself. *)
+let for_everybody (settings : Wire_models.t) (choice : Models_choice.t) =
+  match choice.purpose, settings.orders, settings.keepers with
+  | New_order _, _ :: _, _ :: _ ->
       [
-        on "+" ~ko:"저장하고 하나 더" ~en:"Save and add another"
-          (choose settings choice ~then_:(Models_store.show next));
+        on "*" ~ko:"만들고 모든 Keeper에 적용" ~en:"Create and apply to all Keepers"
+          (choose_and_save settings choice ~for_everybody:true);
       ]
+  | New_order _, _, _ | (Change _ | Add _ | Everywhere _ | Describe _), _, _ -> []
+
+let take_back (choice : Models_choice.t) =
+  match choice.purpose, choice.query with
+  | New_order (_ :: _), "" ->
+      [ pair "Backspace" ~ko:"마지막 모델 제거" ~en:"Remove last model" [] ]
+  | New_order _, _ | (Change _ | Add _ | Everywhere _ | Describe _), _ -> []
 
 let turns settings (choice : Models_choice.t) line =
   let turn turned = change (Models_panel.Model (turned choice)) in
@@ -119,8 +139,10 @@ let model settings (choice : Models_choice.t) =
       List.concat
         [
           [ saves settings choice ];
+          for_everybody settings choice;
           Option.fold ~none:[] ~some:(turns settings choice) line;
           one_more settings choice;
+          take_back choice;
           [ give_up ];
         ]
   | Some _, _ ->
@@ -141,13 +163,14 @@ let model settings (choice : Models_choice.t) =
       let back =
         match choice.purpose with
         | Describe _ -> give_up
-        | Change _ | Add _ | First_of _ | Everywhere _ ->
+        | Change _ | Add _ | New_order _ | Everywhere _ ->
             on ~key:Escape "Esc" ~ko:"다른 모델 선택" ~en:"Choose another model"
               (show (Model (Models_choice.stop_asking choice)))
       in
       List.concat
         [
           [ saves settings choice ];
+          for_everybody settings choice;
           when_not_known (known Models_decision.tools) tools;
           when_not_known (known Models_decision.images) images;
           one_more settings choice;
@@ -246,17 +269,9 @@ let value settings (value : Models_value.t) ~opened_with text =
     | Same -> quiet Models_store.close
     | Change edit ->
         Models_store.ask_from (Some (Value { value; text; opened_with })) (Change edit)
-    | Named named -> show (Model (Models_choice.start settings (First_of named)))
     | Unreadable why -> tell why
   in
-  let ko, en =
-    match value with
-    | Name_of_new_order -> ("첫 모델 선택", "Choose first model")
-    | Name_of_order _ | Context_of_order _ | Context_of_every_order
-    | Label_of_account _ | Calls_of_account _ | Answer_of_job _ ->
-        ("저장", "Save")
-  in
-  [ on ~key:Enter "Enter" ~ko ~en saves; give_up ]
+  [ on ~key:Enter "Enter" ~ko:"저장" ~en:"Save" saves; give_up ]
 
 let bindings store settings : Models_panel.t -> Models_binding.t list = function
   | Model choice -> model settings choice

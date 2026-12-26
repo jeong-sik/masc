@@ -5,7 +5,6 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type t =
-  | Name_of_new_order
   | Name_of_order of string
   | Context_of_order of string
   | Context_of_every_order
@@ -24,9 +23,6 @@ val now : Wire_models.t -> t -> string
 type reading =
   | Same  (** Nothing to save. *)
   | Change of Models_edit.t
-  | Named of string option
-      (** A new order, which still needs its first model. [None] when it was
-          left empty. *)
   | Unreadable of Say.t
 
 val read : Wire_models.t -> t -> opened_with:string -> string -> reading

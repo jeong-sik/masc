@@ -230,14 +230,14 @@ let test_everybody_goes_by_the_first_order () =
       Setting (Set_default { order = "main" });
       Assign { keepers = set_apart settings; order = None };
     ]
-    (made settings (New_order
-          { name = "main"; call = { spec; describe = None }; limit = None }));
-  let line =
-    Models_choice.current settings (Models_choice.start settings (First_of None))
-  in
-  Alcotest.(check (option string)) "and it is called what a first order always is"
-    (Some "main")
-    (Option.map (Models_decision.new_name settings None) line)
+    (made settings
+       (New_order
+          {
+            name = "main"; first = { spec; describe = None }; next = []; limit = None;
+            for_everybody = false;
+          }));
+  Alcotest.(check string) "and it is called what a first order always is" "main"
+    (Models_decision.new_name settings ~first:spec.model)
 
 let test_an_order_everybody_uses () =
   let settings = Fixture.settings in

@@ -113,9 +113,9 @@ val apple_keeper_volume_gc_for_workspace :
   -> registered_keeper:(string -> bool)
   -> claims_image:string option
         (** Same as {!apple_keeper_volume_gc}, while additionally identifying
-            workspace-scoped volumes owned by [workspace_hash] so retired work
-            and build volumes belonging exclusively to this workspace can be
-            reclaimed safely without touching volumes owned by other workspaces. *)
+            workspace-scoped volumes owned by [workspace_hash] so retired
+            build volumes belonging exclusively to this workspace can be
+            reclaimed. Work volumes require individual removal. *)
   -> request:request
   -> unit
   -> (report, string) result

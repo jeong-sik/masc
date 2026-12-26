@@ -93,8 +93,8 @@ module For_testing : sig
     -> teardown:(unit, string) result
     -> remove:(unit -> (unit, string) result)
     -> (unit, string) result
-  (** Mark the Keeper's volume record, then refuse the removal callback when
-      the sandbox teardown did not succeed. *)
+  (** Attempt the mark even if teardown failed. Call [remove] only when the
+      mark and the teardown both succeeded. *)
 
   val paused_meta :
     Keeper_meta_contract.keeper_meta -> Keeper_meta_contract.keeper_meta

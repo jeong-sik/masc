@@ -49,6 +49,7 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
   { Record.workspace = Record.workspace_of ~base_path:workspace
   ; used
   ; copying_to
+  ; copy_while_working = false
   ; chosen = None
   ; shared_with
   ; leaving = None
@@ -102,6 +103,8 @@ let test_without_a_record () =
     check ~here ~listed:[ legacy ] ~legacy_claims:(fun () -> Error "unreadable")
       "the marker cannot be read" (Choice.Unknown "");
     check ~here ~listed:[ own; copy ~base_path:here 1 ] "a copy no record names"
+      (Choice.Unknown "");
+    check ~here ~listed:[ own; numbered ~base_path:here 1 ] "a numbered volume no record names"
       (Choice.Unknown ""))
 ;;
 
@@ -189,8 +192,12 @@ let test_after_a_keeper_was_removed () =
     let left left_volume = { Record.left_volume; kind = Record.Superseded } in
     check ~here ~record:(record ~leftovers:[ left own_here ] here) ~listed:[ own_here; legacy ]
       "its volume is left" (Choice.Make (numbered ~base_path:here 1));
+    let first = numbered ~base_path:here 1 in
     check ~here ~record:(record ~leftovers:[ left own_here ] here)
-      ~listed:[ own_here; numbered ~base_path:here 1 ] "a number that is taken is passed over"
+      ~listed:[ own_here; first ] "an unexplained numbered volume blocks a new one"
+      (Choice.Unknown "");
+    check ~here ~record:(record ~leftovers:[ left own_here; left first ] here)
+      ~listed:[ own_here; first ] "a numbered leftover is passed over"
       (Choice.Make (numbered ~base_path:here 2));
     let moved keeper_created_at =
       record ?used:(used ~keeper_created_at (own ~base_path:gone)) ~removal:Record.Unfinished gone
@@ -259,7 +266,9 @@ let test_the_record_file () =
     let full =
       { (record ?used:(used ~state:Record.Making "v") ~copying_to:"c" ~shared_with:[ "/other" ]
            ~leftovers:[ { Record.left_volume = "p"; kind = Record.Partial_copy } ] here)
-        with Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
+        with
+        Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
+      ; copy_while_working = true
       }
     in
     ok (Record.update ~base_path:here ~keeper_name (fun _ -> Some full));

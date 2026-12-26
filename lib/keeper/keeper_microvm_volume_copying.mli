@@ -23,6 +23,7 @@ val copy :
   source:string ->
   image:string ->
   expected:Keeper_microvm_volume_record.t option ->
+  while_working:bool ->
   (string, string) result
 (** Copies [source] and returns the name of the copy, which is then the
     Keeper's volume. [source] is the volume the record names as last used, or
@@ -38,6 +39,9 @@ val copy :
     read. An unfinished copy of an earlier try is deleted first; no Keeper
     started on it.
 
+    [while_working]: the Keeper can go on with [source] when the copy stops, which
+    {!go_on_without_copy} makes so.
+
     The caller has stopped the Keeper's own guest, and does not call this twice
     at once for one Keeper. *)
 
@@ -48,14 +52,31 @@ val room :
   available_bytes:(string -> (int, string) result) ->
   timeout_sec:float ->
   source:string ->
+  going:string option ->
   (int * int, string) result
-(** The bytes a copy of [source] takes now, and those its disk has left. *)
+(** The bytes a copy of [source] takes now, and those its disk has left. [going] is
+    a volume that is deleted before the copy starts: what it takes now counts as
+    left, and as nothing when that cannot be read. *)
 
 val delete_unfinished :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> copy:string ->
   (unit, string) result
 (** Deletes only [copy], and only if it is still an unfinished leftover
     of this workspace and no copy is being made. *)
+
+val go_on_without_copy :
+  run:run ->
+  timeout_sec:float ->
+  base_path:string ->
+  keeper_name:string ->
+  created_at:string ->
+  record:Keeper_microvm_volume_record.t option ->
+  (unit, string) result
+(** [record] is the one for which the question was saved. Confirm the same
+    owner and the original volume after stopping the helper. A missing original
+    leaves the copy pending for the next decision. A failed check also keeps
+    the marker and returns [Error]. Only after confirmation does an unfinished
+    destination become a leftover that may be deleted. *)
 
 val tell_the_original :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> image:string ->

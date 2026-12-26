@@ -41,6 +41,7 @@ type t =
   { workspace : string
   ; used : used option
   ; copying_to : string option
+  ; copy_while_working : bool
   ; chosen : chosen option
   ; shared_with : string list
   ; leaving : leaving option
@@ -152,6 +153,7 @@ let to_json record =
     [ "workspace", `String record.workspace
     ; "used", used
     ; "copying_to", copying_to
+    ; "copy_while_working", `Bool record.copy_while_working
     ; "chosen", chosen
     ; "shared_with", `List (List.map (fun path -> `String path) record.shared_with)
     ; "leaving", leaving
@@ -196,6 +198,11 @@ let copying_to_of_json = function
   | `Null -> Ok None
   | `String volume -> Ok (Some volume)
   | _ -> Error "copying_to is not a string or null"
+;;
+
+let copy_while_working_of_json = function
+  | `Bool value -> Ok value
+  | _ -> Error "copy_while_working is not a boolean"
 ;;
 
 let chosen_of_fields fields =
@@ -245,6 +252,19 @@ let leftover_of_json =
   | _ -> Error "a leftover is not an object"
 ;;
 
+let check_destination ~source ~copy =
+  if String.equal source copy
+  then Error "the source and destination of the copy are the same volume"
+  else Ok ()
+;;
+
+let check_pending_copy ~(used : used option) ~copying_to =
+  match used, copying_to with
+  | Some { volume; _ }, Some copy -> check_destination ~source:volume ~copy
+  | None, Some _ -> Error "the pending copy has no source"
+  | (None | Some _), None -> Ok ()
+;;
+
 let of_json =
   let open Result.Syntax in
   function
@@ -257,6 +277,10 @@ let of_json =
     in
     let* copying_to =
       later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
+    in
+    let* () = check_pending_copy ~used ~copying_to in
+    let* copy_while_working =
+      later_field "copy_while_working" ~absent:false ~of_json:copy_while_working_of_json fields
     in
     let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
@@ -276,7 +300,17 @@ let of_json =
           (Ok [])
       | Some _ | None -> Error "leftovers is not one list"
     in
-    Ok { workspace; used; copying_to; chosen; shared_with; leaving; removal; leftovers }
+    Ok
+      { workspace
+      ; used
+      ; copying_to
+      ; copy_while_working
+      ; chosen
+      ; shared_with
+      ; leaving
+      ; removal
+      ; leftovers
+      }
   | _ -> Error "the record is not an object"
 ;;
 
@@ -316,6 +350,21 @@ let names record ~volume =
     Option.fold ~none:false ~some:(fun used -> String.equal used.volume volume) used
     || Option.fold ~none:false ~some:(String.equal volume) copying_to
     || List.exists (fun row -> String.equal row.left_volume volume) leftovers
+;;
+
+let require_listed_work_volumes ~base_path ~keeper_name ~listed record =
+  let unaccounted volume =
+    Keeper_sandbox_microvm_work_volume.is_recorded_only_work_volume_name
+      ~base_path ~keeper_name volume
+    && not (names record ~volume)
+  in
+  match List.find_opt unaccounted listed with
+  | None -> Ok ()
+  | Some volume ->
+    Error
+      (Printf.sprintf
+         "volume %s has no entry in %s. Check the Keeper's volume record before using or removing its work volumes"
+         volume (path ~base_path ~keeper_name))
 ;;
 
 (* The first version of the record drops every later field when it writes, and
@@ -401,9 +450,28 @@ let read_file path =
 
 let load ~base_path ~keeper_name =
   let open Result.Syntax in
-  let* written = read_file (path ~base_path ~keeper_name) in
+  let primary = path ~base_path ~keeper_name in
+  let* written = read_file primary in
   match written with
-  | None -> Ok None
+  | None ->
+    (* [store] publishes the primary last and removes it last. A lone
+       preservation file can be a pending write or a lost primary. It cannot
+       authorize using the default volume, or a new removal mark over it. *)
+    let absent file =
+      match Unix.lstat file with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+      | exception Unix.Unix_error (error, _, _) ->
+        Error (Printf.sprintf "microvm_volume_record_unreadable: %s: %s" file
+                 (Unix.error_message error))
+      | _ ->
+        Error
+          (Printf.sprintf
+             "microvm_volume_record_unreadable: %s was absent at open but %s exists. Check both records before continuing"
+             primary file)
+    in
+    let* () = absent (kept_path ~base_path ~keeper_name) in
+    let+ () = absent primary in
+    None
   | Some (record, false) -> Ok (Some record)
   | Some (written, true) ->
     let* kept = read_file (kept_path ~base_path ~keeper_name) in
@@ -421,8 +489,10 @@ let store ~base_path ~keeper_name record =
   let kept_path = kept_path ~base_path ~keeper_name in
   let to_keep =
     match record with
-    | None -> None
-    | Some { used; removal; leftovers; _ } ->
+    | None -> Ok None
+    | Some { used; copying_to; removal; leftovers; _ } ->
+      (* Validate before either file can be replaced or unlinked. *)
+      let+ () = check_pending_copy ~used ~copying_to in
       (match removal, used, leftovers with
        | Settled, None, [] -> None
        | Settled, Some _, _ | Settled, None, _ :: _ | Unfinished, _, _ -> record)
@@ -436,7 +506,8 @@ let store ~base_path ~keeper_name record =
     |> Result.map_error Keeper_fs.durable_write_error_to_string
   in
   (* The record itself goes last: until it is written, the one before holds. *)
-  (match to_keep with
+  (let* record = to_keep in
+   match record with
    | None ->
      let* () = remove kept_path in
      remove path
@@ -569,6 +640,7 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   { workspace = workspace_of ~base_path
   ; used = Some { volume; keeper_created_at = created_at; state = In_use }
   ; copying_to = None
+  ; copy_while_working = false
   ; chosen
   ; shared_with
   ; leaving
@@ -578,6 +650,8 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
 ;;
 
 let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
+  let open Result.Syntax in
+  let* () = check_destination ~source ~copy in
   let chosen = Some { answer = Copy; at } in
   let used = { volume = source; keeper_created_at = created_at; state = In_use } in
   match of_this_folder ~base_path record with
@@ -586,6 +660,7 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
       { workspace = workspace_of ~base_path
       ; used = Some used
       ; copying_to = Some copy
+      ; copy_while_working = false
       ; chosen
       ; shared_with = []
       ; leaving = None
@@ -610,9 +685,46 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
         used = Some (Option.value recorded ~default:used)
       ; removal = Settled
       ; copying_to = Some copy
+      ; copy_while_working = false
       ; chosen
       ; leftovers = without copy leftovers
       }
+;;
+
+let copying_while_working record = { record with copy_while_working = true }
+
+type stopped_copy =
+  { copy : string
+  ; working_on : string
+  }
+
+let stopped_while_working ~base_path ~created_at record =
+  match of_this_folder ~base_path record with
+  | Some
+      { workspace
+      ; used = Some { volume; keeper_created_at; state = In_use }
+      ; copying_to = Some copy
+      ; copy_while_working = true
+      ; removal = Settled
+      ; _
+      }
+    when String.equal workspace (workspace_of ~base_path)
+         && String.equal keeper_created_at created_at -> Some { copy; working_on = volume }
+  | Some
+      { used = Some { state = In_use | Making; _ } | None
+      ; removal = Settled | Unfinished
+      ; _
+      }
+  | None -> None
+;;
+
+let copy_given_up =
+  Option.map (fun record ->
+    { record with
+      copying_to = None
+    ; copy_while_working = false
+    ; leftovers = with_partial_copy record.leftovers record
+    })
 ;;
 
 let making ~base_path ~created_at ~volume ~legacy_work record =
@@ -659,6 +771,11 @@ let staying ~base_path ~created_at ~volume ~shared_with ~legacy_work ~at record 
   }
 ;;
 
+let switching ~base_path ~created_at ~source ~volume ~legacy_work ~at record =
+  in_use ~base_path ~created_at ~volume ~legacy_work record
+  |> chose ~source ~because:{ answer = Keep; at } ~legacy_work
+;;
+
 let deleted ~volume =
   Option.map (fun record -> { record with leftovers = without volume record.leftovers })
 ;;
@@ -677,6 +794,7 @@ let removing ~base_path record =
     { workspace = workspace_of ~base_path
     ; used = None
     ; copying_to = None
+    ; copy_while_working = false
     ; chosen = None
     ; shared_with = []
     ; leaving = None
@@ -721,6 +839,7 @@ let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
        { workspace = workspace_of ~base_path
        ; used = None
        ; copying_to = None
+       ; copy_while_working = false
        ; chosen = None
        ; shared_with = []
        ; leaving = None
@@ -753,7 +872,11 @@ let note_in_use ~base_path ~keeper_name ~created_at ~volume =
   let open Result.Syntax in
   let* legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
   update ~base_path ~keeper_name (fun record ->
-    Some (in_use ~base_path ~created_at ~volume ~legacy_work record))
+    (* Booting the original is not evidence that the interrupted copy's
+       question was saved. Only its acknowledgement retires that marker. *)
+    match stopped_while_working ~base_path ~created_at record with
+    | Some { working_on; _ } when String.equal working_on volume -> record
+    | Some _ | None -> Some (in_use ~base_path ~created_at ~volume ~legacy_work record))
 ;;
 
 let note_making ~base_path ~keeper_name ~created_at ~volume =

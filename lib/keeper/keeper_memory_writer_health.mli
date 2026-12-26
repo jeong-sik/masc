@@ -119,6 +119,6 @@ val keeper_writer_row : keeper_writer -> row option
 (** ["none_in_process"], ["no_writer"] or ["writer"]. *)
 val keeper_writer_kind : keeper_writer -> string
 
-(** The [writer] member of a Keeper's [keeper-memory-health] row (§12.3):
-    [{"kind"}], with the row under ["row"] when there is a writer. *)
+(** The [writer_status] of [GET /api/v1/memory/diff] (§12.3): [{"kind"}], with
+    the row under ["row"] when there is a writer. *)
 val keeper_writer_to_json : keeper_writer -> Yojson.Safe.t

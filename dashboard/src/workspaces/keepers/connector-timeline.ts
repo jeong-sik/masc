@@ -13,7 +13,10 @@ import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-c
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
-import { repeatedCalls, streamItemId, streamItems, type StreamItem, type TurnGroup } from './connector-timeline-turns'
+import {
+  expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
+  type StreamGroup, type StreamItem,
+} from './connector-timeline-turns'
 import { ConversationRow, TurnRow } from './connector-timeline-turn'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
@@ -104,10 +107,8 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
 const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 40
 
-// A call opened before its turn folded keeps the turn open, so loading more
-// rows never hides what the reader opened.
-const turnOpen = (open: ReadonlySet<string>, group: TurnGroup) =>
-  open.has(group.id) || group.rows.some(row => open.has(row.id))
+const groupOpen = (open: ReadonlySet<string>, group: StreamGroup) =>
+  open.size > 0 && expansionKeys(group).some(key => open.has(key))
 
 function useExpandedRows() {
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
@@ -195,13 +196,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
-  const [cursorId, setCursorId] = useState<string | null>(null)
+  const [cursorRow, setCursorRow] = useState<string | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
-  const toggleTurn = (group: TurnGroup) => setExpanded(prev => {
+  const toggleGroup = (group: StreamGroup) => setExpanded(prev => {
     const next = new Set(prev)
-    if (!turnOpen(prev, group)) return next.add(group.id)
-    next.delete(group.id)
-    for (const row of group.rows) next.delete(row.id)
+    if (!groupOpen(prev, group)) return next.add(group.id)
+    for (const key of expansionKeys(group)) next.delete(key)
     return next
   })
   const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
@@ -222,7 +222,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const returnToStart = () => {
     pendingScroll.current = true
     setLimit(batch)
-    setCursorId(null)
+    setCursorRow(null)
   }
   useLayoutEffect(() => {
     // Keep the picker still during multi-select. Move the list once it
@@ -390,21 +390,22 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     : shown.map(row => ({ kind: 'row' as const, row })), [mode, shown, linked])
   const repeats = useMemo(() => repeatedCalls(results), [results])
   const folded = useMemo(() => new Set(items.flatMap(item =>
-    item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded])
+    item.kind === 'turn' && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded])
   const remaining = results.length - shown.length
   // A receipt can arrive, disappear or fold into a thread between keys.
   // Never open the new occupant of an old position.
   const navCount = items.length
-  const cursorIndex = cursorId === null ? -1 : items.findIndex(item => streamItemId(item) === cursorId)
+  const cursorIndex = cursorRow === null ? -1 : itemForRow(items, cursorRow)
   useLayoutEffect(() => {
-    if (cursorId === null) return
-    if (cursorIndex < 0) {
-      setCursorId(null)
-      return
-    }
+    if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
+  }, [cursorRow, cursorIndex])
+  // Only a keyboard move chooses a new row. A live refresh can move that
+  // row while the reader has scrolled elsewhere.
+  useLayoutEffect(() => {
+    if (cursorRow === null) return
     const node = start.current?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
     node?.scrollIntoView?.({ block: 'nearest' })
-  }, [cursorId, cursorIndex, mode, scale])
+  }, [cursorRow])
   useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
@@ -439,7 +440,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
 
       const moveTo = (index: number) => {
         const item = items[index]
-        if (item) setCursorId(streamItemId(item))
+        if (item && index !== cursorIndex) setCursorRow(leadingRow(item).id)
       }
       if (event.code === 'KeyJ' || event.code === 'ArrowDown') {
         event.preventDefault()
@@ -473,8 +474,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       const item = items[cursorIndex]
       if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
-        if (item.kind === 'chat') toggleRow(item.id)
-        else if (item.kind === 'turn') toggleTurn(item)
+        if (item.kind !== 'row') toggleGroup(item)
         else if (item.row.flow === 'in') toggleReceipt(item.row.id)
         else toggleRow(item.row.id)
       }
@@ -596,7 +596,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
   const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
-    cursor=${mode !== 'stream' && cursorId === row.id}
+    cursor=${mode !== 'stream' && cursorRow === row.id}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
@@ -617,9 +617,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         <div className="ct-stream">
         <div className="ct-list">
           ${items.map((item, i) => {
-            const lead = item.kind === 'row' ? item.row : item.rows[0]
+            const lead = leadingRow(item)
             const before = items[i - 1]
-            const previous = before && (before.kind === 'row' ? before.row : before.rows[0])
+            const previous = before && leadingRow(before)
             return html`<div key=${streamItemId(item)}>
               ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
@@ -629,10 +629,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
                 ${item.kind === 'row' ? renderEvent(item.row) : item.kind === 'chat' ? html`
-                  <${ConversationRow} group=${item} open=${expanded.has(item.id)}
-                    toggle=${() => toggleRow(item.id)} render=${renderEvent} />
+                  <${ConversationRow} group=${item} open=${groupOpen(expanded, item)}
+                    toggle=${() => toggleGroup(item)} render=${renderEvent} />
                 ` : html`<${TurnRow} group=${item} names=${accounts?.personal}
-                  repeats=${repeats} open=${turnOpen(expanded, item)} toggle=${() => toggleTurn(item)}>
+                  repeats=${repeats} open=${groupOpen(expanded, item)} toggle=${() => toggleGroup(item)}>
                   ${item.rows.map(row => renderEvent(row))}
                 <//>`}
               </div>

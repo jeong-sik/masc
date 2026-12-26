@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
 import { ConnectorTimeline } from './connector-timeline'
+import type { ReceiptDocument } from './connector-message-data'
 import { connectorCalls, receiptRow, type TimelineCall, type TimelineRow, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
 import type { KeeperToolCallEntry } from './types'
@@ -28,13 +29,13 @@ function makeCall(i: number, ts: number): KeeperToolCallEntry {
   }
 }
 
-function message(service: 'slack' | 'discord', id: string, ts: number, thread?: string) {
+function message(service: 'slack' | 'discord', id: string, ts: number, context?: ReceiptDocument['context']) {
   return receiptRow({
     id, ts, service, kind: 'message', state: 'received', keeper: source.name,
     tenantId: 'team', label: null, http: null,
     message: {
       status: 'shown', author: null, authorId: null, writer: 'sender', text: id, truncated: false,
-      context: thread ? { kind: 'thread', id: thread } : undefined,
+      context,
       blocks: [{ t: 'table', head: [{ value: 'ID', numeric: false }], rows: [[{ value: id, numeric: false }]] }],
     },
   })
@@ -92,14 +93,99 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
   })
 
   it('keeps a thread apart from a newly arrived thread with the same name on another service', () => {
-    const selected = [message('slack', 's2', 120, 'same'), message('slack', 's1', 110, 'same')]
-    const other = [message('discord', 'd2', 180, 'same'), message('discord', 'd1', 170, 'same')]
+    const thread = { kind: 'thread', id: 'same' } as const
+    const selected = [message('slack', 's2', 120, thread), message('slack', 's1', 110, thread)]
+    const other = [message('discord', 'd2', 180, thread), message('discord', 'd1', 170, thread)]
     const { view, update, press } = keyboardTimeline(selected, 'stream')
     press('Home')
     update([...other, ...selected])
     press('Enter')
     expect(view.getByText('s1')).toBeTruthy()
     expect(view.queryByText('d1')).toBeNull()
+  })
+
+  it('keeps the chosen conversation open across new messages and follows its row when it splits', () => {
+    const channel = { kind: 'conversation', id: 'room' } as const
+    const initial = [message('slack', 's2', 120, channel), message('slack', 's1', 110, channel)]
+    const third = message('slack', 's3', 150, channel)
+    const incoming = [message('slack', 's4', 170, channel), third]
+    const { view, update, press } = keyboardTimeline(initial, 'stream')
+    press('Home')
+    update([third, ...initial])
+    press('Enter')
+    expect(view.getByText('s1')).toBeTruthy()
+    update([...incoming, ...initial])
+    expect(view.getByText('s1')).toBeTruthy()
+    press('Enter')
+    expect(view.queryByText('s1')).toBeNull()
+    update([...incoming, message('discord', 'between', 130), ...initial])
+    press('Enter')
+    expect(view.getByText('s1')).toBeTruthy()
+    expect(view.queryByText('s3')).toBeNull()
+    update(incoming)
+    press('Enter')
+    expect(view.queryByText('s3')).toBeNull()
+  })
+
+  it('requests scrolling on keyboard moves and leaves the reader in place on live updates', () => {
+    const channel = { kind: 'conversation', id: 'room' } as const
+    const selected = [message('slack', 's2', 120, channel), message('slack', 's1', 110, channel)]
+    const expanded = [message('slack', 's3', 130, channel), ...selected]
+    const { view, update, press } = keyboardTimeline(selected, 'stream')
+    // jsdom has no layout. Record the actual target of a scroll request,
+    // including when a new conversation header replaces its DOM node.
+    const prototype = HTMLElement.prototype
+    const original = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView')
+    const scrolls: HTMLElement[] = []
+    Object.defineProperty(prototype, 'scrollIntoView', {
+      configurable: true,
+      value(this: HTMLElement) { scrolls.push(this) },
+    })
+    try {
+      press('Home')
+      expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
+      update(expanded)
+      update([message('discord', 'd1', 150), ...expanded])
+      expect(scrolls).toEqual([])
+      press('ArrowUp')
+      expect(scrolls.pop()?.contains(view.getByText('d1'))).toBe(true)
+    } finally {
+      if (original) Object.defineProperty(prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(prototype, 'scrollIntoView')
+    }
+  })
+
+  it.each(['thread', 'conversation'] as const)('opens the selected %s when End loads the rest of it', kind => {
+    const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
+    const { view, update, press } = keyboardTimeline(calls, 'stream')
+    // Place the split at the end of the rendered page, whatever its size.
+    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const context = { kind, id: 'room' }
+    const selected = message('discord', 'selected', 120, context)
+    const older = message('discord', 'older', 110, context)
+    update([...calls.slice(0, page - 1), selected, older])
+    expect(view.getByText('selected')).toBeTruthy()
+    expect(view.queryByText('older')).toBeNull()
+    press('End')
+    press('Enter')
+    const history = view.getByText('older')
+    expect(view.container.querySelector('[data-kbd-cursor="true"]')?.contains(history)).toBe(true)
+  })
+
+  it('opens both results when the selected call becomes part of a turn', () => {
+    const selected = { ...makeCall(1, 120), keeper_turn_id: 7 }
+    const other = { ...makeCall(2, 180), keeper_turn_id: 8 }
+    const related = { ...makeCall(3, 110), keeper_turn_id: 7 }
+    const { view, update, press } = keyboardTimeline(connectorCalls(source, [selected]), 'stream')
+    press('Home')
+    update(connectorCalls(source, [other, selected, related]))
+    press('Enter')
+    const chosen = view.container.querySelector<HTMLElement>('[data-kbd-cursor="true"]')!
+    for (const article of within(chosen).getAllByRole('article')) {
+      fireEvent.click(within(article).getByRole('button', { name: '결과 보기' }))
+    }
+    expect(view.getAllByTestId('execution').map(node => node.textContent))
+      .toEqual([selected.execution_id, related.execution_id])
   })
 
   it('opens the intended execution when a refreshed tool page inserts a newer call', () => {

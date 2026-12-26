@@ -31,6 +31,9 @@ export function ImpactChanges({ impact, mode }: { readonly impact: AddonImpact; 
         && html`<p>패치 입력과 출력은 연결할 수 있는 단자입니다. 패치와 케이블은 Patchbay에서 따로 만듭니다.</p>`}
       ${!impact.complete && html`<p role="status">일부 항목만 확인했습니다. 목록에 없는 연결이 있을 수 있습니다.</p>`}
       ${impact.complete && !impact.items.length && html`<p>표시할 변경 사항이 없습니다.</p>`}
+      ${mode === 'installed' && impact.complete && impact.items.length > 0
+        && !impact.items.some(item => item.effect === 'dependent')
+        && html`<p>조회한 설정에서 이 설치에 연결된 패치, 다른 플러그인, 구독, 예약을 찾지 못했습니다.</p>`}
       ${IMPACT_EFFECTS.map(effect => {
         const items = impact.items.filter(item => item.effect === effect)
         if (!items.length) return null

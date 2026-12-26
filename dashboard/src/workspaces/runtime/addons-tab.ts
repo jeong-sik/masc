@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useId,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type SyntheticEvent,
@@ -235,6 +236,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [diagram, setDiagram] = useState(false)
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
+  const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
   // The run each declaration file names, as its card last read it, by session and path: a card that is gone may still
@@ -552,6 +554,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // tab is still open when the answer comes.
       resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
       if (!mountedRef.current) return
+      refreshImpact()
       if (res.ok) {
         setBanner(null)
         pushShellToast(done, 'success')
@@ -1258,7 +1261,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </button>
           `}
           <button type="button" className="btn-ghost" title="사용할 수 있는 기능과 설치 위치를 확인합니다" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
-          <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
+          <${RefreshButton} onRefresh=${() => { refreshImpact(); return loadAddons('manual') }} />
         </div>
       </div>
 
@@ -1445,6 +1448,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? configuration?.declarations.find(declaration => declaration.id === selectedModule.installationId)
     : undefined
   const target = inspected ? impactTarget(inspected) : null
+  // A peer can start or stop reading this installation, including across browser runs.
+  // Worker observations change none of these identities.
+  const impactKey = target && configuration && JSON.stringify([
+    epoch, target, impactRead, configuration.complete,
+    configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
+  ])
   // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
   const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
   const logId = manual ? selectedInstance.instance_id : selectedModule?.installationId
@@ -1941,7 +1950,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <${AddonInstallationLogs} key=${JSON.stringify([epoch, manual, logId])} installationId=${logId} manual=${manual} />
       `}
       ${detailVisible && target && html`
-        <${InstalledChanges} key=${JSON.stringify([epoch, target])} target=${target}
+        <${InstalledChanges} key=${impactKey} target=${target}
           serving=${selectedModule?.enabled === true && selectedModule.application === 'applied'
             && selectedInstance !== null && isServingWorker(selectedInstance)} />
       `}
@@ -2078,7 +2087,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${!rackError && selectionMatches && selectedModule?.installationId && html`
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
-            installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} />
+            installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />
         </div>
       `}
       ${(selectedModule || selectedInstance) && html`

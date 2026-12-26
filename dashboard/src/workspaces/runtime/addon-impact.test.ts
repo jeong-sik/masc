@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { authSession, currentSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
@@ -9,6 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonsTab } from './addons-tab'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 
 afterEach(() => {
   cleanup()
@@ -88,5 +89,28 @@ it.each(['installation_id', 'source_revision', 'desired_revision'])('does not sh
   fireEvent.click(card.getByRole('button'))
   const link = await card.findByRole('link')
   expect(link.getAttribute('href')).toBe('#' + patchbayPath('route-' + first))
+  expect(requested).toEqual([first, first])
+})
+
+it('reads changed connections when a peer is reconfigured, without repeating the read for worker observations', async () => {
+  let patchId = 'saved-before'
+  const { requested } = open(async id => Response.json({ ...reply(id), items: [patch(patchId)] }))
+  await screen.findByRole('link', { name: patchId })
+  const snapshot = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
+  if (snapshot?.kind !== 'value' || !snapshot.data.configuration) throw new Error('Missing rack data')
+  const payload = snapshot.data
+  const epoch = currentSessionEpoch()
+  const frame = async (value: LaneAddonsPayload) => {
+    await act(async () => {
+      expect(resourceCache.acceptFrame(LANE_ADDONS_CACHE_KEY, epoch, value)).toBe(true)
+    })
+  }
+  await frame({ ...payload, rows: [{ lane_id: 'another/reading', fields: { activity: 9 } }] })
+  expect(requested).toEqual([first])
+  patchId = 'saved-after'
+  const config = snapshot.data.configuration
+  const declarations = config.declarations.map(d => d.id === second ? { ...d, source_revision: 'other-file' } : d)
+  await frame({ ...payload, configuration: { ...config, declarations } })
+  await screen.findByRole('link', { name: patchId })
   expect(requested).toEqual([first, first])
 })

@@ -811,7 +811,8 @@ export function mountStudio(host, bridge) {
         next.sourceTie = { tracks: next.tracks, edits: sourceEdits().concat(tie) }
       // Moving a saved attack or release preserves its event order, even
       // around a same-tick port switch on a different release track.
-      if (items === next.tracks && items.some(track => track.ports?.length)) checkedDraft(song, next)
+      if (items === next.tracks && song.midi && items.some(track => track.ports?.length))
+        checkedDraft(song, next)
     })
   }
   function setSound(field, value) {

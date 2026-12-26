@@ -107,6 +107,7 @@ RADIO_TEST_FIXTURES = (
 )
 RADIO_READ = ("addons/protocol.py", "addons/tests/radio_fixture.py",
               "addons/tests/radio_script_desk_case.py", "addons/tests/stdio_fixture.py",
+              "addons/tests/test_radio_reserve.py",
               "scripts/install-radio.py", "scripts/lib/stable_executable.py", "scripts/radio-ctl.py",
               "scripts/ci/run_tests_without_skips.py")
 

@@ -75,7 +75,7 @@ let read kind entries =
     let* web_tools = optional entries "web_tools" boolean in
     let* max_output_tokens = optional entries "max_output_tokens" positive in
     let+ timeout_s = optional entries "timeout_s" seconds in
-    { order = Option.map String.trim order; instructions;
+    { order; instructions;
       web_tools = Option.value ~default:false web_tools; max_output_tokens; timeout_s }
   in
   let* id = required "id" in

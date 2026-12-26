@@ -97,6 +97,11 @@ val load : base_path:string -> keeper_name:string -> (t option, string) result
     leftover. In a copy of another folder it had none here, and stays on the one
     used meanwhile. *)
 
+val require_current :
+  base_path:string -> keeper_name:string -> expected:t option -> (unit, string) result
+(** Recheck the decision after an external command, before acting on a
+    volume. [None] requires that there still be no record. *)
+
 val update :
   base_path:string -> keeper_name:string -> ?expected:t option -> (t option -> t option) ->
   (unit, string) result

@@ -350,6 +350,79 @@ let test_a_copy_that_stopped_starts_over () =
     ]
 ;;
 
+let test_a_copy_can_become_current_during_an_external_command () =
+  let adopt machine copy =
+    let base_path = machine.base_path in
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:copy)
+  in
+  let retained machine copy =
+    Alcotest.(check (option string)) "the Keeper uses that copy" (Some copy)
+      (volume_used (record machine));
+    Alcotest.(check bool) "it is still on disk" true (List.mem copy machine.volumes);
+    Alcotest.(check (list string)) "no volume delete was issued" [] machine.deleted
+  in
+  with_machine (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    machine.stop <- Before_the_helper;
+    (match copying machine with
+     | exception Server_stopped -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the server did not stop");
+    machine.stop <- Never;
+    let during_inventory machine ~timeout_sec argv =
+      let response = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "list"; "--all"; "--format"; "json" ] -> adopt machine copy
+       | _ -> ());
+      response
+    in
+    Alcotest.(check bool) "a stale retry is refused" true
+      (Result.is_error
+         (copying_with ~run:during_inventory ~run_helper:(run_helper machine) machine));
+    retained machine copy);
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let copy = copy_name ~base_path 1 in
+    ok (Record.update ~base_path ~keeper_name (fun before ->
+      Some (Record.partial_copy_left ~base_path ~copy before)));
+    machine.volumes <- copy :: machine.volumes;
+    let during_stop ~timeout_sec argv =
+      let response = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "delete"; "--force"; _ ] -> adopt machine copy
+       | _ -> ());
+      response
+    in
+    Alcotest.(check bool) "stale cleanup is refused" true
+      (Result.is_error
+         (Copying.delete_unfinished ~run:during_stop ~timeout_sec:5.0 ~base_path ~keeper_name ~copy));
+    retained machine copy)
+;;
+
+let test_a_finished_copy_needs_the_same_record () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let copy = copy_name ~base_path 1 in
+    let other = "2026-12-23T00:00:00Z" in
+    let complete argv =
+      let answer = run_helper machine argv in
+      (* A new owner now has a copy pending under the very same name. *)
+      let used = Some { Record.volume = legacy; keeper_created_at = other; state = Record.In_use } in
+      ok
+        (Record.update ~base_path ~keeper_name
+           (Option.map (fun (entry : Record.t) -> { entry with used })));
+      answer
+    in
+    Alcotest.(check bool) "the old helper cannot commit the new owner's copy" true
+      (Result.is_error (copying_with ~run_helper:complete machine));
+    match record machine with
+    | Some { Record.used = Some used; copying_to; _ } ->
+      Alcotest.(check string) "the new owner remains" other used.keeper_created_at;
+      Alcotest.(check string) "the original is still current" legacy used.volume;
+      Alcotest.(check (option string)) "the new copy remains pending" (Some copy) copying_to;
+      Alcotest.(check (list string)) "nothing was deleted" [] machine.deleted
+    | Some { Record.used = None; _ } | None -> Alcotest.fail "lost the updated record")
+;;
+
 let mark_removed machine =
   ok (Record.note_keeper_removed ~base_path:machine.base_path ~keeper_name)
 ;;
@@ -689,7 +762,7 @@ let test_a_removal_during_a_copy () =
     Alcotest.(check bool) "the copy is refused" true
       (Result.is_error
          (copying_with ~source:old ~run:removed_before_the_volume
-            ~run_helper:(run_helper machine) machine));
+            ~run_helper:(fun _ -> Alcotest.fail "a removed Keeper started a copy helper") machine));
     Alcotest.(check (list string)) "its volume does not stay" [ old ] machine.volumes;
     Alcotest.(check bool) "and a Keeper of the same name starts anew" true
       (decide machine = Choice.Make (own ~base_path:machine.base_path)));
@@ -729,6 +802,10 @@ let () =
             test_the_record_says_first_that_a_copy_is_made
         ; Alcotest.test_case "a copy that stopped starts over" `Quick
             test_a_copy_that_stopped_starts_over
+        ; Alcotest.test_case "a copy becomes current while a command runs" `Quick
+            test_a_copy_can_become_current_during_an_external_command
+        ; Alcotest.test_case "a finished copy needs the same record" `Quick
+            test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick

@@ -893,14 +893,23 @@ let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
     (of_this_folder ~base_path record)
 ;;
 
-let update ~base_path ~keeper_name ?expected change =
+let read_for_change ~base_path ~keeper_name ~expected =
   let open Result.Syntax in
   let* before = load ~base_path ~keeper_name in
   match expected with
   | Some seen when seen <> before -> Error "the volume record changed after the choice"
-  | Some _ | None ->
-    let after = change before in
-    if after = before then Ok () else store ~base_path ~keeper_name after
+  | Some _ | None -> Ok before
+;;
+
+let require_current ~base_path ~keeper_name ~expected =
+  Result.map ignore (read_for_change ~base_path ~keeper_name ~expected:(Some expected))
+;;
+
+let update ~base_path ~keeper_name ?expected change =
+  let open Result.Syntax in
+  let* before = read_for_change ~base_path ~keeper_name ~expected in
+  let after = change before in
+  if after = before then Ok () else store ~base_path ~keeper_name after
 ;;
 
 let note_in_use ~base_path ~keeper_name ~created_at ~volume =

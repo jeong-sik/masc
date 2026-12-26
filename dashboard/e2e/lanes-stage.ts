@@ -170,10 +170,19 @@ async function rename(title: string, delivered?: number | null) {
   await settle()
   return { target, box: drawing?.box(target) ?? null, errors }
 }
+async function observation(active: boolean, unread: boolean) {
+  const scene = facts.peek()
+  facts.value = { ...scene, keepers: scene.keepers.map((k, i) => {
+    const on = active && i === 0
+    return { ...k, activity: on ? 'turning' : unread && i === 1 ? 'unobserved' : 'idle',
+      turnStartedAt: on ? NOW - 1 : null, tail: null }
+  }) }
+  await settle()
+}
 async function advanceClock() {
   const before = frameTimes.length
   wall.value++
   await settle()
   return frameTimes.length - before
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, rename, advanceClock, slots: DAY_SLOTS } })
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, rename, observation, advanceClock, slots: DAY_SLOTS } })

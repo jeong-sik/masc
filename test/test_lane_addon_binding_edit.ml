@@ -524,7 +524,7 @@ let test_webhooks_are_added_replaced_and_removed () =
   (match webhooks changed with
    | [entry] ->
        check bool "the saved conditions keep the integer and the exact string" true
-         (member "deliver_when" entry = Some condition);
+         (Option.equal Yojson.Safe.equal (member "deliver_when" entry) (Some condition));
        check bool "the other edit also reached the declaration" true
          (member "output_id" entry = Some (`String "renamed"))
    | _ -> fail "expected exactly one edited connection");

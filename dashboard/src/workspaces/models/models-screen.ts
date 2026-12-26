@@ -50,7 +50,6 @@ export const modelsScreenQueryNode = graphql`
           account
         }
         resumesAt
-        fusionSeats
         spareUnreached
         goesOnToSpare
       }

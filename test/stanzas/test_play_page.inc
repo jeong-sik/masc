@@ -15,9 +15,9 @@
 (rule
  (alias runtest-test_play_page_client)
  ; The build joins the parts; they are named so that a change to one runs this.
- (deps test_play_page_client.cjs ../lib/server/play-client.mjs
-       (glob_files ../assets/play/*.mjs))
- (action (run node --test %{dep:test_play_page_client.cjs})))
+ (deps (:cases (glob_files play_page/*.test.cjs)) play_page/fixture.cjs
+       ../lib/server/play-client.mjs (glob_files ../assets/play/*.mjs))
+ (action (run node --test %{cases})))
 
 (alias
  (name runtest)

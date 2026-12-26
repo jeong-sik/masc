@@ -285,6 +285,7 @@
     const btn = $("mute");
     if (!btn) return;
     btn.classList.toggle("is-muted", Boolean(isMuted));
+    replay?.relevel();
     btn.textContent = isMuted ? requestText("MUTE", "소리 꺼짐") : requestText("VOL", "소리");
   }
 
@@ -390,6 +391,7 @@
     closeEvents();
     clearChannelDisplay();
     closeRequestsForReading(false);
+    replay?.forget();
     refreshAll();
   }
 
@@ -403,7 +405,44 @@
       at: (show) => Number.isInteger(show.start_hour) ? requestText(`${show.start_hour}:00`, `${show.start_hour}시`) : "",
       hours: (show) => formatSlotHours(show),
     },
+    opened: (show) => replay?.pick(show),
   });
+  // A replay turns live listening off, and turns it back on if it was on.
+  let liveBeforeReplay = false;
+  const replay = $("replay-audio") && window.RadioPlayer && window.RadioReplay?.create({
+    parts: {
+      audio: $("replay-audio"), deck: $("replay"), title: $("replay-title"), status: $("replay-status"),
+      lines: $("replay-lines"), pause: $("replay-pause"), back: $("replay-back"), next: $("replay-next"),
+      close: $("replay-close"), card: $("replay-card"), list: $("replay-list"), picks: $("replay-picks"),
+    },
+    words: {
+      get replay() { return requestText("Past broadcasts", "지난 방송 다시 듣기"); },
+      get play() { return requestText("Play", "이어 듣기"); },
+      get pause() { return requestText("Pause", "잠깐 멈춤"); },
+      get tap() { return requestText("Press Play to start.", "이어 듣기를 눌러 주세요."); },
+      get none() { return requestText("Nothing to replay yet", "아직 다시 들을 방송이 없습니다"); },
+      get failed() { return requestText("The recording did not load. Try again shortly.", "녹음을 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요."); },
+      day: (at) => airedAt(at, { month: "long", day: "numeric", weekday: "short" }),
+      clock: (at) => airedAt(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+      length: (seconds) => {
+        const minutes = Math.max(1, Math.round(seconds / 60));
+        return requestText(`${minutes} min`, `${minutes}분`);
+      },
+      programme(one) { return `${one.title} · ${this.day(one.started_at)} ${this.clock(one.started_at)}`; },
+    },
+    fetchJson, fillRow, songRow,
+    face: (name) => window.RadioNacre?.stamp("face", name),
+    channel: () => activeChannel,
+    level: () => window.RadioPlayer.outputLevel(),
+    onStart() {
+      liveBeforeReplay = window.RadioPlayer.isTuned();
+      if (liveBeforeReplay) toggleListening();
+    },
+    onEnd(rejoin) {
+      if (rejoin && liveBeforeReplay && !window.RadioPlayer.isTuned()) toggleListening();
+    },
+  });
+  if (replay) window.RadioReplay.session = replay;
   const STANDBY_SUFFIX = " (Standby)";
   const SPEAKER_PAGE_SIZE = 60;
   let stationName = "";
@@ -586,6 +625,13 @@
     return el;
   }
 
+  function songRow(row, { track, title }, end) {
+    return fillRow(row, {
+      title: songLink(track, track?.title || title), sub: track?.title ? track.artist : "", end,
+      kind: "song", subject: title || track?.title,
+    });
+  }
+
   let stationZone;
   const airedAt = (at, options) => new Intl.DateTimeFormat(koreanRequests ? "ko" : "en", { timeZone: stationZone, ...options })
     .format(new Date(at * 1000));
@@ -680,11 +726,7 @@
     } else {
       for (const item of playlistItems) {
         const li = document.createElement("li");
-        const tr = item.track;
-        fillRow(li, {
-          title: songLink(tr, tr?.title || item.title), sub: tr?.title ? tr.artist : "", end: clockText(item.started_at),
-          kind: "song", subject: item.title || tr?.title,
-        });
+        songRow(li, item, clockText(item.started_at));
         ul.appendChild(li);
       }
     }
@@ -1536,6 +1578,8 @@
   function toggleListening() {
     reportRequest += 1;
     if (!window.RadioPlayer) return;
+    // Only one of the two is heard. Turning live on ends the replay.
+    if (!window.RadioPlayer.isTuned?.()) replay?.stop({ rejoin: false });
     window.RadioListening?.closePanel();
     const isNowTuned = window.RadioPlayer.toggleTune();
     reportListening();
@@ -1662,6 +1706,13 @@
       "scripts-latest": requestText("Back to Latest Scripts", "지금 이야기로 돌아가기"),
       "scripts-more": requestText("Load Older Scripts", "지난 이야기 더 보기"),
       "up-next-heading": requestText("Up Next", "다음 순서"),
+      "replay-badge": requestText("PAST BROADCAST", "지난 방송"),
+      "replay-back": requestText("Previous line", "이전 말"),
+      "replay-next": requestText("Next line", "다음 말"),
+      "replay-close": requestText("Back to live", "생방송으로 돌아가기"),
+      "replay-heading": requestText("Past broadcasts", "지난 방송 다시 듣기"),
+      "replay-about": requestText("Talk from the last seven days. Songs show their titles only.",
+        "최근 7일 동안 방송에서 한 이야기입니다. 노래는 제목만 보여 드립니다."),
       "played-heading": requestText("Recently Played", "앞서 나온 노래"),
       "more": requestText("Load Older Tracks", "지난 노래 더 보기"),
     };

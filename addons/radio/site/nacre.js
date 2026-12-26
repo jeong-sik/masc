@@ -299,7 +299,7 @@
     return { ctx, w, h, d };
   }
 
-  function create({ hero, scene, tide, box, note, words }) {
+  function create({ hero, scene, tide, box, note, words, opened }) {
     const light = { x: 0.3, y: 0.3 };
     const kept = new Map();
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -337,6 +337,7 @@
       open = index;
       label();
       redraw();
+      opened?.(shows[open]);
     }
 
     const hours = (show) => words.hours(show);
@@ -597,16 +598,17 @@
         drawn = key;
         const sameNow = shows[now] && next.shows[next.now]
           && shows[now].title === next.shows[next.now].title && shows[now].start === next.shows[next.now].start;
-        const opened = shows[open];
+        const before = shows[open];
         shows = next.shows;
         live = next.live;
         spoken = next.spoken;
         // The door follows the station to a new programme, and stays put when none is named.
-        const place = opened && (sameNow || next.now < 0)
-          ? shows.findIndex((s) => s.title === opened.title && s.start_hour === opened.start_hour)
+        const place = before && (sameNow || next.now < 0)
+          ? shows.findIndex((s) => s.title === before.title && s.start_hour === before.start_hour)
           : -1;
         now = next.now;
         open = place >= 0 ? place : Math.max(0, now);
+        if (place < 0) opened?.(null);
         label();
         redraw();
       },

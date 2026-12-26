@@ -65,10 +65,10 @@ it('lists the login folders the window does not offer on demand, and removes one
 
   const [row] = screen.getAllByTestId('connect-left')
   if (!row) throw new Error('no folder')
-  fireEvent.click(within(row).getByRole('button', { name: /^로그인 지우기/ }))
+  fireEvent.click(within(row).getByRole('button', { name: /^로그인 삭제/ }))
   expect(row.textContent).toContain('이 컴퓨터에 남은 codex 로그인 폴더를 지웁니다.')
   expect(removed).toEqual([])
-  fireEvent.click(within(row).getByRole('button', { name: /^지우기/ }))
+  fireEvent.click(within(row).getByRole('button', { name: /^삭제/ }))
   await waitFor(() => { expect(rows()).toHaveLength(1) })
   expect(removed).toEqual([{ service: 'codex', kept_login: 'k2' }])
 })

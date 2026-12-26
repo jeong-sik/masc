@@ -56,8 +56,8 @@ export function askedName({ model, effort, thinking }: {
   if (effort !== null) return `${model} ${effort}`
   if (thinking === null) return model
   return thinking
-    ? resolveCopy({ ko: `${model} 생각 켬`, en: `${model} thinking on` })
-    : resolveCopy({ ko: `${model} 생각 끔`, en: `${model} thinking off` })
+    ? resolveCopy({ ko: `${model} 사고 켬`, en: `${model} thinking on` })
+    : resolveCopy({ ko: `${model} 사고 끔`, en: `${model} thinking off` })
 }
 
 /** Why no model of an account can be called once its service left the settings. */

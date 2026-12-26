@@ -63,7 +63,7 @@ function refusedWords(renewal: Renewal): BilingualCopy {
     case 'login':
       return { ko: '로그인이 필요합니다', en: 'You need to sign in' }
     case 'key':
-      return { ko: '키를 바꾸세요', en: 'Replace its key' }
+      return { ko: '키를 교체하세요', en: 'Replace its key' }
     case 'elsewhere':
       return { ko: '이 계정이 거절됐습니다', en: 'This account was refused' }
   }
@@ -136,7 +136,7 @@ function causeWords(service: string, cause: Cause, renewal: Renewal): BilingualC
 
 export const UNKNOWN: BilingualCopy = { ko: '상태를 모릅니다', en: 'State unknown' }
 
-const IN_ITS_TURN: BilingualCopy = { ko: '차례가 오면 다시 불러 봅니다', en: 'Tried again in its turn' }
+const IN_ITS_TURN: BilingualCopy = { ko: '차례가 오면 다시 시도합니다', en: 'Tried again in its turn' }
 
 /** When it is called again. Until the time a provider states, it is not. A time MASC set itself only puts it after every other one. */
 function returnWords(until: ModelStanding['until'], now: number): BilingualCopy {
@@ -151,7 +151,7 @@ function returnWords(until: ModelStanding['until'], now: number): BilingualCopy 
     default: {
       const unnamed: '%future added value' = until.by
       void unnamed
-      return { ko: `${when.ko} 뒤에 다시 불러 봅니다`, en: `Tried again after ${when.en}` }
+      return { ko: `${when.ko} 뒤에 다시 시도합니다`, en: `Tried again after ${when.en}` }
     }
   }
 }

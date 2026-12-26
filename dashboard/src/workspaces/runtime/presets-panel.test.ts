@@ -259,7 +259,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(text()).toContain('지금 설정과 다름')
     expect(Array.from(container.querySelectorAll('[data-testid="preset-job"] li'), step => step.textContent)).toEqual([
       'claude-opus-5-6 high · claude-code · 계정 second',
-      'glm-5.3-flash 생각 끔 · zai · temperature 0.2',
+      'glm-5.3-flash 사고 끔 · zai · temperature 0.2',
     ])
     expect(text()).toContain('기본 순서를 따릅니다')
   })

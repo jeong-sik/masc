@@ -17,7 +17,7 @@ export function wayInWords(service: ModelService, account: ModelAccount): string
     case 'terminal':
       return say('다시 로그인', 'Sign in again')
     case 'key':
-      return say('키 바꾸기', 'Replace the key')
+      return say('키 교체', 'Replace the key')
     case 'key_of_program':
       return null
   }

@@ -71,7 +71,7 @@ function silent(why: Silence, { model, service, credential, isInOrder }: Asked, 
     case 'missing_credential':
     case 'invalid_credential':
     case 'key_refused':
-      return noAnswer([{ ko: '서버가 키를 받아 주지 않습니다. 키를 바꾸세요.', en: 'The server does not accept the key. Replace it.' }], true)
+      return noAnswer([{ ko: '서버가 키를 받아 주지 않습니다. 키를 교체하세요.', en: 'The server does not accept the key. Replace it.' }], true)
     case 'quota_exhausted':
     case 'rate_limited':
       return noAnswer([{ ko: '연결은 됐습니다. 한도가 돌아오면 다시 부릅니다.', en: 'It is connected, and is called again once the allowance is back.' }], false, {

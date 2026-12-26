@@ -175,10 +175,10 @@ function SeatRow({ media, isFolded, title }: { readonly media: ModelMediaSeat; r
                 ${mayChange && toggle && html`
                   <button
                     ref=${register} type="button" className="btn-ghost btn-sm" aria-expanded=${open ? 'true' : 'false'}
-                    aria-label=${say(`「${words.name.ko}」 모델 고르기`, `Choose a model for “${words.name.en}”`)}
+                    aria-label=${say(`「${words.name.ko}」 모델 선택`, `Choose a model for “${words.name.en}”`)}
                     onClick=${toggle}
                   >
-                    ${say('모델 고르기', 'Choose a model')}
+                    ${say('모델 선택', 'Choose a model')}
                   </button>
                 `}
               </li>`}

@@ -203,7 +203,7 @@ function OpenStep({ chain, open, index, count, moving, onShut }: {
         <button
           type="button" className="btn-ghost" aria-disabled=${!canChange}
           onClick=${() => save(removeSteps(chain, [{ at, step: open.step }]), () => onShut(index))}
-        >${say('빼기', 'Take out')}</button>
+        >${say('제거', 'Remove')}</button>
         ${act(index - 1, say('한 칸 앞으로', 'Earlier'), save)}
         ${act(index + 1, say('한 칸 뒤로', 'Later'), save)}
       `}

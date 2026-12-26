@@ -146,7 +146,7 @@ let connections ~now =
     Models_joining.connections
 
 let key_replaced ~now ~attempt =
-  take ~now ~ko:"계정 키 바꾸기" ~en:"Replacing the key of an account"
+  take ~now ~ko:"계정 키 교체" ~en:"Replacing the key of an account"
     (Models_joining.key_replaced ~attempt)
 
 (* A login that is not stopped here ends when the server sees that nobody
@@ -171,7 +171,7 @@ let login_removed ~now ~attempt ~service (result : (unit, Msg.http_error) result
         ((Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _) as err) ->
         Error err
   in
-  take ~now ~ko:"남은 로그인 지우기" ~en:"Removing a login"
+  take ~now ~ko:"남은 로그인 삭제" ~en:"Removing a login"
     (Models_joining.login_removed ~attempt ~service)
     result
 

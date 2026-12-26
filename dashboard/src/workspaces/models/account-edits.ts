@@ -86,12 +86,12 @@ export function setAside(service: ModelService, account: ModelAccount, aside: bo
     service,
     aside
       ? {
-          says: { ko: `「${account.label}」 계정을 빼 두었습니다. 이 계정을 직접 고른 칸에서만 부릅니다.`, en: `Put “${account.label}” aside. Only steps that name it call it.` },
-          deed: { ko: `「${account.label}」 계정을 빼 둔 것`, en: `putting “${account.label}” aside` },
+          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외했습니다. 이 계정을 직접 고른 단계에서만 부릅니다.`, en: `Excluded “${account.label}” from the ${service.label} account order. Only steps that name it call it.` },
+          deed: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외한 것`, en: `excluding “${account.label}” from the ${service.label} account order` },
         }
       : {
-          says: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣었습니다.`, en: `Put “${account.label}” in the ${service.label} order.` },
-          deed: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣은 것`, en: `putting “${account.label}” in the ${service.label} order` },
+          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에 포함했습니다.`, en: `Included “${account.label}” in the ${service.label} account order.` },
+          deed: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에 포함한 것`, en: `including “${account.label}” in the ${service.label} account order` },
         },
     (before) => {
       if (!before.accounts.some((entry) => entry.name === account.name)) return null
@@ -148,7 +148,7 @@ const STEPS_NAMED = 3
 /** What was taken out, by what called it. */
 function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
   if (places.length > STEPS_NAMED) {
-    return [{ ko: `이 계정만 부르던 칸 ${places.length}개를 뺐습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
+    return [{ ko: `이 계정만 부르던 단계 ${places.length}개를 제거했습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
   }
   return places.flatMap(({ in: at }, index) => {
     const spot = callerSpot(at)
@@ -156,7 +156,7 @@ function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
     if (places.findIndex((place) => callerSpot(place.in) === spot) !== index) return []
     const [caller, models] = [callerWords(at), here.map(({ step }) => modelWords(step))]
     return [{
-      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 뺐습니다.`,
+      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 제거했습니다.`,
       en: `Took ${models.map(({ en }) => en).join(', ')} out of ${caller.en}.`,
     }]
   })

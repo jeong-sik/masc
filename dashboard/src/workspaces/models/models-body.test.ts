@@ -405,7 +405,7 @@ it('repairs a file that names an order it does not have with one save, which ser
 it('takes out the step that is open, wherever and however somebody left it meanwhile, and saves nothing once it is gone', async () => {
   const elsewhere = (revision: string, steps: readonly ModelStep[]) =>
     act(() => { server.held.value = server.now = at(revision, { orders: [makeOrder('main', steps)] }) })
-  const takeOut = () => within(editor()).queryByRole('button', { name: '빼기' })
+  const takeOut = () => within(editor()).queryByRole('button', { name: '제거' })
   open()
   await openStep('main', 'terra')
   elsewhere('r2', [luna, sol, { ...terra, effort: 'low' }])
@@ -571,7 +571,7 @@ it('lets nothing else be changed while a change is out', async () => {
   await press(within(card('review')).getByRole('button', { name: /^reviewer/ }))
   await press(within(screen.getByTestId('models-keeper-reason')).getByRole('button', { name: 'main' }))
   await press(screen.getByRole('button', { name: '「review」 순서 고치기' }))
-  await press(screen.getByRole('menuitem', { name: /막혔을 때 쓰기/ }))
+  await press(screen.getByRole('menuitem', { name: /^예비 순서로 지정/ }))
   await saveForm()
   expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([1, 'true'])
   // Nor what was sent: the form closes with it.
@@ -615,15 +615,15 @@ it('keeps the focus by the order that was removed', async () => {
   menu.focus()
   await press(menu)
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
-  await press(screen.getByRole('menuitem', { name: '지우기' }))
+  await press(screen.getByRole('menuitem', { name: '삭제' }))
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
 it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
   open()
   await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
-  await press(screen.getByRole('menuitem', { name: /^지우기/ }))
-  const question = within(screen.getByRole('group', { name: '「review」 순서 지우기' }))
+  await press(screen.getByRole('menuitem', { name: /^삭제/ }))
+  const question = within(screen.getByRole('group', { name: '「review」 순서 삭제' }))
   expect(question.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['main', '쓰는 Keeper가 없는 순서 1개 보기', '그만두기'])
   await press(question.getByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }))
   await press(question.getByRole('button', { name: 'old' }))
@@ -662,7 +662,7 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
   open()
   const everybody = async () => {
     await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
-    return screen.getByRole('menuitem', { name: /^모든 Keeper가 쓰기/ })
+    return screen.getByRole('menuitem', { name: /^모든 Keeper에 적용/ })
   }
   await press(screen.getByRole('button', { name: '새 순서' }))
   expect(editor().textContent).not.toContain('배정이 풀립니다')

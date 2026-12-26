@@ -247,7 +247,9 @@ let account_menu settings (service : service) (account : account) =
     if service.undecided then []
     else if Option.is_some account.place then
       [
-        item ~ko:"기본 순서에서 제외" ~en:"Exclude from default rotation"
+        item
+          ~ko:(service.label ^ " 계정 순서에서 제외")
+          ~en:(Printf.sprintf "Exclude from %s account order" service.label)
           (Save (Keep_aside { service = service.name; account = name }));
       ]
     else

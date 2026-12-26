@@ -26,18 +26,18 @@ export function LostSteps({ places, bare }: { readonly places: readonly ModelPla
         : html`
           ${more.length === 0
             ? html`<p>${say(
-                `${place.ko} ${model.ko}도 같이 빠집니다. 이 계정만 부르는 칸입니다.`,
+                `${place.ko} ${model.ko}도 같이 빠집니다. 이 계정만 부르는 단계입니다.`,
                 `${model.en}, ${place.en}, goes with it. Only this account answers it.`,
               )}</p>`
             : html`
-              <p>${say(`이 계정만 부르는 칸 ${places.length}개도 같이 빠집니다.`, `The ${places.length} steps that only this account answers go with it.`)}</p>
+              <p>${say(`이 계정만 부르는 단계 ${places.length}개도 같이 빠집니다.`, `The ${places.length} steps that only this account answers go with it.`)}</p>
               <ul className="mdl-places">
                 ${places.map(({ in: at, step }) => html`
                   <li key=${JSON.stringify(at)}><span>${resolveCopy(placeWords(at))}</span><span className="mdl-step-manner">${resolveCopy(modelWords(step))}</span></li>
                 `)}
               </ul>
             `}
-          ${emptied(stored, 'job', places).length > 0 && html`<p>${say('칸이 다 없어진 작업은 기본 순서를 따릅니다.', 'A job without steps goes by the default order.')}</p>`}
+          ${emptied(stored, 'job', places).length > 0 && html`<p>${say('단계가 다 없어진 작업은 기본 순서를 따릅니다.', 'A job without steps goes by the default order.')}</p>`}
           ${places.some(({ in: at }) => at.kind === 'seat') && html`<p>${say('비게 된 이미지 모델 자리는 MASC가 고릅니다.', 'MASC picks a model for an empty image seat.')}</p>`}
         `}
     </div>

@@ -110,11 +110,11 @@ export function removeOrder(before: ModelSettings, name: string, to: string | nu
       ...(before.defaultOrder === name ? [{ kind: 'default' } as const] : []),
       ...(isSpare ? [{ kind: 'spare' } as const] : []),
     ],
-    title: { ko: `${quoted(name).ko} 지우기`, en: `Remove ${quoted(name).en}` },
+    title: { ko: `${quoted(name).ko} 삭제`, en: `Remove ${quoted(name).en}` },
     says: isSpare
-      ? { ko: `${quoted(name).ko}를 지웠습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
-      : { ko: `${quoted(name).ko}를 지웠습니다.`, en: `Removed ${quoted(name).en}.` },
-    deed: { ko: `${quoted(name).ko}를 지운 것`, en: `removing ${quoted(name).en}` },
+      ? { ko: `${quoted(name).ko}를 삭제했습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
+      : { ko: `${quoted(name).ko}를 삭제했습니다.`, en: `Removed ${quoted(name).en}.` },
+    deed: { ko: `${quoted(name).ko}를 삭제한 것`, en: `removing ${quoted(name).en}` },
     draw: (settings) => {
       if (!orderNamed(settings, name)) return null
       const defaultOrder = settings.defaultOrder === name ? to : settings.defaultOrder

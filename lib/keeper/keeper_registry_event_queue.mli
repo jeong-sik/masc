@@ -241,11 +241,11 @@ type verdict_publication =
   | Settled_verdict
 
 val enqueue_verdict_deferred_notifications_result :
-  intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   base_path:string -> string -> Keeper_event_queue.stimulus ->
   (verdict_publication, string) result
-(** Confirm the exact Task verdict under the queue owner lock with a live
-    intake token acquired before the backlog lock. Publish the pending
+(** Confirm the exact Task verdict under the queue owner lock. A caller that
+    holds the backlog lock acquires the live intake token before that lock. Publish the pending
     projection after a strict snapshot write. Run inventory and working
     context notifications and the wake outside the enclosing fences.
     A settled verdict needs none of these follow-ups. *)
@@ -430,6 +430,10 @@ val enqueue_hitl_resolution_durable_result :
     Durable read failures remain explicit. *)
 val snapshot_result :
   base_path:string -> string -> (Keeper_event_queue.t, string) result
+
+val show_stored : base_path:string -> string -> unit
+(** Make the queue on disk the one the Keeper's registry entry shows, after the
+    Keeper's own process changed it. *)
 
 val durable_state_result :
   base_path:string -> string -> (Keeper_event_queue_state.t, string) result

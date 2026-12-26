@@ -171,11 +171,14 @@ let enqueue_external_decision stimulus queue =
 
 type durable_intake_error =
   | Durable_intake_token_not_live
+  | Durable_intake_held_elsewhere
   | Durable_intake_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
 
 let durable_intake_error_to_string = function
   | Durable_intake_token_not_live ->
     "durable intake token is not live for this Keeper"
+  | Durable_intake_held_elsewhere ->
+    "the Keeper's own process holds its queue, and this change does not reach it"
   | Durable_intake_shutdown_reserved operation_id ->
     Printf.sprintf
       "keeper durable intake rejected by shutdown operation=%s"
@@ -188,6 +191,9 @@ let with_durable_intake
       ~keeper_name
       operation
   =
+  if Option.is_some (Keeper_stimulus_delivery.find ~base_path ~keeper_name)
+  then Error Durable_intake_held_elsewhere
+  else
   match intake_token with
   | Some token ->
     if
@@ -207,6 +213,23 @@ let with_durable_intake
      | Keeper_shutdown_intake_fence.Intake_committed result -> result
      | Keeper_shutdown_intake_fence.Intake_shutdown_reserved operation_id ->
        Error (Durable_intake_shutdown_reserved operation_id))
+;;
+
+let answer_to_result : Keeper_stimulus_delivery.answer -> (unit, string) result = function
+  | Queued | Already_present | Already_retired -> Ok ()
+  | Shutdown_reserved operation_id ->
+    Error (durable_intake_error_to_string (Durable_intake_shutdown_reserved operation_id))
+  | Receipt_unavailable detail | Identity_conflict detail | Storage_error detail -> Error detail
+;;
+
+(* The Keeper's own process has the queue, or this one does. *)
+let where_the_queue_is ~base_path name admission stimulus ~elsewhere ~here =
+  match Keeper_stimulus_delivery.find ~base_path ~keeper_name:name with
+  | None -> here ()
+  | Some deliver ->
+    (match deliver admission stimulus with
+     | Some answer -> elsewhere answer
+     | None -> here ())
 ;;
 
 let commit_pending ~base_path name update =
@@ -231,11 +254,14 @@ let enqueue_unfenced ~base_path name stimulus =
 
 let enqueue ?intake_token ~base_path name stimulus =
   match
-    with_durable_intake
-      ?intake_token
-      ~base_path
-      ~keeper_name:name
-      (fun () -> enqueue_unfenced ~base_path name stimulus)
+    where_the_queue_is ~base_path name Any stimulus
+      ~elsewhere:(fun answer -> Ok (answer_to_result answer))
+      ~here:(fun () ->
+        with_durable_intake
+          ?intake_token
+          ~base_path
+          ~keeper_name:name
+          (fun () -> enqueue_unfenced ~base_path name stimulus))
   with
   | Ok (Ok ()) -> ()
   | Ok (Error message) ->
@@ -257,7 +283,8 @@ let enqueue ?intake_token ~base_path name stimulus =
 let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
   let base_path = Keeper_registry.Registry_base_path.of_entry entry in
   let name = entry.name in
-  let result =
+  let here () =
+    match
     Keeper_shutdown_intake_fence.run_durable_intake_if_open_for_base_path
       ~base_path ~keeper_name:name (fun _ ->
         Keeper_event_queue_persistence.update_checked_for_owner entry.event_queue_owner
@@ -266,14 +293,15 @@ let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
             notify_waiting_inventory name;
             Keeper_working_context_signal.changed_for_entry entry)
           (enqueue_if_missing stimulus))
-  in
-  let outcome =
-    match result with
+    with
     | Keeper_shutdown_intake_fence.Intake_committed result -> result
     | Intake_shutdown_reserved operation_id ->
       Error (durable_intake_error_to_string (Durable_intake_shutdown_reserved operation_id))
   in
-  match outcome with
+  match
+    where_the_queue_is ~base_path:entry.base_path name Any stimulus
+      ~elsewhere:answer_to_result ~here
+  with
   | Ok () -> ()
   | Error message ->
     Log.Keeper.error
@@ -286,22 +314,24 @@ let enqueue_durable_result_unfenced ~base_path name stimulus =
 ;;
 
 let enqueue_durable_result ?intake_token ~base_path name stimulus =
-  match
-    with_durable_intake
-      ?intake_token
-      ~base_path
-      ~keeper_name:name
-      (fun () -> enqueue_durable_result_unfenced ~base_path name stimulus)
-  with
-  | Ok result -> result
-  | Error error -> Error (durable_intake_error_to_string error)
+  where_the_queue_is ~base_path name External_decision stimulus ~elsewhere:answer_to_result
+    ~here:(fun () ->
+      match
+        with_durable_intake
+          ?intake_token
+          ~base_path
+          ~keeper_name:name
+          (fun () -> enqueue_durable_result_unfenced ~base_path name stimulus)
+      with
+      | Ok result -> result
+      | Error error -> Error (durable_intake_error_to_string error))
 ;;
 
 type verdict_publication =
   | Pending_verdict of (unit -> unit)
   | Settled_verdict
 
-let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name stimulus =
+let enqueue_verdict_deferred_notifications_result ?intake_token ~base_path name stimulus =
   let publish () =
     Keeper_event_queue_persistence.enqueue_verdict_result
       ~retained_verdict:(Keeper_reaction_ledger.retained_verdict_result
@@ -313,9 +343,17 @@ let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name 
         Pending_verdict (fun () -> notify_pending ~base_path name)
       | Keeper_event_queue_persistence.Verdict_settled -> Settled_verdict)
   in
-  match with_durable_intake ~intake_token ~base_path ~keeper_name:name publish with
-  | Ok result -> result
-  | Error error -> Error (durable_intake_error_to_string error)
+  where_the_queue_is ~base_path name Verdict stimulus
+    ~elsewhere:(function
+      | Already_retired -> Ok Settled_verdict
+      (* Its process tells the readers of the queue. *)
+      | (Queued | Already_present | Shutdown_reserved _ | Receipt_unavailable _
+        | Identity_conflict _ | Storage_error _) as answer ->
+        Result.map (fun () -> Pending_verdict Fun.id) (answer_to_result answer))
+    ~here:(fun () ->
+      match with_durable_intake ?intake_token ~base_path ~keeper_name:name publish with
+      | Ok result -> result
+      | Error error -> Error (durable_intake_error_to_string error))
 ;;
 
 type enqueue_if_missing_durable_result =
@@ -346,20 +384,32 @@ let enqueue_if_missing_durable_result
       name
       stimulus
   =
-  match
-    with_durable_intake
-      ?intake_token
-      ~base_path
-      ~keeper_name:name
-      (fun () ->
-         enqueue_if_missing_durable_result_unfenced
-           ~base_path
-           ~event_id
-           name
-           stimulus)
-  with
-  | Ok result -> result
-  | Error error -> Storage_error (durable_intake_error_to_string error)
+  where_the_queue_is ~base_path name (Board_event event_id) stimulus
+    ~elsewhere:(function
+      | Queued -> Enqueued
+      | Already_present -> Already_present
+      | Already_retired -> Already_retired
+      | Receipt_unavailable detail -> Receipt_unavailable detail
+      | Identity_conflict detail -> Identity_conflict detail
+      | Storage_error detail -> Storage_error detail
+      | Shutdown_reserved operation_id ->
+        Storage_error
+          (durable_intake_error_to_string (Durable_intake_shutdown_reserved operation_id)))
+    ~here:(fun () ->
+      match
+        with_durable_intake
+          ?intake_token
+          ~base_path
+          ~keeper_name:name
+          (fun () ->
+             enqueue_if_missing_durable_result_unfenced
+               ~base_path
+               ~event_id
+               name
+               stimulus)
+      with
+      | Ok result -> result
+      | Error error -> Storage_error (durable_intake_error_to_string error))
 ;;
 
 type enqueue_stimulus_durable_result =
@@ -380,7 +430,7 @@ let shutdown_reserved_detail operation_id =
 let stimulus_intake_refused = function
   | Durable_intake_shutdown_reserved operation_id ->
     Stimulus_shutdown_reserved operation_id
-  | Durable_intake_token_not_live as error ->
+  | (Durable_intake_token_not_live | Durable_intake_held_elsewhere) as error ->
     Stimulus_storage_error (durable_intake_error_to_string error)
 ;;
 
@@ -438,21 +488,32 @@ let enqueue_stimulus_durable_result_unfenced ~base_path name stimulus =
   | Error detail -> Stimulus_storage_error detail
 ;;
 
+let stimulus_answered : Keeper_stimulus_delivery.answer -> enqueue_stimulus_durable_result
+  = function
+  | Queued -> Stimulus_enqueued
+  | Already_present | Already_retired -> Stimulus_already_present
+  | Shutdown_reserved operation_id -> Stimulus_shutdown_reserved operation_id
+  | Receipt_unavailable detail | Identity_conflict detail | Storage_error detail ->
+    Stimulus_storage_error detail
+;;
+
 let enqueue_stimulus_durable_result
       ?intake_token
       ~base_path
       name
       stimulus
   =
-  match
-    with_durable_intake
-      ?intake_token
-      ~base_path
-      ~keeper_name:name
-      (fun () -> enqueue_stimulus_durable_result_unfenced ~base_path name stimulus)
-  with
-  | Ok result -> result
-  | Error error -> stimulus_intake_refused error
+  where_the_queue_is ~base_path name Any stimulus ~elsewhere:stimulus_answered
+    ~here:(fun () ->
+      match
+        with_durable_intake
+          ?intake_token
+          ~base_path
+          ~keeper_name:name
+          (fun () -> enqueue_stimulus_durable_result_unfenced ~base_path name stimulus)
+      with
+      | Ok result -> result
+      | Error error -> stimulus_intake_refused error)
 ;;
 
 type 'a stimulus_admission_result =
@@ -471,7 +532,7 @@ let with_stimulus_admission ~base_path name f =
   | Ok (Error detail) -> Admission_storage_error detail
   | Error (Durable_intake_shutdown_reserved operation_id) ->
     Admission_shutdown_reserved operation_id
-  | Error (Durable_intake_token_not_live as error) ->
+  | Error ((Durable_intake_token_not_live | Durable_intake_held_elsewhere) as error) ->
     Admission_storage_error (durable_intake_error_to_string error)
 ;;
 
@@ -529,9 +590,12 @@ let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stim
 ;;
 
 let enqueue_stimulus_once_durable_result ?(not_before = 0.) ~base_path name stimulus =
-  match enqueue_or_claim_once_durable_result ~not_before ~base_path name
-          ~claim:(fun () -> Ok None) stimulus with
-  | Ordinary result | Claimed result -> result
+  where_the_queue_is ~base_path name (Never_delivered_since not_before) stimulus
+    ~elsewhere:stimulus_answered
+    ~here:(fun () ->
+      match enqueue_or_claim_once_durable_result ~not_before ~base_path name
+              ~claim:(fun () -> Ok None) stimulus with
+      | Ordinary result | Claimed result -> result)
 ;;
 
 let validate_transfer_target ~base_path name ~(transfer : accepted_transfer) () =
@@ -673,25 +737,25 @@ let enqueue_hitl_resolution_durable_result
     Error (Hitl_enqueue_failed ("keeper meta not current: " ^ detail))
   | Ok Keeper_meta_store.Meta_absent -> Error Hitl_recipient_absent
   | Ok (Keeper_meta_store.Meta_present _) ->
-    (match
-       with_durable_intake
-         ~base_path
-         ~keeper_name
-         (fun () ->
-           enqueue_durable_result_unfenced ~base_path keeper_name stimulus)
-     with
-     | Ok (Ok ()) -> Ok ()
-     | Ok (Error message) -> Error (Hitl_enqueue_failed message)
-     | Error
-         (( Durable_intake_token_not_live
-          | Durable_intake_shutdown_reserved _ ) as error) ->
-       Error (Hitl_enqueue_failed (durable_intake_error_to_string error)))
+    enqueue_durable_result ~base_path keeper_name stimulus
+    |> Result.map_error (fun detail -> Hitl_enqueue_failed detail)
 ;;
 
 let snapshot_result ~base_path name =
-  match Keeper_registry.get ~base_path name with
-  | None -> Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:name
-  | Some entry -> Ok (Atomic.get entry.event_queue)
+  match
+    ( Keeper_stimulus_delivery.find ~base_path ~keeper_name:name
+    , Keeper_registry.get ~base_path name )
+  with
+  | None, Some entry -> Ok (Atomic.get entry.event_queue)
+  | Some (_ : Keeper_stimulus_delivery.t), _ | None, None ->
+    Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:name
+;;
+
+let show_stored ~base_path name =
+  match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:name with
+  | Ok pending -> publish_pending ~base_path name pending
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:name "the queue its process wrote is not readable: %s" detail
 ;;
 
 let durable_state_result ~base_path name =

@@ -490,10 +490,10 @@ let test_unknown_world_is_an_observation_fault () =
       [row older fields; row newer (List.remove_assoc "run_id" fields)] in
     check int "both ordinary binding records parse" 2 (List.length reading.readable);
     let observed, faults = Retained.last_observed reading.readable in
-    check (list string) "the older world is still known" [older]
+    check (Alcotest.list string) "the older world is still known" [older]
       (Retained.Installation_map.bindings observed |> List.map (fun (_, (id, _, _)) -> id));
-    check (list string) "the newer record is visible to the read-failure path" [newer]
-      (List.filter_map (fun (fault : Retained.retained_fault) -> fault.fault_instance) faults))
+    check (Alcotest.list (option string)) "only the newer record has a read fault" [Some newer]
+      (List.map (fun (fault : Retained.retained_fault) -> fault.fault_instance) faults))
 
 let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock config directory root _started ->
   let path = Filename.concat directory "broken.toml" in

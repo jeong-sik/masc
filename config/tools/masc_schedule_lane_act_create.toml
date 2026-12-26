@@ -5,9 +5,9 @@ Hand an action to a declared Lane Add-on installation at a later time. At each \
 due time the installation's live worker receives the action with the \
 occurrence id as its request id, under your own access. The occurrence stays \
 due until the action has started, so it waits for a busy worker or for the next \
-one. Give exactly one of \
-due_in_sec, due_at_iso or due_at_unix; a daily or cron recurrence may give \
-none and derive its first due time. A due time before the current second is \
+one. For one_shot and interval give one of due_in_sec, due_at_iso or due_at_unix. \
+For daily and cron omit these to start with the next occurrence, optionally \
+from recurrence_start_date. A due time before the current second is \
 refused with error_kind due_already_past. You are recorded as the requester \
 and the scheduler. To wake a Keeper, use masc_schedule_create."""
 defer_loading = true
@@ -108,6 +108,14 @@ numeric ranges, and steps such as */15 or 1-5/2."""
 name = "recurrence_timezone"
 type = "string"
 description = """
-Required when recurrence_kind is daily or cron. Fixed-offset only: UTC, \
-Asia/Seoul/KST as +09:00 aliases, or offsets like +09:00/UTC+09:00. \
-DST-aware IANA zones are not supported."""
+For daily and cron, give an IANA region such as America/New_York or \
+Asia/Seoul, or a fixed clock such as UTC, KST, +09:00 or UTC+09:00. \
+Skip missing local times and run a repeated time only on its first occurrence."""
+
+[[params]]
+name = "recurrence_start_date"
+type = "string"
+description = """
+Optional YYYY-MM-DD in recurrence_timezone. Give the daily or cron rule \
+in this call. The server finds the first future occurrence on or after \
+this local date. Omit due_at_unix, due_at_iso and due_in_sec."""

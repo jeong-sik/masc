@@ -86,29 +86,29 @@
   display: flow-root;
 }
 
-/* Only an explicit opt-in brings the dashboard surface into the document.
-   Author CSS continues to take priority over the foundation layer. */
+/* Shared links have no dashboard theme. Keep the defaults at the point of
+   use so an author's own var() fallbacks continue to work elsewhere. */
 @media screen and (forced-colors: none) {
-  :where(html[data-masc-foundation="theme" i]) .masc-card {
-    background-image: var(--look-panel);
-    box-shadow: var(--look-shadow);
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-card {
+    background-image: var(--look-panel, none);
+    box-shadow: var(--look-shadow, none);
   }
 
-  :where(html[data-masc-foundation="theme" i]) .masc-action {
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action {
     display: inline-block;
     max-width: 100%;
-    color: var(--cta-fg);
-    background-color: var(--cta-bg);
+    color: var(--cta-fg, var(--bg-0));
+    background-color: var(--cta-bg, var(--brass-1));
     border-radius: var(--radius-md);
     padding: var(--sp-2) var(--sp-3);
   }
 
-  :where(html[data-masc-foundation="theme" i]) .masc-action:hover {
-    background-color: var(--cta-bg-hover);
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action:hover {
+    background-color: var(--cta-bg-hover, var(--cta-bg, var(--brass-2)));
   }
 
-  :where(html[data-masc-foundation="theme" i]) .masc-action:focus-visible {
-    outline: 2px solid var(--focus);
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action:focus-visible {
+    outline: 2px solid var(--focus, var(--brass-1));
     outline-offset: var(--sp-0);
   }
 }

@@ -15,7 +15,8 @@ type journal =
 (** Who writes the file a reader opens. *)
 type t =
   | Owned of journal
-      (** masc writes this file, from this process, with this journal. *)
+      (** masc writes this file with this journal: this process does, or the
+          process of the Keeper it belongs to. *)
   | External
       (** Another program writes this file. masc only reads it. *)
 

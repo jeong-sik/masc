@@ -855,6 +855,51 @@ let test_what_another_workspace_says () =
          (List.assoc gone (standing "bob") = Old.Folder_missing))
 ;;
 
+let test_an_old_path_pointing_here () =
+  let keeper_name = "alice" in
+  let volume = work keeper_name and build = build keeper_name in
+  let volumes = [ volume; build ] in
+  with_machine ~volumes:(fun ~base_path:_ -> volumes) (fun ~base_path ~other:_ ~gone machine ->
+    machine.claimed <- [ gone ];
+    let say () =
+      Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+        ~keeper_here:(keeper_here machine) ~volume ~workspace:gone ~at:created_at
+    in
+    let check_standing expected =
+      let listing = read ~base_path machine in
+      Alcotest.check names "both volumes stay listed" volumes
+        (List.map (fun { Removal.old; _ } -> old.Old.volume) listing.Removal.volumes);
+      List.iter
+        (fun { Removal.old; _ } ->
+           Alcotest.(check bool) "the claim keeps its name and uses this folder's record" true
+             (old.Old.workspaces = [ gone, expected ]))
+        listing.Removal.volumes
+    in
+    ok (say ());
+    Unix.symlink gone gone;
+    (match boot_without_record ~keeper_name machine base_path with
+     | Choice.Unknown _ -> ()
+     | Choice.Use _ | Choice.Make _ | Choice.Ask _ ->
+       Alcotest.fail "an unreadable confirmation must stop boot");
+    Alcotest.check names "no decision about an unreadable path" [ gone ]
+      (List.map fst machine.absences);
+    Unix.unlink gone;
+    Unix.symlink (Unix.realpath base_path) gone;
+    check_standing Old.Not_answered;
+    Alcotest.check names "the folder is back" [] (List.map fst machine.absences);
+    Alcotest.(check bool) "cannot certify a link to this folder as gone" true
+      (Result.is_error (say ()));
+    Alcotest.check names "no new confirmation" [] (List.map fst machine.absences);
+    machine.left <- [ gone ];
+    check_standing Old.Left;
+    note ~base_path ~keeper_name volume;
+    check_standing Old.Uses_it;
+    Alcotest.check outcomes "this folder uses the pair again"
+      [ build, "held"; volume, "held" ] (delete ~base_path machine volumes);
+    Alcotest.check names "no removal command" [] machine.deleted;
+    Unix.unlink gone)
+;;
+
 let test_a_departure_does_not_override_an_unreadable_return () =
   let volume = work "alice" in
   let volumes = [ volume; build "alice" ] in
@@ -1041,6 +1086,8 @@ let () =
             test_a_keeper_here_may_start_on_it
         ; Alcotest.test_case "what another workspace says" `Quick
             test_what_another_workspace_says
+        ; Alcotest.test_case "an old path pointing at this workspace" `Quick
+            test_an_old_path_pointing_here
         ; Alcotest.test_case "a departure cannot override an unreadable return" `Quick
             test_a_departure_does_not_override_an_unreadable_return
         ; Alcotest.test_case "a record that cannot be read" `Quick

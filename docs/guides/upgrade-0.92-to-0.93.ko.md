@@ -20,7 +20,8 @@
 ## masc 밖의 앱과 감시 도구
 
 아래 이름을 읽는 앱이나 스크립트가 있으면 고친 판을 준비한 뒤에 올립니다. `WATCHERS`에는 그 파일이 있는
-폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다.
+폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다. 쿼리를 다른 곳에 저장해 둔 앱은 이 검색에 나오지
+않으니 따로 봅니다.
 
 ```sh
 WATCHERS=/path/to/scripts
@@ -35,9 +36,9 @@ grep -rnE \
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
 
-**GraphQL에서 대시보드와 TUI가 읽지 않던 칸 331개와 타입 65개가 없어집니다** (#62929). 화면에서 달라지는
-것은 없습니다. 직접 만든 쿼리가 없어진 것을 하나라도 물으면 쿼리 전체가 거절됩니다. 위 명령에 `/graphql`이
-나온 앱은 두 버전의 스키마를 비교해 그 앱이 묻는 칸이 남는지 봅니다.
+**GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
+구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.
+위 명령에 `/graphql`이 나온 앱은 두 버전의 스키마를 비교해 사용하는 필드가 남는지 확인합니다.
 
 ```sh
 for v in v0.92.0 v0.93.0; do
@@ -62,7 +63,13 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 | `runtimeObservables`에서 `stores`가 아닌 것 | OpenTelemetry로 내보내는 지표 |
 | `dashboardLogs`의 개수와 순서 번호 | `GET /api/v1/dashboard/logs` |
 | `Keeper`의 `keeperId` | `name` |
+| `KeeperRosterReady`, `KeeperRosterDeclared`, `KeeperRosterUnreadable`의 `name` | 그 바깥 `Keeper`의 `name` |
 | `KeeperGroup`의 `groupId` | `patchbay`의 `groups`에 있는 `id` |
+
+`setupInventory`가 계정마다 주던 요금제 이름(`SetupAccountRead.plan`)은 대체 필드가 없습니다.
+`dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
+읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
+설치별 로그 파일을 모두 읽으면 `0`입니다.
 
 ## 모델 계정의 `healthcheck`
 

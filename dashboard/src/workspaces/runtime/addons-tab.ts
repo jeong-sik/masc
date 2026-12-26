@@ -67,6 +67,7 @@ import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonAskCard } from './addon-asks'
 import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
+import { StudyControl, studyInstallation } from './study-control'
 import { StudyInvite } from './study-invite'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
@@ -205,7 +206,7 @@ function filterRack(rack: Rack, query: string): Rack {
   return { shared, solo, unplaced, refusedFiles, cables }
 }
 
-type ActionResult =
+export type ActionResult =
   | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'unconfirmed'; readonly requestId: string }
@@ -763,6 +764,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return null
   })()
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
+  const study = useMemo(() => canAdminAddons && playerTarget && selectedModule?.installationId && selectedInstance
+    ? studyInstallation(selectedInstance, selectedModule.installationId, rows) : null,
+  [canAdminAddons, playerTarget, selectedModule?.installationId, selectedInstance, rows])
   // The engine's answer about each pinned image arrived with the catalog: a
   // package it could not confirm is not an installed package the Admin can
   // attach, so it is listed apart with its reason, read before Attach (#57273).
@@ -2045,6 +2049,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
+      ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
+      ${study?.kind === 'study' && selectedInstance && html`
+        <${StudyControl} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
+          send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action)}
+          refresh=${() => void loadAddons('manual')} />
+        <div className="la-schedule">
+          <${AddonSchedulesCard} key=${`schedules:${epoch}:${study.target.declarationId}`}
+            installationId=${study.target.declarationId} canAdmin=${canAdminAddons} studyZone=${study.zone} />
+        </div>
+      `}
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
@@ -2158,7 +2173,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${!offer && commands}
       ${!settingsFirst && preferences}
-      ${!rackError && selectionMatches && selectedModule?.installationId && html`
+      ${study?.kind !== 'study' && !rackError && selectionMatches && selectedModule?.installationId && html`
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
             installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />

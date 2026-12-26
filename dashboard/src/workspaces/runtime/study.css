@@ -43,6 +43,49 @@
   overflow-wrap: anywhere;
 }
 
+.study-control, .study-setup, .study-invite {
+  display: grid;
+  gap: var(--sp-2);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.study-control, .study-invite {
+  padding: var(--sp-3);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  background-color: var(--bg-1);
+  background-image: var(--look-panel, none);
+}
+.study-control :is(h2, p, dl), .study-invite :is(h2, ol) { margin: 0; }
+.study-setup {
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  margin: 0;
+}
+.study-setup legend { padding-inline: var(--sp-1); font-size: var(--fs-13); color: var(--fg-1); }
+.study-setup label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+.study-setup input:not([type="checkbox"]) {
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--sp-2);
+  color: var(--fg-1);
+  background-color: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+}
+.study-setup input[type="number"] { width: 6rem; }
+.study-setup input[type="checkbox"] { accent-color: var(--focus); }
+.study-setup :disabled { cursor: default; }
 .study-panel > * { flex: none; min-width: 0; }
 .study-panel :is(h2, h3, p, figure, blockquote, dl, dd) { margin: 0; }
 .study-panel :is(h2, h3) { color: var(--fg-1); font-family: var(--look-heading, inherit); font-size: var(--fs-16); }

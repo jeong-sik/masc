@@ -35,7 +35,7 @@ export interface StudyResults {
   readonly topics: readonly { readonly name: string; readonly open: number; readonly misses: number; readonly attempts: number }[]
   readonly periods: readonly { readonly days: number | null; readonly date: string; readonly score: Fraction; readonly skipped: number }[]
   readonly measures: { readonly score: Fraction; readonly recovery: Fraction; readonly participation: Fraction } | null
-  readonly latestSession: { readonly at: number; readonly title: string; readonly failure: string | null } | null
+  readonly latestSession: { readonly id: string; readonly at: number; readonly title: string; readonly failure: string | null } | null
 }
 
 type Fields = Record<string, unknown>
@@ -169,7 +169,7 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
         const f = child(row, 'fields')
         const at = number(f, 'opened_at')
         if (latestSession === null || latestSession.at <= at) {
-          latestSession = { at, title: text(row, 'title'), failure: f.failure === null ? null : text(child(f, 'failure'), 'kind') }
+          latestSession = { at, id: text(f, 'session_id'), title: text(row, 'title'), failure: f.failure === null ? null : text(child(f, 'failure'), 'kind') }
         }
       }
     }

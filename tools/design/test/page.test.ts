@@ -26,3 +26,10 @@ test('every font that a page writes with is asked for, also where no text stands
   await page.close()
   assert.deepEqual(FONTS.filter(f => !asked.has(f)), [])
 })
+
+test('a page that is too long for twice its size is shown as large as a picture can be', { ...drawing, timeout: 300_000 }, async t => {
+  const { hello, told, draft } = await start(t)
+  await hello()
+  const { say } = await told({ ask: 'look', draft: await draft('<p style="margin:0;height:12000px">느린빵</p>'), frame: '390', scale: 2 })
+  assert.match(say[0]!, /^the whole page at 390, 390x12000px, /)
+})

@@ -18,7 +18,7 @@ MASC의 핵심 도메인 용어와 경계를 정의한다. 같은 개념에는 �
 |---|---|---|
 | **Lane** | 독립적으로 상태를 유지하며 순차 실행되는 처리 단위. Keeper 턴, 내부 작업, Lane Add-on이 각자 자기 Lane을 갖는다. | Keeper Lane, Internal Job, Lane Add-on |
 | **Internal Job** (내부 작업) | 서버 자체가 정해진 JSON 출력(`exact-output`)을 받기 위해 모델을 호출하는 백그라운드 작업. Keeper가 아니며 `.masc/config/runtime.toml`의 `[runtime.exact_output_lanes.*]`로 설정한다. | `verifier_exact`, `hitl_auto_judge`, `board_attention_exact`, `librarian_exact`, `librarian_memory`, `workspace_memory_curator`, `candle_appraiser` |
-| **Lane Add-on** (Add-on) | `lane.toml` 매니페스트로 설치해 도구·스킬·관측·동작을 확장하는 독립 워커 패키지. 확장 패키지 명칭은 **Add-on**으로 통일한다. | `webhook`, `browser`, `radio`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `msx-machine`, `dos-machine`, `candle-appraiser`, `music-studio`, `vst-phrase` |
+| **Lane Add-on** (Add-on) | `lane.toml` 매니페스트로 설치해 도구·스킬·관측·동작을 확장하는 독립 워커 패키지. 확장 패키지 명칭은 **Add-on**으로 통일한다. | `webhook`, `browser`, `radio`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `msx-machine`, `dos-machine`, `candle-appraiser`, `music-studio`, `design-studio`, `vst-phrase` |
 | **Connector** (커넥터) | Slack, Discord, Telegram, iMessage 등 외부 메신저와 작업 공간을 잇는 양방향 입출력 경계. Add-on이나 OAuth 외부 도구 연결과 구분한다. | Slack 앱 게이트웨이, Discord 게이트웨이, iMessage 폴러 |
 
 ### Patchbay와 패널 심의 (`[fusion]`)

@@ -4669,6 +4669,7 @@
  (alias runtest-test_install_local_build)
  (deps
   test_install_local_build.py
+  ../start-masc.sh
   ../scripts/install-local-build.sh
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/dune-local.sh
@@ -5131,7 +5132,7 @@
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
        ../docs/examples/lane-addons/signal-triggers.toml
-       ../addons/camera/lane.toml ../addons/design-studio/lane.toml
+       ../addons/camera/lane.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml

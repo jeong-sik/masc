@@ -109,7 +109,8 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
 }) {
   const [plan, setPlan] = useState(starterPlan)
   const [connecting, showConnections] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [sending, setSending] = useState<'read' | 'review' | null>(null)
+  const busy = sending !== null
   const lock = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState<{ request: Request; answer: Answer } | null>(null)
@@ -117,7 +118,9 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   const [unresolved, setUnresolved] = useState<readonly string[]>([])
   const { results, target } = study
   const jobs = studyJobs(target.declarationId, instance.package?.exact_outputs)
-  const command = studyAction(plan)
+  const read = plan.mode === 'review' ? null : studyAction(plan)
+  const review = studyAction({ ...plan, mode: 'review' })
+  const command = read ?? review
   const needsRead = attempt?.answer.kind === 'pending' || attempt?.answer.kind === 'unknown'
   const uncertain = attempt?.answer.kind === 'unknown' || attempt?.answer.kind === 'outcome_unknown'
   const pending = needsRead || uncertain
@@ -144,13 +147,12 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
     }
   }, [attempt])
 
-  async function compose(selected: StudyPlan) {
-    if (lock.current || unavailable || pending) return
-    const action = studyAction(selected)
-    if (!action.ok) { setProblem(action.error); return }
+  async function compose(kind: 'read' | 'review') {
+    const action = kind === 'review' ? review : read
+    if (!action?.ok || lock.current || unavailable || pending) return
     const epoch = currentSessionEpoch()
     lock.current = true
-    setBusy(true)
+    setSending(kind)
     setProblem(null)
     setAttempt(null)
     try {
@@ -162,7 +164,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
       setAttempt({ request, answer })
     } finally {
       lock.current = false
-      setBusy(false)
+      setSending(null)
     }
   }
 
@@ -192,15 +194,15 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
       <${StudyTotals} data=${results} />
       ${latest && html`<p role="status">${sessionNote(latest)}</p>`}
       ${unavailable && html`<p role="status">${unavailable}</p>`}
-      <div className="study-line">
-        <button type="button" className="btn-ghost" disabled=${disabled || !command.ok}
-          onClick=${() => void compose({ ...plan, mode: 'review' })}>놓친 문제 다시 받기</button>
-        <button type="button" className="btn-primary" disabled=${disabled || !command.ok}
-          onClick=${() => void compose(plan)}>${busy ? '요청 중…' : '지금 출제'}</button>
-      </div>
       <${StudyPlanFields} plan=${plan} disabled=${busy || pending}
         onChange=${(next: StudyPlan) => { setPlan(next); setProblem(null) }} />
       ${!command.ok && html`<p role="alert" className="study-error">${command.error}</p>`}
+      <div className="study-line">
+        <button type="button" className=${read ? 'btn-ghost' : 'btn-primary'} disabled=${disabled || !review.ok}
+          onClick=${() => void compose('review')}>${sending === 'review' ? '요청 중…' : '놓친 문제 다시 받기'}</button>
+        ${read && html`<button type="button" className="btn-primary" disabled=${disabled || !read.ok}
+          onClick=${() => void compose('read')}>${sending === 'read' ? '요청 중…' : '지금 출제'}</button>`}
+      </div>
       ${problem && html`<p role="alert" className="study-error">${problem}</p>`}
       ${attempt && (!requested || latest?.id !== requested) && html`<div className="study-line" role="status">
         ${message(attempt.answer)}

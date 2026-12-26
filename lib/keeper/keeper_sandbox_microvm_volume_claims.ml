@@ -84,27 +84,26 @@ let volume_workspaces_of_output output =
     let paths = List.map (fun entry -> entry.workspace) gone @ left in
     if List.length (List.sort_uniq String.compare paths) <> List.length paths
     then Error "a workspace has more than one departure"
-    else (
-      (* 0.92 can release a claim without clearing the absence entry. Such
-         an entry neither blocks the remaining claimants nor counts as
-         permission to delete a volume with no named claimants. *)
-      let gone = List.filter (fun entry -> List.mem entry.workspace claimed) gone in
-      Ok { claimed; left; gone })
+    else Ok { claimed; left; gone }
   | _ -> Error "the answer is not an object"
 ;;
 
-(* An operator's statement about a missing folder ceases to establish a
-   departure as soon as the folder comes back, even before its first boot. *)
-let departures ~base_path { left; gone; _ } =
+(* A confirmation belongs to a claim. A 0.92 client can release the
+   claim without erasing the confirmation. Retire it before another
+   claim at that path could inherit it, even if the disk is absent. *)
+let departures ~base_path { claimed; left; gone } =
   let module Record = Keeper_microvm_volume_record in
   let open Result.Syntax in
   List.fold_left
     (fun result entry ->
-       let* departed, returned = result in
-       match Record.at_path ~base_path entry.workspace with
-       | Record.No_folder -> Ok (entry.workspace :: departed, returned)
-       | Record.Another_folder | Record.This_folder -> Ok (departed, entry :: returned)
-       | Record.Not_known detail -> Error detail)
+       let* departed, withdraw = result in
+       if not (List.mem entry.workspace claimed)
+       then Ok (departed, entry :: withdraw)
+       else (
+         match Record.at_path ~base_path entry.workspace with
+         | Record.No_folder -> Ok (entry.workspace :: departed, withdraw)
+         | Record.Another_folder | Record.This_folder -> Ok (departed, entry :: withdraw)
+         | Record.Not_known detail -> Error detail))
     (Ok (left, [])) gone
 ;;
 

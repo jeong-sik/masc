@@ -197,13 +197,15 @@ let annotate messages = annotate_by Fun.id messages
    for it. [annotate] keeps one entry per message in list order, so an
    opener's place in [labelled] is its message number in [messages].
 
-   Building the value does the labelling once; each digest lookup encodes
-   and hashes one message.
+   Building the value does the labelling once. The first lookup of an atom's
+   digest encodes and hashes one message, and the value keeps the answer.
 
    [first_message] is the message number of the list's first message: 0 for
    a whole history, the base for a tail. Positions in [openers] count from
    the list's first message; every message number this module hands out or
    takes adds or removes [first_message]. *)
+module Atom_map = Map.Make (Int)
+
 type openings =
   { first_message : int
   ; message_count : int
@@ -214,6 +216,10 @@ type openings =
            message count (where a turn ended, where Memory read to, where a
            request starts) depend on whether the message there is pinned,
            opens an atom or joins one. *)
+  ; digests : string Atom_map.t Atomic.t
+        (* What [opening_digest] has answered. One request and its answer ask
+           for the same few atoms from many places, some of them in pool
+           jobs. *)
   }
 
 let openings_from ~first_message messages =
@@ -232,6 +238,7 @@ let openings_from ~first_message messages =
   ; atom_count
   ; openers = Large_array.of_list (List.rev openers_rev)
   ; labels = Large_array.of_list (List.map snd labelled)
+  ; digests = Atomic.make Atom_map.empty
   }
 ;;
 
@@ -248,12 +255,23 @@ let opening_message openings atom =
   else Some (snd openings.openers.(atom))
 ;;
 
+let rec keep_digest openings atom digest =
+  let kept = Atomic.get openings.digests in
+  if not (Atomic.compare_and_set openings.digests kept (Atom_map.add atom digest kept))
+  then keep_digest openings atom digest
+;;
+
 let opening_digest openings atom =
-  Option.map
-    (fun message ->
-       let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
-       Agent_core_sha256.hex encoded)
-    (opening_message openings atom)
+  match Atom_map.find_opt atom (Atomic.get openings.digests) with
+  | Some _ as kept -> kept
+  | None ->
+    Option.map
+      (fun message ->
+         let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
+         let digest = Agent_core_sha256.hex encoded in
+         keep_digest openings atom digest;
+         digest)
+      (opening_message openings atom)
 ;;
 
 let opening_witness openings atom =

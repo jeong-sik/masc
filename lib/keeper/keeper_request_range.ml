@@ -173,12 +173,26 @@ let accepted_front reader ~openings =
 let read reader messages =
   let ctx = reader.ctx
   and state = reader.state in
+  let working_ledger = !(state.ledger) in
   let openings, turn_context =
     Keeper_message_measurement.offload_model_input_cpu (fun () ->
-      ( Runtime_model_input_tail_window.openings_from
+      let openings =
+        Runtime_model_input_tail_window.openings_from
           ~first_message:(Keeper_turn_history.front_first_message ctx.turn.history_front)
           messages
-      , List.exists Runtime_model_input_tail_window.is_extra_context messages ))
+      in
+      (* Only for the digests of the two messages it reads, which [openings]
+         keeps: this request and its answer check the ledger against them on
+         the turn's own fiber. *)
+      Option.iter
+        (fun ledger ->
+           ignore
+             (Keeper_model_input_ledger.holds
+                ~digest_at:(Runtime_model_input_tail_window.opening_digest openings)
+                ledger
+              : bool))
+        working_ledger;
+      openings, List.exists Runtime_model_input_tail_window.is_extra_context messages)
   in
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   let continuity = Keeper_turn_continuity.input_continuity ctx.request_input in

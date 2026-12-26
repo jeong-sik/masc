@@ -1120,6 +1120,33 @@ let message_position =
     ( = )
 ;;
 
+(* The digest of an atom is worked out once for one value of [openings]: every
+   later answer is the first one's string, whichever domain asks. *)
+let test_an_opening_digest_is_worked_out_once () =
+  let openings = Window.openings_from ~first_message:tail_first_message numbered_tail in
+  let atoms = List.init (Window.openings_atom_count openings) Fun.id in
+  let answers () = List.map (Window.opening_digest openings) atoms in
+  let asked_together = List.init 3 (fun _ -> Domain.spawn answers) |> List.map Domain.join in
+  let fresh = List.map (Window.atom_opening_digest numbered_tail) atoms in
+  List.iter
+    (Alcotest.(check (list (option string))) "each domain is given the messages' digests" fresh)
+    asked_together;
+  let kept = answers () in
+  Alcotest.(check (list (option string))) "and so is a later question" fresh kept;
+  List.iter2
+    (fun first again ->
+       match first, again with
+       | Some first, Some again ->
+         Alcotest.(check bool) "a later answer is the kept string" true (first == again)
+       | None, _ | _, None -> Alcotest.fail "an atom of the list has no digest")
+    kept
+    (answers ());
+  Alcotest.(check (option string))
+    "an atom past the list has none"
+    None
+    (Window.opening_digest openings (List.length atoms))
+;;
+
 let test_a_message_count_on_a_tail_reads_the_whole_history_atom () =
   let whole = Window.openings numbered_history in
   let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
@@ -1341,6 +1368,8 @@ let () =
             test_exact_cut_when_no_quantized_cut_fits
         ; Alcotest.test_case "opening digest names the first message of each atom"
             `Quick test_opening_digest_names_the_first_message_of_each_atom
+        ; Alcotest.test_case "an opening digest is worked out once" `Quick
+            test_an_opening_digest_is_worked_out_once
         ; Alcotest.test_case "opening index counts atoms and defers encoding"
             `Quick test_opening_index_counts_atoms_and_defers_encoding
         ; Alcotest.test_case "dropping unsent reasoning widens the window"

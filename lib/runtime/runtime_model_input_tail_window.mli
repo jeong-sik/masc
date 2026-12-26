@@ -162,7 +162,9 @@ val opening_message : openings -> int -> Agent_core.Types.message option
     atom. *)
 
 val opening_digest : openings -> int -> string option
-(** {!atom_opening_digest} of the history [openings] was built from. *)
+(** {!atom_opening_digest} of the history [openings] was built from. The
+    first lookup of an atom encodes and hashes its message; later ones, on any
+    domain, are handed that answer. *)
 
 val opening_witness : openings -> int -> Model_input_front.Stored.witness option
 (** The message number of the message that opens atom [atom] — the count of

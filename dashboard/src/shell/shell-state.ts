@@ -389,6 +389,11 @@ export function toggleShortcutHelp(): void {
 
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
+  let pending: number | null = null
+  const readDisplay = () => {
+    pending = null
+    screenShortSide.value = readScreenShortSide()
+  }
   const onResize = () => {
     batch(() => {
       viewportWidth.value = window.innerWidth
@@ -396,10 +401,18 @@ export function installViewportListener(): () => void {
       // A window moved to another display takes that display's screen.
       screenShortSide.value = readScreenShortSide()
     })
+    // WebKit updates window.screen after delivering resize. Reconcile once at
+    // the rendering boundary, using the display itself even for a short window.
+    if (pending === null && typeof window.requestAnimationFrame === 'function') {
+      pending = window.requestAnimationFrame(readDisplay)
+    }
   }
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
-  return () => window.removeEventListener('resize', onResize)
+  return () => {
+    window.removeEventListener('resize', onResize)
+    if (pending !== null) window.cancelAnimationFrame(pending)
+  }
 }
 
 // ── Theme & Static High-Contrast Signals ────────────────────────────────

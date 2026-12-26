@@ -38,7 +38,7 @@ permissions: {}
 #
 # The layers of a native stack share one group. The worker resolves any
 # layer's request to the stack's top pull request and reads the whole stack
-# (top_pull and reservation_reads in scripts/review/approval-auto-merge.py),
+# (select_top and reservation_reads in scripts/review/approval-auto-merge.py),
 # so the requests of one stack are interchangeable and only the newest one
 # matters. Per layer, one push of the 84-layer stack #51256 left 83 requests
 # queued here and 91 worker runs behind them (2026-11-12T05:03Z), each worker

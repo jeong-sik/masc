@@ -12,6 +12,7 @@ import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
+import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { readPng } from './png.ts'
 import { readStyles, type Written } from './styles.ts'
 
@@ -35,7 +36,9 @@ export interface Seen {
   /** The lines of its words, each with what it stands on. */
   readonly lines: readonly Lettered[]
   readonly nodes: readonly Placed[]
+  /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
+  /** All that are on the picture. */
   readonly palette: readonly Patch[]
   readonly counts: Counts
   /** Held against what every drawing promises. */
@@ -158,13 +161,14 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
       const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
+      const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
       await page.run(hideLetters)
       const bare = await pixels()
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, frame), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      return { frame, whole, facts, lines, nodes, tally: own, palette, counts: countsOf(facts, patches(own), frame), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

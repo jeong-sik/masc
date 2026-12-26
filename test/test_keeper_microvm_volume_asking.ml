@@ -650,14 +650,18 @@ let test_a_copy_chosen_later_when_the_host_stops () =
     Alcotest.(check bool) "the service is not up" true (Result.is_error (choose_again machine)))
 ;;
 
+let interrupt_copy machine =
+  machine.stops <- true;
+  (match run_jobs machine with
+   | exception Eio.Cancel.Cancelled _ -> ()
+   | () -> Alcotest.fail "the server did not stop");
+  machine.stops <- false
+;;
+
 let test_an_interrupted_copy_waits_for_its_question_to_be_saved () =
   with_copy_chosen_later (fun machine ~copy ->
     let base_path = machine.base_path in
-    machine.stops <- true;
-    (match run_jobs machine with
-     | exception Eio.Cancel.Cancelled _ -> ()
-     | () -> Alcotest.fail "the server did not stop");
-    machine.stops <- false;
+    interrupt_copy machine;
     let log = Store.log_path ~base_path ~keeper_name in
     let saved = log ^ ".saved" in
     (* The list of questions has been read. Break the append while the room
@@ -689,6 +693,37 @@ let test_an_interrupted_copy_waits_for_its_question_to_be_saved () =
     Alcotest.(check string) "only one question was written" asked (open_ask machine).Ask.ask_id)
 ;;
 
+let test_an_answer_while_the_copy_marker_cannot_be_cleared () =
+  with_copy_chosen_later (fun machine ~copy ->
+    let base_path = machine.base_path in
+    interrupt_copy machine;
+    (* The notice can be saved but the volume record cannot. The last
+       committed record remains readable throughout. *)
+    let kept = Record.path ~base_path ~keeper_name ^ ".kept" in
+    Sys.remove kept;
+    Unix.mkdir kept 0o700;
+    refused "cannot clear the marker" ~prefix:"microvm_volume_unknown" (boot machine);
+    let answered = (open_ask machine).Ask.ask_id in
+    choose_other machine "copy";
+    Alcotest.(check (option string)) "the marker remains" (Some copy)
+      (record machine).Record.copying_to;
+    Alcotest.(check bool) "the unfinished volume remains" true (List.mem copy machine.volumes);
+    Unix.rmdir kept;
+    goes_on machine;
+    let replacement = (open_ask machine).Ask.ask_id in
+    Alcotest.(check bool) "a fresh decision is needed" false (String.equal answered replacement);
+    Alcotest.(check bool) "identifies the superseded answer" true
+      (Astring.String.is_infix ~affix:answered (context machine));
+    Alcotest.(check (option string)) "the marker was cleared" None
+      (record machine).Record.copying_to;
+    Alcotest.(check bool) "only the unfinished volume is gone" false (List.mem copy machine.volumes);
+    goes_on machine;
+    Alcotest.(check string) "the same decision stays open" replacement (open_ask machine).Ask.ask_id;
+    choose_other machine "start_empty";
+    starts_on "only the new choice takes effect" (own ~base_path) machine;
+    Alcotest.(check bool) "the original stays" true (List.mem legacy machine.volumes))
+;;
+
 let test_an_answer_that_does_not_apply () =
   with_machine (fun machine ->
     let own = own ~base_path:machine.base_path in
@@ -697,10 +732,11 @@ let test_an_answer_that_does_not_apply () =
     starts_on "an empty volume" own machine;
     machine.volumes <- own :: machine.volumes;
     ok (Record.note_in_use ~base_path:machine.base_path ~keeper_name ~created_at ~volume:own);
-    ignore (ok (choose_again machine) : string);
+    let answered = ok (choose_again machine) in
     choose_other machine "start_empty";
     ignore (ok (choose_again machine) : string);
-    says machine "아직 적용되지 않았고";
+    Alcotest.(check bool) "identifies the superseded answer" true
+      (Astring.String.is_infix ~affix:answered (context machine));
     starts_on "the answer before it is not used" own machine;
     choose_other machine ("use:" ^ legacy);
     machine.volumes <- [ own ];
@@ -769,6 +805,8 @@ let () =
             test_a_copy_chosen_later_when_the_host_stops
         ; Alcotest.test_case "an interrupted copy waits for its question to be saved" `Quick
             test_an_interrupted_copy_waits_for_its_question_to_be_saved
+        ; Alcotest.test_case "an answer while the copy marker cannot be cleared" `Quick
+            test_an_answer_while_the_copy_marker_cannot_be_cleared
         ; Alcotest.test_case "an answer that does not apply" `Quick
             test_an_answer_that_does_not_apply
         ; Alcotest.test_case "staying, and nothing to choose" `Quick

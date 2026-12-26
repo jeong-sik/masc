@@ -293,7 +293,7 @@ let write_ask ~base_path ~keeper_name ~ask_id ~failure ~context questions =
   let context =
     match failure with
     | None -> context
-    | Some detail -> context ^ "\n\n지난 답은 끝까지 되지 않았습니다: " ^ detail
+    | Some detail -> context ^ "\n\n" ^ detail
   in
   let* continuation = Keeper_continuation_channel.keeper ~keeper_name in
   let* ask =
@@ -345,18 +345,21 @@ let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~create
     | Some { number; ask_id = _; resolution = _ } -> number + 1
   in
   let ask_id = family ^ string_of_int number in
-  (* An answer that was carried out changed the family. *)
-  let not_applied =
-    match last, failure with
-    | Some { resolution = Ask.Answered_by { answers; _ }; _ }, None ->
-      (match Other.chosen ~offered:[] answers with
-       | Other.Chosen _ | Other.Not_offered_now -> true
-       | Other.Nothing_chosen -> false)
-    | Some { resolution = Ask.Answered_by _; _ }, Some _
-    | Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ }, (Some _ | None)
-    | None, (Some _ | None) -> false
-  in
   let* offered = Other.offered ~base_path ~keeper_name ~current ~listed record in
+  (* A failure can describe an earlier copy. The operator may already have
+     answered its notice while the copy marker could not be cleared. Only
+     the latest question in this family can take effect. *)
+  let superseded =
+    match last with
+    | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ } ->
+      (match Other.chosen ~offered answers with
+       | Other.Chosen _ | Other.Not_offered_now ->
+         Printf.sprintf
+           "\n\n앞 질문의 선택은 반영되지 않았습니다. 이 질문에서 다시 골라 주세요.\n앞 질문 번호 %s"
+           ask_id
+       | Other.Nothing_chosen -> "")
+    | Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ } | None -> ""
+  in
   let copying =
     if List.mem Other.Copy_it offered
     then
@@ -373,10 +376,7 @@ let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~create
         (Printf.sprintf
            "MASC가 보낸 질문입니다. %s는 답을 기다리지 않고 지금 볼륨으로 계속 일합니다. 답은 이 \
             Keeper의 샌드박스가 다음에 켜질 때 적용됩니다.%s"
-           keeper_name
-           (if not_applied
-            then "\n\n앞 질문의 답은 아직 적용되지 않았고, 이 질문이 올라와 쓰이지 않습니다."
-            else ""))
+           keeper_name superseded)
   in
   ask_id
 ;;

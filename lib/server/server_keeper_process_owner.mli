@@ -17,7 +17,8 @@ val stimulus_answer_of_wire : Wire.stimulus_outcome -> Keeper_stimulus_delivery.
 (** {1 The process's end} *)
 
 val run_command : base_path:string -> keeper_name:string -> Wire.owner_command -> Wire.owner_outcome
-val observation_to_wire : Own.observation -> pending_stimuli:int -> Wire.projection
+val observation_to_wire : 
+  Own.observation -> pending_stimuli:int -> questions:Yojson.Safe.t list -> Wire.projection
 
 val deliver :
   base_path:string ->

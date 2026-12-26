@@ -11,7 +11,7 @@ val run :
   Keeper_server_tool.resources ->
   config:Workspace.config ->
   keeper_name:string ->
-  Keeper_process_wire.server_call ->
+  Keeper_process_wire.tool_call ->
   Keeper_process_wire.call_answer
 (** The server's end. The Keeper is the one the connection belongs to, and its
     settings are those the server reads; what the turn says of itself is

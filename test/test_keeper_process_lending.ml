@@ -164,7 +164,8 @@ let play ~base_path ~keeper_name =
             | Pause_observed_turn _ | Pause_running_operation _ | Wake_operation_drain
             | Apply_meta _ )
         }
-    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Read_answer _ -> ()
+    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Read_answer _
+    | Answer_question _ -> ()
   in
   (* As a [masc] ends without its workspace. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -177,7 +178,7 @@ let play ~base_path ~keeper_name =
       { keeper_name
       ; pid = Unix.getpid ()
       ; projection =
-          Server_keeper_process_owner.observation_to_wire ~pending_stimuli:0
+          Server_keeper_process_owner.observation_to_wire ~pending_stimuli:0 ~questions:[]
             { phase = Running
             ; conditions = { Keeper_state_machine.default_conditions with fiber_alive = true }
             ; turn_in_flight = None

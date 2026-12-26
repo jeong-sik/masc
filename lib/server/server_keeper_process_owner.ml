@@ -437,7 +437,7 @@ let observation_to_wire
        ; meta_write_unsettled
        } :
         Own.observation)
-      ~pending_stimuli
+      ~pending_stimuli ~questions
   : Wire.projection
   =
   { phase = Keeper_state_machine.phase_to_string phase
@@ -475,6 +475,7 @@ let observation_to_wire
   ; chat_control_token
   ; meta_write_unsettled
   ; pending_stimuli
+  ; questions
   }
 ;;
 
@@ -486,6 +487,7 @@ let observation_of_wire
        ; chat_control_token
        ; meta_write_unsettled
        ; pending_stimuli = _
+       ; questions = _
        } :
         Wire.projection)
   =

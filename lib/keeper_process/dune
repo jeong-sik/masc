@@ -28,6 +28,12 @@
   ../server/server_keeper_process_board.ml
   ../server/server_keeper_process_tools.ml
   ../server/server_keeper_lending_codec.ml
+  ../keeper/keeper_approval_queue_wire.ml
+  ../keeper/keeper_tool_question.ml
+  ../keeper/keeper_tool_approval_mode.ml
+  ../keeper/keeper_approval_queue_result.ml
+  ../keeper/keeper_approval_queue_codec.ml
+  ../keeper_contract/keeper_approval_queue_rules_types.ml
   ../keeper_runtime/keeper_account_refusal.ml
   ../runtime/runtime_quota_window.ml
   ../runtime/runtime_acp_driver.ml

@@ -3,6 +3,7 @@ module Link = Server_keeper_process_link
 module Bootstrap = Server_runtime_bootstrap
 module Borrowing = Server_keeper_borrowing
 module Owner_wire = Server_keeper_process_owner
+module Questions = Server_keeper_process_questions
 
 (* What this process cannot go on without. The server starts another. *)
 exception Failed of string
@@ -81,6 +82,7 @@ let projection t : Wire.projection =
     ; meta_write_unsettled
     }
     ~pending_stimuli:(Keeper_event_queue.length pending)
+    ~questions:(Questions.open_now ~base_path:t.base_path ~keeper_name:t.keeper_name)
 ;;
 
 (* A turn that was interrupted in a call leaves the call without a result. The
@@ -166,28 +168,33 @@ let take_delivery t = function
 
 (* {1 What the Keeper asks the server} *)
 
-let install_server_tools link =
+let install_server_tools link ~base_path =
   Board_dispatch.hold_elsewhere ();
   let other_answer = "the server answered another question" in
   Keeper_board_reads.install
     (Server_keeper_process_board.reads (fun question ->
        match Link.read link (Board question) with
        | Board_answer answer -> answer
-       | Memory_answer _ -> Read_failed other_answer));
+       | Memory_answer _ | Approval_answer _ | Approval_refused _ | Question_kept ->
+         Read_failed other_answer));
   Keeper_memory_writers.ask_the_server
     { prepare_view = (fun _ -> Link.say link Memory_asked_soon)
     ; view =
         (fun _ ->
           match Link.read link Memory with
           | Memory_answer answer -> Server_keeper_process_memory.view_of_wire answer
-          | Board_answer _ -> Error (`Stopped (Librarian_store.Raised { detail = other_answer })))
+          | Board_answer _ | Approval_answer _ | Approval_refused _ | Question_kept ->
+            Error (`Stopped (Librarian_store.Raised { detail = other_answer })))
     ; turn_closed = (fun _ -> Link.say link Memory_turn_closed)
     };
+  Keeper_approval_queue_asking.hold_elsewhere ~base_path
+    (Server_keeper_process_approvals.ask link);
+  Questions.ask_the_server link;
   Keeper_server_tool.ask_the_server { settled = Link.journal_holds_answer link }
     (fun ~invocation call tool ~args ->
-    Server_keeper_process_tools.call_to_wire call tool ~args
-    |> Link.ask link ~invocation
-    |> Server_keeper_process_tools.execution_of_answer)
+       Server_keeper_process_tools.call_to_wire call tool ~args
+       |> Link.ask link ~invocation
+       |> Server_keeper_process_tools.execution_of_answer)
 ;;
 
 (* Tasks, Goals, schedules, plans and the other Keepers' records are written by
@@ -327,6 +334,7 @@ let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
         |> required ~what:"the turns of the last process"
              Keeper_owner_registry.install_error_to_string
         : int));
+  ignore (Keeper_gate_cable.install Patchbay_tool_gate.host : unit -> unit);
   let turn_events = Agent_core.Event_bus.create () in
   let masc_events = Agent_core.Event_bus.create () in
   Keeper_keepalive.set_bus turn_events;
@@ -362,6 +370,13 @@ type standing =
   ; known : unit Eio.Promise.t
   ; tell : unit Eio.Promise.u
   }
+
+let take_approval_mode ~keeper_name mode =
+  match Keeper_tool_approval_mode.mode_of_string mode with
+  | Some mode ->
+    Keeper_tool_approval_mode.told (Keeper_tool_approval_mode.shared ()) ~keeper_name mode
+  | None -> fail "%S is no tool approval mode" mode
+;;
 
 let about_to_wire : Sse.About.t -> Wire.about = function
   | Workspace -> Workspace
@@ -452,12 +467,18 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     Borrowing.install ~sw ~say:(fun message -> Link.say_after_hello link (Lending message))
   in
   let receive : Wire.to_keeper -> unit = function
-    | Standing { person_runtimes } ->
+    | Standing { person_runtimes; tool_approval_mode } ->
       Atomic.set standing.person_runtimes (runtime_ids person_runtimes);
+      take_approval_mode ~keeper_name tool_approval_mode;
       ignore (Eio.Promise.try_resolve standing.tell () : bool)
     | Deliver_stimulus { request; admission; stimulus } ->
       Eio.Stream.add deliveries (Stimulus { request; admission; stimulus })
     | Command_owner { request; command } -> Eio.Stream.add deliveries (Command { request; command })
+    (* Who may answer can take reading, and other messages do not wait for it. *)
+    | Answer_question { request; answer } ->
+      Eio.Fiber.fork ~sw (fun () ->
+        let settlement = Questions.settle ~base_path ~keeper_name answer in
+        Link.say link (Question_settled { request; settlement }))
     | Wake -> Eio.Stream.add deliveries Wake_up
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
     | Read_answer { read_id; answer } -> Link.was_read link ~read_id answer
@@ -476,7 +497,7 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     watch_for_removal ~clock:(Eio.Stdenv.clock env) end_if_removed);
   Eio.Promise.await standing.known;
   publish_access ~base_path ~keeper_name standing.person_runtimes;
-  install_server_tools link;
+  install_server_tools link ~base_path;
   let entry = start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing in
   let t =
     { base_path

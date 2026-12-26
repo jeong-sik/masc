@@ -162,6 +162,7 @@
 
 (include stanzas/test_keeper_process.inc)
 (include stanzas/test_keeper_process_lending.inc)
+(include stanzas/test_keeper_process_server_work.inc)
 (include stanzas/test_keeper_lending.inc)
 (include stanzas/test_keeper_account_lending.inc)
 (include stanzas/test_runtime_shared_standing.inc)
@@ -2276,6 +2277,12 @@
  (name process_test_workspace)
  (modules process_test_workspace)
  (libraries unix))
+
+(library
+ (name keeper_process_fixture)
+ (modules keeper_process_fixture)
+ (libraries masc masc_test_deps masc.server masc.keeper_process exact_output_fixture
+  process_test_workspace eio_main unix))
 
 ; No client-side gate stands between the composed request and the peer: a
 ; large body reaches the real HTTP peer, and only the peer's refusal moves the

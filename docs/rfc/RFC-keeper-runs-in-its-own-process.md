@@ -79,8 +79,8 @@ Keeper 는 한 번에 한 프로세스만 쥔다. 서버는 자기가 쥔 Owner 
 
 `lib/keeper_process/keeper_process_wire.ml` 에 닫힌 variant 로 적는다. 접속하면 양쪽이 digest 를 먼저 비교한다. digest 는 이 파일과, 메시지에 JSON 으로 실리는 값을 읽고 쓰는 파일들로 만든다. 목록은 `lib/keeper_process/dune` 에 있다. 다르면 메시지를 하나도 해석하지 않는다. 버전 번호와 옛 형식을 읽는 코드는 없다.
 
-- 서버 → Keeper: `Standing`(사람 Runtime 목록. 첫 메시지), `Deliver_stimulus`, `Command_owner`(채팅 작업 넣기·고치기·취소·순서, 턴 멈추기, 일시 정지와 재개), `Wake`, `Call_answer`, `Board_answer`, `Lending`, `Stop`
-- Keeper → 서버: `Hello`, `Stimulus_answer`, `Owner_answer`, `Projection`(phase, 도는 턴, 큐, 채팅 제어 token), `Meta_committed`, `Chat_frame`(실시간 채팅), `Broadcast`(SSE), `Call_server`, `Read_board`, `Call_settled`, `Lending`
+- 서버 → Keeper: `Standing`(사람 Runtime 목록과 이 Keeper 의 승인 방식. 첫 메시지. 바뀌면 다시 보낸다), `Deliver_stimulus`, `Command_owner`(채팅 작업 넣기·고치기·취소·순서, 턴 멈추기, 일시 정지와 재개), `Wake`, `Call_answer`, `Read_answer`, `Answer_question`(사람이 고른 답), `Lending`, `Stop`
+- Keeper → 서버: `Hello`, `Stimulus_answer`, `Owner_answer`, `Projection`(phase, 도는 턴, 큐, 채팅 제어 token, 답을 기다리는 질문), `Meta_committed`, `Chat_frame`(실시간 채팅), `Broadcast`(SSE), `Call_server`, `Read`, `Call_settled`, `Question_settled`, `Lending`
 
 접속이 끊기면 양쪽이 답을 못 받은 요청을 새 접속에서 다시 보낸다. 다시 보내도 되는 까닭은 받는 쪽마다 다르다.
 
@@ -88,7 +88,7 @@ Keeper 는 한 번에 한 프로세스만 쥔다. 서버는 자기가 쥔 Owner 
 - 취소, 순서 바꾸기, 턴 멈추기는 다시 보내지 않는다. 답을 받기 전에 프로세스가 죽으면 부른 쪽에 실패로 알린다. 리뷰 판정 자극도 그렇다. 보내는 쪽이 backlog 잠금을 쥐고 기다리다가 스스로 다시 보낸다.
 - Tool 호출의 이름 `call_id` 는 실행 기록(journal)에서 온다. 실행 번호와 그 안에서 호출이 놓인 자리다. 그래서 다음 프로세스도 같은 호출을 같은 이름으로 부른다. 서버는 실행하기 전에 「시작」을, 끝난 뒤에 답을 적는다. 같은 이름이 다시 오면 적힌 답을 준다. 「시작」만 있고 도는 호출이 없으면 `Outcome_unknown` 을 준다. 다시 실행하지 않는다. 기록이 없으면 실행한 적이 없으므로 실행한다.
 - 프로세스는 결과가 실행 기록에 남은 뒤에 `Call_settled` 를 보내고, 서버는 그 호출의 기록을 지운다. 턴이 중단되어 결과가 남지 않은 호출은, 그 턴을 이어 갈 것이 아니면 턴이 끝날 때 `Call_settled` 를 보낸다. 새 프로세스를 띄우기 전에는 이어 갈 실행의 기록만 남긴다. 실행 기록에 자리가 없는 호출(셸 한 줄 안의 `masc` 단계)은 그 프로세스만의 이름을 쓰고, 다음 프로세스가 다시 부르지 않는다.
-- Board 읽기는 여러 번 해도 같아서 기록하지 않는다.
+- 읽기는 여러 번 해도 같아서 기록하지 않는다.
 
 누구의 요청인지는 서버가 어느 Keeper 의 소켓에 접속했는지로 정한다. 메시지에는 부른 Keeper 가 없고, Board Tool 의 인자에 적힌 작성자는 서버가 덮어쓴다.
 
@@ -96,7 +96,22 @@ Keeper 는 한 번에 한 프로세스만 쥔다. 서버는 자기가 쥔 Owner 
 
 Keeper 프로세스는 Board 저장소를 열지 않는다. 열면 글을 모두 메모리에 한 번 더 올리고 서버가 쓸 잠금을 잡는다. 여는 코드가 남아 있으면 `Board_held_elsewhere` 예외로 드러난다.
 
-### 4.1 빌려주는 것
+Task, Goal, 일정, 계획, 공용 Memory 를 고치는 Tool 도 서버가 실행한다. 그래서 파일을 쓰는 프로세스가 하나이고 작업 공간 hook 도 서버에서 울린다. Keeper 프로세스는 시작할 때 `Backend.FileSystem.write_elsewhere` 로 공용 저장소의 쓰기를 닫는다. 남겨 둔 코드가 쓰려 하면 예외로 드러난다. 질문 기록(ask store)과 한 줄씩 덧붙이는 로그는 자식이 직접 쓴다. 앞은 파일 잠금으로, 뒤는 `O_APPEND` 한 번 쓰기로 섞이지 않는다.
+
+### 4.1 승인
+
+승인을 기다리는 것은 두 가지다.
+
+| 무엇을 기다리나 | 어디에 있나 | 프로세스가 죽으면 | 서버가 바뀌면 |
+|---|---|---|---|
+| Gate 요청. 턴은 끝나고 승인 뒤에 host 가 실행한다 | 서버의 승인 저장소(파일). 자식은 `Call_server` 로 넣고 읽고 쓴다 | 그대로 있다 | 파일에서 읽는다 |
+| Tool 질문. 턴이 멈춰서 기다린다 | 기다리는 Keeper 프로세스. 서버는 `Projection` 으로 받아 보여 준다 | 이어받은 프로세스가 같은 호출을 다시 묻는다 | 같은 프로세스가 계속 기다리고, 새 서버가 받아 보여 준다 |
+
+Tool 질문의 답은 서버가 `Answer_question` 으로 보내고, 프로세스가 `Question_settled` 로 답이 쓰였는지 알린다. 여러 사람이 답해도 하나만 쓰인다. 고르는 곳이 기다리는 프로세스 하나이기 때문이다.
+
+프로세스가 죽고 다음 프로세스가 다시 물을 때까지는 질문이 목록에 없다. 그동안 온 답은 서버의 늦은 답 저장소(`Keeper_late_approval`)에 남고, 똑같은 호출이 한 번 가져다 쓴다. 다시 물으면 앞 질문은 거둔다. 앞 질문에 답해도 쓰이지 않는다.
+
+### 4.2 빌려주는 것
 
 기계에 하나여야 하는 것은 서버가 센다. provider 허가, 공식 클라이언트 자리, 계정 하나에 한 번인 호출이다. Keeper 프로세스는 `Lending` 메시지로 빌린다. 메시지는 `keeper_process_lending_wire.ml` 에 있다. 순서는 서버 안에서 부를 때와 같다(Priority, Standard, Background. 같은 급은 온 순서). 자식이 직접 세려 하면 `Slots_held_elsewhere` 예외로 드러난다.
 
@@ -144,17 +159,16 @@ Keeper 프로세스는 Board 저장소를 열지 않는다. 열면 글을 모두
 ## 6. 단계
 
 1. 프로세스, lease, wire, Board 읽기와 Tool 호출. ← 이 스택
-2. 계정·provider 허가를 서버가 빌려준다(§4.1). ← 이 스택
+2. 계정·provider 허가를 서버가 빌려준다(§4.2). ← 이 스택
 3. 서버가 Agent API Keeper 를 프로세스로만 띄운다. 자극, Owner 명령, 상태, 실시간 채팅이 메시지로 오간다. ← 이 스택
 4. 아래에 적은 것을 메시지로 옮긴다.
 5. §3.2 의 레인을 옮기고, 서버 안에서 돌리던 경로를 지운다.
 
 3단계에서 프로세스로 도는 Keeper 에 아직 안 되는 것:
 
-- 승인. 서버의 승인 목록에 자식의 요청이 나타나지 않는다. Keeper 별 승인 방식(`tool-approval-mode`)도 자식에 닿지 않는다.
+- 권한 기록이 있어야 풀리는 승인. 자식은 권한 기록을 열지 않으므로 누가 관리자인지 모른다. Slack 에서 시작한 Tool 질문은 거절되고, 바깥 글을 읽은 턴의 리뷰는 승인할 사람을 찾지 못한다. 사람 patch 의 tool cable 과 그룹 조건이 붙은 cable 은 닫혀 있다.
 - 턴 미리보기. 채팅 글은 실시간으로 나오지만, `keeperTurns.preview` 는 비어 있다.
 - runtime.toml, Keeper TOML, Skill 변경은 도는 프로세스에 닿지 않는다. 프로세스를 다시 띄워야 읽는다.
-- Task Tool 은 자식이 공용 파일에 직접 쓴다. 파일 잠금으로만 지킨다.
 - 커넥터가 「턴 옆에서 갈래로 답할까」를 물으면 큐에서 차례를 기다린다. 대화 하나의 작업을 한꺼번에 멈추는 명령은 거절한다.
 - 볼륨 감시와 정리 작업은 프로세스로 도는 Keeper 를 건너뛴다.
 - 종료를 받은 순간에 새로 시작한 턴은 종료 기록에 「도는 턴 없음」으로 남을 수 있다. 상태를 메시지로 받아서 조금 늦기 때문이다.

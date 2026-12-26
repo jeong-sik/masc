@@ -216,16 +216,53 @@ type gate_context =
 
 (** What the server does for a Keeper process. The Keeper is the one the
     connection belongs to, so a call never names it. *)
+type tool_call =
+  { descriptor_id : string
+  ; args : Yojson.Safe.t
+  ; turn_ref : string option
+  ; continuation_channel : Yojson.Safe.t option
+  ; result_projection : result_projection
+  ; gate_context : gate_context option
+  ; gate_grant : gate_grant option
+  }
+[@@deriving yojson]
+
 type server_call =
-  | Keeper_tool of
-      { descriptor_id : string
-      ; args : Yojson.Safe.t
-      ; turn_ref : string option
-      ; continuation_channel : Yojson.Safe.t option
-      ; result_projection : result_projection
-      ; gate_context : gate_context option
-      ; gate_grant : gate_grant option
-      }
+  | Keeper_tool of tool_call
+  | Spend_approval of Yojson.Safe.t
+      (** The one question to the approval queue that is not harmless to ask twice. *)
+  | Take_late_approval of Yojson.Safe.t
+      (** The answer a person gave after the wait about the same call was over.
+          It is a {!late_answer} or null, and it is given out once. *)
+[@@deriving yojson]
+
+type decision =
+  | Approve
+  | Deny
+[@@deriving yojson]
+
+type late_answer =
+  { decision : decision
+  ; reviewer : Yojson.Safe.t option
+  }
+[@@deriving yojson]
+
+(** A person's answer to a question that a Tool call of a chat turn asks. *)
+type answer =
+  { tool_call_id : string
+  ; approval_id : string
+  ; decision : decision
+  ; reviewer : Yojson.Safe.t option
+  }
+[@@deriving yojson]
+
+type question_settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Review_pending
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
 [@@deriving yojson]
 
 type call_answer =
@@ -313,11 +350,20 @@ type memory_answer =
 type server_read =
   | Board of board_read
   | Memory  (** How far this Keeper's turns are read, and what it was doing. *)
+  | Approval of Yojson.Safe.t
+      (** A question to the approval queue. One that writes finds what an earlier
+          send of it wrote. *)
+  | Question_timed_out of Yojson.Safe.t
+      (** Nobody answered in time. An answer that still comes is kept for the
+          same call made again. *)
 [@@deriving yojson]
 
 type read_answer =
   | Board_answer of board_answer
   | Memory_answer of memory_answer
+  | Approval_answer of Yojson.Safe.t
+  | Approval_refused of string
+  | Question_kept
 [@@deriving yojson]
 
 type turn_lane =
@@ -355,6 +401,7 @@ type projection =
   ; chat_control_token : string
   ; meta_write_unsettled : bool
   ; pending_stimuli : int
+  ; questions : Yojson.Safe.t list  (** What its Tool calls wait to be told. *)
   }
 
 and conditions =
@@ -375,11 +422,14 @@ type about =
 [@@deriving yojson]
 
 type to_keeper =
-  | Standing of { person_runtimes : string list }
-      (** What the server's authorization log says that this process does not
-          read for itself: the Runtimes made for a person. The first message of
-          a connection, and sent again when the list changes. The Keeper starts
-          on the first one. *)
+  | Standing of
+      { person_runtimes : string list
+      ; tool_approval_mode : string
+      }
+      (** What the server holds that this process does not read for itself: the
+          Runtimes made for a person, and whether a chat turn of the Keeper asks
+          before its Tool calls. The first message of a connection, and sent
+          again when either changes. The Keeper starts on the first one. *)
   | Deliver_stimulus of
       { request : request_id
       ; admission : stimulus_admission
@@ -388,6 +438,10 @@ type to_keeper =
   | Command_owner of
       { request : request_id
       ; command : owner_command
+      }
+  | Answer_question of
+      { request : request_id
+      ; answer : answer
       }
   | Wake  (** Look at the queue now. *)
   | Call_answer of
@@ -422,6 +476,10 @@ type to_server =
   | Owner_answer of
       { request : request_id
       ; outcome : owner_outcome
+      }
+  | Question_settled of
+      { request : request_id
+      ; settlement : question_settlement
       }
   | Projection of projection
   | Meta_committed  (** The Keeper's meta file changed. *)

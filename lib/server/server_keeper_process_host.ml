@@ -8,6 +8,9 @@ module Socket = Server_keeper_process_socket
 module Calls = Server_keeper_process_calls
 module Tools = Server_keeper_process_tools
 module Memory = Server_keeper_process_memory
+module Questions = Server_keeper_process_questions
+module Registry = Keeper_tool_approval_registry
+module Approval_mode = Keeper_tool_approval_mode
 module Lending = Server_keeper_lending
 
 type request =
@@ -19,6 +22,10 @@ type request =
   | Command of
       { command : Wire.owner_command
       ; answer : Wire.owner_outcome option Eio.Promise.u
+      }
+  | Settlement of
+      { asked : Wire.answer
+      ; settled : Wire.question_settlement Eio.Promise.u
       }
 
 module Requests = Map.Make (Int)
@@ -65,6 +72,7 @@ type t =
   ; mutable channel : (Wire.to_keeper, Wire.to_server) Channel.t option
   ; mutable pid : int option
   ; mutable observation : Own.observation option
+  ; mutable questions : Keeper_tool_question.t list
   ; observed : Own.observation -> unit
   ; meta_committed : unit -> unit
   ; mutable wake_missed : bool  (** One came while no process was spoken to. *)
@@ -96,6 +104,7 @@ let say t message = Option.iter (fun channel -> Channel.send channel message) t.
 let message_of_request request : request -> Wire.to_keeper = function
   | Stimulus { admission; stimulus; answer = _ } -> Deliver_stimulus { request; admission; stimulus }
   | Command { command; answer = _ } -> Command_owner { request; command }
+  | Settlement { asked; settled = _ } -> Answer_question { request; answer = asked }
 ;;
 
 let resolve promise value = ignore (Eio.Promise.try_resolve promise value : bool)
@@ -122,7 +131,9 @@ let keep_or_refuse (request : request) =
           | Wake_operation_drain | Take_tool_results
           | Apply_meta (Pause _ | Resume _) )
       ; answer = _
-      } -> true
+      }
+  (* The process may be there still. Once it has ended, {!process_ended} says so. *)
+  | Settlement _ -> true
   | Stimulus { admission = Verdict; answer; stimulus = _ } ->
     resolve answer (Some (Keeper_stimulus_delivery.Storage_error away));
     false
@@ -143,7 +154,8 @@ let refuse_all t =
   Requests.iter
     (fun _ -> function
        | Stimulus { answer; _ } -> resolve answer None
-       | Command { answer; _ } -> resolve answer None)
+       | Command { answer; _ } -> resolve answer None
+       | Settlement { settled; _ } -> resolve settled Wire.No_waiter)
     t.requests;
   t.requests <- Requests.empty
 ;;
@@ -182,6 +194,66 @@ let command : type a. t -> a Own.command -> (a, Own.refusal) result =
      | Some outcome -> Owner_wire.answer_of_wire command outcome)
 ;;
 
+(* {1 Questions of its Tool calls} *)
+
+let settle_question t ~reviewer ~tool_call_id ~approval_id decision =
+  let settlement, settled = Eio.Promise.create () in
+  let asked : Wire.answer =
+    { tool_call_id
+    ; approval_id
+    ; decision = Questions.decision_to_wire decision
+    ; reviewer = Option.map Outside_text_writer.identity_to_json reviewer
+    }
+  in
+  ask t (Settlement { asked; settled });
+  Questions.settlement_of_wire (Eio.Promise.await settlement)
+;;
+
+let questions_changed t = Keeper_tool_approval_broadcast.waits_changed ~keeper_name:t.keeper_name
+
+let take_questions t questions =
+  let approval_id (question : Keeper_tool_question.t) = question.ask.approval_id in
+  let held question =
+    List.exists
+      (fun earlier -> String.equal (approval_id earlier) (approval_id question))
+      t.questions
+  in
+  let fresh = List.filter (fun question -> not (held question)) questions in
+  let changed = fresh <> [] || List.compare_lengths questions t.questions <> 0 in
+  t.questions <- questions;
+  List.iter (Questions.asked ~base_path:(base_path t) ~keeper_name:t.keeper_name) fresh;
+  if changed then questions_changed t
+;;
+
+(* The process that asked has ended and its next one asks again. An answer given
+   in between is kept for that. One that was on its way when the process ended may
+   have been taken, so its question is not kept: being asked twice does less harm
+   than one answer used twice. *)
+let process_ended t =
+  let on_the_way =
+    Requests.fold
+      (fun _ request on_the_way ->
+         match request with
+         | Settlement { asked; settled = _ } -> asked.approval_id :: on_the_way
+         | Stimulus _ | Command _ -> on_the_way)
+      t.requests []
+  in
+  List.iter
+    (fun ({ ask; pending = _ } : Keeper_tool_question.t) ->
+       if not (List.mem ask.approval_id on_the_way)
+       then Questions.keep ~base_path:(base_path t) ~keeper_name:t.keeper_name ask)
+    t.questions;
+  take_questions t [];
+  t.requests <-
+    Requests.filter
+      (fun _ -> function
+         | Settlement { settled; asked = _ } ->
+           resolve settled Wire.No_waiter;
+           false
+         | Stimulus _ | Command _ -> true)
+      t.requests
+;;
+
 let take_answer t id outcome =
   match Requests.find_opt id t.requests, outcome with
   | Some (Stimulus { answer; _ }), `Stimulus outcome ->
@@ -200,7 +272,19 @@ let take_answer t id outcome =
          ( Operation_rejected _ | Owner_store_unavailable _ | Owner_store_fenced _
          | Not_taken _ )
      | Done _ -> answered ())
-  | (Some (Stimulus _ | Command _) | None), (`Stimulus _ | `Command _) ->
+  | Some (Settlement { settled; asked }), `Settlement outcome ->
+    t.requests <- Requests.remove id t.requests;
+    (match (outcome : Wire.question_settlement) with
+     | Settled | Question_obsolete ->
+       take_questions t
+         (List.filter
+            (fun (question : Keeper_tool_question.t) ->
+               not (String.equal question.ask.approval_id asked.approval_id))
+            t.questions)
+     | Reviewer_unauthorized | Review_pending | Claim_lost | No_waiter -> ());
+    resolve settled outcome
+  | ( (Some (Stimulus _ | Command _ | Settlement _) | None)
+    , (`Stimulus _ | `Command _ | `Settlement _) ) ->
     Log.Server.warn "keeper process %s: an answer to request %d, which is not waiting"
       t.keeper_name id
 ;;
@@ -226,7 +310,14 @@ let tool_resources t ~sw : Keeper_server_tool.resources =
 let answer_call t ~sw ~calls ~call_id call =
   let answer =
     match
-      Tools.run (tool_resources t ~sw) ~config:t.config ~keeper_name:t.keeper_name call
+      match (call : Wire.server_call) with
+      | Keeper_tool call ->
+        Tools.run (tool_resources t ~sw) ~config:t.config ~keeper_name:t.keeper_name call
+      | Spend_approval question ->
+        Server_keeper_process_approvals.spend ~base_path:(base_path t)
+          ~keeper_name:t.keeper_name question
+      | Take_late_approval call ->
+        Questions.take ~base_path:(base_path t) ~keeper_name:t.keeper_name call
     with
     | answer -> answer
     (* A call the server is stopping under stays recorded as started, which is
@@ -281,9 +372,15 @@ let operator_standing t =
 (* Ends only when the Keeper is no longer the operator's, and says why. *)
 let tell_standing t channel =
   let changed = Eio.Stream.create 1 in
-  let unsubscribe =
-    Authz_zone.subscribe (fun (_ : Authz_zone.publication) ->
-      if Eio.Stream.is_empty changed then Eio.Stream.add changed ())
+  let note_change () = if Eio.Stream.is_empty changed then Eio.Stream.add changed () in
+  let modes = Approval_mode.shared () in
+  let unsubscribe_accounts =
+    Authz_zone.subscribe (fun (_ : Authz_zone.publication) -> note_change ())
+  in
+  let unsubscribe_modes = Approval_mode.subscribe modes note_change in
+  let unsubscribe () =
+    unsubscribe_accounts ();
+    unsubscribe_modes ()
   in
   Fun.protect ~finally:unsubscribe (fun () ->
     let rec loop told =
@@ -296,10 +393,15 @@ let tell_standing t channel =
       | Operators ->
         let told =
           match person_runtimes () with
-          | Ok person_runtimes when told = Some person_runtimes -> told
           | Ok person_runtimes ->
-            Channel.send channel (Wire.Standing { person_runtimes });
-            Some person_runtimes
+            let tool_approval_mode =
+              Approval_mode.mode_to_string
+                (Approval_mode.resolve modes ~keeper_name:t.keeper_name)
+            in
+            let standing = person_runtimes, tool_approval_mode in
+            if told <> Some standing
+            then Channel.send channel (Wire.Standing { person_runtimes; tool_approval_mode });
+            Some standing
           | Error detail ->
             Log.Server.warn "keeper process %s: people's Runtimes not read: %s" t.keeper_name
               detail;
@@ -311,12 +413,15 @@ let tell_standing t channel =
     loop None)
 ;;
 
-let take_projection t projection =
+let take_projection t (projection : Wire.projection) =
   match Owner_wire.observation_of_wire projection with
   | Error detail -> failed t (Not_understood ("what it says of itself: " ^ detail))
   | Ok observation ->
     t.observation <- Some observation;
-    t.observed observation
+    t.observed observation;
+    (match Questions.of_wire projection.questions with
+     | Ok questions -> take_questions t questions
+     | Error detail -> failed t (Not_understood ("what its Tool calls ask: " ^ detail)))
 ;;
 
 let show_chat_frame t ~operation_id ~position frame =
@@ -365,6 +470,7 @@ let take_message t ~sw ~calls channel : Wire.to_server -> unit = function
   | Broadcast { about; event } -> broadcast t ~about event
   | Stimulus_answer { request; outcome } -> take_answer t request (`Stimulus outcome)
   | Owner_answer { request; outcome } -> take_answer t request (`Command outcome)
+  | Question_settled { request; settlement } -> take_answer t request (`Settlement settlement)
   | Call_server { call_id; call } -> take_call t ~sw ~calls ~call_id call
   | Read { read_id; read } ->
     Eio.Fiber.fork ~sw (fun () ->
@@ -379,6 +485,11 @@ let take_message t ~sw ~calls channel : Wire.to_server -> unit = function
                (Option.fold ~none:(Error `No_writer) ~some:(fun writers ->
                   writers.Keeper_memory_writers.view t.keeper_name)
                   (memory_writers t)))
+        | Approval question ->
+          Server_keeper_process_approvals.read ~base_path:(base_path t)
+            ~keeper_name:t.keeper_name question
+        | Question_timed_out ask ->
+          Questions.timed_out ~base_path:(base_path t) ~keeper_name:t.keeper_name ask
       in
       (* Another connection can be another process's, with numbers of its own. *)
       match t.channel with
@@ -598,6 +709,7 @@ let supervise t ~server ~sw ~clock ~net =
     | Taken lease ->
       (* The process that held it has ended. *)
       Lending.ended t.borrower;
+      process_ended t;
       let next =
         Fun.protect
           ~finally:(fun () -> Lease.drop lease)
@@ -662,6 +774,7 @@ let create ~executable ~config ~lending ~publication_recovery_provider ~keeper_n
   ; channel = None
   ; pid = None
   ; observation = None
+  ; questions = []
   ; observed
   ; meta_committed
   ; wake_missed = false
@@ -678,8 +791,21 @@ let create ~executable ~config ~lending ~publication_recovery_provider ~keeper_n
 
 let start t ~sw ~clock ~net =
   Fact_cell.another_process_writes ();
+  let shown : Registry.elsewhere =
+    { questions =
+        (fun () ->
+           List.map (fun ({ pending; ask = _ } : Keeper_tool_question.t) -> pending) t.questions)
+    ; settle = settle_question t
+    }
+  in
+  let no_longer_shown =
+    Registry.ask_elsewhere (Registry.shared ()) ~base_path:(base_path t)
+      ~keeper_name:t.keeper_name shown
+  in
   Eio.Fiber.fork_daemon ~sw (fun () ->
-    let ending = persist t ~server:sw ~clock ~net in
+    let ending =
+      Fun.protect ~finally:no_longer_shown (fun () -> persist t ~server:sw ~clock ~net)
+    in
     Eio.Promise.resolve t.finish ending;
     refuse_all t;
     `Stop_daemon)

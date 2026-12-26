@@ -474,10 +474,23 @@ type page =
   ; unreadable : V.unreadable_request list
   }
 
-let page_of_view ~task_id ~limit ~offset ({ rows; read; awaiting } : view_read) : page =
+(* The store lists a request from the row it keeps while the request's file is
+   the version it read, so a store nobody wrote to lists the very same rows,
+   and their order is the one the last page worked out. *)
+let last_sorted_store : (listed list * listed list) option Atomic.t = Atomic.make None
+
+let sorted_store rows =
+  match Atomic.get last_sorted_store with
+  | Some (before, sorted) when List.equal ( == ) before rows -> sorted
+  | Some _ | None ->
+    let sorted = sort_desc rows in
+    Atomic.set last_sorted_store (Some (rows, sorted));
+    sorted
+
+let page_of_view ~sort ~task_id ~limit ~offset ({ rows; read; awaiting } : view_read) : page =
   let limit = clamp_limit limit in
   let offset = clamp_offset offset in
-  let sorted = sort_desc (filter_by_task_id rows task_id) in
+  let sorted = filter_by_task_id (sort rows) task_id in
   let total = List.length sorted in
   let shown = sorted |> List.drop offset |> List.take limit in
   { total
@@ -493,12 +506,13 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
   let view = match view with Some v -> v | None -> All_requests in
   Result.map
     (fun read ->
-      let page () = page_of_view ~task_id ~limit ~offset read in
+      let page sort () = page_of_view ~sort ~task_id ~limit ~offset read in
       match view with
       | All_requests ->
-        (* Every page sorts the whole store. *)
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ page
-      | Awaiting_operator _ -> page ())
+        (* A page compares every row with the last page's, and sorts them all
+           when a request was stored since. *)
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (page sorted_store)
+      | Awaiting_operator _ -> page sort_desc ())
     (read_view ~base_path view)
 
 type question =

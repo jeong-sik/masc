@@ -61,6 +61,10 @@ grep -rn --include='*.toml' 'keeper_tasks_audit' "$BASE/.masc/config"
 
 `scripts/run-local.sh`의 `--bootstrap-keepers`는 없어졌습니다. 쓰던 스크립트에서 뺍니다.
 
+**`masc-stdio`를 쓰면 `runtime.toml`의 `[shutdown]`을 봅니다** (#63223). 이제 `masc-stdio`도 이 값을 따릅니다. 정리는
+`cleanup_timeout_sec`까지, 종료 전체는 `force_timeout_sec`까지 기다립니다. 전에는 정리를 늘 10초까지 기다리고 전체
+한도가 없었습니다. 두 칸에 쓸 수 없는 값이 있으면 HTTP 서버처럼 켜지지 않습니다.
+
 ## 환경 변수로 정하던 설정 열네 개
 
 0.91.0은 아래 설정을 `runtime.toml`과 환경 변수 두 곳에서 받았고, 환경 변수가 이겼습니다. 0.92.0은
@@ -193,12 +197,17 @@ Task를 맡을 수 없기 때문입니다.
   [저장한 exact 요청](DURABLE-STORE-HARD-CUT.md#lane-add-on-exact-requests)의 설명대로 `fresh state:`가
   가리킨 `.masc/lane-addons/` 아래의 해당 기록과 증거 파일만 작업 공간 밖에 보관하고 검사를 다시 실행합니다.
 
-**지표 다섯 개가 없어집니다.** 이 이름으로 만든 그래프는 비고, 알림은 울리지 않습니다. 올리기 전에 지웁니다.
+**지표 스무 개가 없어집니다.** 이 이름으로 만든 그래프는 비고, 알림은 울리지 않습니다. 올리기 전에 지웁니다.
 
 | 없어지는 지표 | 까닭 |
 |---|---|
 | `masc_active_agents` | 늘기만 해서 활동 중인 에이전트 수가 아니었습니다 (#62933) |
+| `masc_activity_cache_files`, `masc_activity_cache_records` | 활동 기록을 메모리에 담아 두지 않습니다 (#63270) |
+| `masc_keeper_crash_persistence_failures_total` | 세던 오류 파일을 더 쓰지 않습니다 (#63187) |
+| `masc_keeper_memory_changes_total`, `masc_keeper_memory_facts`, `masc_keeper_memory_snapshot_bytes` | 값을 넣는 곳이 없어 늘 0이거나 비어 있었습니다 (#63348) |
+| `masc_keeper_memory_recall_` 뒤에 `input_bytes_total`, `judgment_seconds`, `preparation_failures_total`, `request_seconds`, `requests_total`, `selected_total`, `total`이 붙은 일곱 개 | 위와 같습니다 (#63348) |
 | `masc_keeper_stream_projection_event_cutoff_total` | 세던 일이 일어날 수 없었습니다 (#62871) |
+| `masc_llm_provider_cache_hits_total`, `masc_llm_provider_cache_misses_total` | 켜는 곳이 없던 응답 캐시를 세서 늘 0이었습니다 (#63126) |
 | `masc_orphan_tasks` | masc 밖에서 맡은 Task를 문제로 잘못 셌습니다 (#63072) |
 | `masc_telemetry_observe_failures_total` | masc의 화면은 읽지 않았습니다 (#62462) |
 | `masc_tool_bind_required_guard_total` | masc의 화면은 읽지 않았습니다 (#62464) |
@@ -210,7 +219,10 @@ Task를 맡을 수 없기 때문입니다.
 WATCHERS=/path/to/scripts
 grep -rnE \
   -e 'masc_(active_agents|orphan_tasks|keeper_stream_projection_event_cutoff_total)' \
-  -e 'masc_(telemetry_observe_failures|tool_bind_required_guard)_total' \
+  -e 'masc_(telemetry_observe_failures|tool_bind_required_guard|llm_provider_cache_(hits|misses))_total' \
+  -e 'masc_(activity_cache_(files|records)|keeper_crash_persistence_failures_total)' \
+  -e 'masc_keeper_memory_(changes_total|facts|snapshot_bytes)' \
+  -e 'masc_keeper_memory_recall_((input_bytes|preparation_failures|requests|selected)_total|(judgment|request)_seconds|total)' \
   -e 'masc_distributed_lock_acquire_failed_total' \
   "$WATCHERS"
 ```
@@ -220,6 +232,17 @@ grep -rnE \
 
 **`/.well-known/agent.json`과 `/.well-known/agent-card.json`이 없어집니다.** 버전, 빌드, MCP 주소, 세션 수는
 `/health`에서 읽습니다.
+
+**저장한 파일과 명령 출력을 HTTP로 읽는 스크립트는 주소를 바꿉니다** (#63348). 새 주소는 0.91.0에도 있으니 올리기 전에
+바꿀 수 있습니다. 옛 주소는 이제 404를 받습니다.
+
+| 옛 주소 | 새 주소 |
+|---|---|
+| `GET /api/v1/artifacts/<sha256>` | `GET /api/v1/artifact-bytes/<sha256>`. JSON이 아니라 저장한 바이트를 그대로 보냅니다 |
+| `GET /api/dashboard/execute-output/<이름>` | `GET /api/v1/dashboard/execute-output/<이름>` |
+
+**`GET /api/v1/activity/events`는 가장 새로운 `limit`건만 답합니다** (#63270). `kinds`, `kind`, `after_seq`를 적어도
+거르지 않고, 답에 `next_after_seq`와 `latest_seq`가 없습니다. 이 주소를 읽는 스크립트는 받은 뒤에 거르게 고칩니다.
 
 **`masc_config`의 답에서 `source_detail`, `provenance`, `sensitive`가 없어지고, `source`는 `runtime` 대신 `toml`이라고
 말합니다.** 이 답을 읽는 스크립트가 있으면 고칩니다.
@@ -422,6 +445,10 @@ Keeper가 켜지지 않고 아래 오류가 나오면 이렇게 합니다.
   묻습니다 (#62885, #62903). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치하고, 서버보다 먼저 설치하지는 않습니다.
 - **열려 있던 대시보드 탭은 새로 고칩니다.** 새로 고칠 때까지 승인을 기다리는 줄이 보이지 않습니다.
   옛 TUI와 탭은 한 Keeper라도 `UNASSIGNED`나 `NOT_LOADED`이면 목록 전체를 보여 주지 못합니다.
+- **SSH로 일하는 Keeper가 있으면 기기마다 `masc-exec-shim`을 다시 설치합니다** (#63162). 옛 것도 그대로 돌지만, 출력이
+  끝까지 오지 않은 명령을 성공(exit 0)이라고 답합니다. [SSH 안내서의 5절](../operations/ssh-endpoints-runbook.md#5-verify-and-upgrade)대로
+  0.92.0의 shim으로 같은 기기와 Keeper에 bootstrap을 다시 실행합니다. 서버 로그에 `remote_shim_outdated`가 나온 기기가
+  아직 옛 것입니다.
 - **0.88 이하에서 Slack으로 만든 예약은 원래 대화에서 다시 만듭니다.** 등록값이 빠져 Slack에 알리는 도구도
   쓸 수 없습니다. 수정해도 등록값은 그대로입니다. [Slack 예약을 다시 만들 때](slack-keeper-app.ko.md#slack-예약을-다시-만들-때)의
   순서로 중복 실행을 피합니다.

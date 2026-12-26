@@ -35,8 +35,8 @@ let source_label = function
   | Health.Source_keeper k -> "keeper:" ^ k
   | Health.Source_runtime r -> "runtime:" ^ r
   | Health.Source_sandbox s -> "sandbox:" ^ s
-  | Health.Source_client_http -> "http"
-  | Health.Source_stream -> "stream"
+  | Health.Source_client_http -> "client_http"
+  | Health.Source_stream -> "sse_stream"
 
 let matches_filter query (inc : Health.incident) =
   let q = String.trim query in
@@ -145,13 +145,12 @@ let disarm_clear_confirm t = { t with clear_confirm_armed = false }
 
 let mark_all_read t = { t with unread_count = 0; clear_confirm_armed = false }
 
-let adjust_scroll = Store_scroll.adjust_scroll
-
-let move_selection ?viewport_rows ~delta t =
+let move_selection ~viewport_rows ~delta t =
   let vis_len = List.length (visible_entries t) in
   let selected_index = Text_util.clamp_index vis_len (t.selected_index + delta) in
   let scroll_offset =
-    adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
+    Store_scroll.follow ~viewport_rows ~scroll:t.scroll_offset
+      ~from:t.selected_index selected_index
   in
   let detail_scroll_offset =
     if Int.equal selected_index t.selected_index then t.detail_scroll_offset

@@ -1461,6 +1461,16 @@ let names_in_overlay ~count ~name (m : Model.t) =
 
 let overlay_sizes = [ (80, 14); (80, 24); (140, 40) ]
 
+(* The window gets lower with the last row of the list selected. *)
+let check_first_key_in_a_lower_window ~listed (m : Model.t) =
+  let at_last = press_times (List.length (listed m) - 1) Keymap.Down m in
+  let lower =
+    { at_last with viewport = { at_last.viewport with rows = m.viewport.rows - 16 } }
+  in
+  Alcotest.(check (list int))
+    "the first key in a lower window does not slide the list" (listed lower)
+    (listed (press_times 1 Keymap.Up lower))
+
 let test_incident_list_slides_at_its_last_row () =
   let count = 60 in
   let name = Printf.sprintf "incident-%02d" in
@@ -1475,16 +1485,17 @@ let test_incident_list_slides_at_its_last_row () =
       (List.init count Fun.id) Incidents.empty
   in
   let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    { m with nav = { m.nav with overlay = Some Nav.Incidents }; incidents }
+  in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
   List.iter
     (fun (cols, rows) ->
       let label what = Printf.sprintf "%dx%d: %s" cols rows what in
-      let m =
-        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
-          ~lang:Say.Lang_en ()
-      in
-      let m =
-        { m with nav = { m.nav with overlay = Some Nav.Incidents }; incidents }
-      in
+      let m = model ~cols ~rows in
       let first = listed m in
       let shown = List.length first in
       Alcotest.(check bool) (label "some are drawn, not all") true
@@ -1552,15 +1563,18 @@ let test_settings_tree_slides_at_its_last_row () =
     |> Config_store.set_pane Config_store.Pane_tree
   in
   let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    let overlay = Some (Nav.Settings Nav.Settings_sandbox_ssh) in
+    { m with nav = { m.nav with overlay }; config }
+  in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
   List.iter
     (fun (cols, rows) ->
       let label what = Printf.sprintf "%dx%d: %s" cols rows what in
-      let m =
-        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
-          ~lang:Say.Lang_en ()
-      in
-      let overlay = Some (Nav.Settings Nav.Settings_sandbox_ssh) in
-      let m = { m with nav = { m.nav with overlay }; config } in
+      let m = model ~cols ~rows in
       let first = listed m in
       let shown = List.length first in
       Alcotest.(check bool) (label "some are drawn, not all") true

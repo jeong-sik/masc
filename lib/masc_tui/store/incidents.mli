@@ -42,10 +42,13 @@ val arm_clear_confirm : t -> t
 val disarm_clear_confirm : t -> t
 val mark_all_read : t -> t
 
+val source_label : Health.incident_source -> string
+(** Where an incident came from, as its JSON says it and the filter finds it. *)
+
 val visible_entries : t -> Health.incident list
 val selected_entry : t -> Health.incident option
 
-val move_selection : ?viewport_rows:int -> delta:int -> t -> t
+val move_selection : viewport_rows:int -> delta:int -> t -> t
 val move_detail_scroll : max_scroll:int -> delta:int -> t -> t
 val set_filter : string -> t -> t
 val toggle_show_dismissed : t -> t

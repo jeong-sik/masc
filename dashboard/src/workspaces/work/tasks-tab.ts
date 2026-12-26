@@ -736,9 +736,13 @@ export function TasksTab(props: TasksTabProps) {
       else pushShellToast(message, 'error')
       return
     }
-    taskDescMedia.reset()
-    setDraft({ ...blankTask, priority: draft.priority })
-    if (createForm.current === submittedForm) setShowCreateTask(false)
+    // Closing and reopening can keep the submitted draft. Cancelling it
+    // starts a different draft whose priority belongs to the new task.
+    setDraft(current => current === draft ? { ...blankTask, priority: draft.priority } : current)
+    if (createForm.current === submittedForm) {
+      taskDescMedia.reset()
+      setShowCreateTask(false)
+    }
     pushShellToast(`Task "${args.title}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')

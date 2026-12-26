@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openDraft({ rejectFirst = false } = {}) {
+async function openDraft({ rejectFirst = false, replyAfter }: { rejectFirst?: boolean; replyAfter?: Promise<void> } = {}) {
   authSession.value = makeSignedInSession({ role: 'worker' })
   bumpSessionEpoch()
   const writes: unknown[] = []
@@ -31,6 +31,7 @@ async function openDraft({ rejectFirst = false } = {}) {
       if (!isRecord(body) || !isRecord(body.params) || body.method !== 'tools/call'
         || body.params.name !== 'masc_add_task') throw new Error('Expected one task creation')
       writes.push(body.params.arguments)
+      if (replyAfter !== undefined) await replyAfter
       const isError = rejectFirst && writes.length === 1
       const text = JSON.stringify(isError ? { error: 'goal closed' } : { ok: true, task_id: 'task-7' })
       return Response.json({ jsonrpc: '2.0', id: body.id, result: { isError, content: [{ type: 'text', text }] } })
@@ -88,6 +89,26 @@ it('discards a cancelled draft and its error before sending a new title without 
   fireEvent.click(next.getByRole('button', { name: '생성' }))
   await waitFor(() => expect(view.queryByLabelText('제목')).toBeNull())
   expect(writes).toEqual([{ title: '새 일', description: '', priority: 2 }])
+})
+
+it('does not copy an earlier priority into a new draft when success arrives after cancellation', async () => {
+  let answer!: () => void
+  const replyAfter = new Promise<void>(resolve => { answer = resolve })
+  const { view, form, type, writes } = await openDraft({ replyAfter })
+  type('완료 조건', '지난달 집계')
+  fireEvent.click(form.getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(writes).toHaveLength(1))
+  fireEvent.click(form.getByRole('button', { name: '취소' }))
+  fireEvent.click(await view.findByRole('button', { name: '+ 새 Task' }))
+  answer()
+  const submit = await view.findByRole('button', { name: '생성' })
+  fireEvent.input(view.getByLabelText('제목'), { target: { value: '다른 일' } })
+  fireEvent.click(submit)
+  await waitFor(() => expect(view.queryByLabelText('제목')).toBeNull())
+  expect(writes).toEqual([
+    { ...base, contract: { completion_contract: ['지난달 집계'] } },
+    { title: '다른 일', description: '', priority: 2 },
+  ])
 })
 
 it('keeps a temporarily closed draft and shows the saved counts before sending', async () => {

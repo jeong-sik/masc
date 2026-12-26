@@ -4,8 +4,10 @@
 import { cssName } from './css.ts'
 import type { Foundation } from './foundation.ts'
 
-const USED = /var\(\s*(--[\w-]+)/g
-const SET = /(--[\w-]+)\s*:/g
+// A name can have letters of any script, such as --바탕. One is read from its
+// beginning alone: a long line of dashes would be read again from each of them.
+const USED = /var\(\s*(--[\w\u0080-\uffff-]+)/g
+const SET = /(?<![\w\u0080-\uffff-])(--[\w\u0080-\uffff-]+)\s*:/g
 
 const every = (text: string, pattern: RegExp) => new Set([...text.matchAll(pattern)].map(m => m[1]!))
 

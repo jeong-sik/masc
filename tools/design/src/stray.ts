@@ -1,63 +1,57 @@
 // Values a sheet writes out although its foundation has a name for them, or
 // has none yet. The nearest name is told, so that the author can use it.
-import { distance, fromHex, fromRgb, toRgb, type Colour } from './colour.ts'
+import { type Colour, distance, fromHex, fromRgb, toRgb } from './colour.ts'
 import type { Span } from './expression.ts'
 import type { Written } from './eyes/styles.ts'
 import type { Values } from './values.ts'
 
-export interface Stray extends Written {
-  /** The name whose value lies nearest, and how near: 0 is the same. */
-  readonly nearest: { readonly name: string; readonly off: number } | undefined
+/** The name whose value lies nearest, and whether it would look the same in its place. */
+export interface Nearest {
+  readonly name: string
+  /** How much of its colour, from 0 to 1, where the value lets its ground through and the name does not. */
+  readonly share?: number
+  readonly same: boolean
+}
+/** `12% of ink`, or the name alone. */
+export const partOf = (name: string, share: number | undefined): string => (share === undefined ? name : `${Math.round(share * 100)}% of ${name}`)
+export interface Stray extends Written { readonly nearest: Nearest | undefined }
+
+const inMs = (text: string): number | undefined => (/^\d*\.?\d+m?s$/.test(text) ? parseFloat(text) * (text.endsWith('ms') ? 1 : 1000) : undefined)
+
+// The browser has turned every colour it could into rgb(); the rest are words.
+const RGB = /^rgba?\(\s*(\d+)[, ]+(\d+)[, ]+(\d+)\s*(?:[,/]\s*(\d*\.?\d+)(%?)\s*)?\)$/
+function colourOf(text: string): Colour | undefined {
+  const m = RGB.exec(text)
+  if (!m) return fromHex(text)
+  const [, r, g, b, alpha = '1', percent] = m
+  return fromRgb([Number(r) / 255, Number(g) / 255, Number(b) / 255], Number(alpha) / (percent ? 100 : 1))
 }
 
-const inPixels = (text: string): number | undefined => {
-  // `em` depends on the element's own font size, so it cannot be turned into a fixed px count.
-  const m = /^(\d*\.?\d+)(px|rem)$/.exec(text.trim())
-  return m ? Number(m[1]) * (m[2] === 'px' ? 1 : 16) : undefined
-}
-const inMs = (text: string): number | undefined => {
-  const m = /^(\d*\.?\d+)(ms|s)$/.exec(text.trim())
-  return m ? Number(m[1]) * (m[2] === 'ms' ? 1 : 1000) : undefined
-}
+// Distances below which two values look the same: in OKLab, in px, and in ms.
+const SAME_COLOUR = 0.02, SAME_NUMBER = 0.01
 
-// The browser has turned every colour it could into rgb()/rgba(); the rest are hex or words.
-const RGB = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*(?:,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*\.?\d+%?))?|\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)(?:\s*\/\s*(\d*\.?\d+%?))?)\s*\)$/i
-const ALPHA_STEP = 1 / 255 + 1e-4
-
-const alphaOf = (text: string | undefined): number => {
-  if (text === undefined) return 1
-  const raw = text.endsWith('%') ? parseFloat(text) / 100 : Number(text)
-  return Math.min(1, Math.max(0, raw))
-}
-
-export const colourOf = (text: string): Colour | undefined => {
-  const trimmed = text.trim(), m = RGB.exec(trimmed)
-  if (!m) return fromHex(trimmed)
-  const r = Number(m[1]), g = Number(m[2] ?? m[5]), b = Number(m[3] ?? m[6]), a = alphaOf(m[4] ?? m[7])
-  if (r > 255 || g > 255 || b > 255) return undefined
-  return fromRgb([r / 255, g / 255, b / 255], a)
+export interface Named { readonly name: string; readonly colour: Colour }
+/** One that lets its ground through is another colour than one that does not, but it can be a share of it. */
+export function nearestColour(wanted: Colour, named: readonly Named[], alike: number): Nearest | undefined {
+  const rgb = toRgb(wanted), first = (some: readonly Named[]) => some.map(({ name, colour }) => ({ name, off: distance(toRgb(colour), rgb) })).sort((a, b) => a.off - b.off)[0]
+  const whole = first(named.filter(n => Math.abs(n.colour.a - wanted.a) < SAME_NUMBER)), solid = first(named.filter(n => n.colour.a > 1 - SAME_NUMBER))
+  // A name for the colour itself comes before a share of another.
+  if (whole && (whole.off < alike || !solid || whole.off <= solid.off)) return { name: whole.name, same: whole.off < alike }
+  return solid && { name: solid.name, share: wanted.a, same: solid.off < alike }
 }
 
 export function strays(written: readonly Written[], values: Values): Stray[] {
-  const named = [...values].map(([name, { light, dark }]) => ({ name, light, dark }))
-  return written.map(w => {
-    const near = (offs: { name: string; off: number }[]) => offs.sort((a, b) => a.off - b.off)[0]
-    if (w.sort === 'colour') {
-      const colour = colourOf(w.value)
-      if (!colour) return { ...w, nearest: undefined }
-      // Colours with different transparency never match: a translucent shadow is not opaque ink.
-      return {
-        ...w,
-        nearest: near(named.flatMap(n => [n.light, n.dark].flatMap(v =>
-          (v?.kind === 'colour' && Math.abs(v.colour.a - colour.a) <= ALPHA_STEP
-            ? [{ name: n.name, off: distance(toRgb(v.colour), toRgb(colour)) }]
-            : [])))),
-      }
-    }
-    const [unit, size] = w.sort === 'size' ? ['px', inPixels(w.value)] as const : w.sort === 'time' ? ['ms', inMs(w.value)] as const : ['', undefined] as const
-    if (size === undefined) return { ...w, nearest: undefined }
-    // A fluid range only matches when both ends equal the written value.
-    const off = ({ narrow, wide }: Span) => Math.max(Math.abs(narrow - size), Math.abs(wide - size))
-    return { ...w, nearest: near(named.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: off(light) }] : []))) }
-  })
+  const named = [...values].map(([name, settled]) => ({ name, ...settled }))
+  // A space can be as wide as letters are high, and is no name for them.
+  const sizes = named.filter(n => n.facet === 'scale')
+  // A name that grows with the screen is as far away as its farther end.
+  const far = ({ narrow, wide }: Span, size: number) => Math.max(Math.abs(narrow - size), Math.abs(wide - size))
+  const sized = (size: number | undefined, unit: 'px' | 'ms', among: typeof named): Nearest | undefined => {
+    if (size === undefined) return undefined
+    const [first] = among.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: far(light, size) }] : [])).sort((a, b) => a.off - b.off)
+    return first && { name: first.name, same: first.off < SAME_NUMBER }
+  }
+  const colours = named.flatMap(({ name, light, dark }) => [light, dark].flatMap(v => (v?.kind === 'colour' ? [{ name, colour: v.colour }] : [])))
+  const coloured = (colour: Colour | undefined) => colour && nearestColour(colour, colours, SAME_COLOUR)
+  return written.map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px', sizes) : w.sort === 'time' ? sized(inMs(w.value), 'ms', named) : undefined }))
 }

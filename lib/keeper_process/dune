@@ -1,0 +1,28 @@
+(include_subdirs no)
+
+(library
+ (name keeper_process)
+ (public_name masc.keeper_process)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries
+  cstruct
+  eio
+  eio.unix
+  masc.owner_process_identity
+  unix
+  yojson)
+ (preprocess
+  (pps ppx_deriving_yojson)))
+
+; The digest both ends compare before the first message is the digest of the
+; file that declares the messages, so it cannot name a wire the build does not
+; speak.
+(rule
+ (targets keeper_process_wire_digest.ml)
+ (deps keeper_process_wire.ml)
+ (action
+  (with-stdout-to
+   %{targets}
+   (run gen/wire_digest.exe %{deps}))))

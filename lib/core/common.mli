@@ -41,6 +41,10 @@ val owner_lease_dirname : string
 (** Directory beside [<base_path>/.masc] that holds the BasePath owner lease
     when no lease root is configured. Value is [".masc-owner"]. *)
 
+val keeper_process_dirname : string
+(** The directory under [.masc] with one directory for each Keeper that runs
+    in a process of its own. Value is ["keeper-process"]. *)
+
 val searxng_dirname : string
 (** The directory under [.masc] that is mounted into the SearXNG container as
     [/etc/searxng]. *)

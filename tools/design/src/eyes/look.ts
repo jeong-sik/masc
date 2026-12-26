@@ -52,7 +52,7 @@ export interface Seen {
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
-  /** The largest place with nothing on it. */
+  /** The largest place with nothing on it, if there is one that is worth telling. */
   readonly room: Room | undefined
   /** What stands on it and was not measured. */
   readonly unread: readonly Unread[]
@@ -214,7 +214,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
+      // On a page a third of the screen across and two thirds down. A poster is seen as a whole.
+      const room = frame.fixed ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (frame.height * HALF * 2) / 3 })
+      const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),

@@ -23,13 +23,16 @@ test('a page is measured where it changes and at the narrowest of its screens, a
   assert.deepEqual(at('1080x1350', '@media (min-width: 900px)'), [])
 })
 
-test('the largest empty place is found beside things and between them', () => {
+test('the largest empty place is found beside things and between them, and none that is too narrow or too low', () => {
   const width = 64, height = 48, data = new Uint8Array(width * height * 3).fill(9)
   const paint = (x: number, y: number, w: number, h: number) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) data[(j * width + i) * 3] = 200 + (i % 3) }
   paint(0, 0, 64, 9)
   paint(0, 9, 20, 39)
   paint(40, 40, 1, 1)
-  assert.deepEqual(largestRoom({ width, height, channels: 3, data }), { x: 24, y: 16, width: 40, height: 24 })
+  const largest = (wide: number, high: number) => largestRoom({ width, height, channels: 3, data }, { width: wide, height: high })
+  assert.deepEqual(largest(1, 1), { x: 24, y: 16, width: 40, height: 24 })
+  assert.deepEqual(largest(1, 25), { x: 24, y: 16, width: 16, height: 32 })
+  assert.equal(largest(41, 1), undefined)
 })
 
 test('a page that breaks only where nobody looked is told so', { ...drawing, timeout: 120_000 }, async t => {

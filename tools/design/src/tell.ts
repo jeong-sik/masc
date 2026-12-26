@@ -39,8 +39,7 @@ const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width 
 export const notesOn = ({ shown, between, bounds, fonts, stray, unfetched, lacking, stilled }: Made): string[] => [
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
-  ...shown.flatMap(({ seen: { frame, room } }) => (room && !frame.fixed && room.width * 3 >= frame.width && room.height * 3 >= frame.height * 2
-    ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
+  ...shown.flatMap(({ seen: { frame, room } }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),

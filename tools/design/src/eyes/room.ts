@@ -1,5 +1,7 @@
 // The largest place of a picture with nothing on it: one colour from side to
 // side. A page can keep every promise and leave half of a wide screen empty.
+// Only places count that are wide and high enough, since the margin beside a
+// long page can take more room than any of them.
 import type { Pixels } from './png.ts'
 
 /** A picture is looked at in squares of so many pixels. */
@@ -7,7 +9,7 @@ const SQUARE = 8
 
 export interface Room { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
-export function largestRoom({ width, height, channels, data }: Pixels): Room | undefined {
+export function largestRoom({ width, height, channels, data }: Pixels, least: Pick<Room, 'width' | 'height'>): Room | undefined {
   const columns = Math.floor(width / SQUARE), rows = Math.floor(height / SQUARE), colours = new Int32Array(columns * rows)
   const colourAt = (x: number, y: number) => { const at = (y * width + x) * channels; return data[at]! << 16 | data[at + 1]! << 8 | data[at + 2]! }
   /** The colour of a square that has only one. */
@@ -30,7 +32,8 @@ export function largestRoom({ width, height, channels, data }: Pixels): Room | u
       let from = column
       for (let last = open.at(-1); last && (other || last.tall >= high); last = open.at(-1)) {
         open.pop()
-        if (last.tall * (column - last.from) > best.width * best.height) best = { x: last.from, y: row + 1 - last.tall, width: column - last.from, height: last.tall }
+        const wide = column - last.from, isEnough = wide * SQUARE >= least.width && last.tall * SQUARE >= least.height
+        if (isEnough && last.tall * wide > best.width * best.height) best = { x: last.from, y: row + 1 - last.tall, width: wide, height: last.tall }
         if (!other) from = last.from
       }
       if (high) open.push({ from, tall: high })

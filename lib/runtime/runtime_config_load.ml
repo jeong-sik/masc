@@ -266,9 +266,8 @@ let runtimes_that_answer ~purpose ~dropped cfg runtimes =
   Ok (still_called passed runtimes, passed)
 ;;
 
-(* An address that only the jobs cannot be sent to stops no chat, so a strict
-   load says nothing of it. Nor does an account that only Fusion calls: the
-   caller counts no seat of Fusion. *)
+(* An address only jobs cannot use stops no chat, so a strict load
+   rejects only unreadable accounts in use. *)
 let refuse_unread_accounts account_faults =
   match
     List.filter

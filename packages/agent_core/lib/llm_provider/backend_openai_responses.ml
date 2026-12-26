@@ -862,7 +862,8 @@ let content_blocks_of_output_item ~drop_function_call item =
   | Some "message" -> Ok (Output_blocks (content_blocks_of_output_message item))
   | Some "reasoning" ->
     Result.map (fun blocks -> Output_blocks blocks) (content_blocks_of_reasoning_item item)
-  | Some "function_call" when drop_function_call -> Ok (Output_blocks [])
+  | Some "function_call" when drop_function_call || not (Responses_function_call.is_complete item) ->
+    Ok (Output_blocks [])
   | Some "function_call" -> projection_of_function_call item
   | Some "image_generation_call" -> projection_of_image_generation_call item
   | Some _ ->

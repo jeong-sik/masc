@@ -32,7 +32,8 @@ let has_tool_call response =
     List.exists
       (fun item ->
          match string "type" item with
-         | Some ("function_call" | "custom_tool_call") -> true
+         | Some "function_call" -> Responses_function_call.is_complete item
+         | Some "custom_tool_call" -> true
          | Some _ | None -> false)
       items
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> false

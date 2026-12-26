@@ -591,6 +591,29 @@ let is_typing_text m =
       true
   | None -> not (models_takes_keys m && Models_store.awaits_login m.Model.runtime.models)
 
+let on_goal_card (m : Model.t) =
+  if Model.is_zoomed_active m then
+    match Pane_layout.focused_dive_pane m with
+    | Some (Work_dive_panes.Goal_tasks _) -> true
+    | Some (Goal_verifications _ | Raw_json _ | Task_description _
+           | Task_verification _ | Verification_card _)
+    | None -> false
+  else not (m.nav.pane_index = 1 && Pane_layout.work_pipeline_has_linked_card m)
+
+let can_block_goal (m : Model.t) (phase : Wire_goals.goal_phase) =
+  Nav.equal_workspace m.nav.workspace Nav.Work
+  && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
+  && Option.is_none m.nav.overlay
+  && Option.is_none (Model.active_inspector m)
+  && not (is_text_capture_active m || Sidebar_layout.sidebar_has_focus m)
+  && on_goal_card m
+  && Rbac.is_allowed m.auth_session Rbac.Workspace_write
+  && not (Observed.is_stale (Work_store.goals_read m.work))
+  &&
+  match phase with
+  | Executing | Verifying | Awaiting_confirmation | Paused _ -> true
+  | Blocked _ | Completed | Dropped -> false
+
 let is_keeper_lifecycle_surface m =
   (not (Model.is_personal_keepers_mode m))
   && Option.is_none m.Model.nav.Model.overlay

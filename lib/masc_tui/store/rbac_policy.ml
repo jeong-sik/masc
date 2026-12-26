@@ -602,6 +602,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Refresh_browser_tabs ->
       Rbac.Workspace_read
   | Keymap.Draft_wardrobe_request
+  | Keymap.Block_goal
   | Keymap.Focus_composer
   | Keymap.Submit_steer
   | Keymap.Submit_followup
@@ -1057,6 +1058,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Toggle_memory_chart
   | Keymap.Interrupt_turn
   | Keymap.Link_task_goal
+  | Keymap.Block_goal
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed
   | Keymap.Ask_code_name

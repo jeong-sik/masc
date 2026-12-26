@@ -209,7 +209,7 @@ let dive_inner ~bp m =
 
 let task_dive_layout (m : Model.t) task =
   let bp = Surface_frame.ui_bp m in
-  Task_dive_layout.of_task ~bp (dive_inner ~bp m) m.work task
+  Task_dive_layout.of_task ~lang:m.lang ~bp (dive_inner ~bp m) m.work task
 
 let goal_dive_layout (m : Model.t) goal =
   let bp = Surface_frame.ui_bp m in

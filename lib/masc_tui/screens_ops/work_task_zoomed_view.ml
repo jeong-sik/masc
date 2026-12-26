@@ -113,7 +113,7 @@ let draw_facts pen (layout : Task_dive_layout.t) (task : Wire_tasks.task) =
   in
   fact layout.goal ~key:(say ~ko:"목표 연결" ~en:"Goal Link") ~value ~val_fg ()
 
-let draw_description pen ~focused
+let draw_description pen ~focused (task : Wire_tasks.task)
     ({ heading; body; markdown } : Task_detail_layout.description) =
   let { Work_dive_card.grid; theme; model } = pen in
   let say = Work_dive_card.say pen in
@@ -122,8 +122,13 @@ let draw_description pen ~focused
     if body.w <= 0 then 0
     else List.length (Markdown.render_lines ~width:body.w ~theme markdown)
   in
+  let title =
+    match task.contract with
+    | None -> say ~ko:"작업 설명" ~en:"Description"
+    | Some _ -> say ~ko:"작업 내용" ~en:"Task details"
+  in
   Work_dive_card.draw_heading pen heading ~focused
-    (say ~ko:"작업 설명" ~en:"Description"
+    (title
     ^ Work_dive_card.position ~shown:body ~total ~scroll ~unit:(say ~ko:"줄" ~en:"L") ());
   ignore (Markdown.draw grid ~rect:body ~theme ~osc8:true ~scroll markdown)
 
@@ -170,7 +175,7 @@ let pane_keys pen =
 let draw_task pen inner (task : Wire_tasks.task) =
   let { Work_dive_card.grid; theme; model } = pen in
   let layout =
-    Task_dive_layout.of_task ~bp:(Ops_common.layout_bp model) inner model.work task
+    Task_dive_layout.of_task ~lang:model.lang ~bp:(Ops_common.layout_bp model) inner model.work task
   in
   let on_description, on_verification =
     match Work_dive_card.focused_pane pen with
@@ -189,12 +194,11 @@ let draw_task pen inner (task : Wire_tasks.task) =
     ();
   draw_task_stepper grid ~rect:layout.stepper ~theme ~model task.status;
   draw_facts pen layout task;
-  Option.iter (draw_description pen ~focused:on_description) layout.description;
+  Option.iter (draw_description pen ~focused:on_description task) layout.description;
   Option.iter (draw_verification pen ~focused:on_verification) layout.verification;
   Work_dive_card.draw_notices pen layout.notices;
   Work_dive_card.draw_keys pen layout.keys
-    (pane_keys pen
-       (task.description, Work_store.verification_for_task ~task model.work)
+    (pane_keys pen (layout.description, layout.verification)
     @ [
         ("x", Work_dive_card.say pen ~ko:"작업 취소" ~en:"Cancel");
         ("Space", "JSON");

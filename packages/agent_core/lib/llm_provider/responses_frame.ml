@@ -39,8 +39,10 @@ let stop_reason ~refusal_seen ~output_items response =
   let has_function_call =
     List.exists
       (function
-        | Types.Replay_item (Types.Response_replay.Function_call, _ :: _) -> true
-        | Types.Replay_item _ | Types.Incomplete_function_call _ -> false)
+        | Types.Replay_item (Types.Response_replay.Function_call, indices) ->
+          not (List.is_empty indices)
+        | Types.Replay_item ((Message _ | Reasoning | Image_generation), _)
+        | Types.Incomplete_function_call _ -> false)
       output_items
   in
   Responses_stop_reason.of_status

@@ -329,10 +329,13 @@ let reasoning_done state emit output_index json =
   replay_as state output_index kind (Option.to_list held.thinking_block)
 ;;
 
-let call_identity (state : state) output_index =
-  Option.bind
-    (held_tool_block state output_index)
-    (Hashtbl.find_opt state.tool_block_identities)
+(* An id allocated here can complete an anonymous item, but cannot identify
+   a different position in the provider's final array. *)
+let call_id_from (origin : Openai_stream_state.tool_identity_origin) (state : state) output_index =
+  let ( let* ) = Option.bind in
+  let* index = held_tool_block state output_index in
+  let* identity = Hashtbl.find_opt state.tool_block_identities index in
+  if identity.origin = origin then Some identity.id else None
 ;;
 
 (* An unfinished item need not have a complete call payload. *)
@@ -340,14 +343,6 @@ let reported_call_id json =
   match Json_util.assoc_member_opt "call_id" json with
   | Some (`String id) -> Openai_stream_state.non_blank_provider_tool_id (Some id)
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None
-;;
-
-(* The id this client gave a call whose events named none. The finished item
-   may name none either. *)
-let allocated_call_id state output_index =
-  match call_identity state output_index with
-  | Some { id; origin = Agent_core_allocated } -> Some id
-  | Some { origin = Provider_supplied; _ } | None -> None
 ;;
 
 let with_call_id id item =
@@ -364,16 +359,15 @@ let function_call_done state emit output_index ~response_cut_off json =
   then
     (* A withdrawn call skips the decoder and tool_block. Its call_id still
        has to agree with the block that would lose its row. *)
-    (match call_identity state output_index, reported_call_id json with
-     | Some { origin = Provider_supplied; id }, Some incoming
-       when not response_cut_off && not (String.equal id incoming) ->
+    (match call_id_from Provider_supplied state output_index, reported_call_id json with
+     | Some id, Some incoming when not response_cut_off && not (String.equal id incoming) ->
        Error invalid_block_identity
      | (Some _ | None), (Some _ | None) ->
        Ok (set state output_index { held with disposition = Unfinished_call }))
   else (
     let call_id = Frame.nonblank "call_id" json in
     let item =
-      match call_id, allocated_call_id state output_index with
+      match call_id, call_id_from Agent_core_allocated state output_index with
       | None, Some id -> with_call_id id json
       | None, None | Some _, _ -> json
     in
@@ -453,9 +447,8 @@ let known_place state json =
      | Some "function_call", Some id ->
        Index_map.to_seq state.responses_items
        |> Seq.find_map (fun (output_index, _) ->
-         match call_identity state output_index with
-         | Some { origin = Provider_supplied; id = held } when String.equal held id ->
-           Some output_index
+         match call_id_from Provider_supplied state output_index with
+         | Some held when String.equal held id -> Some output_index
          | Some _ | None -> None)
      | (Some _ | None), (Some _ | None) -> None)
 ;;

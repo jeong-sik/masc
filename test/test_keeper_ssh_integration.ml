@@ -48,7 +48,9 @@ let with_eio f =
     ~clock:(Eio.Stdenv.clock env);
   Fun.protect
     ~finally:Process_eio.reset_for_testing
-    (fun () -> f (Eio.Stdenv.clock env))
+    (fun () ->
+      Eio.Switch.run (fun sw ->
+        Ssh_stand_in.as_server ~sw (fun () -> f (Eio.Stdenv.clock env))))
 ;;
 
 let state fixture =

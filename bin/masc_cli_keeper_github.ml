@@ -69,19 +69,21 @@ let login_scope_arg =
   Arg.(value & opt_all (enum choices) [] & info [ "scope" ] ~docv:"SCOPE" ~doc)
 
 (* These commands run under [Cmd.eval'], outside the [Eio_main.run] that only
-   the server enters, and a login lane needs a runtime. The remote lane opens
-   an Eio switch per remote command, which without a runtime raises
-   [Effect.Unhandled]. The host lane runs, but an uninitialized [Process_eio]
-   takes the fallback that collects the child's output and replays it after
-   exit, so a device flow would show its one-time code only once the wait for
-   that code had expired. *)
+   the server enters, and a login lane needs a runtime. The remote lane's
+   commands share an SSH connection, which the root switch owns. The host lane
+   runs without a runtime, but an uninitialized [Process_eio] takes the
+   fallback that collects the child's output and replays it after exit, so a
+   device flow would show its one-time code only once the wait for that code
+   had expired. *)
 let in_runtime run =
   Eio_main.run (fun env ->
     Process_eio.init
       ~cwd_default:(Eio.Stdenv.cwd env)
       ~proc_mgr:(Eio.Stdenv.process_mgr env)
       ~clock:(Eio.Stdenv.clock env);
-    run ())
+    Eio.Switch.run (fun sw ->
+      Eio_context.set_switch sw;
+      run ()))
 
 let on_login_lane ~config ~meta ~hostname run =
   in_runtime (fun () ->

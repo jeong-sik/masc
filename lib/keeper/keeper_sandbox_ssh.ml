@@ -460,6 +460,13 @@ let openssh_configuration ?ssh_bin ~base_path
   }
 ;;
 
+let end_connections_with_key key =
+  Keeper_sandbox_remote.end_ssh_connections (fun (openssh : Keeper_sandbox_remote.openssh) ->
+    match physical_path openssh.identity_file with
+    | Ok (Some path) -> String.equal path key
+    | Ok None | Error (_ : string) -> false)
+;;
+
 let create ?ssh_bin ~base_path ~keeper_name
     ~(endpoint : Exec_ssh_endpoint.t) () =
   let* () =

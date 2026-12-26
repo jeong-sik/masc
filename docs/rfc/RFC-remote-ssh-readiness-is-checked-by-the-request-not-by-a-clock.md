@@ -3,7 +3,7 @@ rfc: "remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock"
 title: "원격 SSH 호출은 준비 확인을 시계로 다시 돌지 않고, 그 요청이 알린다"
 status: Draft
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-27
 author: claude
 related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-the-keeper-root", "an-ssh-connection-is-opened-once-and-used-again"]
 ---
@@ -83,7 +83,7 @@ GitHub 로그인은 Keeper Up과 대시보드의 SSH 프로필 적용에서 확�
 
 - 2~8 단계는 어느 것이든 전송이 실패하면 `<lane>_preflight_unavailable` 로 끝난다(`:1899-1911`).
 - 단계의 순서에는 이유가 있다. 앞의 것이 없으면 뒤의 것을 물을 수 없다(`:2116-2120`).
-- 단계마다 SSH 연결을 새로 연다. 연결은 재사용하지 않는다(`ControlMaster=no`, `ControlPath=none`, `:368-403`).
+- 단계마다 SSH 연결을 새로 연다. 연결은 재사용하지 않는다(`ControlMaster=no`, `ControlPath=none`, `:368-403`). 그 뒤에 연결 하나를 같이 쓰게 바꿨다([RFC-an-ssh-connection-is-opened-once-and-used-again](RFC-an-ssh-connection-is-opened-once-and-used-again.md)). 아래의 연결 수는 그 전의 것이다.
 - 건강한 endpoint 에서 한 번에 8개, 로그인이 없는 endpoint 에서 7개다. 기존 시험도 8개로 고정한다(`test/test_keeper_ssh_preflight.ml:229`).
 - 한 batch 의 도구 호출은 fiber 로 나란히 돈다(`packages/agent_core/lib/agent/agent_tools.ml:1570`, `:1587`). 캐시가 낡은 때 호출 N개가 겹치면 probe 는 하나로 합쳐지고(`:823-841`) 나머지 단계는 저마다 돈다. 연결은 약 1+7N 개다.
 - probe 는 endpoint 의 동시 실행 자리(`max_concurrent_sessions`)를 잡지 않는다(`:744-758`). 2~9 단계와 모든 요청은 잡는다(`:1566-1568`). 이 자리는 그 endpoint 를 쓰는 Keeper 들이 같이 쓴다(`:193-199`).

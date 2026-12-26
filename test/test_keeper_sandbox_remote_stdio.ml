@@ -82,33 +82,33 @@ let with_fixture ?(mode = "real") f =
       try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
     Fs_compat.remove_tree dir) (fun () -> f {dir; root; endpoint})
 
-(* The same shim behind ssh. This script stands in for the client and the
-   machine: the machine's shell runs the command line ssh was given, and
-   [machine] can replace that for everything but the probe. *)
-let with_ssh_fixture ?(machine = "exec /bin/sh -c \"$line\"") f =
+(* The same shim behind ssh. The machine runs [before_session] first when a
+   session starts on it, and not for a probe. *)
+let with_ssh_fixture ?(before_session = "") f =
   with_fixture @@ fun fixture ->
-  let bin = Filename.concat fixture.dir "bin" in
-  Unix.mkdir bin 0o700;
-  Unix.symlink !shim (Filename.concat bin "masc-exec-shim");
-  let ssh_bin = Filename.concat fixture.dir "ssh" in
-  save ssh_bin
-    (Printf.sprintf
-       "#!/bin/sh\nfor line; do :; done\nPATH=%s:/usr/bin:/bin %s=%s\nexport PATH %s\n\
-        case \"$line\" in *--probe) exec /bin/sh -c \"$line\" ;; esac\ncd %s\n%s\n"
-       (Filename.quote bin) Exec_ssh_protocol.shim_config_env_var
-       (Filename.quote (Filename.concat fixture.dir "shim.conf"))
-       Exec_ssh_protocol.shim_config_env_var (Filename.quote fixture.dir) machine);
-  Unix.chmod ssh_bin 0o700;
+  let ssh_bin =
+    Ssh_stand_in.install ~dir:fixture.dir
+      ~on_dial:
+        (Printf.sprintf "export %s=%s\ncd %s\ncase \"$*\" in *--probe*) ;; *) %s ;; esac"
+           Exec_ssh_protocol.shim_config_env_var
+           (Filename.quote (Filename.concat fixture.dir "shim.conf"))
+           (Filename.quote fixture.dir) before_session)
+      ~shim:(Printf.sprintf "#!/bin/sh\nexec %s \"$@\"\n" (Filename.quote !shim))
+      ()
+  in
+  let identity_file = Filename.concat fixture.dir "key" in
+  let known_hosts_file = Filename.concat fixture.dir "hosts" in
+  List.iter Ssh_stand_in.save_key [identity_file; known_hosts_file];
   let endpoint : Exec_ssh_endpoint.t =
     { name = "fixture"; host = "fixture.invalid"; user = "masc"; port = 22
-    ; identity_file = "key"; known_hosts_file = "hosts"
+    ; identity_file; known_hosts_file
     ; remote_root = Filename.concat fixture.dir "remote"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = []; tenant = None
     ; private_home = false; allowed_paths = [] } in
   f { fixture with endpoint =
         Remote.of_openssh ~base_path:(Filename.concat fixture.dir "host")
           ~keeper_name:"stdio-fixture"
-          { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts" } }
+          { endpoint; ssh_bin; identity_file; known_hosts_file } }
 
 let with_runtime f =
   Eio_main.run @@ fun env ->
@@ -117,6 +117,10 @@ let with_runtime f =
     ~proc_mgr:Posix_spawn_process_mgr.mgr ~clock:(Eio.Stdenv.clock env);
   Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 25.0 (fun () -> f (Eio.Stdenv.clock env)))
+
+(* The probe of an SSH endpoint goes over the server's connection to it. *)
+let with_ssh_runtime f =
+  with_runtime (fun _ -> Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw f))
 
 let prepare ?(env = [||]) ?(timeout_sec = 15.0) fixture argv =
   match Request.prepare ~timeout_sec fixture.endpoint ~argv ~env ~cwd:None with
@@ -236,8 +240,8 @@ let test_a_shim_without_the_effect_box_gets_no_session () =
 (* The machine takes longer to be ready than the host gives the session, which
    is the payload's time, the connect timeout and the drain grace: 8 s. *)
 let test_an_ssh_session_starts_after_the_ready_line () =
-  with_ssh_fixture ~machine:"sleep 9; exec /bin/sh -c \"$line\"" @@ fun fixture ->
-  with_runtime @@ fun _ ->
+  with_ssh_fixture ~before_session:"sleep 9" @@ fun fixture ->
+  with_ssh_runtime @@ fun () ->
   let prepared = prepare ~timeout_sec:3.0 fixture ["/bin/echo"; "payload"] in
   match
     invoke prepared
@@ -254,8 +258,8 @@ let test_an_ssh_session_starts_after_the_ready_line () =
 (* The client exits before the machine is ready, or something else answers.
    Whatever the client had taken by then is in [sent]. *)
 let test_an_ssh_session_that_never_got_ready_sends_nothing () =
-  List.iter (fun (machine, said) ->
-    with_ssh_fixture ~machine @@ fun fixture -> with_runtime @@ fun _ ->
+  List.iter (fun (before_session, said) ->
+    with_ssh_fixture ~before_session @@ fun fixture -> with_ssh_runtime @@ fun () ->
     let dispatches = ref 0 and receipts = ref [] in
     (match
        invoke (prepare fixture ["/bin/true"])

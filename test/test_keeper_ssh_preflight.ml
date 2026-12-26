@@ -49,11 +49,12 @@ let stub_main () =
   let count_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
   increment count_path;
-  let last = Sys.argv.(Array.length Sys.argv - 1) in
-  if String.equal last "masc-exec-shim --probe"
-     || (String.starts_with ~prefix:"env MASC_EXEC_SHIM_CONFIG=" last
-         && String.ends_with ~suffix:" --probe" last)
+  if Array.mem "--probe" Sys.argv
   then (
+    let answer text =
+      write_all Unix.stdout (text ^ "\n");
+      exit 0
+    in
     match mode with
     | "unreachable" ->
       write_all Unix.stderr "connection refused";
@@ -69,43 +70,38 @@ let stub_main () =
       write_all Unix.stderr "masc-exec-shim: command not found";
       exit 127
     | "no-box" ->
-      write_all Unix.stdout
+      answer
         (Printf.sprintf
            {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":[]}|}
-           Exec_ssh_protocol.protocol_version);
-      exit 0
+           Exec_ssh_protocol.protocol_version)
     | "current" ->
       (* This release's shim: its answer asks nothing of the operator, so
          what the lane status says about it is reachability alone. *)
-      write_all Unix.stdout
+      answer
         (Exec_ssh_protocol.render_probe
            { name = "masc-exec-shim"
            ; version = Printf.sprintf "%d.0.0" Exec_ssh_protocol.protocol_version
            ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
            ; release = Some Build_version.current
            ; boot_id = None
-           });
-      exit 0
+           })
     | "skew" ->
       (* One major past whatever this build speaks: the skew is the fact
          under test, not the number. (One behind is v2, which this build
          still speaks, so it would not be a skew.) *)
-      write_all Unix.stdout
+      answer
         (Printf.sprintf
            {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":[]}|}
-           (Exec_ssh_protocol.protocol_version + 1));
-      exit 0
+           (Exec_ssh_protocol.protocol_version + 1))
     | _ ->
       (* The host's own major, read from the protocol rather than typed:
          #33372 moved it from 2 to 3 and a literal here turned every good
          probe into a skew. *)
-      write_all Unix.stdout
+      answer
         (Printf.sprintf
            {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":["effect_box"]}|}
-           Exec_ssh_protocol.protocol_version);
-      exit 0)
+           Exec_ssh_protocol.protocol_version))
   else (
-    write_all Unix.stdout "ready\n";
     let header = read_exact Unix.stdin 8 in
     let body_len =
       Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int
@@ -207,16 +203,17 @@ let temp_dir () =
   path
 ;;
 
+let stub_shim ~count_path ~mode =
+  Printf.sprintf "#!/bin/sh\nexec %s --preflight-stub %s %s \"$@\"\n"
+    (shell_quote Sys.executable_name)
+    (shell_quote count_path)
+    mode
+;;
+
 let make_stub ~dir ~mode =
   let count_path = Filename.concat dir (mode ^ ".count") in
-  let script_path = Filename.concat dir (mode ^ ".ssh") in
-  write_file script_path
-    (Printf.sprintf "#!/bin/sh\nexec %s --preflight-stub %s %s \"$@\"\n"
-       (shell_quote Sys.executable_name)
-       (shell_quote count_path)
-       (shell_quote mode));
-  Unix.chmod script_path 0o755;
-  script_path, count_path
+  let shim = stub_shim ~count_path ~mode:(shell_quote mode) in
+  Ssh_stand_in.install ~dir ~shim (), count_path
 ;;
 
 (* A stub that reads its mode from [mode_path] on every call, so one endpoint
@@ -224,14 +221,8 @@ let make_stub ~dir ~mode =
 let make_switchable_stub ~dir =
   let mode_path = Filename.concat dir "endpoint.mode" in
   let count_path = Filename.concat dir "switchable.count" in
-  let script_path = Filename.concat dir "switchable.ssh" in
-  write_file script_path
-    (Printf.sprintf "#!/bin/sh\nexec %s --preflight-stub %s \"$(cat %s)\" \"$@\"\n"
-       (shell_quote Sys.executable_name)
-       (shell_quote count_path)
-       (shell_quote mode_path));
-  Unix.chmod script_path 0o755;
-  script_path, mode_path
+  let mode = Printf.sprintf "\"$(cat %s)\"" (shell_quote mode_path) in
+  Ssh_stand_in.install ~dir ~shim:(stub_shim ~count_path ~mode) (), mode_path
 ;;
 
 let endpoint : Exec_ssh_endpoint.t =
@@ -266,12 +257,14 @@ let with_eio_env f =
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing (fun () -> f env)
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+    Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw (fun () -> f env)))
 ;;
 
 let with_eio f = with_eio_env (fun _ -> f ())
 
 let state_for_endpoint ~base_path ~ssh_bin endpoint =
+  Ssh_stand_in.save_keys ~base_path endpoint;
   match
     Keeper_sandbox_ssh.create ~ssh_bin ~base_path ~keeper_name:"keeper-a"
       ~endpoint ()
@@ -474,6 +467,10 @@ let test_tenants_keep_readiness_and_workspaces_separate () =
       | Ok tenant -> tenant
       | Error error -> fail error
     in
+    (* A tenant's shim is the one in its own home. *)
+    Fs_compat.mkdir_p (Filename.dirname tenant.shim_path);
+    write_file tenant.shim_path (stub_shim ~count_path ~mode:"ok");
+    Unix.chmod tenant.shim_path 0o755;
     state_for_endpoint ~base_path ~ssh_bin { endpoint with tenant = Some tenant }
   in
   let north = state "north" and south = state "south" in
@@ -786,6 +783,7 @@ let test_execute_target_says_whether_the_endpoint_answered () =
     (fun (mode, said) ->
       let base_path = temp_dir () in
       let ssh_bin, _ = make_stub ~dir:base_path ~mode in
+      Ssh_stand_in.save_keys ~base_path endpoint;
       match
         Keeper_sandbox_shell_ir_target.ssh_target ~endpoint ~base_path ~meta ~timeout_sec:2.0
           ~ssh_bin ()

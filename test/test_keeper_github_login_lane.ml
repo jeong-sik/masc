@@ -1,11 +1,11 @@
 (* Which machine a Keeper's GitHub device-flow login is written to.
 
-   A stub stands in for the ssh binary: it reads the framed request off stdin,
-   records it under the call it belongs to, and answers with the trailer the
-   shim writes. The login case does not answer until the test has seen the
-   one-time code arrive through the chunk callback, so a lane that only handed
-   over its output after the process ended would fail here on a distinct exit
-   code rather than pass quietly. *)
+   A stub is the endpoint's shim behind {!Ssh_stand_in}: it reads the framed
+   request off stdin, records it under the call it belongs to, and answers with
+   the trailer the shim writes. The login case does not answer until the test
+   has seen the one-time code arrive through the chunk callback, so a lane that
+   only handed over its output after the process ended would fail here on a
+   distinct exit code rather than pass quietly. *)
 
 open Alcotest
 open Masc
@@ -67,7 +67,7 @@ let exit_code_preflight_order = 65
 
 let stub_main () =
   let dir = Sys.argv.(2) in
-  if Array.exists (String.equal "masc-exec-shim --probe") Sys.argv
+  if Array.mem "--probe" Sys.argv
   then (
     save (Filename.concat dir "endpoint-probed") "ok";
     write_all Unix.stdout
@@ -77,9 +77,8 @@ let stub_main () =
          ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
          ; release = None
          ; boot_id = None
-         });
+         } ^ "\n");
     exit 0);
-  write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
@@ -134,9 +133,8 @@ let stub_main () =
        record "probe";
        if Sys.file_exists (Filename.concat dir "fail-transport")
        then (
-         (* What ssh itself prints when it cannot reach the host: no trailer,
-            exit 255. *)
-         write_all Unix.stderr "ssh: connect to host fixture.invalid port 22: refused\n";
+         (* The host goes away: no trailer, and exit 255, as ssh's own. *)
+         write_all Unix.stderr "Connection to fixture.invalid closed by remote host.\n";
          exit 255);
        (* What real gh prints under [--include]: status line, headers, a CRLF
           blank line, then the login [--jq] selected. *)
@@ -174,8 +172,8 @@ let stub_main () =
        record "preflight-identity-file";
        if Sys.file_exists (Filename.concat dir "fail-identity-file-transport")
        then (
-         (* The probe never reaches the endpoint: no trailer, exit 255. *)
-         write_all Unix.stderr "ssh: connect to host fixture.invalid port 22: refused\n";
+         (* The endpoint never answers: no trailer, and exit 255, as ssh's own. *)
+         write_all Unix.stderr "Connection to fixture.invalid closed by remote host.\n";
          exit 255);
        let login_ran = Sys.file_exists (frame_path ~dir "login") in
        write_all Unix.stderr (trailer (if login_ran then 0 else 1))
@@ -220,15 +218,14 @@ let temp_dir () =
 ;;
 
 let install_stub ~dir =
-  let script_path = Filename.concat dir "ssh" in
-  save
-    script_path
-    (Printf.sprintf
-       "#!/bin/sh\nexec %s --ssh-stub %s \"$@\"\n"
-       (shell_quote Sys.executable_name)
-       (shell_quote dir));
-  Unix.chmod script_path 0o755;
-  script_path
+  Ssh_stand_in.install
+    ~dir
+    ~shim:
+      (Printf.sprintf
+         "#!/bin/sh\nexec %s --ssh-stub %s \"$@\"\n"
+         (shell_quote Sys.executable_name)
+         (shell_quote dir))
+    ()
 ;;
 
 let write_runtime_toml ~base_path =
@@ -251,7 +248,8 @@ let write_runtime_toml ~base_path =
          ; tenant = None
          ; private_home = false
          ; allowed_paths = []
-         })
+         });
+  Ssh_stand_in.save_registered_keys ~base_path
 ;;
 
 let write_keeper_toml ~base_path =
@@ -289,7 +287,8 @@ let with_eio f =
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing f
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+    Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw f))
 ;;
 
 let with_stub_ssh ~dir f =

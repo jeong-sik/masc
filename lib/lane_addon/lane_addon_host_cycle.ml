@@ -462,15 +462,24 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
      | Error _ -> ());
     result)
 
-let installation_questions ~config =
+(* A question can quote what only the operator may read, so only a reader of
+   its installation gets it. That is decided before a log is opened, because
+   the error of a damaged log quotes the broken line. Questions stay when their
+   declaration is removed. Only the operator still reads those, so no other
+   read looks on disk for the logs there are. *)
+let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
+    let store = m.Lane_addon_instance.store in
+    let* ids = match reader.access with
+      | Lane_addon_sources.Operator_configuration ->
+          Lane_addon_instance.offload (fun () -> Lane_addon_asks.declarations store)
+      | Keeper _ | Unauthenticated ->
+          Ok (m.Lane_addon_instance.configuration_visibility
+              |> List.filter (fun ((_ : string), visibility) -> Lane_addon_visibility.reads reader visibility)
+              |> List.map fst
+              |> List.sort_uniq String.compare) in
     Lane_addon_instance.offload (fun () ->
-      let* ids = Lane_addon_asks.declarations m.Lane_addon_instance.store in
-      let rec loop acc = function
-        | [] -> Ok (List.rev acc)
-        | declaration_id :: rest ->
-          let* rows = Lane_addon_asks.rows m.Lane_addon_instance.store ~declaration_id in
-          loop ((declaration_id, rows) :: acc) rest
-      in
-      loop [] ids))
+      Masc_result_list.map (fun declaration_id ->
+        let* rows = Lane_addon_asks.rows store ~declaration_id in
+        Ok (declaration_id, rows)) ids))

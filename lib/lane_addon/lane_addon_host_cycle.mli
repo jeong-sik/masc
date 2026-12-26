@@ -39,8 +39,12 @@ val answer_installation_question :
     a second answer never gets here. *)
 
 val installation_questions :
-  config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
-(** Every declaration's questions, by declaration id, in the order asked. *)
+  config:Workspace.config -> reader:Lane_addon_visibility.reader ->
+  ((string * Lane_addon_asks.row list) list, string) result
+(** The questions of the installations that [reader] reads
+    ({!Lane_addon_visibility.reads}), by declaration id, in the order asked.
+    Questions whose declaration left the configuration are the operator's
+    alone. A damaged log fails only those who read its installation. *)
 
 val host_issue_to_json : Lane_addon_instance.host_issue -> Yojson.Safe.t
 (** The [issue] of an instance's [host_requests] in the inspect payload. *)

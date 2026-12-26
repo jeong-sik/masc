@@ -469,8 +469,8 @@ let ask_selection =
       ... on LaneAddonAskWithdrawn { withdrawnAt reason }
     }|}
 
-let read_ask_node ~config id =
-  exec_ok ~config
+let read_ask_node ~config ?caller id =
+  exec_ok ~config ?caller
     ~variables_json:(`Assoc [ ("id", `String id) ])
     (Printf.sprintf
        "query Q($id: ID!) { node(id: $id) { ... on LaneAddonAsk { %s } } }"
@@ -652,6 +652,98 @@ let test_lane_addon_ask_node_fails_with_its_root () =
   Alcotest.(check (list string)) "the Node fails with the root's detail"
     [ detail ] (messages answer);
   check_json "the Node is null" `Null (node_of answer)
+
+(* A question can quote what only the operator may read. A caller who may not
+   read its declaration does not list it, and its id answers that caller like
+   the id of a question nobody asked. *)
+let test_a_member_reads_the_questions_of_what_they_may_read () =
+  with_workspace @@ fun ~base_path ~config ->
+  let ok label = function
+    | Ok value -> value
+    | Error detail -> Alcotest.failf "%s: %s" label detail
+  in
+  let manifest_path = Filename.concat base_path "lane.toml" in
+  write_file manifest_path host_manifest_toml;
+  let directory = Lane_addon_declaration_files.configuration_directory config in
+  let declare id ~record_grants =
+    write_file (Filename.concat directory (id ^ ".toml"))
+      (Printf.sprintf
+         {|id = %S
+run_id = "harbour"
+enabled = false
+operator_authority = true
+manifest_path = %S
+[binding]
+sources = []
+%s|}
+         id manifest_path record_grants)
+  in
+  declare "shared-asker" ~record_grants:"";
+  declare "granted-asker"
+    ~record_grants:
+      {|[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|};
+  ok "reconcile"
+    (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
+  let questions =
+    ok "questions"
+      (Lane_addon_asks.questions_of_json
+         (Yojson.Safe.from_string
+            {|[{"question_id":"q1","header":"Confirm","prompt":"Proceed?",
+                "choices":[{"choice_id":"yes","label":"Yes","description":null},
+                           {"choice_id":"no","label":"No","description":null}],
+                "mode":"single","free_text":{"kind":"choices_only"}}]|}))
+  in
+  let ask_id = "session-1" in
+  let record declaration_id context =
+    let ask =
+      ok "ask"
+        (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Events" ~questions
+           ~context ~asked_at:1700000001.0 ())
+    in
+    match ok "record" (Lane_addon_asks.record (Lane_addon_store.of_config config) ask) with
+    | Lane_addon_asks.Recorded -> ()
+    | Lane_addon_asks.Already_recorded | Lane_addon_asks.Id_reused ->
+        Alcotest.failf "%s asked before" declaration_id
+  in
+  let shared = "The harbour bell rings at seven" in
+  let granted = "The ferryman counts nine lanterns" in
+  record "shared-asker" shared;
+  record "granted-asker" granted;
+  let operator = Masc_test_deps.operator_caller () in
+  let reader =
+    { operator with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  let listed caller =
+    exec_ok ~config ~caller
+      (Printf.sprintf
+         "{ laneAddonAsks { ... on LaneAddonAsksList { asks { %s } } } }"
+         ask_selection)
+  in
+  let node caller declaration_id =
+    read_ask_node ~config ~caller
+      Graphql_node_ref.(encode (Lane_addon (Ask { declaration_id; ask_id })))
+  in
+  let check_holds label expected answer sentence =
+    Alcotest.(check bool) label expected
+      (String_util.contains_substring (Yojson.Safe.to_string answer) sentence)
+  in
+  check_holds "the operator lists the shared question" true (listed operator) shared;
+  check_holds "and the one of the record grant" true (listed operator) granted;
+  check_holds "a member lists the shared question" true (listed reader) shared;
+  check_holds "and not the one of the record grant" false (listed reader) granted;
+  check_holds "the operator opens that one by its id" true
+    (node operator "granted-asker") granted;
+  check_holds "a member opens the shared one by its id" true
+    (node reader "shared-asker") shared;
+  check_json "a hidden question answers like one nobody asked"
+    (node reader "nobody-asked") (node reader "granted-asker")
 
 let test_package_catalog_and_preview_with_image_inspector () =
   with_workspace @@ fun ~base_path ~config ->
@@ -934,6 +1026,8 @@ let () =
             test_lane_addon_ask_node_is_the_listed_question
         ; Alcotest.test_case "a LaneAddonAsk Node fails with its root" `Quick
             test_lane_addon_ask_node_fails_with_its_root
+        ; Alcotest.test_case "a member reads the questions of what they may read"
+            `Quick test_a_member_reads_the_questions_of_what_they_may_read
         ; Alcotest.test_case "package catalog and preview with image inspector"
             `Quick test_package_catalog_and_preview_with_image_inspector
         ; Alcotest.test_case "declaration, slice, action status, and authz"

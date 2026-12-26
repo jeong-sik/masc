@@ -7,7 +7,8 @@ val authorize_retained_read
   -> Yojson.Safe.t
   -> (unit, string) result
 (** Pure read authorization of one retained record against the full binding
-    snapshot. The record's own durable [visibility] and [source_access] decide;
+    snapshot. The record's own durable [visibility], narrowed by the record
+    grants of its [binding], and its [source_access] decide;
     a record that carries neither, or an incarnation that is absent or ambiguous
     in the snapshot, is refused. Under [Multi_account_zone], a [Keeper_only]
     record is judged with [keeper_caller] via {!Keeper_access} instead of the

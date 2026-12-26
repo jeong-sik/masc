@@ -192,7 +192,7 @@ let package_catalog_payload state fields =
       let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
       Ok (catalog |> Lane_addon_catalog.record_images answers |> render)
 
-let package_preview_payload state fields =
+let package_preview_payload ~access state fields =
   let* path = match fields with
     | ["manifest_path",path] when String.trim path<>"" -> Ok path
     | _ -> Error "package preview requires one manifest_path" in
@@ -200,15 +200,9 @@ let package_preview_payload state fields =
   (* Relative previews are rooted in the active checkout. A catalog row
      carries an absolute path under the shared installed packages root. *)
   let resolve () =
-    match Lane_addon_manifest.resolve_in_workspace ~workspace:config.Workspace.workspace_path path with
-    | Some _ as resolved -> resolved
-    | None when Filename.is_relative path -> None
-    | None ->
-      let base_path = config.Workspace.base_path in
-      let packages_root = Config_dir_resolver.packages_dir ~base_path in
-      let installed = Lane_addon_manifest.resolve_in_workspace ~workspace:base_path packages_root in
-      Option.bind installed (fun workspace -> Lane_addon_manifest.resolve_in_workspace ~workspace path)
-  in
+    Lane_addon_manifest.resolve_for_preview ~access
+      ~confidential:Server_routes_http_routes_workspace.component_is_confidential
+      ~base_path:config.Workspace.base_path ~workspace:config.Workspace.workspace_path path in
   let* path =
     Systhread_host.run ~label:"lane-addon-preview-resolve" resolve
     |> Option.to_result ~none:Lane_addon_manifest.outside_workspace in
@@ -240,9 +234,10 @@ let get_package_catalog = (fun state request reqd ->
          (package_catalog_payload state (query_fields request))))
 
 let get_package_preview = (fun state request reqd ->
+    let (_ : string option), access = read_context request in
     respond request reqd
       (Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
-         (package_preview_payload state (query_fields request))))
+         (package_preview_payload ~access state (query_fields request))))
 
 let get_slice = (fun state request reqd ->
     let caller, access = read_context request in
@@ -927,8 +922,8 @@ let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask),
     ; "questions", `List (List.map Keeper_ask_operator_projection.ask_question_json ask.questions)
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
 
-let asks_payload ~config ~include_resolved =
-  let* questions = Lane_addon_host_cycle.installation_questions ~config in
+let asks_payload ~config ~reader ~include_resolved =
+  let* questions = Lane_addon_host_cycle.installation_questions ~config ~reader in
   Ok (`Assoc ["asks", `List (List.concat_map (fun (declaration_id, rows) ->
     rows
     |> List.filter (fun (_, (_, resolution)) ->
@@ -937,13 +932,16 @@ let asks_payload ~config ~include_resolved =
 
 let handle_asks state request reqd =
   let config = Mcp_server.workspace_config state in
+  let (_ : string option), access = read_context request in
   match live_workspace_precondition ~config (query_fields request) with
   | Error (status, detail) -> respond_json_value_with_cors ~status request reqd (error_json detail)
   | Ok fields ->
     match decode_asks_query fields with
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok include_resolved ->
-      match asks_payload ~config ~include_resolved with
+      let reader =
+        { Lane_addon_visibility.access; keeper_caller = Server_auth_context.keeper_caller () } in
+      match asks_payload ~config ~reader ~include_resolved with
       | Ok json -> respond_json_value_with_cors request reqd json
       | Error detail ->
         respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail)
@@ -1097,6 +1095,8 @@ let register_graphql_image_inspector ~clock =
 let add_routes ~sw ~clock router =
   register_delivery ~sw ~clock;
   register_graphql_image_inspector ~clock;
+  Graphql_lane_addons.install_confidential_component
+    Server_routes_http_routes_workspace.component_is_confidential;
   router
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-catalog" get_package_catalog
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview

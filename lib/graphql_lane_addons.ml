@@ -22,6 +22,13 @@ let inspect_package_image (package : Lane_addon_types.package) =
         { detail = default_image_unavailable_msg; timed_out = false }
   | Some fn -> fn package
 
+(* Until [masc.server] registers its list, every name is confidential: a
+   reader that is not the operator then previews installed packages alone. *)
+let confidential_component_ref : (string -> bool) Atomic.t =
+  Atomic.make (fun (_ : string) -> true)
+
+let install_confidential_component fn = Atomic.set confidential_component_ref fn
+
 (* ------------------------------------------------------------------------- *)
 (* Closed enums                                                              *)
 (* ------------------------------------------------------------------------- *)
@@ -2000,30 +2007,18 @@ let run_package_catalog ~config ~check_images =
     let answers = List.map ask manifests in
     Ok (Lane_addon_catalog.record_images answers catalog)
 
-let run_package_preview ~config ~manifest_path =
+let run_package_preview (auth : authorized) ~manifest_path =
   match String_util.trim_nonempty manifest_path with
   | None -> Error "package preview requires a non-blank manifestPath"
   | Some path ->
+      let config = auth.request.config in
       let resolve_and_load () =
-        let resolved =
-          match
-            Lane_addon_manifest.resolve_in_workspace
-              ~workspace:config.Workspace.workspace_path path
-          with
-          | Some _ as ok_path -> ok_path
-          | None when Filename.is_relative path -> None
-          | None ->
-              let base_path = config.Workspace.base_path in
-              let packages_root = Config_dir_resolver.packages_dir ~base_path in
-              let installed =
-                Lane_addon_manifest.resolve_in_workspace ~workspace:base_path
-                  packages_root
-              in
-              Option.bind installed (fun workspace ->
-                  Lane_addon_manifest.resolve_in_workspace ~workspace path)
-        in
         let* resolved_path =
-          Option.to_result ~none:Lane_addon_manifest.outside_workspace resolved
+          Lane_addon_manifest.resolve_for_preview ~access:auth.access
+            ~confidential:(Atomic.get confidential_component_ref)
+            ~base_path:config.Workspace.base_path
+            ~workspace:config.Workspace.workspace_path path
+          |> Option.to_result ~none:Lane_addon_manifest.outside_workspace
         in
         let* package =
           Lane_addon_manifest.load ~path:resolved_path
@@ -2050,10 +2045,15 @@ let run_package_preview ~config ~manifest_path =
 (* ------------------------------------------------------------------------- *)
 
 (* [laneAddonAsks] and the [LaneAddonAsk] Node read the same questions, so a
-   damaged log fails both. *)
+   damaged log fails both, and a question the caller may not read is in
+   neither. *)
 let read_installation_questions (auth : authorized) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Lane_addon_host_cycle.installation_questions ~config:auth.request.config)
+      Lane_addon_host_cycle.installation_questions ~config:auth.request.config
+        ~reader:
+          { Lane_addon_visibility.access = auth.access
+          ; keeper_caller = Keeper_access.Caller auth.caller
+          })
 
 let ask_row_view ~declaration_id ask_id
     ((ask : Lane_addon_asks.ask), resolution) =
@@ -2251,9 +2251,7 @@ let make_bundle ~receipt_readers ~authorize () =
         with
         | Error err -> Error err
         | Ok auth -> (
-            match
-              run_package_preview ~config:auth.request.config ~manifest_path
-            with
+            match run_package_preview auth ~manifest_path with
             | Ok ready -> Ok (preview_as_ready ready)
             | Error detail -> Ok (preview_as_unavailable detail)))
   ; Schema.io_field "laneAddonDeclaration"

@@ -23,6 +23,13 @@ val install_image_inspector :
     without introducing a library dependency cycle. When absent (offline tests
     or pre-boot), container image checks report [Image_unverified] honestly. *)
 
+val install_confidential_component : (string -> bool) -> unit
+(** Register the list of [masc.server] with the path components that its
+    workspace file route never serves. A caller that is not the operator
+    previews a manifest of the workspace only when no component of its path is
+    on that list ({!Lane_addon_manifest.resolve_for_preview}). When absent,
+    such a caller previews installed packages alone. *)
+
 type request
 val create_request : Workspace.config -> request
 (** Create once per GraphQL request. Memoizes the last [Query.laneAddons]

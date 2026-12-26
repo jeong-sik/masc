@@ -82,7 +82,9 @@ val authorize_permission_for_pat_binding :
   (unit, masc_error) result
 (** Enforce scoped PAT effect restrictions for [permission]. Non-PAT callers
     pass unchanged; scoped PATs never receive admin permissions and require
-    the matching {!Authz_types.Effect.t} in [allowed_effects]. *)
+    the matching {!Authz_types.Effect.t} in [allowed_effects]. The refusal of
+    an admin permission says that a signed-in browser session of an Admin gets
+    it. *)
 
 (** What the role and permission-set narrowing say about one tool: the catalog
     permission the tool needs and whether the caller holds it. *)
@@ -113,4 +115,7 @@ val authorize_tool_for_principal :
   tool_name:string ->
   (unit, masc_error) result
 (** Pure role, permission-set, and scoped PAT check against the catalog-owned
-    per-tool permission. Unregistered tools fail closed. *)
+    per-tool permission. Unregistered tools fail closed. An Admin who uses a
+    PAT comes with the role of a Member, so a tool that needs an admin
+    permission is outside that role. The refusal then says that a PAT does not
+    get the permission and that a signed-in browser session of an Admin does. *)

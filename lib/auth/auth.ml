@@ -106,6 +106,16 @@ let pat_effect_of_permission : permission -> Authz_types.Effect.t option = funct
   | CanAdmin -> None
 ;;
 
+(* No scope carries the permission, so a wider PAT does not help. The person
+   may hold it by their role all the same, and then it works without the PAT:
+   the refusal says so. *)
+let no_pat_carries ~action permission =
+  Printf.sprintf
+    "%s (a PAT does not get %s; a signed-in browser session of an Admin does)"
+    action
+    (permission_to_string permission)
+;;
+
 let authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission
   : (unit, masc_error) result
   =
@@ -117,7 +127,9 @@ let authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission
        Error
          (Auth
             (Auth_error.Forbidden
-               { agent = agent_name; action = permission_to_string permission }))
+               { agent = agent_name
+               ; action = no_pat_carries ~action:(permission_to_string permission) permission
+               }))
      | Some effect_ ->
        if
          Authz_types.Effect_scope.mem
@@ -180,8 +192,17 @@ let authorize_tool_for_principal
   match tool_access ~role ~narrowing ~tool_name with
   | Tool_in_role permission ->
     authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission
-  | Tool_outside_role (_ : permission) ->
-    Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
+  | Tool_outside_role permission ->
+    (* An Admin who comes with a PAT is judged with the role of a Member, so
+       an Admin tool is refused here and not for the scope of the PAT. *)
+    let action =
+      match pat_binding, pat_effect_of_permission permission with
+      | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t), None ->
+        no_pat_carries ~action:tool_name permission
+      | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t), Some (_ : Authz_types.Effect.t)
+      | Authz_types.Pat_binding.Not_pat, (Some (_ : Authz_types.Effect.t) | None) -> tool_name
+    in
+    Error (Auth (Auth_error.Forbidden { agent = agent_name; action }))
   | Tool_outside_permission_set { permission; permission_set_name } ->
     Error
       (Auth

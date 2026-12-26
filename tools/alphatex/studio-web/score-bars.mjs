@@ -47,7 +47,8 @@ export function scoreSong(song, draft) {
 export function writtenEnd(song, draft) {
   let end = song.ticks ?? 0
   for (const track of [...draft.tracks, ...draft.parts]) {
-    for (const n of track.notes) end = Math.max(end, n.tick + n.duration)
+    // An immediate release at the file's end still needs a visible attack.
+    for (const n of track.notes) end = Math.max(end, n.tick + Math.max(1, n.duration))
   }
   const bar = selectionBar(song, Math.max(0, end - 1), Math.max(end, 1))
   return bar?.endTick ?? Math.max(end, 1)
@@ -70,9 +71,9 @@ function splice(song, range, edit) {
     case 'insert': {
       if (!Number.isSafeInteger(edit.count) || edit.count < 1) throw new Error('넣을 마디 수를 입력하세요.')
       const cut = edit.after ? end : start
-      const meter = at(meters, edit.after ? end - 1 : start)
-      const length = scoreTick(lengthOf(meter, ppq) * edit.count)
-      return { cut, until: cut, length, meter, move: tick => tick < cut ? tick : tick + length }
+      const inherit = edit.after ? end - 1 : start
+      const length = scoreTick(lengthOf(at(meters, inherit), ppq) * edit.count)
+      return { cut, until: cut, length, inherit, move: tick => tick < cut ? tick : tick + length }
     }
     case 'duplicate':
       return { cut: end, until: end, length: end - start, copy: start, move: tick => tick < end ? tick : tick + end - start }
@@ -112,6 +113,10 @@ function conductor(rows, field, change, edit, horizon) {
     else if (copy !== undefined) {
       put(cut, at(rows, copy))
       for (const row of rows) if (row.tick > copy && row.tick < cut) put(cut + row.tick - copy, row)
+    } else if (edit.kind === 'insert') {
+      // Take both tempo and the full MIDI meter from the selected side.
+      // Meter segments used for bar arithmetic omit the metronome bytes.
+      put(cut, at(rows, change.inherit))
     } else if (field === 'meters') put(cut, meter)
     else {
       put(cut, at(rows, cut))
@@ -128,10 +133,13 @@ function conductor(rows, field, change, edit, horizon) {
 function pieces(start, end, { cut, until, length, copy, move }, kind) {
   if (!move) return [[start, end]]
   if (kind === 'meter') return [[move(start), move(end)]]
-  if (kind === 'delete') return start >= cut && end <= until ? [] : [[move(start), move(end)]]
+  // Immediate releases belong to the bar of their attack. The far end
+  // of a selection is already the first tick of the following bar.
+  if (kind === 'delete') return start >= cut && start < until && end <= until ? [] : [[move(start), move(end)]]
   const result = []
   if (start < cut) result.push([start, Math.min(end, cut)])
-  if (copy !== undefined && start < cut && end > copy) result.push([Math.max(start, copy) + length, Math.min(end, cut) + length])
+  if (copy !== undefined && start < cut && (end > copy || start === copy))
+    result.push([Math.max(start, copy) + length, Math.min(end, cut) + length])
   if (end > cut || start >= cut) result.push([Math.max(start, cut) + length, end + length])
   return result
 }

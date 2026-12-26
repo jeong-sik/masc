@@ -121,6 +121,46 @@ test('failed string, timing and section changes leave the same revision and soun
 const midi = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
 const meta = (tick, type, ...data) => ({ tick, kind: 'meta', type, data })
 const smf = tracks => exportMidiSource(midiSourceFromTracks(tracks, { ppq: 120 }))
+test('a zero-length attack on the final bar line is visible and survives deleting and duplicating the preceding bars', async t => {
+  const run = await workspace(t)
+  const hit = (tick, pitch) => [midi(tick, 0x99, pitch, 80), midi(tick, 0x89, pitch, 37)]
+  const raw = smf([[...hit(0, 36), ...hit(480, 38), ...hit(960, 42), meta(960, 0x2f)]])
+  const song = await run({ op: 'import', name: 'hits.mid', data: dataOf(raw) })
+  const horizon = writtenEnd(song, draftOf(song))
+  assert.deepEqual(pageOf(song, 960, horizon, 12).map(b => b.startTick), [0, 480, 960])
+  const removed = editBars(song, draftOf(song), measure(0, 480), { kind: 'delete' })
+  const saved = await save(run, song, removed.draft)
+  const reopened = await run({ op: 'open', id: saved.id })
+  assert.deepEqual(played(await read(run, saved.id)), [[38, 0, 0], [42, 480, 0]])
+  const duplicate = editBars(reopened, draftOf(reopened), measure(0, 480), { kind: 'duplicate' })
+  await save(run, reopened, duplicate.draft)
+  const file = await read(run, saved.id)
+  assert.deepEqual(played(file), [[38, 0, 0], [38, 480, 0], [42, 960, 0]])
+  assert.deepEqual(file.events.filter(event => event.bytes?.[0] === 0x89).map(e => e.bytes[2]), [37, 37, 37])
+  assert.deepEqual(file.diagnostics, [])
+})
+
+test('an inserted bar inherits the chosen side of a tempo and time signature boundary', async t => {
+  const run = await workspace(t)
+  const raw = smf([[
+    meta(0, 0x58, 4, 2, 12, 8), meta(0, 0x51, 7, 161, 32),
+    meta(480, 0x58, 3, 2, 36, 12), meta(480, 0x51, 6, 26, 128), meta(840, 0x2f),
+  ]])
+  for (const after of [true, false]) {
+    const song = await run({ op: 'import', name: 'meter-side.mid', data: dataOf(raw) })
+    const selected = after ? measure(0, 480) : measure(480, 840)
+    const insert = editBars(song, draftOf(song), selected, { kind: 'insert', count: 1, after })
+    const saved = await save(run, song, insert.draft)
+    const sound = await read(run, saved.id)
+    const signature = tick => sound.events.find(e => e.tick === tick && e.type === 0x58).data
+    const tempo = tick => sound.events.map(tempoEvent).find(e => e?.tick === tick).value
+    assert.deepEqual(signature(480), after ? [4, 2, 12, 8] : [3, 2, 36, 12])
+    assert.equal(tempo(480), after ? 120 : 150)
+    assert.deepEqual(signature(insert.end), [3, 2, 36, 12])
+    assert.equal(tempo(insert.end), 150)
+  }
+})
+
 test('undo after saving an inserted first bar restores the end of the last source note', async t => {
   const run = await workspace(t)
   const raw = smf([[midi(360, 0x90, 60, 80), midi(480, 0x80, 60, 0), meta(480, 0x2f)]])

@@ -450,6 +450,7 @@
   ; Graphql_patch_edits names the tool-cable law that a save broke.
   masc.tool_cable_laws
   masc.slack_audience_laws
+  masc.judge_evidence_laws
   ; Keeper_check_verdict keeps a failure's steps in its [items], and
   ; Keeper_check_chain asks it whether a failure shrank.
   masc.failure_progress_laws

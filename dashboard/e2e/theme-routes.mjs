@@ -24,7 +24,7 @@ const targets = {
   [ROUTE.keepers]: '.kp-roster-row[data-keeper=dawn]',
   [ROUTE.knowledgeBoard]: '.kn-board-filter-bar input[type=search]',
   [ROUTE.knowledgeWiki]: '.kn-wiki-filters summary',
-  [ROUTE.knowledgeArtifacts]: '.kn-filter-bar input[aria-label="아티팩트 검색"]',
+  [ROUTE.knowledgeArtifacts]: '.kn-filter-bar input[type="search"][data-shortcut-search="true"]',
   [ROUTE.knowledgeMemory]: '.wm-reading .wc-controls button[aria-pressed=true]',
   [ROUTE.pulse]: '.pulse-kpi-value[data-absent=false]',
   [ROUTE.runtimeQuotas]: '[data-testid=quotas-view-now] [data-testid=quotas-overview]',

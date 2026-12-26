@@ -266,6 +266,12 @@
  (libraries alcotest masc masc_test_deps eio_main unix))
 
 (test
+ (name test_keeper_autonomous_result_recovery)
+ (modules test_keeper_autonomous_result_recovery)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps exact_output_fixture eio_main unix))
+
+(test
  (name test_typesafeai_destinations)
  (modules test_typesafeai_destinations)
  (libraries alcotest masc masc_test_deps eio_main))

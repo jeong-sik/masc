@@ -6,6 +6,7 @@ import { forgetUnsavedPatch } from './patchbay-drafts'
 import { nextFreePatchId, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import { REFRESH_KEPT_EDITS_NOTICE } from './patchbay-rack-helpers'
+import { selectSavedPatch } from './patchbay-rack-restore'
 import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackWrites } from './patchbay-rack-writes'
@@ -76,11 +77,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
         return
       }
       const targetId = discard?.id ?? setAside?.patchId ?? desk.patchId
-      // The saved patch of an unfinished rule can take precedence over the address.
-      const listed = (id: string | null) => id === null ? undefined : next.patches.find((p) => p.id === id)
-      const selected = listed(targetId)
-      const addressed = asked === targetId ? selected : listed(asked)
-      const opened = selected ?? next.patches[0] ?? null
+      const { selected, addressed, opened } = selectSavedPatch(next.patches, targetId, asked)
       if (asked !== null && addressed === undefined) {
         pushShellToast(
           selected === undefined && opened !== null

@@ -283,7 +283,8 @@ let build_payload (candidate : Sub.wake_candidate) =
                       observations (at least #%d, unread after #%d). Read and \
                       acknowledge all pending observations using \
                       masc_lane_updates with operation=read for run_id=%S, \
-                      installation_id=%S, output_id=%S."
+                      installation_id=%S, output_id=%S. Some of them may repeat \
+                      rows you already acknowledged; go on to the last one."
                      s.installation_id
                      s.output_id
                      s.run_id

@@ -33,12 +33,15 @@ let producer ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_j
     "phase",phase;"observation_seq",`Int seq;
     "package",`Assoc ["outputs",`Assoc ["changes",`Assoc ["lanes",`List [`String "changes"]]];
       "resources",`Assoc ["max_reply_bytes",`Int 8192]]]) |> ok_str
-let append ?(coverage=[]) store id seq =
-  let row lane : T.row = {id=Printf.sprintf "%s/%d/%s" id seq lane;lane_id=id ^ "/" ^ lane;
-    kind=T.Event;title="Source changed";observed_at=float_of_int seq;subject_id="document";
-    clock=None;actor=None;fields=["raw",`String "private source body"];evidence=[];related_ids=[]} in
+let append_rows ?(coverage=[]) store id seq rows =
+  let named local = Printf.sprintf "%s/%d/%s" id seq local in
+  let row (lane,title) : T.row = {id=named lane;lane_id=id ^ "/" ^ lane;
+    kind=T.Event;title;observed_at=float_of_int seq;subject_id="document";
+    clock=None;actor=None;fields=["raw",`String "private source body"];evidence=[];related_ids=[named "document"]} in
   append_observation store ~instance_id:id ~seq ~sources:(`List [])
-    {rows=[row "changes";row "other-output"];coverage} |> ok_str
+    {rows=List.map row rows;coverage} |> ok_str
+let append ?coverage store id seq =
+  append_rows ?coverage store id seq ["changes","Source changed";"other-output","Source changed"]
 let receipt result = member "receipt" result
 let ack config receipt = call config "researcher"
   (`Assoc (("operation",`String "acknowledge")::("receipt",receipt)::selection))
@@ -505,7 +508,7 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
   let retained = store config in
   producer retained "instance-1" 2;
   append retained "instance-1" 1;
-  append retained "instance-1" 2;
+  append_rows retained "instance-1" 2 ["changes","Source changed again"];
   let first = call config "researcher" (args "read") |> ok in
   ignore (ack config (receipt first) |> ok);
   check int "wake=false produces no wake candidates" 0
@@ -564,6 +567,76 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
     |> ok_str;
   check bool "boolean on string TOML field fails closed" true
     (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"]))))
+
+(* A Keeper subscribed to [changes] with [wake = true]. [observe] commits one
+   observation of the lanes and titles it is given: the number in the row ids and
+   the time the rows were looked at differ in every one. [wakes] is what the
+   server would wake the Keeper for, as acknowledged and newest sequence, and
+   [acknowledge] reads the next unread observation and answers its sequence. *)
+let with_waking_subscriber f = with_workspace (fun config ->
+  ignore (operator_call config (`Assoc ["operation", `String "save";
+    "subscriptions", `List [with_wake true subscription]]) |> ok);
+  let retained = store config in
+  let observe seq rows =
+    append_rows retained "instance-1" seq rows;
+    producer retained "instance-1" seq in
+  let wakes () = S.unread_wake_candidates ~config |> ok_str
+    |> List.map (fun (c : S.wake_candidate) -> c.after_sequence, c.latest_sequence) in
+  let acknowledge () =
+    let next = receipt (call config "researcher" (args "read") |> ok) in
+    ignore (ack config next |> ok);
+    member "sequence" next |> Yojson.Safe.Util.to_int in
+  f retained ~observe ~wakes ~acknowledge)
+
+let an_acknowledged_output_wakes_again_only_for_other_rows () =
+  with_waking_subscriber (fun _ ~observe ~wakes ~acknowledge ->
+    observe 1 ["changes","draft"; "other-output","first"];
+    check (list (pair int int)) "rows nobody acknowledged wake the Keeper" [0,1] (wakes ());
+    check int "the Keeper acknowledges them" 1 (acknowledge ());
+    observe 2 ["changes","draft"; "other-output","first"];
+    observe 3 ["changes","draft"; "other-output","second"];
+    check (list (pair int int)) "the same rows, or new rows of another output, wake nobody" [] (wakes ());
+    observe 4 ["changes","chosen"; "other-output","second"];
+    check (list (pair int int)) "a changed row wakes" [1,4] (wakes ());
+    observe 5 ["other-output","second"];
+    check (list (pair int int)) "a row that went away wakes" [1,5] (wakes ()))
+
+let a_change_nobody_acknowledged_keeps_waking () =
+  with_waking_subscriber (fun _ ~observe ~wakes ~acknowledge ->
+    observe 1 ["changes","draft"];
+    check int "the first rows are acknowledged" 1 (acknowledge ());
+    observe 2 ["changes","chosen"];
+    observe 3 ["changes","chosen"];
+    check (list (pair int int)) "the change is still unread after an observation that repeats it" [1,3] (wakes ());
+    check int "the change is acknowledged" 2 (acknowledge ());
+    check (list (pair int int)) "its repetition wakes nobody" [] (wakes ());
+    check int "and can still be read" 3 (acknowledge ());
+    observe 4 ["changes","draft"];
+    observe 5 ["changes","chosen"];
+    check (list (pair int int)) "returning to the acknowledged rows does not hide a change"
+      [3,5] (wakes ());
+    check int "the intermediate change can still be read" 4 (acknowledge ());
+    check (list (pair int int)) "returning is also a change from the intermediate rows"
+      [4,5] (wakes ());
+    check int "the return can be read" 5 (acknowledge ());
+    check (list (pair int int)) "nothing wakes once both changes are acknowledged" [] (wakes ()))
+
+let an_output_without_rows_wakes_nobody_until_one_arrives () =
+  with_waking_subscriber (fun _ ~observe ~wakes ~acknowledge:_ ->
+    observe 1 ["other-output","first"];
+    check (list (pair int int)) "nothing was selected yet" [] (wakes ());
+    observe 2 ["changes","draft"; "other-output","first"];
+    check (list (pair int int)) "the first selected row wakes" [0,2] (wakes ()))
+
+let an_observation_that_cannot_be_compared_wakes () =
+  with_waking_subscriber (fun retained ~observe ~wakes ~acknowledge ->
+    observe 1 ["changes","draft"];
+    check int "the first rows are acknowledged" 1 (acknowledge ());
+    observe 2 ["changes","draft"];
+    check (list (pair int int)) "the same rows wake nobody" [] (wakes ());
+    Sys.remove (List.fold_left Filename.concat (Store.root retained)
+      [Store.observations_directory; Agent_core_sha256.hex "instance-1"; Printf.sprintf "%020d.json" 1]);
+    check (list (pair int int)) "without the acknowledged rows the Keeper is woken" [1,2] (wakes ()))
 
 let save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden () = with_workspace (fun config ->
   let other = match subscription with
@@ -643,6 +716,12 @@ let () = run "Lane subscription use" ["operator scenarios",[
     save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden;
   test_case "wake flag round-trips, preserves cursors, and enforces read visibility" `Quick
     wake_flag_round_trip_cursor_stability_and_visibility;
+  test_case "an acknowledged output wakes again only for other rows" `Quick
+    an_acknowledged_output_wakes_again_only_for_other_rows;
+  test_case "a change nobody acknowledged keeps waking" `Quick a_change_nobody_acknowledged_keeps_waking;
+  test_case "an output without rows wakes nobody until one arrives" `Quick
+    an_output_without_rows_wakes_nobody_until_one_arrives;
+  test_case "an observation that cannot be compared wakes" `Quick an_observation_that_cannot_be_compared_wakes;
   test_case "shared turn inputs retain source authority and original preparation ownership" `Quick
     shared_turn_inputs_keep_private_sources_and_original_owner;
   test_case "shared subscription requires verified cursor owner" `Quick

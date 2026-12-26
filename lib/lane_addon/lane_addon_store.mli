@@ -400,6 +400,10 @@ val read_observation : instance_id:string -> seq:int -> max_bytes:int -> t ->
     The exact opened record and parent directory are strictly synced before
     accepting bytes, including when an earlier publication was unconfirmed.
     This does not rewrite or repair corrupted data. *)
+val read_visible_observation : instance_id:string -> seq:int -> max_bytes:int -> t ->
+  (Lane_addon_types.output, string) result
+(** {!read_observation} without the sync, for a caller that only compares rows
+    and advances no consumer cursor by them. *)
 val query_observations : t -> instance_id:string -> expected_seq:int -> max_bytes:int ->
   since:float option -> until:float option -> lane_id:string option ->
   (Lane_addon_types.output, string) result

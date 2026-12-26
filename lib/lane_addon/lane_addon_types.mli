@@ -246,6 +246,13 @@ val output_ports_to_json : output_ports -> Yojson.Safe.t
 val selected_rows : instance_id:string -> output_selection -> row list -> row list
 (** The rows of [instance_id]'s namespaced observation that an output port
     selects. *)
+val observation_prefix : instance_id:string -> int -> string
+(** What the host puts before a row id and each related id of the observation
+    of that sequence. *)
+val renumbered_rows : instance_id:string -> from:int -> seq:int -> row list -> row list
+(** The namespaced rows of observation [from] as observation [seq] would name
+    them, so that {!changed_outputs} can compare two stored observations. An id
+    without the prefix of [from] stays as it is. *)
 val changed_outputs :
   instance_id:string -> output_ports -> committed:row list -> next:row list -> string list
 (** The output ports whose selected rows are not the same in [next] as in

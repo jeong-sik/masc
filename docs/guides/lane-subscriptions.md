@@ -14,13 +14,23 @@ output_id = "changes"
 ```
 
 The direct and autonomous turn paths discover unread observation references,
-not source bodies. A subscription does not wake a Keeper. Already acknowledged
-output does not add context. A missing installation, invalid config, or replaced
-instance remains visible; it is not a successful empty observation. The producer
-phase must decode through the Lane lifecycle contract before reading or
-acknowledging. Unknown or malformed phases, and detaching or detached workers,
-remain unavailable without advancing the cursor. Attached, observing and failed
-workers may still expose their retained observations.
+not source bodies. Already acknowledged output does not add context. A missing
+installation, invalid config, or replaced instance remains visible; it is not a
+successful empty observation. The producer phase must decode through the Lane
+lifecycle contract before reading or acknowledging. Unknown or malformed phases,
+and detaching or detached workers, remain unavailable without advancing the
+cursor. Attached, observing and failed workers may still expose their retained
+observations.
+
+A subscription wakes its Keeper only with `wake = true`; the default is `false`.
+The server then schedules one wake when the output selects other rows in the
+newest observation than in the one the Keeper last acknowledged. Rows are
+compared the way they are for a [patch cable](lane-output-ports.md): in order
+and by every field except `observed_at`. An observation that repeats the
+acknowledged rows wakes nobody; it stays unread and `read` still returns it.
+Until the Keeper acknowledges an observation of the current worker, the newest
+one is compared with no rows. An observation that can no longer be read back
+cannot be compared, and the Keeper is woken.
 
 `masc_lane_updates` has four operations:
 

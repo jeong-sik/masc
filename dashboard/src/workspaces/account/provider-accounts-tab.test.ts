@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -282,6 +282,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
   it('keeps the form of a key that is being saved while another account is removed', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    const removed: string[] = []
     let answer = () => {}
     const held = new Promise<void>((resolve) => { answer = resolve })
     const takesKey = (integrationId: string, displayName: string) => ({
@@ -294,6 +295,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const operation = graphqlOperation(url, init)
+      if (init?.method === 'DELETE') {
+        removed.push(url)
+        return jsonResponse({ provider_account_id: 'pa-old' })
+      }
       if (url === '/api/v1/setup/accounts/key') {
         await held
         return jsonResponse({ error: 'The provider refused the key.', code: 'key_refused' }, 400)
@@ -324,9 +329,18 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await vi.waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
 
-    buttonNamed(container, '제거')!.click()
+    const remove = buttonNamed(container, '제거')!
+    fireEvent.click(remove)
+    const prompt = await within(container).findByRole('dialog')
+    expect(prompt.textContent).toMatch(/Claude Code.*대화 기록.*복구할 수 없/)
+    fireEvent.click(within(prompt).getByRole('button', { name: '취소' }))
+    await vi.waitFor(() => expect(prompt.isConnected).toBe(false))
+    expect(removed).toEqual([])
+
+    fireEvent.click(remove)
     await sayYes(container, '제거')
     await vi.waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(true))
+    expect(removed).toEqual(['/api/v1/setup/accounts/key/pa-old'])
     await flushUi(10)
     expect(buttonNamed(form, '닫기')?.disabled).toBe(true)
     expect(buttonNamed(form, '저장 중…')?.disabled).toBe(true)

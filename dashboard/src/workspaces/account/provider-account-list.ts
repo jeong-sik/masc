@@ -218,8 +218,8 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
                 <${ConfirmButton}
                   label=${resolveCopy({ ko: `${phrase} 제거`, en: `Remove ${phrase}` })}
                   question=${resolveCopy({
-                    ko: '이 서버에서 키를 지웁니다. 다시 쓰려면 키를 새로 넣어야 합니다.',
-                    en: 'Removes the key from this server. To use it again, you enter it anew.',
+                    ko: '이 서버에서 키를 지웁니다. Claude Code가 이 계정으로 서버에 남긴 대화 기록도 함께 지우며 복구할 수 없습니다. MASC에 저장한 대화는 남습니다.',
+                    en: 'This removes the key from this server and permanently deletes any transcripts Claude Code stored here for this account. Conversations saved by MASC stay.',
                   })}
                   className="btn-ghost ap-provider-row-remove"
                   onConfirm=${() => onRemove(ref, pid)}

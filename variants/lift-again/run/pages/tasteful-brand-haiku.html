@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>흙과 시월 — 브랜드 시트</title>
+<style>
+  :root{
+    --baek:#F2EEE4;      /* 백자 바탕 */
+    --baek-2:#E8E2D4;    /* 백자 그늘 */
+    --bun:#6E8B89;       /* 분청 회청 */
+    --bun-2:#A9BAB6;     /* 분청 연한 면 */
+    --ash:#3A3731;       /* 재 (본문 잉크) */
+    --heuk:#1F1D1A;      /* 먹 */
+    --tohwa:#A9523A;     /* 철화 붉은 흙 */
+    --kiln:#D4A062;      /* 가마 불빛 */
+    --serif:"Nanum Myeongjo","Noto Serif KR","Batang",serif;
+    --sans:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --latin:"Cormorant Garamond",Georgia,serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#D9D3C5}
+  body{width:1280px;margin:0 auto;background:var(--baek);color:var(--ash);font-family:var(--sans);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .sheet{width:1280px}
+  section{padding:88px 88px 80px;position:relative;border-top:1px solid #D6CFBE}
+  .label{display:flex;align-items:baseline;gap:18px;margin-bottom:44px}
+  .label .no{font-family:var(--latin);font-size:15px;letter-spacing:.2em;color:var(--tohwa)}
+  .label h2{font-family:var(--serif);font-weight:700;font-size:32px;letter-spacing:-.01em;color:var(--heuk)}
+  .label .en{margin-left:auto;font-family:var(--latin);font-style:italic;font-size:18px;color:#8A8474}
+  p.note{font-size:14px;color:#6B665A;max-width:560px}
+
+  /* ===== COVER ===== */
+  .cover{height:720px;background:var(--heuk);color:var(--baek);padding:0;border:0;overflow:hidden;position:relative}
+  .cover .wheel{position:absolute;right:-240px;top:-200px;width:900px;height:900px;border-radius:50%;
+    background:repeating-radial-gradient(circle at 50% 50%, rgba(242,238,228,.075) 0 2px, transparent 2px 14px);}
+  .cover .wheel::after{content:"";position:absolute;inset:300px;border-radius:50%;background:var(--tohwa);opacity:.92}
+  .cover .meta{position:absolute;left:88px;top:72px;right:88px;display:flex;justify-content:space-between;font-family:var(--latin);font-size:14px;letter-spacing:.22em;text-transform:uppercase;color:#A39E90}
+  .cover .center{position:absolute;left:88px;bottom:110px}
+  .cover h1{font-family:var(--serif);font-weight:700;font-size:132px;line-height:1;letter-spacing:-.03em}
+  .cover h1 span{display:inline-block;margin-left:.08em;color:var(--bun-2)}
+  .cover .sub{margin-top:30px;display:flex;align-items:center;gap:20px;font-family:var(--latin);font-size:22px;letter-spacing:.3em;color:#D8D2C2}
+  .cover .sub i{display:block;width:64px;height:1px;background:var(--kiln)}
+  .cover .tagline{position:absolute;right:88px;bottom:118px;width:300px;font-size:15px;line-height:1.9;color:#BDB7A7;text-align:left;border-left:2px solid var(--tohwa);padding-left:20px}
+  .cover .foot{position:absolute;left:88px;right:88px;bottom:44px;display:flex;justify-content:space-between;font-size:13px;color:#8F8A7D;letter-spacing:.06em}
+
+  /* ===== 01 LOGO ===== */
+  .logo-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:28px}
+  .logo-main{background:var(--baek-2);height:470px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+  .logo-main .lockup{display:flex;align-items:center;gap:30px}
+  .logo-main .word{font-family:var(--serif);color:var(--heuk);line-height:.95}
+  .logo-main .word b{display:block;font-size:76px;font-weight:700;letter-spacing:-.02em}
+  .logo-main .word small{display:block;margin-top:12px;font-family:var(--latin);font-size:15px;letter-spacing:.42em;color:var(--tohwa)}
+  .logo-main .cap{position:absolute;left:28px;bottom:22px;font-size:12px;color:#7A7467;letter-spacing:.08em}
+  .logo-main .cap2{position:absolute;right:28px;top:22px;font-size:12px;color:#7A7467;letter-spacing:.08em}
+  .logo-side{display:grid;grid-template-rows:1fr 1fr;gap:28px}
+  .logo-tile{display:flex;align-items:center;justify-content:center;position:relative}
+  .logo-tile.dark{background:var(--bun);color:var(--baek)}
+  .logo-tile.line{border:1px solid #C9C1AE;color:var(--ash)}
+  .logo-tile .cap{position:absolute;left:20px;bottom:14px;font-size:12px;letter-spacing:.06em;opacity:.8}
+  .construct{margin-top:28px;display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid #CFC7B5}
+  .construct div{padding:24px 24px 0 0;font-size:14px;color:#5F5A4E}
+  .construct div strong{display:block;font-family:var(--serif);font-size:18px;color:var(--heuk);margin-bottom:6px}
+  .construct div:nth-child(n+2){padding-left:24px;border-left:1px solid #CFC7B5}
+
+  /* ===== 02 COLOR ===== */
+  .palette{display:grid;grid-template-columns:2.2fr 1.4fr 1fr 1fr 1fr;height:430px;border:1px solid #CFC7B5}
+  .sw{position:relative;padding:26px 22px;display:flex;flex-direction:column;justify-content:space-between}
+  .sw .nm{font-family:var(--serif);font-size:26px;font-weight:700;line-height:1.1}
+  .sw .en{font-family:var(--latin);font-size:14px;letter-spacing:.14em;text-transform:uppercase;margin-top:6px;opacity:.85}
+  .sw .spec{font-size:13px;line-height:1.75;opacity:.92}
+  .sw .spec b{font-weight:600;letter-spacing:.04em}
+  .sw .use{font-size:13px;opacity:.85;margin-top:6px}
+  .c-baek{background:var(--baek);color:var(--heuk)}
+  .c-bun{background:var(--bun);color:var(--baek)}
+  .c-ash{background:var(--ash);color:var(--baek)}
+  .c-tohwa{background:var(--tohwa);color:var(--baek)}
+  .c-kiln{background:var(--kiln);color:var(--heuk)}
+  .c-heuk{background:var(--heuk);color:var(--baek)}
+  .ratio{margin-top:28px;display:flex;height:14px;border:1px solid #CFC7B5}
+  .ratio div{height:100%}
+  .ratio-legend{margin-top:10px;display:flex;justify-content:space-between;font-size:12px;color:#7A7467}
+  .color-rules{margin-top:36px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px}
+  .color-rules div{border-top:2px solid var(--heuk);padding-top:16px}
+  .color-rules h4{font-family:var(--serif);font-size:19px;color:var(--heuk);margin-bottom:6px}
+  .color-rules p{font-size:14px;color:#5F5A4E}
+
+  /* ===== 03 TYPE ===== */
+  .type-grid{display:grid;grid-template-columns:1fr 1fr;gap:40px}
+  .font-card{border:1px solid #CFC7B5;padding:34px 36px;min-height:300px;display:flex;flex-direction:column}
+  .font-card .k{font-size:12px;letter-spacing:.16em;color:var(--tohwa);text-transform:uppercase;font-family:var(--latin)}
+  .font-card .big{font-family:var(--serif);font-size:124px;font-weight:700;line-height:1;margin:18px 0 6px;color:var(--heuk);letter-spacing:-.02em}
+  .font-card .sans-big{font-family:var(--sans);font-size:96px;font-weight:700;line-height:1;margin:18px 0 6px;color:var(--heuk);letter-spacing:-.035em}
+  .font-card .fname{font-size:15px;font-weight:600;color:var(--ash)}
+  .font-card .fdesc{font-size:14px;color:#6B665A;margin-top:auto;padding-top:16px}
+  .scale{margin-top:40px;border-top:1px solid #CFC7B5}
+  .scale .row{display:grid;grid-template-columns:150px 1fr 170px;align-items:baseline;gap:20px;padding:18px 0;border-bottom:1px solid #DDD6C6}
+  .scale .row .tag{font-family:var(--latin);font-size:14px;letter-spacing:.14em;color:#8A8474;text-transform:uppercase}
+  .scale .row .spec{font-size:13px;color:#7A7467;text-align:right}
+  .scale .s1{font-family:var(--serif);font-weight:700;font-size:56px;line-height:1.1;color:var(--heuk)}
+  .scale .s2{font-family:var(--serif);font-weight:700;font-size:34px;color:var(--heuk)}
+  .scale .s3{font-family:var(--sans);font-weight:600;font-size:20px;color:var(--ash)}
+  .scale .s4{font-family:var(--sans);font-weight:400;font-size:15px;color:var(--ash);line-height:1.8}
+  .scale .s5{font-family:var(--latin);font-style:italic;font-size:22px;color:var(--tohwa);letter-spacing:.04em}
+
+  /* ===== 04 MOTIF ===== */
+  .motif-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px}
+  .motif{height:300px;position:relative;overflow:hidden;background:var(--baek-2)}
+  .motif .cap{position:absolute;left:20px;bottom:16px;right:20px;font-size:13px;color:#4F4A3F;display:flex;justify-content:space-between}
+  .m-ring{background:repeating-radial-gradient(circle at 30% 40%, transparent 0 18px, rgba(31,29,26,.55) 18px 19px)}
+  .m-slip{background:
+      radial-gradient(ellipse at 20% 30%, rgba(110,139,137,.55), transparent 55%),
+      radial-gradient(ellipse at 80% 75%, rgba(169,82,58,.35), transparent 50%),
+      var(--bun-2)}
+  .m-slip::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(115deg, rgba(255,255,255,.12) 0 1px, transparent 1px 9px)}
+  .m-brush{background:var(--baek)}
+  .m-brush svg{position:absolute;inset:0;width:100%;height:100%}
+
+  /* ===== 05 APPLICATIONS ===== */
+  .apps{display:grid;grid-template-columns:1fr;gap:36px}
+  .app-card{display:grid;grid-template-columns:420px 1fr;gap:48px;align-items:center;border-top:1px solid #CFC7B5;padding-top:36px}
+  .app-card .head h3{font-family:var(--serif);font-size:26px;color:var(--heuk);margin-bottom:8px}
+  .app-card .head p{font-size:14px;color:#5F5A4E;line-height:1.8}
+  .app-card .head .spec{margin-top:16px;font-size:12px;color:#8A8474;letter-spacing:.06em;border-top:1px solid #DDD6C6;padding-top:12px}
+
+  /* business card */
+  .bcard-wrap{display:flex;gap:26px;align-items:center}
+  .bcard{width:420px;height:240px;position:relative;box-shadow:0 1px 0 rgba(0,0,0,.06),0 14px 26px -12px rgba(31,29,26,.35)}
+  .bcard.front{background:var(--heuk);color:var(--baek)}
+  .bcard.front .mk{position:absolute;left:34px;top:34px}
+  .bcard.front .nm{position:absolute;left:34px;bottom:30px;font-family:var(--serif);font-size:34px;font-weight:700;letter-spacing:-.01em}
+  .bcard.front .nm small{display:block;font-family:var(--latin);font-size:12px;letter-spacing:.32em;color:var(--kiln);margin-top:6px;font-weight:400}
+  .bcard.front .ring{position:absolute;right:-70px;top:-70px;width:220px;height:220px;border-radius:50%;border:1px solid rgba(242,238,228,.18);box-shadow:0 0 0 22px rgba(242,238,228,.03),0 0 0 44px rgba(242,238,228,.025)}
+  .bcard.back{background:var(--baek);color:var(--heuk);padding:30px 34px}
+  .bcard.back .who{font-family:var(--serif);font-size:20px;font-weight:700}
+  .bcard.back .role{font-size:12px;color:var(--tohwa);letter-spacing:.06em;margin-top:2px}
+  .bcard.back .info{position:absolute;left:34px;bottom:28px;font-size:12px;line-height:1.85;color:#4D483E}
+  .bcard.back .bar{position:absolute;right:34px;top:34px;width:36px;height:36px;border-radius:50%;background:var(--bun)}
+  .bcard.back .bar::after{content:"";position:absolute;left:0;top:0;width:36px;height:18px;border-radius:36px 36px 0 0;background:var(--tohwa)}
+
+  /* box */
+  .box-stage{height:340px;display:flex;align-items:flex-end;justify-content:center;background:var(--baek-2);position:relative;overflow:hidden}
+  .box{position:relative;width:300px;height:230px;margin-bottom:46px}
+  .box .lid{position:absolute;left:-14px;right:-14px;top:0;height:64px;background:var(--bun);box-shadow:inset 0 -10px 18px rgba(0,0,0,.12)}
+  .box .lid::after{content:"흙과 시월";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-weight:700;color:var(--baek);font-size:20px;letter-spacing:.2em}
+  .box .body{position:absolute;left:0;right:0;top:64px;bottom:0;background:var(--baek);border:1px solid #C9C1AE;box-shadow:0 22px 30px -18px rgba(31,29,26,.5)}
+  .box .label{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:170px;height:118px;border:1.5px solid var(--heuk);display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--baek);margin:0}
+  .box .label b{font-family:var(--serif);font-size:30px;color:var(--heuk);line-height:1}
+  .box .label span{font-family:var(--latin);font-size:11px;letter-spacing:.3em;color:var(--tohwa);margin-top:8px}
+  .box .label i{position:absolute;left:12px;right:12px;bottom:12px;border-top:1px solid #CFC7B5}
+  .box .tag{position:absolute;right:-22px;top:30px;width:58px;height:58px;border-radius:50%;background:var(--kiln);color:var(--heuk);font-size:11px;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.3;transform:rotate(-8deg);font-family:var(--serif);font-weight:700}
+
+  /* signboard */
+  .wall{height:460px;position:relative;overflow:hidden;background:
+      repeating-linear-gradient(90deg, rgba(0,0,0,.025) 0 1px, transparent 1px 3px),
+      radial-gradient(ellipse at 30% 20%, #E9E3D5, #D8D0BD 70%);}
+  .wall .stain{position:absolute;width:280px;height:180px;border-radius:50%;background:radial-gradient(closest-side, rgba(110,80,50,.13), transparent);left:720px;top:260px}
+  .sign{position:absolute;left:180px;top:90px;width:580px;height:220px;background:var(--bun);box-shadow:0 18px 30px -14px rgba(31,29,26,.55),inset 0 0 0 10px var(--bun),inset 0 0 0 11px rgba(242,238,228,.35)}
+  .sign .inner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--baek)}
+  .sign .inner .big{font-family:var(--serif);font-weight:700;font-size:86px;letter-spacing:.02em;line-height:1}
+  .sign .inner .sm{margin-top:16px;font-family:var(--latin);font-size:16px;letter-spacing:.42em;color:#E8E2D4}
+  .sign .inner .ko{margin-top:8px;font-size:14px;letter-spacing:.2em;color:#DDE5E1}
+  .sign .rod{position:absolute;top:-64px;width:3px;height:66px;background:var(--heuk)}
+  .sign .rod.l{left:110px}.sign .rod.r{right:110px}
+  .sign .mark{position:absolute;right:-6px;bottom:-6px;width:80px;height:80px}
+  .wall .plate{position:absolute;left:820px;top:360px;width:130px;height:44px;background:var(--heuk);color:var(--baek);display:flex;align-items:center;justify-content:center;font-size:12px;letter-spacing:.18em;font-family:var(--latin)}
+
+  /* ===== FOOTER ===== */
+  .end{background:var(--heuk);color:var(--baek);padding:72px 88px 64px;border:0;position:relative;overflow:hidden}
+  .end .big{font-family:var(--serif);font-weight:700;font-size:64px;letter-spacing:-.01em;line-height:1.15}
+  .end .big em{font-style:normal;color:var(--kiln)}
+  .end .lines{margin-top:40px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:32px;font-size:14px;color:#BDB7A7;line-height:1.9}
+  .end .lines strong{display:block;font-family:var(--latin);font-size:13px;letter-spacing:.22em;color:var(--kiln);font-weight:600;margin-bottom:6px;text-transform:uppercase}
+  .end .rule{margin-top:56px;border-top:1px solid rgba(242,238,228,.16);padding-top:20px;font-size:12px;color:#8F8A7D;display:flex;justify-content:space-between;letter-spacing:.06em}
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <!-- COVER -->
+  <section class="cover">
+    <div class="wheel"></div>
+    <div class="meta"><span>Brand Sheet · Ver. 1.0</span><span>Icheon · Gyeonggi</span></div>
+    <div class="center">
+      <h1>흙과 <span>시월</span></h1>
+      <div class="sub"><i></i>HEULGWA SIWOL<i></i></div>
+    </div>
+    <div class="tagline">이천의 흙을 두 손으로 빚어 백자와 분청을 굽는 공방입니다. 물레 위에서 흙이 서고, 가마에서 색이 정해집니다.</div>
+    <div class="foot"><span>Porcelain &amp; Buncheong Studio</span><span>Brand Identity Guidelines</span></div>
+  </section>
+
+  <!-- 01 LOGO -->
+  <section>
+    <div class="label"><span class="no">01</span><h2>로고</h2><span class="en">Mark &amp; Wordmark</span></div>
+    <div class="logo-grid">
+      <div class="logo-main">
+        <div class="cap2">PRIMARY LOCKUP</div>
+        <div class="lockup">
+          <svg width="112" height="112" viewBox="0 0 100 100" style="color:var(--heuk)" aria-label="흙과 시월 마크">
+            <circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="2.4"/>
+            <path d="M14 50 A36 36 0 0 0 86 50 Z" fill="#A9523A"/>
+            <line x1="14" y1="50" x2="86" y2="50" stroke="currentColor" stroke-width="2.4"/>
+            <circle cx="72" cy="24" r="5" fill="currentColor"/>
+          </svg>
+          <div class="word"><b>흙과 시월</b><small>HEULGWA SIWOL</small></div>
+        </div>
+        <div class="cap">원형은 물레, 붉은 반원은 막 소성을 마친 그릇의 단면, 점은 시월의 가을 햇살입니다.</div>
+      </div>
+      <div class="logo-side">
+        <div class="logo-tile dark">
+          <svg width="92" height="92" viewBox="0 0 100 100" aria-label="반전 마크">
+            <circle cx="50" cy="50" r="46" fill="none" stroke="#F2EEE4" stroke-width="2.4"/>
+            <path d="M14 50 A36 36 0 0 0 86 50 Z" fill="#D4A062"/>
+            <line x1="14" y1="50" x2="86" y2="50" stroke="#F2EEE4" stroke-width="2.4"/>
+            <circle cx="72" cy="24" r="5" fill="#F2EEE4"/>
+          </svg>
+          <div class="cap">반전 · 분청 바탕</div>
+        </div>
+        <div class="logo-tile line">
+          <svg width="150" height="30" viewBox="0 0 150 30" aria-label="가로 워드마크"><text x="0" y="24" font-family="Nanum Myeongjo, Noto Serif KR, serif" font-weight="700" font-size="26" fill="#3A3731">흙과 시월</text></svg>
+          <div class="cap">가로 워드마크 · 명함, 문서용</div>
+        </div>
+      </div>
+    </div>
+    <div class="construct">
+      <div><strong>여백</strong>마크 높이의 1/2 만큼 사방에 비워 둡니다.</div>
+      <div><strong>최소 크기</strong>마크는 24mm, 워드마크는 40mm 아래로 쓰지 않습니다.</div>
+      <div><strong>변형 금지</strong>원을 찌그러뜨리거나 붉은 반원을 다른 색으로 바꾸지 않습니다.</div>
+      <div><strong>배경</strong>백자 바탕 또는 먹색 위에만 놓습니다. 사진 위에는 단색 면을 깔고 올립니다.</div>
+    </div>
+  </section>
+
+  <!-- 02 COLOR -->
+  <section>
+    <div class="label"><span class="no">02</span><h2>색</h2><span class="en">Palette · Clay &amp; Glaze</span></div>
+    <div class="palette">
+      <div class="sw c-baek">
+        <div><div class="nm">백자</div><div class="en">Baekja White</div></div>
+        <div class="spec"><b>HEX #F2EEE4</b><br>RGB 242 238 228<br>CMYK 5 4 10 0</div>
+        <div class="use">바탕색. 전체 면적의 60%를 차지합니다.</div>
+      </div>
+      <div class="sw c-bun">
+        <div><div class="nm">분청 회청</div><div class="en">Buncheong Slip</div></div>
+        <div class="spec"><b>HEX #6E8B89</b><br>RGB 110 139 137<br>CMYK 62 40 42 4</div>
+        <div class="use">보조색. 간판, 포장, 큰 면에 씁니다.</div>
+      </div>
+      <div class="sw c-ash">
+        <div><div class="nm">재</div><div class="en">Ash Ink</div></div>
+        <div class="spec"><b>HEX #3A3731</b><br>RGB 58 55 49<br>CMYK 68 62 66 60</div>
+        <div class="use">본문과 선.</div>
+      </div>
+      <div class="sw c-tohwa">
+        <div><div class="nm">철화</div><div class="en">Iron Red</div></div>
+        <div class="spec"><b>HEX #A9523A</b><br>RGB 169 82 58<br>CMYK 20 80 88 6</div>
+        <div class="use">강조. 한 장에 한 번만.</div>
+      </div>
+      <div class="sw c-kiln">
+        <div><div class="nm">가마</div><div class="en">Kiln Glow</div></div>
+        <div class="spec"><b>HEX #D4A062</b><br>RGB 212 160 98<br>CMYK 14 38 66 0</div>
+        <div class="use">작은 점. 번호, 태그.</div>
+      </div>
+    </div>
+    <div class="ratio">
+      <div style="width:60%;background:var(--baek)"></div>
+      <div style="width:20%;background:var(--bun)"></div>
+      <div style="width:12%;background:var(--ash)"></div>
+      <div style="width:5%;background:var(--tohwa)"></div>
+      <div style="width:3%;background:var(--kiln)"></div>
+    </div>
+    <div class="ratio-legend"><span>백자 60</span><span>분청 20</span><span>재 12</span><span>철화 5</span><span>가마 3</span></div>
+    <div class="color-rules">
+      <div><h4>흙에서 왔습니다</h4><p>색 이름은 공방에서 실제로 쓰는 흙과 유약의 이름입니다. 화면에서는 종이 질감을 흉내 내지 않고 평평하게 씁니다.</p></div>
+      <div><h4>붉은색은 한 번만</h4><p>철화는 아주 드물게 씁니다. 한 화면에 두 번 넘게 나오면 강조가 사라집니다.</p></div>
+      <div><h4>어두운 면</h4><p>먹색은 표지와 마무리에만 씁니다. 본문을 먹색 바탕에 올리지 않습니다.</p></div>
+    </div>
+  </section>
+
+  <!-- 03 TYPE -->
+  <section>
+    <div class="label"><span class="no">03</span><h2>글꼴</h2><span class="en">Typography</span></div>
+    <div class="type-grid">
+      <div class="font-card">
+        <div class="k">Display · 제목</div>
+        <div class="big">가나다</div>
+        <div class="fname">Nanum Myeongjo Bold</div>
+        <div class="fdesc">명조 계열. 획의 굵기 차이가 도자기 표면의 유약 흐름과 닮아 있어 제목과 이름에 씁니다.</div>
+      </div>
+      <div class="font-card">
+        <div class="k">Text · 본문</div>
+        <div class="sans-big">Aa 가</div>
+        <div class="fname">Pretendard Regular / SemiBold</div>
+        <div class="fdesc">고딕 계열. 안내문, 캡션, 연락처처럼 읽기 위한 글에 씁니다. 자간은 늘리지 않습니다.</div>
+      </div>
+    </div>
+    <div class="scale">
+      <div class="row"><span class="tag">Heading 1</span><span class="s1">흙을 세우는 손</span><span class="spec">명조 Bold · 56 / 1.1</span></div>
+      <div class="row"><span class="tag">Heading 2</span><span class="s2">백자는 맑게, 분청은 거칠게</span><span class="spec">명조 Bold · 34</span></div>
+      <div class="row"><span class="tag">Subhead</span><span class="s3">성형과 장식, 두 사람이 나눠 맡습니다</span><span class="spec">고딕 SemiBold · 20</span></div>
+      <div class="row"><span class="tag">Body</span><span class="s4">이천에 있는 작은 작업실입니다. 물레에서 나온 그릇을 말리고, 조각하고, 유약을 입혀 가마에 넣습니다. 한 번의 소성에 여러 날이 걸리고, 가마 문을 열 때까지 결과를 알 수 없습니다.</span><span class="spec">고딕 Regular · 15 / 1.8</span></div>
+      <div class="row"><span class="tag">Latin Accent</span><span class="s5">Heulgwa Siwol, est. in October</span><span class="spec">Cormorant Italic · 22</span></div>
+    </div>
+  </section>
+
+  <!-- 04 MOTIF -->
+  <section>
+    <div class="label"><span class="no">04</span><h2>모티프</h2><span class="en">Graphic Marks from the Wheel &amp; Brush</span></div>
+    <div class="motif-row">
+      <div class="motif m-ring">
+        <div class="cap"><span>물레 자국</span><span>M-01</span></div>
+      </div>
+      <div class="motif m-slip">
+        <div class="cap"><span>분청 흐름</span><span>M-02</span></div>
+      </div>
+      <div class="motif m-brush">
+        <svg viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M40 210 C120 120, 210 240, 300 140 S 380 90, 380 90" fill="none" stroke="#A9523A" stroke-width="7" stroke-linecap="round"/>
+          <path d="M60 250 C140 190, 220 270, 340 205" fill="none" stroke="#6E8B89" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+          <circle cx="318" cy="68" r="9" fill="#1F1D1A"/>
+        </svg>
+        <div class="cap"><span>철화 붓선</span><span>M-03</span></div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:26px">세 가지 모티프는 로고의 원과 반원에서 나왔습니다. 물레 자국은 배경에, 분청 흐름은 큰 면에, 철화 붓선은 한 장에 하나만 씁니다.</p>
+  </section>
+
+  <!-- 05 APPLICATIONS -->
+  <section>
+    <div class="label"><span class="no">05</span><h2>쓰임</h2><span class="en">Applications</span></div>
+    <div class="apps">
+
+      <div class="app-card">
+        <div class="head">
+          <h3>명함</h3>
+          <p>앞면은 먹색 바탕에 마크와 이름을 올리고, 뒷면은 백자 바탕에 두 작가의 역할과 연락처를 씁니다. 뒷면 우상단의 작은 원은 가마 불빛처럼 보이는 분청 점입니다.</p>
+          <div class="spec">90 × 50 mm · 앞뒤 2도 · 백자 300g 마전지</div>
+        </div>
+        <div class="bcard-wrap">
+          <div class="bcard front">
+            <div class="ring"></div>
+            <svg class="mk" width="46" height="46" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="46" fill="none" stroke="#F2EEE4" stroke-width="3"/>
+              <path d="M14 50 A36 36 0 0 0 86 50 Z" fill="#A9523A"/>
+              <line x1="14" y1="50" x2="86" y2="50" stroke="#F2EEE4" stroke-width="3"/>
+              <circle cx="72" cy="24" r="5" fill="#F2EEE4"/>
+            </svg>
+            <div class="nm">흙과 시월<small>HEULGWA SIWOL · ICHEON</small></div>
+          </div>
+          <div class="bcard back">
+            <div class="bar"></div>
+            <div class="who">백자 작가</div>
+            <div class="role">성형 · 소성</div>
+            <div style="position:absolute;left:34px;top:112px;font-family:var(--serif);font-size:20px;font-weight:700">분청 작가</div>
+            <div style="position:absolute;left:34px;top:136px;font-size:12px;color:var(--tohwa)">장식 · 유약</div>
+            <div class="info">경기도 이천시 · 작업실 주소는 방문 전 확인<br>workshop@heulgwa-siwol.example</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-card">
+        <div class="head">
+          <h3>포장 상자</h3>
+          <p>뚜껑은 분청 회청, 본체는 백자입니다. 라벨에는 그릇 번호와 소성 날짜를 적습니다. 같은 가마에서 나온 그릇은 같은 번호를 가집니다. 붉은 태그는 한정 소성품에만 붙입니다.</p>
+          <div class="spec">인쇄 : 뚜껑 1도 + 본체 1도 · 라벨 스티커 별도</div>
+        </div>
+        <div class="box-stage">
+          <div class="box">
+            <div class="lid"></div>
+            <div class="body">
+              <div class="label">
+                <b>白 · 007</b>
+                <span>BAEKJA · 2026.10</span>
+                <i></i>
+              </div>
+            </div>
+            <div class="tag">한정<br>소성</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-card">
+        <div class="head">
+          <h3>간판</h3>
+          <p>작업실 입구 위에 달립니다. 분청 회청 판에 백자색 글씨를 얹고, 철화 색 마크를 우하단에 둡니다. 밤에는 위에서 아래로 비추는 등 하나만 씁니다.</p>
+          <div class="spec">가로 580 × 세로 220 mm 기준 · 벽면 음각 명판 포함</div>
+        </div>
+        <div class="wall">
+          <div class="stain"></div>
+          <div class="sign">
+            <div class="rod l"></div><div class="rod r"></div>
+            <div class="inner">
+              <div class="big">흙과 시월</div>
+              <div class="sm">HEULGWA SIWOL</div>
+              <div class="ko">백자 · 분청 공방 · 이천</div>
+            </div>
+            <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r="46" fill="none" stroke="#F2EEE4" stroke-width="2.4"/>
+              <path d="M14 50 A36 36 0 0 0 86 50 Z" fill="#A9523A"/>
+              <line x1="14" y1="50" x2="86" y2="50" stroke="#F2EEE4" stroke-width="2.4"/>
+              <circle cx="72" cy="24" r="5" fill="#F2EEE4"/>
+            </svg>
+          </div>
+          <div class="plate">영업 시간 표기</div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- END -->
+  <section class="end">
+    <div class="big">흙은 기다리고,<br><em>가마는</em> 정직합니다.</div>
+    <div class="lines">
+      <div><strong>Studio</strong>흙과 시월<br>경기도 이천시</div>
+      <div><strong>Make</strong>백자 · 분청<br>성형, 장식, 소성</div>
+      <div><strong>Note</strong>이 시트의 색과 글꼴은<br>인쇄와 화면에서 같은 이름으로 씁니다.</div>
+    </div>
+    <div class="rule"><span>흙과 시월 · Brand Sheet v1.0</span><span>Icheon, Gyeonggi</span></div>
+  </section>
+
+</div>
+</body>
+</html>

@@ -684,6 +684,14 @@ let test_a_named_value_is_masked () =
     ; {|curl -d '{"password" : "fakepw1" }' h|}, {|curl -d '{"password" : "|} ^ m ^ {|" }' h|}
     ; {|curl -d {"password": "fakepw1"} h|}, {|curl -d {"password": "|} ^ m ^ {|"} h|}
     ; {|f '{"apiKey":"fakepw1","signing_key":"fakepw2"}'|}, {|f '{"apiKey":"|} ^ m ^ {|","signing_key":"|} ^ m ^ {|"}'|}
+    ; "SIGNING_KEY=s3cr3t ./run.sh", "SIGNING_KEY=" ^ m ^ " ./run.sh"
+    ; "ENCRYPTION_KEY=s3cr3t ./run.sh", "ENCRYPTION_KEY=" ^ m ^ " ./run.sh"
+    ; "JWT_SIGNING_KEY=s3cr3t ./run.sh", "JWT_SIGNING_KEY=" ^ m ^ " ./run.sh"
+    ; "tool --signing-key s3cr3t && run1", "tool --signing-key " ^ m ^ " && run1"
+    ; "tool --signing-key=s3cr3t && run1", "tool --signing-key=" ^ m ^ " && run1"
+    ; "tool --encryption-key s3cr3t && run1", "tool --encryption-key " ^ m ^ " && run1"
+    ; "tool --encryption-key=s3cr3t && run1", "tool --encryption-key=" ^ m ^ " && run1"
+    ; "tool --db-encryption-key s3cr3t && run1", "tool --db-encryption-key " ^ m ^ " && run1"
     ; {|f '{"authorization":"Basic fakepw1"}'|}, {|f '{"authorization":"Basic |} ^ m ^ {|"}'|}
     ; "echo 'password: fakepw1'; run1", "echo 'password: " ^ m ^ "'; run1"
     ; "echo \"password: fakepw1\" && run1", "echo \"password: " ^ m ^ "\" && run1"
@@ -720,13 +728,39 @@ let test_a_named_value_is_masked () =
     ; {|ssh h "echo \\\"password: fakepw1\\\"; run1"|}, {|ssh h "echo \\\"password: |} ^ m ^ {|\\\"; run1"|}
     ; {|ssh h "echo a\\\\ password: fakepw1; run1"|}, {|ssh h "echo a\\\\ password: |} ^ m ^ {|; run1"|}
     ; {|bash -c $'echo a\npassword: fakepw1'|}, {|bash -c $'echo a\npassword: |} ^ m ^ {|'|}
-    ]
+    ];
+  List.iter
+    (fun (flag, expected) ->
+       check bool flag expected (Command_secret_mask.is_secret_flag flag))
+    [ "--signing-key", true
+    ; "--encryption-key", true
+    ; "--jwt-signing-key", true
+    ; "--no-signing-key", false
+    ; "--signing-key-file", false
+    ; "--encryption-key-path", false
+    ];
+  check string "argv masks --signing-key and --encryption-key values"
+    {|{"argv":["tool","--signing-key","[REDACTED]","--encryption-key","[REDACTED]","run1"]}|}
+    (`Assoc
+       [ "argv"
+       , `List
+           [ `String "tool"
+           ; `String "--signing-key"
+           ; `String "s3cr3t"
+           ; `String "--encryption-key"
+           ; `String "enc1"
+           ; `String "run1"
+           ]
+       ]
+     |> Command_secret_mask.redact_json |> Yojson.Safe.to_string)
 ;;
 
 let test_what_no_secret_name_gives_is_shown () =
   List.iter
     (fun command -> check string command command (Command_secret_mask.redact_command command))
     [ "curl -H 'Content-Type: application/json' h"
+    ; "SIGNING_KEY_FILE=/tmp/k tool --no-signing-key run1"
+    ; "ENCRYPTION_KEY_PATH=/tmp/k tool --signing-key-file /tmp/k run1"
     ; {|curl -d '{"user":"bob","token_count":3,"max_tokens":5}' h|}
     ; (* what runs *)
       "sudo -p password: run1"

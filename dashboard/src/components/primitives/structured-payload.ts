@@ -65,14 +65,14 @@ const IDENTIFIER_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   /:\/\/[A-Za-z0-9\-._~%!$&'()*+,;=]*:[A-Za-z0-9\-._~%!$&'()*+,;=:@]+@/,
-  /\bsk-[A-Za-z0-9-]+/,
+  /\bsk-[A-Za-z0-9_-]+/,
   /\b(?:sk_live_|sk_test_|rk_live_)[A-Za-z0-9_]+/,
   /\bAKIA[A-Za-z0-9]{16}\b/,
   /\bASIA[A-Z0-9]{16}\b/,
-  /\bxox[baprs]-[A-Za-z0-9-]+/,
+  /\bxox[baprs]-[A-Za-z0-9_-]+/,
   /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
   /\b(?:mpat_|msvc_|mplay_)[A-Za-z0-9_.-]+/,
-  /\bBearer\s+[A-Za-z0-9][^\s]{5,}/i,
+  /\bBearer[ \t]+[A-Za-z0-9._~+/-]*[0-9][A-Za-z0-9._~+/=-]*/i,
 ]
 
 function formatPayloadBytes(bytes: number): string {
@@ -82,7 +82,15 @@ function formatPayloadBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-/** Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`. */
+/**
+ * Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`.
+ *
+ * Used by approval views (`approval-input-preview.ts`), where the server has already masked inline
+ * CLI secrets via `Command_secret_mask`. Non-approval JSON views (`StructuredPayloadView`,
+ * `redactJsonValue`, matching TUI `Json_tree.flatten`) intentionally redact strings under secret
+ * command keys (`password_command`, `{ db_credentials: { command } }`) so inline CLI secrets such as
+ * `--password Hunter2` are not exposed.
+ */
 export function isCommandJsonKey(key: string): boolean {
   return /^arg[sv]$|(?:^|[_-])(?:command|cmd)$/.test(key.trim().toLowerCase())
 }

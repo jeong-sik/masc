@@ -200,6 +200,52 @@ let find_url_cred_end s i =
     in
     scan (i + 3) false
 
+(* Whether [pos] starts a separate key-value assignment ([key: ...] or
+   [key = ...]), so an empty assignment before a line break (e.g.
+   [accessToken =\npassword = fake1]) or an outer secret key before a spaced
+   inner secret key does not consume the following key name as its value and
+   leave that key's secret exposed. *)
+let starts_key_assignment ~crossed_line_break s pos =
+  let len = String.length s in
+  if pos >= len || not (is_ident_char (String.unsafe_get s pos)) then false
+  else
+    let k_end = scan_while s is_ident_char pos in
+    let after_q =
+      if
+        k_end < len
+        && (let c = String.unsafe_get s k_end in
+            Char.equal c '"' || Char.equal c '\'')
+      then k_end + 1
+      else k_end
+    in
+    let sep = scan_while s is_horiz_ws after_q in
+    if sep >= len then false
+    else
+      let sc = String.unsafe_get s sep in
+      let next = sep + 1 in
+      let has_space_around =
+        sep > after_q
+        || (next < len && is_horiz_ws (String.unsafe_get s next))
+      in
+      let next_is_secret =
+        Secret_key_name.is_secret (String.sub s pos (k_end - pos))
+      in
+      let allows_split =
+        if crossed_line_break then next_is_secret || has_space_around
+        else next_is_secret && has_space_around
+      in
+      if Char.equal sc '=' then
+        let not_eq_padding =
+          next < len
+          && (not (Char.equal (String.unsafe_get s next) '='))
+          && (not (Char.equal (String.unsafe_get s next) '\n'))
+          && not (Char.equal (String.unsafe_get s next) '\r')
+        in
+        not_eq_padding && allows_split
+      else if Char.equal sc ':' then
+        (not (starts_at_exact s sep "://")) && allows_split
+      else false
+
 let scrub_secrets_in_text_with ~replacement raw =
   let len = String.length raw in
   let buf_ref = ref None in
@@ -298,81 +344,47 @@ let scrub_secrets_in_text_with ~replacement raw =
                         Char.equal sc ':' || Char.equal sc '=')
                   then
                     let key = String.sub raw i (key_end - i) in
-                    (* A name more can hide less in this walk: of [accessToken =] above
-                       [password = x] it would take [password] for the value and show [x]. *)
-                    if Secret_key_name.is_secret_as_written key then begin
+                    if Secret_key_name.is_secret key then begin
+                      let horiz_end = scan_while raw is_horiz_ws (sep_pos + 1) in
                       let val_start = scan_sep_ws raw (sep_pos + 1) in
+                      let crossed_line_break = val_start > horiz_end in
                       if val_start >= len then ()
                       else
                         let vc = String.unsafe_get raw val_start in
-                        if Char.equal vc '"' || Char.equal vc '\'' then begin
-                          let b = ensure_buf val_start in
-                          let next_i = scan_quoted b val_start in
-                          flushed := next_i;
-                          loop next_i
-                        end
-                        else if
-                          Char.equal (String.unsafe_get raw sep_pos) ':'
-                          && is_cookie_header_key key
-                        then begin
-                          let enclosed_in_double_quote =
-                            i > 0 && Char.equal (String.unsafe_get raw (i - 1)) '"'
-                          in
-                          let enclosed_in_single_quote =
-                            i > 0 && Char.equal (String.unsafe_get raw (i - 1)) '\''
-                          in
-                          let val_end =
-                            scan_cookie_header_value ~enclosed_in_double_quote
-                              ~enclosed_in_single_quote raw val_start
-                          in
-                          if val_end = val_start then loop val_start
-                          else begin
+                        match
+                          if Char.equal vc '-' then
+                            find_pem_private_key_end raw val_start
+                          else None
+                        with
+                        | Some pem_end ->
                             let b = ensure_buf val_start in
                             Buffer.add_string b replacement;
-                            flushed := val_end;
-                            loop val_end
-                          end
-                        end
-                        else begin
-                          let val_end =
-                            scan_while raw is_unquoted_val_char val_start
-                          in
-                          if val_end = val_start then loop val_start
-                          else
-                            let first_tok =
-                              String.sub raw val_start (val_end - val_start)
-                            in
-                            if is_http_auth_scheme first_tok then begin
-                              let ws_end = scan_sep_ws raw val_end in
-                              if ws_end > val_end && ws_end < len then begin
-                                let wc = String.unsafe_get raw ws_end in
-                                if Char.equal wc '"' || Char.equal wc '\'' then begin
-                                  let b = ensure_buf val_start in
-                                  Buffer.add_string b first_tok;
-                                  Buffer.add_char b ' ';
-                                  let next_i = scan_quoted b ws_end in
-                                  flushed := next_i;
-                                  loop next_i
-                                end
-                                else
-                                  let cred_end =
-                                    scan_while raw is_unquoted_val_char ws_end
-                                  in
-                                  if cred_end > ws_end then begin
-                                    let b = ensure_buf val_start in
-                                    Buffer.add_string b first_tok;
-                                    Buffer.add_char b ' ';
-                                    Buffer.add_string b replacement;
-                                    flushed := cred_end;
-                                    loop cred_end
-                                  end
-                                  else begin
-                                    let b = ensure_buf val_start in
-                                    Buffer.add_string b replacement;
-                                    flushed := val_end;
-                                    loop val_end
-                                  end
-                              end
+                            flushed := pem_end;
+                            loop pem_end
+                        | None ->
+                            if
+                              crossed_line_break
+                              && starts_key_assignment ~crossed_line_break:true
+                                   raw val_start
+                            then loop val_start
+                            else if
+                              Char.equal (String.unsafe_get raw sep_pos) ':'
+                              && is_cookie_header_key key
+                            then begin
+                              let enclosed_in_double_quote =
+                                i > 0
+                                && Char.equal (String.unsafe_get raw (i - 1)) '"'
+                              in
+                              let enclosed_in_single_quote =
+                                i > 0
+                                && Char.equal (String.unsafe_get raw (i - 1)) '\''
+                              in
+                              let val_end =
+                                scan_cookie_header_value
+                                  ~enclosed_in_double_quote
+                                  ~enclosed_in_single_quote raw val_start
+                              in
+                              if val_end = val_start then loop val_start
                               else begin
                                 let b = ensure_buf val_start in
                                 Buffer.add_string b replacement;
@@ -380,13 +392,74 @@ let scrub_secrets_in_text_with ~replacement raw =
                                 loop val_end
                               end
                             end
+                            else if Char.equal vc '"' || Char.equal vc '\'' then
+                              begin
+                                let b = ensure_buf val_start in
+                                let next_i = scan_quoted b val_start in
+                                flushed := next_i;
+                                loop next_i
+                              end
+                            else if
+                              (not crossed_line_break)
+                              && starts_key_assignment ~crossed_line_break:false
+                                   raw val_start
+                            then loop val_start
                             else begin
-                              let b = ensure_buf val_start in
-                              Buffer.add_string b replacement;
-                              flushed := val_end;
-                              loop val_end
+                              let val_end =
+                                scan_while raw is_unquoted_val_char val_start
+                              in
+                              if val_end = val_start then loop val_start
+                              else
+                                let first_tok =
+                                  String.sub raw val_start (val_end - val_start)
+                                in
+                                if is_http_auth_scheme first_tok then begin
+                                  let ws_end = scan_sep_ws raw val_end in
+                                  if ws_end > val_end && ws_end < len then begin
+                                    let wc = String.unsafe_get raw ws_end in
+                                    if Char.equal wc '"' || Char.equal wc '\''
+                                    then begin
+                                      let b = ensure_buf val_start in
+                                      Buffer.add_string b first_tok;
+                                      Buffer.add_char b ' ';
+                                      let next_i = scan_quoted b ws_end in
+                                      flushed := next_i;
+                                      loop next_i
+                                    end
+                                    else
+                                      let cred_end =
+                                        scan_while raw is_unquoted_val_char
+                                          ws_end
+                                      in
+                                      if cred_end > ws_end then begin
+                                        let b = ensure_buf val_start in
+                                        Buffer.add_string b first_tok;
+                                        Buffer.add_char b ' ';
+                                        Buffer.add_string b replacement;
+                                        flushed := cred_end;
+                                        loop cred_end
+                                      end
+                                      else begin
+                                        let b = ensure_buf val_start in
+                                        Buffer.add_string b replacement;
+                                        flushed := val_end;
+                                        loop val_end
+                                      end
+                                  end
+                                  else begin
+                                    let b = ensure_buf val_start in
+                                    Buffer.add_string b replacement;
+                                    flushed := val_end;
+                                    loop val_end
+                                  end
+                                end
+                                else begin
+                                  let b = ensure_buf val_start in
+                                  Buffer.add_string b replacement;
+                                  flushed := val_end;
+                                  loop val_end
+                                end
                             end
-                        end
                     end
                     else loop key_end
                   else loop key_end

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   StructuredPayloadView,
   formatJsonPath,
+  isCommandJsonKey,
   isSecretJsonKey,
   isSecretJsonValue,
   parseStructuredPayload,
@@ -285,6 +286,31 @@ describe('StructuredPayloadView', () => {
     })
     expect(proseHoldsSecret('tool --signingKey example')).toBe(true)
     expect(proseHoldsSecret('accessTokenCount=4')).toBe(false)
+  })
+
+  it('matches Secret_patterns on Bearer digit requirement, underscore sk-/xox- bodies, and command-key masking outside approvals', () => {
+    expect(isSecretJsonValue('Send a Bearer authentication header')).toBe(false)
+    expect(isSecretJsonValue('Bearer authentication')).toBe(false)
+    expect(isSecretJsonValue('Bearer abcdefghijkl')).toBe(false)
+    expect(isSecretJsonValue('Bearer abcdef123')).toBe(true)
+    expect(isSecretJsonValue('sk-_proj_abc123')).toBe(true)
+    expect(isSecretJsonValue('xoxb-_123_abc')).toBe(true)
+    expect(isCommandJsonKey('password_command')).toBe(true)
+    expect(isCommandJsonKey('command')).toBe(true)
+    expect(isCommandJsonKey('secret-cmd')).toBe(true)
+    expect(isCommandJsonKey('argv')).toBe(true)
+    expect(isCommandJsonKey('args')).toBe(true)
+    expect(isCommandJsonKey('password_recommand')).toBe(false)
+    expect(isCommandJsonKey('command_secret')).toBe(false)
+    // Non-approval payload redaction masks command values under secret keys too,
+    // matching TUI Json_tree.flatten so inline CLI secrets cannot leak.
+    expect(redactJsonValue({
+      password_command: 'tool --password Hunter2; ./run.sh',
+      db_credentials: { command: './helper.sh --password Hunter2', user: 'ops' },
+    })).toEqual({
+      password_command: '[REDACTED]',
+      db_credentials: { command: '[REDACTED]', user: '[REDACTED]' },
+    })
   })
 
   it('matches TUI Secret_patterns for cookies, mpat_/msvc_, ASIA keys, mid-string GitHub tokens, and DAG-shared refs', () => {

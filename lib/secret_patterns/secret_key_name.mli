@@ -12,11 +12,6 @@ val is_secret : string -> bool
     [maxTokens]) and a name that points at a secret ([api_key_env], [token_file],
     [secret_path]) are no secrets. *)
 
-val is_secret_as_written : string -> bool
-(** {!is_secret} without finding the words of a name: [access_token], but not [accessToken].
-    For a walk over a text that takes what stands behind such a name for its value, also on
-    the next line, and shows the rest. *)
-
 val mask_json : Yojson.Safe.t -> Yojson.Safe.t
 (** For an approval. Every string, number, boolean and null at or below such a name as
     [[REDACTED]]. The names, the objects and the lists stay, and so does every

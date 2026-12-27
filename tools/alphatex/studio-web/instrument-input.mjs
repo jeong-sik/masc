@@ -134,9 +134,12 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       else key.removeAttribute('aria-pressed')
     }
   }
-  function clear() {
+  function resetChord() {
     chord.clear()
     report('')
+  }
+  function clear() {
+    resetChord()
     redraw()
   }
   function insert(notes) {
@@ -213,8 +216,11 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     }
     if (!state) return diagram(null)
     const changed = !previous || previous.song.id !== state.song.id || previous.track.id !== state.track.id
-    if (changed || !editable()) selectMode('listen')
-    else if (!samePoint(previous, state)) cancel()
+    if (changed || !editable()) mode = 'listen'
+    if (changed || !editable() || !samePoint(previous, state)) {
+      midi.cancel()
+      resetChord()
+    }
     const { track, song } = state
     const lead = [...state.picked].at(-1)
     const before = point

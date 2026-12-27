@@ -27,22 +27,28 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
    It sends nothing anywhere, and leaves out what stands in fields for passwords. Read `about`: it names what is missing.
 5. `BrowserRead` with `mode` `downloads`. The row of `page-1440.html` has a `sha256` under `artifact`. If it is still
    `pending`, read once more.
-6. `design_import` with `"from": "page"` and that `sha256` as `artifact`. masc hands the file over: do not write it out.
+6. `design_import` with `"from": "page"`, that `sha256` as `artifact`, and as `frames` the width at which you took it:
+   `["1440"]`. masc hands the file over: do not write it out.
 
 ## When something is in the way
 
 | What happens | What to do |
 |---|---|
-| `design_import` says that the file is too large | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
+| `design_import` says that the file is too large | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures. For those that matter send the files in `pictures`, and write `asset:NAME` there |
 | A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. What stood beside a shadow root may have moved, since what it drew is gone. A list that was scrolled begins at its top again. Draw such parts after the screenshot |
 | `about` counts names with their value of now in place | Those lines keep the colours of the theme that you took. Look at the import in the other theme too, and mend what stands out |
 | Letters look different | Font files stay behind. Give its file: `design_draw` with `from` that draft and `fonts`; see `references/hangul.md`. If there is none, name the family in the foundation, or the nearest one that you have |
 | At the other width it looks wrong | A script lays it out for one width. Take it at each width, as a design of its own |
+| You change the space between the rows of a list, and none of them moves | A script gave each row a place of its own, and it stands there still: `position: absolute` with a `translateY`. Change those places, or put the rows into a plain list |
 
 ## Then
 
 - Hold the picture of the import against the screenshot before you change anything. What differs there is not the
   person's screen, and you would be asked about it.
 - Go on with `design_edit`. What nobody asked you to change stays as it is.
+- For another colour or another size of letters, find the thing in `design_read` with `"what": "outline"`. Its line has
+  the name that it wears: `e106 button … on button-primary-bg "+ 새 예약"`. What most words wear stands in the second line
+  of the outline. Then change the line of that name in the foundation. Do not choose a name for how it sounds:
+  `theme-accent` can be the colour of the logo alone.
 - Put the first draft beside the new ones in `design_show`, so that the person sees what they would give up. Say in your
   message which one is the screen of today.

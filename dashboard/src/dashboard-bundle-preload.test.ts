@@ -44,6 +44,34 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
   }
   const groups = new Map<string, string>()
   const names = new Map<string, string>()
+  if (target >= 9) {
+    const keeper = [...files].find(id => id.endsWith('/src/workspaces/keepers/index.ts'))
+    if (!keeper || !registry.has(keeper)) throw new Error('missing Keeper route')
+    for (const id of files) {
+      if (id.endsWith('/dashboard/src/app.ts')) groups.set(id, 'app-core')
+      const paths = consumers.get(id)
+      if (!paths?.has(keeper)) continue
+      const users = [...paths]
+      if (users.some(root => info(root)?.isEntry || root.endsWith('/dashboard/src/main.ts'))) continue
+      const others = users.filter(root => !root.includes('/src/workspaces/keepers/'))
+      const primary = others.filter(root => registry.has(root))
+      const surfaces = new Set(others.map(root => root.split('/src/workspaces/')[1]?.split('/')[0] ?? 'other'))
+      let key = 'keeper'
+      if (others.length > 0) {
+        if (target === 9) key = 'outside'
+        if (target === 10) key = 'primary-' + primary.length
+        if (target === 11) key = 'primary-' + primary.sort().join('|')
+        if (target === 12) key = primary.length > 0 ? 'primary' : 'secondary'
+        if (target === 13) key = 'surfaces-' + surfaces.size
+        if (target === 14) key = 'coverage-' + primary.length + '-' + surfaces.size
+        if (target === 15) key = 'screen-' + (primary.length > 0 ? primary.sort().join('|') : surfaces.size)
+      }
+      const label = names.get(key) ?? ('keeper-deps-' + names.size)
+      groups.set(id, label)
+      names.set(key, label)
+    }
+    return groups
+  }
   if (target === 7 || target === 8) {
     for (const id of files) {
       if (id.endsWith('/dashboard/src/app.ts')) groups.set(id, 'app-core')
@@ -154,7 +182,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([1, 2, 3, 4, 6, 7, 8])('loads the shipped modules with grouping %i', async (target) => {
+  it.each([0, 9, 10, 11, 12, 13, 14, 15])('loads the shipped modules with grouping %i', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -168,6 +196,7 @@ describe('dashboard production bundle preloads', () => {
       plugins: [{
         name: 'casebook-measure-workspace-imports',
         outputOptions(output) {
+          if (target === 0) return
           const select = output.manualChunks
           if (typeof select !== 'function') throw new Error('no manual chunks')
           let groups: Map<string, string> | undefined
@@ -180,7 +209,7 @@ describe('dashboard production bundle preloads', () => {
       }],
       build: {
         outDir,
-        rollupOptions: { output: { experimentalMinChunkSize: 16384, onlyExplicitManualChunks: false } },
+        rollupOptions: { output: { experimentalMinChunkSize: target === 0 ? 1 : 16384, onlyExplicitManualChunks: target === 0 } },
         emptyOutDir: true,
         manifest: true,
         sourcemap: false,

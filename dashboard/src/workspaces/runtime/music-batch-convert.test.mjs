@@ -36,6 +36,23 @@ it.each(['7.0', '8.0'])('copies GP %s including opaque members without passing i
   expect(note(score).realValue).toBe(67)
 })
 
+it('keeps the selected bytes across windows and rejects non-byte inputs', () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  try {
+    const payload = zip.strToU8(':1 0.1')
+    const storage = new frame.contentWindow.Uint8Array(payload.length + 2).fill(255)
+    storage.set(payload, 1)
+    const input = storage.subarray(1, -1)
+    const result = convert('test.atex', input, 'musicxml')
+    expect(note(open(result.files[0].bytes).current.score).realValue).toBe(64)
+    expect(storage[0]).toBe(255)
+    expect(storage.at(-1)).toBe(255)
+    for (const wrong of [new Int8Array(input), new Uint16Array(input), new DataView(input.buffer), [...input]])
+      expect(() => convert('test.atex', wrong, 'gp')).toThrow()
+  } finally { frame.remove() }
+})
+
 it.each(['.atex', '.ALPHATEX'])('recognizes short %s input and creates an editable GP copy', extension => {
   const { files, warnings } = convert('short' + extension, zip.strToU8(':1 0.1'), 'gp')
   const editor = open(files[0].bytes)

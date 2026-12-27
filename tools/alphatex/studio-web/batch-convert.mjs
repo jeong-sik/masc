@@ -7,6 +7,14 @@ import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs
 
 const utf8 = new TextEncoder()
 
+// A TextEncoder supplied by the host and the score editor may live in
+// different windows. Keep just the returned view, including byteOffset.
+function scoreBytes(value, message) {
+  if (!ArrayBuffer.isView(value) || Object.prototype.toString.call(value) !== '[object Uint8Array]' || !value.byteLength)
+    throw new Error(message)
+  return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+}
+
 // ScoreLoader also tries AlphaTex after the binary importers. Check the
 // selected format's signature before allowing it to read the payload.
 function matchesHeader(extension, bytes) {
@@ -34,7 +42,7 @@ function readInput(name, bytes, engine, zip) {
   const lower = typeof name === 'string' ? name.toLowerCase() : ''
   const extension = scoreExtensions.find(ext => lower.endsWith(ext))
   if (!extension) throw new Error('Guitar Pro, MusicXML 또는 AlphaTex 악보를 고르세요.')
-  if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('읽을 악보 데이터가 없습니다.')
+  bytes = scoreBytes(bytes, '읽을 악보 데이터가 없습니다.')
   const source = scoreSource(name, bytes)
   if (typeof source === 'string') {
     if (!source.trim()) throw new Error('AlphaTex 악보가 비었습니다.')
@@ -56,7 +64,7 @@ function tabs(score, warnings) {
       // exportAsciiTab re-reads the generated text and verifies tuning,
       // rhythm, frets and ties before returning it.
       const result = exportAsciiTab(score, { track: index })
-      files.push({ suffix: '-' + (index + 1) + '.txt', bytes: utf8.encode(result.text) })
+      files.push(outputFile('-' + (index + 1) + '.txt', utf8.encode(result.text)))
       for (const warning of result.warnings) warnings.push(label + ' · ' + warning)
     } catch (error) {
       skipped.push(label + ' · 건너뛰었습니다. ' + error.message)
@@ -116,6 +124,9 @@ export function convertScore({ name, bytes, target, engine, zip }) {
     case 'txt': return tabs(score, warnings)
     default: throw new Error('변환할 파일 형식을 선택하세요.')
   }
-  if (!(output instanceof Uint8Array) || !output.length) throw new Error('저장할 변환 결과가 없습니다.')
-  return { files: [{ suffix: '.' + target, bytes: output }], warnings }
+  return { files: [outputFile('.' + target, output)], warnings }
+}
+
+function outputFile(suffix, bytes) {
+  return { suffix, bytes: scoreBytes(bytes, '저장할 변환 결과가 없습니다.') }
 }

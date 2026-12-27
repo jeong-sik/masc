@@ -7,6 +7,7 @@ import { canServe, type ModelOffer, type ModelService, type ModelSettings, type 
 import { serviceTrouble } from './standing-words'
 import { howItThinks, takesEffort, type ModelRef, type Wanted } from './step-draft'
 import { isEffort, readings, type Typed } from './typed-words'
+import { roomWords } from './usage-lines'
 import { accountName, billingWords, counted, say, tokenWords } from './words'
 
 export interface ModelRow extends ModelRef {
@@ -82,11 +83,12 @@ function finds({ name, doubtful }: Typed, service: ModelService, model: string):
   return name.split(/\s+/).every((word) => text.includes(plain(word))) && doubtful.every((word) => isOfTheName(word, model))
 }
 
-/** A model of a service that cannot answer now can be put in all the same, and that is said before. */
+/** A model of a service that cannot answer now can be put in all the same, and that is said before. Of one that can, how much is left. */
 function serviceHead(service: ModelService, now: number): string {
   const billings = [...new Set(service.accounts.map((account) => account.billing))].map((billing) => resolveCopy(billingWords(billing)))
   const trouble = serviceTrouble(service, now)
-  return [service.label, ...billings, ...(trouble ? [resolveCopy(trouble)] : [])].join(' · ')
+  const stands = trouble ? resolveCopy(trouble) : roomWords(service, now)
+  return [service.label, ...billings, ...(stands ? [stands] : [])].join(' · ')
 }
 
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */

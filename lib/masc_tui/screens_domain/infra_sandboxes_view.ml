@@ -872,5 +872,5 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   end;
   if not (Rect.is_empty panes.detail) then
     Infra_sandbox_inspector_view.draw_sandbox_inspector ~scroll:inf.detail_scroll_offset ~grid ~cache
-      ~rect:panes.detail ~theme ~bp ~lang ~model sel_entry (Infra_store.sandbox_observation inf)
+      ~rect:panes.detail ~theme ~bp ~model sel_entry (Infra_store.sandbox_observation inf)
       ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)

@@ -42,6 +42,7 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Toggle_expand
   | Keymap.Create_new
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view

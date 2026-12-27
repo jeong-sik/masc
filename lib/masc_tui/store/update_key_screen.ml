@@ -212,6 +212,8 @@ let action (m : Model.t) norm =
         Some Keymap.Cycle_signal_or_source
     | Some "m" when on_knowledge Nav.Knowledge_memory ->
         Some Keymap.Toggle_memory_scope
+    | Some key when on_board && String.equal key Keymap.board_number_key ->
+        Some Keymap.Copy_board_post_number
     | Some "Y"
       when on_knowledge Nav.Knowledge_artifacts
            && Option.is_none (Fast_approval_strip.fast_approval_strip_item m) ->

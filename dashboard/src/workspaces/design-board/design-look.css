@@ -152,6 +152,19 @@
   gap: 2px;
 }
 
+/* How large they are now. Fingers on a telephone make the whole dashboard larger, and no number here goes along with that. */
+.db-zoom-now {
+  display: none;
+  align-self: center;
+  min-width: 5ch;
+  margin-right: var(--sp-1);
+  color: var(--db-ink);
+  font-size: var(--fs-14);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
 .db-help-toggle {
   font-size: var(--fs-14);
   font-weight: 700;
@@ -173,6 +186,10 @@
 @container db-room (width >= 720px) {
   .db-bar {
     gap: var(--sp-2) var(--sp-3);
+  }
+
+  .db-zoom-now {
+    display: block;
   }
 
   .db-thumbs {

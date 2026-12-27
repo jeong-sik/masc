@@ -149,6 +149,7 @@ export function zoomLabel(zoom: ZoomMode): string {
 export function DesignZoom({ stand }: { stand: Stand }) {
   return html`
     <div className="db-pair db-zoom" role="group" aria-label="확대 비율">
+      <span className="db-zoom-now">${zoomLabel(stand.scale)}</span>
       ${ZOOM_LEVELS.map(level => {
         const label = zoomLabel(level)
         return html`

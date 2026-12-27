@@ -5,6 +5,7 @@ import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import { scaleFor } from './design-lie'
+import { usePinch } from './design-pinch'
 import type { Shelf } from './design-pictures'
 import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
 import type { Left } from './design-pins'
@@ -21,6 +22,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['V', '보기 전환 (나란히 · 한 장씩 · 겹쳐 비교)'],
   ['H', '핀 숨기기 · 보이기'],
   ['+ / - / 0', '확대 · 축소 · 맞춤'],
+  ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
   ['?', '단축키 안내 열기 · 닫기'],
 ]
 
@@ -237,6 +239,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   children: ReactNode
 }) {
   const { view, seats, width, pane, slot, scale, panning, overlayPair } = stand
+  usePinch(stand)
   const isOverlay = overlayPair !== null
   const compareSheet = overlayPair !== null ? sheets[overlayPair[0]] : undefined
   const primaryIndex = overlayPair !== null ? overlayPair[1] : undefined

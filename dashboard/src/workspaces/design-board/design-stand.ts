@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
-  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomIn, zoomOut,
+  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomBy, zoomIn, zoomOut,
   type Held, type Lying, type ZoomMode,
 } from './design-lie'
 
@@ -101,6 +101,8 @@ export interface Stand {
   setZoom(zoom: ZoomMode): void
   zoomIn(): void
   zoomOut(): void
+  /** So many times as large as they are, without a step. */
+  zoomBy(by: number): void
   setWipe(percent: number): void
   setOpacity(percent: number): void
   swapOverlay(): void
@@ -188,10 +190,12 @@ export function useStand({ count, page, tall, chosen }: {
   }, [])
 
   // Whoever stood goes on standing when there is room for more of them, or for fewer, or when zoom panning toggles.
-  const had = useRef<{ readonly view: ViewMode; readonly seats: number }>({ view, seats })
+  const had = useRef<{ readonly view: ViewMode; readonly seats: number; readonly panning: boolean }>({ view, seats, panning })
   useLayoutEffect(() => {
     const previous = had.current
-    had.current = { view, seats }
+    had.current = { view, seats, panning }
+    // Only the width is another one, as by the scroll bar that comes with zooming in. Across is a place of the page now.
+    if (panning && previous.panning && previous.view === view && previous.seats === seats) return
     const previousVisible = previous.view === 'overlay' ? 2 : previous.seats
     const main = previous.view === 'alone'
       ? at
@@ -306,6 +310,7 @@ export function useStand({ count, page, tall, chosen }: {
     setZoom,
     zoomIn: stepZoomIn,
     zoomOut: stepZoomOut,
+    zoomBy: by => setZoom(current => zoomBy(current, by, fitScale)),
     setWipe,
     setOpacity,
     swapOverlay,

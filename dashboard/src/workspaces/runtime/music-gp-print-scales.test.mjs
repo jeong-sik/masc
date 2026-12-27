@@ -3,10 +3,12 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { setChord } from '../../../../tools/alphatex/studio-web/gp-chord.mjs'
 import { openGpPrint } from '../../../../tools/alphatex/studio-web/gp-print.mjs'
 import { gpPrintLayout, gpPrintPage } from '../../../../tools/alphatex/studio-web/gp-print-layout.mjs'
 import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { scaleRows, setDiagram } from '../../../../tools/alphatex/studio-web/gp-scale-data.mjs'
+import { scaleSize } from '../../../../tools/alphatex/studio-web/gp-scale-svg.mjs'
 import { downloadBlob } from '../../../../tools/alphatex/studio-web/score-download.mjs'
 import { savePage } from '../../../../tools/alphatex/studio-web/score-print-page.mjs'
 
@@ -21,6 +23,7 @@ const at = (bar, beat = 0, track = 0, voice = 0) => ({ track, staff: 0, voice, b
 const location = (sheet, key) => [...sheet.querySelectorAll('[data-scale-bar]')].map(g => g.getAttribute(key))
 const parser = new DOMParser()
 const readPage = svg => parser.parseFromString(new XMLSerializer().serializeToString(svg), 'image/svg+xml')
+const transform = node => node.getAttribute('transform').match(/-?[\d.]+(?:e[+-]?\d+)?/gu).map(Number)
 const open = source => openGpArchive(source, { engine, zip })
 const options = {
   scales: true, title: '연습', first: 2, last: 4, tracks: [0], profile: 'score-tab', layout: '1',
@@ -61,12 +64,25 @@ it('appends selected written occurrences including a shared row, without changin
   expect(sheets.flatMap(sheet => location(sheet, 'data-scale-bar'))).toEqual(['2', '2', '3', '4'])
   expect(sheets.flatMap(sheet => location(sheet, 'data-scale-voice'))).toEqual(['1', '2', '1', '1'])
   expect(sheets.flatMap(sheet => location(sheet, 'data-scale-beat'))).toEqual(['1', '1', '2', '2'])
-  for (const sheet of sheets) {
+  for (const [i, sheet] of sheets.entries()) {
     expect(sheet.documentElement.getAttribute('data-appendix')).toBe('scales')
     expect(sheet.querySelector('script, [data-first-bar], [role=button]')).toBeNull()
     expect(sheet.querySelectorAll('path[fill="#aa3423"]').length).toBe(sheet.querySelectorAll('[data-scale-bar]').length)
     expect(sheet.querySelector('[data-page-text=footer]').textContent).toBe('One')
     expect(sheet.querySelector('text[fill="#ffffff"]').textContent).toBe('R')
+    const placed = []
+    for (const [j, group] of [...sheet.querySelectorAll('[data-scale-bar]')].entries()) {
+      const [x, y] = transform(group)
+      const [dx, dy, scale] = transform(group.querySelector('[role=img]'))
+      const size = scaleSize(book.pages[book.scorePages + i][j].diagram)
+      const right = x + dx + size.width * scale, bottom = y + dy + size.height * scale
+      expect(x + dx).toBeGreaterThanOrEqual(book.left - 0.001)
+      expect(right).toBeLessThanOrEqual(book.width - book.right + 0.001)
+      expect(y).toBeGreaterThan(book.top + book.text.top)
+      expect(bottom).toBeLessThanOrEqual(book.height - book.bottom - book.text.bottom + 0.001)
+      expect(placed.every(prev => prev.right <= x || prev.bottom <= y)).toBe(true)
+      placed.push({ right, bottom })
+    }
   }
   expect(sheets[0].documentElement.textContent).toContain('Scale <script>test</script>')
   expect(sheets.at(-1).documentElement.textContent).toContain('Wide')
@@ -84,6 +100,36 @@ it('keeps part ordering across multiple tracks and skips the appendix if the sel
   const empty = gpPrintLayout(engine, score, { ...options, tracks: [1], first: 3 }, tree)
   expect(empty.pages.length).toBe(empty.scorePages)
   expect(() => gpPrintLayout(engine, score, options)).toThrow(/음계도/)
+})
+
+it('keeps GP chord shapes on the score while restricting a printed excerpt to the referenced diagrams', () => {
+  const archive = open('\\track "Guitar" \\instrument 25 :1 0.1 | :1 1.1')
+  const shape = { strings: [1, 1, 2, 3, 3, 1], firstFret: 1,
+    fingers: ['Index', 'Index', 'Middle', 'Pinky', 'Ring', 'Index'] }
+  archive.edit(setChord(at(0), { ...shape, name: 'First shape' }))
+  archive.edit(setChord(at(1), { ...shape, name: 'Second shape' }))
+  archive.edit(setDiagram(at(1), { strings: 6, first: 0, frets: 5, vertical: false,
+    markers: true, points: [], name: 'Practice board' }))
+  const { score, tree } = open(archive.current.bytes).current
+  score.stylesheet.globalDisplayChordDiagramsOnTop = true
+  score.stylesheet.globalDisplayChordDiagramsInScore = false
+  score.stylesheet.perTrackChordDiagramsOnTop = new Map([[0, true]])
+  const original = engine.model.JsonConverter.scoreToJson(score)
+  const range = { ...options, last: 2, staff: 7, paper: 'A4' }
+  const excerpt = gpPrintLayout(engine, score, range, tree)
+  const sheet = gpPrintPage(excerpt, range, 0)
+  expect(sheet.textContent).not.toContain('First shape')
+  expect(sheet.textContent).toContain('Second shape')
+  expect(sheet.textContent).toContain(String.fromCodePoint(engine.model.MusicFontSymbol.FretboardFilledCircle))
+  expect(sheet.textContent).not.toContain('Practice board')
+  const appendix = gpPrintPage(excerpt, range, excerpt.scorePages)
+  expect(appendix.textContent).toContain('Practice board')
+  expect(appendix.textContent).not.toContain('Second shape')
+  const full = { ...range, first: 1 }
+  const whole = gpPrintPage(gpPrintLayout(engine, score, full, tree), full, 0)
+  expect(whole.textContent).toContain('First shape')
+  expect(whole.textContent).toContain('Second shape')
+  expect(engine.model.JsonConverter.scoreToJson(score)).toEqual(original)
 })
 
 function svgOf(file) {

@@ -1,5 +1,5 @@
 import { atDiagram } from './gp-scale-data.mjs'
-import { scalePicture } from './gp-scale-svg.mjs'
+import { scalePicture, scaleSize } from './gp-scale-svg.mjs'
 
 // A GP row may occur in several parts or at several written measures.
 // Visit each placement, but don't follow repeats or detached table rows.
@@ -37,7 +37,6 @@ export function appendScales(tree, score, options, book) {
   const gap = text.size, heading = gap * 2.5, caption = gap * 3
   if (available <= heading + caption + gap)
     throw new Error('음계도와 설명을 담을 공간이 없습니다. 여백을 줄이거나 용지를 바꾸세요.')
-  const pictures = new WeakMap()
   let row = [], used = 0, tallest = 0, y = 0, page
   function finishRow() {
     if (!page || y + tallest > available) {
@@ -54,15 +53,14 @@ export function appendScales(tree, score, options, book) {
     row = []
     used = tallest = 0
   }
-  for (const { diagram, ...placement } of items) {
-    if (!pictures.has(diagram)) pictures.set(diagram, scalePicture(diagram))
-    const picture = pictures.get(diagram)
-    const w = Number(picture.getAttribute('width')), h = Number(picture.getAttribute('height'))
+  // Size the board without mounting all the other pages' SVG nodes.
+  for (const placement of items) {
+    const { width: w, height: h } = scaleSize(placement.diagram)
     const scale = Math.min(1, lineWidth / w, (available - heading - caption) / h)
     const width = Math.min(lineWidth, Math.max(w * scale, 18 * text.size))
     if (row.length && used + gap + width > lineWidth) finishRow()
     if (row.length) used += gap
-    row.push({ ...placement, picture, scale, width, inset: (width - w * scale) / 2 })
+    row.push({ ...placement, scale, width, inset: (width - w * scale) / 2 })
     used += width
     tallest = Math.max(tallest, caption + h * scale)
   }
@@ -75,6 +73,7 @@ export function appendScales(tree, score, options, book) {
 // preview CSS nor a nested SVG viewport can resize the plotted points.
 export function drawScales(sheet, book, page, add) {
   sheet.dataset.appendix = 'scales'
+  sheet.setAttribute('aria-label', sheet.getAttribute('aria-label') + ' · Studio 음계도')
   const { size, top, family } = book.text
   function line(parent, label, x, y, width, fontSize, weight) {
     const text = add(parent, 'text', { x, y, 'font-size': fontSize, 'font-weight': weight, 'font-family': family })
@@ -86,7 +85,8 @@ export function drawScales(sheet, book, page, add) {
   }
   line(sheet, 'Studio 음계도', book.left, book.top + top + size * 1.5, book.lineWidth, size * 1.35, 600)
   for (const item of page) {
-    const { pos, x, y, width, scale, picture } = item
+    const { pos, x, y, width, scale } = item
+    const picture = scalePicture(item.diagram)
     const box = add(sheet, 'g', {
       transform: 'translate(' + x + ' ' + y + ')',
       'data-scale-bar': pos.bar + 1, 'data-scale-track': pos.track + 1, 'data-scale-staff': pos.staff + 1,
@@ -99,6 +99,6 @@ export function drawScales(sheet, book, page, add) {
       fill: 'currentColor', color: '#1a2330', 'font-size': picture.getAttribute('font-size'),
       role: 'img', 'aria-label': picture.getAttribute('aria-label'),
     })
-    for (const child of picture.children) board.append(child.cloneNode(true))
+    while (picture.firstChild) board.append(picture.firstChild)
   }
 }

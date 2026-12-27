@@ -5,7 +5,7 @@ import { PlayerCore } from '../../lib/music-player/core'
 import { readSmf } from '../../lib/music-player/smf'
 import { playbackTiming, songOf } from '../../lib/music-player/song'
 import { Ear } from '../../lib/music-player/test-support/ear'
-import { midiFile, tempo } from '../../lib/music-player/test-support/files'
+import { meter, midiFile, tempo } from '../../lib/music-player/test-support/files'
 
 const rate = 48_000, quarter = 480
 const multi = { startTick: 5760, endTick: 11520 }
@@ -27,11 +27,15 @@ function panel(range = multi) {
   })
   trainer = writtenPractice(host, { start, adjust, fail })
   const field = key => host.querySelector('[data-practice="' + key + '"]')
+  const set = (key, value, type = 'change') => {
+    field(key).value = String(value)
+    field(key).dispatchEvent(new Event(type))
+  }
   const submit = (button, values) => {
     for (const [id, value] of Object.entries(values)) field(id).value = String(value)
     field(button).form.requestSubmit()
   }
-  return { host, heard, fail, adjust, start, field, submit }
+  return { host, heard, fail, adjust, start, field, submit, set }
 }
 
 it('loops the selected written passage and keeps the heard pass when a live click setting changes', () => {
@@ -63,6 +67,94 @@ it('loops the selected written passage and keeps the heard pass when a live clic
   expect(heard.at(-1)).toEqual({ how: 'change', wish: {
     speed: 83, repeat: multi, metronome: true, countIn: true,
   } })
+})
+
+it('previews click volume and changes the audible level and count length without restarting practice', () => {
+  const { field, heard, adjust, submit, start, set } = panel()
+  submit('run', { from: 60, target: 90, step: 10, times: 2 })
+  trainer.progress({ speed: 70, pass: 2 })
+  const original = heard.at(-1).wish
+  const progress = field('progress').value
+  field('settings').open = true
+  set('clickVolume', 75, 'input')
+  set('clickVolume', 50, 'input')
+  expect(field('volume').textContent).toBe('50%')
+  expect(adjust).not.toHaveBeenCalled()
+  set('clickVolume', 50)
+  expect(adjust).toHaveBeenCalledTimes(1)
+  set('countInBars', 4)
+  field('countIn').click()
+  field('metronome').click()
+  const { wish } = heard.at(-1)
+  expect(wish).toEqual({ ...original, clickVolume: 50, countInBars: 4, countIn: true, metronome: true })
+  expect(wish.practice).toBe(original.practice)
+  const input = readSmf(midiFile(quarter, multi.endTick, []))
+  const { map } = playbackTiming(input, rate, wish)
+  const clicked = songOf(1, input, map, wish, multi.startTick)
+  expect(clicked.countIn.end).toBe(4 * 4 * rate / 2)
+  // The fourth byte of each note-on is its MIDI velocity.
+  expect(clicked.countIn.messages[3]).toBe(64)
+  expect(clicked.line.messages[3]).toBe(64)
+  set('clickVolume', 0)
+  expect(field('level').hasAttribute('data-muted')).toBe(true)
+  expect(field('metronome').getAttribute('aria-pressed')).toBe('true')
+  expect(field('countIn').getAttribute('aria-pressed')).toBe('true')
+  const silent = songOf(2, input, map, heard.at(-1).wish, multi.startTick)
+  expect(silent.countIn.end).toBe(clicked.countIn.end)
+  expect(silent.countIn.messages).toHaveLength(0)
+  expect(silent.line.messages).toHaveLength(0)
+  set('clickVolume', 100)
+  set('countInBars', 1)
+  field('metronome').click()
+  field('countIn').click()
+  expect(heard.at(-1).wish).toEqual(original)
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(field('progress').value).toBe(progress)
+})
+
+it('blocks edits while busy and rejects an unknown count length without changing the last usable wish', () => {
+  const { host, field, fail, adjust, set } = panel()
+  set('countInBars', 3)
+  const prior = trainer.wish(null)
+  host.setAttribute('aria-busy', 'true')
+  set('clickVolume', 0)
+  set('countInBars', 4)
+  field('visualMetronome').click()
+  expect(field('clickVolume').value).toBe('100')
+  expect(field('countInBars').value).toBe('3')
+  expect(trainer.wish(null)).toEqual(prior)
+  expect(fail).not.toHaveBeenCalled()
+  host.removeAttribute('aria-busy')
+  const unsupported = document.createElement('option')
+  unsupported.value = '5'
+  field('countInBars').append(unsupported)
+  set('countInBars', 5)
+  expect(fail).toHaveBeenCalledTimes(1)
+  expect(field('countInBars').value).toBe('3')
+  expect(trainer.wish(null)).toEqual(prior)
+  expect(adjust).toHaveBeenCalledTimes(1)
+})
+
+it('moves the silent marker once per actual one-beat loop even when its number stays the same', () => {
+  const range = { startTick: 0, endTick: quarter }
+  const { field } = panel(range)
+  field('visualMetronome').click()
+  const wish = trainer.wish(range)
+  const source = readSmf(midiFile(quarter, quarter, [meter(0, 1, 2)]))
+  const { map } = playbackTiming(source, rate, wish)
+  const ear = new Ear()
+  const core = new PlayerCore(ear, rate, (_song, _offset, value) => trainer.pulse(value))
+  core.tell({ kind: 'play', song: songOf(1, source, map, wish, 0), from: 0 })
+  const half = new Float32Array(map.frameAt(quarter) / 2), right = new Float32Array(half.length)
+  const marker = field('pulse')
+  expect(marker.hidden).toBe(true)
+  for (const alternate of [false, false, true, true, false]) {
+    core.render(half, right, true)
+    expect(marker.hidden).toBe(false)
+    expect(marker.getAttribute('aria-valuenow')).toBe('1')
+    expect(marker.hasAttribute('data-alternate')).toBe(alternate)
+  }
+  expect(ear.struck).toHaveLength(0)
 })
 
 it('shows only complete passes reported by the player, including a partial seek and a short final step', () => {

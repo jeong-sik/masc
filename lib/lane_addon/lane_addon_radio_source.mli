@@ -5,7 +5,6 @@
     recorded and shows the answer in its readings. Nothing here acts on it. *)
 
 val environment : string array
-(** What a host worker gets beside its own environment: one
-    [MASC_RADIO_SOURCE=<source>@<commit time>] entry, the time in Unix seconds
-    of the commit this binary was built from. Empty when the build knew no
-    checkout. *)
+(** [MASC_RADIO_SOURCE=<source>@<last radio change>] dates the committed
+    radio files in Unix seconds. A shallow history can give [unknown]
+    for the time. Without a checkout no entry is passed. *)

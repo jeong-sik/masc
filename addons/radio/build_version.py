@@ -20,7 +20,7 @@ LOG = logging.getLogger("radio.build_version")
 RECORD = "source.json"
 MASC_SOURCE = "MASC_RADIO_SOURCE"
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-NAMED = re.compile(rf"({OBJECT_ID.pattern})@([0-9]{{1,12}})")
+NAMED = re.compile(rf"({OBJECT_ID.pattern})@([0-9]{{1,12}}|unknown)")
 SHORT_COMMIT = 11
 
 Version = Literal["same", "older", "newer", "different", "unknown"]
@@ -65,11 +65,12 @@ def compare(package: Package | None, masc: str | None) -> Version:
         return "unknown"
     if package.source == named[1]:
         return "same"
-    if package.changed_at is None:
+    if package.changed_at is None or named[2] == "unknown":
         return "different"
-    # Main only moves forward: a MASC built after this package's last change
-    # holds that change, so what differs came later.
-    return "older" if package.changed_at <= int(named[2]) else "newer"
+    built_at = int(named[2])
+    if package.changed_at == built_at:
+        return "different"
+    return "older" if package.changed_at < built_at else "newer"
 
 
 def readings(root: Path, environ: Mapping[str, str]) -> dict[str, str]:

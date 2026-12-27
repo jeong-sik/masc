@@ -272,22 +272,11 @@ def _source_record() -> str:
     values stay the same while the radio does, so publishing an unchanged
     radio from a later commit still yields the same package.
     """
-    def run(*command: str) -> str:
-        return subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True).stdout.strip()
-
-    git = ("git", "--no-replace-objects", "-C", str(REPO_ROOT))
     try:
-        source = run("sh", str(SCRIPTS_LIB_DIR / "radio-source-id.sh"), str(REPO_ROOT))
-        commit, at, *parents = run(
-            *git, "log", "-1", "--format=%H %ct %P", "HEAD", "--",
-            "addons/radio", "addons/protocol.py", ":(exclude,glob)addons/radio/*.md").split()
-        # Where a shallow checkout ends, its last commit seems to have added every file.
-        known = bool(parents) or run(*git, "rev-parse", "--is-shallow-repository") == "false"
+        return subprocess.run(["sh", str(SCRIPTS_LIB_DIR / "radio-source-id.sh"), str(REPO_ROOT)],
+                              check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         raise ValueError(f"Cannot name the radio source at HEAD of {REPO_ROOT}") from exc
-    return json.dumps({"source": source, "commit": commit if known else None,
-                       "changed_at": int(at) if known else None}) + "\n"
 
 
 def _package_digest(staging: Path) -> str:

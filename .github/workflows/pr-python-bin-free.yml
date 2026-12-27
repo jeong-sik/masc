@@ -68,6 +68,7 @@ jobs:
             scripts/ci/tests/test_rocq_composition.py \
             scripts/ci/tests/test_rocq_inventory.py \
             scripts/ci/tests/test_rocq_report.py \
+            scripts/ci/tests/test_rocq_selection.py \
             scripts/ci/tests/test_run_tests_without_skips.py
           do
             echo "::group::${suite}"

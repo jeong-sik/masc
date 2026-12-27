@@ -493,9 +493,24 @@ def needs_binary_free(paths: Iterable[str]) -> bool:
     )
 
 
+def proofs_since(found: Scope, refs: tuple[str | None, ...]) -> str | None:
+    """The commit on main whose proofs an ordinary PR builds on, the target being the last ref.
+
+    Without one the PR proves every suite: nothing vouches for the proofs of
+    another branch, and a release answers for all of them.
+    """
+    if refs[-1] != "main" or any(not ref or ref.startswith("release/") for ref in refs):
+        return None
+    return found.since
+
+
 def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str | None, ...]) -> bool:
-    """Only ordinary PRs can omit edits to existing proof documentation."""
-    if found.since is None or any(not ref or ref.startswith("release/") for ref in refs):
+    """A release proves every suite. Only ordinary PRs can omit edits to existing proof documentation."""
+    if found.since is None:
+        return needs_rocq_check(found.paths)
+    if any(ref is not None and ref.startswith("release/") for ref in refs):
+        return True
+    if not all(refs):
         return needs_rocq_check(found.paths)
     inputs = tuple(path for path in found.paths if is_rocq_input(path))
     if not inputs:
@@ -525,9 +540,10 @@ class Checks:
     binary_free: bool
     dashboard_since: str | None
     suite_since: str | None
+    rocq_since: str | None
 
 
-def checks(found: Scope, *, rocq: bool, radio_programs: bool) -> Checks:
+def checks(found: Scope, *, rocq: bool, rocq_since: str | None, radio_programs: bool) -> Checks:
     paths = found.paths
     return Checks(
         src=needs_type_check(paths),
@@ -541,6 +557,7 @@ def checks(found: Scope, *, rocq: bool, radio_programs: bool) -> Checks:
         dashboard_since=found.since if needs_dashboard_check(paths) else None,
         # Dune rules can name inputs with any extension, including removed files.
         suite_since=found.since if paths else None,
+        rocq_since=rocq_since if rocq else None,
     )
 
 
@@ -573,7 +590,8 @@ def main() -> int:
         found.paths,
         lambda: _load_dune_deps().program_inputs_from_git(git_dir, merge, RADIO_PROGRAM_TARGETS),
     )
-    print(json.dumps(asdict(checks(found, rocq=rocq, radio_programs=radio_programs))))
+    needed = checks(found, rocq=rocq, rocq_since=proofs_since(found, refs), radio_programs=radio_programs)
+    print(json.dumps(asdict(needed)))
     return 0
 
 

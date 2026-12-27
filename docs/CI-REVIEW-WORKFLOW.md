@@ -62,11 +62,13 @@ A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
 does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
-when a PR changes proof inputs, extracted `lib/**/*_laws.ml(i)`,
+of the suites a PR can affect
+when it changes proof inputs, extracted `lib/**/*_laws.ml(i)`,
 `scripts/ci/tests/test_rocq_*.py`, the workflow or its selector.
 A native stack runs this check at the top. If the only proof inputs edited
 are existing Markdown documents under `proofs/`, an ordinary PR skips the
 prover after checking that both trees have regular files with mode 100644.
+A PR from or into a `release/` branch proves every suite, whatever it changes.
 Additions, deletions, moves, links and release branches keep the check.
 The top PR also checks the target branch of the whole stack. A missing
 stack target name keeps the proof check for documentation edits.
@@ -171,6 +173,8 @@ the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
 repeated work. Each main build saves the Dune cache that a pull request's
 type-check and selected suites start from.
+Its `proofs` job proves every Rocq suite once for each state of the proofs, since
+a pull request proves only the suites it can affect.
 Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.

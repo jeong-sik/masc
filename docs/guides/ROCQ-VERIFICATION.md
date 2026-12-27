@@ -72,14 +72,28 @@ while some of its operations are outside these theorems.
 
 ## Read the report from a workflow run
 
-The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
-runs on matching pull requests. A native stack is
-verified once, at its top pull request. The job runs the verifier tests
-and publishes `verified.json` after verification succeeds. Open
-the successful job's run and select `rocq-verification-<sha>-<attempt>`.
+A run that proves every suite publishes `verified.json`. On main this is the
+`proofs` job of the [main build](../../.github/workflows/main-minimal-build.yml).
+It looks for an earlier complete run on the same proof files and otherwise
+proves all of them, so each state of the proofs on main gets one report.
+Open the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit
-before trusting the artifact. For a pull request, the SHA can identify
-the test merge commit. Record the reviewed branch head separately.
+before trusting the artifact. A failed run is reported on the open
+`main-health` issue.
+
+The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
+runs on matching pull requests. It runs the verifier tests and checks the
+suites that the change can affect, compared with the commit the pull request
+merges into (`verify.sh --since`). Its log names them. It publishes no report,
+because a report speaks for every suite. Two pull requests can each pass
+and not hold together; the run on main finds that. A native stack is verified
+once, at its top pull request.
+
+A pull request from or into a `release/` branch always runs this job, whatever
+it changes, proves every suite and publishes the report. So does a pull
+request with proof changes whose target is not main, since nothing vouches for
+the proofs of its target. For a pull request, the SHA in the artifact name can
+identify the test merge commit. Record the reviewed branch head separately.
 
 A manual type-check on an unprotected topic branch compares the selected
 commit to its common ancestor with main. It skips Rocq only for a nonempty

@@ -7,6 +7,7 @@
 #   bash proofs/verify.sh --with-tests # also run verifier tests under the pinned compilers
 #   bash proofs/verify.sh --json   # emit a receipt to stdout after a successful check
 #   bash proofs/verify.sh --composition # include the cross-suite dependency evidence
+#   bash proofs/verify.sh --since=COMMIT # check only what a change since COMMIT can affect
 #   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
 #
 # Execution environment:
@@ -23,12 +24,14 @@ BLESS=0
 JSON=0
 COMPOSITION=0
 WITH_TESTS=0
+SINCE=""
 for arg in "$@"; do
   case "$arg" in
     --bless) BLESS=1 ;;
     --json) JSON=1 ;;
     --composition) COMPOSITION=1 ;;
     --with-tests) WITH_TESTS=1 ;;
+    --since=?*) SINCE="${arg#--since=}" ;;
     --capture-stage)
       # Internal handoff to the parent that owns a disposable snapshot.
       if [[ $# != 1 || "$ROOT" != "${MASC_ROCQ_CAPTURE_ROOT:-}" ]]; then
@@ -37,7 +40,7 @@ for arg in "$@"; do
       fi
       ;;
     -h|--help)
-      sed -n '2,18p' "$0"
+      sed -n '2,19p' "$0"
       exit 0
       ;;
     *)
@@ -56,6 +59,20 @@ if [[ "$BLESS" == 1 && "$JSON" == 1 ]]; then
   echo "verify.sh: a receipt requires a separate byte comparison after --bless" >&2
   exit 2
 fi
+
+if [[ -n "$SINCE" && $((BLESS + JSON + COMPOSITION)) != 0 ]]; then
+  echo "verify.sh: --since leaves suites out; --bless, --json and --composition speak for all of them" >&2
+  exit 2
+fi
+
+# The verifier container gets the checkout without its Git history, so the
+# changed files are listed here. Nothing below passes the list on: the tests
+# run this script on checkouts of their own.
+CHANGED="${MASC_ROCQ_CHANGED-}"
+if [[ -n "$SINCE" && -z "${MASC_ROCQ_CHANGED+listed}" ]]; then
+  CHANGED="$(python3 -I -B "$ROOT/proofs/changed_suites.py" since "$SINCE")"
+fi
+unset MASC_ROCQ_CHANGED
 
 # The image ships Rocq 9.3.1, rocq-stdlib 9.2.0, OCaml 5.3.0+flambda and
 # Python 3.11. It is published for linux/amd64 only; Apple silicon runs it
@@ -80,6 +97,7 @@ if [[ "${MASC_ROCQ_DIRECT:-0}" != "1" ]]; then
     else
       docker_args+=(-v "${ROOT}:/repo:ro")
     fi
+    if [[ -n "$SINCE" ]]; then docker_args+=(-e "MASC_ROCQ_CHANGED=$CHANGED"); fi
     exec docker run "${docker_args[@]}" -w /repo "$VERIFIER_IMAGE" bash proofs/verify.sh "$@"
   elif command -v rocq >/dev/null 2>&1 && command -v ocamlopt >/dev/null 2>&1; then
     MASC_ROCQ_DIRECT=1
@@ -166,11 +184,27 @@ printf '%s\n' "${SUITES[@]}" > "$WORK/suites"
 cut -d '|' -f 4 "$WORK/suites" | (cd "$WORK" && xargs mkdir)
 export ROOT WORK BLESS INVENTORY
 
-# Runs a step for every suite, JOBS suites at a time and in registry order.
-# Each suite gets a shell of its own, where a command that fails ends the
-# step, and xargs fails when one of the suites did.
+# A file named after each step lists the suites the step is for, in registry
+# order. A run on the whole registry lists every suite.
+if [[ -n "$SINCE" ]]; then
+  echo "=== Comparing with $SINCE ==="
+  python3 -I -B "$ROOT/proofs/changed_suites.py" plan "$WORK" <<< "$CHANGED"
+else
+  cp "$WORK/suites" "$WORK/prove_decision"
+  cp "$WORK/suites" "$WORK/check_suite"
+  for spec in "${SUITES[@]}"; do
+    if [[ -f "$ROOT/${spec%%|*}/Composition.v" ]]; then echo "$spec"; fi
+  done > "$WORK/prove_composition"
+fi
+
+# Runs a step for the suites it is for, JOBS suites at a time and in registry
+# order. Each suite gets a shell of its own, where a command that fails ends
+# the step, and xargs fails when one of the suites did.
 side_by_side() {
-  printf '%s\0' "${SUITES[@]}" |
+  local suites
+  suites="$(< "$WORK/$1")"
+  [[ -n "$suites" ]] || return 0
+  printf '%s\n' "$suites" | tr '\n' '\0' |
     xargs -0 -n 1 -P "$JOBS" "$BASH" -euo pipefail -c '"$0" "$1"' "$1"
 }
 
@@ -278,15 +312,12 @@ export -f enter_suite rocq_compile use_load_path prove_decision check_suite
 # A decision module reads only its own folder. A composition may use every
 # composition registered before it, so these go one after another. What is
 # left reads only modules that are finished by then.
-echo "=== Proving ${#SUITES[@]} decision modules ==="
+echo "=== Proving the decision modules ==="
 side_by_side prove_decision
 echo "=== Proving the compositions in registry order ==="
-for spec in "${SUITES[@]}"; do
-  IFS='|' read -r _ _ _ base _ <<< "$spec"
-  if [[ -f "$WORK/$base/Composition.v" ]]; then
-    (prove_composition "$spec")
-  fi
-done
+while IFS= read -r spec <&3; do
+  (prove_composition "$spec")
+done 3< "$WORK/prove_composition"
 echo "=== Checking assumptions and extractions ==="
 side_by_side check_suite
 

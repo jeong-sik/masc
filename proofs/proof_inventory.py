@@ -78,6 +78,15 @@ def check_source(path, *, extraction=None):
     found = re.search(forbidden, text)
     if found:
         raise ValueError(f"forbidden token {found[0]!r} in {path}")
+    # `rocq dep` tells which suites a change can affect. It lists what a
+    # Require at the start of a sentence loads, not one behind a prefix or a
+    # bullet, and nothing that the Load command reads.
+    for sentence in re.split(r"(?<=\.)\s+", text.strip()):
+        if re.match(r"(?:From\s+[\w.']+\s+)?Require\s", sentence):
+            continue
+        if (re.search(r"(?<![\w'])Require(?![\w'])", sentence)
+                or re.match(r'(?:(?:Time|Timeout|Fail|Succeed|Instructions|Profile|\d+|" *")\s+)*Load\s', sentence)):
+            raise ValueError(f"expected a plain Require sentence in {path}: {sentence[:80]!r}")
     if extraction is None:
         if re.search(r"(?<![\w'])Extraction(?![\w'])", text):
             raise ValueError(f"expected extraction directives only in Extract.v: {path}")

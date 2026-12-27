@@ -63,7 +63,8 @@ let tar (kit : Kit.t) (release : Releases.t) =
 
 let carried kit (release : Releases.t) =
   let* tar = tar kit release in
-  Result.map_error (unreadable release) (Carried.read ~design:release.design tar)
+  let+ carried = Result.map_error (unreadable release) (Carried.read ~design:release.design tar) in
+  tar, carried
 
 let how_to_use_it = "DESIGN.md"
 let what_is_in_it = "release.json"
@@ -85,7 +86,7 @@ let told (release : Releases.t) { Carried.story; lost; files } =
         (List.map (fun (path, bytes) -> Printf.sprintf "  %s %d" path (String.length bytes)) files) ]
 
 let of_release kit release =
-  let+ carried = carried kit release in
+  let+ (_ : string), carried = carried kit release in
   Reply.only (Lines [ Printf.sprintf "%s went out by %s." (Releases.address release) release.who ]
               :: told release carried)
 
@@ -97,21 +98,23 @@ let media bytes = match Image_format.of_bytes bytes with
   | Some format -> Image_format.wire_mime format
   | None -> if is_text bytes then Text_format.wire_mime Plain else "application/octet-stream"
 
-let whole kit release =
-  let+ bytes = tar kit release in
+let whole release bytes =
   let read = Tools.to_read (Releases.address release) ~file:how_to_use_it in
   { Reply.called = whole_file release; media = "application/x-tar"; bytes;
     instead = Printf.sprintf "%s finds no room in an answer here. Its files come one by one, such as %s"
         (whole_file release) read }
 
+let handed_over release (tar, carried) lines =
+  { (Reply.only (Lines lines :: told release carried)) with files = [ whole release tar ] }
+
 let file kit release called ~from =
   let address = Releases.address release in
   let title = Printf.sprintf "%s of %s" called address in
   if String.equal called (whole_file release) then
-    let+ file = whole kit release in
-    { (Reply.lines [ title ^ ":" ]) with files = [ file ] }
+    let+ tar = tar kit release in
+    { (Reply.lines [ title ^ ":" ]) with files = [ whole release tar ] }
   else
-    let* { files; _ } = carried kit release in
+    let* (_ : string), { files; _ } = carried kit release in
     match List.assoc_opt called files with
     | None ->
       Error (Reply.Wrong (Printf.sprintf "There is no %s in %s. It has %s." (Address.quoted called) address

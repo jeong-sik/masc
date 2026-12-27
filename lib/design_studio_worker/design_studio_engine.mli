@@ -52,10 +52,12 @@ val ask : ?drawn_by:maker -> t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol
 val name : t -> until:unit Eio.Promise.t Lazy.t -> (string, trouble) result
 (** Of the engine that answers now. It is started when it does not run. *)
 
+val answered : t -> 'a Protocol.question -> ('a, trouble) result
+(** The answer is waited for until it is there. *)
+
 val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
-(** A question that needs the browser, and who answered it. The answer is waited
-    for until it is there. Without a browser the engine is started again:
-    somebody may have installed one. *)
+(** The same for a question that needs the browser, with who answered it. Without
+    a browser the engine is started again: somebody may have installed one. *)
 
 val stop : t -> unit
 (** Ends the engine, which takes its browser with it. *)

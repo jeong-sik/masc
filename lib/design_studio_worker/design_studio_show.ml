@@ -51,18 +51,9 @@ let may_have_an_answer = "If somebody has just answered it, that answer counts."
 (* -- Asking. -- *)
 
 let drawing (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
-  let address = Kit.address draft in
-  match Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until:kit.until with
-  | Ok { drawn; maker = _ } -> Ok (draft, drawn)
-  | Error Goes_on ->
-    Error (Reply.Down (Printf.sprintf "Nobody was asked yet: %s is still being drawn. The same call asks when the \
-                                       drawing is there." address))
-  | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
-    let why, more = Account.not_drawn address trouble in
-    let say = String.concat "\n" (Printf.sprintf "Nobody was asked. %s is not drawn: %s." address why :: more) in
-    Error (match trouble with
-        | Flawed _ -> Reply.Wrong say
-        | Records _ | Unanswered _ | Goes_on -> Down say)
+  let made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until:kit.until in
+  Result.map_error (Account.undone (Kit.address draft) ~so:"Nobody was asked")
+    (Result.map (fun (made : Drawings.made) -> draft, made.drawn) made)
 
 (* Drawings can be thrown away. What a person saw stays. *)
 let keep_pictures (kit : Kit.t) (drawn : Protocol.drawn) =

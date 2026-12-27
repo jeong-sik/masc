@@ -72,6 +72,8 @@ THEN
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
+- design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
+  components, pictures and fonts. They say who chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

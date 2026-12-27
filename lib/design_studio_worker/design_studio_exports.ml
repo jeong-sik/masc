@@ -160,6 +160,12 @@ let show = closed (
                                            heard" text) in
        design, (drafts, question), (round, because)))
 
+(* -- Releasing. -- *)
+
+let release = closed (
+    let+ draft = need "draft" (told "The one that goes out, such as slow-bread/4" at_draft) and+ note = note in
+    Release { draft; note })
+
 (* -- The list of tools. -- *)
 
 (* A Keeper that has not opened a tool yet sees the first line, up to 80 bytes. *)
@@ -180,4 +186,9 @@ let all = [
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
             The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \
-            takes the place of the open one. Or take a question back, with withdraw and because." } ]
+            takes the place of the open one. Or take a question back, with withdraw and because." };
+  { name = release_name; keeps = true; takes = release;
+    says = "Give a draft out as files for whoever builds with it, under a version.\n\
+            The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \
+            It never changes and is open to every Keeper. It says who chose the draft, or that nobody did. Every \
+            Keeper can give out a draft that a person chose; for any other it has to come into the design." } ]

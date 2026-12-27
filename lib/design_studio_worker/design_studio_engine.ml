@@ -210,6 +210,10 @@ let name engine ~until =
   let+ found = within engine ~until (coming engine) in
   found.hello.engine
 
+let answered engine question =
+  let* { by = _; json } = Promise.await (asked engine question ~source:None) in
+  understood question json
+
 let made_by ({ engine; browser } : Protocol.hello) = match browser with
   | Ok browser -> Ok { engine; browser }
   | Error no -> Error (Refused no)

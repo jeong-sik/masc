@@ -16,12 +16,15 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy, type UiLang } from '../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type UiLang } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
+  DASHBOARD_HOME,
   FOOTER_NAV,
   TRUNK_NAV,
+  WORKSPACE_NAV_BY_ID,
   currentRoute,
+  inboxTab,
   isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
@@ -31,14 +34,11 @@ import { preloadWorkspace } from '../workspaces/registry'
 import { ConnectorTimelineLink } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
 import {
-  formatInboxBadge,
-  formatInboxPendingCount,
-  inboxPendingCount,
-  inboxUncheckedSources,
+  inboxNavigationBadge,
+  type InboxNavigationBadge,
   railExpanded,
   toggleRail,
 } from './shell-state'
-import { ROUTE } from '../routes/paths'
 
 function iconForWorkspace(id: WorkspaceNavDef['id']): ShellIconName {
   return id
@@ -48,12 +48,10 @@ function renderNavItem(
   item: WorkspaceNavDef,
   isActive: boolean,
   expanded: boolean,
-  badgeText: string | null,
-  badgeLabel: string | null,
+  badge: InboxNavigationBadge | null,
   locked: boolean,
   lang: UiLang,
 ): ReactElement {
-  const badge = item.id === 'work' ? badgeText : null
   const label = resolveCopy(item.labelCopy, lang)
   const lockReason = resolveCopy(item.access === 'admin' ? NAV_ACCESS_COPY.adminOnly : NAV_ACCESS_COPY.memberOnly, lang)
   const baseTooltip = locked
@@ -61,8 +59,8 @@ function renderNavItem(
     : item.shortcut
       ? `${label} [${item.shortcut}]`
       : label
-  const tooltip = !locked && badge !== null && badgeLabel
-    ? `${baseTooltip} · ${badgeLabel}`
+  const tooltip = !locked && badge !== null
+    ? `${baseTooltip} · ${badge.label}`
     : baseTooltip
 
   return html`
@@ -101,9 +99,9 @@ function renderNavItem(
       ${!locked && badge !== null && html`
         <span
           className=${expanded ? 'ap-rail-badge tnum' : 'ap-rail-count tnum'}
-          aria-label=${badgeLabel ?? undefined}
-          title=${badgeLabel ?? undefined}
-        >${badge}</span>
+          aria-label=${badge.label}
+          title=${badge.label}
+        >${badge.text}</span>
       `}
       ${expanded && !locked && badge === null && item.shortcut && html`
         <kbd className="ap-rail-kbd" aria-hidden="true">${item.shortcut}</kbd>
@@ -118,28 +116,27 @@ export function NavRail(): ReactElement {
   const session = authSession.value
   const lang = currentUiLang()
   const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
-  const pending = inboxPendingCount.value
-  const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
-  const workBadge = formatInboxBadge(pending, pendingUnchecked)
-  const workBadgeLabel = pendingUnchecked
-    ? `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${formatInboxPendingCount(pending, true)}`
-    : `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${pending}건 대기 중`
+  const inbox = inboxNavigationBadge.value
+  const home = resolveCopy(WORKSPACE_NAV_BY_ID[DASHBOARD_HOME.workspace].labelCopy, lang)
+  const toggle = resolveCopy(expanded
+    ? { ko: '사이드바 접기 [b]', en: 'Collapse sidebar [b]' }
+    : { ko: '사이드바 펼치기 [b]', en: 'Expand sidebar [b]' }, lang)
 
   return html`
     <nav
       className="ap-rail"
-      aria-label="주 탐색"
+      aria-label=${resolveCopy({ ko: '주 탐색', en: 'Main navigation' }, lang)}
       data-expanded=${expanded ? 'true' : 'false'}
     >
       <div className="ap-rail-brand">
         <a
-          href="#/lanes"
+          href=${'#' + DASHBOARD_HOME.path}
           className="ap-brand-link"
-          aria-label="MASC 홈 (Lanes)"
+          aria-label=${resolveCopy({ ko: `MASC 홈 (${home})`, en: `MASC home (${home})` }, lang)}
           onClick=${(event: ReactMouseEvent) => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
-            navigate(ROUTE.lanes)
+            navigate(DASHBOARD_HOME.path)
           }}
         >
           <span className="ap-brand-mark" aria-hidden="true">M</span>
@@ -148,9 +145,9 @@ export function NavRail(): ReactElement {
         <button
           type="button"
           className="ap-rail-toggle"
-          aria-label=${expanded ? '사이드바 접기 [b]' : '사이드바 펼치기 [b]'}
+          aria-label=${toggle}
           aria-expanded=${expanded ? 'true' : 'false'}
-          title=${expanded ? '사이드바 접기 [b]' : '사이드바 펼치기 [b]'}
+          title=${toggle}
           onClick=${toggleRail}
         >
           <${ShellIcon} name="sidebar" size=${15} />
@@ -160,7 +157,7 @@ export function NavRail(): ReactElement {
       <div
         className="ap-rail-trunks"
         role="group"
-        aria-label="작업 공간"
+        aria-label=${resolveCopy({ ko: '작업 공간', en: 'Workspaces' }, lang)}
         aria-keyshortcuts="ArrowUp ArrowDown Home End"
         onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
       >
@@ -169,8 +166,7 @@ export function NavRail(): ReactElement {
             item,
             route.workspace === item.id && !timelineActive,
             expanded,
-            workBadge,
-            workBadgeLabel,
+            inboxTab(item) ? inbox : null,
             isRouteLockedForSession(item.access, session),
             lang,
           )
@@ -182,10 +178,10 @@ export function NavRail(): ReactElement {
         ${expanded && html`<div className="dl-vignette" aria-hidden="true" />`}
       </div>
 
-      <div className="ap-rail-footer" role="group" aria-label="시스템">
+      <div className="ap-rail-footer" role="group" aria-label=${resolveCopy({ ko: '시스템', en: 'System' }, lang)}>
         ${FOOTER_NAV.map((item) => {
           const isActive = route.workspace === item.id
-          return renderNavItem(item, isActive, expanded, null, null, isRouteLockedForSession(item.access, session), lang)
+          return renderNavItem(item, isActive, expanded, null, isRouteLockedForSession(item.access, session), lang)
         })}
       </div>
     </nav>

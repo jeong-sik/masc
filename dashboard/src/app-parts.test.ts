@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from './app'
-import { resetAuthStateForTests } from './core/auth'
+import { authSession, resetAuthStateForTests } from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
 import { html } from './lib/html'
 import { ROUTE } from './routes/paths'
@@ -17,6 +17,7 @@ import {
   toggleNotificationsOverlay,
 } from './shell/shell-state'
 import { makePendingAsk } from './test-support/pending-ask'
+import { makeSignedInSession } from './test-support/auth-session'
 import { closeDocumentPageViewer, openDocumentPageViewer } from './workspaces/knowledge/document-page-viewer-state'
 import { resetWorkspaceRegistryForTests, WORKSPACE_LOADERS } from './workspaces/registry'
 
@@ -66,7 +67,11 @@ const openPart = async (open: () => void) => {
 const PARTS: readonly (readonly [string, () => void])[] = [
   ['the palette', () => press('k', true)],
   ['the shortcuts', () => press('?')],
-  ['the queue', () => press('t', true)],
+  ['the queue', () => {
+    // Only a member can request the lazy queue drawer whose load fails here.
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    press('t', true)
+  }],
   ['the incidents', () => press('i')],
   ['the notifications', toggleNotificationsOverlay],
   ['a record', () => openInspectDrawer({ title: 'record', kind: 'record', data: {} })],

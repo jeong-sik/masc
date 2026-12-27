@@ -367,19 +367,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:queue-context',
-          label: '대기열 · 컨텍스트',
+          label: resolveCopy(NAV_ACCESS_COPY.queueContext),
           category: resolveCopy(GROUP_NAME.Action),
           keywords: ['quick-peek', 'queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
           group: 'Action' as const,
-          run: () => {
-            if (!canAccessMemberWorkspace(authSession.peek())) return
-            toggleQueueContextOverlay()
-          },
+          run: toggleQueueContextOverlay,
         }]
       : []),
     {
       id: 'action:incidents',
-      label: '장애 이력',
+      label: resolveCopy(NAV_ACCESS_COPY.incidents),
       category: resolveCopy(GROUP_NAME.Action),
       keywords: ['incidents', 'incident', 'error', 'alert', 'ch3', '장애', '이력'],
       group: 'Action',
@@ -388,7 +385,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     },
     {
       id: 'action:notifications',
-      label: '알림',
+      label: resolveCopy(NAV_ACCESS_COPY.notifications),
       category: resolveCopy(GROUP_NAME.Action),
       keywords: ['notification', 'notifications', 'news', 'bell', '소식'],
       group: 'Action',

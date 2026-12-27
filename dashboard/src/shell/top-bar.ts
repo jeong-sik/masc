@@ -75,11 +75,8 @@ import {
   buildConnectionInfo,
   connectionPanelOpen,
   diskPressureSummary,
-  formatInboxBadge,
-  formatInboxPendingCount,
   formatSourceIdentity,
-  inboxPendingCount,
-  inboxUncheckedSources,
+  inboxNavigationBadge,
   isMobileViewport,
   isPhoneOnItsSide,
   keeperBarSlot,
@@ -544,16 +541,23 @@ export function TopBar(): ReactElement {
   const session = authSession.value
   const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
   const mobile = isMobileViewport.value
-  const pending = inboxPendingCount.value
-  const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
-  const pendingLabel = pendingUnchecked ? formatInboxPendingCount(pending, true) : `${pending}건 대기`
-  const formattedBadge = formatInboxBadge(pending, pendingUnchecked)
+  const inbox = inboxNavigationBadge.value
   const unreadInc = unreadIncidentCount.value
   const unreadNotif = unreadNotificationCount.value
   const overlay = activeOverlay.value
   const incidentsOpen = overlay?.kind === 'incidents'
   const lang = currentUiLang()
   const navLabel = resolveCopy(navDef.labelCopy, lang)
+  const incidents = resolveCopy(NAV_ACCESS_COPY.incidents, lang)
+  const notifications = resolveCopy(NAV_ACCESS_COPY.notifications, lang)
+  const incidentLabel = resolveCopy({
+    ko: `${incidents} [I] (읽지 않음 ${unreadInc}건)`,
+    en: `${incidents} [I] (${unreadInc} unread)`,
+  }, lang)
+  const notificationLabel = resolveCopy({
+    ko: `${notifications} 빠른 보기 (읽지 않음 ${unreadNotif}건)`,
+    en: `${notifications} (${unreadNotif} unread)`,
+  }, lang)
 
   // L1 sub-tabs: grouped workspace subtabs OR the 5 Keeper nav groups on `/keepers/:name/*`.
   // Account subtabs only apply when signed in.
@@ -562,6 +566,7 @@ export function TopBar(): ReactElement {
     ? KEEPER_NAV_GROUPS.map((group) => ({
         id: group.id,
         preloadId: group.defaultTab,
+        badge: null,
         label: resolveCopy(group.labelCopy, lang),
         path: keeperTabAddress(keeperId, route.query, group.defaultTab),
         active: group.tabs.some((t) => t === route.entityTab),
@@ -575,6 +580,7 @@ export function TopBar(): ReactElement {
           return {
             id: tab.id,
             preloadId: tab.id,
+            badge: tab.badge === 'inbox' ? inbox : null,
             label: resolveCopy(tab.labelCopy, lang),
             path: tab.path,
             active: isSubtabActive(tab, route.subroute),
@@ -591,13 +597,10 @@ export function TopBar(): ReactElement {
     resolveCopy(tab.access === 'admin' ? NAV_ACCESS_COPY.adminOnly : NAV_ACCESS_COPY.memberOnly, lang)
 
   const renderSubtabLink = (tab: (typeof subtabs)[number]) => {
-    const subtabBadge = route.workspace === 'work' && tab.id === 'inbox'
-      ? formattedBadge
-      : null
     const subtabLabel = tab.locked
       ? `${tab.label} (${lockReason(tab)})`
-      : subtabBadge !== null
-        ? `${tab.label} (${pendingLabel})`
+      : tab.badge !== null
+        ? `${tab.label} (${tab.badge.summary})`
         : undefined
     return html`
       <a
@@ -622,13 +625,13 @@ export function TopBar(): ReactElement {
         }}
       >
         <span>${tab.label}</span>
-        ${subtabBadge !== null && html`
+        ${tab.badge !== null && html`
           <span
             className="ap-subtab-badge tnum"
             data-testid="subtab-inbox-badge"
             aria-hidden="true"
-            title=${pendingLabel}
-          >${subtabBadge}</span>
+            title=${tab.badge.summary}
+          >${tab.badge.text}</span>
         `}
         ${tab.locked && html`<${ShellIcon} name="lock" size=${11} />`}
       </a>
@@ -740,18 +743,18 @@ export function TopBar(): ReactElement {
         <${ProvenancePill} besideRef=${paletteRef} />
 
         ${!mobile && html`
-          ${formattedBadge !== null && html`
+          ${inbox !== null && html`
             <button
               type="button"
               className="ap-top-btn ap-top-btn--warn"
-              aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
-              title=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
+              aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${inbox.summary})`}
+              title=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${inbox.summary})`}
               data-testid="inbox-pill"
               onClick=${() => navigate(ROUTE.workInbox)}
             >
               <${ShellIcon} name="inbox" size=${13} />
               <span className="ap-top-label">${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)}</span>
-              <span className="ap-top-count tnum" title=${pendingLabel}>${formattedBadge}</span>
+              <span className="ap-top-count tnum" title=${inbox.summary}>${inbox.text}</span>
             </button>
           `}
 
@@ -760,8 +763,8 @@ export function TopBar(): ReactElement {
               type="button"
               className=${`ap-top-btn${incidentsOpen ? ' is-active' : ''}${unreadInc > 0 ? ' ap-top-btn--err' : ''}`}
               aria-pressed=${incidentsOpen ? 'true' : 'false'}
-              aria-label=${`장애 이력 [I] (읽지 않음 ${unreadInc}건)`}
-              title=${`장애 이력 [I] (읽지 않음 ${unreadInc}건)`}
+              aria-label=${incidentLabel}
+              title=${incidentLabel}
               data-testid="incidents-pill"
               onClick=${() => {
                 // Opening reads them all, so this button goes with the drawer, which gives focus back to where it was.
@@ -778,13 +781,13 @@ export function TopBar(): ReactElement {
             type="button"
             className=${`ap-top-btn${overlay?.kind === 'notifications' ? ' is-active' : ''}${unreadNotif > 0 ? ' ap-top-btn--warn' : ''}`}
             aria-pressed=${overlay?.kind === 'notifications' ? 'true' : 'false'}
-            aria-label=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
-            title=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
+            aria-label=${notificationLabel}
+            title=${notificationLabel}
             data-testid="notifications-pill"
             onClick=${toggleNotificationsOverlay}
           >
             <${ShellIcon} name="bell" size=${13} />
-            <span className="ap-top-label">알림</span>
+            <span className="ap-top-label">${notifications}</span>
             ${unreadNotif > 0 && html`<span className="ap-top-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
           </button>
         `}

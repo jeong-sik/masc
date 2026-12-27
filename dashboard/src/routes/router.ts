@@ -1,9 +1,8 @@
 /**
  * Declarative Proposal A+ Router & RBAC Route Manifest.
  *
- * - 6 L0 Trunks: `pulse`, `work`, `knowledge`, `keepers`, `runtime`, `infra`.
- * - 2 Rail Footer Anchors: `settings` (Admin-only), `account` (Public).
- * - Two levels: a workspace and its L1 sub-tabs.
+ * - The workspace manifest supplies both the rail and the mobile navigation.
+ * - A workspace and its subtabs can have different access requirements.
  * - Declarative RBAC (`public | member | admin`) aligned with `Auth_gate.decide`
  *   so non-Admin `multi_account` Workers never trigger speculative 403 fetches.
  * - Syncs canonical slash paths via URL hash (`#/work/goals`, `#/keepers/grimja/chat`)
@@ -50,6 +49,8 @@ export interface L1SubTab {
   readonly path: string
   readonly access: RouteAccess
   readonly activeSubroutes?: readonly string[]
+  /** The phone opens the subtab that supplies the workspace count. */
+  readonly badge?: 'inbox'
   readonly defaultProvenance?: Exclude<ViewProvenance, 'STREAM_GAP'>
 }
 
@@ -60,6 +61,7 @@ export interface WorkspaceNavDef {
   readonly trunkKey?: '1' | '2' | '3' | '4' | '5' | '6'
   readonly shortcut?: string
   readonly section: 'trunk' | 'footer'
+  readonly mobile: 'tab' | 'more'
   readonly defaultPath: string
   readonly access: RouteAccess
   readonly defaultProvenance: Exclude<ViewProvenance, 'STREAM_GAP'>
@@ -242,15 +244,14 @@ export function isSubtabActive(tab: L1SubTab, subroute: string): boolean {
 }
 
 /**
- * Navigation Manifest:
- * 6 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`, `6 Models`)
- * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
+ * Workspace order, keyboard shortcuts and placement on both screen sizes.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {
     id: 'lanes',
     labelCopy: NAV_TRUNK_COPY.lanes,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.lanes,
+    mobile: 'tab',
     trunkKey: '1',
     shortcut: '1',
     section: 'trunk',
@@ -266,6 +267,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'work',
     labelCopy: NAV_TRUNK_COPY.work,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.work,
+    mobile: 'tab',
     trunkKey: '2',
     shortcut: '2',
     section: 'trunk',
@@ -276,7 +278,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'goals', labelCopy: NAV_SUBTAB_COPY.goals, path: ROUTE.workGoals, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'tasks', labelCopy: NAV_SUBTAB_COPY.tasks, path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'schedules', labelCopy: NAV_SUBTAB_COPY.schedules, path: ROUTE.workSchedules, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'inbox', labelCopy: NAV_SUBTAB_COPY.inbox, path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
+      { id: 'inbox', badge: 'inbox', labelCopy: NAV_SUBTAB_COPY.inbox, path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
       { id: 'candle', labelCopy: NAV_SUBTAB_COPY.candle, path: ROUTE.workCandle, access: 'member', defaultProvenance: 'SYNCED' },
     ],
   },
@@ -284,6 +286,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'keepers',
     labelCopy: NAV_TRUNK_COPY.keepers,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.keepers,
+    mobile: 'tab',
     trunkKey: '3',
     shortcut: '3',
     section: 'trunk',
@@ -296,6 +299,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'knowledge',
     labelCopy: NAV_TRUNK_COPY.knowledge,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.knowledge,
+    mobile: 'tab',
     trunkKey: '4',
     shortcut: '4',
     section: 'trunk',
@@ -313,6 +317,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'observability',
     labelCopy: NAV_TRUNK_COPY.observability,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.observability,
+    mobile: 'more',
     trunkKey: '5',
     shortcut: '5',
     section: 'trunk',
@@ -330,6 +335,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'models',
     labelCopy: NAV_TRUNK_COPY.models,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.models,
+    mobile: 'more',
     trunkKey: '6',
     shortcut: '6',
     section: 'trunk',
@@ -342,6 +348,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'settings',
     labelCopy: NAV_TRUNK_COPY.settings,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.settings,
+    mobile: 'more',
     shortcut: ',',
     section: 'footer',
     defaultPath: ROUTE.settings,
@@ -353,6 +360,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     id: 'account',
     labelCopy: NAV_TRUNK_COPY.account,
     shortLabelCopy: NAV_TRUNK_SHORT_COPY.account,
+    mobile: 'more',
     section: 'footer',
     defaultPath: ROUTE.account,
     access: 'public',
@@ -363,6 +371,10 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     ],
   },
 ])
+
+export function inboxTab(item: WorkspaceNavDef): L1SubTab | undefined {
+  return item.subtabs.find(tab => tab.badge === 'inbox')
+}
 
 export const TRUNK_NAV: readonly WorkspaceNavDef[] = Object.freeze(
   WORKSPACE_NAV.filter((entry) => entry.section === 'trunk'),
@@ -376,12 +388,19 @@ export const WORKSPACE_NAV_BY_ID: Readonly<Record<WorkspaceId, WorkspaceNavDef>>
   Object.fromEntries(WORKSPACE_NAV.map((entry) => [entry.id, entry])) as Record<WorkspaceId, WorkspaceNavDef>,
 )
 
+/** The brand, empty addresses and unrecognised addresses open this same screen. */
+export const DASHBOARD_HOME = {
+  id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes,
+  keywords: ['lane', 'flow', 'workflow', 'home', 'keeper', 'goal', '레인', '흐름', '워크플로우', '홈', 'monitor', '모니터링', '감시', '연결'],
+  access: 'member', defaultProvenance: 'LIVE SSE',
+} as const satisfies APlusRouteEntry
+
 /**
  * The screens the command palette opens, with words that also find them. Their names are the menu's (`screenName`).
  * The path and role also apply to direct links.
  */
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
-  { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, keywords: ['lane', 'flow', 'workflow', 'home', 'keeper', 'goal', '레인', '흐름', '워크플로우', '홈', 'monitor', '모니터링', '감시', '연결'], access: 'member', defaultProvenance: 'LIVE SSE' },
+  DASHBOARD_HOME,
   { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈', '브라우저', 'browser lane', '구독', 'webhook', '웹훅', '입출력'], access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, keywords: ['task', 'backlog', '작업'], access: 'member', defaultProvenance: 'SYNCED' },
@@ -422,8 +441,8 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
  * Legacy hash aliases cleanly mapped onto Proposal A+ canonical paths.
  */
 const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  '': ROUTE.lanes,
-  '/': ROUTE.lanes,
+  '': DASHBOARD_HOME.path,
+  '/': DASHBOARD_HOME.path,
   '/flows': ROUTE.lanes,
   '/workflows': ROUTE.lanes,
   '/pulse': ROUTE.pulse,
@@ -538,7 +557,7 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 export function resolveRoute(rawInput: string): ResolvedRoute {
   const { pathname, query } = normalizeRawInput(rawInput)
   const segments = pathname.split('/').filter(Boolean)
-  const head = (segments[0] ?? 'lanes').toLowerCase()
+  const head = segments[0]?.toLowerCase()
 
   if (head === 'lanes') {
     const valid = WORKSPACE_NAV_BY_ID.lanes.subtabs
@@ -697,14 +716,8 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     }
   }
 
-  return {
-    path: ROUTE.lanes,
-    workspace: 'lanes',
-    subroute: 'workflows',
-    query,
-    access: 'member',
-    defaultProvenance: 'LIVE SSE',
-  }
+  const { path, workspace, subroute, access, defaultProvenance } = DASHBOARD_HOME
+  return { path, workspace, subroute, query, access, defaultProvenance }
 }
 
 // ── RBAC Evaluation (Fail-Closed, Zero Speculative 403s) ────────────────
@@ -760,7 +773,7 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 // ── Reactive Hash Router ────────────────────────────────────────────────
 
 function readLocationRoute(): ResolvedRoute {
-  return resolveRoute(typeof window === 'undefined' ? '#/lanes' : window.location.hash || '#/lanes')
+  return resolveRoute(typeof window === 'undefined' ? '' : window.location.hash)
 }
 
 const currentRouteSignal = signal<ResolvedRoute>(readLocationRoute())
@@ -839,6 +852,6 @@ export function initAPlusRouter(): () => void {
   }
 }
 
-export function resetRouterForTests(initialPath: string = ROUTE.lanes): void {
+export function resetRouterForTests(initialPath: string = DASHBOARD_HOME.path): void {
   currentRouteSignal.value = resolveRoute(initialPath)
 }

@@ -1386,6 +1386,8 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
 
 let test_initial_configuration_excludes_concurrent_writers () =
   with_persisting_context @@ fun ctx ->
+  let timer = Monotonic_deadline.start () in
+  let writer_delay_s = 2. *. lock_timeout_s in
   let deadline = Monotonic_deadline.after ~seconds:lock_timeout_s in
   Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
   let base_path = ctx.config.Workspace.base_path in
@@ -1396,12 +1398,18 @@ let test_initial_configuration_excludes_concurrent_writers () =
       check int "initial publication holds the config lock" 1 (lock_participants runtime_config_path);
       let writer =
         Eio.Fiber.fork_promise ~sw:ctx.sw (fun () ->
+          Eio.Time.sleep ctx.clock writer_delay_s;
           Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
             writer_entered := true;
             Fs_compat.save_file runtime_config_path "after";
             Ok ()))
       in
-      await_contender ~deadline runtime_config_path writer;
+      Fun.protect
+        ~finally:(fun () ->
+          Printf.printf "CONTENTION_PROBE limit_s=%.2f writer_delay_s=%.2f elapsed_s=%.3f participants=%d entered=%b\n%!"
+            lock_timeout_s writer_delay_s (Monotonic_deadline.elapsed_seconds timer)
+            (lock_participants runtime_config_path) !writer_entered)
+        (fun () -> await_contender ~deadline runtime_config_path writer);
       check bool "writer cannot enter during initial publication" false !writer_entered;
       check string "initial readers see original bytes" "before"
         (Fs_compat.load_file runtime_config_path);

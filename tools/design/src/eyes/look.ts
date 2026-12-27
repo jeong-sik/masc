@@ -18,6 +18,7 @@ import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
+import { around, strengths, strikesIn } from './struck.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
@@ -213,6 +214,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const near = await pixels({ x, y, width, height }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
+      const strikes = strikesIn(facts.lines, bare, HALF), part = around(strikes), struck = part ? strengths(strikes, await pixels(part, 1), part) : []
       // Over a picture or a gradient no style tells what is around a field.
       const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
       const loud = loudOn(palette), shade = [...facts.lines, ...facts.typed].some(l => l.cast && l.within) ? await painted('transparent', true) : undefined
@@ -227,7 +229,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
       }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

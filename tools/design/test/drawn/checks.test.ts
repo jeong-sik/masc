@@ -26,6 +26,8 @@ const bar = (style: string) => `<nav style="position:fixed;left:0;right:0;paddin
 const cells = (gap: number, ...rows: readonly (readonly [string, string])[]) =>
   `<div style="display:grid;grid-template-columns:max-content 1fr;column-gap:${gap}px">${rows.flat().map(word => `<p style="margin:0">${word}</p>`).join('')}</div>`
 const lined = (word: string) => `<p style="margin:0;border-top:1px solid ${DARK}">${word}</p>`
+/** A line over what holds it, as far as its sides are told to go. */
+const across = (style: string) => `<i style="position:absolute;border-top:1px solid ${DARK};${style}"></i>`
 const surface = (style: string) => `<div style="width:200px;height:30px;${style}"></div>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 /** Cut to the height of its capitals, so that the letters are as far apart as their boxes in any font. */
@@ -78,6 +80,17 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a bar over one word of a line with figures that are all as wide', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0;font-family:system-ui;font-variant-numeric:tabular-nums">
     11:17 21:11 1,111 loaves of bread a day<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
+  ['the lower side of a box through a text that has grown past it', ['struck', 'outside'],
+    `<p style="box-sizing:border-box;width:240px;height:64px;margin:0 0 80px;padding:0 12px;border:1px solid ${DARK}">${TEXT}</p>`],
+  // The picture of half the size shows such a line with a contrast below 2.
+  ['a dashed grey line that ends with the words, and is crossed by an upright one before they begin', ['struck'], `<p style="position:relative;width:max-content">Twelve loaves of bread
+    ${across('left:-12px;right:0;top:50%;border-top:1px dashed #6b7280')}${across('left:-6px;top:0;height:100%;border:0;border-left:1px solid')}</p>`],
+  ['words that are crossed out: by a style, by what they stand in, by a line as long as they are, and together with their unit', [],
+    `<p><b style="text-decoration:line-through">12,000</b> <s>11,000</s> <del style="position:relative;text-decoration:none">10,000${across('left:-12px;right:-12px;top:50%')}</del></p>
+    <p><b style="position:relative">9,000${across('left:-3px;right:-3px;top:50%')}</b></p>
+    <p style="position:relative;display:flex;gap:10px;width:max-content"><b>8,000</b><small>won</small>${across('left:-3px;right:-3px;top:50%')}</p>`],
+  ['a pale line of a chart behind its number', [],
+    `<div style="position:relative;height:60px;background:linear-gradient(${PALE} 19px, #eadfce 19px 20px, transparent 20px)"><b style="position:absolute;left:40px;top:8px">4.4</b></div>`],
   ['a line that ends in an ellipsis beside a price', [],
     `<div style="display:flex;width:260px"><p style="flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${TEXT}</p><b>12,000</b></div>`],
   ['a text that ends in an ellipsis after two lines', [],
@@ -214,14 +227,15 @@ test('a word that stands on several lines is told once, with the room that it ha
   } finally { await browser.close() }
 })
 
-test('what hides a text is named, and a text in the colour of what is behind it is not told as hidden', { skip: !program }, async () => {
+test('what hides a text or runs through it is named, and a text in the colour of what is behind it is not told as hidden', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
     const { measured } = await see(browser, `<p style="position:relative;width:max-content">Sixty loaves<b style="position:absolute;left:1em;top:0;width:3em;height:100%;background:#b5532a"></b></p>
       <div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>
-      <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>`)
+      <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>
+      <p style="position:relative;width:max-content">Twelve loaves${across('left:-12px;right:-12px;top:50%')}</p>`)
     const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
-    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6']])
+    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6'], ['struck', 'e8', 'e9']])
   } finally { await browser.close() }
 })
 

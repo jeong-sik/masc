@@ -67,7 +67,7 @@ export function few(places: readonly string[]): string {
 }
 /** A page that goes on past the screen has no side where the screen ends. What stands there does so by chance, and what makes the page so wide is told. */
 export const goesOn = ({ spill }: Pick<Facts, 'spill'>): boolean => spill > boundOf('spill')
-const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
+export const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
 /** The page ends before this line, and cannot be scrolled down to it. */
 export const isBelow = (l: Line, { end }: Pick<Facts, 'end'>): boolean => end !== null && l.lost > 0 && l.lost <= l.ink.y + l.ink.h - end + TENTH

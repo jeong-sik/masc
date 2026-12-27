@@ -222,7 +222,7 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'a page that shows nothing', checks: ['blank'], unseen: 'pages that show nothing',
     // A style that is not closed takes all that follows for a part of itself.
     plant: ({ html }) => ({ html: html.replace(/<\/style>/gi, ''), whole: true }) },
-  { kind: 'a line of the next box through words', checks: [], unseen: 'lines that run through words',
+  { kind: 'a line of the next box through words', checks: ['struck'], unseen: 'lines that run through words',
     plant: page => {
       const one = paragraph(page); if (!one) return undefined
       const line = `<i style="position:absolute;left:-8px;right:-8px;bottom:.5lh;border-top:1px solid ${pair(page, one.mark).ink}"></i>`

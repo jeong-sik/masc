@@ -286,7 +286,7 @@ export function renderScoreToSvgChunks(
   settings.display.staveProfile = toAlphaTabStaveProfile(alphaTab, profile)
   settings.display.scale = 0.9
   settings.display.stretchForce = 0.9
-  if (onBeat) settings.display.justifyLastSystem = true
+  if (onBeat) settings.display.lastSystemFillThreshold = 0
   applyAlphaTabPalette(alphaTab, settings, palette)
   view?.configure(settings)
 

@@ -63,6 +63,7 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Native Swift harnesses
         if: steps.scope.outputs.web_only != 'true'
+        shell: xcrun swift tools/alphatex/test/helpers/with-core-midi.swift "{0}"
         run: |
           set -euo pipefail
           shopt -s nullglob

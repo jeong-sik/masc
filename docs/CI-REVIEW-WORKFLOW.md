@@ -109,6 +109,12 @@ modules or styles and optionally dashboard sources, UI tests or documentation.
 The native probes and their helpers do not read `studio-web/`. Update
 `scripts/ci/alphatex_native_scope.py` if a probe starts using that directory.
 
+The native step holds one CoreMIDI client while Bash runs the Swift probes.
+It creates no ports or endpoints. This keeps MIDIServer alive while the next
+probe compiles, even when the previous probe closed the last client on the
+runner. Each probe still creates and closes its own resources. A client
+startup error or a failed test fails the step.
+
 Manual runs, release branches, feature bases and events carrying stack
 metadata keep the full job. Before stack registration, the first event for
 the bottom PR can target main without stack metadata. That event uses the

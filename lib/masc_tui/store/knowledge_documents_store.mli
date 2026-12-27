@@ -69,8 +69,11 @@ val clear_pending_artifact_revision : Knowledge_state.t -> Knowledge_state.t
 val is_json_artifact : Wire_artifacts.artifact_entry -> bool
 val matches_pending_artifact_revision :
   id:string -> revision:int -> Knowledge_state.t -> bool
+val invalidate_artifact_share : id:string -> Knowledge_state.t -> Knowledge_state.t
 val apply_artifact_share_result :
-  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_share_result -> Knowledge_state.t -> Knowledge_state.t
+  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_share_result -> Knowledge_state.t -> Knowledge_state.t option
+(** [None] if the active document changed or a later share is already known. *)
+
 val set_artifact_search : string -> Knowledge_state.t -> Knowledge_state.t
 val step_artifact_search_match : delta:int -> match_count:int -> Knowledge_state.t -> Knowledge_state.t
 val artifact_revision_step : delta:int -> Knowledge_state.t -> (string * int) option
@@ -170,6 +173,12 @@ val artifact_detail_for_entry :
   Wire_artifacts.published_artifact_detail option
 (** Look up the observed detail for the same publication ID. Revisions of
     that publication may share content with other publications. *)
+
+val artifact_detail_for_sharing :
+  Wire_artifacts.artifact_entry ->
+  Knowledge_state.t ->
+  Wire_artifacts.published_artifact_detail option
+(** A stale detail may still be displayed but cannot supply a link or a write version. *)
 
 val shown_artifact : Knowledge_state.t -> Wire_artifacts.artifact_entry option
 (** {!selected_artifact} at the revision on the screen: the one that was read, and

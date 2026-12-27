@@ -352,18 +352,33 @@ let matches_pending_artifact_revision ~id ~revision t =
       | None -> true
       | Some req_rev -> Int.equal req_rev revision)
 
+(* Share versions belong to a publication, across every revision. Both a
+   delayed document read and a delayed write response can predate a revoke. *)
+let newer_share (detail : Wire_artifacts.published_artifact_detail) incoming =
+  match detail.sharing, incoming with
+  | Some current, Some (next : Wire_artifacts.artifact_sharing) when current.version > next.version ->
+      Some current
+  | Some _, Some _ | Some _, None | None, _ -> None
+
+let invalidate_artifact_share ~id t =
+  let slot = t.Knowledge_state.active_artifact_detail in
+  match Observed.to_option slot with
+  | Some d when String.equal d.artifact.id id ->
+      { t with Knowledge_state.active_artifact_detail = Observed.invalidate slot }
+  | Some _ | None -> t
+
 let apply_artifact_share_result ~observed_at
     (res : Wire_artifacts.artifact_share_result) t =
-  let active_artifact_detail =
-    match Observed.to_option t.Knowledge_state.active_artifact_detail with
-    | Some d when String.equal d.artifact.id res.id ->
+  let slot = t.Knowledge_state.active_artifact_detail in
+  match Observed.to_option slot with
+  | Some d when String.equal d.artifact.id res.id
+                && Option.is_none (newer_share d (Some res.current)) ->
+      let active_artifact_detail =
         Observed.settle
-          (Observed.answer ~observed_at
-             { d with sharing = Some { shared = res.shared; version = res.version } })
-          t.Knowledge_state.active_artifact_detail
-    | Some _ | None -> t.Knowledge_state.active_artifact_detail
-  in
-  { t with Knowledge_state.active_artifact_detail }
+          (Observed.answer ~observed_at { d with sharing = Some res.current }) slot
+      in
+      Some { t with Knowledge_state.active_artifact_detail }
+  | Some _ | None -> None
 
 let set_artifact_search query t =
   { t with Knowledge_state.artifact_search_query = query; artifact_search_match_idx = 0 }
@@ -1115,6 +1130,10 @@ let artifact_observation_for_entry (a : Wire_artifacts.artifact_entry) t =
 let artifact_detail_for_entry a t =
   Observed.to_option (artifact_observation_for_entry a t)
 
+let artifact_detail_for_sharing a t =
+  let slot = artifact_observation_for_entry a t in
+  if Observed.is_stale slot then None else Observed.to_option slot
+
 let shown_artifact t =
   Option.map
     (fun (listed : Wire_artifacts.artifact_entry) ->
@@ -1170,7 +1189,15 @@ let artifact_revision_step ~delta t =
               (fun rev -> (d.artifact.id, rev))
               (List.nth_opt revs target_idx))
 
-let apply_artifact_detail ~observed_at detail t =
+let apply_artifact_detail ~observed_at (detail : Wire_artifacts.published_artifact_detail) t =
+  let detail =
+    match Observed.to_option (artifact_observation_for_entry detail.artifact t) with
+    | None -> detail
+    | Some previous ->
+        match newer_share previous detail.sharing with
+        | Some newer -> { detail with sharing = Some newer }
+        | None -> detail
+  in
   {
     t with
     Knowledge_state.active_artifact_detail =

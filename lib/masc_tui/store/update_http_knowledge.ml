@@ -519,41 +519,44 @@ let artifact_share ~now
     (result : (Wire_artifacts.artifact_share_result, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok res ->
-      let knowledge =
-        Knowledge_documents_store.apply_artifact_share_result ~observed_at:now res
-          m.knowledge
-      in
-      let level, msg, refresh_cmds =
-        match res.outcome with
-        | `Conflict ->
-            ( Model.Toast_warning
-            , Say.make ~ko:"공유 버전 충돌 — 최신 상태를 다시 불러옵니다"
-                ~en:"Share version conflict — refreshing detail"
-            , [
-                Cmd.Http_get
-                  {
-                    epoch = m.epoch;
-                    req = Cmd.Get_artifact_detail { id; revision = None };
-                  };
-              ] )
-        | `Applied ->
-            let s =
-              if res.shared then
-                Say.make ~ko:"외부 공유 활성화됨 ([Y] 공개 URL 복사)"
-                  ~en:"External sharing enabled ([Y] copy public URL)"
-              else
-                Say.make ~ko:"외부 공유 비활성화됨" ~en:"External sharing disabled"
-            in
-            (Model.Toast_success, s, [])
-      in
-      ( Model.with_toast ~now ~level msg { m with knowledge }
-      , refresh_cmds )
+  | Ok res -> (
+      match
+        Knowledge_documents_store.apply_artifact_share_result ~observed_at:now
+          res m.knowledge
+      with
+      | None -> (m, [])
+      | Some knowledge ->
+          let next = { m with knowledge } in
+          match res.outcome with
+          | `Conflict ->
+              ( Model.with_toast ~now ~level:Model.Toast_warning
+                  (Say.make ~ko:"공유 버전이 달라 최신 상태를 다시 읽습니다."
+                     ~en:"Share version conflict. Refreshing the document.")
+                  next
+              , [ Cmd.Http_get
+                    { epoch = m.epoch;
+                      req = Cmd.Get_artifact_detail { id; revision = None } } ] )
+          | `Applied ->
+              let message =
+                match res.current.access with
+                | Wire_artifacts.Shared_at _ ->
+                    Say.make ~ko:"외부 공유 중입니다. [Y]로 링크를 복사하세요."
+                      ~en:"External sharing is on. Press [Y] to copy the link."
+                | Shared_without_address ->
+                    Say.make ~ko:"외부 공유 중입니다. 공개 주소는 설정하지 않았습니다."
+                      ~en:"Sharing is on. There is no configured public address."
+                | Private ->
+                    Say.make ~ko:"외부 공유를 껐습니다." ~en:"External sharing is off."
+              in
+              (Model.with_toast ~now ~level:Model.Toast_success message next, []))
   | Error err ->
+      let knowledge =
+        Knowledge_documents_store.invalidate_artifact_share ~id m.knowledge
+      in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:(Say.make ~ko:"산출물 외부 공유" ~en:"Artifact share toggle")
-          err m
+          err { m with knowledge }
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next

@@ -13,10 +13,14 @@ import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
 import { writtenCommands } from './gp-command-list.mjs'
 import { commandPalette } from './gp-command-palette.mjs'
+import { copyHarmonyFields, projectHarmony } from './gp-harmony.mjs'
+import { harmonyOf } from './gp-harmony-edit.mjs'
+import { compositionTools } from './gp-compose-panel.mjs'
 
-export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, saved, closed }) {
+export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed }) {
   const engine = bridge.notationEngine
-  const archive = openGpArchive(bytes, { engine, zip })
+  const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
+  let linked = archive.converted ? null : project, composer
   const { ui, dialog } = shell(host)
   let pos, page = 'effects', player, printing, waveExport, playing = null, pending = false, disposed = false
   if (bridge.renderWave) {
@@ -26,8 +30,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.format.append(item)
   }
   const active = () => !disposed && !bridge.signal.aborted
-  const report = (text, error = false) => {
-    if (!active()) return
+  const report = (text, error = false, previous) => {
+    if (!active() || previous && previous !== ui.message.textContent) return
     ui.message.textContent = text
     ui.message.classList.toggle('is-error', error)
   }
@@ -55,6 +59,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     return (first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)) + '마디'
   }
   const stop = () => {
+    composer?.stop()
     player?.stop()
     playing = null
     surface.play(undefined)
@@ -96,6 +101,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.redo.disabled = !archive.canRedo || pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.compose.inert = pending
+  }
+  function updateComposer() {
+    composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' })
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
@@ -103,6 +112,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.span.textContent = pos.bar === pos.anchor ? '구간 선택' : spanLabel()
     if (!playing?.repeat) ui.repeat.textContent = pos.bar !== pos.anchor ? '구간 반복' : '마디 반복'
     beatCount(ui.meter, archive.current.score, pos)
+    ui.tools.hidden = page === 'compose'
+    ui.compose.hidden = !ui.tools.hidden
+    if (page === 'compose') composer ??= compositionTools(ui.compose, {
+      bridge, zip, archive, active, apply, pause: stop, report, fail,
+      setHarmony: (span, choice) => commit(() => archive.setHarmony(span, choice)),
+    })
+    updateComposer()
+    if (page === 'compose') return
     if (page === 'range') return selection.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
   }
@@ -113,18 +130,21 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     pos = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
     entry.cancel(true, change.inputString)
     if (playing?.repeat && (pos.bar !== previous.bar || pos.anchor !== previous.anchor)) stop()
-    if (change.anchor !== undefined && pos.anchor !== pos.bar && !redraw) page = 'range'
+    if (page !== 'compose' && change.anchor !== undefined && pos.anchor !== pos.bar && !redraw) page = 'range'
     if (redraw || pos.track !== previous?.track || pos.staff !== previous?.staff) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
     inspect()
   }
   function apply(change, move = {}) {
+    return commit(() => archive.edit(change), move)
+  }
+  function commit(write, move = {}) {
     if (pending) return false
     try {
       stop()
       rememberCursor()
-      archive.edit(change)
+      write()
       report('기보에 반영했습니다.')
       select(move, true)
       return true
@@ -149,16 +169,23 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending || !entry.commit()) return
     pending = true
     refresh()
+    updateComposer()
     report('새 프로젝트에 저장하고 있습니다.')
     try {
       const current = archive.current
-      const result = await bridge.command({ op: 'import', gpCopy: true, name: name() + '.gp', data: bridge.encode(current.bytes) })
+      const fields = copyHarmonyFields(harmonyOf(current.tree))
+      const result = await bridge.command({ op: 'import', gpCopy: true, name: name() + '.gp',
+        ...fields, data: bridge.encode(current.bytes) })
       if (!active()) return
       archive.saved(current.id)
+      linked = result
       report('프로젝트 목록에 “' + result.title + '” 사본을 저장했습니다.')
       saved(result)
     } catch (error) { fail(error) }
-    finally { pending = false; if (active()) refresh() }
+    finally {
+      pending = false
+      if (active()) { refresh(); updateComposer() }
+    }
   }
   function download() {
     if (waveExport || pending || !entry.commit()) return
@@ -199,6 +226,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dialog.onclose = null
     entry.cancel()
     palette.destroy()
+    composer?.destroy()
     waveExport?.destroy()
     printing?.destroy()
     surface.destroy()
@@ -210,11 +238,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
     dispose()
   }
-  for (const [key, title] of Object.entries({ ...inspectorTabs, range: '구간' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', ...inspectorTabs, range: '구간' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
-    button.onclick = () => { page = key; inspect(); ui.tools.scrollTop = 0 }
+    button.onclick = () => { page = key; inspect(); (key === 'compose' ? ui.compose : ui.tools).scrollTop = 0 }
     ui.tabs.append(button)
   }
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {
@@ -265,6 +293,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
+    if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
     if (event.target === ui.paper && (entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()

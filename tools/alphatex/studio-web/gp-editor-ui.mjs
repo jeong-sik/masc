@@ -37,7 +37,11 @@ export function shell(host) {
     </div>
     <div class="ms-gp-main">
       <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
-      <aside><nav data-gp="tabs" aria-label="기보 도구"></nav><section data-gp="tools"></section></aside>
+      <aside>
+        <nav data-gp="tabs" aria-label="기보 도구"></nav>
+        <section data-gp="tools"></section>
+        <section data-gp="compose" aria-label="마디별 작곡 도우미" hidden></section>
+      </aside>
     </div>
     <footer><span data-gp="message" role="status"></span><span data-gp="caution"></span></footer>`
   host.append(dialog)

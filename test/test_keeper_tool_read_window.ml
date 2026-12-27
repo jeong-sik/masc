@@ -267,7 +267,10 @@ let run_docker_read_series program =
   let exercise_limits () =
     setup @@ fun ~config ~meta ~playground ->
     write_file (Filename.concat playground "workspace-marker") "retained";
-    Test_keeper_tool_docker_limits.run ~config ~meta ~playground
+    let other_keeper = { (make_meta "sized-reader") with sandbox_image = Some "base" } in
+    ensure_dir (Keeper_sandbox.host_root_abs_of_meta ~config other_keeper);
+    ignore (Keeper_registry.For_testing.register ~base_path:config.Workspace.base_path other_keeper.name other_keeper);
+    Test_keeper_tool_docker_limits.run ~config ~meta ~playground ~other_keeper
   in
   Alcotest.run ~argv:[| program |] "keeper_docker_read_series"
     [ "cold-start", trials

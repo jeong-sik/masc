@@ -52,7 +52,7 @@ from models import (
     spotify_track_uri,
     video_id,
 )
-from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
+from receiver_version import PAGE_HEADER, ReceiverWatch, package_headers, site_digest
 import replay
 import song_notes
 from search import Gaps, TrackSearcher
@@ -308,6 +308,7 @@ def build_app(
     # The page this package serves. A public receiver holding its own copy
     # follows it and reports which copy it holds.
     page = site_digest(site_files())
+    package = package_headers(Path(__file__).resolve().parent)
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
     inflight_resolutions: set[str] = set()
     resolution_tasks: set[asyncio.Task[object]] = set()
@@ -696,7 +697,7 @@ def build_app(
             **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
             "channels": channels_out,
             "schedule": air.public_channel_schedule(selected, now),
-        }, headers={PAGE_HEADER: page})
+        }, headers={PAGE_HEADER: page, **package})
 
     def stage_track(cue: dict | None) -> dict | None:
         # Match the receiver's existing stage priority. A stage audio asset

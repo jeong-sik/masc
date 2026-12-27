@@ -277,6 +277,14 @@
   color: var(--fg-3);
 }
 
+.kp-waiting-cancel {
+  margin-left: auto;
+}
+
+.kp-waiting-members .kp-waiting-cancel {
+  margin-left: var(--sp-2);
+}
+
 .kp-waiting-members {
   margin: 0;
   padding-left: var(--sp-4);

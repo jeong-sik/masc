@@ -23,10 +23,10 @@ import {
   type PokeWebhookReceipt,
   type WebhookKey,
 } from '../runtime/addon-webhooks'
-import { splitInJack, splitOutJack } from './patchbay-address'
+import { splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import { buildAppsScriptExample } from './patchbay-apps-script'
 import { buildGoogleFormsExample } from './patchbay-google-forms'
-import type { SenderRecipe } from './patchbay-trigger-choices'
+import type { SenderRecipe } from '../runtime/addon-trigger-choices'
 import {
   BINDING_CHANGED,
   NO_KEYS,

@@ -10,7 +10,7 @@
  */
 
 import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
-import { inJack, moduleAddrKey, outJack } from './patchbay-address'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import {
   newCable,
   nextUniqueSlug,

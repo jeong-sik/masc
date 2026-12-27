@@ -16,7 +16,6 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { graphql } from 'relay-runtime'
 import type { PatchbayCablePassagesQuery$data } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { ApiError } from '../../core/transport'
 import { formatDateTimeKo } from '../../lib/format-time'
@@ -24,55 +23,15 @@ import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
 import { channelText, type ChannelNames } from './patchbay-channel-filter'
 import { formatRelativeTimeKo, parseInJack, type PatchbayCableWaiting } from './patchbay-model'
-import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
+import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from './patchbay-queued-rows'
 import {
   decodeUndeliveredReason,
+  unreadQueuesText,
   isUndeliveredFault,
   undeliveredText,
   type CableUndeliveredReason,
-} from './patchbay-undelivered'
+} from '../../lib/patchbay-delivery'
 import './patchbay-cable-passages.css'
-
-export const patchbayCablePassagesQuery = graphql`
-  query PatchbayCablePassagesQuery(
-    $patchId: String!
-    $cableId: String!
-    $fromJack: String!
-    $toJack: String!
-    $limit: Int!
-  ) {
-    patchbayCablePassages(
-      patchId: $patchId
-      cableId: $cableId
-      fromJack: $fromJack
-      toJack: $toJack
-      limit: $limit
-    ) {
-      __typename
-      ... on PatchbayCablePassageLines {
-        total
-        newest {
-          at
-          subjectKey
-          channelId
-          keeperName
-          outcome
-          undelivered
-          refusalDetail
-          inQueue
-        }
-        waiting {
-          rowCount
-          oldestAt
-        }
-        unreadQueues
-      }
-      ... on PatchbayCablePassageLinesUnreadable {
-        detail
-      }
-    }
-  }
-`
 
 /** How many of a cable's lines the strip lists. */
 export const CABLE_PASSAGES_SHOWN = 10

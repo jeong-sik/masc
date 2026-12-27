@@ -2,7 +2,7 @@
 
 import { expect, vi } from 'vitest'
 import { ok } from '../../../lib/result'
-import { inJack, outJack } from '../patchbay-address'
+import { inJack, outJack } from '../../../lib/patchbay-address'
 import { createEmptyPatch, newCable, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../patchbay-model'
 import type { PatchbayTransport, SavePatchOutcome } from '../patchbay-relay'
 import { createLaneMoves } from './lane-hand'

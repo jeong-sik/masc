@@ -11,7 +11,7 @@ import {
   WIZARD_CATEGORIES,
   type WizardCategory,
   type WizardTriggerChoice,
-} from './patchbay-trigger-choices'
+} from '../runtime/addon-trigger-choices'
 import { groupLabel, type WizardGroupOption, type WizardTarget } from './patchbay-wizard-draft'
 import { RadioChip, WizardSteps } from './patchbay-wizard-parts'
 

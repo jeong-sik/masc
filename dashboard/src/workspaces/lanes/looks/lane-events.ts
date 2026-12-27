@@ -1,6 +1,6 @@
 /** The events a line can start from: those of a flow, those of a sender, and the order they are offered in. */
 
-import { moduleAddrKey, outJack, type ParsedModuleAddr } from '../patchbay-address'
+import { moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   cableDelivery, carriesConnector, humanModuleTitle, isConnectorOutPort, parseInJack, parseOutJack, parseSwitchBranchNames,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,

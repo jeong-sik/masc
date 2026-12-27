@@ -8,7 +8,7 @@
  * in O(|E|) without imposing arbitrary numeric hop caps.
  */
 
-import { moduleAddrKey } from './patchbay-address'
+import { moduleAddrKey } from '../../lib/patchbay-address'
 import {
   cableSignature,
   classifyCableSignal,

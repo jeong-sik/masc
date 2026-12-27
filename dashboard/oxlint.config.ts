@@ -58,7 +58,7 @@ export default defineConfig({
     // A patchbay jack is written and split in one file (lint/patchbay-jack-literal.ts).
     {
       files: SOURCE_FILES,
-      excludeFiles: ['src/workspaces/lanes/patchbay-address.ts', ...TEST_FILES],
+      excludeFiles: ['src/lib/patchbay-address.ts', ...TEST_FILES],
       jsPlugins: ['./lint/patchbay-jack-literal.ts'],
       rules: { 'masc-dashboard-patchbay/jack-literal': 'error' },
     },

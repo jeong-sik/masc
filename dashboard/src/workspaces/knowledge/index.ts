@@ -8,7 +8,7 @@ import { html } from '../../lib/html'
 import { Suspense } from 'react'
 import './knowledge.css'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { registerSubroutePreloader } from '../registry'
+import { registerSubroutePreloader } from '../subroute-preloaders'
 import { BoardTab } from './board-tab'
 import {
   DocumentPageViewerHost,

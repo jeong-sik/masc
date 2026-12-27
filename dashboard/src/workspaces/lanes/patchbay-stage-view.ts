@@ -19,7 +19,7 @@ import {
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
+import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
 import { portLabelOn, shortJackLabel, type PatchbayPatch } from './patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'

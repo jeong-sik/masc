@@ -8,7 +8,7 @@
  * can still say them.
  */
 
-import { moduleAddrKey, type ParsedModuleAddr } from './patchbay-address'
+import { moduleAddrKey, type ParsedModuleAddr } from '../../lib/patchbay-address'
 import { parseInJack, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
 import { queuedRowsText, summarizeQueuedRows, type QueuedRowsSummary } from './patchbay-queued-rows'
 

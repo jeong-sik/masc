@@ -15,9 +15,10 @@ import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
 import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
-import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
+import { QUEUED_ROWS_TEXT, queuedElsewhereText } from './patchbay-queued-rows'
+import { unreadQueuesText } from '../../lib/patchbay-delivery'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
-import { refusedReasonLabel } from './patchbay-refused-reason'
+import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import './lanes-flows.css'
 
 /** What the list holds of the patch list. */

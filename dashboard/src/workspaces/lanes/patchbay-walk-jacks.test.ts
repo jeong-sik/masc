@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inJack, moduleAddrKey, outJack, parseModuleAddr } from './patchbay-address'
+import { inJack, moduleAddrKey, outJack, parseModuleAddr } from '../../lib/patchbay-address'
 import {
   buildFlowSummaryChips,
   bringsOwnerMentions,

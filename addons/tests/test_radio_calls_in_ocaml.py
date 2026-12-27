@@ -407,6 +407,21 @@ class CallsInOcaml(unittest.TestCase):
         self.assertIs(late, True)
         self.assertEqual((after["receipt"], after["stopped"], waiting), (event, None, 0))
 
+    def test_the_sender_reports_a_failed_receipt_write_after_preemption(self) -> None:
+        prepare: Request = ["post", "mic-ann", SignalKind.SHIFT_PREPARE.value, {"channel": "main"},
+                            "preempt", None, True, {"mic-ann": "return-dee"}, 1.0]
+        [first] = self.done([prepare])
+        assert isinstance(first, dict)
+        with answering(Masc(["kept", "kept"])) as server:
+            [result] = records.ask(self.folder / "state", [
+                ["refuse interrupted receipt", str(self.workspace), server.server_port],
+            ])
+            self.assertEqual(json.loads(server.calls[0][3])["delivery_id"], first["id"])
+        self.assertIn("interrupted receipt refused", str(result["refused"]))
+        [kept] = self.done([["signal", first["id"]]])
+        assert isinstance(kept, dict)
+        self.assertEqual((kept["stopped"], kept["receipt"]), ("preparation_unconfirmed", None))
+
     def test_a_second_attempt_waits_longer(self) -> None:
         slow = f"after {PATIENCE + 1}"
         with answering(Masc([slow, slow])) as server:

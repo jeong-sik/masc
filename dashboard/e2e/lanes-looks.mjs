@@ -202,8 +202,8 @@ async function checkList(page) {
   await picker.waitFor()
   await picker.evaluate(async node => {
     await Promise.all(Array.from(node.querySelectorAll('img'), image => image.decode()))
-    await Promise.all(node.getAnimations().map(animation => animation.finished))
   })
+  await settled(picker)
   const panel = await picker.boundingBox()
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 1670 && panel.y >= 0 && panel.y + panel.height <= 950)
   await page.screenshot({ path: join(out, 'pictures.png') })
@@ -305,6 +305,7 @@ async function watchTurns(page, engine, id) {
       assert.deepEqual(image.names,readings[0].names)
       assert.deepEqual(image.size,readings[0].size)
     }
+    if (engine === 'chromium') await page.screenshot({path:join(out,id + '-turn-' + readings.length + '.png')})
     readings.push(image)
   }
 }
@@ -421,6 +422,20 @@ async function chooseDirectly(page, engine) {
   assert.equal(await page.evaluate(() => window.tabProbe.chosen()),'dusk')
 }
 
+// Loading a card stylesheet can replace its entrance animation. A cancelled
+// animation's finished promise rejects even when the same dialog remains.
+// Wait for the current animations on that same live node.
+async function settled(locator) {
+  const node = await locator.elementHandle()
+  try {
+    await locator.page().waitForFunction(el => {
+      if (!el.isConnected) throw new Error('measured node left the document')
+      return el.getAnimations().every(animation => !animation.pending && animation.playState !== 'running')
+    }, node)
+    assert.ok(await locator.evaluate((current, expected) => current === expected, node))
+  } finally { await node.dispose() }
+}
+
 async function keyboard(page, ids) {
   await page.setViewportSize({ width: 1380, height: 780 })
   const prevSheets = await page.evaluate(() => document.adoptedStyleSheets.length)
@@ -452,7 +467,8 @@ async function keyboard(page, ids) {
     await card.waitFor()
     const actual = await card.getAttribute('aria-label')
     assert.ok(actual && selected?.includes(actual))
-    await card.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
+    await settled(card)
+    assert.equal(await card.getAttribute('aria-label'), actual)
     const bounds = await card.boundingBox()
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1380 && bounds.y + bounds.height <= 780)
     const edge = await card.evaluate(el => {
@@ -495,7 +511,7 @@ async function distinguishChoices(page, engine, choice) {
     ? options.locator('section').filter({has:page.getByText('addon:desk/orbit',{exact:true})}).getByRole('button')
     : options.getByRole('button',{ name:/작성자 본인 제외/ })
   await chosen.waitFor()
-  await card.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  await settled(card)
   const layout = await card.evaluate(node => {
     const {width,height,left,right,top,bottom}=node.getBoundingClientRect()
     return {width,height,left,right,top,bottom,extra:node.scrollWidth-node.clientWidth,
@@ -644,9 +660,6 @@ async function checkCards(page, engine, variant) {
   const screenshot = async suffix => {
     if (engine === 'chromium') await page.screenshot({ path: join(out, engine + '-csp-' + suffix + '.png') })
   }
-  const settled = locator => locator.evaluate(async node => {
-    await Promise.all(node.getAnimations().map(animation => animation.finished))
-  })
   const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length)
   await page.getByTestId('lanes-look-glass').click()
   await page.waitForFunction(n => document.adoptedStyleSheets.length === n + 1, initial)

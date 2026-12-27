@@ -47,7 +47,7 @@ it('opens a compressed MusicXML container as a GP copy without altering the orig
   expect(beats(editor.current.score)[0].notes[0].realValue).toBe(60)
   editor.edit(setMark(address, 'Staccato', true))
   expect(beats(read(editor.current.bytes))[0].notes[0].isStaccato).toBe(true)
-  expect(zip.unzipSync(source)['part.musicxml']).toEqual(xml)
+  expect([...zip.unzipSync(source)['part.musicxml']]).toEqual([...xml])
   expect(openGpArchive(editor.current.bytes, { engine, zip }).converted).toBe(false)
 })
 

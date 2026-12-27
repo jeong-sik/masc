@@ -146,13 +146,16 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     marked = fretsOf(instrument()).filter(n => scale.notes.some(t => t.pc === n.pitch % 12))
     draw()
   }
-  function adopt(played) {
+  function adopt(played, keepPosition = false) {
+    const first = ui.first.value
     const found = inspectShape(played, request)
     if (found.symbol && !found.omitted.length) {
       configure(found.symbol)
       candidates()
     }
-    select(inspectShape(played, request))
+    shape = inspectShape(played, request)
+    ui.first.value = keepPosition ? first : String(shape.low || 1)
+    draw()
   }
   function read() {
     const notes = showingScale ? state.track.notes.filter(n => state.picked.has(n.id)) : attacks
@@ -256,7 +259,7 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
       candidates()
     })
   }
-  ui.adopt.onclick = () => run(() => adopt(shape.notes))
+  ui.adopt.onclick = () => run(() => adopt(shape.notes, true))
   ui.read.onclick = () => run(read)
   ui.chord.onclick = () => run(() => {
     if (!showingScale) return

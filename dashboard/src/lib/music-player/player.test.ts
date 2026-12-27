@@ -225,8 +225,14 @@ describe('the player of a page', () => {
     expect(heard.passes.at(-1)).toEqual([100, 1])
     one.stop()
     const count = keys().length
+    // The page queues its stop on the open line and the port delivers it
+    // asynchronously. Let that message reach the worklet before producing
+    // the next block, which starts precisely on a loop boundary.
+    await new Promise<void>(resolve => queueMicrotask(resolve))
     await speakers.pass(8000)
     expect(keys()).toHaveLength(count)
+    expect(thread.ears[0]!.held.size).toBe(0)
+    expect(speakers.awake).toBe(false)
   })
 
   it.each([

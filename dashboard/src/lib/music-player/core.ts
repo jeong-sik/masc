@@ -201,6 +201,10 @@ export class PlayerCore {
         this.loading.push(order)
         return
       case 'play':
+        // A seek replaces the running timeline. Silence it before budgeting
+        // preparation work so the next block cannot replay its old position.
+        this.now = null
+        this.arithmetic.follow(this.rules.stop())
         this.turns = null
         this.next = order
         return
@@ -371,11 +375,7 @@ export class PlayerCore {
     return { count, moment }
   }
 
-  /** What played stops first: it is not the music any more, and in silence this is ready sooner. */
   private *begin(song: Song, from: number): Generator<void, void> {
-    this.now = null
-    this.arithmetic.follow(this.rules.stop())
-    yield
     const asked = askedOf(song)
     const timeline = accepted(musicRules.start(asked, from))
     const again = yield* this.beforeRepeat(song, null)

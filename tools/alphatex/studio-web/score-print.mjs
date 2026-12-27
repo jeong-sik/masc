@@ -70,7 +70,11 @@ function controls(dialog) {
 function fill(ui, source) {
   ui.title.value = source.song.title
   ui.performance.hidden = !source.song.bars?.length
-  for (const name of printPapers.keys()) ui.paper.add(new Option(name, name))
+  for (const name of printPapers.keys()) {
+    const option = document.createElement('option')
+    option.value = option.textContent = name
+    ui.paper.append(option)
+  }
   ui.profile.value = source.profile
   const choice = ui.range.options[1]
   choice.disabled = !source.range

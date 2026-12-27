@@ -13,6 +13,7 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "alphatex_native_scope.py"
 WEB = "tools/alphatex/studio-web/editor.mjs"
 NATIVE = "tools/alphatex/native/test-clock.mjs"
+JS_TEST = "tools/alphatex/test/score-surface.test.mjs"
 
 
 class SwiftScope(unittest.TestCase):
@@ -63,10 +64,25 @@ class SwiftScope(unittest.TestCase):
         self.git("clone", "-q", "--depth=2", self.repo.as_uri(), str(shallow))
         self.assertEqual(self.decision(shallow, event), "web_only=true")
 
+    def test_studio_with_its_node_tests_still_omits_the_swift_probes(self) -> None:
+        self.write(JS_TEST)
+        self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
+        self.write(WEB)
+        self.write("tools/alphatex/test/score-bar-index.test.mjs")
+        self.write("dashboard/src/score.test.ts")
+        event = self.merge()
+        self.assertEqual(self.decision(self.repo, event), "web_only=true")
+        stack = {**event, "STACK_JSON": '{"number": 12}'}
+        self.assertEqual(self.decision(self.repo, stack), "web_only=false")
+        self.write("tools/alphatex/test/helpers/captured-midi-fixture.mjs")
+        self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
+
     def test_keep_native_for_mixed_or_unknown_changes(self) -> None:
         self.write(WEB)
         for path in ("tools/alphatex/native/Clock.swift", "tools/alphatex/helper.mjs",
                      "tools/alphatex/test/helpers/input.mjs", "tools/alphatex/pnpm-lock.yaml",
+                     "tools/alphatex/test/helpers/score.test.mjs", "tools/alphatex/test/input.mjs",
+                     "tools/alphatex/test/.hidden.test.mjs", "tools/alphatex/test/score.test.mjs.bak",
                      "tools/alphatex/studio-web/package.json", ".github/workflows/alphatex-native.yml",
                      "scripts/ci/alphatex_native_scope.py", "unclassified"):
             with self.subTest(path=path):

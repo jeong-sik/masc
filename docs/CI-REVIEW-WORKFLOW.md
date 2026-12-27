@@ -105,9 +105,12 @@ dispatch `alphatex-native.yml` directly.
 The Alphatex job keeps its JavaScript suite and installation checks on web
 changes. It omits the standalone Swift probes only for ordinary PRs to main
 whose checkout matches the event's base and head, with changes to Studio web
-modules or styles and optionally dashboard sources, UI tests or documentation.
-The native probes and their helpers do not read `studio-web/`. Update
-`scripts/ci/alphatex_native_scope.py` if a probe starts using that directory.
+modules or styles and optionally dashboard sources, UI tests, documentation
+or the top-level `tools/alphatex/test/*.test.mjs` entries run by Node.
+Changing only tests still runs the full job. So does changing a test helper,
+since the native probes import shared fixtures from `test/helpers/`.
+The probes and their helpers do not read `studio-web/` or the Node test
+entries. Update `scripts/ci/alphatex_native_scope.py` if that changes.
 
 The native step holds one CoreMIDI client while Bash runs the Swift probes.
 It creates no ports or endpoints. This keeps MIDIServer alive while the next

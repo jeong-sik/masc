@@ -23,6 +23,16 @@ def git_output(repo: Path, command: str, *args: str) -> bytes | None:
     return result.stdout
 
 
+def is_node_test(path: bytes) -> bool:
+    """Match the files Bash expands for node --test test/*.test.mjs."""
+    directory, _, name = path.rpartition(b"/")
+    return (
+        directory == b"tools/alphatex/test"
+        and not name.startswith(b".")
+        and name.endswith(b".test.mjs")
+    )
+
+
 def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     branch = event.get("GITHUB_HEAD_REF")
     if (
@@ -49,6 +59,8 @@ def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     for path in diff.removesuffix(b"\0").split(b"\0"):
         if path.startswith(b"tools/alphatex/studio-web/") and path.endswith((b".mjs", b".css")):
             changed_web = True
+        elif is_node_test(path):
+            continue
         elif not path.startswith((
             b"dashboard/src/", b"dashboard/e2e/", b"docs/", b"knowledge/research/", b"changelog.d/",
         )):

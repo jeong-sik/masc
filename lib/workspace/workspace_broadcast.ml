@@ -31,7 +31,6 @@ type mention_delivery_deferred =
 
 type mention_delivery_rejected =
   | Target_not_configured
-  | Invalid_target
   | Invalid_request
 
 type mention_delivery =
@@ -177,7 +176,6 @@ let mention_delivery_reason = function
     Some
       (match reason with
        | Target_not_configured -> "target_not_configured"
-       | Invalid_target -> "invalid_target"
        | Invalid_request -> "invalid_request")
 
 let mention_delivery_to_yojson delivery =
@@ -931,7 +929,7 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
           let mention_delivery = match message.mention_delivery with
             | Mention_passive -> Passive | Mention_pending -> Pending
             | Mention_accepted -> Already_accepted
-            | Mention_rejected -> Rejected Invalid_request in
+            | Mention_rejected -> Rejected Target_not_configured in
           Ok (Some (message, {delivery with mention_delivery})) in
   lookup ()
 

@@ -24,7 +24,6 @@ type mention_delivery_deferred =
 
 type mention_delivery_rejected =
   | Target_not_configured
-  | Invalid_target
   | Invalid_request
 
 type mention_delivery =

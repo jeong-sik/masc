@@ -350,18 +350,13 @@ let deliver_broadcast_mention_with
          requested_target delivery.request_id delivery.seq;
        Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured
      | Ok (`Target (Some (target, meta))) ->
-       (match Keeper_identity.Keeper_id.of_string target, delivery_key with
-        | None, _ ->
-          Log.Keeper.error
-            "broadcast mention target identity is invalid; delivery rejected keeper=%s request_id=%s seq=%d"
-            target delivery.request_id delivery.seq;
-          Workspace_broadcast.Rejected Workspace_broadcast.Invalid_target
-        | Some _, Error message ->
+       (match delivery_key with
+        | Error message ->
           Log.Keeper.error
             "broadcast mention request identity is invalid; delivery rejected keeper=%s request_id=%s seq=%d: %s"
             target delivery.request_id delivery.seq message;
           Workspace_broadcast.Rejected Workspace_broadcast.Invalid_request
-        | Some _target_id, Ok delivery_key ->
+        | Ok delivery_key ->
           let speaker =
             workspace_message_speaker
               ~is_registered_keeper

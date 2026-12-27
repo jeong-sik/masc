@@ -22,7 +22,6 @@ const pendingCopy: Record<Intent, string> = {
 
 const mentionRejectionCopy: Record<BroadcastMentionRejectionReason, string> = {
   target_not_configured: '해당 이름의 Keeper가 설정되어 있지 않습니다.',
-  invalid_target: '멘션한 Keeper 이름이 올바르지 않습니다.',
   invalid_request: '멘션 요청 형식이 올바르지 않습니다.',
 }
 

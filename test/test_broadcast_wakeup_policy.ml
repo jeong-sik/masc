@@ -1188,7 +1188,7 @@ let test_unrecorded_terminal_receipt () =
       check int "no new queue entry" 0 (List.length (queued_workspace_messages ~base_path ~keeper_name)))
       [ "alpha"; "beta" ])
     [ 'a', Masc_domain.Mention_accepted, Workspace_broadcast.Already_accepted
-    ; 'b', Masc_domain.Mention_rejected, Workspace_broadcast.Rejected Workspace_broadcast.Invalid_request
+    ; 'b', Masc_domain.Mention_rejected, Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured
     ]
 ;;
 
@@ -2338,8 +2338,8 @@ let test_rejected_primary_stays_rejected_after_registration () =
     (receipt.mention_delivery = Workspace_broadcast.Rejected Target_not_configured);
   persist_meta config "alpha";
   let replay = send () in
-  check bool "the stored rejection is final" true
-    (replay.mention_delivery = Workspace_broadcast.Rejected Invalid_request);
+  check bool "the stored rejection is final and keeps its reason" true
+    (replay.mention_delivery = Workspace_broadcast.Rejected Target_not_configured);
   check int "no late admission to alpha" 0
     (count_delivery_rows ~base_path ~keeper_name:"alpha" ~request_id);
   check int "one copy for the context recipient" 1

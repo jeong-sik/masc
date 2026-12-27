@@ -44,7 +44,6 @@ export function parseOperatorBroadcastPreview(data: unknown) {
 
 const BroadcastMentionRejectionReasonSchema = picklist([
   'target_not_configured',
-  'invalid_target',
   'invalid_request',
 ])
 

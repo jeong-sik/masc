@@ -1,5 +1,4 @@
 import { fromPlayedBeats } from './gp-beat-selection.mjs'
-import { playedSelection, selectedBars } from './gp-selection.mjs'
 import { minutes, performanceTime, writtenTempo } from './gp-transport-time.mjs'
 
 const buttons = {
@@ -128,9 +127,9 @@ export function scoreTransport(host, { commit, playAt, pause, stop, prepare, fai
   ui.previous.onclick = () => act(() => jump(-1))
   ui.next.onclick = () => act(() => jump(1))
   ui.selection.onclick = () => act(() => {
-    const { bars } = clock(prepare())
-    const whole = playedSelection(selectedBars(cursor), bars)
-    playAt(fromPlayedBeats(current.score, cursor, bars, whole).startTick, null)
+    const performance = prepare()
+    clock(performance)
+    playAt(fromPlayedBeats(performance, cursor).startTick, null)
   })
   ui.pause.onclick = () => act(() => {
     if (!active || active.owner !== current) return

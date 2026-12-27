@@ -2,13 +2,13 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { fromPlayedBeats } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
 import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { setAutomation, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { performanceSelection } from '../../../../tools/alphatex/studio-web/gp-performance-edit.mjs'
 import { scorePlayback } from '../../../../tools/alphatex/studio-web/gp-playback.mjs'
-import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, anchor: 0, voice: 0, beat: 0, note: 0 }
 const tempo = (bar, bpm, where = 0) => setAutomation({ ...at, bar }, 'Tempo', where, bpm, false, '2')
@@ -29,9 +29,7 @@ function setup(body = twoBars) {
   const playback = scorePlayback(ui, {
     archive, bridge, commit, fail, active: () => !closed, highlight,
     stopPreview() {}, mastering: () => ({ enabled: false }), repeatLabel: () => '마디 반복',
-    rangeOf({ bars }) {
-      return fromPlayedBeats(archive.current.score, pos, bars, playedSelection(selectedBars(pos), bars))
-    },
+    rangeOf: performance => fromPlayedBeats(performance, pos),
   })
   const move = (change = pos) => {
     pos = { ...at, ...change, anchor: change.anchor ?? change.bar ?? 0 }
@@ -149,6 +147,61 @@ it('moves between performed visits rather than skipping a repeat or changing the
   t.play('stop')
   expect(t.field('bar').textContent).toBe('2/2')
   expect(t.bridge.createPlayer).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['Triplet8th', 640, 960], ['Dotted8th', 720, 960], ['Scottish8th', 240, 960],
+  ['Triplet16th', 320, 480], ['Dotted16th', 360, 480], ['Scottish16th', 120, 480],
+])('loops each %s beat at its MIDI attack and seeks to the identical tick', (feel, second, end) => {
+  const t = setup(end === 960 ? ':8 0.1 0.2 :4 r r r' : ':16 0.1 0.2 r r :4 r r r')
+  t.archive.edit(setMeasure(at, { feel }))
+  const before = t.archive.current.bytes.slice()
+  t.move({ anchorBeat: 0 })
+  expect(t.prepare).not.toHaveBeenCalled()
+  t.playback.toggle(true)
+  expect(t.repeat()).toEqual({ startTick: 0, endTick: second })
+  const [make] = t.device.play.mock.calls[0]
+  const { notes } = midiSourcePattern(importMidiSource(make()))
+  expect(notes.map(note => note.start)).toEqual([0, second])
+  t.play('stop')
+  t.move({ beat: 1, anchorBeat: 1 })
+  t.play('selection')
+  expect(t.last()).toBe(second)
+  expect(t.repeat()).toBeNull()
+  t.playback.toggle(true)
+  expect(t.last()).toBe(second)
+  expect(t.repeat()).toEqual({ startTick: second, endTick: end })
+  expect(t.prepare).toHaveBeenCalledTimes(1)
+  expect(t.archive.current.bytes).toEqual(before)
+  expect(t.fail).not.toHaveBeenCalled()
+})
+
+it('keeps a grace before the first downbeat and reuses the shifted clock for the main beat', () => {
+  const t = setup(':4 0.1{gr} 0.2 r r r')
+  t.move({ anchorBeat: 0 })
+  t.playback.toggle(true)
+  const [make] = t.device.play.mock.calls[0]
+  const { notes } = midiSourcePattern(importMidiSource(make()))
+  const attack = notes[1].start
+  expect(attack).toBeGreaterThan(0)
+  expect(t.repeat()).toEqual({ startTick: 0, endTick: attack })
+  t.play('stop')
+  t.move({ beat: 1, anchorBeat: 1 })
+  t.playback.toggle(true)
+  expect(t.repeat()).toEqual({ startTick: attack, endTick: attack + 960 })
+  expect(t.prepare).toHaveBeenCalledTimes(1)
+})
+
+it('stops on an unmapped beat instead of playing the written eighth in straight time', () => {
+  const t = setup(':8 0.1 0.2 :4 r r r')
+  t.archive.edit(setMeasure(at, { feel: 'Scottish8th' }))
+  t.move({ beat: 1, anchorBeat: 1 })
+  const { bars, bytes } = t.archive.performance()
+  t.prepare.mockReturnValueOnce({ bars, bytes })
+  t.play('selection')
+  expect(t.device.play).not.toHaveBeenCalled()
+  expect(t.fail).toHaveBeenCalledTimes(1)
+  expect(t.ui.transport.dataset.state).toBe('stopped')
 })
 
 it('resumes an exact tick inside a reverse beat selection, then exits the loop on a deliberate seek', () => {

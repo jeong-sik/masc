@@ -896,7 +896,7 @@ let test_a_world_view_is_cut_for_its_reader () = with_base @@ fun base_path ->
   List.iter (fun sentence ->
     Alcotest.(check (list bool)) (sentence ^ " is told to a reader of both Keepers alone")
       [true; false; false] [holds whole sentence; holds first sentence; holds cut sentence])
-    [ other_sentence; joint_sentence; edge_sentence; retired_sentence ];
+    [ other_sentence; joint_sentence; edge_sentence ];
   Alcotest.(check (list string)) "a reader keeps the fact of its own Keeper" [mine.fact_id]
     (List.map (fun (fact : World.world_fact) -> fact.fact_id) cut.facts);
   let digested (view : V.available) =

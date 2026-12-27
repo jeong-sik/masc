@@ -4,7 +4,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, s
 import { registerWorkspaceTargets, selectWorkspace } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData, type LaneAddonFixturePayload } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonWorkshop } from './addon-workshop'
 import { libraryOf } from './addon-library'
@@ -41,6 +41,7 @@ const envelope = (request: QuestionRequest, state: string, result?: Record<strin
 
 let posts: QuestionRequest[]
 let instances: Record<string, unknown>[]
+let observation: Pick<LaneAddonFixturePayload, 'rows' | 'coverage'>
 let reads: URLSearchParams[]
 let submit: (request: QuestionRequest) => Promise<Response>
 let lookup: (request: QuestionRequest) => Promise<Response>
@@ -53,6 +54,7 @@ beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'worker' })
   posts = []
   instances = [instance]
+  observation = { rows: [], coverage: [] }
   reads = []
   refresh.mockClear()
   submit = async request => json(envelope(request, 'queued'))
@@ -70,7 +72,7 @@ beforeEach(() => {
       const requested = posts.find(body => body.request_id === target.searchParams.get('request_id'))
       return requested ? lookup(requested) : json({}, 404)
     }
-    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances }))
+    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, ...observation, instances }))
     if (url.endsWith('/asks')) return json({ asks: [] })
     return json({})
   }) as typeof fetch
@@ -290,6 +292,35 @@ it('does not expose the generic form when a named choice is the approval', async
   const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
   await view.findByRole('alert')
   expect(view.queryByTestId('addon-action-form')).toBeNull()
+})
+
+it.each([true, false])('keeps a delivery failure visible beside another run’s model wait (failed: %s)', async failed => {
+  const until = Date.UTC(2030, 0, 3, 5, 30) / 1000
+  const waiting = [{ request_id: 'B', reason: { reason: 'every_slot_held', until } }]
+  const issue = failed ? { kind: 'result_delivery_failed', request_id: 'A' } : null
+  instances = [{ ...instance, rows_count: 1, host_requests: { waiting, issue } }]
+  observation = {
+    coverage: [{ source_id: instance.instance_id, incarnation: instance.incarnation, complete: true }],
+    rows: [{ ...row, fields: { ...row.fields, publication: null, workshop: {
+      schema: progress.schema, kind: 'waiting', step: 'review', headline: 'Review', detail: 'Pending',
+      host_request: { request_id: 'B', deadline: until - 100 },
+    } } }],
+  }
+
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const workshop = await view.findByTestId('addon-workshop')
+  await waitFor(() => expect(Array.from(workshop.querySelectorAll('.lw-host-wait time'),
+    time => time.getAttribute('datetime'))).toEqual([until, until - 100].map(value => new Date(value * 1000).toISOString())))
+  const queue = view.container.querySelector<HTMLElement>('.la-host-status')
+  if (!queue) throw new Error('Missing host queue')
+  const closed = queue.closest('details:not([open])')
+  if (failed) {
+    expect(closed).toBeNull()
+    expect(within(queue).getByRole('status').textContent).toContain('결과의 전달을 확인하지 못했습니다')
+  } else {
+    expect(closed).not.toBeNull()
+  }
+  expect(posts).toHaveLength(0)
 })
 
 it('requires an explicit confirmation on the real Add-ons tab and reads the same receipt after admission', async () => {

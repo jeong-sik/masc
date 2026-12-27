@@ -36,6 +36,10 @@ type history = {
 
 type 'a choice = { chosen : 'a; last_heard : float option }
 
+val room_for : room:float -> step:float -> seconds:int -> (bool, string) result
+(** Enough room for this many whole seconds, the handover tick and
+    a strictly positive introduction. *)
+
 val time_left : room:float -> step:float -> Radio_store_copy.recording -> (bool, string) result
 val choose :
   t -> room:float -> step:float -> wanted:string list -> draw:(int -> int) ->

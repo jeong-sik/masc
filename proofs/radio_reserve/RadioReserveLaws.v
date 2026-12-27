@@ -165,3 +165,131 @@ Proof.
     + intros [O [P [d [E S]]]]. inversion E; subst. auto.
   - split; [discriminate|]. intros [_ [_ [d [E _]]]]. discriminate.
 Qed.
+
+(** The curator can work while the presenter is in conversation.
+    An assignment never takes a listener's turn, a promised song or
+    a recording the station can already use. *)
+Definition consult (live fresh enabled staffed wired separate : bool) : bool :=
+  live && fresh && enabled && staffed && wired && separate.
+
+Definition opening (playing stage listener promised_song space : bool) : bool :=
+  playing && negb stage && negb listener && negb promised_song && space.
+
+Theorem the_curator_is_not_the_presenter :
+  forall live fresh enabled staffed wired separate,
+    consult live fresh enabled staffed wired separate = true ->
+    live = true /\ fresh = true /\ enabled = true /\ staffed = true /\
+    wired = true /\ separate = true.
+Proof. intros. unfold consult in H. rewrite !andb_true_iff in H. tauto. Qed.
+
+Theorem the_desk_cannot_displace_a_listener :
+  forall playing stage promised_song space, opening playing stage true promised_song space = false.
+Proof. intros. unfold opening. destruct playing, stage; reflexivity. Qed.
+
+Theorem the_desk_cannot_displace_a_promise :
+  forall playing stage listener space, opening playing stage listener true space = false.
+Proof. intros. unfold opening. destruct playing, stage, listener; reflexivity. Qed.
+
+Inductive page := No_page | Ask_curator | Tell_presenter.
+
+Definition page_for (stocked offered valid busy pickup : bool) : page :=
+  if stocked then No_page
+  else if negb offered then Ask_curator
+  else if valid && negb busy && negb pickup then Tell_presenter else No_page.
+
+Theorem a_ready_reserve_needs_no_page :
+  forall offered valid busy pickup, page_for true offered valid busy pickup = No_page.
+Proof. intros. reflexivity. Qed.
+
+Theorem an_empty_reserve_can_be_researched_in_private :
+  forall valid busy pickup, page_for false false valid busy pickup = Ask_curator.
+Proof. intros. reflexivity. Qed.
+
+Theorem only_an_open_microphone_hears_a_proposal :
+  forall stocked offered valid busy pickup,
+    page_for stocked offered valid busy pickup = Tell_presenter <->
+    stocked = false /\ offered = true /\ valid = true /\ busy = false /\ pickup = false.
+Proof. destruct stocked, offered, valid, busy, pickup; cbn; intuition discriminate. Qed.
+
+(** A repeated hand-in can acknowledge the exact same offer, but must
+    not change the credited recording or its listening note. *)
+Inductive hand_in := Save_offer | Already_saved | Conflicting_offer.
+
+Definition submit (known same : bool) : hand_in :=
+  if known then if same then Already_saved else Conflicting_offer else Save_offer.
+
+Theorem an_offer_cannot_be_overwritten :
+  forall same, submit true same <> Save_offer.
+Proof. destruct same; discriminate. Qed.
+
+(** Explicit recording links are taken both when the curator offers
+    the recording and when the presenter picks it. Matching words
+    are never proof of identity. *)
+Inductive link := Unrelated | Recording_changed | Credit_curator.
+
+Definition attribute (was_linked is_linked same_id same_length unchanged : bool) : link :=
+  if was_linked || is_linked then
+    if same_length && (negb same_id || unchanged) then Credit_curator else Recording_changed
+  else Unrelated.
+
+Theorem credit_needs_a_link_and_the_full_length :
+  forall was_linked is_linked same_id same_length unchanged,
+    attribute was_linked is_linked same_id same_length unchanged = Credit_curator ->
+    (was_linked = true \/ is_linked = true) /\ same_length = true /\
+    (same_id = true -> unchanged = true).
+Proof.
+  intros a b c d e H. unfold attribute in H.
+  destruct (a || b) eqn:A; [| discriminate].
+  destruct (d && (negb c || e)) eqn:B; [| discriminate].
+  apply orb_true_iff in A. apply andb_true_iff in B as [D B].
+  rewrite orb_true_iff, negb_true_iff in B. destruct c; intuition discriminate.
+Qed.
+
+Theorem a_saved_link_still_credits_another_upload :
+  forall now unchanged, attribute true now false true unchanged = Credit_curator.
+Proof. intros. reflexivity. Qed.
+
+Theorem a_changed_upload_cannot_inherit_the_credit :
+  forall was_linked is_linked, attribute was_linked is_linked true true false <> Credit_curator.
+Proof. destruct was_linked, is_linked; discriminate. Qed.
+
+(** The delivery id can appear only in the operator's view. The
+    presenter can consult an existing suggestion on returning to the
+    microphone, but this exception never reopens a call. *)
+Inductive reader := Director | Curator | Presenter | Other.
+Inductive access := Hidden | Assignment | With_receipt.
+
+Definition visibility (who : reader) (busy pickup returning saved : bool) : access :=
+  match who with
+  | Director => if saved then Assignment else With_receipt
+  | Curator => Assignment
+  | Presenter =>
+      if busy || (pickup && negb (returning && saved)) then Hidden else Assignment
+  | Other => Hidden
+  end.
+
+Theorem a_receipt_is_only_for_the_director :
+  forall who busy pickup returning saved,
+    visibility who busy pickup returning saved = With_receipt ->
+    who = Director /\ saved = false.
+Proof.
+  intros who busy pickup returning saved.
+  destruct who, saved; cbn; try discriminate; try tauto;
+    destruct busy, pickup, returning; discriminate.
+Qed.
+
+Theorem a_return_cannot_reopen_the_microphone :
+  forall busy returning stocked,
+    visibility Presenter busy true returning true = Assignment ->
+    page_for stocked true true busy true = No_page.
+Proof. intros busy returning stocked _. destruct busy, stocked; reflexivity. Qed.
+
+Theorem a_return_can_show_the_saved_offer :
+  visibility Presenter false true true true = Assignment /\
+  visibility Presenter false true true false = Hidden /\
+  visibility Presenter false true false true = Hidden.
+Proof. repeat split. Qed.
+
+Theorem another_desk_cannot_read_the_offer :
+  forall busy pickup returning saved, visibility Other busy pickup returning saved = Hidden.
+Proof. reflexivity. Qed.

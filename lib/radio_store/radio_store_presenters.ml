@@ -98,6 +98,12 @@ let rec first_where holds = function
 
 let presents host now = Option.equal String.equal now.presenter (Some host)
 
+let on_duty now ~host =
+  presents host now &&
+  match now.shift with
+  | None -> List.is_empty now.channel.air.ch_shows
+  | Some kept -> kept.shift.sh_status = On_air && String.equal kept.shift.sh_host host
+
 let channel_of db (station : Config.t) host ~at =
   first_where (fun channel -> Result.map (presents host) (now db station channel ~at)) station.channels
 

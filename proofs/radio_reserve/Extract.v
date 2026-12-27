@@ -11,4 +11,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_reserve_laws.ml"
-  supply_of room_for_words choose oldest still_free promised.
+  supply_of room_for_words choose oldest still_free promised
+  consult opening page_for submit attribute visibility.

@@ -88,3 +88,80 @@ let still_free now previous current =
 let promised owned playable stop = function
 | Some limit -> (&&) ((&&) (negb owned) playable) ((<=) stop limit)
 | None -> false
+
+(** val consult : bool -> bool -> bool -> bool -> bool -> bool -> bool **)
+
+let consult live fresh enabled staffed wired separate =
+  (&&) ((&&) ((&&) ((&&) ((&&) live fresh) enabled) staffed) wired) separate
+
+(** val opening : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let opening playing stage listener promised_song space =
+  (&&)
+    ((&&) ((&&) ((&&) playing (negb stage)) (negb listener))
+      (negb promised_song)) space
+
+type page =
+| No_page
+| Ask_curator
+| Tell_presenter
+
+(** val page_for : bool -> bool -> bool -> bool -> bool -> page **)
+
+let page_for stocked offered valid busy pickup =
+  if stocked
+  then No_page
+  else if negb offered
+       then Ask_curator
+       else if (&&) ((&&) valid (negb busy)) (negb pickup)
+            then Tell_presenter
+            else No_page
+
+type hand_in =
+| Save_offer
+| Already_saved
+| Conflicting_offer
+
+(** val submit : bool -> bool -> hand_in **)
+
+let submit known same =
+  if known
+  then if same then Already_saved else Conflicting_offer
+  else Save_offer
+
+type link =
+| Unrelated
+| Recording_changed
+| Credit_curator
+
+(** val attribute : bool -> bool -> bool -> bool -> bool -> link **)
+
+let attribute was_linked is_linked same_id same_length unchanged =
+  if (||) was_linked is_linked
+  then if (&&) same_length ((||) (negb same_id) unchanged)
+       then Credit_curator
+       else Recording_changed
+  else Unrelated
+
+type reader =
+| Director
+| Curator
+| Presenter
+| Other
+
+type access =
+| Hidden
+| Assignment
+| With_receipt
+
+(** val visibility : reader -> bool -> bool -> bool -> bool -> access **)
+
+let visibility who busy pickup returning saved =
+  match who with
+  | Director -> if saved then Assignment else With_receipt
+  | Curator -> Assignment
+  | Presenter ->
+    if (||) busy ((&&) pickup (negb ((&&) returning saved)))
+    then Hidden
+    else Assignment
+  | Other -> Hidden

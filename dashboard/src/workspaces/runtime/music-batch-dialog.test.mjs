@@ -247,3 +247,16 @@ it('does not offer an incomplete result as a ready ZIP', async () => {
   expect(get('download').disabled).toBe(true)
   expect(url).not.toHaveBeenCalled()
 })
+
+it('excludes just one of two same-named files and keeps focus near the removed item', () => {
+  const { host, pick, start } = setup()
+  const other = file('intro.gp'), keep = file('copy.gp'), skip = file('copy.gp')
+  pick([other, keep, skip])
+  const excludes = () => host.querySelectorAll('[data-batch-skip]')
+  excludes()[2].focus()
+  excludes()[2].click()
+  expect(document.activeElement).toBe(excludes()[1])
+  const request = start()
+  expect(request.files).toHaveLength(2)
+  expect(request.files[1]).toBe(keep)
+})

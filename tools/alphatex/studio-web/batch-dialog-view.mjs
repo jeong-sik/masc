@@ -1,7 +1,7 @@
 import { scoreExtensions } from './score-formats.mjs'
 
 const formats = new Map([
-  ['gp', ['Guitar Pro (.gp)', '기존 GP 파일은 원본 그대로 복사합니다. 다른 악보는 GP로 변환합니다.']],
+  ['gp', ['Guitar Pro (.gp)', '기존 GP는 첨부 파일까지 그대로 복사합니다. 다른 악보는 GP로 변환합니다.']],
   ['musicxml', ['MusicXML (.musicxml)', '다른 기보 편집기에서 열 수 있는 MusicXML로 변환합니다.']],
   ['mxl', ['압축 MusicXML (.mxl)', 'MusicXML 악보를 파일별로 압축합니다.']],
   ['mid', ['MIDI (.mid)', '악보의 연주 순서를 따릅니다. 지판과 기보 모양은 저장하지 않습니다.']],
@@ -41,7 +41,7 @@ export function batchPanel() {
             <button type="button" data-batch="clear" disabled>비우기</button>
           </div>
           <p>새로 고르면 이전 목록과 결과를 교체합니다.</p>
-          <p data-batch="folderNote" hidden>기기에서 폴더 경로를 받지 못했습니다. 경로가 없는 파일은 하위 폴더 설정과 관계없이 포함합니다.</p>
+          <p data-batch="folderNote" hidden>기기에서 폴더 경로를 받지 못했습니다. 경로가 없는 파일은 확장자만 확인합니다.</p>
           <label><input type="checkbox" data-batch="recursive" checked>하위 폴더 포함</label>
           <fieldset>
             <legend>원본 확장자</legend>
@@ -132,9 +132,10 @@ function showGroup(ui, key, files, action, change) {
     if (!button) return
     const index = Number(button.dataset.batchSkip ?? button.dataset.batchRestore)
     change(files[index])
-    const next = list.children[index]?.querySelector('button') ?? list.querySelector('button')
+    const near = Math.min(index, list.children.length - 1)
+    const next = list.children[near]?.querySelector('button') ?? list.querySelector('button')
       ?? list.parentElement.querySelector('summary')
-    next.focus({ preventScroll: true })
+    next.focus()
   }
 }
 

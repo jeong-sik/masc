@@ -148,6 +148,7 @@ export function openBatchDialog(host, { run, closed }) {
       ui.problem.textContent = ''
       ui.message.textContent = '브라우저에 ZIP 다운로드를 요청했습니다.'
     } catch (error) {
+      ui.message.textContent = ''
       ui.problem.textContent = message(error)
     }
   }

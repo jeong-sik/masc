@@ -199,7 +199,7 @@ jobs:
             && github.event.pull_request.stack.position > 0
             && github.event.pull_request.stack.position == github.event.pull_request.stack.size
             && github.event.pull_request.stack.base.ref == 'main' && steps.filter.outputs.suite_since != ''
-            && format('stack-compile-{0}-{1}', github.ref, github.sha) || '' }}
+            && format('stack-compile-{0}-{1}-{2}', github.ref, github.sha, steps.filter.outputs.suite_since) || '' }}
       layer_idle: ${{ steps.layer_runs.outcome == 'success' && steps.layer_runs.outputs.idle == 'true' }}
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}

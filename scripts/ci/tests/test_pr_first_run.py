@@ -1,5 +1,6 @@
 """Which run of a PR merge commit does the work for each check."""
 
+from collections.abc import Mapping
 from contextlib import redirect_stdout
 import hashlib
 from io import StringIO
@@ -211,7 +212,7 @@ class CompiledRunTests(unittest.TestCase):
     upload = {"name": file, "expired": False, "digest": digest}
 
     def source(self, *, peer: int = 7, extra_runs: int = 0, extra_jobs: int = 0,
-               extra_artifacts: int = 0, attributes: dict[str, object] | None = None,
+               extra_artifacts: int = 0, attributes: Mapping[str, object] | None = None,
                jobs: list[dict[str, object]] | None = None,
                artifacts: list[dict[str, object]] | None = None) -> str:
         runs = [{**run(8), **self.owner}, {**run(peer), **self.owner, **(attributes or {})}]

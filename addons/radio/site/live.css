@@ -1,6 +1,7 @@
 #preview-open { color: var(--accent); border-color: currentColor; }
 :is(#live-room, #preview-room) {
   --room-padding: clamp(15px, 4vw, 26px);
+  --room-surface: var(--panel);
   width: min(32rem, 94vw);
   max-height: 92dvh;
   box-sizing: border-box;
@@ -8,7 +9,7 @@
   scroll-padding-block: var(--room-padding);
   font: inherit;
   color: var(--text);
-  background: var(--panel);
+  background: var(--room-surface);
   border: 1px solid var(--border);
   border-radius: 20px;
   box-shadow: 0 20px 80px #0006;
@@ -18,7 +19,7 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.pearl :is(#live-room, #preview-room) { background: #fffbf6; }
+.pearl :is(#live-room, #preview-room) { --room-surface: #fffbf6; }
 :is(#live-room, #preview-room)::backdrop { background: #090611b5; }
 :is(#live-room, #preview-room) :is(p, h2, h3, dl, dd) { margin: 0; }
 :is(#live-room, #preview-room) p { line-height: 1.6; font-size: .91rem; }
@@ -116,6 +117,14 @@
     margin: -6px;
     scroll-padding-block: 8px;
   }
+  /* A longer result can push the stop or retry button past the panel edge. */
+  #preview-room #preview-check .call-controls {
+    position: sticky;
+    bottom: 0;
+    background: var(--room-surface);
+    margin-top: 12px;
+    padding-block: 6px;
+  }
 }
 #preview-channel { color: var(--accent); }
 #preview-room #preview-about { margin-top: 12px; color: var(--muted); }
@@ -169,6 +178,7 @@
 @media (max-width: 370px) {
   :is(#live-room, #preview-room) .call-modes button { font-size: .82rem; }
   #preview-room .call-controls button { flex: 1 1 100%; }
+  #preview-room #preview-check .call-controls button { flex: 1 1 0; padding-inline: 6px; }
 }
 @media (max-height: 700px) {
   #preview-room #preview-about { margin-top: 6px; font-size: .82rem; }

@@ -180,7 +180,7 @@
           : t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
         cancelled: t("Stopped", "점검 중지됨"),
         gathering: t("No connection address was found. ", "연결 주소를 찾지 못했어요. ") + network,
-        unreachable: t("The two peers could not establish a connection. ", "두 연결이 서로 닿지 않았어요. ") + network,
+        unreachable: t("Could not establish the first connection. ", "이 탭에서 첫 연결을 맺지 못했어요. ") + network,
         signalling: t("The browser rejected a connection address.", "브라우저가 연결 주소를 받아들이지 않았어요."),
         disconnected: t("The connection was lost and did not recover.", "연결이 끊긴 뒤 복구되지 않았어요. 다시 점검해 주세요."),
         media: t("Data returned, but two-way audio was not verified.", "데이터는 도착했지만 양방향 오디오는 확인하지 못했어요."),
@@ -211,8 +211,7 @@
       try {
         outcome = id === "audio" ? await window.RadioLivePeer.checkAudio(run.controller.signal)
           : await window.RadioLivePeer.check(run.controller.signal, progress);
-      }
-      catch { outcome = "failed"; }
+      } catch { outcome = "failed"; }
       if (checking !== run) return;
       checking = null;
       device(id, outcome);

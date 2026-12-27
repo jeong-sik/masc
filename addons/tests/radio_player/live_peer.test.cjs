@@ -339,6 +339,23 @@ test("recovery needs a fresh echo and new audio in both directions", async () =>
   f.cleaned();
 });
 
+test("audio before the first data channel opens cannot satisfy a recovered link", async () => {
+  const f = fixture();
+  await settle();
+  const [left, right] = f.peers;
+  left.move("connected");
+  right.move("connected");
+  left.packets = right.packets = 2;
+  right.move("disconnected");
+  const reply = f.open();
+  await settle();
+  reply();
+  await settle();
+  f.fire(true);
+  assert.equal(await f.result, "media");
+  f.cleaned();
+});
+
 test("a stale stats result cannot pass a link while it is disconnected", async () => {
   const f = fixture();
   await settle();

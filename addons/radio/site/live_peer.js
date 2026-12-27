@@ -161,7 +161,7 @@
   function verifyLink(local, other, stop, finish, stage) {
     const peers = [local.pc, other];
     const packets = () => Promise.all(peers.map(audioPackets));
-    let linked = false, round = 0, active, timer;
+    let linked = false, generation = 0, active, timer;
     const lost = () => finish(linked ? "disconnected" : "unreachable");
     function invalidate() {
       clearTimeout(timer);
@@ -171,7 +171,7 @@
 
     async function begin(probe) {
       // Counters include packets from before a temporary interruption.
-      if (round > 1) probe.before = await packets();
+      if (generation > 0) probe.before = await packets();
       if (active !== probe) return;
       local.events.send(probe.id);
     }
@@ -190,6 +190,8 @@
       const states = peers.flatMap(pc => [pc.connectionState, pc.iceConnectionState]);
       if (states.includes("failed") || states.includes("closed")) return lost();
       if (states.includes("disconnected")) {
+        // Media can arrive before the data channel opens for the first time.
+        generation++;
         invalidate();
         if (linked) stage("reconnecting", "disconnected");
         return;
@@ -198,8 +200,9 @@
       linked = true;
       stage("echo", "timeout");
       if (local.events.readyState !== "open") return;
-      const probe = active = { id: String(++round), replied: false, before: [0, 0] };
-      void begin(probe).catch(() => { if (active === probe) lost(); });
+      const probe = { id: String(generation), replied: false, before: [0, 0] };
+      active = probe;
+      void begin(probe).catch(() => { if (active === probe) finish("failed"); });
     }
     for (const pc of peers) {
       pc.onconnectionstatechange = pc.oniceconnectionstatechange = changed;
@@ -224,9 +227,9 @@
   }
 
   async function check(signal, report = () => {}) {
-    let deadline = "timeout";
+    let timeoutResult = "failed";
     const outcome = await measure(signal, CHECK_WAIT_MS, connect);
-    return outcome === "timeout" ? deadline : outcome;
+    return outcome === "timeout" ? timeoutResult : outcome;
 
     async function connect(audio, stop, finish) {
       const local = sender(generatedTrack(audio, stop, 0));
@@ -239,12 +242,12 @@
       other = new RTCPeerConnection({ iceServers: [] });
       function stage(label, failure) {
         if (stop.aborted) return;
-        deadline = failure;
+        timeoutResult = failure;
         report(label);
       }
       stage("finding", "gathering");
       const found = () => {
-        if (deadline === "gathering") stage("connecting", "unreachable");
+        if (timeoutResult === "gathering") stage("connecting", "unreachable");
       };
       verifyLink(local, other, stop, finish, stage);
       await exchange(local.pc, other, await local.pc.createOffer(), stop, found, finish);

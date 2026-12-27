@@ -110,7 +110,7 @@ let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
     | This n -> [ "draft", `Int n ]
     | Alike | None_of_them | In_words -> [] in
   `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
-            "words", `String words; "who", `String (Question.called who); "at", `Float at ] @ draft)
+            "words", `String words; "who", or_null (fun who -> `String who) who; "at", `Float at ] @ draft)
 
 let round ({ design; round; ask; question; decides; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
   let answer, withdrawn = match state with
@@ -131,7 +131,7 @@ let version (release : Releases.t) = Address.version release.version
 
 let release ({ draft; kind; chosen; tar; bytes; who; at; _ } as release : Releases.t) : Yojson.Safe.t =
   let choice ({ round; who; at } : Rounds.choice) =
-    `Assoc [ "who", `String (Question.called who); "round", `Int round; "at", `Float at ] in
+    `Assoc [ "who", or_null (fun who -> `String who) who; "round", `Int round; "at", `Float at ] in
   `Assoc [ "version", `String (version release); "draft", `Int draft; "kind", `String (Releases.kind_text kind);
            "at", `Float at; "who", `String who; "chosen", or_null choice chosen; "tar", `String tar; "bytes", `Int bytes ]
 

@@ -50,11 +50,14 @@ let draft = closed (
     and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
     { n; state; why; frames; page; faults; promises })
 
+(* An account, or nothing. *)
+let person = need "who" (or_null any_text)
+
 let answer = closed (
     let+ said = need "answer" (word "answer") and+ draft = may "draft" from_one
     and+ _ = need "because" (many Foundation.facet) and+ words = need "words" any_text
-    and+ who = need "who" any_text and+ _ = need "at" number in
-    draft, String.concat " " [ who; said; words ])
+    and+ who = person and+ _ = need "at" number in
+    draft, String.concat " " [ Option.value who ~default:"no account"; said; words ])
 
 let above = closed (
     let+ what = need "what" (word "what") and+ say = need "say" text in
@@ -97,8 +100,8 @@ let pin = closed (
 
 let release = closed (
     let chosen = closed (
-        let+ who = need "who" any_text and+ round = need "round" from_one and+ _ = need "at" number in
-        Printf.sprintf "%s in round %d" who round) in
+        let+ who = person and+ round = need "round" from_one and+ _ = need "at" number in
+        Printf.sprintf "%s in round %d" (Option.value who ~default:"no account") round) in
     let+ version = need "version" text and+ draft = need "draft" from_one and+ kind = need "kind" (word "kind")
     and+ _ = need "at" number and+ who = need "who" any_text and+ chosen = need "chosen" (or_null chosen)
     and+ tar = need "tar" Words.sha and+ bytes = need "bytes" from_one in

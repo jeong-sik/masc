@@ -277,10 +277,11 @@ can read questions with no recorded audience, questions of removed installations
 and questions from installations with record grants. Only an operator session
 with `CanAdmin` may submit answers or look up individual receipts. The host sends
 that session `study.instance_id` and the lane names when one live worker serves
-the installation. If its declaration still offers a study but there is
-no single ready worker, the list returns `"study":{"state":"waiting_for_worker"}`.
-A client can open the quiz and record answers in either case. The individual
-receipt returns `study: null` until a worker can supply the results.
+the installation. If its declaration still offers a study but no single worker
+can serve it, the list gives the reason in `study.state`. A disabled installation
+says `disabled`. An enabled one says `waiting_for_worker`. Neither includes a
+worker address. A client can still open the quiz and record answers. The
+individual receipt returns `study: null` until a worker can supply the results.
 Check the current installation before showing that worker's rows.
 Multiline text is escaped as text.
 

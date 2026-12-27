@@ -31,15 +31,12 @@ let expiry_plan ~now entries =
     { expired = Expiry_set.empty; next = None } entries
 ;;
 
-let retry_initial_s = 1.0
-let retry_ceiling_s = 60.0
-let next_retry delay = Float.min retry_ceiling_s (delay *. 2.0)
+module Retry = Server_observation_retry
 
 let start_with ~sw ~clock ~sleep_until ~sleep_retry
     ~(config : Workspace.config) ~read ~invalidate ~observation_changed =
   let base_path = config.base_path in
-  let wake = Eio.Stream.create 1 in
-  let wake_mu = Stdlib.Mutex.create () in
+  let wake = Change_signal.create () in
   let source_generation = Atomic.make 0 in
   let observation = Atomic.make None in
   let active = Atomic.make true in
@@ -77,9 +74,6 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
       let previous = Atomic.exchange observation next in
       if previous <> next then observation_changed ~base_path
     end in
-  let signal () =
-    Stdlib.Mutex.protect wake_mu (fun () ->
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ()) in
   let observer ~base_path:written =
     let may_match =
       match Config_dir_resolver.canonical_base_path written,
@@ -88,7 +82,7 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
       | Error _, _ | _, Error _ -> true in
     if may_match then begin
       ignore (Atomic.fetch_and_add source_generation 1);
-      signal ()
+      Change_signal.announce wake
     end;
     invalidate ~base_path:written in
   Operator_pending_confirm.install_change_observer observer;
@@ -97,7 +91,7 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
       ~current:observer ~replacement:(fun ~base_path:_ -> ())));
   let await_next next ~on_armed =
     match next with
-    | None -> Eio.Stream.take wake; `Changed
+    | None -> Change_signal.await wake; `Changed
     | Some at ->
         Eio.Fiber.first
           (fun () ->
@@ -105,10 +99,10 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
             | () -> `Deadline
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception _ -> `Timer_unavailable)
-          (fun () -> Eio.Stream.take wake; `Changed) in
+          (fun () -> Change_signal.await wake; `Changed) in
   let await_retry delay =
     Eio.Fiber.first
-      (fun () -> Eio.Stream.take wake; `Changed)
+      (fun () -> Change_signal.await wake; `Changed)
       (fun () -> sleep_retry delay; `Retry) in
   let rec await_usable_next next ~generation ~failed ~delay =
     let on_armed () =
@@ -123,14 +117,14 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
       (match await_retry delay with
        | `Changed -> `Changed
        | `Retry ->
-           await_usable_next next ~generation ~failed:true ~delay:(next_retry delay))
+           await_usable_next next ~generation ~failed:true ~delay:(Retry.next_delay_s delay))
     | (`Changed | `Deadline) as result -> result in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec scan notified source_failed delay =
       let generation = Atomic.get source_generation in
       let reading = read config in
       if generation <> Atomic.get source_generation then begin
-        ignore (Eio.Stream.take_nonblocking wake);
+        Change_signal.clear wake;
         scan notified source_failed delay
       end else
         match reading with
@@ -142,7 +136,7 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
               invalidate ~base_path
             end;
             (match await_retry delay with
-             | `Changed | `Retry -> scan notified true (next_retry delay))
+             | `Changed | `Retry -> scan notified true (Retry.next_delay_s delay))
         | Ok entries ->
             let plan = expiry_plan ~now:(Eio.Time.now clock) entries in
             (match plan.next with
@@ -152,19 +146,19 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
             if source_failed ||
                not (Expiry_set.is_empty (Expiry_set.diff plan.expired notified)) then
               invalidate ~base_path;
-            match await_usable_next plan.next ~generation ~failed:false ~delay:retry_initial_s with
+            match await_usable_next plan.next ~generation ~failed:false ~delay:Retry.initial_delay_s with
             | `Changed ->
                 (* The previous deadline is no longer armed. Do not report
                    the observation as current while the next read waits. *)
                 publish_observation generation Pending_confirm_observation.Initializing;
-                scan plan.expired false retry_initial_s
+                scan plan.expired false Retry.initial_delay_s
             | `Deadline ->
                 (* Reads crossing the deadline must not inherit a later
                    observed status from the same source revision. *)
                 let generation = Atomic.fetch_and_add source_generation 1 + 1 in
                 publish_observation generation Pending_confirm_observation.Initializing;
-                scan plan.expired false retry_initial_s in
-    scan Expiry_set.empty false retry_initial_s)
+                scan plan.expired false Retry.initial_delay_s in
+    scan Expiry_set.empty false Retry.initial_delay_s)
 ;;
 
 let read_storage config =

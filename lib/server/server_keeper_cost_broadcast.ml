@@ -6,20 +6,17 @@
    rows that leave sooner. *)
 
 let install ~sw ~clock ~(config : Workspace.config) =
-  let wake = Eio.Stream.create 1 in
-  let wake_mu = Stdlib.Mutex.create () in
+  let kept_rows = Change_signal.create () in
   (* The announcement neither yields nor raises, so the ledger writer can make
      it right after its append. *)
   let announce () = Workspace_dataset_event.announce Workspace_dataset_event.Keeper_costs in
   Keeper_types_support.install_cost_row_written_observer (fun ~base_path:_ -> announce ());
   Dashboard_http_keeper_feeds.install_keeper_costs_kept_observer (fun ~base_path ->
-    if String.equal base_path config.base_path then
-      Stdlib.Mutex.protect wake_mu (fun () ->
-        if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
+    if String.equal base_path config.base_path then Change_signal.announce kept_rows);
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch () =
       (* Goes over every kept row of every Keeper, each time one row leaves. A
-         row kept meanwhile stays in [wake], so the wait below ends at once. *)
+         row kept meanwhile stays announced, so the wait below ends at once. *)
       let now = Eio.Time.now clock in
       let next =
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
@@ -27,12 +24,12 @@ let install ~sw ~clock ~(config : Workspace.config) =
             ~now)
       in
       (match next with
-       | None -> Eio.Stream.take wake
+       | None -> Change_signal.await kept_rows
        | Some at ->
          (match
             Eio.Fiber.first
               (fun () ->
-                Eio.Stream.take wake;
+                Change_signal.await kept_rows;
                 `Kept_rows_changed)
               (fun () ->
                 Eio.Time.sleep_until clock at;

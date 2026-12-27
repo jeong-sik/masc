@@ -333,18 +333,17 @@ let test_listener_preserves_the_callers_actual_cancellation () =
 let test_source_to_change_worker_without_output_feedback () =
   Eio_mock.Backend.run (fun () ->
     let clock = Eio_mock.Clock.make () in
-    let changes = Eio.Stream.create 1 in
+    let changes = Change_signal.create () in
     let read = Eio.Stream.create 4 in
     let never, _ = Eio.Promise.create () in
     let calls = ref 0 in
     Eio.Fiber.first
       (fun () -> Eio.Switch.run (fun sw ->
-        Input.subscribe ~sw ~base_path:root (fun _ ->
-          if Eio.Stream.is_empty changes then Eio.Stream.add changes ());
-        Proactive_refresh.start_on_change ~sw
-          ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~changes
-          ~config:(Proactive_refresh.default_config ~label:"source-to-reader" ~interval_s:60.0)
-          ~compute:(fun () -> incr calls; !calls)
+        Input.subscribe ~sw ~base_path:root (fun _ -> Change_signal.announce changes);
+        Change_driven_read.start ~sw ~clock ~label:"source-to-reader"
+          ~timeout_s:10.0 ~spacing_s:0.0 ~changes
+          ~next_deadline:(fun (_ : int) -> None) ~on_failure:ignore
+          ~read:(fun () -> incr calls; !calls)
           ~on_result:(fun count ->
             Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
               (`Assoc ["type", `String "operator_snapshot"]);

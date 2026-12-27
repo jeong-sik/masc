@@ -7,20 +7,18 @@ module Make (Key : Map.OrderedType) = struct
   let start ~sw ~mono_clock ~name ~publish =
     let pending = ref Keys.empty in
     let active = ref Keys.empty in
-    let wake = Eio.Stream.create 1 in
+    let wake = Change_signal.create () in
     let mu = Stdlib.Mutex.create () in
-    let signal_locked () =
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake () in
     let enqueue key =
       Stdlib.Mutex.protect mu (fun () ->
-        pending := Keys.add key !pending;
-        signal_locked ())
+        pending := Keys.add key !pending);
+      Change_signal.announce wake
     in
     let finish key =
       Stdlib.Mutex.protect mu (fun () ->
         active := Keys.remove key !active;
         if not (Keys.is_empty (Keys.diff !pending !active))
-        then signal_locked ())
+        then Change_signal.announce wake)
     in
     (* Bound retries after a transport failure; an idle source has no timer. *)
     let retry_initial_s = Server_observation_retry.initial_delay_s in
@@ -56,7 +54,7 @@ module Make (Key : Map.OrderedType) = struct
     in
     Eio.Fiber.fork_daemon ~sw (fun () ->
       let rec loop () =
-        Eio.Stream.take wake;
+        Change_signal.await wake;
         Keys.iter start_publication
           (Stdlib.Mutex.protect mu (fun () -> Keys.diff !pending !active));
         loop ()

@@ -97,29 +97,24 @@ let equal_lamps a b =
 let read_on_pool read =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read
 
+let read_timeout_s = 10.0
+let change_read_spacing_s = 1.0
+
 let watch ~sw ~clock ~changes ~read ~announce =
   let last = Last_announced.create ~equal:equal_lamps () in
-  let interval_s = Server_observation_retry.initial_delay_s in
-  let config =
-    {
-      (Proactive_refresh.default_config ~label:"patchbay lamps" ~interval_s) with
-      change_read_spacing_s = interval_s;
-    }
-  in
-  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config
-    ~compute:(fun () -> read_on_pool read)
+  Change_driven_read.start ~sw ~clock ~label:"patchbay lamps"
+    ~timeout_s:read_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~next_deadline:(fun (_ : lamps) -> None)
+    ~on_failure:ignore
+    ~read:(fun () -> read_on_pool read)
     ~on_result:(fun lamps ->
       match Last_announced.offer last lamps ~announce with
       | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())
 
 let install ~(config : Workspace.config) ~sw ~clock =
   let base_path = config.base_path in
-  let changes = Eio.Stream.create 1 in
-  let mutex = Stdlib.Mutex.create () in
-  let signal () =
-    Stdlib.Mutex.protect mutex (fun () ->
-        if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
-  in
+  let changes = Change_signal.create () in
+  let signal () = Change_signal.announce changes in
   Input.subscribe ~sw ~base_path
     (fun input -> if can_move_a_lamp input then signal ());
   follow_wake_flags ~sw ~base_path signal;

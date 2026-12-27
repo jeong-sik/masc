@@ -5,13 +5,13 @@ let announce connector_id =
 ;;
 
 let install ~sw =
-  let wake = Eio.Stream.create 1 in
+  let wake = Change_signal.create () in
   let pending_mu = Stdlib.Mutex.create () in
   let pending : (string, unit) Hashtbl.t = Hashtbl.create 4 in
   let observer ~connector_id =
     Stdlib.Mutex.protect pending_mu (fun () ->
-      Hashtbl.replace pending connector_id ();
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
+      Hashtbl.replace pending connector_id ());
+    Change_signal.announce wake
   in
   let take_pending () =
     Stdlib.Mutex.protect pending_mu (fun () ->
@@ -21,7 +21,7 @@ let install ~sw =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
-      Eio.Stream.take wake;
+      Change_signal.await wake;
       List.iter announce (take_pending ());
       loop ()
     in

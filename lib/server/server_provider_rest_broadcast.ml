@@ -126,13 +126,9 @@ let nothing_read =
 ;;
 
 let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
-  let wake = Eio.Stream.create 1 in
-  let wake_mu = Stdlib.Mutex.create () in
+  let wake = Change_signal.create () in
   let baseline_ready, publish_baseline_ready = Eio.Promise.create () in
-  let signal () =
-    Stdlib.Mutex.protect wake_mu (fun () ->
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
-  in
+  let signal () = Change_signal.announce wake in
   Runtime_candidate_backpressure.install_rest_observer signal;
   (* A commit can move a Keeper to another assignment, name a spare lane or
      change an account's key, and the alerts read all three. *)
@@ -229,10 +225,10 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
         Workspace_dataset_event.announce Workspace_dataset_event.Provider_standing;
       tell_alerts ~before:last.alerts ~after:next.alerts;
       (match earliest (Option.to_list next.next_release @ Option.to_list next.next_change) with
-       | None -> Eio.Stream.take wake
+       | None -> Change_signal.await wake
        | Some at ->
          Eio.Fiber.first
-           (fun () -> Eio.Stream.take wake)
+           (fun () -> Change_signal.await wake)
            (fun () -> Eio.Time.sleep_until clock at));
       watch next
     in

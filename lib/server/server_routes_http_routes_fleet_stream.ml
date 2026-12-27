@@ -56,20 +56,15 @@ let follow ~sw ~clock ~changes ~scan ~send =
         (Sse_wire.format_event_yojson ~id:!revision
            (Fleet_stream.encode ~revision:!revision event))
   in
-  let failed : Proactive_refresh.failure -> unit = function
+  let on_failure : Change_driven_read.failure -> unit = function
     | Timed_out _ -> tell (Error Fleet_stream.Scan_timed_out)
     | Raised _ -> tell (Error Fleet_stream.Scan_failed)
   in
-  Proactive_refresh.start_on_change ~sw ~clock ~changes
-    ~config:
-      { (Proactive_refresh.default_config ~label:"fleet stream"
-           ~interval_s:Server_observation_retry.initial_delay_s)
-        with
-        timeout_s = scan_timeout_s
-      ; change_read_spacing_s
-      ; on_failure = Some failed
-      }
-    ~compute:scan
+  Change_driven_read.start ~sw ~clock ~label:"fleet stream"
+    ~timeout_s:scan_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~next_deadline:(fun (_ : Fleet_stream.fleet) -> None)
+    ~on_failure
+    ~read:scan
     ~on_result:(fun fleet -> tell (Ok fleet))
 ;;
 
@@ -105,16 +100,12 @@ let serve ~sw ~clock ~(config : Workspace.config) ~request reqd =
   in
   Server_sse_response.serve ~sw output (fun () ->
     Eio.Switch.run (fun stream_sw ->
-      let changes = Eio.Stream.create 1 in
-      let mutex = Stdlib.Mutex.create () in
+      let changes = Change_signal.create () in
       (* Subscribed before the first scan: a change that lands while it runs is
          scanned again. *)
       Input.subscribe ~sw:stream_sw ~base_path:config.base_path
         (fun input ->
-          if can_change_the_reading input
-          then
-            Stdlib.Mutex.protect mutex (fun () ->
-              if Eio.Stream.is_empty changes then Eio.Stream.add changes ()));
+          if can_change_the_reading input then Change_signal.announce changes);
       follow ~sw:stream_sw ~clock ~changes ~scan:(fun () -> shared_scan config) ~send;
       Eio.Fiber.await_cancel ()))
 ;;

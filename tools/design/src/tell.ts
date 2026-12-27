@@ -1,6 +1,7 @@
 // What is told of a drawing beside its numbers, and the whole of it in the few
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
+import eyes from '../data/eyes.json' with { type: 'json' }
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import type { Frame, Seen } from './eyes/look.ts'
@@ -58,11 +59,17 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
 const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === frame.height ? nameOf(frame) : `${nameOf(frame)} (${whole.width}x${whole.height}px)`)
 const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
 
+/** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
+const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
+
+export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[] =>
+  (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
+
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
-  ...shown.flatMap(({ seen: { frame, room } }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
+  ...shown.flatMap(({ seen }) => emptyIn(seen)),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
@@ -76,6 +83,7 @@ export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacki
   ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),
+  ...(UNSEEN.length ? [`not looked at: ${UNSEEN.join(', ')}`] : []),
 ]
 
 /** The readings that break a promise, and those that would if its author did not want them so. */

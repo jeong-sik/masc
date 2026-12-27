@@ -14,6 +14,7 @@ function fixture() {
       name, dataset: {}, disabled: false, hidden: false, open: false, value: "",
       showModal() { this.open = true; }, close() { this.open = false; },
       setAttribute(attr, value) { this[attr] = value; },
+      scrollIntoView() { this.revealed = (this.revealed ?? 0) + 1; },
       click() { if (!this.disabled && !this.hidden) return this.onclick(); },
       type(value) { this.value = value; this.oninput(); }, focus() {},
     });
@@ -31,7 +32,7 @@ function fixture() {
     RTCPeerConnection: class {}, AudioContext: class {}, isSecureContext: true,
     RadioPlayer: { outputLevel: () => volume },
     RadioLivePeer: {
-      check(signal) { return new Promise(resolve => checks.push({ signal, resolve })); },
+      check(signal, progress) { return new Promise(resolve => checks.push({ signal, progress, resolve })); },
       checkAudio(signal) { return new Promise(resolve => checks.push({ signal, resolve, audio: true })); },
     },
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
@@ -272,5 +273,34 @@ test("a network failure leaves the separate local audio result intact", async ()
   await network;
   assert.equal(get("audio-result").dataset.state, "passed");
   assert.equal(get("result").dataset.state, "gathering");
+  assert.equal(get("audio").disabled, false);
+});
+
+test("only the current network check can update progress or end a retry", async () => {
+  const f = fixture(), get = f.get;
+  get("open").click();
+  get("device").click();
+  const result = get("result");
+  const first = get("run").click();
+  f.checks[0].progress("finding");
+  const searching = result.textContent;
+  f.checks[0].progress("connecting");
+  assert.notEqual(result.textContent, searching);
+  assert.equal(result.dataset.state, "busy");
+  f.checks[0].resolve("unreachable");
+  await first;
+  assert.equal(result.dataset.state, "unreachable");
+  assert.ok(result.revealed > 0);
+  const second = get("run").click();
+  f.checks[1].progress("reconnecting");
+  const waiting = result.textContent;
+  const reveals = result.revealed;
+  f.checks[0].progress("connecting");
+  assert.equal(result.textContent, waiting);
+  assert.equal(result.revealed, reveals);
+  assert.equal(get("audio").disabled, true);
+  f.checks[1].resolve("disconnected");
+  await second;
+  assert.equal(result.dataset.state, "disconnected");
   assert.equal(get("audio").disabled, false);
 });

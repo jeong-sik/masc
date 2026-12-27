@@ -116,6 +116,15 @@
     margin: -6px;
     scroll-padding-block: 8px;
   }
+  /* Only the readings scroll. The controls cannot cover the active result. */
+  #preview-room > #preview-check:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  #preview-check dl { overflow-y: auto; overscroll-behavior: contain; }
+  #preview-check > :is(p, .call-controls) { flex: none; }
 }
 #preview-channel { color: var(--accent); }
 #preview-room #preview-about { margin-top: 12px; color: var(--muted); }
@@ -163,16 +172,26 @@
 #preview-check [data-state="passed"] { color: var(--ok); }
 #preview-check [data-state="busy"] { color: var(--accent); }
 #preview-check :is([data-state="failed"], [data-state="timeout"], [data-state="gathering"],
-    [data-state="media"], [data-state="disconnected"]) {
+    [data-state="media"], [data-state="unreachable"], [data-state="signalling"], [data-state="disconnected"]) {
   color: var(--live-ink);
 }
 @media (max-width: 370px) {
   :is(#live-room, #preview-room) .call-modes button { font-size: .82rem; }
   #preview-room .call-controls button { flex: 1 1 100%; }
+  #preview-room #preview-check .call-controls button { flex: 1 1 0; padding-inline: 6px; }
 }
 @media (max-height: 700px) {
   #preview-room #preview-about { margin-top: 6px; font-size: .82rem; }
   #preview-room .call-modes { margin: 9px 0; }
   #preview-room h2 { font-size: 1.25rem; margin-top: 0; }
-  #preview-check dl div { padding: 8px 0; }
+  #preview-check dl div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 6px 0;
+    font-size: .87rem;
+  }
+  #preview-check dt { margin-bottom: 0; }
+  #preview-room #preview-check :is(.preview-caption, .call-controls) { margin-top: 8px; }
 }

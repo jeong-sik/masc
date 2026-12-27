@@ -54,6 +54,51 @@ function choicesFor(members, instrument, keep) {
     || Math.abs(a.frets[0] - original.source.fret) - Math.abs(b.frets[0] - original.source.fret))
 }
 
+// A brush or rasgueado strikes the occupied strings in order. Swapping
+// two pitches between strings would also swap their MIDI start times.
+function placeTogether(group, count) {
+  const strokes = new Map(), ordered = []
+  for (const { members, note } of group) for (const { source } of members) {
+    const { beat } = source
+    if (source.isTieDestination || !beat.brushType && !beat.hasRasgueado) continue
+    if (!strokes.has(beat)) strokes.set(beat, [])
+    strokes.get(beat).push(note.id)
+  }
+  for (const stroke of strokes.values()) {
+    stroke.sort((a, b) => a.string - b.string)
+    for (let i = 1; i < stroke.length; i++) ordered.push([stroke[i - 1], stroke[i]])
+  }
+  const pending = [group]
+  let conflict
+  while (pending.length) {
+    const trial = pending.pop(), fingers = new Map()
+    placeFingers(trial, count, fingers)
+    if (fingers.size !== group.length) {
+      if (!conflict) problem(group.find(({ note }) => !fingers.has(note.id)).note.id,
+        '동시에 울리는 음을 서로 다른 줄에 놓을 수 없습니다.')
+      continue
+    }
+    const crossing = ordered.find(([a, b]) => fingers.get(a).string >= fingers.get(b).string)
+    if (!crossing) return fingers
+    const [left, right] = crossing, split = fingers.get(right).string
+    if (left === right) problem(left, '한 줄에 스트로크의 두 음이 겹칩니다.')
+    conflict = left
+    // Every valid pair has either left < split, or right > left >=
+    // split. Both branches remove at least one conflicting placement.
+    for (const lower of [true, false]) {
+      const next = trial.map(span => {
+        if (span.note.id === left)
+          return { ...span, choices: span.choices.filter(c => lower ? c.string < split : c.string >= split) }
+        if (!lower && span.note.id === right)
+          return { ...span, choices: span.choices.filter(c => c.string > split) }
+        return span
+      })
+      if (next.every(span => span.choices.length)) pending.push(next)
+    }
+  }
+  problem(conflict, '줄을 바꾸면 스트로크의 연주 순서가 달라집니다.')
+}
+
 function assignments(rows, instrument, keep) {
   const byNote = new Map(rows.map(row => [row.source, row]))
   for (const row of rows) {
@@ -87,13 +132,12 @@ function assignments(rows, instrument, keep) {
     if (!choices.length) problem(row, '조율이나 프렛 범위에 맞는 운지를 찾지 못했습니다.')
     spans.push({ note: { id: row, tick: start, duration: end - start }, choices, members })
   }
-  const fingers = new Map(), group = []
+  const group = []
   function place() {
     if (!group.length) return
-    placeFingers(group, instrument.tuning.length, fingers)
+    const fingers = placeTogether(group, instrument.tuning.length)
     for (const { note, members } of group) {
       const choice = fingers.get(note.id)
-      if (!choice) problem(note.id, '동시에 울리는 음을 서로 다른 줄에 놓을 수 없습니다.')
       for (const [i, item] of members.entries()) {
         item.string = choice.string
         item.fret = choice.frets[i]

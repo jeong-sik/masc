@@ -125,6 +125,26 @@ it('respects track-level GPIF tuning and capo when the file omits a fret count',
   expect(note(copy)).toMatchObject({ fret: 1, realValue: 40 })
 })
 
+it('keeps a custom tuning label and preserves each brushed attack when the closest strings are reversed', () => {
+  const editor = guitar(':4 (0.1 0.2){bd 120} r r r')
+  editor.edit(tree => {
+    const stave = staffXml(tree)
+    setProperty(stave, 'FretCount', 'Fret', 4)
+    field(property(stave, 'Tuning'), 'Label', '연습용')
+  })
+  const original = editor.current, performance = heard(editor)
+  expect(performance[0][1]).toBeLessThan(performance[1][1])
+  const change = tuning => retuneStaff(at, { tuning, capo: 0, keep: 'pitch' })
+  expect(() => editor.edit(change([59, 64, 54, 50, 45, 40]))).toThrow(/스트로크/)
+  expect(editor.current).toBe(original)
+  editor.edit(change([59, 64, 55, 50, 45, 40]))
+  const copy = reopen(editor)
+  expect(heard(copy)).toEqual(performance)
+  expect(note(copy).string).toBe(5)
+  expect(note(copy, { note: 1 }).string).toBe(4)
+  expect(copy.current.score.tracks[0].staves[0].tuningName).toBe('연습용')
+})
+
 it('rejects an unreachable chord even if its individual notes fit and leaves redo available', () => {
   const editor = guitar(':4 3.1 r r r | :4 (3.6 0.5) r r r')
   editor.edit(transposeWritten(at, 1))

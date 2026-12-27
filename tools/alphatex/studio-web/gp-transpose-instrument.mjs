@@ -53,13 +53,16 @@ export function writeInstrument(tree, staff, pos, { tuning, capo }) {
     for (const owner of targets('CapoFret')) setProperty(owner, 'CapoFret', 'Fret', capo)
   }
   if (tuning.some((n, i) => n !== staff.tuning[i])) {
-    // GPIF stores the lowest string first. A stale tuning name would
-    // override the name that the reader derives from the new pitches.
+    // GPIF stores the lowest string first. Only replace a preset name,
+    // since a player may have given this tuning a separate label.
     const pitches = [...tuning].reverse().join(' ')
+    const Tuning = staff.stringTuning.constructor
+    const oldPreset = Tuning.findTuning(staff.tuning)
     for (const owner of targets('Tuning')) {
       setProperty(owner, 'Tuning', 'Pitches', pitches)
       const prop = property(owner, 'Tuning')
-      if (one(prop, 'Label')) field(prop, 'Label', '')
+      if (oldPreset && textOf(prop, 'Label') === oldPreset.name)
+        field(prop, 'Label', Tuning.findTuning(tuning)?.name ?? '')
     }
   }
 }

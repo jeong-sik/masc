@@ -85,7 +85,7 @@ function plan(tree, score, pos, step, settings) {
       if (original !== score) throw new Error('악보가 바뀌었습니다. 이조나 조율을 다시 확인하세요.')
       const heads = editableHeads(draft, score, edits.map(row => row.pos))
       for (const [i, row] of edits.entries()) writeHead(heads[i], row, staff)
-      if (settings) writeInstrument(draft, staff, pos, instrument)
+      if (settings) writeInstrument(draft, staff, { track: staff.track.index, staff: staff.index }, instrument)
       return next => checkScore(score, next.score, staff, instrument, rows)
     },
   }

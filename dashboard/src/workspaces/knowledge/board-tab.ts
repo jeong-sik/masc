@@ -65,7 +65,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
     if (entityId) show({ postId: entityId, commentId: linkedComment, head: null })
   }, [entityId, linkedComment, show])
 
-  useBoardNotices((posts) => {
+  const onVote = useBoardNotices((posts) => {
     void list.reread('notice')
     if (open !== null && (posts === null || posts.has(open.postId))) void post.reread('notice')
   })
@@ -92,6 +92,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
         <${BoardPostPane}
           live=${post}
           open=${open}
+          onVote=${onVote}
           connections=${drawnFeeds(list)}
           onOpen=${openPost}
           onWritten=${(commentId: string) => {

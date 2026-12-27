@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from 'react'
 import { graphql, useFragment } from 'react-relay'
+import type { BoardAuthorKarma_entry$key } from '../../../__generated__/BoardAuthorKarma_entry.graphql'
 import type { BoardCommentsPageQuery } from '../../../__generated__/BoardCommentsPageQuery.graphql'
 import type { BoardComments_focus$key } from '../../../__generated__/BoardComments_focus.graphql'
 import type { BoardComments_post$key } from '../../../__generated__/BoardComments_post.graphql'
@@ -12,6 +13,7 @@ import { rowsToRead, useNextPage, type LiveQuery } from '../../../core/relay-liv
 import type { ApiError } from '../../../core/transport'
 import { html } from '../../../lib/html'
 import { err } from '../../../lib/result'
+import { karmaOf, type AuthorKarma } from './board-author-karma'
 import { BoardComment } from './board-comment'
 import { BoardCommentComposer, type ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
@@ -21,6 +23,8 @@ const commentsFragment = graphql`
   fragment BoardComments_post on BoardPost
   @argumentDefinitions(count: { type: "Int!" }, cursor: { type: "String" }) {
     id
+    author
+    ...BoardAuthorKarma_entry
     replyCount
     comments(first: $count, after: $cursor) @connection(key: "BoardComments_comments", filters: []) {
       edges {
@@ -28,6 +32,8 @@ const commentsFragment = graphql`
         node {
           id
           createdAt
+          author
+          ...BoardAuthorKarma_entry
           ...BoardComment_comment
         }
       }
@@ -51,16 +57,24 @@ const focusFragment = graphql`
   fragment BoardComments_focus on BoardComment {
     id
     createdAt
+    author
+    ...BoardAuthorKarma_entry
     ...BoardComment_comment
     ancestors {
       id
       createdAt
+      author
+      ...BoardAuthorKarma_entry
       ...BoardComment_comment
     }
   }
 `
 
-type Comment = BoardComment_comment$key & { readonly id: string; readonly createdAt: number }
+type Comment = BoardComment_comment$key & BoardAuthorKarma_entry$key & {
+  readonly id: string
+  readonly createdAt: number
+  readonly author: string
+}
 
 /** Every comment once, oldest first. The Board keeps this order, so comments of one instant stay as they came. */
 function inOrder(comments: readonly Comment[]): readonly Comment[] {
@@ -71,6 +85,7 @@ function inOrder(comments: readonly Comment[]): readonly Comment[] {
 
 export function BoardComments(props: {
   readonly post: BoardComments_post$key
+  readonly karma: AuthorKarma
   /** The comment the reader came for, or wrote. It is drawn with those it answers, whether or not its page is loaded. */
   readonly focus: BoardComments_focus$key | null
   readonly live: LiveQuery<BoardPostQuery>
@@ -79,10 +94,31 @@ export function BoardComments(props: {
 }) {
   const { canWrite, live, write } = props
   const { rows } = live
-  const { id, replyCount, comments: { edges, pageInfo } } = useFragment(commentsFragment, props.post)
+  const post = useFragment(commentsFragment, props.post)
+  const { id, replyCount, comments: { edges, pageInfo } } = post
   const focus = useFragment(focusFragment, props.focus)
   const loaded = edges.map((edge) => edge.node)
-  const shown = inOrder(focus ? [...loaded, ...focus.ancestors, focus] : loaded)
+  const linked = focus ? [...focus.ancestors, focus] : []
+  const shown = inOrder([...loaded, ...linked])
+  // The linked comment comes with the initial read. Each appended page has newer totals for
+  // its authors and the post. Use that read order, even if a link points past the last page.
+  const latest = new Map<string, AuthorKarma>()
+  let unavailableTotal: AuthorKarma = { kind: 'pending' }
+  if (props.karma.kind === 'known') {
+    for (const entry of [...linked, ...loaded, post]) {
+      const total = karmaOf(entry, null)
+      // An incomplete page invalidates all earlier totals. A later complete
+      // page can restore only the authors it actually read.
+      if (total.kind === 'unavailable') {
+        latest.clear()
+        unavailableTotal = total
+      } else {
+        latest.set(entry.author, total)
+      }
+    }
+  } else {
+    unavailableTotal = props.karma
+  }
   const page = useNextPage(live, BOARD_COMMENT_PAGE, async (count, options) => {
     const answer = await fetchRelayQuery<BoardCommentsPageQuery>(pageQuery, { id, count, cursor: pageInfo.endCursor }, options)
     // A post that is gone and one this reader cannot see both give node: null.
@@ -97,6 +133,7 @@ export function BoardComments(props: {
     <${BoardComment}
       key=${comment.id}
       comment=${comment}
+      karma=${latest.get(comment.author) ?? unavailableTotal}
       canWrite=${canWrite}
       write=${write}
       here=${comment.id === focus?.id}

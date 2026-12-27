@@ -1,6 +1,6 @@
 /** An open post: what it says, what can be done with it, and its comments. */
 
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { graphql, useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { BoardPostHead_post$key } from '../../../__generated__/BoardPostHead_post.graphql'
 import type { BoardPostQuery, BoardPostQuery$data, BoardPostQuery$variables } from '../../../__generated__/BoardPostQuery.graphql'
@@ -14,9 +14,10 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
+import { karmaOf, type AuthorKarma } from './board-author-karma'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
-import { BoardPostId } from './board-entry-write'
+import { BoardPostWrite } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
 import { BoardPostHead } from './board-post-head'
@@ -29,6 +30,7 @@ export const boardPostQuery = graphql`
     boardPost(id: $postId) {
       __typename
       ... on BoardPost {
+        author
         ...BoardPost_post @arguments(count: $count) @alias(as: "post")
         comment(id: $commentId) @include(if: $linked) {
           ...BoardComments_focus
@@ -48,6 +50,8 @@ const postFragment = graphql`
   fragment BoardPost_post on BoardPost @argumentDefinitions(count: { type: "Int!" }) {
     id
     postId
+    author
+    ...BoardAuthorKarma_entry
     body
     closed {
       closedBy
@@ -90,6 +94,7 @@ interface BoardPostProps {
   /** The lists a deleted post leaves. */
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
+  readonly onVote: () => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
 }
@@ -99,6 +104,18 @@ function BoardPost(props: BoardPostProps & {
   readonly focus: BoardComments_focus$key | null
 }) {
   const post = useFragment(postFragment, props.post)
+  // Only a thread read (including a page) loads totals. A list read may arrive later and
+  // replace the author, so wait for that author's thread before showing any of its totals.
+  const { confirmed, failure, observation, reread } = props.live
+  const answer = confirmed?.boardPost
+  const changedAuthor = answer?.__typename === 'BoardPost' && answer.author !== post.author
+  const refreshAuthor = changedAuthor && failure === null && observation.kind === 'value' && !observation.stale
+  useEffect(() => {
+    if (refreshAuthor) void reread('notice')
+  }, [refreshAuthor, reread])
+  const karma: AuthorKarma = failure === null && (changedAuthor || !confirmed)
+    ? { kind: 'pending' }
+    : karmaOf(post, failure)
   const session = authSession.value
   const canWrite = canWriteWorkspaceContent(session)
   const canManage = canManageWorkspaceContent(session)
@@ -111,8 +128,9 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  return html`<${BoardPostId.Provider} value=${post.postId}>
-    <${BoardPostHead} post=${post} actions=${(author: string) => html`
+  const scope = useMemo(() => ({ postId: post.postId, onVote: props.onVote }), [post.postId, props.onVote])
+  return html`<${BoardPostWrite.Provider} value=${scope}>
+    <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">
         <${BoardVotes} entry=${post} author=${author} canWrite=${canWrite} />
         ${canManage && html`
@@ -156,6 +174,7 @@ function BoardPost(props: BoardPostProps & {
     <${BoardReactions} entry=${post} canReact=${canWrite} />
     <${BoardComments}
       post=${post}
+      karma=${karma}
       focus=${props.focus}
       live=${props.live}
       canWrite=${canWrite}

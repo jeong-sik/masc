@@ -107,6 +107,14 @@ async function searchBoard(main, input, result) {
     async openDetail() {
       await match.click(wait)
       await article.waitFor(wait)
+      const detail = main.locator('.kn-detail-pad').filter({ hasText: boardSearch.match.body })
+      const readCredits = async selector => {
+        const total = detail.locator(selector)
+        await total.waitFor(wait)
+        return total.evaluate(el => ({ value: el.value, clipped: el.scrollWidth > el.clientWidth }))
+      }
+      assert.deepEqual(await readCredits('.kn-section-head data'), { value: String(boardSearch.credits.post), clipped: false })
+      assert.deepEqual(await readCredits('.kn-comment data'), { value: String(boardSearch.credits.comment), clipped: false })
       result.board.detail = await article.evaluate(el => ({
         width: el.getBoundingClientRect().width,
         overflow: el.scrollWidth - el.clientWidth,
@@ -313,6 +321,28 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()
     await screenshot('-detail')
+    await page.evaluate(address => { location.hash = address }, entityPath(ROUTE.knowledgeBoard, boardSearch.other.postId))
+    const other = main.locator('.kn-detail-pad').filter({ hasText: boardSearch.other.body })
+    const notice = other.locator('.kn-section-head details').filter({ hasText: '추천 합계 확인 불가' })
+    const summary = notice.locator('summary')
+    const reason = notice.getByText(/서버가 Board의 투표 기록/)
+    await summary.waitFor(wait)
+    assert.equal(await reason.isVisible(), false)
+    await summary.press('Enter', wait)
+    await reason.waitFor(wait)
+    assert(await reason.evaluate(node => node.scrollWidth <= node.clientWidth))
+    assert(await summary.evaluate(node => {
+      const style = getComputedStyle(node)
+      const box = node.getBoundingClientRect()
+      const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+      const text = node.nextElementSibling.getBoundingClientRect()
+      const touch = document.querySelector('.ap-shell[data-mobile="true"]')
+      return (!touch || box.height >= parseFloat(style.getPropertyValue('--mobile-touch-target-min')))
+        && text.top > box.bottom + ring
+    }), 'The disclosure needs room for focus and touch')
+    await screenshot('-credits')
+    await summary.press('Space', wait)
+    await reason.waitFor({ ...wait, state: 'hidden' })
   }
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +

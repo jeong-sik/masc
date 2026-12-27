@@ -7,6 +7,7 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatRelativeTime } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
+import { BoardAuthorKarma, type AuthorKarma } from './board-author-karma'
 
 const headFragment = graphql`
   fragment BoardPostHead_post on BoardPost {
@@ -27,6 +28,8 @@ const headFragment = graphql`
 
 export function BoardPostHead(props: {
   readonly post: BoardPostHead_post$key
+  /** A list heading has no confirmed thread total. */
+  readonly karma?: AuthorKarma
   /** The temporary heading shown while opening a post has no actions. */
   readonly actions?: (author: string) => ReactNode
 }) {
@@ -39,6 +42,7 @@ export function BoardPostHead(props: {
       <div className="kn-min-w-0">
         <div className="kn-row-meta">
           <${KeeperBadge} id=${post.author} />
+          ${props.karma && html`<${BoardAuthorKarma} total=${props.karma} />`}
           ${origin && html`
             <span className="kn-badge kn-badge--info" title=${origin.turnRef ?? undefined}>
               ${origin.turnRef ? 'Keeper 턴' : 'Keeper 작성'}

@@ -97,6 +97,8 @@ function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: 
 export function fakeBoard(posts: readonly FakePost[]) {
   const board = {
     posts: [...posts],
+    /** The total the server gives this reader, including posts off this page. */
+    credits: new Map<string, number>(),
     /** The Board's files that the server could not read whole. */
     unreadableSources: [] as readonly ('POSTS' | 'COMMENTS' | 'VOTES' | 'REACTIONS')[],
     subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [] }),
@@ -128,6 +130,8 @@ export function fakeBoard(posts: readonly FakePost[]) {
 
   const common = (row: Entry): Fields => ({
     ...row,
+    authorKarma: board.credits.get(row.author) ?? 0,
+    unreadableKarmaSources: board.unreadableSources.filter((source) => source !== 'REACTIONS'),
     createdAt: seconds(row.createdAtIso),
     supportedReactionEmojis: ['👍', '🔥'],
   })
@@ -151,7 +155,6 @@ export function fakeBoard(posts: readonly FakePost[]) {
     ...common(post),
     __typename: 'BoardPost',
     id: nodeId('BoardPost', post.postId),
-    authorKarma: 0,
     visibility: 'INTERNAL',
     origin: post.turnRef === null ? null : { turnRef: post.turnRef },
     updatedAt: seconds(post.createdAtIso),

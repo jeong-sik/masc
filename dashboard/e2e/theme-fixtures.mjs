@@ -8,7 +8,7 @@ import boardList from '../src/__generated__/BoardListQuery.graphql.ts'
 import boardPost from '../src/__generated__/BoardPostQuery.graphql.ts'
 import boardFeed from '../src/__generated__/FeedBoardPostsQuery.graphql.ts'
 import inboxGoals from '../src/__generated__/InboxGoalsQuery.graphql.ts'
-import { fakeBoard, fakePost } from '../src/test-support/board-graphql.ts'
+import { fakeBoard, fakeComment, fakePost } from '../src/test-support/board-graphql.ts'
 import { graphqlOperation, graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { makeExample } from '../src/test-support/model-settings.ts'
@@ -52,7 +52,11 @@ const patchbay = {
 
 export const searchTerm = '오늘'
 export const boardSearch = {
-  match: fakePost('today', { title: searchTerm + '의 관측', body: '새벽에 본 하늘', hearth: 'sky' }),
+  match: fakePost('today', {
+    title: searchTerm + '의 관측', body: '새벽에 본 하늘', hearth: 'sky', votes: 4,
+    comments: [fakeComment('stars', { author: 'dawn', content: '동쪽 능선 위에도 별이 하나 더 보여요.', votes: 2 })],
+  }),
+  credits: { post: 11, comment: 7 },
   other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책', hearth: 'walks' }),
 }
 const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
@@ -64,6 +68,11 @@ async function query(url, init) {
     // The built app sends document IDs. Execute the same Relay documents
     // and variables against the schema used by the Board interaction tests.
     const board = fakeBoard([boardSearch.match, boardSearch.other])
+    board.credits.set(boardSearch.match.author, boardSearch.credits.post)
+    board.credits.set(boardSearch.match.comments[0].author, boardSearch.credits.comment)
+    if (request.op === boardPost.params.name && request.vars?.postId === boardSearch.other.postId) {
+      board.unreadableSources = ['VOTES']
+    }
     const body = JSON.stringify({
       operationName: request.op,
       query: graphqlText(url, init) ?? boardReads.get(request.op),

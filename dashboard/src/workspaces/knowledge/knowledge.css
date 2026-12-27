@@ -501,6 +501,22 @@
   overflow-wrap: anywhere;
 }
 
+.kn-karma-note {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.kn-karma-note summary {
+  width: fit-content;
+  line-height: var(--btn-h);
+  padding-inline: var(--sp-1);
+}
+
+.kn-karma-note p {
+  margin-block-start: var(--sp-2);
+}
+
 .kn-sha256 {
   word-break: break-all;
 }

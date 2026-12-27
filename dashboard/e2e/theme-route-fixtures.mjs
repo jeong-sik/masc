@@ -17,6 +17,7 @@ import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql
 import { scheduleFailuresPath } from '../src/workspaces/work/schedule-observation.ts'
 
 export const documentId = 'artifact-' + 'b'.repeat(32)
+export const documentReaderUrl = `https://reports.example.test:9443/shared/artifacts/${documentId}`
 const page = '<html data-masc-foundation="on" data-masc-surfaces lang="ko"><body><article class="masc-doc">' +
   '<p class="masc-eyebrow">현장 기록 · 04</p><h1>오늘의 관측</h1>' +
   '<section class="masc-card"><h2>해가 뜨기 전</h2><p>동쪽 하늘의 구름이 먼저 밝아졌습니다.</p>' +
@@ -81,7 +82,9 @@ export function routeQuery(request) {
       return Response.json(makePublishedArtifactsListingGqlEnvelope({ artifacts: [documentRow] }))
     case 'PublishedArtifactDetailQuery':
       if (vars.artifactId !== documentId) return null
-      return Response.json(makePublishedArtifactDocumentGqlEnvelope({ artifact: documentRow, content: page }))
+      return Response.json(makePublishedArtifactDocumentGqlEnvelope({
+        artifact: documentRow, content: page, shared: true, share_version: 2, share_url: documentReaderUrl,
+      }))
     case 'PublishedArtifactChecksQuery':
       return data({ publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } })
     case 'DashboardExactLaneRunsPageQuery':

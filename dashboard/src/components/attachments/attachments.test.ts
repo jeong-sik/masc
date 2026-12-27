@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { readFileSync } from 'node:fs'
+import { performance as timing, PerformanceObserver } from 'node:perf_hooks'
 import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
@@ -85,6 +86,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
   resetAuthStateForTests()
 })
+
+// jsdom has native elements but no User Timing API. Consume entries through
+// a real observer and control the timestamps of the media events only.
+function playbackEvents(send: (emit: (el: HTMLMediaElement, name: keyof HTMLMediaElementEventMap, at: number) => void) => void) {
+  const name = 'masc.attachment.playback'
+  const observer = new PerformanceObserver(() => {})
+  observer.observe({ entryTypes: ['measure'] })
+  try {
+    send((el, type, at) => {
+      const event = new Event(type)
+      Object.defineProperty(event, 'timeStamp', { value: at })
+      fireEvent(el, event)
+    })
+    expect(timing.getEntriesByName(name)).toEqual([])
+    return observer.takeRecords().filter(row => row.name === name)
+      .sort((a, b) => (a.startTime + a.duration) - (b.startTime + b.duration))
+      .map(row => ({ ms: row.duration, detail: 'detail' in row ? row.detail : undefined }))
+  } finally {
+    observer.disconnect()
+  }
+}
 
 /** The lightbox is a tree of its own, drawn in the microtask after the click that opens it. */
 const lightboxDialog = (): Promise<HTMLElement> => waitFor(() => {
@@ -885,6 +907,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
   })
 
   it('handles audio and video fetch failures with ap-error + retry, media decode onError, poster failure ignore, and pre-viewport idle state', async () => {
+    vi.stubGlobal('performance', timing)
     vi.stubGlobal('IntersectionObserver', undefined)
     let audioCalls = 0
     let videoCalls = 0
@@ -960,7 +983,17 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
 
     // 3. A media error alone does not identify a codec failure. The player
     // can recover even if the user downloads a copy before trying again.
-    fireEvent.error(audioCard.querySelector('audio')!)
+    const audio = audioCard.querySelector('audio')!
+    const failure = playbackEvents(emit => {
+      emit(audio, 'play', 0)
+      emit(audio, 'waiting', 2)
+      emit(audio, 'error', 6)
+    })
+    const detail = { media: 'audio', source: 'blob', outcome: 'error' }
+    expect(failure).toEqual([
+      { ms: 6, detail: { ...detail, phase: 'start' } },
+      { ms: 6, detail: { ...detail, phase: 'attempt' } },
+    ])
     fireEvent.error(videoCard.querySelector('video')!)
 
     await waitFor(() => {
@@ -1052,6 +1085,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
 
   it.each(['known', 'unknown'] as const)('plays ranges with %s attachment sizes, defers waveform reads and unloads both players', async size => {
     authSession.value = makeSignedInSession()
+    vi.stubGlobal('performance', timing)
     vi.stubGlobal('IntersectionObserver', undefined)
     const reset = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
@@ -1062,11 +1096,11 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     const videoBytes = 120_000
     const sound = makeAttachmentRef({ kind: 'audio', mime_type: 'audio/wav', filename: 'speech.wav',
       bytes: size === 'known' ? soundBytes : null })
-    const video = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, sha256: ATT_SHA_B, url: ATT_URL_B,
+    const clip = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, sha256: ATT_SHA_B, url: ATT_URL_B,
       kind: 'video', mime_type: 'video/mp4', filename: 'meeting.mp4', bytes: size === 'known' ? videoBytes : null })
     const stored = new Map([
       [sound.url, { item: sound, total: soundBytes }],
-      [video.url, { item: video, total: videoBytes }],
+      [clip.url, { item: clip, total: videoBytes }],
     ])
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (request, init) => {
       const url = new URL(String(request), location.origin)
@@ -1084,14 +1118,14 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       })
     }))
     try {
-      const view = render(html`<${AttachmentGallery} attachments=${[sound, video]} workspaceEpoch=${session} />`)
+      const view = render(html`<${AttachmentGallery} attachments=${[sound, clip]} workspaceEpoch=${session} />`)
       const zoom = await view.findByRole('button', { name: 'meeting.mp4 크게 보기' })
       const waveform = await view.findByRole('button', { name: '파형 보기' })
       const inline = view.container.querySelector('video')!
       const audio = view.container.querySelector('audio')!
-      expect([audio.src, inline.src]).toEqual([sound, video].map(item => new URL(item.url, location.origin).href))
+      expect([audio.src, inline.src]).toEqual([sound, clip].map(item => new URL(item.url, location.origin).href))
       expect(original).toHaveLength(2)
-      expect(original).toEqual(expect.arrayContaining([sound, video].map(item => ({ id: item.id, range: 'bytes=0-0', bytes: 1 }))))
+      expect(original).toEqual(expect.arrayContaining([sound, clip].map(item => ({ id: item.id, range: 'bytes=0-0', bytes: 1 }))))
       fireEvent.click(waveform)
       await waitFor(() => expect(original.filter(row => row.id === sound.id)).toEqual([
         { id: sound.id, range: 'bytes=0-0', bytes: 1 },
@@ -1100,18 +1134,65 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       fireEvent.click(zoom)
       const modal = (await lightboxDialog()).querySelector('video')!
       expect(modal.src).toBe(inline.src)
+      const counters = vi.fn().mockReturnValueOnce({ totalVideoFrames: 18, droppedVideoFrames: 2 })
+        .mockReturnValueOnce({ totalVideoFrames: 38, droppedVideoFrames: 5 })
+        .mockImplementation(() => { throw new Error('no decoder counters') })
+      Object.defineProperty(inline, 'getVideoPlaybackQuality', { value: counters })
+      const samples = playbackEvents(emit => {
+        emit(audio, 'play', 0)
+        emit(audio, 'waiting', 1)
+        emit(inline, 'play', 3)
+        emit(modal, 'play', 5)
+        emit(audio, 'playing', 8)
+        emit(inline, 'playing', 9)
+        emit(modal, 'playing', 10)
+        emit(audio, 'waiting', 11)
+        emit(audio, 'waiting', 13)
+        emit(audio, 'playing', 17)
+        emit(audio, 'playing', 18)
+        emit(inline, 'seeking', 20)
+        emit(inline, 'waiting', 22)
+        emit(inline, 'seeked', 24)
+        emit(inline, 'playing', 25)
+        emit(inline, 'pause', 28)
+        emit(inline, 'play', 30)
+        emit(inline, 'playing', 31)
+        emit(inline, 'pause', 32)
+        emit(inline, 'ended', 33)
+        emit(audio, 'waiting', 34)
+      })
+      const video = { media: 'video', source: 'native' }
+      const soundSample = { media: 'audio', source: 'native' }
+      expect(samples).toEqual([
+        { ms: 8, detail: { ...soundSample, phase: 'start', outcome: 'playing' } },
+        { ms: 6, detail: { ...video, phase: 'start', outcome: 'playing' } },
+        { ms: 5, detail: { ...video, phase: 'start', outcome: 'playing' } },
+        { ms: 6, detail: { ...soundSample, phase: 'rebuffer', outcome: 'playing' } },
+        { ms: 4, detail: { ...video, phase: 'seek', outcome: 'seeked' } },
+        { ms: 25, detail: { ...video, phase: 'attempt', outcome: 'pause', frames: { total: 20, dropped: 3 } } },
+        { ms: 1, detail: { ...video, phase: 'resume', outcome: 'playing' } },
+        { ms: 2, detail: { ...video, phase: 'attempt', outcome: 'pause' } },
+      ])
       const playing = [audio, inline, modal]
       for (const element of playing) Object.defineProperty(element, 'paused', { configurable: true, value: false })
       pause.mockClear()
       reset.mockClear()
       act(() => { bumpSessionEpoch() })
+      expect(playbackEvents(emit => {
+        for (const el of playing) {
+          emit(el, 'playing', 36)
+          emit(el, 'pause', 37)
+          emit(el, 'play', 39)
+          emit(el, 'playing', 40)
+        }
+      })).toEqual([])
       for (const element of playing) {
         expect(element.hasAttribute('src')).toBe(false)
         expect(element.hasAttribute('poster')).toBe(false)
         expect(pause.mock.contexts).toContain(element)
         expect(reset.mock.contexts).toContain(element)
       }
-      expect(original.filter(row => row.id === video.id).map(row => row.bytes)).toEqual([1])
+      expect(original.filter(row => row.id === clip.id).map(row => row.bytes)).toEqual([1])
     } finally {
       cleanup()
       pause.mockRestore()

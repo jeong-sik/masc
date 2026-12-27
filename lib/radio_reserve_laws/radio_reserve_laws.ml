@@ -99,7 +99,8 @@ let consult live fresh enabled staffed wired separate =
 let opening playing stage listener promised_song space =
   (&&)
     ((&&) ((&&) ((&&) playing (negb stage)) (negb listener))
-      (negb promised_song)) space
+      (negb promised_song))
+    space
 
 type page =
 | No_page

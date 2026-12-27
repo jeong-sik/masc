@@ -5,6 +5,7 @@
 type inputs = {
   outputs : string list;
   current : bool;
+  library : bool;  (** A station library is installed and not suspended. *)
   step : float;
   handoff : float option;
   stage : bool;

@@ -23,6 +23,7 @@ open Result.Syntax
 type inputs = {
   outputs : string list;
   current : bool;
+  library : bool;
   step : float;
   handoff : float option;
   stage : bool;
@@ -56,7 +57,8 @@ let assignment db (ctx : Clock.context) plan input =
     let* scripts = Script.wired ~outputs host in
     let* mic = Signal.presenter_line ~outputs From_wire (Some host) in
     let private_lines = scripts && not (String.equal mic Signal.cue) && List.mem mic outputs in
-    let enabled = station.auto_dj_enabled && channel.air.ch_enabled && Plan.enabled plan channel.id in
+    let enabled =
+      input.library && station.auto_dj_enabled && channel.air.ch_enabled && Plan.enabled plan channel.id in
     let hosted = Shifts.hosted (Radio_store_presenters.place place) in
     let staffed = hosted && Radio_store_presenters.on_duty place ~host in
     if not (Laws.consult live input.current enabled staffed private_lines (not (String.equal curator host)))

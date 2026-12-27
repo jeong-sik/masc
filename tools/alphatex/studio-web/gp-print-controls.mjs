@@ -12,7 +12,7 @@ function addOption(select, value, label) {
   select.append(option)
 }
 
-export function controls(dialog, { score, track, tracks, profile = 'source', title, selection }, arrange) {
+export function controls(dialog, { tree, score, track, tracks, profile = 'source', title, selection }, arrange) {
   dialog.innerHTML = `
     <header>
       <h2>GP 기보 인쇄</h2>
@@ -48,6 +48,9 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
           <label>끝 마디<input data-gp-print="last" type="number" min="1" required></label>
         </div>
         <p>도돌이표를 펼치지 않은 원래 마디 번호로 고르세요.</p>
+        <div class="ms-print-marks" data-gp-print="scaleOption">
+          <label><input data-gp-print="scales" type="checkbox">선택한 구간의 Studio 음계도를 부록에 넣기</label>
+        </div>
         <div class="ms-print-options">
           <label>용지<select data-gp-print="paper"></select></label>
           <label>방향<select data-gp-print="orientation">
@@ -150,6 +153,7 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
   for (const button of dialog.querySelectorAll('button')) button.type = 'button'
   const ui = Object.fromEntries([...dialog.querySelectorAll('[data-gp-print]')].map(el => [el.dataset.gpPrint, el]))
   ui.title.value = score.title || title || ''
+  ui.scaleOption.hidden = !tree?.diagrams?.size
   // The GP editor follows the file's staff flags in its ScoreTab mode.
   ui.profile.value = profile === 'score-tab' ? 'source' : profile
   ui.first.max = ui.last.max = ui.last.value = String(score.masterBars.length)
@@ -230,7 +234,7 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
       textScale: ui.textScale.valueAsNumber, tabScale: ui.tabScale.valueAsNumber,
       systemGap: ui.systemGap.valueAsNumber, staffGap: ui.staffGap.valueAsNumber, trackGap: ui.trackGap.valueAsNumber,
       header: ui.header.value, footer: ui.footer.value, credits: ui.credits.checked,
-      barNumbers: ui.barNumbers.checked, pageNumbers: ui.pageNumbers.checked,
+      barNumbers: ui.barNumbers.checked, pageNumbers: ui.pageNumbers.checked, scales: ui.scales.checked,
     }
   }
   return { ui, options }

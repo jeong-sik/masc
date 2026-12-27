@@ -37,6 +37,7 @@ function installations() {
     ...rack.configuration.declarations[0],
     id: instance.instance_id, instance_id: instance.instance_id, run_id: instance.run_id,
     title: instance.title, ui_category: instance.package.ui_category,
+    ...(instance === studio.worker && { applied_revision: 'sample' }),
     source_path: 'preview/' + instance.instance_id + '.toml',
     application: { kind: 'applied', instance_id: instance.instance_id },
     package: instance.package, binding: instance.binding, visibility: instance.visibility,

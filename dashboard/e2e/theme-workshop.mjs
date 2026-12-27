@@ -10,7 +10,7 @@ const workshop = { ...progress, journal: { ...progress.journal, suggested: true 
 
 export function workshopRack() {
   const worker = {
-    ...instance, action_schema: schema, binding: { sources: [] }, visibility: { kind: 'shared' },
+    ...instance, configuration: { id: instance.instance_id, revision: 'sample' }, action_schema: schema, binding: { sources: [] }, visibility: { kind: 'shared' },
     package: {
       outputs: {}, exported_tools: [], contributions: ['observe', 'act'],
       refresh_policy: 'every_hint', model_access: 'disabled',
@@ -46,7 +46,11 @@ export async function checkWorkshop({ page, size, capture }) {
     const question = panel.getByLabel('그림 질문')
     await question.fill('새가 날개를 접으면 공기는 어떻게 흐를까요?')
     await panel.getByRole('button', { name: '기획안 먼저 보기' }).click()
-    await panel.locator('.lw-brief summary').click()
+    const impact = page.getByTestId('addon-impact')
+    const logs = page.getByTestId('addon-installation-logs')
+    assert(!await impact.isVisible() && !await logs.isVisible(), 'Installation details precede the question')
+    await capture(page, size + '-workshop-question')
+    await panel.getByText(/독자·설명 목표/).click()
     await panel.getByLabel(/표현 예시로 시작/).selectOption('bird')
     const audience = panel.getByLabel(/누가 읽을까요/)
     await audience.fill('처음 관찰하는 사람')
@@ -68,6 +72,10 @@ export async function checkWorkshop({ page, size, capture }) {
     await panel.locator('.lw-action .btn-primary').scrollIntoViewIfNeeded()
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Workshop is wider than its pane')
     await capture(page, size + '-workshop-revision')
+    await panel.getByRole('button', { name: /연결과 설정/ }).click()
+    await impact.waitFor()
+    await logs.waitFor()
+    assert.equal(await editor.inputValue(), '첫 장면에 바람 방향을 표시해 주세요.')
     assert.deepEqual(writes, [], 'Editing must not submit a request')
   } finally {
     page.off('request', observe)

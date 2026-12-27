@@ -1571,13 +1571,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
         onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>
   `
+  // Keep the question and open decisions first. Without a working settings panel,
+  // the installation information must still be available where it normally is.
+  const inWorkshopSettings = workshopVisible && !!guide
+  const installationInfo = html`
+    ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
+      <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
+        installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
+    `}
+    ${detailVisible && target && html`
+      <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
+    `}
+    ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+  `
   const preferences = html`
     ${(guide || declarationCard || settingsFirst) && html`
       <${AddonSection} panel=${workshopPanel} key=${JSON.stringify(['settings', epoch, selectedModule?.id, settingsFirst])}
         title="연결과 설정" hint=${canAdminAddons && declarationCard
-          ? '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.' : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
+          ? inWorkshopSettings ? '담당자 연결, 설치 상태와 로그를 확인하고 사용 여부를 바꿉니다.'
+            : '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.'
+          : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
         opened=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
         ${guide}
+        ${inWorkshopSettings && installationInfo}
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
@@ -2034,14 +2050,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
-      ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
-        <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
-          installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
-      `}
-      ${detailVisible && target && html`
-        <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
-      `}
-      ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+      ${!inWorkshopSettings && installationInfo}
       ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
         <p className="la-instructions">${manual
           ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'

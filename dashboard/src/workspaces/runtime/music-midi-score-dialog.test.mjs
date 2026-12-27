@@ -181,12 +181,70 @@ it('offers no previous settings after the first read fails', async () => {
   expect(ui('download').disabled).toBe(false)
 })
 
-it('keeps an independent pattern selectable until a replacement is readable', async () => {
-  const { ui, take, upload, change, frame, edit } = fixture()
+function independentPatterns(take) {
   const patterns = take.slice()
   // Set the SMF header's format field to 2 to use the two tracks independently.
   new DataView(patterns.buffer, patterns.byteOffset).setUint16(8, 2)
-  upload(async () => patterns.buffer)
+  return patterns.buffer
+}
+
+it('lets the previous tracks build a copy until a new pattern has been chosen', async () => {
+  const { host, ui, take, upload, change, frame, edit } = fixture()
+  change('grid', 8)
+  ui('same').click()
+  frame()
+  expect(ui('edit').disabled).toBe(false)
+  upload(async () => independentPatterns(take))
+  await Promise.resolve()
+  change('pattern', '')
+  frame()
+  expect(ui('pattern').value).toBe('')
+  expect(ui('title').textContent).toBe('Play')
+  expect(ui('settings').hidden).toBe(false)
+  expect(ui('download').disabled).toBe(true)
+  expect(ui('edit').disabled).toBe(true)
+  expect(ui('recovery').hidden).toBe(false)
+  expect(ui('reason').hidden).toBe(true)
+  host.querySelector('[data-midi-choose="track-1-1"]').click()
+  frame()
+  expect(ui('grid').value).toBe('8')
+  ui('edit').click()
+  expect(edit).toHaveBeenCalledOnce()
+  const previous = edit.mock.calls[0][0]
+  expect(previous.title).toBe('Play')
+  expect(previous.position.track).toBe(1)
+  expect(engine.importer.ScoreLoader.loadScoreFromBytes(previous.bytes).tracks).toHaveLength(2)
+
+  change('pattern', 1)
+  expect(ui('edit').disabled).toBe(true)
+  change('grid', 16)
+  frame()
+  ui('edit').click()
+  expect(edit).toHaveBeenCalledTimes(2)
+  const replacement = edit.mock.calls[1][0]
+  expect(replacement.title).toBe('Local')
+  expect(engine.importer.ScoreLoader.loadScoreFromBytes(replacement.bytes).tracks).toHaveLength(1)
+})
+
+it('waits for a first pattern without offering to rebuild an absent input', async () => {
+  const { ui, take, upload, frame, change } = fixture({ withProject: false })
+  upload(async () => independentPatterns(take))
+  await Promise.resolve()
+  frame()
+  expect(ui('pattern').value).toBe('')
+  expect(ui('recovery').hidden).toBe(true)
+  expect(ui('settings').hidden).toBe(true)
+  expect(ui('download').disabled).toBe(true)
+  change('pattern', 1)
+  change('grid', 16)
+  frame()
+  expect(ui('settings').hidden).toBe(false)
+  expect(ui('download').disabled).toBe(false)
+})
+
+it('keeps an independent pattern selectable until a replacement is readable', async () => {
+  const { ui, take, upload, change, frame, edit } = fixture()
+  upload(async () => independentPatterns(take))
   await Promise.resolve()
   expect(ui('pattern').parentElement.hidden).toBe(false)
   expect(ui('edit').disabled).toBe(true)

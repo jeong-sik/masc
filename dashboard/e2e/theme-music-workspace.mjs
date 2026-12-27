@@ -64,6 +64,19 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await pick('profile').selectOption('score-tab')
   await cell(0, 0).click()
   assert.equal(await cell(0, 0).getAttribute('data-filled'), 'true')
+  const bounds = await dialog.evaluate(el => {
+    const box = selector => el.querySelector(selector).getBoundingClientRect()
+    const top = box('[data-overview=corner]'), row = box('[data-overview=strip]')
+    const left = box('[data-overview=mute]'), right = box('[data-overview=solo]')
+    const primary = box('[data-palette=durationQuarter]'), other = box('[data-palette=durationEighth]')
+    return {
+      topFits: top.bottom <= row.top + 1,
+      levelsFit: left.right <= right.left + 1 && right.right <= row.right + 1,
+      paletteFits: primary.right <= other.left + 1 || primary.bottom <= other.top + 1,
+      paper: box('[data-gp=paper]').height,
+    }
+  })
+  assert(bounds.topFits && bounds.levelsFit && bounds.paletteFits && bounds.paper > 60, JSON.stringify(bounds))
   await palette('durationEighth').click()
   await palette('PalmMuted').click()
   await pick('format').selectOption('gp')
@@ -142,6 +155,25 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
 
   await cell(0, 0).press('Control+d')
   assert.equal(await pick('bar').getAttribute('max'), '4')
+  if (size === 'desktop') {
+    for (const bars of [8, 16, 32, 64]) {
+      await pick('paper').press('Control+a')
+      await pick('paper').press('Control+d')
+      assert.equal(await pick('bar').getAttribute('max'), String(bars))
+    }
+    await cell(0, 63).press('Shift+ArrowLeft')
+    assert.equal(await pick('bar').inputValue(), '63')
+    await cell(0, 62).press('Home')
+    assert.equal(await pick('bar').inputValue(), '1')
+    await cell(0, 0).press('End')
+    assert.equal(await pick('bar').inputValue(), '64')
+    assert.equal(await cell(0, 63).getAttribute('aria-current'), 'true')
+    const scroll = pick('overview').locator('[data-overview=scroll]')
+    assert(await scroll.evaluate(el => el.scrollLeft > 0))
+    await dialog.screenshot({ path: join(directory, 'desktop-gp-navigation.png') })
+    for (let i = 0; i < 4; i++) await pick('undo').click()
+    assert.equal(await pick('bar').getAttribute('max'), '4')
+  }
   await pick('undo').click()
   await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)

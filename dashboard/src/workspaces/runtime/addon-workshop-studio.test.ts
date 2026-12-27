@@ -487,6 +487,25 @@ it.each(['unchanged', 'observation first', 'refusal first'])('reopens a refusal 
     note: '그림 2의 화살표를 크게' })
 })
 
+it('shows a saved opinion only inside its journal and reopens choices without commissioning', async () => {
+  const opinion = '<b>새로운 첫 장면은 없을까요?</b>'
+  post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17, attempts: [{ attempt: 1, opinion, rounds: [], sessions: [] }],
+  } }))
+  const saved = { ...progress, written_reply: 'save_and_pause', can_compare: true, controls: { ...controls, operations: ['reopen'] } }
+  render(mount([{ ...run, fields: { ...run.fields, workshop: saved } }]))
+  expect(screen.queryByText(opinion)).toBeNull()
+  await open(screen.getByText(/담당자별 작업/))
+  const words = await screen.findByText(opinion)
+  expect(words.querySelector('b')).toBeNull()
+  click(/다른 방향·공개 여부 선택/)
+  expect(post).toHaveBeenCalledTimes(1)
+  click(/^선택지 열기$/)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  const action = JSON.parse(String(post.mock.calls[1]![1].body)).action
+  expect(action).toEqual({ kind: followKind, operation: 'reopen', run: 'r1', expected_seq: 17, confirm: 'confirm_action' })
+})
+
 it('offers a journal suggestion again after the refusal has been dismissed', async () => {
   const change = '설명을 그림 아래에 두세요'
   post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {

@@ -45,7 +45,7 @@ export function workshopReply(ask: LaneAddonAskRow, run: WorkshopRun): WorkshopR
     return progress.delivery?.service === 'enabled' ? 'choose' : 'choose_local'
   if (q.questionId !== 'visibility' || progress.step !== 'result' || progress.delivery?.service !== 'enabled') return
   if (has('public', 'private')) return 'visibility'
-  if (progress.controls?.canCompare && has('public', 'private', 'compare')) return 'directions'
+  return progress.controls?.canCompare && has('public', 'private', 'compare') ? 'directions' : undefined
 }
 
 interface Decision {

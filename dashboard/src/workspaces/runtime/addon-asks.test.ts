@@ -20,7 +20,8 @@ it('asks for planning consent only for the explicit option and preserves a writt
   await readLaneAddonAsks('mount')
   const current = pendingAddonAsks.value[0]!
   const view = render(html`<${AddonAskCard} ask=${current} canAnswer=${true} reply="directions" />`)
-  const button = (name: string) => view.getByRole<HTMLButtonElement>('button', { name })
+  const card = within(view.getByTestId('lane-addon-ask'))
+  const button = (name: string) => card.getByRole<HTMLButtonElement>('button', { name })
   fireEvent.click(button('Label compare'))
   expect(button('기획 비용에 동의하고 두 안 받기').disabled).toBe(false)
   fireEvent.click(button('Label public'))

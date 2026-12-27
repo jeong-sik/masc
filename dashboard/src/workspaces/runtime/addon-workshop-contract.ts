@@ -136,8 +136,8 @@ export function readPlans(value: unknown): Plans | undefined {
   const originalMove = value.original_move
   if (originalMove === undefined && recommended.move === undefined && alternative.move === undefined)
     return { recommended, alternative, reason, choice }
-  if (text(originalMove) && text(recommended.move) && text(alternative.move))
-    return { recommended, alternative, reason, choice, originalMove }
+  if (!text(originalMove) || !text(recommended.move) || !text(alternative.move)) return
+  return { recommended, alternative, reason, choice, originalMove }
 }
 
 export interface Controls {

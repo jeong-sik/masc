@@ -8,7 +8,8 @@ import { checkedSheet, keepStaves, storedSheet } from './studio-sheet.mjs'
 import { copySheet } from './studio-web/gp-harmony.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
-import { blankBacking, importBacking } from './studio-import.mjs'
+import { blankBacking, importBacking, importedNotation } from './studio-import.mjs'
+import { isPowerTab } from './studio-web/score-formats.mjs'
 import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, trackSounds, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
@@ -184,18 +185,21 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     sourceName = nameOf(request.name)
     original = originalBytes(request.data)
     const extension = extname(sourceName)
-    if (request.gpCopy !== undefined && (request.gpCopy !== true || extension.toLowerCase() !== '.gp'))
+    if (request.gpCopy !== undefined && (request.gpCopy !== true || extension.toLowerCase() !== '.gp' ||
+      original[0] !== 0x50 || original[1] !== 0x4b))
       throw fault('invalid', '기보 사본은 GP 파일로 저장하세요.')
     if (extension.toLowerCase() === '.wav' || extension.toLowerCase() === '.wave') {
       const waveform = await importStudioAudio(original)
       return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames), markSaveEffect)
     }
-    backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, []) : await importBacking(sourceName, original)
+    backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, [])
+      : await importBacking(sourceName, original, { firstBar: request.firstBar })
     if (request.gpCopy) backing.title = await copyTitle(root, backing.title)
   }
   // Parse the generated performance before anything becomes visible in the library.
   const source = fork?.midi ?? importMidiSource(backing.bytes)
   const info = { id, kind: backing.kind, title: backing.title, sourceName,
+    ...(backing.firstBar === undefined ? {} : { firstBar: backing.firstBar }),
     ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
   const notation = storedSheet(request.gpHarmony === undefined ? fork?.sheet : copySheet(request.gpHarmony, backing.bars))
@@ -208,10 +212,11 @@ async function createProject(root, request, fork = null, markSaveEffect) {
         name: sourceName, warnings: backing.warnings ?? [] } : null
   const document = Buffer.from(JSON.stringify({ parts, ...notation, ...storedSounds(trackSounds(projection.tracks)), changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
+  const imported = await importedNotation(info, original, backing.gpBytes)
   await publishProject(root, info, document, cubase ? { cubase }
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source, ...notation,
-    source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
+    source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...imported, ...projection }
 }
 
 function firstPart(instrument) {
@@ -391,6 +396,8 @@ export async function studioCommand(projectRoot, request) {
 
 async function dispatch(projectRoot, request, markSaveEffect) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fault('invalid', 'Expected a Studio command')
+  if (request.firstBar !== undefined && (request.op !== 'import' || !isPowerTab(request.name)))
+    throw fault('invalid', '첫 마디 길이는 PowerTab 파일을 처음 열 때만 지정할 수 있습니다.')
   if (request.op === 'record-diagnostic') {
     if (Object.keys(request).some(key => !['op', 'event', 'outcome', 'reason'].includes(key))) {
       throw fault('invalid', 'Unexpected Studio diagnostic fields')
@@ -459,6 +466,11 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format === 'gp') {
+      if (info.kind === 'gp' && isPowerTab(info.sourceName)) {
+        if (parts.length || sheet || Object.keys(sounds).length)
+          throw fault('invalid', 'Studio에서 추가한 파트나 설정까지 내보내려면 먼저 편집용 MIDI 사본을 만드세요.')
+        return (await importedNotation(info, original)).gpSource
+      }
       if (!['phrase', 'midi', 'dawproject'].includes(info.kind)) throw fault('invalid', '편집용 MIDI 사본에서 GP 악보를 만드세요.')
       const { guitarProBytes } = await import('./studio-gp.mjs')
       const bytes = guitarProBytes({ ...info, ...projection, midi, parts, sheet })
@@ -469,11 +481,12 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     const suffix = bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? '.rmi' : '.mid'
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
+  const imported = await importedNotation(info, original)
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
     { parts, ...storedSheet(sheet), ...storedSounds(trackSounds(projection.tracks)), changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
   return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi, ...storedSheet(sheet),
-    source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
+    source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...imported, ...projection }
 }
 
 // Waveform summaries of the audio files a Cubase project's clips name. A file

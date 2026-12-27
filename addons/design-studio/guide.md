@@ -53,7 +53,8 @@ or three of them.
 - `because` is for a reason that can be checked: words of the brief, or the thing a value was taken
   from. No reason is better than one made up.
 - What is there already need not be typed again: design_import reads a foundation off a page, CSS, design
-  tokens, a Tailwind theme or a DESIGN.md, and says what did not come along.
+  tokens, a Tailwind theme or a DESIGN.md, and says what did not come along. Of a picture it tells the
+  colours to choose from.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
   line lead edges boxes nest screens radius shadows motion. Three to five are enough.
 - The words below are shared: designs that use them can wear each other's colours and letters. What went

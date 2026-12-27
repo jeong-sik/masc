@@ -44,13 +44,14 @@ know the screen that they use, and see at once when whoever drew the new one nev
 | `tokens` | Design tokens as JSON |
 | `tailwind` | A style sheet with a `@theme` |
 | `design.md` | A `DESIGN.md` |
+| `picture` | A photograph, a poster or a screenshot, as a `file`, which can be larger. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
 
 Take a page as it stands after its scripts. `masc_browser_read` with `mode` `html` gives you that, and leaves out
 the rules of linked style sheets. JavaScript on the page reads those from `document.styleSheets`: `evaluate` in a
 `workflow` of `masc_browser_interact`. Put them into a `<style>` of the same text. A page without styles of its own
 is refused.
 
-`page` gives you the page again. The others give a foundation alone, which a page wears: `"foundation":
+`page` gives you the page again. The next four give a foundation alone, which a page wears: `"foundation":
 "house/1"` in `design_draw`. `design_read` with `"of": "house/1"` and `"what": "losses"` lists all that did not
 come along. Tell the person what of it they would miss. Never execute the supplied file.
 

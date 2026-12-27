@@ -250,22 +250,29 @@ let release = closed (
 
 (* -- Importing. -- *)
 
+(* A picture does not say what its colours are for, so it becomes no foundation. *)
+let made_as = one_of (("picture", None) :: List.map (fun (word, source) -> word, Some source) Lift.sources)
+
 let import = closed (
     let+ asked, sent = known_by (
         that (function
-            | made, (Some text, None) -> Ok (made (Written_here text))
-            | made, (None, Some file) -> Ok (made (In_file file))
-            | _, (Some _, Some _) | _, (None, None) -> Error "Give text or file, one of them")
+            | (design, None, _), (None, Some file) -> Ok (fun _ -> Colours { design; file })
+            | (_, None, _), (Some _, _ | None, None) -> Error "Give a picture as a file"
+            | (_, Some source, made), (Some text, None) -> Ok (made source (Written_here text))
+            | (_, Some source, made), (None, Some file) -> Ok (made source (In_file file))
+            | (_, Some _, _), (Some _, Some _ | None, None) -> Error "Give text or file, one of them")
           (let+ design = need "design" of_a_design
            and+ source = need "from" (told "What it is. page: HTML with its styles in it, since no script runs and \
                                             nothing is fetched. css: a style sheet with custom properties. tailwind: \
-                                            one with a @theme. tokens: design tokens as JSON" Lift.source)
+                                            one with a @theme. tokens: design tokens as JSON. picture: a photograph \
+                                            or a poster, for its colours" made_as)
            and+ text = may "text" (told "All of it, as it is written" text)
            and+ file = may "file" (told "Or its path in the shared folder" text)
            and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
            and+ see = see_the_first in
-           (fun given -> { design; source; given; brief; frames; lang; note; see }), (text, file))) in
-    Import (asked, sent))
+           let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
+           (design, source, made), (text, file))) in
+    asked sent)
 
 (* -- The list of tools. -- *)
 
@@ -300,4 +307,5 @@ let all = [
     says = "Begin with a screen that exists, or with CSS, tokens, a theme or a DESIGN.md.\n\
             Its colours, letters and sizes get names in a foundation, and any design can wear that. A page becomes a \
             draft that looks the same and uses these names: change that one with design_edit. The answer says what did \
-            not come along." } ]
+            not come along. Of a picture it tells the colours that could be paper, ink and accent, for you to choose \
+            from, and makes no draft." } ]

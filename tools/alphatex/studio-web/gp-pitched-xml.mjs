@@ -1,4 +1,5 @@
 import { attr, child, children, editableHeads, gpPlace, gpTree, one, property, setProperty } from './gp-tree.mjs'
+import { keepTies } from './gp-export-notation.mjs'
 import { encodedInput, exportableScore, pitchedStaves, restorePitched } from './gp-staff-input.mjs'
 
 const missing = () => { throw new Error('GP의 음높이와 운지를 원래 보표에 연결할 수 없습니다.') }
@@ -56,6 +57,7 @@ export function writePitched(engine, zip, { tree, score }) {
   const target = gpTree(doc)
   const positions = notesOf(score, rows)
   const donor = donorTree(engine, zip, score)
+  keepTies(donor, score, rows)
   for (const [track, staff] of rows) {
     const from = property(stavesOf(donor, track)[staff], 'Tuning')
     if (!from) continue // An empty piano staff has no technical tuning.

@@ -191,6 +191,9 @@ importers:
       '@coderline/alphatab':
         specifier: 1.9.0
         version: 1.9.0
+      '@xmldom/xmldom':
+        specifier: 0.9.12
+        version: 0.9.12
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
@@ -489,6 +492,10 @@ packages:
 
   '@tonaljs/voicing@5.1.5':
     resolution: {integrity: sha512-iNbXna6aCUdiTbl2bxPeSTiUwthDsvJGFyWF0zlNYFCTAW5aSgXUlVPqHpAsCuQuy5QDUIWuyTxWN7qfvwvMNw==}
+
+  '@xmldom/xmldom@0.9.12':
+    resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
+    engines: {node: '>=14.6'}
 
   ansi-regex@6.4.0:
     resolution: {integrity: sha512-KzTVk2tCWAHtYrvvvaP8bJKJq2pVinhLcGEQdtLIYPbmNGNyYe8QwNaTUYQp2J7/vIsUKt5QCqAfUkYyG9DkOw==}
@@ -807,6 +814,8 @@ snapshots:
       '@tonaljs/range': 4.9.4
       '@tonaljs/voice-leading': 5.1.4
       '@tonaljs/voicing-dictionary': 5.1.5
+
+  '@xmldom/xmldom@0.9.12': {}
 
   ansi-regex@6.4.0: {}
 

@@ -203,6 +203,27 @@ let native_authentication_observation () = fixture (fun root env ->
    | Login.Authenticated -> ()
    | Login.Login_completed -> fail "native authentication lost"))
 
+let acp_version_environment () = fixture (fun root env ->
+  let login = at_this_machine ~runtime_root:root ~account_id:"keyring"
+    ~client:Login.Kimi_code ~account:Login.Host_store |> ok in
+  let expected = Login.environment login |> ok in
+  check (option string) "login selects the configured home" (Some root)
+    (value expected "XDG_CONFIG_HOME");
+  check (option string) "login drops the parent's key" None (value expected "META_API_KEY");
+  let cli_path = Filename.concat root "version-probe" in
+  let observed = Filename.concat root "version-checked" in
+  Auth.save_private_text_file cli_path
+    ("#!/bin/sh\nset -eu\n[ \"$#\" = 1 ]\n[ \"$1\" = --version ]\n"
+     ^ "[ \"$XDG_CONFIG_HOME\" = " ^ Filename.quote root ^ " ]\n"
+     ^ "[ -z \"${META_API_KEY+x}\" ]\n"
+     ^ ": > " ^ Filename.quote observed ^ "\n");
+  Unix.chmod cli_path 0o700;
+  let result = Login.observe ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
+    ~cwd:Eio.Path.(Eio.Stdenv.fs env / root) ~cli_path ~account_request:operator login |> ok in
+  match result with
+  | Login.Login_completed -> check bool "version probe ran with the login environment" true (Sys.file_exists observed)
+  | Login.Authenticated -> fail "a version probe cannot establish authentication")
+
 (* Plan D1-6a: the home a new login made is found again by its id, and an id
    with no home, or an ACP keyring login, finds none. *)
 let a_new_logins_home_is_found_again () = fixture (fun root _ ->
@@ -222,5 +243,6 @@ let () = run "official login adapters" ["selected accounts", [
     the_browser_command_comes_from_path_or_the_sign_in_is_refused;
   test_case "a login's email reaches the provider saved from it" `Quick login_email_reaches_the_saved_provider;
   test_case "native authentication without model calls" `Quick native_authentication_observation;
+  test_case "ACP version probe uses the login environment" `Quick acp_version_environment;
   test_case "Claude reauthentication identity" `Quick claude_reference_spelling;
   test_case "a new login's home is found again" `Quick a_new_logins_home_is_found_again]]

@@ -76,6 +76,14 @@ val update_plan :
 
 (** {1 Queries} *)
 
+val read_revision :
+  Workspace_utils.config ->
+  task_id:string ->
+  revision:int ->
+  (run_record, error) result
+(** Read the specified commit of this task without initializing a run.
+    Like [read_run], this never writes a file. *)
+
 (** Bundle {!run_record} + plan text into a single JSON object.
     Omit [revision] to read or create the current run. An explicit
     [revision] reads only that snapshot and never initializes the task. *)

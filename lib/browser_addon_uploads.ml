@@ -2,7 +2,8 @@ module B = Browser_lane
 module Lease = B.Upload_lease
 module Requirement = Resource_requirement
 open Result.Syntax
-type grant = {actor:string;route:B.route;verb:B.verb;snapshot:Lease.snapshot}
+(* [claimed] is [verb] over the paths of [snapshot]. *)
+type grant = {actor:string;route:B.route;verb:B.verb;claimed:B.verb;snapshot:Lease.snapshot}
 type preparation = Staging | Withdrawn
 type state = Preparing of preparation | Pending of grant | Claimed | Releasing
   | Release_failed of string | Consumed
@@ -50,8 +51,10 @@ let source path = protect (fun () ->
       if after.st_size<>info.st_size || after.st_mtime<>info.st_mtime
         || after.st_ctime<>info.st_ctime then Error "upload source changed during copy"
       else Ok (Bytes.to_string bytes)))
-let upload_paths = function
-  | B.Page_act (B.Action.On_tab {interaction=B.Action.Upload {paths;_};_}) -> Ok paths
+(* The paths of an upload command, and that command over other paths. *)
+let upload = function
+  | B.Page_act (B.Action.On_tab {tab_id;interaction=B.Action.Upload {target;paths}}) ->
+      Ok (paths,fun paths -> B.Page_act (B.Action.On_tab {tab_id;interaction=Upload {target;paths}}))
   | Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _
   | Page_goto _|Page_elements _
   | Page_act (Open_tab _|Control _|On_tab {interaction=Close_tab|Back|Forward|Reload|Stop_loading|Accept_dialog _|Dismiss_dialog|Set_cookie _|Delete_cookie _|Set_emulation _|Clear_emulation|Block_requests _|Unblock_requests;_})
@@ -75,7 +78,7 @@ let stage t ~id ~actor ~route ~verb = protect (fun () ->
      exact route it was staged for. *)
   let* ()=match route with B.Live_route (Some _) -> Ok ()
     | Live_route None -> Error "this upload broker requires a selected live connection of this worker" in
-  let* paths=upload_paths verb in
+  let* paths,over=upload verb in
   let* ()=locked t (fun () ->
     if not t.serving then Error "upload broker is retired"
     else if Hashtbl.mem t.grants id then Error "upload grant id already used"
@@ -97,9 +100,9 @@ let stage t ~id ~actor ~route ~verb = protect (fun () ->
       locked t (fun () ->
         if not t.serving || Hashtbl.find_opt t.grants id<>Some (Preparing Staging)
         then Error "upload grant retired during staging"
-        else (Hashtbl.replace t.grants id (Pending {actor;route;verb;snapshot});
+        else (Hashtbl.replace t.grants id (Pending {actor;route;verb;
+            claimed=over (Lease.paths snapshot);snapshot});
           published:=true;Ok ())))))
-
 
 let with_claim t ~id ~actor ~route ~verb f =
   let grant=locked t (fun () ->
@@ -113,13 +116,7 @@ let with_claim t ~id ~actor ~route ~verb f =
     Systhread_host.run ~label:__FUNCTION__ (fun () -> release t ~id grant.snapshot)) in
   Fun.protect ~finally:finish (fun () ->
     let* ()=protect (fun () -> check t) in
-    match verb with
-    | B.Page_act (B.Action.On_tab ({interaction=Upload {target=upload;_};_} as target)) ->
-        Ok (f (B.Page_act (B.Action.On_tab {target with interaction=Upload {target=upload;paths=Lease.paths grant.snapshot}})))
-    | Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _
-    | Page_goto _|Page_elements _
-    | Page_act (Open_tab _|Control _|On_tab {interaction=Close_tab|Back|Forward|Reload|Stop_loading|Accept_dialog _|Dismiss_dialog|Set_cookie _|Delete_cookie _|Set_emulation _|Clear_emulation|Block_requests _|Unblock_requests;_})
-    | Page_context _ -> Error "grant command is not an upload")
+    Ok (f grant.claimed))
 let discard t ~id =
   let snapshot=locked t (fun () -> match Hashtbl.find_opt t.grants id with
     | Some (Pending grant) -> Hashtbl.replace t.grants id Releasing;Some grant.snapshot

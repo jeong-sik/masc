@@ -269,16 +269,21 @@ let test_a_spent_budget_cancels_the_payload () =
   in
   check bool "the payload was stopped" true (gone 40)
 
-let test_no_listener_is_unreachable () =
+let test_no_listener_is_unreachable connection () =
   with_temp_dir @@ fun dir ->
   with_eio @@ fun ~net ~clock ->
   match
-    Guest.run ~net ~clock ~accept:source_only ~socket:(Filename.concat dir "absent.sock")
+    Guest.run ~net ~clock ~connection ~accept:source_only ~socket:(Filename.concat dir "absent.sock")
       ~connect_budget_sec:1.0 ~budget_sec
       (Guest.Run { frame = "unused" })
   with
-  | Guest.Not_sent (Guest.Unreachable { attempts; _ }) ->
-    check bool "it kept trying until the connect budget" true (attempts >= 2)
+  | Guest.Not_sent (Guest.Unreachable { attempts; last }) ->
+    check bool "it kept trying until the connect budget" true (attempts >= 2);
+    (match connection with
+     | Guest.Published_socket -> ()
+     | Guest.Firecracker_vsock ->
+       check bool "the private host directory stays local" false (contains ~needle:dir last);
+       check bool "the missing device still has a cause" true (String.length last > 0))
   | outcome -> fail (describe outcome)
 
 (* A runtime that accepted the connection before the agent listened, and
@@ -877,6 +882,8 @@ let () =
       , [ test_case "the refusal checks every fact" `Quick test_refusal_checks_every_fact ] )
     ; ( "Firecracker"
       , [ test_case "retry before hello only" `Quick test_vsock_retry_boundary
+        ; test_case "missing vsock socket keeps its host directory private" `Quick
+            (test_no_listener_is_unreachable Guest.Firecracker_vsock)
         ; test_case "invalid acknowledgement or owner gets no probe" `Quick
             test_vsock_rejects_untrusted_reply ] )
     ; ( "interactive host boundary"
@@ -900,7 +907,8 @@ let () =
             test_a_spent_budget_cancels_the_payload
         ] )
     ; ( "before the agent listens"
-      , [ test_case "no listener is unreachable" `Quick test_no_listener_is_unreachable
+      , [ test_case "no listener is unreachable" `Quick
+            (test_no_listener_is_unreachable Guest.Published_socket)
         ; test_case "a silent connection is replaced" `Quick
             test_a_silent_connection_is_replaced
         ; test_case "ended connections are replaced" `Quick

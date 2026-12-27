@@ -10,6 +10,30 @@ let connection_name = function
   | Firecracker_vsock -> "firecracker_vsock"
 ;;
 
+(* Eio adds the Unix socket path to connection exceptions, and the backend
+   can include it in the syscall arguments too. Keeper-facing Firecracker
+   diagnostics retain the OS cause without the private runtime directory. *)
+let io_detail connection exn =
+  match connection with
+  | Published_socket -> Printexc.to_string exn
+  | Firecracker_vsock ->
+    let open System_error_class in
+    let cause =
+      match errno_of_exn exn with
+      | Some Enoent -> "socket missing"
+      | Some (Eacces | Eperm) -> "permission denied"
+      | Some Econnrefused -> "connection refused"
+      | Some Etimedout -> "connection timed out"
+      | Some Epipe -> "peer closed the socket"
+      | Some (Emfile | Enfile) -> "file descriptor limit reached"
+      | Some Enospc -> "no space left"
+      | Some (Eaddrinuse | Eaddrnotavail) -> "address unavailable"
+      | Some (Other_errno error) -> Unix.error_message error
+      | None -> "I/O failure"
+    in
+    "Firecracker vsock: " ^ cause
+;;
+
 type expected =
   { uid : int
   ; gid : int
@@ -149,7 +173,7 @@ type read_failure =
 (* The next chunk, reading more as needed. Only a read moves the undecoded
    rest, so a stream of small chunks costs one copy per read rather than one
    per chunk. *)
-let rec next_chunk flow buffer inbox =
+let rec next_chunk connection flow buffer inbox =
   match Relay.decode inbox.bytes ~pos:inbox.pos with
   | Error error -> Error (Undecodable error)
   | Ok (Relay.Chunk { chunk; consumed }) ->
@@ -161,9 +185,9 @@ let rec next_chunk flow buffer inbox =
        let rest = String.sub inbox.bytes inbox.pos (String.length inbox.bytes - inbox.pos) in
        inbox.bytes <- rest ^ Cstruct.to_string (Cstruct.sub buffer 0 read);
        inbox.pos <- 0;
-       next_chunk flow buffer inbox
+       next_chunk connection flow buffer inbox
      | exception End_of_file -> Error Stream_ended
-     | exception (Eio.Io _ as exn) -> Error (Stream_failed (Printexc.to_string exn)))
+     | exception (Eio.Io _ as exn) -> Error (Stream_failed (io_detail connection exn)))
 ;;
 
 type 'a connection_result =
@@ -202,7 +226,7 @@ let request_vsock flow buffer =
 
 let read_hello connection flow buffer inbox =
   let hello () =
-    match next_chunk flow buffer inbox with
+    match next_chunk connection flow buffer inbox with
     | Error Stream_ended -> Retry "the connection ended"
     | Error (Stream_failed detail) -> Retry detail
     | Error (Undecodable error) ->
@@ -218,7 +242,7 @@ let read_hello connection flow buffer inbox =
      | true -> hello ()
      | false -> Finished (Error (Incompatible "invalid Firecracker vsock acknowledgement"))
      | exception End_of_file -> Retry "Firecracker closed before the vsock acknowledgement"
-     | exception (Eio.Io _ as exn) -> Retry (Printexc.to_string exn))
+     | exception (Eio.Io _ as exn) -> Retry (io_detail connection exn))
 ;;
 
 (* Each attempt owns its socket. Only a connection or hello failure can
@@ -232,8 +256,8 @@ let with_accepted_connection ~net ~clock ~connection ~accept ~socket ~connect_de
     let connect () =
       match Eio.Net.connect ~sw net (`Unix socket) with
       | flow -> Ok (Ok flow)
-      | exception (Eio.Io _ as exn) -> Ok (Error (Printexc.to_string exn))
-      | exception (Unix.Unix_error _ as exn) -> Ok (Error (Printexc.to_string exn))
+      | exception ((Eio.Io _ | Unix.Unix_error _) as exn) ->
+        Ok (Error (io_detail connection exn))
     in
     match Eio.Time.with_timeout clock remaining connect with
     | Error `Timeout -> Retry "the connection wait exhausted the connect budget"
@@ -295,7 +319,7 @@ let run ~net ~clock ?(connection = Published_socket) ?on_request_write
           Option.iter (fun callback -> callback bytes) callback
         in
         let rec read () =
-          match next_chunk flow buffer inbox with
+          match next_chunk connection flow buffer inbox with
           | Error Stream_ended -> Broke "the stream ended before the exit chunk"
           | Error (Stream_failed reason) ->
             Broke ("the stream ended before the exit chunk: " ^ reason)
@@ -319,7 +343,7 @@ let run ~net ~clock ?(connection = Published_socket) ?on_request_write
           with
           | () -> Ok (read ())
           | exception (Eio.Io _ as exn) ->
-            Ok (Broke ("writing the request: " ^ Printexc.to_string exn))
+            Ok (Broke ("writing the request: " ^ io_detail connection exn))
         in
         let rendered_stdout () = Exec_buffer.render stdout in
         let rendered_stderr () = Exec_buffer.render stderr in
@@ -485,7 +509,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
           let single_write () buffers =
             match write_input connection flow buffers with
             | count -> count
-            | exception (Eio.Io _ as exn) -> fail_transport (Write_failed (Printexc.to_string exn))
+            | exception (Eio.Io _ as exn) -> fail_transport (Write_failed (io_detail connection exn))
           let copy () ~src = Eio.Flow.Pi.simple_copy ~single_write () ~src
         end in
         let output = Eio.Resource.T ((), Eio.Flow.Pi.sink (module Output)) in
@@ -493,7 +517,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
         let returned, resolve_returned = Eio.Promise.create () in
         let end_input_error = ref None in
         let rec decode () =
-          match next_chunk flow buffer inbox with
+          match next_chunk connection flow buffer inbox with
           | Error Stream_ended ->
             fail_transport (Option.value !end_input_error ~default:Ended_before_exit)
           | Error (Stream_failed detail) -> fail_transport (Read_failed detail)
@@ -526,7 +550,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
             (match Eio.Flow.copy_string (kind Relay.Vsock_interactive_run) flow with
              | () -> Eio.Flow.copy_string frame output
              | exception (Eio.Io _ as exn) ->
-               fail_transport (Write_failed (Printexc.to_string exn)))
+               fail_transport (Write_failed (io_detail connection exn)))
         in
         let finish_input () =
           match Eio.Promise.peek terminal, connection with
@@ -543,7 +567,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
             match Eio.Flow.write flow [ vsock_input_header 0 ] with
             | () -> ()
             | exception (Eio.Io _ as exn) ->
-              end_input_error := Some (Shutdown_failed (Printexc.to_string exn))
+              end_input_error := Some (Shutdown_failed (io_detail connection exn))
         in
         let use () =
           let remaining = deadline -. Eio.Time.now clock in

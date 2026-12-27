@@ -771,10 +771,15 @@ let log_first_dispatch t =
     Log.Keeper.info
       "remote microvm dispatch enabled container=%s shim=%s"
       container_name shim_path
-  | Microvm { container_name; delivery = Agent_socket { host_socket; _ }; _ } ->
-    Log.Keeper.info
-      "remote microvm dispatch enabled container=%s agent_socket=%s"
-      container_name host_socket
+  | Microvm { container_name; delivery = Agent_socket agent; _ } ->
+    (match agent.connection with
+     | Keeper_guest_socket.Published_socket ->
+       Log.Keeper.info
+         "remote microvm dispatch enabled container=%s agent_socket=%s"
+         container_name agent.host_socket
+     | Keeper_guest_socket.Firecracker_vsock ->
+       Log.Keeper.info "remote microvm dispatch enabled container=%s transport=%s"
+         container_name (Keeper_guest_socket.connection_name agent.connection))
   | Docker_exec c ->
     Log.Keeper.info
       "Docker Observe dispatch enabled container=%s shim=%s"

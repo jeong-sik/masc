@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import { computeCableGeometry } from './patchbay-cables-svg'
+import type { PatchbayCable } from '../../patchbay/patchbay-model'
+import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
+import { makeFixtureSnapshot, makeUtilities } from './patchbay-snapshot.test-fixture'
+
+describe('patchbay-signal-flow & catenary geometry', () => {
+  it('traces multi-hop waves across utilities and terminates safely on feedback cycles', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      waveId: 7,
+      gateContext: { groups: snap.groups },
+    })
+
+    expect(wave.waveId).toBe(7)
+    expect(wave.hops.map((h) => [h.cableId, h.hopIndex])).toEqual([
+      ['submit-to-gate', 0],
+      ['gate-to-review', 1],
+      ['reject-to-builders', 2],
+    ])
+    // Feedback cycle back into submit-to-gate is caught without looping infinitely.
+    expect(wave.cycleEdgesDetected).toContain('submit-to-gate')
+    expect(wave.hops[1]!.delayMs).toBeGreaterThan(wave.hops[0]!.delayMs)
+  })
+
+  it('does not carry a wave out through a jack nothing rings', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const rejectJack = patch.cables.find((c) => c.id === 'reject-to-builders')!.fromJack
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      gateContext: { groups: snap.groups },
+      silentJacks: new Set([rejectJack]),
+    })
+    expect(wave.hops.map((h) => h.cableId)).toEqual(['submit-to-gate', 'gate-to-review'])
+    expect(traceSignalFlow(rejectJack, patch.cables, patch.utilities, { silentJacks: new Set([rejectJack]) }).hops).toEqual([])
+  })
+
+  it('halts propagation at a closed Gate VCA and marks blocked utilities', () => {
+    const snap = makeFixtureSnapshot()
+    const allBusyGroups = snap.groups.map((g) => ({
+      ...g,
+      members: g.members.map((m) => ({ ...m, status: 'BUSY' as const })),
+    }))
+    const patch = snap.patches[0]!
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      gateContext: { groups: allBusyGroups },
+    })
+    expect(wave.hops.map((h) => h.cableId)).toEqual(['submit-to-gate'])
+    expect(wave.blockedUtilities).toContain('review-gate')
+  })
+
+  it('traces Switch fan-out branches and direct cable pulse', () => {
+    const utils = makeUtilities()
+    const cables: PatchbayCable[] = [
+      { id: 'in', fromJack: 'domain:verifier.out.verdict_approved', toJack: 'utility:verdict-switch.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'b-ok', fromJack: 'utility:verdict-switch.out.branch:ok', toJack: 'utility:release-gate.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'b-fix', fromJack: 'utility:verdict-switch.out.branch:fix', toJack: 'keeper:fixer.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'j-out', fromJack: 'utility:release-gate.out.fire', toJack: 'keeper:lead.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null },
+    ]
+    const wave = traceCablePulse('in', cables, utils)
+    expect(wave.hops.map((h) => [h.cableId, h.hopIndex])).toEqual([
+      ['in', 0],
+      ['b-ok', 1],
+      ['b-fix', 1],
+      ['j-out', 2],
+    ])
+  })
+
+  it('routes every corridor cable strictly inside the open central corridor without intersecting card bodies', () => {
+    const corridor = { top: 240, bottom: 360 }
+
+    const topRelaxed = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, false)
+    const topLifted = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, true)
+    expect(topRelaxed.isFeedback).toBe(false)
+    expect(topRelaxed.mid.y).toBeGreaterThan(232)
+    expect(topRelaxed.mid.y).toBeLessThan(corridor.bottom)
+    expect(topLifted.mid.y).toBeLessThan(topRelaxed.mid.y)
+
+    const botLoop = computeCableGeometry({ x: 640, y: 368 }, { x: 260, y: 368 }, 'bot', 'bot', 1, corridor, false)
+    expect(botLoop.isFeedback).toBe(true)
+    expect(botLoop.mid.y).toBeLessThan(368)
+    expect(botLoop.mid.y).toBeGreaterThan(corridor.top)
+
+    const topToBot = computeCableGeometry({ x: 300, y: 232 }, { x: 760, y: 368 }, 'top', 'bot', 0, corridor, false)
+    expect(topToBot.isFeedback).toBe(false)
+    expect(topToBot.mid.y).toBeGreaterThanOrEqual(232)
+    expect(topToBot.mid.y).toBeLessThanOrEqual(368)
+
+    const botToTop = computeCableGeometry({ x: 820, y: 368 }, { x: 460, y: 232 }, 'bot', 'top', 0, corridor, false)
+    expect(botToTop.isFeedback).toBe(true)
+    expect(botToTop.mid.y).toBeGreaterThanOrEqual(232)
+    expect(botToTop.mid.y).toBeLessThanOrEqual(368)
+    expect(botToTop.pathD).not.toContain('NaN')
+  })
+})

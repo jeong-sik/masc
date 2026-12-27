@@ -117,8 +117,8 @@ export const SETTINGS_PAGES = [
     about: { ko: '모델이 답하는 방식과 답을 기다리는 시간을 정합니다. 답이 멈췄을 때 다시 부를 시점도 정합니다.', en: 'Set how models answer Keepers, how long to wait, and when to call again after a stall.' },
     sections: [
       { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
-        ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 화면](#/models)에서 정합니다.',
-        en: 'Applies to every Keeper. The [Models screen](#/models) sets which model is called.',
+        ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 순서](#/models)에서 정합니다.',
+        en: 'Applies to every Keeper. The [model orders](#/models) set which model is called.',
       }, holds: ['turn.enable_thinking', 'turn.temperature'] },
       { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec', 'official_clients.admission_timeout_sec'] },
       { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },

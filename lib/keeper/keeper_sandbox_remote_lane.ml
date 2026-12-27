@@ -234,14 +234,14 @@ type read_authority = {
   apple_revision : string option;
 }
 
-(* A guest agent in a route: its guest, the host socket and the owner its
-   hello must report. Another socket or owner is another route, as another
-   argv is for a local process. *)
-let agent_socket_json endpoint ~host_socket ~(expected : Keeper_guest_socket.expected) =
-  `Assoc ["guest", `String (Keeper_sandbox_remote.name endpoint);
-    "host_socket", `String host_socket;
-    "uid", `Int expected.Keeper_guest_socket.uid;
-    "gid", `Int expected.Keeper_guest_socket.gid]
+(* The socket protocol belongs to the route. A published socket and a
+   Firecracker device have different first speakers even at the same path. *)
+let agent_route endpoint (agent : Keeper_sandbox_remote.agent_socket) =
+  [Keeper_guest_socket.connection_name agent.connection,
+   `Assoc ["guest", `String (Keeper_sandbox_remote.name endpoint);
+     "host_socket", `String agent.host_socket;
+     "uid", `Int agent.expected.uid;
+     "gid", `Int agent.expected.gid]]
 
 (* This value can contain environment values. It is compared only in memory. *)
 let apple_endpoint_route endpoint =
@@ -251,8 +251,7 @@ let apple_endpoint_route endpoint =
       ["transport_argv", strings request; "probe_argv", strings probe]
     | Keeper_sandbox_remote.Ssh_client {request; openssh = _} ->
       ["transport_argv", strings request]
-    | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
-      ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in
+    | Keeper_sandbox_remote.Guest_agent agent -> agent_route endpoint agent in
   `Assoc (["name", `String (Keeper_sandbox_remote.name endpoint);
     "workspace_root", `String (Keeper_sandbox_remote.workspace_root endpoint);
     "gh_config_dir", `String (Keeper_sandbox_remote.gh_config_dir endpoint)]
@@ -285,7 +284,8 @@ let capture_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) ()
        Keeper_turn_sandbox_runtime.with_apple_snapshot_endpoint ~config ~meta
          (fun ~revision endpoint -> Ok (capture endpoint (Some revision)))
        |> refused
-     | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
+     | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox
+                   | Keeper_microvm_backend.Firecracker) ->
        let* endpoint = attached_guest_endpoint ~config ~meta () |> refused in
        Ok (capture endpoint None))
 
@@ -297,13 +297,24 @@ let with_read_authority_endpoint ?timeout_sec authority ~(config : Workspace.con
   then Error "captured read authority microVM backend or network changed"
   else match authority.apple_revision with
     | None ->
-      let* () = match authority.profile with
-        | Micro_vm ->
+      let* () = match authority.profile, meta.microvm_backend with
+        | Micro_vm, Some Keeper_microvm_backend.Firecracker ->
+          (* The device path belongs to one boot. Observe the current guest
+             without starting one, then use only the captured endpoint. *)
+          let* current = attached_guest_endpoint ?timeout_sec ~config ~meta () in
+          if Keeper_sandbox_remote.same_endpoint current authority.endpoint
+             && Keeper_sandbox_remote.injected_env current =
+                Keeper_sandbox_remote.injected_env authority.endpoint
+          then Ok ()
+          else Error "captured Firecracker guest route or identity changed"
+        | Micro_vm, (None | Some (Keeper_microvm_backend.Apple_container
+                                | Keeper_microvm_backend.Nerdctl_kata
+                                | Keeper_microvm_backend.Microsandbox)) ->
           let* fs = Keeper_microvm_shim_readiness.current_fs ()
             |> Result.map_error Keeper_microvm_shim_readiness.error_message in
           Keeper_microvm_shim_readiness.ensure_config ~fs ~base_path:authority.base_path
           |> Result.map_error Keeper_microvm_shim_readiness.error_message
-        | Docker | Remote_ssh -> Ok () in
+        | (Docker | Remote_ssh), _ -> Ok () in
       use authority.endpoint
     | Some expected_revision ->
       let* () = Keeper_turn_sandbox_runtime.with_apple_attached_endpoint ?timeout_sec ~config ~meta (fun ~revision current ->
@@ -321,8 +332,7 @@ let read_authority_identity authority =
   let carrier = match Keeper_sandbox_remote.carrier authority.endpoint with
     | Keeper_sandbox_remote.Local_process {request; probe = _}
     | Keeper_sandbox_remote.Ssh_client {request; openssh = _} -> ["transport_argv", strings request]
-    | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
-      ["agent_socket", agent_socket_json authority.endpoint ~host_socket ~expected] in
+    | Keeper_sandbox_remote.Guest_agent agent -> agent_route authority.endpoint agent in
   `Assoc (["workspace",`String authority.base_path;"keeper",`String authority.keeper;
     "profile",`String (Keeper_types_profile.sandbox_profile_to_string authority.profile);
     "workspace_root",`String (read_authority_workspace_root authority)]
@@ -335,8 +345,7 @@ let microvm_endpoint_route endpoint =
     | Keeper_sandbox_remote.Local_process {request; probe = _}
     | Keeper_sandbox_remote.Ssh_client {request; openssh = _} ->
       ["argv", `List (List.map (fun value -> `String value) request)]
-    | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
-      ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in
+    | Keeper_sandbox_remote.Guest_agent agent -> agent_route endpoint agent in
   `Assoc (["kind", `String "microvm"] @ carrier
     @ ["root", `String (Keeper_sandbox_remote.workspace_root endpoint)])
 

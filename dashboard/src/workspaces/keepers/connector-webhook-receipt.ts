@@ -63,8 +63,13 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
     const current = () => !controller.signal.aborted && isEpochCurrent(epoch)
     void fetchWebhookReceipt(receiptId, controller.signal).then(data => {
       if (!current() || !data) return
-      if (data.installationId !== installation || data.bindingId !== label || (data.delivery && data.delivery.firstAt !== ts)) {
+      if (data.installationId !== installation || data.bindingId !== label) {
         setResult(new Error('선택한 연결과 수신 기록이 일치하지 않습니다.'))
+        return
+      }
+      // The webhook of this row was removed, and the same one came again later.
+      if (data.delivery && data.delivery.firstAt !== ts) {
+        setResult(new WebhookGone())
         return
       }
       if (data.delivery) onDelivery(data.delivery)

@@ -317,7 +317,7 @@ time, and rings no cable. The same order with another status is a new event.
   identity or output, or the installation's run ID.
 - A repeat is known as long as its first receipt is kept: a day after the last
   arrival, or `webhook_retention_days` if you set it. Sent again after that, it
-  is a new event.
+  is received as a new event.
 - Other fields make other names: after you change `event_key`, a repeat of an
   earlier delivery is a new event once. The owner of a personal connection has
   to approve its signing key again after such a change.

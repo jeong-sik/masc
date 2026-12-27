@@ -160,18 +160,25 @@ describe('scoped delivery summaries and details', () => {
   })
 
   it.each(['timeline', 'logs'])('raises no alert in %s for a webhook the server no longer keeps', async surface => {
-    const open = (status: number) => {
+    const open = (status: number, body: unknown) => {
       vi.stubGlobal('fetch', vi.fn(async () =>
-        new Response('{"error":"refused"}', { status, headers: { 'Content-Type': 'application/json' } })))
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })))
       return render(html`<${WebhookReceiptRow} remember=${vi.fn()} surface=${surface} expanded=${true}
         receipt=${{ ...rows(receipt)[0]!.receipt, delivery: undefined }} />`)
     }
-    const removed = open(404)
-    const loading = removed.getByRole('status').textContent
-    await waitFor(() => expect(removed.getByRole('status').textContent).not.toBe(loading))
-    expect(removed.queryByRole('alert')).toBeNull()
-    removed.unmount()
-    await open(400).findByRole('alert')
+    const refused = { error: 'refused' }
+    const again = { ...raw, delivery: { ...delivery, first_at: 99_000, last_at: 99_000, count: 1 }, attempts: [{ number: 1, at: 99_000 }] }
+    const explained: (string | null)[] = []
+    for (const [status, body] of [[404, refused], [200, again]] as const) {
+      const view = open(status, body)
+      const loading = view.getByRole('status').textContent
+      await waitFor(() => expect(view.getByRole('status').textContent).not.toBe(loading))
+      expect(view.queryByRole('alert')).toBeNull()
+      explained.push(view.container.textContent)
+      view.unmount()
+    }
+    expect(explained[1]).toBe(explained[0])
+    await open(400, refused).findByRole('alert')
   })
 
   it.each(['timeline', 'logs'])('updates one %s receipt and retains only the refreshed summary after close', async surface => {

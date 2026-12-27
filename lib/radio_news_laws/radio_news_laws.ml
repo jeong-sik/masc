@@ -497,4 +497,6 @@ let as_aired names now whole checked corrected original =
   (&&)
     ((&&)
       ((&&) (current_notice whole (in_time now original))
-        (one_of names original)) checked) (negb corrected)
+        (one_of names original))
+      checked)
+    (negb corrected)

@@ -45,9 +45,9 @@ let saver ~zone ~author engine_name =
 ;;
 
 let wires ~keeper_name (scan : T.scan_result) =
-  match Patchbay_connector_path.message_path ~keeper_name scan.T.active_patches with
+  match Patchbay_connector_path.message_path ~keeper_name ~writer:Guest scan.T.active_patches with
   | Patchbay_connector_path.Carried { patch = (_ : T.patch_doc); cable = (_ : Patchbay_signal.cable) }
-  | Turned_off (_ : T.patch_doc) -> true
+  | Filtered _ | Turned_off (_ : T.patch_doc) -> true
   | Not_wired -> false
 ;;
 

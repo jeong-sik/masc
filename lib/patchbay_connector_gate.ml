@@ -64,6 +64,8 @@ let connector_path ~keeper_name ~required ~writer ~gate path =
   | (Path_required | Test_gate) as decision -> (
       match path with
       | Not_wired -> Error Connector_path_not_wired
+      | Filtered patch ->
+          Error (Connector_path_not_vouched { patch_id = patch.id; reason = Writer_filtered })
       | Turned_off patch -> Error (Connector_path_off { patch_id = patch.id })
       | Carried { patch; cable } ->
           let withheld =
@@ -82,7 +84,7 @@ let not_vouched (patch : Patchbay_toml.patch_doc) reason =
 let connector_path_shut ~keeper_name patches =
   let closed path =
     match connector_path ~keeper_name ~required:true ~writer:Guest
-            ~gate:(fun _ -> None) (path ~keeper_name patches) with
+            ~gate:(fun _ -> None) (path ~keeper_name ~writer:Outside_text_laws.Guest patches) with
     | Error shut -> Some shut
     | Ok None -> None
     | Ok (Some (patch, _, withheld)) -> Option.map (not_vouched patch) withheld

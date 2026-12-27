@@ -730,6 +730,22 @@ describe('patchbay-model', () => {
     expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
 
+  it('allows a second writer or effect selection on the same path without crossing Keepers', () => {
+    for (const [out, into, whenFilter] of [
+      ['connector_message', 'connector_turn', 'writer:linked_person'],
+      ['connector_answer', 'connector_reply', 'writer:guest'],
+      ['tool_input', 'tool_run', 'effect:runs_code'],
+    ] as const) {
+      const fromJack = `keeper:imp.out.${out}`
+      const toJack = `keeper:imp.in.${into}`
+      const wired: PatchbayCable[] = [{
+        id: 'first', fromJack, toJack, whenFilter, wake: 'NOW', gate: null, excludeActor: false,
+      }]
+      expect(canConnectJacks(fromJack, toJack, [], wired, { isAdmin: true }).ok).toBe(true)
+      expect(canConnectJacks(fromJack, `keeper:other.in.${into}`, [], wired, { isAdmin: true }).ok).toBe(false)
+    }
+  })
+
   // As `Patchbay_toml.to_toml_string`: the server refuses an answer cable that does not say who reviews it.
   it('writes who reviews a connector answer cable, and nothing of it on another cable', () => {
     const answer = {

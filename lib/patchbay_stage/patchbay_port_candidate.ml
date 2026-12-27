@@ -142,17 +142,13 @@ let has_directed_path ~(cables : BL.cable_edge list) ~start ~goal =
     done;
     !found
 
-(* A drawn cable names no reviewer, so the ports are compared as written: a
-   reviewed answer cable is already the cable between its two jacks. *)
-let cable_exists (cables : BL.cable_edge list) (from_j : FC.out_jack)
+let duplicate_at_jacks (cables : BL.cable_edge list) (from_j : FC.out_jack)
     (to_j : FC.in_jack) =
-  let from_port = FC.port_as_written from_j.FC.port in
-  List.exists
+  Option.is_none (FC.path_source_of_port from_j.port)
+  && List.exists
     (fun (c : BL.cable_edge) ->
       FC.equal_module_addr c.BL.from_jack.FC.owner from_j.FC.owner
-      && FC.equal_out_port
-           (FC.port_as_written c.BL.from_jack.FC.port)
-           from_port
+      && FC.equal_out_port c.BL.from_jack.FC.port from_j.port
       && FC.equal_module_addr c.BL.to_jack.FC.target to_j.FC.target
       && FC.equal_in_port c.BL.to_jack.FC.port to_j.FC.port)
     cables
@@ -597,7 +593,7 @@ let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
           | (ok_out, ok_in) :: _ -> (
               let non_dup =
                 List.filter
-                  (fun (o, i) -> not (cable_exists cables o i))
+                  (fun (o, i) -> not (duplicate_at_jacks cables o i))
                   payload_ok
               in
               match non_dup with
@@ -634,7 +630,7 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
       | Error _ -> false
       | Ok in_j ->
           Result.is_ok (check_pair out_j in_j)
-          && not (cable_exists cables out_j in_j)
+          && not (duplicate_at_jacks cables out_j in_j)
   in
   let filtered = List.filter keep options in
   let next_default =
@@ -691,7 +687,7 @@ let filter_out_options_for_in ~(cables : BL.cable_edge list)
     | Error _ -> false
     | Ok out_j ->
         Result.is_ok (check_pair out_j in_j)
-        && not (cable_exists cables out_j in_j)
+        && not (duplicate_at_jacks cables out_j in_j)
   in
   List.filter keep options
 

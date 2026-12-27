@@ -711,10 +711,6 @@ let test_a_guest_path_is_wired_on_the_stages () =
     Alcotest.(check bool) "the remaining cable is offered" true (List.mem out_port outputs);
     Alcotest.(check bool) "the input is determined by the chosen output" false
       (List.mem "in_port" (question_ids questions));
-    List.iter (fun (edge : BL.cable_edge) ->
-      Alcotest.(check bool) "an already connected pair is unavailable" false
-        (List.mem (FC.out_port_to_string edge.from_jack.port) outputs))
-      ctx.cables;
     drop ~answers:[ ("out_port", text out_port) ] ()
     |> committed out_port
   in
@@ -737,8 +733,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
     (cable_strings both);
   Alcotest.(check bool) "the patch stays an operator patch" true
     both.operator_authority;
-  (* A reviewer on the answer cable does not make room for a second cable
-     between the same two jacks. *)
+  (* The new cable's writer selection is edited after drawing it. *)
   let reviewed =
     List.map
       (fun (cable : BL.cable_edge) ->
@@ -747,11 +742,18 @@ let test_a_guest_path_is_wired_on_the_stages () =
         | Error (_ : string) -> cable)
       both.cables
   in
-  refused "a second cable beside a reviewed one" ~expected:is_duplicate
-    (lands
-       ~ctx:(empty_ctx ~operator_authority:true ~cables:reviewed ())
-       (from_jack "keeper:a.out.connector_answer")
-       (on_jack "keeper:a.in.connector_reply"));
+  let beside = empty_ctx ~operator_authority:true ~cables:reviewed () in
+  let next = draw beside "connector_answer" in
+  (match List.rev next.cables with
+   | added :: original :: _ ->
+       Alcotest.(check bool) "the new cable can receive its own filter" true
+         (not (String.equal added.id original.id)
+          && Option.is_none (FC.connector_review added.from_jack)
+          && Option.is_some (FC.connector_review original.from_jack))
+   | _ -> Alcotest.fail "the existing reviewer was lost");
+  Alcotest.(check bool) "jack-to-jack also accepts the draft" true
+    (Result.is_ok (lands ~ctx:beside (from_jack "keeper:a.out.connector_answer")
+                    (on_jack "keeper:a.in.connector_reply")));
   (* Jack to jack, as the TOML names them. *)
   let jack_to_jack ctx =
     lands ~ctx

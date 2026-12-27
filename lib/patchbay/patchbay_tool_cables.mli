@@ -16,10 +16,9 @@ type refusal = (wired_keeper, law_judge) Tool_cable_laws.refusal
 val check :
   (string * Patchbay_judges.judge list * Patchbay_signal.cable list) list ->
   refusal list
-(** {!Tool_cable_laws.check} over every given patch at once: each entry is a patch
-    id with its judges and cables. A cable from [keeper:<k>.out.tool_input] is a
-    Keeper's tool input with the judge the cable names, and one to
-    [keeper:<k>.in.tool_run] ends at a tool's run. Every other end is elsewhere. *)
+(** {!Tool_cable_laws.check} across the given patches for each effect. A
+    Keeper may route different effects to different judges. Even in different
+    patches, at most one cable may take the same Keeper and effect. *)
 
 val wired : patch_id:string -> Patchbay_signal.cable list -> wired_keeper list
 (** The Keepers whose tool calls the cables take. *)

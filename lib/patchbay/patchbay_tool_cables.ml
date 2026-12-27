@@ -44,13 +44,36 @@ let check patches =
         List.map (fun (judge : Patchbay_judges.judge) -> (patch_id, judge.id)) judges)
       patches
   in
-  let cables =
+  let paths =
     List.concat_map
       (fun (patch_id, (_ : Patchbay_judges.judge list), cables) ->
-        List.map (law_cable ~patch_id) cables)
+        List.filter_map
+          (fun cable ->
+            let law = law_cable ~patch_id cable in
+            match law.cable_from, law.cable_to with
+            | Laws.From_elsewhere, Laws.To_elsewhere -> None
+            | Laws.From_tool_input _, _ | Laws.From_elsewhere, Laws.To_tool_run _ ->
+                Some (cable.filter, law))
+          cables)
       patches
   in
-  Laws.check equal_wired_keeper equal_law_judge judges cables
+  (* A wrong input into a tool run is still a wiring error, even if the
+     other jack takes a different kind of filter. *)
+  let check_effect kind =
+    let selects (filter, (law : (_, _) Laws.cable)) =
+      match law.cable_from with
+      | Laws.From_elsewhere -> Some law
+      | Laws.From_tool_input _ ->
+          if Patchbay_signal.selects_effect filter kind then Some law else None
+    in
+    Laws.check equal_wired_keeper equal_law_judge judges (List.filter_map selects paths)
+  in
+  match paths with
+  | [] -> []
+  | _ :: _ ->
+      (* A malformed jack can be shared by several effects. Report it once. *)
+      List.concat_map check_effect Outside_text_vocabulary.askable_effects
+      |> List.sort_uniq Stdlib.compare
 
 let refused_keeper : refusal -> wired_keeper = function
   | Laws.Tool_input_elsewhere keeper
@@ -75,7 +98,7 @@ let refusal_to_string (refusal : refusal) =
         Printf.sprintf "a cable names the judge '%s', which the patch does not declare"
           (FC.slug_to_string judge)
     | Laws.Tool_input_twice (_ : wired_keeper) ->
-        "out.tool_input already starts a cable in an enabled patch, and one call has \
-         one judge"
+        "out.tool_input selects the same effect on multiple enabled cables. \
+         Choose non-overlapping effects for this Keeper"
   in
   Printf.sprintf "keeper:%s in patch '%s': %s" keeper patch_id because

@@ -714,6 +714,8 @@ let accepting_a_message_and_sending_its_answer_are_independent () =
       ~answer_when:"writer:stranger" ~answer_gate:"false" ();
     check string "the guest can submit a request" "into the turn" (arrives keeper);
     check outcome "its answer has no matching cable" held_and_told (asked keeper);
+    check (list string) "no draft is attributed to another writer's cable" []
+      (answers_of keeper "channel");
     check outcome "an unselected owner has no draft to hold" ("not asked", [])
       (asked ~chat_writer:(Allowed keeper.fx.admin_user_id) keeper);
     save_patch keeper ~name:"channel" ~answer_when:"writer:guest" ~answer_gate:"false"
@@ -1433,6 +1435,43 @@ let path_state keeper =
          files)
 ;;
 
+let disjoint_writers_share_a_keeper () =
+  with_keeper (fun keeper ->
+    let wire ?(enabled = true) ~guest ~other () =
+      save_patch keeper ~name:other ~message_when:"writer:stranger,bot"
+        ~answer_when:"writer:stranger" ~message_gate:"false" ~answer_gate:"false" ();
+      save_patch keeper ~name:guest ~enabled ~message_when:"writer:guest"
+        ~answer_when:"writer:guest,linked_person" ~reviewed:true ()
+    in
+    let run guest other =
+      wire ~guest ~other ();
+      check string "the guest card reads the selected path" "open" (path_state keeper);
+      check string "only the guest's request gate" "into the turn" (arrives keeper);
+      check outcome "its own reviewer" ("goes", []) (asked ~ground:(judged_by keeper passes) keeper);
+      let request =
+        Keeper_connector_answer.release_draft ~ground:nobody_judges ~config:keeper.config ~keeper_name
+          ~chat_writer:Not_slack ~operation_id:"discord-2" ~message:"When do we meet?"
+          ~route:(discord ())
+      in
+      match request with
+      | None -> fail "the other writer's closed gate was lost"
+      | Some release ->
+        check bool "the other writer cannot borrow the guest's review" true
+          (Result.is_error (release ~draft:answer.text))
+    in
+    run "a" "b";
+    run "b" "a";
+    let ground = judged_by ~meanwhile:(wire ~guest:"a" ~other:"b") keeper passes in
+    check outcome "a new path needs its own review" held_and_told (asked ~ground keeper);
+    wire ~enabled:false ~guest:"a" ~other:"b" ();
+    check string "the card names the disabled path for this writer" "a is off" (path_state keeper);
+    check string "no other path takes its place" "a is off" (arrives keeper);
+    save_patch keeper ~name:"a" ~message_when:"writer:guest" ~answer_when:"writer:guest" ();
+    save_patch keeper ~name:"conflict" ~message_when:"writer:guest" ~answer_when:"writer:guest" ();
+    check string "a manual conflict cannot select a winner" "unreadable" (arrives keeper);
+    check outcome "an ambiguous answer is withheld" held_and_told (asked keeper))
+;;
+
 let the_card_reads_how_the_path_stands () =
   with_keeper (fun keeper ->
     check string "before any code" "not wired" (path_state keeper);
@@ -1666,6 +1705,7 @@ let () =
         ; test_case "a registered Keeper keeps its rule when stopped" `Quick
             approval_rules_follow_registration_and_enabled_patches
         ; test_case "the card reads how the path stands" `Quick the_card_reads_how_the_path_stands
+        ; test_case "one Keeper follows disjoint writer paths" `Quick disjoint_writers_share_a_keeper
         ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
         ; test_case "an id another patch holds keeps nobody out" `Quick
             an_id_another_patch_holds_keeps_nobody_out

@@ -24,14 +24,14 @@ const WALK_LAW_TEXT = {
   CONNECTOR_ANSWER_ELSEWHERE: '채널 답변은 같은 Keeper의 채널로 답장에 연결하세요.',
   CONNECTOR_REPLY_OTHER_INPUT: '채널로 답장에는 같은 Keeper의 채널 답변만 연결할 수 있습니다.',
   CONNECTOR_REVIEWER_ELSEWHERE: '채널 답변을 검토하는 walk는 같은 Keeper를 사용해야 합니다.',
-  CONNECTOR_MESSAGE_TWICE: '이 Keeper의 채널 메시지에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
-  CONNECTOR_ANSWER_TWICE: '이 Keeper의 채널 답변에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
+  CONNECTOR_MESSAGE_TWICE: '채널 메시지를 받는 케이블의 작성자가 겹칩니다. 켜진 패치에서 원문 작성자를 나눠 주세요.',
+  CONNECTOR_ANSWER_TWICE: '채널 답변을 보내는 케이블의 작성자가 겹칩니다. 켜진 패치에서 원문 작성자를 나눠 주세요.',
   CONNECTOR_PATH_UNPAIRED: '같은 Keeper의 두 경로를 함께 연결하세요. 채널 메시지 → 채널 턴, 채널 답변 → 채널로 답장.',
   TOOL_INPUT_ELSEWHERE: '도구 호출은 같은 Keeper의 도구 실행에 연결하세요.',
   TOOL_RUN_OTHER_INPUT: '도구 실행은 같은 Keeper의 도구 호출만 받습니다.',
   TOOL_INPUT_UNJUDGED: '도구 호출 케이블에 심판을 골라 주세요.',
   TOOL_JUDGE_UNKNOWN: '도구 호출 케이블에 적힌 심판이 이 패치에 없습니다.',
-  TOOL_INPUT_TWICE: '이 Keeper의 도구 호출에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
+  TOOL_INPUT_TWICE: '도구 호출 케이블의 작업 종류가 겹칩니다. 켜진 패치에서 작업 종류를 나눠 주세요.',
 } as const satisfies Record<Exclude<PatchbayWalkLaw, '%future added value'>, string>
 
 export type WalkLaw = keyof typeof WALK_LAW_TEXT

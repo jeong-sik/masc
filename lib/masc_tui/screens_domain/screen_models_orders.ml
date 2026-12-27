@@ -55,8 +55,8 @@ let order view columns (order : order) =
     | [] when is settings.spare_order ->
         Some
           (T.text Soft
-             (say view ~ko:"다른 순서가 모두 막히면 여기로 넘어옵니다"
-                ~en:"Used when every model of another order is out"))
+             (say view ~ko:"한 순서의 모델이 모두 막히면 여기로 넘어옵니다"
+                ~en:"Used when no model of an order can answer"))
     | [] -> None
   in
   let jobs =

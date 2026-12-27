@@ -195,24 +195,34 @@ let lines view =
   let bars = Screen_models_bars.of_service view ~is_short:(List.exists has_logins services) in
   let logins = login_width view ~labels ~bars services in
   let of_service = service_lines view ~labels ~logins ~bars in
+  (* The bar alone does not tell what was used from what is left. *)
+  let what_bars_say =
+    let has_bar (u : usage) = Option.is_some u.used_fraction in
+    let speaks (a : account) = List.exists has_bar a.usage in
+    if List.exists (fun (s : service) -> List.exists speaks s.accounts) services then
+      [ ("막대는 사용량입니다.", "The bars show what is used.") ]
+    else []
+  in
   let head =
     title view ~ko:"함께 쓰는 모델 계정" ~en:"Shared model accounts"
       ~about:
         (let by_hand = ("< >로 순서를 바꿉니다.", "< > changes their order.") in
          match List.filter Models_rows.takes_turns services with
-         | [] -> []
+         | [] -> what_bars_say
          | ranked when List.exists (fun (s : service) -> s.start = By_keeper) ranked ->
              [
                ( "한 계정이 안 되면 다음 계정을 씁니다."
                , "When one cannot answer, the next one is used." );
                by_hand;
              ]
+             @ what_bars_say
          | _ :: _ ->
              [
-               ( "위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다."
+               ( "위 계정부터 쓰고, 안 되면 다음 계정을 씁니다."
                , "The one on top is used first. When it cannot answer, the next one is." );
                by_hand;
-             ])
+             ]
+             @ what_bars_say)
   in
   let folded =
     match off with

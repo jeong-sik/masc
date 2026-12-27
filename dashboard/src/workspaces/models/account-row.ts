@@ -120,7 +120,7 @@ function sharedWith(service: ModelService, account: ModelAccount): readonly stri
 function RefusedAt({ at }: { readonly at: number }) {
   useNowSecondsTicker()
   const ago = agoWords(at, nowSecondsSignal.value)
-  return html`<span className="mdl-account-when">${ago ? say(`${ago.ko}에 거절`, `Refused ${ago.en}`) : say('방금 거절', 'Refused just now')}</span>`
+  return html`<span className="mdl-account-when">${ago ? say(`${ago.ko}에 제공자가 거절`, `Refused by the provider ${ago.en}`) : say('방금 제공자가 거절', 'Refused by the provider just now')}</span>`
 }
 
 export function AccountRow(props: AccountRowProps) {

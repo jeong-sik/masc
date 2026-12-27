@@ -41,7 +41,7 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
     .filter(({ name, spareUnreached, goesOnToSpare }) => spareUnreached.length > 0 && !goesOnToSpare && keepersOf(stored, name).length > 0)
     .map(({ name }) => name)
   return html`
-    <p className="mdl-hint">${say('다른 순서의 모델이 모두 응답하지 못하면 여기로 넘어옵니다.', 'It answers when every model of another order cannot.')}</p>
+    <p className="mdl-hint">${say('한 순서의 모델이 모두 응답하지 못하면 그 Keeper가 여기로 넘어옵니다.', 'When no model of an order can answer, its Keepers come here.')}</p>
     ${left.length > 0 && html`<p className="mdl-hint" data-tone="rest">${say(
       `${left.map((name) => `「${name}」`).join(', ')} 순서는 여기로 넘어오지 못합니다. 이 순서의 컨텍스트가 더 좁습니다.`,
       `${left.map((name) => `“${name}”`).join(', ')} cannot go on to this order, which takes less context.`,

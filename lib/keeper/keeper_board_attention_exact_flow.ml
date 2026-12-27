@@ -29,14 +29,10 @@ type 'callback_error execution_error =
       }
 
 (* Why a slot's answer was not the judgment of this candidate. The walk moves
-   on to the next slot for either. *)
-type rejection =
-  | Provenance_mismatch of string
-  | Domain_output_invalid of string
+   on to the next slot. *)
+type rejection = Domain_output_invalid of string
 
-let rejection_detail = function
-  | Provenance_mismatch detail -> "execution_provenance_mismatch: " ^ detail
-  | Domain_output_invalid detail -> "invalid_domain_output: " ^ detail
+let rejection_detail (Domain_output_invalid detail) = "invalid_domain_output: " ^ detail
 ;;
 
 (* What a slot's answer settled before the walk names the slot that gave it:
@@ -171,26 +167,6 @@ let failed_slot : (rejection, 'callback_error) Exact_lane_slots.failure -> Parti
     Partition.Cli_slot { runtime_id }
 ;;
 
-let admitted_candidate candidate_id admissions =
-  List.find_map
-    (function
-      | Exact_output.Candidate_admitted admitted
-        when String.equal admitted.visit.identity.candidate_id candidate_id ->
-        Some admitted
-      | Exact_output.Candidate_admitted _ | Exact_output.Candidate_rejected _ ->
-        None)
-    admissions
-;;
-
-let require_equal ~field left right =
-  if String.equal left right
-  then Ok ()
-  else
-    Error
-      (Provenance_mismatch
-         (Printf.sprintf "%s mismatch left=%S right=%S" field left right))
-;;
-
 (* The batch decoder and the singleton identity check are the same question on
    both kinds of slot: did this answer judge exactly this candidate. Only the
    provenance recorded alongside differs, so the two validators share this. *)
@@ -212,80 +188,16 @@ let verdict_of_batch_output candidate output =
 ;;
 
 let accepted_of_success candidate (flow_success : Exact_output.flow_success) =
-  let selected = Exact_output.flow_success_candidate flow_success in
   let success = Exact_output.flow_success_output flow_success in
-  let slot_id = selected.visit.identity.candidate_id in
-  let* admitted =
-    match
-      admitted_candidate
-        slot_id
-        (Exact_output.flow_success_evidence flow_success).admissions
-    with
-    | Some admitted -> Ok admitted
-    | None ->
-      Error
-        (Provenance_mismatch
-           ("selected slot has no admitted evidence: " ^ slot_id))
-  in
-  let call_id = string_of_call_id success.call_id in
-  let success_receipt_call_id =
-    success.receipt |> Exact_output.receipt_call_id |> string_of_call_id
-  in
-  let selected_receipt_call_id =
-    selected.receipt |> Exact_output.receipt_call_id |> string_of_call_id
-  in
-  let selected_plan_fingerprint =
-    Exact_output.receipt_plan_fingerprint selected.receipt
-  in
-  let success_plan_fingerprint =
-    Exact_output.receipt_plan_fingerprint success.receipt
-  in
-  let selected_request_body_sha256 =
-    Exact_output.receipt_request_body_sha256 selected.receipt
-  in
-  let success_request_body_sha256 =
-    Exact_output.receipt_request_body_sha256 success.receipt
-  in
-  let* () = require_equal ~field:"success call id" call_id success_receipt_call_id in
-  let* () =
-    require_equal
-      ~field:"selected call id"
-      call_id
-      selected_receipt_call_id
-  in
-  let* () =
-    require_equal
-      ~field:"admitted plan fingerprint"
-      admitted.plan_fingerprint
-      selected_plan_fingerprint
-  in
-  let* () =
-    require_equal
-      ~field:"success plan fingerprint"
-      selected_plan_fingerprint
-      success_plan_fingerprint
-  in
-  let* () =
-    require_equal
-      ~field:"admitted request hash"
-      admitted.request_body_sha256
-      selected_request_body_sha256
-  in
-  let* () =
-    require_equal
-      ~field:"success request hash"
-      selected_request_body_sha256
-      success_request_body_sha256
-  in
   let* verdict = verdict_of_batch_output candidate success.output
     |> Result.map_error (fun detail -> Domain_output_invalid detail) in
   Ok
     { verdict
     ; source =
         Keeper_board_attention_candidate.Exact_attempt
-          { call_id
-          ; plan_fingerprint = selected_plan_fingerprint
-          ; request_body_sha256 = selected_request_body_sha256
+          { call_id = string_of_call_id success.call_id
+          ; plan_fingerprint = Exact_output.receipt_plan_fingerprint success.receipt
+          ; request_body_sha256 = Exact_output.receipt_request_body_sha256 success.receipt
           }
     }
 ;;

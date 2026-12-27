@@ -6,104 +6,21 @@ open Hitl_summary_flow_prepare
 open Hitl_summary_exact_queue
 open Hitl_summary_exact_settlement
 
-let same_catalog_generation left right =
-  String.equal
-    (Exact_output.catalog_generation_fingerprint left)
-    (Exact_output.catalog_generation_fingerprint right)
-;;
-
-let same_catalog_evidence left right =
-  String.equal
-    (Exact_output.catalog_evidence_sha256 left)
-    (Exact_output.catalog_evidence_sha256 right)
-;;
-
-let same_target_identity left right =
-  String.equal
-    (Exact_output.target_identity_fingerprint left)
-    (Exact_output.target_identity_fingerprint right)
-;;
-
-let receipt_matches
-      (left : Exact_output.receipt)
-      (right : Exact_output.receipt)
-  =
-  String.equal
-    (left |> Exact_output.receipt_call_id |> Exact_output.call_id_to_string)
-    (right |> Exact_output.receipt_call_id |> Exact_output.call_id_to_string)
-  && String.equal
-       (Exact_output.receipt_plan_fingerprint left)
-       (Exact_output.receipt_plan_fingerprint right)
-  && String.equal
-       (Exact_output.receipt_request_body_sha256 left)
-       (Exact_output.receipt_request_body_sha256 right)
-  && same_catalog_generation
-       (Exact_output.receipt_catalog_generation left)
-       (Exact_output.receipt_catalog_generation right)
-  && same_catalog_evidence
-       (Exact_output.receipt_catalog_evidence left)
-       (Exact_output.receipt_catalog_evidence right)
-  && same_target_identity
-       (Exact_output.receipt_target_identity left)
-       (Exact_output.receipt_target_identity right)
-;;
-
-let success_provenance_matches (flow_success : Exact_output.flow_success) =
-  let candidate = Exact_output.flow_success_candidate flow_success in
-  let identity = candidate.visit.identity in
-  let success = Exact_output.flow_success_output flow_success in
-  let provenance = success.provenance in
-  String.equal
-    (Exact_output.call_id_to_string success.call_id)
-    (candidate.receipt
-     |> Exact_output.receipt_call_id
-     |> Exact_output.call_id_to_string)
-  && receipt_matches candidate.receipt success.receipt
-  && same_catalog_generation
-       identity.catalog_generation
-       (Exact_output.receipt_catalog_generation candidate.receipt)
-  && same_catalog_evidence
-       identity.catalog_evidence
-       (Exact_output.receipt_catalog_evidence candidate.receipt)
-  && same_target_identity
-       identity.target_identity
-       (Exact_output.receipt_target_identity candidate.receipt)
-  && same_catalog_generation
-       identity.catalog_generation
-       (Exact_output.plan_provenance_catalog_generation provenance)
-  && same_catalog_evidence
-       identity.catalog_evidence
-       (Exact_output.plan_provenance_catalog_evidence provenance)
-  && same_target_identity
-       identity.target_identity
-       (Exact_output.plan_provenance_target_identity provenance)
-;;
-
 type semantic_rejection =
   | Semantic_provenance_mismatch
   | Semantic_domain_invalid of string
 
 let validate_success (prepared : prepared_flow) flow_success =
-  if not (success_provenance_matches flow_success)
-  then Exact_output.Reject_and_advance Semantic_provenance_mismatch
-  else
-    let call_id =
-      flow_success
-      |> Exact_output.flow_success_candidate
-      |> fun candidate -> candidate.receipt
-      |> Exact_output.receipt_call_id
-      |> Exact_output.call_id_to_string
-    in
-    let success = Exact_output.flow_success_output flow_success in
-    match
-      Hitl_summary_request.parse_summary
-        ~generated_at:prepared.generated_at
-        ~model_run_id:call_id
-        success.output
-    with
-    | Error detail ->
-      Exact_output.Reject_and_advance (Semantic_domain_invalid detail)
-    | Ok summary -> Exact_output.Accept summary
+  let success = Exact_output.flow_success_output flow_success in
+  match
+    Hitl_summary_request.parse_summary
+      ~generated_at:prepared.generated_at
+      ~model_run_id:(Exact_output.call_id_to_string success.call_id)
+      success.output
+  with
+  | Error detail ->
+    Exact_output.Reject_and_advance (Semantic_domain_invalid detail)
+  | Ok summary -> Exact_output.Accept summary
 ;;
 
 let validate_cli_answer (prepared : prepared_flow) ~call_id json =

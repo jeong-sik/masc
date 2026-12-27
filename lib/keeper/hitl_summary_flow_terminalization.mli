@@ -1,7 +1,6 @@
-(** Judging what the walk over the lane's slots returned: matching the
-    receipt and provenance of an HTTP summary, validating an HTTP or CLI
-    summary, delivering a valid one, and settling the entry when no slot
-    answers or the walk stops. [Hitl_summary_worker] includes this
+(** Judging what the walk over the lane's slots returned: validating an HTTP
+    or CLI summary, delivering a valid one, and settling the entry when no
+    slot answers or the walk stops. [Hitl_summary_worker] includes this
     module. *)
 
 open Keeper_approval_queue_rules_types

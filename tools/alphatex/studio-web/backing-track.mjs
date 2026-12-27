@@ -108,7 +108,11 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     connect({ ...recording, markers: next.markers, settings: next.settings, processed }, state())
     if (from) from.pop()
     else ahead.length = 0
-    to.push(old)
+    const previous = { markers: old.markers, settings: old.settings }
+    // Moving a marker must not undo a later adjustment of the live fader.
+    if (old.volume !== next.volume) previous.volume = old.volume
+    if (old.muted !== next.muted) previous.muted = old.muted
+    to.push(previous)
     muted = next.muted
     volume.value = String(next.volume)
     if (old.muted !== muted || old.volume !== next.volume) gain()
@@ -124,6 +128,7 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     try {
       const next = { ...snapshot(), ...patch }
       next.settings = checkedSound(next.settings, recording.duration)
+      if (next.settings.solo) next.muted = false
       if (!sameFilter(recording.settings, next.settings)) {
         return task('반주 필터 적용 중', async current => {
           const processed = await filteredClip(recording.clip, next.settings)

@@ -1,30 +1,5 @@
 import assert from 'node:assert/strict'
 
-// A computed animation name also exists when its keyframes never ran.
-// Listen before the click so even a short entrance is observed in a busy tab.
-export async function chooseWithMotion(page, choose, id) {
-  const trace = await page.evaluateHandle(picture => {
-    const ended = {}
-    const observe = event => {
-      if (document.documentElement.dataset.dashboardLook !== picture || event.elapsedTime <= 0) return
-      if (event.target.matches('.ap-stage') && event.pseudoElement === '::before') ended.panorama = event.animationName
-      if (event.target.matches('.dl-vignette') && !event.pseudoElement) ended.vignette = event.animationName
-    }
-    document.addEventListener('animationend', observe)
-    return { ended, stop: () => document.removeEventListener('animationend', observe) }
-  }, id)
-  try {
-    await choose(id)
-    const complete = await page.waitForFunction(({ ended }) => Boolean(ended.panorama && ended.vignette),
-      trace, { timeout: 10_000 })
-    await complete.dispose()
-    return await trace.evaluate(({ ended }) => [ended.panorama, ended.vignette])
-  } finally {
-    await trace.evaluate(({ stop }) => stop())
-    await trace.dispose()
-  }
-}
-
 // Replacing a transition cancels its finished promise. Read the frame
 // after all current transitions on the sampled nodes have settled.
 export async function waitForColours(target) {

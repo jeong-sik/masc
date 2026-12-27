@@ -27,11 +27,18 @@ export function useWikiComparison(server: string | undefined, draft: string) {
     // queuing a comparison for every keystroke.
     let running: WikiComparisonRequest | null = null
     let waiting: WikiComparisonRequest | null = null
+    let frame: number | null = null
+    const cancelDraw = () => {
+      if (frame === null) return
+      cancelAnimationFrame(frame)
+      frame = null
+    }
     let closed = false
     const close = () => {
       if (closed) return
       closed = true
       submit.current = null
+      cancelDraw()
       worker.terminate()
     }
     const unavailable = () => {
@@ -40,6 +47,7 @@ export function useWikiComparison(server: string | undefined, draft: string) {
       setLocal(true)
     }
     const compare = (input: WikiComparisonRequest | null) => {
+      cancelDraw()
       if (running) {
         waiting = input
       } else if (input) {
@@ -65,7 +73,11 @@ export function useWikiComparison(server: string | undefined, draft: string) {
         waiting = null
         compare(next)
       } else {
-        setAnswer({ request: completed, changes: data })
+        // Only draw if this pair is still current at the next paint.
+        frame = requestAnimationFrame(() => {
+          frame = null
+          setAnswer({ request: completed, changes: data })
+        })
       }
     }
     submit.current = compare

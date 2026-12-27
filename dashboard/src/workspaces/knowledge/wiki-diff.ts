@@ -1,15 +1,52 @@
-import { diffLines } from 'diff'
+import { diffArrays, lineDiff } from 'diff'
 import type { DraftHunk } from '../../api/artifact-drafts'
 import type { LineDiffChunk } from './types'
 
-/**
- * Computes line-by-line diff between server's latest Wiki markdown and operator's
- * local draft for explicit `409 conflict_cas` reload-and-diff recovery.
- */
+function nextShared(lines: readonly string[], start: number, other: ReadonlySet<string>): number {
+  let index = start
+  let line = lines[index]
+  while (line !== undefined && !other.has(line)) {
+    index++
+    line = lines[index]
+  }
+  return index
+}
+
+// When the shared lines occur in the same order on both sides, matching
+// every occurrence is optimal. Only a reordering or different repetition
+// count requires a search for which occurrences to keep.
+function orderedChanges(server: readonly string[], draft: readonly string[]): readonly LineDiffChunk[] | null {
+  const savedLines = new Set(server)
+  const draftLines = new Set(draft)
+  const chunks: LineDiffChunk[] = []
+  let saved = 0
+  let edited = 0
+  while (saved < server.length || edited < draft.length) {
+    const left = nextShared(server, saved, draftLines)
+    const right = nextShared(draft, edited, savedLines)
+    if (server[left] !== draft[right]) return null
+    if (left > saved) chunks.push({ kind: 'removed', text: server.slice(saved, left).join('') })
+    if (right > edited) chunks.push({ kind: 'added', text: draft.slice(edited, right).join('') })
+    if (left === server.length) break
+    saved = left
+    edited = right
+    while (saved < server.length && server[saved] === draft[edited]) {
+      saved++
+      edited++
+    }
+    chunks.push({ kind: 'equal', text: server.slice(left, saved).join('') })
+  }
+  return chunks
+}
+
 export function computeMarkdownLineDiff(serverText: string, localText: string): readonly LineDiffChunk[] {
-  return diffLines(serverText, localText).map((part) => ({
+  const server = lineDiff.tokenize(serverText, {})
+  const draft = lineDiff.tokenize(localText, {})
+  const ordered = orderedChanges(server, draft)
+  if (ordered !== null) return ordered
+  return diffArrays(server, draft).map((part) => ({
     kind: part.added ? 'added' : part.removed ? 'removed' : 'equal',
-    text: part.value,
+    text: part.value.join(''),
   }))
 }
 

@@ -179,3 +179,17 @@ test("an absent close receipt releases both resources and reports incomplete usa
   assert.deepEqual(f.ends, [{ problem: null, incomplete: true }]);
   assert.ok(f.peers[0].closed && f.audioClosed);
 });
+
+test("a closed connection without final seconds retains its last reading as provisional", async () => {
+  const f = fixture();
+  const call = f.start("listener");
+  await settle();
+  const [peer] = f.peers;
+  peer.emit("session.started");
+  peer.emit("session.usage.updated", { usage: { seconds: 3 } });
+  call.stop();
+  peer.emit("session.closed", {});
+  assert.equal(f.updates.at(-1).seconds, 3);
+  assert.deepEqual(f.ends, [{ problem: null, incomplete: true }]);
+  assert.ok(peer.closed);
+});

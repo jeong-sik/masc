@@ -1955,8 +1955,17 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backend["model"], "backend")
         self.assertEqual({tool["name"] for tool in backend["tools"]}, {"radio_air", "radio_request_draft"})
         self.assertNotEqual(host["audio"], panel["audio"])
+        def permits(session, operation):
+            return operation in session["client"]["data_channel"]["allowed_client_events"]
+        self.assertTrue(permits(listener, "response.item.create"))
+        self.assertTrue(permits(host, "session.commentary.append"))
+        self.assertFalse(permits(panel, "session.commentary.append"))
         for other in (host, panel):
             self.assertEqual(other["delegation"], {"type": "client"})
+            self.assertFalse(permits(other, "response.create"))
+        for session in sessions:
+            self.assertTrue(permits(session, "session.close"))
+            self.assertFalse(permits(session, "session.update"))
         self.assertTrue(all(row["store"] is False for row in sessions))
         self.assertEqual(self.store.list_listener_requests(channel="main"), [])
 

@@ -611,14 +611,69 @@ let commit_direct_cable ~(ctx : Patchbay_drop_board.patch_context) ~(from_j : FC
 let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : string list)
     ~(subject : Patchbay_drop_board.drag_subject) ~(target : Patchbay_drop_board.snap_target)
     ~(answers : (string * Patchbay_drop_intake.intake_answer) list) : commit_outcome =
-  match Patchbay_drop_target.evaluate_target_compatibility ~ctx ~subject target with
-  | Error r -> Commit_failed (Patchbay_drop_intake.Commit_refused r)
-  | Ok () -> (
-      match (subject, target) with
-      | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_bay_gap { insert_index } ->
-          outcome_of_result
-            (Result.bind
-               (Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e) (Patchbay_port_candidate.baseline_layout ctx))
+  match (subject, target) with
+  | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_bay_gap { insert_index } ->
+      outcome_of_result
+        (Result.bind
+           (Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e) (Patchbay_port_candidate.baseline_layout ctx))
+           (fun base_layout ->
+             let next_bays =
+               apply_module_bay_drop base_layout addr (`Gap insert_index)
+             in
+             let next_mounted = add_mounted_unique ctx.Patchbay_drop_board.mounted addr in
+             Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e)
+               (BL.compute ~mounted:next_mounted ~bays:next_bays
+                  ~cables:ctx.Patchbay_drop_board.cables ())
+             |> Result.map (fun layout ->
+                    {
+                      Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
+                      utilities = ctx.Patchbay_drop_board.utilities;
+                      mounted = next_mounted;
+                      bays = next_bays;
+                      cables = ctx.Patchbay_drop_board.cables;
+                      added_cables = [];
+                      removed_cable_ids = [];
+                      focus_module = Some addr;
+                      layout;
+                    })))
+  | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_bay_slot { bay_index; slot_index } ->
+      outcome_of_result
+        (Result.bind
+           (Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e) (Patchbay_port_candidate.baseline_layout ctx))
+           (fun base_layout ->
+             let next_bays =
+               apply_module_bay_drop base_layout addr
+                 (`Slot (bay_index, slot_index))
+             in
+             let next_mounted = add_mounted_unique ctx.Patchbay_drop_board.mounted addr in
+             Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e)
+               (BL.compute ~mounted:next_mounted ~bays:next_bays
+                  ~cables:ctx.Patchbay_drop_board.cables ())
+             |> Result.map (fun layout ->
+                    {
+                      Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
+                      utilities = ctx.Patchbay_drop_board.utilities;
+                      mounted = next_mounted;
+                      bays = next_bays;
+                      cables = ctx.Patchbay_drop_board.cables;
+                      added_cables = [];
+                      removed_cable_ids = [];
+                      focus_module = Some addr;
+                      layout;
+                    })))
+  | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_bay_gap { insert_index } ->
+      outcome_of_result
+        (Result.bind (resolve_template_module ctx tpl answers)
+           (fun (addr, util_opt) ->
+             let next_utils =
+               match util_opt with
+               | None -> ctx.Patchbay_drop_board.utilities
+               | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
+             in
+             Result.bind
+               (Result.map_error
+                  (fun e -> Patchbay_drop_intake.Layout_failed e)
+                  (Patchbay_port_candidate.baseline_layout ctx))
                (fun base_layout ->
                  let next_bays =
                    apply_module_bay_drop base_layout addr (`Gap insert_index)
@@ -630,7 +685,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                  |> Result.map (fun layout ->
                         {
                           Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
-                          utilities = ctx.Patchbay_drop_board.utilities;
+                          utilities = next_utils;
                           mounted = next_mounted;
                           bays = next_bays;
                           cables = ctx.Patchbay_drop_board.cables;
@@ -638,11 +693,20 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                           removed_cable_ids = [];
                           focus_module = Some addr;
                           layout;
-                        })))
-      | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_bay_slot { bay_index; slot_index } ->
-          outcome_of_result
-            (Result.bind
-               (Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e) (Patchbay_port_candidate.baseline_layout ctx))
+                        }))))
+  | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_bay_slot { bay_index; slot_index } ->
+      outcome_of_result
+        (Result.bind (resolve_template_module ctx tpl answers)
+           (fun (addr, util_opt) ->
+             let next_utils =
+               match util_opt with
+               | None -> ctx.Patchbay_drop_board.utilities
+               | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
+             in
+             Result.bind
+               (Result.map_error
+                  (fun e -> Patchbay_drop_intake.Layout_failed e)
+                  (Patchbay_port_candidate.baseline_layout ctx))
                (fun base_layout ->
                  let next_bays =
                    apply_module_bay_drop base_layout addr
@@ -655,7 +719,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                  |> Result.map (fun layout ->
                         {
                           Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
-                          utilities = ctx.Patchbay_drop_board.utilities;
+                          utilities = next_utils;
                           mounted = next_mounted;
                           bays = next_bays;
                           cables = ctx.Patchbay_drop_board.cables;
@@ -663,219 +727,152 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                           removed_cable_ids = [];
                           focus_module = Some addr;
                           layout;
-                        })))
-      | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_bay_gap { insert_index } ->
-          outcome_of_result
-            (Result.bind (resolve_template_module ctx tpl answers)
-               (fun (addr, util_opt) ->
-                 let next_utils =
-                   match util_opt with
-                   | None -> ctx.Patchbay_drop_board.utilities
-                   | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
-                 in
-                 Result.bind
-                   (Result.map_error
-                      (fun e -> Patchbay_drop_intake.Layout_failed e)
-                      (Patchbay_port_candidate.baseline_layout ctx))
-                   (fun base_layout ->
-                     let next_bays =
-                       apply_module_bay_drop base_layout addr (`Gap insert_index)
-                     in
-                     let next_mounted = add_mounted_unique ctx.Patchbay_drop_board.mounted addr in
-                     Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e)
-                       (BL.compute ~mounted:next_mounted ~bays:next_bays
-                          ~cables:ctx.Patchbay_drop_board.cables ())
-                     |> Result.map (fun layout ->
-                            {
-                              Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
-                              utilities = next_utils;
-                              mounted = next_mounted;
-                              bays = next_bays;
-                              cables = ctx.Patchbay_drop_board.cables;
-                              added_cables = [];
-                              removed_cable_ids = [];
-                              focus_module = Some addr;
-                              layout;
-                            }))))
-      | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_bay_slot { bay_index; slot_index } ->
-          outcome_of_result
-            (Result.bind (resolve_template_module ctx tpl answers)
-               (fun (addr, util_opt) ->
-                 let next_utils =
-                   match util_opt with
-                   | None -> ctx.Patchbay_drop_board.utilities
-                   | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
-                 in
-                 Result.bind
-                   (Result.map_error
-                      (fun e -> Patchbay_drop_intake.Layout_failed e)
-                      (Patchbay_port_candidate.baseline_layout ctx))
-                   (fun base_layout ->
-                     let next_bays =
-                       apply_module_bay_drop base_layout addr
-                         (`Slot (bay_index, slot_index))
-                     in
-                     let next_mounted = add_mounted_unique ctx.Patchbay_drop_board.mounted addr in
-                     Result.map_error (fun e -> Patchbay_drop_intake.Layout_failed e)
-                       (BL.compute ~mounted:next_mounted ~bays:next_bays
-                          ~cables:ctx.Patchbay_drop_board.cables ())
-                     |> Result.map (fun layout ->
-                            {
-                              Patchbay_drop_intake.operator_authority = ctx.Patchbay_drop_board.operator_authority;
-                              utilities = next_utils;
-                              mounted = next_mounted;
-                              bays = next_bays;
-                              cables = ctx.Patchbay_drop_board.cables;
-                              added_cables = [];
-                              removed_cable_ids = [];
-                              focus_module = Some addr;
-                              layout;
-                            }))))
-      | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_cable_splice { cable_id } ->
-          commit_splice ~ctx ~asked_fields ~cable_id
-            ~require_explicit_out_port:false ~optional_in_port_default:false
-            ~resolved:(Ok (addr, ctx.Patchbay_drop_board.utilities))
-            ~answers
-      | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_cable_splice { cable_id } ->
-          let require_explicit_out_port =
-            match tpl with
-            | Patchbay_drop_board.Tpl_group | Patchbay_drop_board.Tpl_utility_switch | Patchbay_drop_board.Tpl_addon -> true
-            | Patchbay_drop_board.Tpl_keeper
-            | Patchbay_drop_board.Tpl_goal
-            | Patchbay_drop_board.Tpl_fusion
-            | Patchbay_drop_board.Tpl_board
-            | Patchbay_drop_board.Tpl_schedule
-            | Patchbay_drop_board.Tpl_tool
-            | Patchbay_drop_board.Tpl_utility_gate ->
-                false
-          in
-          let optional_in_port_default =
-            match tpl with
-            | Patchbay_drop_board.Tpl_addon -> true
-            | Patchbay_drop_board.Tpl_keeper
-            | Patchbay_drop_board.Tpl_group
-            | Patchbay_drop_board.Tpl_goal
-            | Patchbay_drop_board.Tpl_fusion
-            | Patchbay_drop_board.Tpl_board
-            | Patchbay_drop_board.Tpl_schedule
-            | Patchbay_drop_board.Tpl_tool
-            | Patchbay_drop_board.Tpl_utility_gate
-            | Patchbay_drop_board.Tpl_utility_switch ->
-                false
-          in
-          let resolved =
-            Result.map
-              (fun (a, u_opt) ->
-                let us =
-                  match u_opt with
-                  | None -> ctx.Patchbay_drop_board.utilities
-                  | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
+                        }))))
+  | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_cable_splice { cable_id } ->
+      commit_splice ~ctx ~asked_fields ~cable_id
+        ~require_explicit_out_port:false ~optional_in_port_default:false
+        ~resolved:(Ok (addr, ctx.Patchbay_drop_board.utilities))
+        ~answers
+  | Patchbay_drop_board.Drag_module_template tpl, Patchbay_drop_board.Snap_cable_splice { cable_id } ->
+      let require_explicit_out_port =
+        match tpl with
+        | Patchbay_drop_board.Tpl_group | Patchbay_drop_board.Tpl_utility_switch | Patchbay_drop_board.Tpl_addon -> true
+        | Patchbay_drop_board.Tpl_keeper
+        | Patchbay_drop_board.Tpl_goal
+        | Patchbay_drop_board.Tpl_fusion
+        | Patchbay_drop_board.Tpl_board
+        | Patchbay_drop_board.Tpl_schedule
+        | Patchbay_drop_board.Tpl_tool
+        | Patchbay_drop_board.Tpl_utility_gate ->
+            false
+      in
+      let optional_in_port_default =
+        match tpl with
+        | Patchbay_drop_board.Tpl_addon -> true
+        | Patchbay_drop_board.Tpl_keeper
+        | Patchbay_drop_board.Tpl_group
+        | Patchbay_drop_board.Tpl_goal
+        | Patchbay_drop_board.Tpl_fusion
+        | Patchbay_drop_board.Tpl_board
+        | Patchbay_drop_board.Tpl_schedule
+        | Patchbay_drop_board.Tpl_tool
+        | Patchbay_drop_board.Tpl_utility_gate
+        | Patchbay_drop_board.Tpl_utility_switch ->
+            false
+      in
+      let resolved =
+        Result.map
+          (fun (a, u_opt) ->
+            let us =
+              match u_opt with
+              | None -> ctx.Patchbay_drop_board.utilities
+              | Some u -> ctx.Patchbay_drop_board.utilities @ [ u ]
+            in
+            (a, us))
+          (resolve_template_module ctx tpl answers)
+      in
+      commit_splice ~ctx ~asked_fields ~cable_id ~require_explicit_out_port
+        ~optional_in_port_default ~resolved ~answers
+  | Patchbay_drop_board.Drag_cable_from_jack from_j, Patchbay_drop_board.Snap_in_jack to_j ->
+      outcome_of_result (commit_direct_cable ~ctx ~from_j ~to_j ~answers)
+  | ( ( Patchbay_drop_board.Drag_cable_from_jack { FC.owner = src_module; FC.port = _ }
+      | Patchbay_drop_board.Drag_cable_from_card src_module ),
+      ( Patchbay_drop_board.Snap_in_jack { FC.target = dst_module; FC.port = _ }
+      | Patchbay_drop_board.Snap_in_card dst_module ) ) ->
+      let paired =
+        let open Patchbay_drop_board in
+        match subject, target with
+        | Drag_cable_from_card src, Snap_in_card dst ->
+            Patchbay_port_candidate.paired_outputs ~ctx ~src ~dst
+        | Drag_cable_from_card _,
+          (Snap_in_jack _ | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _)
+        | (Drag_cable_from_jack _ | Drag_module_bound _ | Drag_module_template _), _ -> None
+      in
+      let resolve_src = function
+        | Patchbay_drop_board.Drag_cable_from_jack j -> Ok j
+        | Patchbay_drop_board.Drag_cable_from_card a -> (
+            let raw_opts () =
+              Patchbay_port_candidate.candidate_out_options ~place:(Patchbay_port_candidate.At_an_end_facing dst_module) ctx
+                a
+            in
+            let opts =
+              match target with
+              | Patchbay_drop_board.Snap_in_jack in_j ->
+                  Patchbay_port_candidate.filter_out_options_for_in ~cables:ctx.Patchbay_drop_board.cables a in_j
+                    (raw_opts ())
+              | Patchbay_drop_board.Snap_in_card _ ->
+                  (match paired with Some opts -> opts | None -> raw_opts ())
+              | Patchbay_drop_board.Snap_bay_gap _
+              | Patchbay_drop_board.Snap_bay_slot _
+              | Patchbay_drop_board.Snap_cable_splice _ ->
+                  raw_opts ()
+            in
+            Patchbay_port_candidate.choose_output a opts answers)
+        | Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _ ->
+            Error
+              (Patchbay_drop_intake.Commit_refused
+                 (Patchbay_drop_board.Refuse_invalid_subject_target_pair "expected cable subject"))
+      in
+      let resolve_dst from_j = function
+        | Patchbay_drop_board.Snap_in_jack j -> Ok j
+        | Patchbay_drop_board.Snap_in_card a -> (
+            match
+              Patchbay_port_candidate.candidate_in_options ~place:(Patchbay_port_candidate.At_an_end_facing src_module) ctx
+                a
+            with
+            | Patchbay_port_candidate.In_available { options; default_key; _ } -> (
+                let filtered =
+                  match subject, paired with
+                  | Patchbay_drop_board.Drag_cable_from_jack _, _
+                  | Patchbay_drop_board.Drag_cable_from_card _, Some _ ->
+                      fst
+                        (Patchbay_port_candidate.filter_in_options_for_out ~cables:ctx.Patchbay_drop_board.cables from_j a
+                           options default_key)
+                  | Patchbay_drop_board.Drag_cable_from_card _, None
+                  | Patchbay_drop_board.Drag_module_bound _, _
+                  | Patchbay_drop_board.Drag_module_template _, _ ->
+                      options
                 in
-                (a, us))
-              (resolve_template_module ctx tpl answers)
-          in
-          commit_splice ~ctx ~asked_fields ~cable_id ~require_explicit_out_port
-            ~optional_in_port_default ~resolved ~answers
-      | Patchbay_drop_board.Drag_cable_from_jack from_j, Patchbay_drop_board.Snap_in_jack to_j ->
-          outcome_of_result (commit_direct_cable ~ctx ~from_j ~to_j ~answers)
-      | ( ( Patchbay_drop_board.Drag_cable_from_jack { FC.owner = src_module; FC.port = _ }
-          | Patchbay_drop_board.Drag_cable_from_card src_module ),
-          ( Patchbay_drop_board.Snap_in_jack { FC.target = dst_module; FC.port = _ }
-          | Patchbay_drop_board.Snap_in_card dst_module ) ) ->
-          let paired =
-            let open Patchbay_drop_board in
-            match subject, target with
-            | Drag_cable_from_card src, Snap_in_card dst ->
-                Patchbay_port_candidate.paired_outputs ~ctx ~src ~dst
-            | Drag_cable_from_card _,
-              (Snap_in_jack _ | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _)
-            | (Drag_cable_from_jack _ | Drag_module_bound _ | Drag_module_template _), _ -> None
-          in
-          let resolve_src = function
-            | Patchbay_drop_board.Drag_cable_from_jack j -> Ok j
-            | Patchbay_drop_board.Drag_cable_from_card a -> (
-                let raw_opts () =
-                  Patchbay_port_candidate.candidate_out_options ~place:(Patchbay_port_candidate.At_an_end_facing dst_module) ctx
-                    a
-                in
-                let opts =
-                  match target with
-                  | Patchbay_drop_board.Snap_in_jack in_j ->
-                      Patchbay_port_candidate.filter_out_options_for_in ~cables:ctx.Patchbay_drop_board.cables a in_j
-                        (raw_opts ())
-                  | Patchbay_drop_board.Snap_in_card _ ->
-                      (match paired with Some opts -> opts | None -> raw_opts ())
-                  | Patchbay_drop_board.Snap_bay_gap _
-                  | Patchbay_drop_board.Snap_bay_slot _
-                  | Patchbay_drop_board.Snap_cable_splice _ ->
-                      raw_opts ()
-                in
-                Patchbay_port_candidate.choose_output a opts answers)
-            | Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _ ->
-                Error
-                  (Patchbay_drop_intake.Commit_refused
-                     (Patchbay_drop_board.Refuse_invalid_subject_target_pair "expected cable subject"))
-          in
-          let resolve_dst from_j = function
-            | Patchbay_drop_board.Snap_in_jack j -> Ok j
-            | Patchbay_drop_board.Snap_in_card a -> (
-                match
-                  Patchbay_port_candidate.candidate_in_options ~place:(Patchbay_port_candidate.At_an_end_facing src_module) ctx
-                    a
-                with
-                | Patchbay_port_candidate.In_available { options; default_key; _ } -> (
-                    let filtered =
-                      match subject, paired with
-                      | Patchbay_drop_board.Drag_cable_from_jack _, _
-                      | Patchbay_drop_board.Drag_cable_from_card _, Some _ ->
-                          fst
-                            (Patchbay_port_candidate.filter_in_options_for_out ~cables:ctx.Patchbay_drop_board.cables from_j a
-                               options default_key)
-                      | Patchbay_drop_board.Drag_cable_from_card _, None
-                      | Patchbay_drop_board.Drag_module_bound _, _
-                      | Patchbay_drop_board.Drag_module_template _, _ ->
-                          options
-                    in
-                    match (filtered, List.assoc_opt "in_port" answers) with
-                    | [ single ], None ->
-                        resolve_in_port_choice a ~port_key:single.Patchbay_drop_intake.key ~answers
-                    | _ :: _, (Some _ | None) ->
-                        Result.bind
-                          (Patchbay_drop_intake.get_string_answer ~required:true "in_port" answers)
-                          (fun port_key ->
-                            resolve_in_port_choice a ~port_key ~answers)
-                    | [], (Some _ | None) ->
-                        Error
-                          (Patchbay_drop_intake.Commit_refused
-                             (Patchbay_drop_board.Refuse_no_compatible_ports
-                                (FC.module_addr_to_string a))))
-                | Patchbay_port_candidate.In_output_only ->
-                    Error
-                      (Patchbay_drop_intake.Commit_refused
-                         (Patchbay_drop_board.Refuse_output_only_target
-                            (FC.module_addr_to_string a)))
-                | Patchbay_port_candidate.In_blocked_by_authority ->
-                    Error
-                      (Patchbay_drop_intake.Commit_refused
-                         (Patchbay_drop_board.Refuse_operator_authority_required
-                            (FC.module_addr_to_string a)))
-                | Patchbay_port_candidate.In_empty ->
+                match (filtered, List.assoc_opt "in_port" answers) with
+                | [ single ], None ->
+                    resolve_in_port_choice a ~port_key:single.Patchbay_drop_intake.key ~answers
+                | _ :: _, (Some _ | None) ->
+                    Result.bind
+                      (Patchbay_drop_intake.get_string_answer ~required:true "in_port" answers)
+                      (fun port_key ->
+                        resolve_in_port_choice a ~port_key ~answers)
+                | [], (Some _ | None) ->
                     Error
                       (Patchbay_drop_intake.Commit_refused
                          (Patchbay_drop_board.Refuse_no_compatible_ports
                             (FC.module_addr_to_string a))))
-            | Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _ | Patchbay_drop_board.Snap_cable_splice _ ->
+            | Patchbay_port_candidate.In_output_only ->
                 Error
                   (Patchbay_drop_intake.Commit_refused
-                     (Patchbay_drop_board.Refuse_invalid_subject_target_pair "expected cable target"))
-          in
-          outcome_of_result
-            (Result.bind (resolve_src subject) (fun from_j ->
-                 Result.bind (resolve_dst from_j target) (fun to_j ->
-                     commit_direct_cable ~ctx ~from_j ~to_j ~answers)))
-      | (Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _), (Patchbay_drop_board.Snap_in_jack _ | Patchbay_drop_board.Snap_in_card _)
-      | ( (Patchbay_drop_board.Drag_cable_from_jack _ | Patchbay_drop_board.Drag_cable_from_card _),
-          (Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _ | Patchbay_drop_board.Snap_cable_splice _) ) ->
-          Commit_failed
-            (Patchbay_drop_intake.Commit_refused
-               (Patchbay_drop_board.Refuse_invalid_subject_target_pair "incompatible drag pair")))
+                     (Patchbay_drop_board.Refuse_output_only_target
+                        (FC.module_addr_to_string a)))
+            | Patchbay_port_candidate.In_blocked_by_authority ->
+                Error
+                  (Patchbay_drop_intake.Commit_refused
+                     (Patchbay_drop_board.Refuse_operator_authority_required
+                        (FC.module_addr_to_string a)))
+            | Patchbay_port_candidate.In_empty ->
+                Error
+                  (Patchbay_drop_intake.Commit_refused
+                     (Patchbay_drop_board.Refuse_no_compatible_ports
+                        (FC.module_addr_to_string a))))
+        | Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _ | Patchbay_drop_board.Snap_cable_splice _ ->
+            Error
+              (Patchbay_drop_intake.Commit_refused
+                 (Patchbay_drop_board.Refuse_invalid_subject_target_pair "expected cable target"))
+      in
+      outcome_of_result
+        (Result.bind (resolve_src subject) (fun from_j ->
+             Result.bind (resolve_dst from_j target) (fun to_j ->
+                 commit_direct_cable ~ctx ~from_j ~to_j ~answers)))
+  | (Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _), (Patchbay_drop_board.Snap_in_jack _ | Patchbay_drop_board.Snap_in_card _)
+  | ( (Patchbay_drop_board.Drag_cable_from_jack _ | Patchbay_drop_board.Drag_cable_from_card _),
+      (Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _ | Patchbay_drop_board.Snap_cable_splice _) ) ->
+      Commit_failed
+        (Patchbay_drop_intake.Commit_refused
+           (Patchbay_drop_board.Refuse_invalid_subject_target_pair "incompatible drag pair"))

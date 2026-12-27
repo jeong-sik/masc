@@ -12,3 +12,5 @@ val commit_drop :
   ctx:Patchbay_drop_board.patch_context -> asked_fields:string list ->
   subject:Patchbay_drop_board.drag_subject -> target:Patchbay_drop_board.snap_target ->
   answers:(string * Patchbay_drop_intake.intake_answer) list -> commit_outcome
+(** For a target that takes the subject: {!Patchbay_drop.drop} has asked
+    {!Patchbay_drop_target.evaluate_target_compatibility}. *)

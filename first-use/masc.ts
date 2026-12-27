@@ -17,7 +17,8 @@ const folder = (path: string): string => { mkdirSync(path, { recursive: true, mo
 const kept = (names: readonly string[]) => Object.fromEntries(names.flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]))
 const env: Readonly<Record<string, string>> = {
   ...kept(['PATH', 'LANG', 'LC_ALL', 'DOCKER_HOST', 'LD_LIBRARY_PATH']),
-  HOME: folder(home), TMPDIR: folder(join(room, 'tmp')),
+  // No TMPDIR, as on most computers with Linux. too-long.ts tells what a long one does.
+  HOME: folder(home),
   XDG_CONFIG_HOME: folder(join(home, 'config')), XDG_CACHE_HOME: folder(join(home, 'cache')),
   XDG_DATA_HOME: folder(join(home, 'data')), XDG_STATE_HOME: folder(join(home, 'state')),
   MASC_OTEL_ENABLED: '0', MASC_KEEPER_AUTONOMOUS_ENABLED: 'true',

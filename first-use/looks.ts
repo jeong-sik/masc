@@ -92,7 +92,7 @@ export async function picture(name: string, everywhere?: { readonly ready: (page
     try {
       await page.goto('about:blank')
       await page.goto(address)
-      await everywhere.ready(page).first().waitFor()
+      await everywhere.ready(page).filter({ visible: true }).first().waitFor()
     } catch (problem) { found(`${name}: the ${look} window does not show what the wide one shows (${reason(problem)})`) }
     await settled(page)
     await page.screenshot({ path: join(pictures, `${number}-${name}-${look}.png`) })

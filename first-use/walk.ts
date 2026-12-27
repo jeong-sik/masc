@@ -17,6 +17,7 @@ import { newWorkspace, register } from './register.ts'
 import { askForAChange, askForADesign, openBoard } from './request.ts'
 import { AFTER_ALL, ASK, AT_A_PLACE, BY_HAND, CHANGE, DESIGN, FREELY, KEEPER, namedIn, ONCE_MORE, REASON, SEND_OUT } from './script.ts'
 import { takeHome } from './take-home.ts'
+import { tooLong } from './too-long.ts'
 
 const part = (name: string, what: () => Promise<void>) => tried(name, what, broken)
 process.on('unhandledRejection', problem => { say(`  X nobody waited for this: ${reason(problem)}`) })
@@ -58,6 +59,7 @@ async function theNewOne(): Promise<number> {
   return Math.max(...there)
 }
 
+await part('Chrome, and how long the path of its temporary folder may be', tooLong)
 await part('A new workspace', newWorkspace)
 const signedIn = await part('Signing in with masc dashboard', async () => {
   await me.goto(await step('masc dashboard', signInLink))
@@ -134,9 +136,11 @@ giveUp('release')
 
 /** A setting that the dashboard sends, sent by the same person. */
 async function set(path: string, data: object): Promise<void> {
-  const { csrf_token: token } = await (await me.context().request.get(`${origin}/auth/session`)).json() as { readonly csrf_token: string }
-  const answer = await me.context().request.post(`${origin}${path}`, { headers: { origin, 'x-masc-csrf-token': token }, data })
-  if (!answer.ok()) throw new Error(`${path} answers ${answer.status()}`)
+  const status = await me.evaluate(async ([to, body]) => {
+    const { csrf_token: token } = await (await fetch('/auth/session')).json() as { readonly csrf_token: string }
+    return (await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json', 'x-masc-csrf-token': token }, body })).status
+  }, [path, JSON.stringify(data)] as const)
+  if (status >= 400) throw new Error(`${path} answers ${status}`)
 }
 await part('Approvals: 「묻지 않음 (YOLO)」 for this Keeper', async () => {
   await go(`/keepers/${KEEPER}/config`)

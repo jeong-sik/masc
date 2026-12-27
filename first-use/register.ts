@@ -13,8 +13,9 @@ const LONGEST_START_MS = 60_000
 
 /** Jobs that would follow a Keeper's turn by themselves. They say nothing about this way. */
 const OFF = ['librarian_exact', 'verifier_exact', 'candle_appraiser', 'workspace_memory_curator']
-const RUNTIME = `[runtime]
+const MODELS = `[runtime]
 default = "main"
+max-context = 400000
 
 [runtime.orders.main]
 steps = [{ service = "${SERVICE}", model = "${MODEL}" }]
@@ -38,7 +39,10 @@ streaming = false
 
 [runtime.services.${SERVICE}.models.${MODEL}.capabilities]
 supports-tool-choice = true
+
 `
+/** The part of the settings that a person writes with `masc setup`. All else stays as `masc init` wrote it. */
+const THEIRS = /^\[providers\.claude-code\]$[^]*?(?=^\[runtime\.assignments\]$)/m
 
 const lastLine = (text: string) => text.trim().split('\n').at(-1) ?? ''
 
@@ -47,7 +51,9 @@ export async function newWorkspace(): Promise<void> {
   const keepers = existsSync(config('keepers')) ? readdirSync(config('keepers')).filter(name => name.endsWith('.toml')) : []
   say(`  it comes with ${keepers.length} Keepers${keepers.length ? `, which are taken out: ${keepers.join(', ')}` : ''}`)
   for (const name of keepers) rmSync(config('keepers', name))
-  write(config('runtime.toml'), RUNTIME)
+  const settings = readFileSync(config('runtime.toml'), 'utf8')
+  if (!THEIRS.test(settings)) throw new Error('the settings have no part for models where it was')
+  write(config('runtime.toml'), settings.replace(THEIRS, () => MODELS))
   write(config('sandbox-image-builds.toml'), `[images.base.docker]\nreference = "${IMAGE}"\n`)
   await start()
   await step('masc keeper-create', () => works('keeper-create', '--base-path', base, '--host', '127.0.0.1', '--port', String(port), '--name', KEEPER,
@@ -103,7 +109,8 @@ export async function register(): Promise<void> {
     await board.waitFor(soon)
   })
   say(`  ${seconds(from).padStart(8)}  「디자인 보드 열기」 is there`)
-  await picture('addons-registered', { ready: page => page.getByText('design-studio') })
+  for (const told of await me.getByTestId('runtime-addons-tab').getByText(/must be|failed|읽히지 않음/).filter({ visible: true }).allInnerTexts()) found(`the screen of the Add-on says: ${told.replaceAll('\n', ' ')}`)
+  await picture('addons-registered', { ready: page => page.getByText('Design Studio') })
   const saved = config('lane-addons')
   for (const name of existsSync(saved) ? readdirSync(saved) : []) writeFileSync(join(out, name), readFileSync(join(saved, name)))
 }

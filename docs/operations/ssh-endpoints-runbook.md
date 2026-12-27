@@ -520,6 +520,11 @@ shared paths. Keepers on one endpoint share the following resources:
   account, so it is used only on an endpoint that declares
   `private_home = true`, and only by a Keeper whose `observation_run` asks
   for it. Elsewhere the request is judged and then runs in the Effect box.
+  The Observe box needs Landlock ABI 3 (Linux 6.2) as the Effect box does,
+  because an older kernel lets `truncate` empty a file; there the shim does
+  not offer `observe`. The box keeps what files hold as it is. It does not
+  stop `chmod`, `chown`, a change of times or an extended attribute on a file
+  the account owns, and those changes stay after the run.
 
 Use one endpoint per trust domain, and when keepers must not reach each other
 at all, give each its own unix account and declare a separate endpoint per
@@ -732,7 +737,8 @@ one window:
    on.
 
 Before the switch, run the new shim's `--probe` on the endpoint.
-`effect_box` in `capabilities` means the shim found Landlock ABI 3 or later.
+`effect_box` or `observe` in `capabilities` means the shim found Landlock ABI 3
+or later.
 Before admitting Keepers, verify the endpoint account's local service
 access as described above. The probe reports kernel capability only. Verify
 own-root access after the switch with an Effect command. A Docker Desktop

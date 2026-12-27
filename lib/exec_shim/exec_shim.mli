@@ -425,20 +425,20 @@ val payload_env :
 
 (** {1 The box} *)
 
+val box_minimum_abi : int
+(** The oldest Landlock ABI any box runs on: the one that added
+    LANDLOCK_ACCESS_FS_TRUNCATE. Without it a direct truncate(2) passes a
+    ruleset that refuses writes, so one Keeper could empty another Keeper's
+    token file, and an observation any file its account may write. *)
+
 val observe_supported : unit -> bool
 (** Whether this kernel lets the shim box an Observe or Guest_local payload:
-    Landlock ABI >= 1 and seccomp filtering, read through the syscalls
-    themselves. Always [false] off Linux. *)
-
-val effect_box_minimum_abi : int
-(** [= 3]: the oldest Landlock ABI the Effect box runs on. ABI 3 added
-    LANDLOCK_ACCESS_FS_TRUNCATE; without it a direct truncate(2) passes a
-    ruleset that refuses writes, so one Keeper could empty another Keeper's
-    token file. *)
+    Landlock ABI >= {!box_minimum_abi} and seccomp filtering, read through the
+    syscalls themselves. Always [false] off Linux. *)
 
 val effect_box_supported : unit -> bool
 (** Whether this kernel lets the shim box an Effect payload: Landlock ABI >=
-    {!effect_box_minimum_abi}. The box is a Landlock ruleset alone and asks
+    {!box_minimum_abi}. The box is a Landlock ruleset alone and asks
     nothing of seccomp. Whether this host lets the shim create the ruleset is
     known when a request builds one ({!build_effect_box}). Always [false] off
     Linux. *)

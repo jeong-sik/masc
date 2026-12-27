@@ -660,34 +660,34 @@ let test_the_last_answer_names_the_model_while_the_settings_have_it () =
     (last_answer "gone.model-high" ~at:(now +. 1.))
 ;;
 
-(* A judge asks the order it names, or the default one. *)
-let judging ~name ~enabled judges =
-  let judge place order =
-    let id = Printf.sprintf "judge-%d" place in
-    Printf.sprintf
-      {|
+(* A tool call is judged by the first judge. No cable asks the second one. *)
+let judging ~name ~enabled ~asked ~not_asked =
+  Printf.sprintf
+    {|[patch]
+name = %S
+enabled = %b
+operator_authority = true
+
 [[judges]]
-id = %S
-%sinstructions = "Read it."
+id = "asked"
+order = %S
+instructions = "Read it."
+
+[[judges]]
+id = "not-asked"
+order = %S
+instructions = "Read it."
 
 [[cables]]
-id = "to-%s"
+id = "calls"
 from = "keeper:follower.out.tool_input"
 to = "keeper:follower.in.tool_run"
-judge = %S
+judge = "asked"
 |}
-      id
-      (match order with
-       | Some order -> Printf.sprintf "order = %S\n" order
-       | None -> "")
-      id
-      id
-  in
-  Printf.sprintf
-    "[patch]\nname = %S\nenabled = %b\noperator_authority = true\n%s"
     name
     enabled
-    (String.concat "" (List.mapi judge judges))
+    asked
+    not_asked
 ;;
 
 (* A panel whose one seat names an order, and whose last judge names none. *)
@@ -750,12 +750,12 @@ let test_the_patches_that_call_an_order () =
   Fs_compat.mkdir_p folder;
   let patch id text = write (Filename.concat folder (id ^ ".toml")) text in
   patch "council" deliberating;
-  patch "gone" (judging ~name:"Names one that is gone" ~enabled:true [ Some "gone"; Some "gone" ]);
-  patch "off" (judging ~name:"Turned off" ~enabled:false [ Some "backup" ]);
+  patch "gone" (judging ~name:"Names one that is gone" ~enabled:true ~asked:"gone" ~not_asked:"backup");
+  patch "off" (judging ~name:"Turned off" ~enabled:false ~asked:"backup" ~not_asked:"backup");
   patch "plain" "[patch]\nname = \"Asks no model\"\nenabled = true\n";
   check
     json
-    "those that are on and call a model, each order once"
+    "those that are on, with the orders whose models they call"
     (parsed
        {|[{"id":"council","name":"Council","orders":["backup"],"followsDefault":true},
           {"id":"gone","name":"Names one that is gone","orders":["gone"],"followsDefault":false}]|})

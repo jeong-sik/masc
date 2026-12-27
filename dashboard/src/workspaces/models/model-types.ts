@@ -171,6 +171,10 @@ export function patchesOf(settings: ModelSettings, order: string): readonly Mode
 export const patchesNaming = (settings: ModelSettings, order: string): readonly string[] =>
   settings.patches.flatMap(({ name, orders }) => (orders.includes(order) ? [name] : []))
 
+/** The patches with an order written in them that is not there. Nobody answers what they ask of it. */
+export const patchesAstray = (settings: ModelSettings): readonly ModelPatch[] =>
+  settings.patches.filter(({ orders }) => orders.some((order) => !orderNamed(settings, order)))
+
 /** Whether a turn of some Keeper comes to this order: from those on it, or from another order that has nobody ready. */
 export const isAwaited = (settings: ModelSettings, order: string): boolean =>
   settings.keepers.some((keeper) => keeper.order === order || keeper.next?.order === order)

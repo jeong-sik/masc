@@ -727,8 +727,13 @@ let patch_view (doc : Patchbay_toml.patch_doc) =
        | Input | Output -> None
        | Panel (_, model) | First_judge (_, model) | Final_judge (model, _) -> Some model.order)
   in
-  let of_judge (judge : Patchbay_judges.judge) = judge.order in
-  match List.filter_map of_seat doc.utilities @ List.map of_judge doc.judges with
+  let asked = Patchbay_tool_cables.judges_asked ~patch_id:doc.id doc.cables in
+  let of_judge (judge : Patchbay_judges.judge) =
+    if List.exists (Patchbay_first_class.equal_slug judge.id) asked
+    then Some judge.order
+    else None
+  in
+  match List.filter_map of_seat doc.utilities @ List.filter_map of_judge doc.judges with
   | [] -> None
   | _ :: _ as called when doc.enabled ->
     Some

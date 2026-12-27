@@ -2376,18 +2376,12 @@ let test_pure_multi_node_adapters () =
   | Chart.Spec.Time_series _ | Chart.Spec.Ratio_gauge _
   | Chart.Spec.Stacked_bar _ ->
       fail "expected Dual_inverted chart spec for merge velocity");
-  let caps = Presenter.default_capabilities in
   List.iter
     (fun (w, h) ->
-      match Chart.Render_mode.resolve ~avail_w:w ~avail_h:h ~caps built_vel.spec with
-      | Chart.Render_mode.Dual_mirror_chart _ -> ()
-      | Chart.Render_mode.Inline_sparkline _
-      | Chart.Render_mode.Numeric_delta_pill
-      | Chart.Render_mode.Full_area_chart _
-      | Chart.Render_mode.Half_block_gauge _ ->
-          fail
-            (Printf.sprintf
-               "expected Dual_mirror_chart at %dx%d for merge velocity" w h))
+      match Chart.mirror_layout ~w ~h with
+      | Chart.Mirror _ -> ()
+      | Chart.Lines _ | Chart.Numbers ->
+          fail (Printf.sprintf "expected two plots at %dx%d for merge velocity" w h))
     [ (36, 6); (80, 7) ];
 
   (* World graph preserves legacy & unknown stages without coercing to World_working *)

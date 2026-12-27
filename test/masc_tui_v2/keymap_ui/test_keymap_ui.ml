@@ -564,76 +564,79 @@ let sample_ts_spec () =
       Chart.Spec.Time_series
         {
           series;
-          scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+          scale = Chart.Scale.Rounded;
           window = Chart.Time_window.Last_24h;
         };
     hotkey_hint = Some "[w] 24h";
   }
 
 let test_chart_degradation_and_tiers () =
-  let spec = sample_ts_spec () in
   let braille_caps = Presenter.default_capabilities in
   let block_caps = { braille_caps with braille_safe = false; unicode_blocks = true } in
   let ascii_caps = { braille_caps with braille_safe = false; unicode_blocks = false } in
-  (* 5 exact geometry checks *)
-  (match Chart.Render_mode.resolve ~avail_w:140 ~avail_h:12 ~caps:braille_caps spec with
-   | Chart.Render_mode.Full_area_chart { glyphs = Braille_2x4; show_y_axis = true; show_x_ticks = true; _ } -> ()
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Dual_mirror_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _
-   | Chart.Render_mode.Numeric_delta_pill ->
-       Alcotest.fail "140x12 should resolve Full_area_chart Braille_2x4 with axes");
-  (match Chart.Render_mode.resolve ~avail_w:90 ~avail_h:6 ~caps:braille_caps spec with
-   | Chart.Render_mode.Full_area_chart { glyphs = Braille_2x4; show_y_axis = true; show_x_ticks = true; _ } -> ()
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Dual_mirror_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _
-   | Chart.Render_mode.Numeric_delta_pill ->
-       Alcotest.fail "90x6 should resolve Full_area_chart Braille_2x4");
-  (match Chart.Render_mode.resolve ~avail_w:60 ~avail_h:3 ~caps:braille_caps spec with
-   | Chart.Render_mode.Full_area_chart { glyphs = Braille_2x4; show_x_ticks = false; _ } -> ()
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Dual_mirror_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _
-   | Chart.Render_mode.Numeric_delta_pill ->
-       Alcotest.fail "60x3 should resolve compact Full_area_chart without x-ticks");
-  (match Chart.Render_mode.resolve ~avail_w:24 ~avail_h:2 ~caps:braille_caps spec with
-   | Chart.Render_mode.Inline_sparkline { glyphs = Spark_eighth_block; _ } -> ()
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Dual_mirror_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _
-   | Chart.Render_mode.Numeric_delta_pill ->
-       Alcotest.fail "24x2 should resolve Inline_sparkline");
-  (match Chart.Render_mode.resolve ~avail_w:10 ~avail_h:1 ~caps:braille_caps spec with
-   | Chart.Render_mode.Numeric_delta_pill -> ()
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Dual_mirror_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _ ->
-       Alcotest.fail "10x1 should resolve Numeric_delta_pill");
-  (* Glyph tier fallback *)
-  Alcotest.(check bool) "Braille_2x4" true
-    (Chart.Render_mode.equal_glyph_tier Braille_2x4
-       (Chart.Render_mode.select_glyph_tier ~caps:braille_caps));
-  Alcotest.(check bool) "Block_vertical" true
-    (Chart.Render_mode.equal_glyph_tier Block_vertical
-       (Chart.Render_mode.select_glyph_tier ~caps:block_caps));
-  Alcotest.(check bool) "Ascii_tty" true
-    (Chart.Render_mode.equal_glyph_tier Ascii_tty
-       (Chart.Render_mode.select_glyph_tier ~caps:ascii_caps));
+  let check_layout ~w ~h expected =
+    Alcotest.(check bool)
+      (Printf.sprintf "%dx%d" w h)
+      true
+      (Chart.time_series_layout ~w ~h = expected)
+  in
+  check_layout ~w:140 ~h:12
+    (Chart.Area { cols = 132; rows = 10; axis = true; ticks = true });
+  check_layout ~w:90 ~h:6 (Chart.Area { cols = 82; rows = 4; axis = true; ticks = true });
+  check_layout ~w:60 ~h:3 (Chart.Area { cols = 52; rows = 2; axis = true; ticks = false });
+  check_layout ~w:24 ~h:2 (Chart.Line { cols = 12 });
+  check_layout ~w:10 ~h:1 Chart.Number;
+  (* What is on the screen at each size, and with each kind of glyph *)
+  let spec = sample_ts_spec () in
+  let drawn ?(caps = braille_caps) ~w ~h () =
+    let grid = Cell_grid.create ~cols:w ~rows:h in
+    let rows =
+      Chart.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w ~h) ~theme:Theme.default ~caps
+        ~lang:Say.Lang_en spec
+    in
+    let glyphs =
+      List.concat_map
+        (fun y -> List.init w (fun x -> (Cell_grid.get grid ~x ~y).glyph))
+        (List.init h Fun.id)
+    in
+    (rows, glyphs)
+  in
+  let shows glyph glyphs = List.exists glyph glyphs in
+  let braille = function
+    | Cell_grid.Braille _ -> true
+    | Cell_grid.Empty | Cell_grid.Ascii _ | Cell_grid.Utf8 _ | Cell_grid.Continuation ->
+        false
+  in
+  let block = function
+    | Cell_grid.Utf8 text -> String.equal text "█"
+    | Cell_grid.Empty | Cell_grid.Ascii _ | Cell_grid.Braille _ | Cell_grid.Continuation ->
+        false
+  in
+  let hash = function
+    | Cell_grid.Ascii c -> Char.equal c '#'
+    | Cell_grid.Empty | Cell_grid.Utf8 _ | Cell_grid.Braille _ | Cell_grid.Continuation ->
+        false
+  in
+  let rows, glyphs = drawn ~w:90 ~h:6 () in
+  Alcotest.(check int) "a plot takes the whole room" 6 rows;
+  Alcotest.(check bool) "dots" true (shows braille glyphs);
+  let _, glyphs = drawn ~caps:block_caps ~w:90 ~h:6 () in
+  Alcotest.(check (pair bool bool)) "blocks and no dots" (true, false)
+    (shows block glyphs, shows braille glyphs);
+  let _, glyphs = drawn ~caps:ascii_caps ~w:90 ~h:6 () in
+  Alcotest.(check (triple bool bool bool)) "letters only" (true, false, false)
+    (shows hash glyphs, shows block glyphs, shows braille glyphs);
+  let rows, _ = drawn ~w:10 ~h:4 () in
+  Alcotest.(check int) "a number takes one row" 1 rows;
   (* Unread and Absent NEVER plotted as 0 *)
   Alcotest.(check int) "Unread -> 0 dots (blank)" 0
-    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:100.0 Chart.Series.Unread);
+    (Chart.Series.dot_level ~dots:16 ~ceiling:100.0 Chart.Series.Unread);
   Alcotest.(check int) "Absent -> 0 dots (blank)" 0
-    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:100.0 Chart.Series.Absent);
+    (Chart.Series.dot_level ~dots:16 ~ceiling:100.0 Chart.Series.Absent);
   Alcotest.(check int) "Zero -> 1 dot (baseline)" 1
-    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:100.0 Chart.Series.Zero);
+    (Chart.Series.dot_level ~dots:16 ~ceiling:100.0 Chart.Series.Zero);
   Alcotest.(check bool) "tiny positive Value >= 2 dots (above baseline)" true
-    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:1000.0 (Chart.Series.Value 0.1) >= 2)
+    (Chart.Series.dot_level ~dots:16 ~ceiling:1000.0 (Chart.Series.Value 0.1) >= 2)
 
 (* Embeds the server found are drawn from its list, never from code. *)
 let test_markdown_embeds () =

@@ -1076,7 +1076,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
                         avg = avg_obs;
                         delta_pct = None;
                       };
-                    scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                    scale = Chart.Scale.Rounded;
                     window = Chart.Time_window.Last_24h;
                   };
               hotkey_hint = None;

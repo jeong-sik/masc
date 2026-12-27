@@ -81,7 +81,6 @@ let draw ~table_focused ~grid ~cache ~observed_at
       in
       let content = H.pad_content ~bp inner in
       if not (Rect.is_empty content) then begin
-        let cur, peak, avg = Chart.Series.stats ~observed_at samples in
         let spec : Chart.Spec.t =
           {
             title;
@@ -90,17 +89,8 @@ let draw ~table_focused ~grid ~cache ~observed_at
               Chart.Spec.Time_series
                 {
                   series =
-                    {
-                      label = title;
-                      unit;
-                      gradient;
-                      samples;
-                      current = cur;
-                      peak;
-                      avg;
-                      delta_pct = None;
-                    };
-                  scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                    Chart.Series.measured ~observed_at ~label:title ~unit ~gradient samples;
+                  scale = Chart.Scale.Rounded;
                   window = chart_win;
                 };
           }

@@ -75,7 +75,9 @@ test('unmeasurable contrast values and check errors are never reported as pass',
     assert.ok(result.status === 'unmeasurable' || result.status === 'error', `${result.say} had status ${result.status}`)
     assert.equal(isA11yPass(result), false)
   }
-  // Zero-denominator Share ([0, 0]) in house bounds must never pass verdictOf.
+  // Unmeasurable contrast reading ([0, 1], valid for Rocq whole >= 1) and defensive zero-denominator ([0, 0]) both fail verdictOf.
+  assert.equal(verdictOf({ low: [45, 10] }, [{ value: [0, 1], say: 'contrast unmeasurable' }]).kind, 'broken')
+  assert.equal(verdictOf({ low: [3, 1] }, [{ value: [0, 1], say: 'contrast unmeasurable' }]).kind, 'broken')
   assert.equal(verdictOf({ low: [45, 10] }, [{ value: [0, 0], say: 'contrast unmeasurable' }]).kind, 'broken')
 })
 

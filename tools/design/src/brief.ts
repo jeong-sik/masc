@@ -30,7 +30,8 @@ const EMAIL_RE = /(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![
 // International (+CC ...), Korean landline/mobile/VoIP (02/010/031/070...), Korean 8-digit (1588-1234), and US/CA 3-3-4.
 // Deliberately excludes ISO dates like 2026-12-27 (4-2-2) and clock times like 09:00-18:00.
 const PHONE_RE = /(?:\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,4})|(?<!\d)(?:\(?0(?:2|[13-9]\d)\)?[\s.-]?\d{3,4}[\s.-]\d{4}|1[568]\d{2}-\d{4}|\(\d{3}\)\s*\d{3}[\s.-]\d{4}|\d{3}-\d{3}-\d{4})(?!\d)/g
-const PREFIX_PRICE_RE = /[₩$€¥]\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?:\s*원)?/g
+const WON_PREFIX_RE = /₩\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:만\s*|천\s*)?원)?/g
+const FOREIGN_PRICE_RE = /[$€¥]\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?/g
 const SUFFIX_WON_RE = /(?<![\d,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:만\s*|천\s*)?원/g
 
 const TRAILING_PUNCT = /[.,;:!?)'"\]》」』”’]+$/
@@ -64,17 +65,17 @@ function normalizePhone(raw: string): string | undefined {
 function normalizePrice(raw: string): string | undefined {
   const trimmed = raw.trim()
   let currency: 'KRW' | 'USD' | 'EUR' | 'JPY'
-  if (trimmed.startsWith('₩') || trimmed.endsWith('원')) currency = 'KRW'
-  else if (trimmed.startsWith('$')) currency = 'USD'
+  if (trimmed.startsWith('$')) currency = 'USD'
   else if (trimmed.startsWith('€')) currency = 'EUR'
   else if (trimmed.startsWith('¥')) currency = 'JPY'
+  else if (trimmed.startsWith('₩') || trimmed.endsWith('원')) currency = 'KRW'
   else return undefined
 
   const numMatch = /(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?/.exec(trimmed)
   if (!numMatch) return undefined
   const base = Number.parseFloat(numMatch[0].replaceAll(',', ''))
   if (!Number.isFinite(base)) return undefined
-  const mult = trimmed.includes('만') ? 10_000 : trimmed.includes('천') ? 1_000 : 1
+  const mult = currency === 'KRW' ? (trimmed.includes('만') ? 10_000 : trimmed.includes('천') ? 1_000 : 1) : 1
   const amount = Number((base * mult).toFixed(2))
   return `price:${currency}:${amount}`
 }
@@ -107,7 +108,7 @@ export function extractFactualTokens(text: string, at?: string): readonly BriefT
     tokens.push({ kind: 'phone', raw, key, ...place })
   }
 
-  for (const re of [PREFIX_PRICE_RE, SUFFIX_WON_RE]) {
+  for (const re of [WON_PREFIX_RE, FOREIGN_PRICE_RE, SUFFIX_WON_RE]) {
     for (const m of text.matchAll(re)) {
       const start = m.index, raw = m[0].trim(), end = start + m[0].length
       if (overlaps(spans, start, end)) continue

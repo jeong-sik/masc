@@ -8,19 +8,25 @@ import { checkBriefFidelity, extractFactualTokens } from '../src/brief.ts'
 import { meantIn } from '../src/eyes/meant.ts'
 
 const BRIEF = `동네 빵집 느린빵 첫 화면.
-사워도우 12,000원, 치아바타 1.5만원, 커피 $4.50, 선물세트 €28, 말차라떼 ¥680.
+사워도우 12,000원, 치아바타 1.5만원, 바게트 5,000원, 커피 $4.50, 선물세트 €28, 말차라떼 ¥680.
 예약 문의: hello@slowbread.kr, 전화 010-1234-5678, 가게 02-345-6789, 안내 https://slowbread.kr/`
 
 test('matched URLs, emails, phone numbers and currency prices pass across formatting variants', () => {
   const html = `<main>
     <h1>느린빵</h1>
-    <p data-design-mark="e1">사워도우 <b>₩12,000</b> · 치아바타 <b>15,000</b><span>원</span></p>
+    <p data-design-mark="e1">사워도우 <b>₩12,000</b> · 치아바타 <b>₩1.5만원</b> · 바게트 <b>₩5천원</b> · <b>15,000</b><span>원</span></p>
     <p data-design-mark="e2">커피 $4.5 · 선물세트 €28.00 · 말차라떼 ¥680</p>
     <p data-design-mark="e3">문의 HELLO@slowbread.kr · +82-10-1234-5678 · (02) 345-6789</p>
     <p data-design-mark="e4">웹사이트 https://slowbread.kr</p>
     <p data-design-mark="e5">영업일 2026-12-27 오전 09:00-18:00</p>
   </main>`
   assert.deepEqual(checkBriefFidelity(html, BRIEF), [])
+
+  // Foreign currency prefixes do not absorb trailing 원 into KRW, and ₩ with 만원/천원 stays KRW.
+  assert.deepEqual(
+    extractFactualTokens('₩1.5만원 ₩5천원 $10원').map(t => [t.raw, t.key]),
+    [['₩1.5만원', 'price:KRW:15000'], ['₩5천원', 'price:KRW:5000'], ['$10', 'price:USD:10']],
+  )
 })
 
 test('invented URLs, emails, phone numbers and prices not in brief are flagged deterministically', () => {
@@ -47,6 +53,7 @@ test('invented URLs, emails, phone numbers and prices not in brief are flagged d
 
 test('data-meant="brief: ..." exempts intentional placeholders while still checking unmarked siblings', () => {
   assert.deepEqual(meantIn('brief: sample price until menu is final'), { kinds: ['brief'], why: 'sample price until menu is final' })
+  assert.equal(meantIn('a11y: unsupported kind'), undefined)
 
   const html = `<main>
     <section data-meant="brief: placeholder pricing until confirmed">

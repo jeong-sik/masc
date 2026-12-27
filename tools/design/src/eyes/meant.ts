@@ -3,7 +3,7 @@
 import { type Check, CHECKS } from './checks.ts'
 
 const KINDS = new Map(CHECKS.map(({ check, kind }) => [check, kind]))
-const KNOWN = new Set<string>([...KINDS.values(), 'brief', 'a11y'])
+const KNOWN = new Set<string>([...KINDS.values(), 'brief'])
 
 /** The kinds that a text names, and why. Undefined where it names none that there is, or no reason. */
 export function meantIn(text: string): { readonly kinds: readonly string[]; readonly why: string } | undefined {

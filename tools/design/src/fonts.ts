@@ -47,6 +47,8 @@ export interface CustomFontAsset {
 export interface CustomFontReport {
   readonly family: string
   readonly status: FontLoadStatus
+  /** True when the custom font covered at least one requested letter; false when 0 letters matched (e.g. Latin-only font on Hangul-only text). */
+  readonly covered?: boolean
   readonly detail?: string
   readonly missingHangul?: string
 }
@@ -122,9 +124,13 @@ export function mergeCustomReport(before: CustomFontReport | undefined, next: Cu
   if (!before) return next
   const missingHangul = [...new Set([...(before.missingHangul ?? ''), ...(next.missingHangul ?? '')])].join('')
   const winner = STATUS_RANK[next.status] >= STATUS_RANK[before.status] ? next : before
+  const covered = before.covered !== undefined || next.covered !== undefined
+    ? Boolean(before.covered || next.covered)
+    : undefined
   return {
     family: winner.family,
     status: winner.status,
+    ...(covered === undefined ? {} : { covered }),
     ...(winner.detail === undefined ? {} : { detail: winner.detail }),
     ...(missingHangul ? { missingHangul } : {}),
   }
@@ -245,6 +251,7 @@ export function withCustomFonts(
           }
           cuts.push(prepared.cut)
           const stillMissing = left.filter(letter => prepared.lacks.has(letter))
+          const covered = stillMissing.length < left.length
           const missingHangul = stillMissing.filter(letter => HANGUL.test(letter)).join('')
           left = stillMissing
           if (missingHangul) {
@@ -252,11 +259,12 @@ export function withCustomFonts(
             recordCustom({
               family: chosen.asset.family,
               status: 'partial_hangul_fallback',
+              covered,
               missingHangul,
               detail: `missing Hangul glyphs: ${[...missingHangul].join(', ')}`,
             })
           } else {
-            recordCustom({ family: chosen.asset.family, status: 'loaded' })
+            recordCustom({ family: chosen.asset.family, status: 'loaded', covered })
           }
         } else {
           const delegated = await base.wear({ ...used, stack: [name], letters: left.join('') }, letters, axes, over)

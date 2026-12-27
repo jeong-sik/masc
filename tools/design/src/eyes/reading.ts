@@ -139,8 +139,10 @@ export function measureWords(sight: Sight, note: Notes): void {
     const l = most(same.map(s => s.l), room), have = reads(l), check = isLarge(l) ? 'contrast.large' : 'contrast'
     const apcaCheck = evaluateApca({ textHex: l.shows, backgroundHex: l.under, sizePx: l.size, weight: l.weight, at: at(l) })
     // Unmeasurable contrast must never be reported as a passing WCAG reading.
+    // Emit [0, 1] (fits Rocq whole >= 1, impossible for real [1, 21] ratios) so
+    // both TS verdictOf and OCaml/Rocq Design_records_laws.held report Broken.
     if (!Number.isFinite(have)) {
-      note(check, [0, 0], `contrast unmeasurable: ${l.shows} on ${l.under}, "${l.text}" at ${at(l)}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by, apcaCheck)
+      note(check, [0, 1], `contrast unmeasurable: ${l.shows} on ${l.under}, "${l.text}" at ${at(l)}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by, apcaCheck)
       continue
     }
     const others = same.flatMap(s => s.all).filter(one => reads(one) < boundOf(check)).length - 1, more = others > 0 ? ` and ${others} more lines` : ''

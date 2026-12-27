@@ -117,7 +117,7 @@ test('valid custom WOFF2 font with Hangul+Latin resolves ahead of Google Fonts a
   assert.ok(worn.cuts[0]!.data.equals(woff2), 'valid WOFF2 bytes are preserved untouched')
   assert.match(face(worn.cuts[0]!), /format\("woff2"\)/)
   assert.deepEqual(worn.lacking, [])
-  assert.deepEqual(worn.custom, [{ family: 'Pretendard', status: 'loaded' }])
+  assert.deepEqual(worn.custom, [{ family: 'Pretendard', status: 'loaded', covered: true }])
 
   const usage = classifyCustomFontUsage('Pretendard', ['Pretendard'], worn.custom![0]!)
   assert.deepEqual(usage, { status: 'loaded', drew: 'Pretendard', used: ['Pretendard'] })
@@ -136,7 +136,7 @@ test('custom font overrides a Google Fonts family of the same name first', async
   assert.equal(googleCalls, 0)
   assert.equal(worn.unfetched.length, 0)
   assert.equal(worn.cuts[0]!.weight, '500')
-  assert.deepEqual(worn.custom, [{ family: 'Noto Sans KR', status: 'loaded' }])
+  assert.deepEqual(worn.custom, [{ family: 'Noto Sans KR', status: 'loaded', covered: true }])
 })
 
 test('valid TTF and OTF custom fonts run subsetting and expose release whole fonts', async () => {
@@ -162,7 +162,7 @@ test('valid TTF and OTF custom fonts run subsetting and expose release whole fon
   assert.equal(wornBold.cuts[0]!.format, 'otf')
   assert.equal(wornBold.cuts[0]!.weight, '700')
   assert.match(face(wornBold.cuts[0]!), /format\("opentype"\)/)
-  assert.deepEqual(wornBold.custom, [{ family: 'SUIT', status: 'loaded' }])
+  assert.deepEqual(wornBold.custom, [{ family: 'SUIT', status: 'loaded', covered: true }])
 
   const wholeFonts = withCustomWhole({ whole: async () => undefined }, assets)
   const packed = await wholeFonts.whole('SUIT', { weight: '700', italic: false })
@@ -200,6 +200,23 @@ test('missing Hangul glyphs report partial_hangul_fallback and delegate remainin
   assert.equal(usage.status, 'partial_hangul_fallback')
   assert.equal(usage.drew, 'BrandLatin')
   assert.deepEqual(usage.used, ['BrandLatin', 'Noto Sans KR'])
+
+  // Hangul-only text styled with a valid Latin-only custom font covers 0 letters,
+  // so Chromium reports only the fallback family. Must remain partial_hangul_fallback, not corrupt.
+  const hangulOnly = await store.wear({ stack: ['BrandLatin', 'Noto Sans KR'], weight: 400, italic: false, letters: '느린빵' }, new Set([...'느린빵']), [])
+  assert.equal(hangulOnly.custom?.[0]?.status, 'partial_hangul_fallback')
+  assert.equal(hangulOnly.custom?.[0]?.covered, false)
+  const hangulOnlyUsage = classifyCustomFontUsage('BrandLatin', ['Noto Sans KR'], hangulOnly.custom![0]!)
+  assert.equal(hangulOnlyUsage.status, 'partial_hangul_fallback')
+  assert.equal(hangulOnlyUsage.drew, 'Noto Sans KR')
+  assert.deepEqual(hangulOnlyUsage.used, ['Noto Sans KR'])
+
+  // By contrast, when the custom font DID cover Latin letters (covered: true) yet the browser
+  // drew everything in a fallback family, classify as corrupt load failure.
+  const rejectedMixed = classifyCustomFontUsage('BrandLatin', ['DejaVu Sans'], worn.custom![0]!)
+  assert.equal(rejectedMixed.status, 'corrupt')
+  assert.equal(rejectedMixed.drew, 'DejaVu Sans')
+  assert.deepEqual(rejectedMixed.used, ['DejaVu Sans'])
 })
 
 test('corrupt font bytes report corrupt status (distinct from partial_hangul_fallback) and fall back completely', async () => {

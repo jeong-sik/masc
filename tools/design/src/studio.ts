@@ -117,12 +117,23 @@ export function classifyCustomFontUsage(
     }
   }
   if (own === undefined) {
+    // A valid Latin-only custom font on Hangul-only text covers 0 letters, so
+    // Chromium renders exclusively with the fallback family. Keep this distinct
+    // from corrupt font load failure.
+    if (report.status === 'partial_hangul_fallback' && report.covered === false && drew.length > 0) {
+      return {
+        status: 'partial_hangul_fallback',
+        drew: drew[0]!,
+        used: drew,
+        ...(report.detail === undefined ? {} : { detail: report.detail }),
+      }
+    }
     const fallback = drew[0]
     return {
       status: 'corrupt',
       drew: fallback ?? '',
       used: drew,
-      detail: report.detail ?? (fallback ? `browser did not use "${asked}" and fell back to "${fallback}"` : `browser did not render with "${asked}"`),
+      detail: fallback ? `browser did not use "${asked}" and fell back to "${fallback}"` : (report.detail ?? `browser did not render with "${asked}"`),
     }
   }
   if (report.status === 'partial_hangul_fallback') {
@@ -284,12 +295,23 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           const apcaSeen = new Map<string, A11yCheck>()
           for (const one of all) {
             for (const m of one.measured) {
-              if (!m.apca) continue
+              if (!m.apca || m.meant !== undefined) continue
               const key = `${m.apca.id}|${m.apca.at ?? ''}|${m.apca.status}|${m.apca.measured ?? ''}`
               if (!apcaSeen.has(key)) apcaSeen.set(key, m.apca)
             }
           }
-          const semantic = !specimen && shown[0] ? evaluateSemanticA11y(shown[0].seen.facts.a11y) : []
+          const semanticSeen = new Map<string, A11yCheck>()
+          const failedSemanticIds = new Set<string>()
+          if (!specimen) {
+            for (const one of all) {
+              for (const check of evaluateSemanticA11y(one.facts.a11y)) {
+                if (check.status !== 'pass') failedSemanticIds.add(check.id)
+                const key = `${check.id}|${check.at ?? ''}|${check.status}|${check.measured ?? ''}|${check.say}`
+                if (!semanticSeen.has(key)) semanticSeen.set(key, check)
+              }
+            }
+          }
+          const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
           const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
           const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
           return {

@@ -81,6 +81,21 @@ let minimal_webp_vp8x ~width ~height =
   Buffer.contents buf
 ;;
 
+(* A box of an MP4: its size, its name, what is in it. *)
+let mp4_box name contents =
+  let size = Bytes.create 4 in
+  Bytes.set_int32_be size 0 (Int32.of_int (8 + String.length contents));
+  String.concat "" [ Bytes.to_string size; name; contents ]
+;;
+
+(* An MP4 with one track, under a brand that can hold sound alone. *)
+let isom_mp4 ~handler =
+  mp4_box "ftyp" "isom\x00\x00\x02\x00isom"
+  ^ mp4_box
+      "moov"
+      (mp4_box "trak" (mp4_box "mdia" (mp4_box "hdlr" (String.make 8 '\x00' ^ handler))))
+;;
+
 let minimal_pdf = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 let minimal_wav = "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00"
 let minimal_ogg = "OggS\x00\x02\x00\x00\x00\x00"
@@ -89,9 +104,9 @@ let minimal_mp3_id3 = "ID3\x03\x00\x00\x00\x00\x00\x00frame"
 let minimal_mp3_sync = "\xff\xfb\x90\x00audio-frame"
 let utf16le_bom_spaces = "\xff\xfe \x00h\x00i\x00"
 let minimal_m4a = "\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
-let minimal_mp4_isom_audio = "\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x00\x18hdlr\x00\x00\x00\x00\x00\x00\x00\x00soun"
+let minimal_mp4_isom_audio = isom_mp4 ~handler:"soun"
 let minimal_m4v_video = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom"
-let minimal_mp4_isom_with_vide = "\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x00\x18hdlr\x00\x00\x00\x00\x00\x00\x00\x00vide"
+let minimal_mp4_isom_with_vide = isom_mp4 ~handler:"vide"
 let minimal_qt_mov = "\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  "
 let minimal_audio_webm = "\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm\x83\x81\x02A_OPUS"
 let minimal_video_webm_vp9 = "\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webmV_VP9"
@@ -1005,6 +1020,64 @@ let test_webp_still_frame_fallback () =
     ~dimensions:(6, 4) ~raw_bytes:offset_animated_webp
 ;;
 
+(* A converter reads what a Keeper sent and writes where it is told. In the
+   temporary folder that every program shares, a command of a Keeper could put
+   a link under either name. The stand-in writes down the files it is given. *)
+let test_converters_work_in_a_folder_of_our_own () =
+  Eio_main.run @@ fun env ->
+  Process_eio.init ~cwd_default:env#cwd ~proc_mgr:env#process_mgr ~clock:env#clock;
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  with_temp_base_path @@ fun base_path ->
+  let bin = Filename.concat base_path "bin" in
+  let given = Filename.concat base_path "given" in
+  let made = Filename.concat base_path "made.png" in
+  Unix.mkdir bin 0o700;
+  Fs_compat.save_file made (make_png ~width:16 ~height:12 ~seed:3);
+  List.iter
+    (fun name ->
+      let program = Filename.concat bin name in
+      Fs_compat.save_file program
+        (String.concat "\n"
+           [ "#!/bin/sh"
+           ; "for last in \"$@\"; do"
+           ; "  case $last in /*) printf '%s\\n' \"$last\" >> " ^ Filename.quote given ^ " ;; esac"
+           ; "done"
+           ; "exec /bin/cp " ^ Filename.quote made ^ " \"$last\""
+           ; ""
+           ]);
+      Unix.chmod program 0o700)
+    [ "sips"; "ffmpeg" ];
+  let previous_path = Option.value (Sys.getenv_opt "PATH") ~default:"" in
+  Unix.putenv "PATH" bin;
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" previous_path) @@ fun () ->
+  let own = Runtime_process_folder.temp_dir () ^ Filename.dir_sep in
+  let check_files label = function
+    | Error err -> Alcotest.failf "%s: %s" label (A.derivative_error_to_string err)
+    | Ok _ ->
+      (match In_channel.with_open_bin given In_channel.input_lines with
+       | [ in_file; out_file ] ->
+         List.iter
+           (fun path ->
+             Alcotest.(check bool) (label ^ ": " ^ path) true (String.starts_with ~prefix:own path))
+           [ in_file; out_file ]
+       | paths -> Alcotest.failf "%s was given: %s" label (String.concat ", " paths));
+      Sys.remove given
+  in
+  let png = make_png ~width:240 ~height:180 ~seed:99 in
+  let store = A.create ~base_path in
+  let video =
+    A.put ~declared_mime:"video/x-m4v" ~origin:A.User_upload ~created_by:"u" ~retention:A.Durable
+      store ~bytes:minimal_m4v_video
+    |> Result.get_ok
+  in
+  check_files "a picture" (A.private_png_thumbnail ~max_px:160 ~bytes:png ());
+  check_files "a video's poster"
+    (A.get_video_poster ~max_px:160 store ~meta:video ~raw_bytes:minimal_m4v_video);
+  check_files "a page of a document"
+    (A.resize_png_to_cache_path ~max_px:160 store
+       ~cache_path:(Filename.concat (A.root_dir store) "page.png") ~png_bytes:png)
+;;
+
 let test_derivatives () =
   with_temp_base_path (fun base_path ->
     let store = A.create ~base_path in
@@ -1719,6 +1792,7 @@ let () =
         ; Alcotest.test_case "put_opaque binary preservation and fail-closed pin scan" `Quick test_put_opaque_and_fail_closed_pins
         ; Alcotest.test_case "reference scan keeps only boundary-checked att ids" `Quick test_reference_scan_boundaries
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
+        ; Alcotest.test_case "converters work in a folder of our own" `Quick test_converters_work_in_a_folder_of_our_own
         ; Alcotest.test_case "GIF still preview fallback preserves its canvas" `Quick test_gif_still_frame_fallback
         ; Alcotest.test_case "WebP still preview fallback preserves its canvas" `Quick test_webp_still_frame_fallback
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster

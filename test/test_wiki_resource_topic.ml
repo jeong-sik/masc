@@ -824,7 +824,8 @@ let read_file_raw path =
 
 let put_blob dir bytes =
   let store = Tool_blob_store.create ~base_path:dir in
-  (Tool_blob_store.put_durable store ~bytes ~mime:"application/octet-stream").Tool_output.sha256
+  Agent_core_sha256.to_hex
+    (Tool_blob_store.put_durable store ~bytes ~mime:"application/octet-stream").Tool_output.sha256
 ;;
 
 let make_large_markdown ~marker =

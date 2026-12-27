@@ -543,17 +543,6 @@ let test_p2_grouped_top_header_row0_restoration () =
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
       keepers = List.init 12 mk_eff;
-      fleet =
-        {
-          turns_total = 120;
-          calls_per_turn = 1.0;
-          tool_s_per_turn = 0.5;
-          output_tokens_per_turn = 100.0;
-          input_tokens_per_turn = 1000.0;
-          cost_usd_per_turn = 1.0;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:t0 50.0;
-        };
       velocity = [];
     }
   in
@@ -735,6 +724,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       priority = 1;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -1529,7 +1519,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (m_wp_a.work.verifications = Observed.unreported
      && not (List.exists (function
           | Cmd.Http_post { req = Cmd.Post_verification_verdict _; _ } -> true
-          | _ -> false) (Cmd.flatten cmds)));
+          | _ -> false) cmds));
 
   (* #18d: Tools_keeper_skills pane 0 preserves scroll_offset when pane 1 skills is empty *)
   let tools_owner = sample_keeper "alpha" in

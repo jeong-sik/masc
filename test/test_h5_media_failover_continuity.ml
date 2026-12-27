@@ -343,7 +343,7 @@ let s5_failover_summary () =
      3. fallback이 받은 block 은 checkpoint 왕복(S4)과 직렬화 왕복(S1)을
         통과한 것과 같은 바이트여야 한다. *)
   let messages = [ media_message () ] in
-  let kept_for_head, dropped_for_head =
+  let _, dropped_for_head =
     Runtime_agent.strip_unsupported_modality_messages (caps ()) messages
   in
   let kept_for_fallback, dropped_for_fallback =

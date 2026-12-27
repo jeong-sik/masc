@@ -1,14 +1,15 @@
 # What changes with the medium
 
-`frames` takes a width, `390`, or a fixed size, `1080x1350`. A page of fixed size fills it exactly: give its outermost
-element that width and height, and write sizes as single values, since nothing has to grow.
+`frames` takes a width, `390`, or a fixed size, `1080x1350`. A size that the brief names comes before those below.
+A page of fixed size fills it exactly: give its outermost element that width and height, and write sizes as single
+values, since nothing has to grow.
 
 | Medium | Frames | What decides |
 |---|---|---|
-| Web page | `390` `1440`, and the narrowest of `screen` | The phone first. The wide screen is another arrangement, not more air |
+| Web page | `390` `1440`; the narrowest of `screen` is measured too | The phone first. The wide screen is another arrangement, not more air |
 | Screen to work with | `390` `1440`, `1440 dark` if used at night | How much is seen without scrolling, and how fast a wrong row is found |
 | Picture for a link | `1200x630` | Read at a width of 300px: a title from 72px, nothing small. Services crop it to 2:1, so what matters stays 60px from the sides and 75px from top and bottom |
-| Poster, card | `1080x1350`, `1080x1920` | Two distances. From across the street one thing; from an arm's length when, where, what. Little in between |
+| Poster, card | `1080x1350`, `1080x1920` | Two distances. From across the street one thing, and right after it what that is, unless the name says so. From an arm's length when and where. Little in between |
 | Slide | `1920x1080` | Read from the back of a room: title from 72px, words from 28px, notes from 20px, 72px of margin |
 | A4 sheet | `794x1123` | Words from 12px (9pt). Colours are those of a screen; a print shop has to turn them into ink |
 
@@ -27,7 +28,8 @@ title stands at the same place on every slide of a kind. The source stands at th
 
 **Motion.** It explains why something has changed: 100 to 200ms for a control, 300 to 400ms for something large, coming in with
 `curve(0, 0, 0, 1)` and leaving faster with `curve(0.3, 0, 1, 1)`. A drawing shows the page
-at rest, so nothing may be missing from it before it has moved. Turn it off under `@media (prefers-reduced-motion: reduce)`, and what moves for longer than five seconds needs a way
+once everything has ended that ends, and what never ends at one instant, so it cannot show what is missing before
+something has moved. Turn it off under `@media (prefers-reduced-motion: reduce)`, and what moves for longer than five seconds needs a way
 to stop it.
 
 **Icons.** One set with one thickness of line, and only where a sign is found faster than its word.

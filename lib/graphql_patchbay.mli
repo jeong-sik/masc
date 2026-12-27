@@ -24,6 +24,7 @@
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
 val make_fields :
+  outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
   authorize_read:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -63,6 +64,7 @@ val make_fields :
     ('ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result) ->
   authorize_cable_passages:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+  reads_keeper:('ctx -> string -> bool) ->
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
     [patchbayDockTargets], [patchbayDraft], [patchbayReseat],
@@ -79,6 +81,12 @@ val make_fields :
     placeholders.
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
+    Turn details require both [readTurns: true] and [reads_keeper] for the
+    recipient. Otherwise the passage is returned without looking up the turn.
+    A check run of a group shows its paths and its ending sentence, which
+    quotes the check's output, only where [reads_keeper] admits the caller to
+    the Keeper that started it, as the check tools answer no other Keeper.
+    Everything else about the run goes to every reader of [patchbay].
     Every [Query] field may execute on a pool domain
     ([Graphql_execution.create]'s [pool_fields]): each root reads the workspace
     as a pool job already, and the fields below it take their values from that

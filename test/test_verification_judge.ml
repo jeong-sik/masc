@@ -1076,7 +1076,7 @@ let test_system_llm_agent_uses_persisted_request_contract_snapshot () =
                   record keeps. *)
                captured_body_read := Some
                  (lookup.dispatch ~name:"keeper_artifact_read"
-                    ~args:(`Assoc [ "sha256", `String oversize.Tool_output.sha256 ]));
+                    ~args:(`Assoc [ "sha256", `String (Agent_core_sha256.to_hex oversize.Tool_output.sha256) ]));
                Eio.Promise.resolve resolve_reviewer_called ();
                Ok { Masc.Task.Anti_rationalization.selected_runtime_id = "test-system-evaluator"
                   ; evaluator_execution = None; verdict = Some (Masc.Task.Anti_rationalization.Approve "") });

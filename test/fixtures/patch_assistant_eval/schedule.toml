@@ -1,0 +1,17 @@
+request = "morning 예약 회차가 오면 reporter에게 바로 전해 주세요."
+catalog = ["schedule:morning", "keeper:reporter"]
+schedule_targets = { morning = "reporter" }
+expected = '''
+[patch]
+name = "schedule"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "schedule:morning.out.tick"
+to = "keeper:reporter.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+'''

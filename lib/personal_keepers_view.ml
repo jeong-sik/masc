@@ -24,7 +24,7 @@ module K = Authz_record.Kind
 
 let changes_the_list = function
   (* [load] reads no block. *)
-  | Authz_zone.Held -> false
+  | Authz_zone.Held | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
   | Authz_zone.Recorded kind ->
     (match kind with
      (* The person made a Keeper, gave it a Runtime or set who reads it. *)

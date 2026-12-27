@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Recheck the recipient immediately before delivery.
+(library
+ (name masc_radio_recipients_laws)
+ (public_name masc.radio_recipients_laws)
+ (wrapped false))

@@ -35,7 +35,6 @@ let namespace_stays = function
   | Table.Lsp
   | Table.Typesafeai
   | Table.Skills
-  | Table.Fusion
   | Table.Keeper_readers
   | Table.Voice
   | Table.Tui
@@ -326,8 +325,10 @@ let new_schedule ~now (request : Schedule_domain.schedule_request) =
       Error "it ends before its next time"
     | Some (_ : float) | None -> Ok ()
   in
+  let proposed = { request with due_at; status = Schedule_domain.Scheduled } in
+  let* () = Schedule_domain.validate_new_timing proposed in
   Ok
-    { text = schedule_text { request with due_at; status = Schedule_domain.Scheduled }
+    { text = schedule_text proposed
     ; changes = (if Float.equal due_at request.due_at then [] else [ Next_due due_at ])
     }
 ;;

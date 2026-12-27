@@ -8,7 +8,7 @@
  */
 
 import { err, ok, type Result } from '../../lib/result'
-import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
+import { parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import {
   utilityKindLabel,
   type PatchbayCable,
@@ -17,7 +17,7 @@ import {
   type PatchbayPlacedModule,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 /** One jack of a card that at least one cable uses. */
 export interface StageSocket {

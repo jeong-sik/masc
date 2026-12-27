@@ -202,8 +202,9 @@ let test_goal_confirmation_names_the_proof () =
 
 let test_wire_work () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
-  let valid_goal_graphql =
-    parse_json
+  let read_goal kind resume =
+    let resume_phase = match resume with None -> `Null | Some name -> `String name in
+    let json = Printf.sprintf
       {|{
         "data": {
           "planning": {
@@ -218,7 +219,7 @@ let test_wire_work () =
                 "procedure": "Run capture_tui.py",
                 "dueDate": null,
                 "priority": 1,
-                "phase": { "kind": "PAUSED", "resumePhase": "VERIFYING" },
+                "phase": { "kind": %S, "resumePhase": %s },
                 "lastReviewNote": null,
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
@@ -230,51 +231,25 @@ let test_wire_work () =
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
           }
         }
-      }|}
+      }|} kind (Yojson.Safe.to_string resume_phase)
+    in
+    Wire_planning.decode_planning_graphql (parse_json json)
   in
-  let valid_snap, _ =
-    expect_ok "valid goal via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+  let check_resume kind expected =
+    let snapshot, _ = expect_ok kind (read_goal kind (Some "VERIFYING")) in
+    match snapshot.goals with
+    | [ goal ] ->
+        Alcotest.(check string) "id for transitions" "goal-1" goal.id;
+        Alcotest.(check string) "node for confirmation" "node-goal-1" goal.node_id;
+        Alcotest.(check bool) "resume verification" true (goal.phase = expected)
+    | _ -> Alcotest.fail "expected the queried Goal"
   in
-  let g = List.hd valid_snap.goals in
-  Alcotest.(check bool) "paused resume verifying" true
-    (g.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
-  (* Suspended PAUSED goal without resumePhase MUST be rejected *)
-  (* Hand JSON kept: resumePhase is deliberately null, and the payload is in [__typename] wire shape. *)
-  let bad_paused_graphql =
-    parse_json
-      {|{
-        "data": {
-          "planning": {
-            "__typename": "PlanningSnapshot",
-            "goals": [
-              {
-                "id": "node-g-bad",
-                "goalId": "g-bad",
-                "criterionRevision": "rev-1",
-                "title": "Bad",
-                "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "m" },
-                "procedure": "p",
-                "dueDate": null,
-                "priority": 1,
-                "phase": { "kind": "PAUSED", "resumePhase": null },
-                "lastReviewNote": null,
-                "lastReviewAt": null,
-                "createdAt": "2026-11-20T00:00:00Z",
-                "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true },
-                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
-              }
-            ],
-            "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
-          }
-        }
-      }|}
-  in
-  ignore
-    (expect_err "reject paused goal missing resumePhase"
-       (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
-      : string);
+  check_resume "PAUSED" (Wire_goals.Paused Wire_goals.Resume_verifying);
+  check_resume "BLOCKED" (Wire_goals.Blocked Wire_goals.Resume_verifying);
+  List.iter
+    (fun (kind, resume) ->
+       ignore (expect_err ("invalid resumePhase for " ^ kind) (read_goal kind resume) : string))
+    [ "PAUSED", None; "BLOCKED", None; "EXECUTING", Some "VERIFYING" ];
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"
@@ -286,10 +261,22 @@ let test_wire_work () =
          (parse_json
             {|{
               "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
+              "contract": { "completion_contract": ["설치, 재실행 성공"] },
               "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
             }|}))
   in
   ignore (expect_err "already linked refused" (Wire_tasks.check_goal_link_assignable task_linked) : string);
+  (match task_linked.contract with
+   | Some { completion_contract; required_evidence = [] } ->
+       Alcotest.(check (list string)) "criteria in the task row"
+         [ "설치, 재실행 성공" ] completion_contract
+   | Some _ | None -> Alcotest.fail "An omitted evidence list needs no entries");
+  ignore
+    (expect_err "malformed task evidence"
+       (Wire_tasks.decode_task
+          (parse_json
+             {|{"id":"task-12","title":"Verify","priority":2,"status":"todo",
+                "contract":{"required_evidence":[false]}}|})) : string);
   (* A row's unanswered rejection. Absent and null are none; the commit time
      and the delivery are read; any other shape does not decode. *)
   Alcotest.(check bool) "a row without the field carries no rejection" true
@@ -549,7 +536,7 @@ let test_wire_work () =
   ignore
     (expect_err "settled and remembered"
        (approval_answer ~settled:true ~remembered:true));
-  (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, nullable halfLifeSec, all 15 event kinds *)
+  (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, no decay, all 15 event kinds *)
   let candle_path = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "candle_ledger_path uses GET /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" candle_path);
@@ -593,14 +580,14 @@ let test_wire_work () =
       ; mk_candle_ev ~seq:3 ~at_unix:3.0 ~kind:"GRANTED" ~keeper:{|"k1"|}
           ~amount_milli:{|"500"|} ~reason:{|"bonus"|} ()
       ; mk_candle_ev ~seq:4 ~at_unix:4.0 ~kind:"GIFTED" ~from_keeper:{|"k1"|}
-          ~to_keeper:{|"k2"|} ~amount_milli:{|"50"|} ~reason:{|"thanks"|} ()
+          ~to_keeper:{|"k2"|} ~amount_milli:{|"50"|} ()
       ; mk_candle_ev ~seq:5 ~at_unix:5.0 ~kind:"GIFTED_ITEM"
           ~from_keeper:{|"k1"|} ~to_keeper:{|"k2"|} ~item:{|"hat"|} ()
       ; mk_candle_ev ~seq:6 ~at_unix:6.0 ~kind:"EQUIPPED" ~keeper:{|"k2"|}
           ~slot:{|"head"|} ~choice:{|"hat"|} ()
       ; mk_candle_ev ~seq:7 ~at_unix:7.0 ~kind:"HALF_LIFE_SET"
           ~half_life:
-            {|{"mode":"DECAY","halfLifeHours":168,"halfLifeSec":604800.0}|} ()
+            {|{"mode":"DECAY","halfLifeHours":168}|} ()
       ; mk_candle_ev ~seq:8 ~at_unix:8.0 ~kind:"SNAPSHOT" ~goal_id:{|"g1"|}
           ~title:{|"Goal 1"|} ~linked_task_count:"2" ()
       ; mk_candle_ev ~seq:9 ~at_unix:9.0 ~kind:"PAYOUT_OWED" ~goal_id:{|"g1"|}
@@ -638,7 +625,7 @@ let test_wire_work () =
                  "configuration": "ENABLED",
                  "disabledReason": null,
                  "pricingMode": "FIXED",
-                 "halfLife": { "mode": "OFF", "halfLifeHours": null, "halfLifeSec": null }
+                 "halfLife": { "mode": "OFF", "halfLifeHours": null }
                },
                "supply": {
                  "issuedMilli": "1000",
@@ -667,7 +654,14 @@ let test_wire_work () =
       (Wire_candle.decode_candle_ledger (candle_json candle_events_json))
   in
   Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_candle.Ledger_missing);
-  Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
+  Alcotest.(check bool) "candles on, balances not decaying" true
+    (cl.policy_configuration = Wire_candle.Configuration_enabled
+     && cl.half_life = Wire_candle.Half_life_off);
+  Alcotest.(check bool) "a recorded half-life keeps its hours" true
+    (List.exists
+       (fun (ev : Wire_candle.candle_event) ->
+         ev.kind = Wire_candle.Candle_half_life_set (Wire_candle.Half_life_hours 168))
+       cl.recent_events);
   Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
   let refused =
     expect_ok "candle payout with a refused judgment"
@@ -1387,7 +1381,7 @@ let test_live_round1_wire_payloads () =
   in
   let snap, live_counts =
     expect_ok "live planning snapshot via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 live_planning_json)
+      (Wire_planning.decode_planning_graphql live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);
@@ -1415,8 +1409,9 @@ let test_live_round1_wire_payloads () =
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
   (* Live GraphQL Query.tasks + linked_task_count enrichment *)
-  let live_tasks_graphql_json =
+  let live_tasks_graphql_json contract =
     parse_json
+      (Printf.sprintf
       {|{
         "data": {
           "tasks": {
@@ -1430,6 +1425,7 @@ let test_live_round1_wire_payloads () =
                 "createdAt": "2026-11-22T01:00:00Z",
                 "lastTransitionAt": "2026-11-22T05:00:00Z",
                 "goalId": "g-count",
+                "contract": %s,
                 "lifecycle": {
                   "__typename": "TaskInProgress",
                   "assigneeName": "visual-polish-1",
@@ -1445,6 +1441,7 @@ let test_live_round1_wire_payloads () =
                 "createdAt": "2026-11-22T02:00:00Z",
                 "lastTransitionAt": "2026-11-22T02:00:00Z",
                 "goalId": null,
+                "contract": null,
                 "lifecycle": {
                   "__typename": "TaskTodo",
                   "todo": true
@@ -1454,13 +1451,26 @@ let test_live_round1_wire_payloads () =
             ]
           }
         }
-      }|}
+      }|} contract)
   in
   let tasks =
     expect_ok "live GraphQL tasks"
-      (Wire_tasks.decode_tasks_graphql live_tasks_graphql_json)
+      (Wire_tasks.decode_tasks_graphql
+         (live_tasks_graphql_json
+            {|{"completionContract":["PTY 재시도"],"requiredEvidence":["stderr","입력, 응답"]}|}))
   in
-  Alcotest.(check int) "2 live tasks decoded" 2 (List.length tasks);
+  (match tasks with
+   | [ { contract = Some criteria; _ }; { contract = None; _ } ] ->
+       Alcotest.(check (list string)) "linked task criteria" [ "PTY 재시도" ]
+         criteria.completion_contract;
+       Alcotest.(check (list string)) "linked task evidence" [ "stderr"; "입력, 응답" ]
+         criteria.required_evidence
+   | _ -> Alcotest.fail "Expected a task with criteria followed by a task without them");
+  ignore
+    (expect_err "malformed GraphQL task criteria"
+       (Wire_tasks.decode_tasks_graphql
+          (live_tasks_graphql_json {|{"completionContract":[false],"requiredEvidence":[]}|}))
+      : string);
   let enriched = Wire_planning.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
   Alcotest.(check int) "enriched has 2 tasks" 2 (List.length enriched.tasks);
   let g0_e = List.nth enriched.goals 0 in

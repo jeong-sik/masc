@@ -12,7 +12,7 @@
  * - Exposes honest provenance state: `'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'`.
  */
 
-import { batch, signal, type ReadonlySignal } from '@preact/signals-react'
+import { batch, computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -55,6 +55,8 @@ const sseInstanceIdSignal = signal<string | null>(null)
 
 export const viewProvenance: ReadonlySignal<ViewProvenance> = provenanceSignal
 export const observerConnected: ReadonlySignal<boolean> = connectedSignal
+/** Initial snapshots and resync notices on a connected stream are not outages. */
+export const observerStreamLost = computed(() => viewProvenance.value === 'STREAM_GAP' && !observerConnected.value)
 export const observerLastEventId: ReadonlySignal<string | null> = lastEventIdSignal
 export const observerSseInstanceId: ReadonlySignal<string | null> = sseInstanceIdSignal
 

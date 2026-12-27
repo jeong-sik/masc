@@ -445,6 +445,12 @@ class OwnServer(Screen):
         self.assertEqual([change['steps'] for change in order['changes'] if change['change'] == 'set_order'],
                          [[dict(TINY, service='own-server')]])
 
+    def test_its_key_goes_to_masc_and_lies_in_no_file(self):
+        self.workspace(served=[{'model': 'tiny', 'window': None, 'takes_tools': None}])
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[KEY])
+        self.assertEqual(self.calls('runtime-serving-context'), [
+            {'choice': 'openai_compatible', 'endpoint': 'http://127.0.0.1:8080/v1', 'key': KEY}])
+
     def test_its_model_is_described_once_the_server_is_connected(self):
         self.workspace(served=[{'model': 'embed', 'window': 512, 'takes_tools': False},
                                {'model': 'tiny', 'window': None, 'takes_tools': None}])

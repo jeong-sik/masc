@@ -131,6 +131,7 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Ma_provider_key_replace_form _
             | Nav.Ma_provider_key_remove_confirm _
             | Nav.Ma_provider_verify_form _
+        | Nav.Keeper_group_create_form
         | Nav.Ma_keeper_create_form
         | Nav.Ma_keeper_assign_form _
         | Nav.Ma_keeper_turn_form _

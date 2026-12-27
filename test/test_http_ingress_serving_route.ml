@@ -266,6 +266,12 @@ let test_a_health_probe_is_exempt_only_while_it_reads_no_credential () =
     "the health route with an internal token"
     false
     (exempt ~headers:[ "x-masc-internal-token", "x" ] Server_health_paths.health);
+  check
+    "the health route with a session cookie"
+    false
+    (exempt
+       ~headers:[ "cookie", Authz_browser_request.session_cookie ^ "=x" ]
+       Server_health_paths.health);
   check "liveness with a bearer" true (exempt ~headers:bearer Server_health_paths.liveness);
   check "readiness with a bearer" true (exempt ~headers:bearer Server_health_paths.readiness);
   check "a route that is not a probe" false (exempt "/api/v1/status")

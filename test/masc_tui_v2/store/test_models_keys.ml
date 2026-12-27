@@ -398,9 +398,10 @@ let test_an_order_somebody_uses_is_not_just_removed () =
   Alcotest.check sent "its Keeper goes first"
     (writes [ Assign { keepers = [ "novelist" ]; order = None }; Remove_order { order = "긴 글" } ])
     requests;
-  let store, requests = press (letters "d") (on_order "reviewers" settings) in
-  Alcotest.check sent "Fusion names this one, so it stays" [] requests;
-  Alcotest.(check bool) "and the reason is said" true (Option.is_some store.told)
+  let _, requests = press (letters "d") (on_order "spare" settings) in
+  Alcotest.check sent "the spare assignment is cleared before the order goes"
+    (writes [ Setting (Set_spare { order = None }); Remove_order { order = "spare" } ])
+    requests
 
 let test_the_last_model_stays () =
   let settings = Fixture.settings in

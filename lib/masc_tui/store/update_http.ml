@@ -61,7 +61,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_planning result ->
       Update_http_work.planning ~now result m
   | Msg.Reply_planning_backlog counts ->
-      Update_http_work.planning_backlog ~now counts m
+      Update_http_work.planning_backlog counts m
   | Msg.Reply_verifications { view; generation; result } ->
       Update_http_work.verifications ~now ~view ~generation result m
   | Msg.Reply_schedules result ->
@@ -259,10 +259,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.config_patch ~now ~submission result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
+  | Msg.Reply_task_create { modal_submission_id; result } ->
+      Update_action_ack.task_create ~now ~modal_submission_id result m
+  | Msg.Reply_keeper_group_create { modal_submission_id; group_id; result } ->
+      Update_action_ack.keeper_group_create ~now ~modal_submission_id ~group_id result m
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->
-      Update_http_runtime.mcp_action_refused ~now ~modal ~reason m
+      Update_action_ack.refused ~now ~for_modal:(Some modal) ~reason m
   (* --- Wave 3 Replies --- *)
   | Msg.Reply_harness_health_started since_ns ->
       Update_http_work.harness_health_started since_ns m

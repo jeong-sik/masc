@@ -49,9 +49,6 @@ let build_invocation ~request_id ~preset_slug ~prompt =
   let* () = String_util.require_non_blank ~field:"prompt" prompt in
   Ok { run_id = request_id; preset = preset_slug; prompt }
 
-let with_configured_preset (invocation : patchbay_fusion_invocation) selected =
-  {invocation with preset=(Fusion_policy.Validated_preset.preset selected).name}
-
 type emit_port =
   | Emit_settled
   | Emit_degraded

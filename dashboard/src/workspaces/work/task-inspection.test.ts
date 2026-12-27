@@ -15,6 +15,7 @@ function task(fields: Record<string, unknown> = {}): Record<string, unknown> {
     createdAt: '',
     lastTransitionAt: '',
     goalId: null,
+    contract: null,
     lifecycle: { __typename: 'TaskDone', assigneeName: 'sangsu' },
     unansweredRejection: null,
     flawRejections: [],
@@ -72,6 +73,7 @@ describe('readTaskInspection', () => {
           id: 'task-9',
           title: 'Old work',
           description: null,
+          criteria: null,
           priority: 2,
           status: 'Done',
           assignee: 'sangsu',
@@ -86,6 +88,17 @@ describe('readTaskInspection', () => {
           handoff: { kind: 'absent' },
         },
       },
+    })
+  })
+
+  it('reads the archived criteria without requiring a verification submission', async () => {
+    const res = await read(answer({
+      __typename: 'TaskInspectionArchive',
+      taskId: 'task-9',
+      task: task({ contract: { completionContract: ['reopen', 'compare'], requiredEvidence: ['saved file'] } }),
+    }))
+    expect(res).toMatchObject({
+      ok: true, value: { task: { criteria: { kind: 'read', completion: ['reopen', 'compare'], evidence: ['saved file'] } } },
     })
   })
 

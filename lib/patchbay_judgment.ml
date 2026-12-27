@@ -80,7 +80,7 @@ type question =
   ; message : string
   }
 
-let question ~(judge : Patchbay_judges.judge) ~tells_place ~turn ~call =
+let question ~(judge : Patchbay_judges.judge) ~tells_place ~tells_results ~turn ~call =
   let open Result.Syntax in
   let render ~required key variables =
     Prompt_registry.resolve_and_render_prompt_template
@@ -90,10 +90,18 @@ let question ~(judge : Patchbay_judges.judge) ~tells_place ~turn ~call =
     |> Result.map snd
   in
   let* input_speaker = render ~required:[] Prompt_names.judge_input_speaker [] in
-  let* destination = Keeper_call_destination.explained ~told:tells_place in
-  (* An operator who rewrites the prompt may leave out what the marks or the
-     places mean. A judge without its instructions, the turn or the call has
-     nothing to judge. *)
+  let* destination =
+    Judge_field.explained ~told:tells_place Prompt_names.judge_destination
+  in
+  let* results =
+    Judge_field.either
+      ~told:tells_results
+      Prompt_names.judge_tool_call_results
+      ~untold:Prompt_names.judge_tool_call_results_unseen
+  in
+  (* An operator who rewrites the prompt may leave out what the marks, the places
+     or the finished calls mean. A judge without its instructions, the turn or the
+     call has nothing to judge. *)
   let* system =
     render
       ~required:[ "instructions" ]
@@ -101,6 +109,7 @@ let question ~(judge : Patchbay_judges.judge) ~tells_place ~turn ~call =
       [ "instructions", judge.instructions
       ; "input_speaker", input_speaker
       ; "destination", destination
+      ; "results", results
       ]
   in
   let+ message =
@@ -205,10 +214,19 @@ let stop_text : (string, no_record_error, Slots.no_wait_end) Slots.stop -> strin
 
 (* The model that answered and its verdict, or why there is none: for the call,
    and in words for the log. *)
-let asked ?runner ~base_path ~(judge : Patchbay_judges.judge) ~tells_place ~turn ~call () =
+let asked
+      ?runner
+      ~base_path
+      ~(judge : Patchbay_judges.judge)
+      ~tells_place
+      ~tells_results
+      ~turn
+      ~call
+      ()
+  =
   let open Result.Syntax in
   let* question =
-    question ~judge ~tells_place ~turn ~call
+    question ~judge ~tells_place ~tells_results ~turn ~call
     |> Result.map_error (fun detail -> Patchbay_judges.No_verdict, detail)
   in
   let* order =
@@ -250,6 +268,7 @@ let ask
       ~(judge : Patchbay_judges.judge)
       ~call_id
       ~tells_place
+      ~tells_results
       ~turn
       ~call
       ()
@@ -275,7 +294,7 @@ let ask
     patch_id
     judge_id
     call_id;
-  match asked ?runner ~base_path ~judge ~tells_place ~turn ~call () with
+  match asked ?runner ~base_path ~judge ~tells_place ~tells_results ~turn ~call () with
   | Ok (answered_by, verdict) ->
     Log.Keeper.info
       ~keeper_name

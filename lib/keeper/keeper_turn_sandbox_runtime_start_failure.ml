@@ -229,7 +229,7 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~gu
   in
   let* shim_config_host_dir = volume_name (microvm_shim_config_host_dir t) in
   let module Plan = Keeper_microvm_boot_plan in
-  let container_masc_dir = Keeper_sandbox_runtime_setup.container_masc_dir ~container_root:t.container_root in
+  let container_masc_dir = Keeper_sandbox_runtime_setup.container_masc_dir in
   let identity_destination = Keeper_github_identity.container_config_dir
       ~container_masc_dir ~keeper_name:t.meta.name in
   let config_mount = match config_mount with

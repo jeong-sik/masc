@@ -6,7 +6,7 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { missingPortraits } from './theme-fixtures.mjs'
+import { boardSearch, missingPortraits, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
@@ -54,6 +54,43 @@ const targets = {
 }
 
 const wait = { timeout: 10_000 }
+
+// The empty pane and the loading notice both disappear when the first post arrives.
+export const boardArticleSelector = '.kn-detail-pad > article'
+
+async function searchBoard(main, input, result) {
+  const rows = main.locator('button.kn-board-row')
+  const match = rows.filter({ hasText: boardSearch.match.title })
+  const other = rows.filter({ hasText: boardSearch.other.title })
+  const article = main.locator(boardArticleSelector).filter({ hasText: boardSearch.match.body })
+  await match.waitFor(wait)
+  await other.waitFor(wait)
+  // On a phone the list covers the detail until the reader taps the row.
+  await article.waitFor({ ...wait, state: 'attached' })
+  result.board = { before: await rows.count() }
+  await input.fill(searchTerm, wait)
+  await other.waitFor({ ...wait, state: 'detached' })
+  await match.waitFor(wait)
+  result.board.after = await rows.count()
+  assert.equal(result.board.after, 1)
+  return {
+    async checkSelection() {
+      assert.equal(await rows.count(), result.board.after)
+      assert.equal(await match.getAttribute('data-selected', wait), 'true')
+      assert.equal(await article.count(), 1, 'Keep the selected article while changing the theme')
+    },
+    async openDetail() {
+      await match.click(wait)
+      await article.waitFor(wait)
+      result.board.detail = await article.evaluate(el => ({
+        width: el.getBoundingClientRect().width,
+        overflow: el.scrollWidth - el.clientWidth,
+      }))
+      assert.ok(result.board.detail.width > 0)
+      assert.equal(result.board.detail.overflow, 0)
+    },
+  }
+}
 
 async function readBrowserTabs(page, main) {
   // Choose a worker other than the first one the wide rack initially displays.
@@ -191,10 +228,11 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   const checkState = await view.open?.(page, main)
   const target = main.locator(selector + ':visible').first()
   await target.waitFor(wait)
-  const search = [ROUTE.workInbox, ROUTE.knowledgeBoard, ROUTE.knowledgeArtifacts].includes(path)
-  const draft = search ? '오늘' : 'preview'
+  const board = path === ROUTE.knowledgeBoard ? await searchBoard(main, target, result) : null
+  const search = board !== null || path === ROUTE.workInbox || path === ROUTE.knowledgeArtifacts
+  const draft = search ? searchTerm : 'preview'
   const edit = search || path === ROUTE.accountPermissionSets || path === ROUTE.settingsRepositories
-  if (edit) await target.fill(draft, wait)
+  if (edit && !board) await target.fill(draft, wait)
   if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
   const colours = new Set()
   for (const id of PICTURE_THEMES) {
@@ -205,6 +243,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     assert(sample.visible, selector + ' is off-screen or covered by ' + sample.hit)
     assert(sample.inherits, selector + ' lost the dashboard foreground')
     if (edit) assert.equal(await target.inputValue(wait), draft)
+    if (board) await board.checkSelection()
     if (path === ROUTE.workTasks) assert.equal(await target.inputValue(wait), 'todo')
     if (view.id === 'addon-browser') assert(sample.shadow, 'Missing Add-on card shadow')
     else if (path === ROUTE.lanesAddons) assert(sample.texture, 'Missing Add-on view texture')
@@ -228,6 +267,10 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   }
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (board) {
+    await board.openDetail()
+    await screenshot('-detail')
+  }
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',
@@ -266,7 +309,7 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
     const finish = recordFailedReads(page, result)
     try {
-      await checkView(page, choose, view, result, captureTheme, () => capture(page, join(folder, id)))
+      await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
     } catch (error) {
       result.error = String(error)
       const failure = [size, path, id, result.current, result.error].join(' ')

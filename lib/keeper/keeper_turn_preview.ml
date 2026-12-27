@@ -168,12 +168,13 @@ let tool_requested ~now ~tool_use_id ~tool_name work =
           work
     | None -> false
   in
-  if already_open then work
+  if already_open then work, None
   else
-    work
-    @ [ Tool_open
-          { tool_use_id; tool_name; stage = Tool_requested; started_at = now; since = now
-          ; cohort = None; reach = None } ]
+    let call =
+      { tool_use_id; tool_name; stage = Tool_requested; started_at = now; since = now
+      ; cohort = None; reach = None }
+    in
+    work @ [ Tool_open call ], Some call
 
 let tool_executing ~now ~tool_use_id ~tool_name ~cohort ~reach work =
   let already_started id =
@@ -299,8 +300,7 @@ let block_stopped ~tool_use_id ~tool_name before =
   if ended == before then ended
   else drop (function Response_open _ -> true | Tool_open _ -> false) ended
 
-(* What one provider event changes in the open work. A native block's start
-   and stop are settled in [note_stream], which knows the block table. *)
+(* Tool blocks are settled in [note_stream], which knows the block table. *)
 let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   let work = preview.open_activities in
   match event with
@@ -342,14 +342,12 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
     | ContentBlockStart { content_type = "redacted_thinking"; _ } )
     when Agent_core.Llm_provider.Streaming.sse_event_is_first_token_signal event ->
       note_channel ~now Thinking work
-  | ContentBlockStart { tool_id; tool_name = Some tool_name; _ } ->
-      tool_requested ~now ~tool_use_id:tool_id ~tool_name work
   | Agent_core.Types.MessageStop ->
       (* The response ended. A call the model made in it stays open until the
          before-tool hook moves it on, or the next provider request ends it:
          every earlier call settles before a new request goes out. *)
       drop (function Response_open _ -> true | Tool_open _ -> false) work
-  | Agent_core.Types.ContentBlockStart { tool_name = None; _ }
+  | Agent_core.Types.ContentBlockStart _
   | Agent_core.Types.ContentBlockStop _
   | Agent_core.Types.ContentBlockDelta
       { delta =
@@ -385,18 +383,24 @@ type text_intake =
 module Tool_indexes = Map.Make (Int)
 module Tool_id_set = Set.Make (String)
 
-(* What the stream said about a tool block it opened. A model's call of a MASC
-   tool is a "tool_use" block: in the agent loop it ends when the model
-   finishes the call and says nothing about the run. A native block is the
-   official client running its own tool: it ends when that run ends, and no
-   tool hook comes for it. [run] is that run's open activity, for a native
-   block. [tool_use_id] names a MASC call at its stop when the stream gave one. *)
+(* A native block lasts for the run. A model block describes a request,
+   which the terminal output can withdraw even after the block stopped. *)
 type tool_block =
-  { tool_name : string
-  ; tool_use_id : string option
-  ; native_run : bool
-  ; run : open_tool option
-  }
+  | Native_run of open_tool
+  | Model_call of open_tool
+
+(* The block index belongs to one response. Never match by name or by the
+   position of a call in the final output, which may be sparse or reordered.
+   A tool already promoted to executing no longer matches its request. *)
+let withdraw_unfinished tools work items =
+  List.fold_left
+    (fun (tools, work) -> function
+       | Agent_core.Types.Replay_item _ -> tools, work
+       | Agent_core.Types.Incomplete_function_call index ->
+           match Tool_indexes.find_opt index tools with
+           | Some (Model_call call) -> Tool_indexes.remove index tools, ended_run call work
+           | Some (Native_run _) | None -> tools, work)
+    (tools, work) items
 
 (* The workspace and Keeper whose turns answer can show this writer. *)
 type shown_as = { base_path : string; keeper_name : string }
@@ -514,6 +518,10 @@ let change_entry ~writer ~now f =
       (with_lock (fun () ->
          match f !writer with
          | None -> None
+         | Some entry when entry.preview == (!writer).preview ->
+           (* Forgetting a stream index is not new visible activity. *)
+           writer := entry;
+           None
          | Some entry ->
            let preview = entry.preview in
            writer :=
@@ -741,7 +749,7 @@ let note_request ~writer ~now =
     let work =
       drop (function Tool_open _ -> true | Response_open _ -> false) preview.open_activities in
     Some
-      { entry with preparations = []; ended_tool_ids = Tool_id_set.empty
+      { entry with preparations = []; tools = Tool_indexes.empty; ended_tool_ids = Tool_id_set.empty
       ; preview =
           { preview with
               open_activities =
@@ -790,74 +798,65 @@ let note_stream ~writer ~now event =
       released_text entry
         (Keeper_stream_text_redaction.on_event text_intake.stream event)
     in
-    let is_native_block index =
-      match Tool_indexes.find_opt index entry.tools with
-      | Some block -> block.native_run
-      | None -> false
+    let work = preview.open_activities in
+    let unchanged = entry.tools, preview.last_tool, work in
+    let stop_block index name ended =
+      ( Tool_indexes.remove index entry.tools
+      , Some name
+      , response_after_return ~now ~loop:entry.loop work ended )
     in
     let tools, last_tool, open_activities =
       match event with
-      | Agent_core.Types.ContentBlockStart { index; content_type; tool_id; tool_name = Some tool_name; _ }
+      | Agent_core.Types.ContentBlockStart { index; content_type; tool_id; tool_name = Some tool_name }
         when String.equal content_type Runtime_native_tools.stream_content_type -> (
-          (* The client's own run starts with its block. A start heard again
-             for a block that is still open says nothing new: Antigravity
-             announces an active step more than once under one index. *)
+          (* An official client can repeat the start of an active step. *)
           match Tool_indexes.find_opt index entry.tools with
-          | Some { native_run = true; _ } -> entry.tools, preview.last_tool, preview.open_activities
-          | Some _ | None ->
+          | Some (Native_run _) -> unchanged
+          | Some (Model_call _) | None ->
               let open_activities, run =
-                native_started ~now ~tool_use_id:tool_id ~tool_name preview.open_activities in
-              ( Tool_indexes.add index
-                  { tool_name; tool_use_id = tool_id; native_run = true; run = Some run }
+                native_started ~now ~tool_use_id:tool_id ~tool_name work in
+              Tool_indexes.add index (Native_run run) entry.tools, Some tool_name, open_activities)
+      | ContentBlockStart { index; tool_id; tool_name = Some tool_name; _ } ->
+          let open_activities, requested = tool_requested ~now ~tool_use_id:tool_id ~tool_name work in
+          let tools =
+            match requested with
+            | Some call -> Tool_indexes.add index (Model_call call) entry.tools
+            | None -> entry.tools
+          in
+          tools, Some tool_name, open_activities
+      | ContentBlockStop { index } -> (
+          match Tool_indexes.find_opt index entry.tools with
+          | None -> unchanged
+          | Some (Native_run run) -> stop_block index run.tool_name (ended_run run work)
+          | Some (Model_call call) ->
+              match entry.loop with
+              | Some Runtime_execution.Official_client ->
+                  let ended =
+                    block_stopped ~tool_use_id:call.tool_use_id ~tool_name:call.tool_name work
+                  in
+                  stop_block index call.tool_name ended
+              | Some Runtime_execution.Masc_agent_core | None ->
+                  (* The block closed, but the model may still withdraw this call. *)
+                  entry.tools, Some call.tool_name, work)
+      | ResponsesOutputItems items -> (
+          match entry.loop with
+          | Some Runtime_execution.Official_client -> unchanged
+          | Some Runtime_execution.Masc_agent_core | None ->
+              let tools, remaining = withdraw_unfinished entry.tools work items in
+              tools, preview.last_tool, remaining)
+      | MessageDelta { stop_reason = Some _; _ } | MessageStop ->
+          let tools =
+            match entry.loop with
+            | Some Runtime_execution.Official_client -> entry.tools
+            | Some Runtime_execution.Masc_agent_core | None ->
+                Tool_indexes.filter (fun _ -> function Native_run _ -> true | Model_call _ -> false)
                   entry.tools
-              , Some tool_name
-              , open_activities ))
-      | ContentBlockStop { index } when is_native_block index ->
-          (* The client's own run ends with its block. *)
-          let block = Tool_indexes.find index entry.tools in
-          let ended =
-            match block.run with
-            | Some run -> ended_run run preview.open_activities
-            | None -> preview.open_activities
           in
-          ( Tool_indexes.remove index entry.tools
-          , Some block.tool_name
-          , response_after_return ~now ~loop:entry.loop preview.open_activities ended )
-      | Agent_core.Types.ContentBlockStart { index; tool_id; tool_name = Some tool_name; _ } ->
-          (* The model started calling a MASC tool. *)
-          ( Tool_indexes.add index
-              { tool_name; tool_use_id = tool_id; native_run = false; run = None }
-              entry.tools
-          , Some tool_name
-          , open_of_event ~now preview event )
-      | ContentBlockStop { index } ->
-          (* The call the model finished making is the latest one the turn
-             made, so it is the last observed tool. In an official client's
-             attempt the block is the host's whole call, so the call ended
-             here. In the agent loop the block is only the model's call: the
-             gates before the run may still be holding it. *)
-          let stopped, ended =
-            match Tool_indexes.find_opt index entry.tools with
-            | Some block ->
-                let ended =
-                  match entry.loop with
-                  | Some Runtime_execution.Official_client ->
-                      block_stopped
-                        ~tool_use_id:block.tool_use_id
-                        ~tool_name:block.tool_name
-                        preview.open_activities
-                  | Some Runtime_execution.Masc_agent_core | None -> preview.open_activities
-                in
-                Some block.tool_name, ended
-            | None -> preview.last_tool, preview.open_activities
-          in
-          ( Tool_indexes.remove index entry.tools
-          , stopped
-          , response_after_return ~now ~loop:entry.loop preview.open_activities ended )
+          tools, preview.last_tool, open_of_event ~now preview event
       | Agent_core.Types.ContentBlockStart _
-      | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping
+      | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping
       | Agent_core.Types.Connected | Agent_core.Types.MessageStart _
-      | Agent_core.Types.ContentBlockDelta _ | Agent_core.Types.MessageDelta _
+      | Agent_core.Types.ContentBlockDelta _ | Agent_core.Types.MessageDelta { stop_reason = None; _ }
       | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
       | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _ | Agent_core.Types.NDJSONParseFailed _
       | Agent_core.Types.SSEUnknownEventType _
@@ -892,7 +891,8 @@ let note_stream ~writer ~now event =
       | Agent_core.Types.Timeout _
       | Agent_core.Types.StreamIncomplete _ -> released_entry.ended_tool_ids
     in
-    if (not open_changed) && (not text_changed) && (not tool_changed) then None
+    if (not open_changed) && (not text_changed) && (not tool_changed) then
+      (if tools == entry.tools then None else Some { entry with tools })
     else
       Some
         { released_entry with tools; ended_tool_ids; preparations = [];

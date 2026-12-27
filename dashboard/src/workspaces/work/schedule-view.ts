@@ -5,7 +5,7 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { ShellIcon } from '../../shell/icons'
 import {
   dispatchOutcome, holdLabel, isTerminalSchedule, latestScheduleObservation, observedKeeperReaction, runStatus,
-  scheduleRepeatLabel, scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
+  scheduleKey, scheduleRepeatLabel, scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
   type ScheduleDetail, type ScheduleLabel, type ScheduleProjection, type ScheduleRow, type ScheduleRun,
 } from './schedule-observation'
 // The badge and clock styles, so a screen outside Work can draw them.
@@ -215,7 +215,7 @@ export function SchedulePayload({ row, panelRef }: {
       ${row.action !== undefined && html`
         <section className="wk-schedule-payload">
           <h3><${ShellIcon} name="layers" size=${16} />예약 Lane 작업</h3>
-          <${StructuredPayloadView} value=${row.action} />
+          <${StructuredPayloadView} key=${scheduleKey(row)} value=${row.action} />
         </section>
       `}
     </div>

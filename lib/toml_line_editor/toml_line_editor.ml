@@ -5,12 +5,7 @@
    a parsed value destroys operator documentation. This module edits the original
    text at line granularity: it locates a target table by header, replaces or
    appends exactly the key line(s) being changed, and passes every other line —
-   comments, blanks, other keys, other tables — through unchanged.
-
-   The primitives originate from the runtime.toml routing/assignment editor in
-   [Runtime]; they are hoisted here as the single home for comment-preserving TOML
-   editing so the fusion settings writer can reuse them without
-   depending on the runtime library. [Runtime] delegates to these. *)
+   comments, blanks, other keys, other tables — through unchanged. *)
 
 open Result.Syntax
 
@@ -687,7 +682,7 @@ type value =
   | Float of float
   | Bool of bool
   | String_list of string list
-  | Inline_table of (string * string) list
+  | Inline_table of (string * value) list
 
 (* The shortest spelling that reads back as the same float. [%.17g] round-trips
    every double but renders 0.1 as 0.10000000000000001, so precision climbs
@@ -722,7 +717,7 @@ let float_text v =
 
 let basic_string v = Printf.sprintf "\"%s\"" (escape_string v)
 
-let value_text = function
+let rec value_text = function
   | String v -> basic_string v
   | Int v -> string_of_int v
   | Float v -> float_text v
@@ -732,7 +727,7 @@ let value_text = function
   | Inline_table pairs ->
     "{ "
     ^ String.concat ", "
-        (List.map (fun (k, v) -> render_key k ^ " = " ^ basic_string v) pairs)
+        (List.map (fun (k, v) -> render_key k ^ " = " ^ value_text v) pairs)
     ^ " }"
 ;;
 
@@ -1359,14 +1354,14 @@ let edit_nested_fields content ~required edits =
 
 let edit_nested_values content edits =
   let module T = Otoml in
-  let exact = function
+  let rec exact = function
     | String x -> T.TomlString x
     | Int x -> T.TomlInteger x
     | Float x -> T.TomlFloat x
     | Bool x -> T.TomlBoolean x
     | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
     | Inline_table pairs ->
-      T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs) in
+      T.TomlInlineTable (List.map (fun (k, v) -> k, exact v) pairs) in
   edit_nested_fields content ~required:None
     (List.map (fun (path, key, value) -> path, key, Option.map exact value) edits)
 ;;

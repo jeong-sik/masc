@@ -3,8 +3,8 @@
 import { html } from '../../lib/html'
 import { approvalProblems } from './patchbay-approval-rules'
 import { PASSAGE_RECORD_FAILED } from './patchbay-cable-passages'
-import type { PatchbayRefusedFile, PatchbaySnapshot } from './patchbay-model'
-import { refusedReasonLabel } from './patchbay-refused-reason'
+import type { PatchbayRefusedFile, PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'
 
 /** The reason in words, and under it the server's own sentence on what it found: the code is the title. */

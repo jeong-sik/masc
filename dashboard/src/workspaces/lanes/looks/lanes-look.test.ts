@@ -4,8 +4,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../../core/auth'
+import { markStreamGap, resetObserverStateForTests } from '../../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../../core/relay-environment'
 import { resourceCache } from '../../../core/resource-cache'
+import { nowMs1sSignal } from '../../../lib/now-signal'
 import { resetUserPrefs, updateUserPrefs, userPrefs } from '../../../lib/user-prefs'
 import { navigate, resetRouterForTests } from '../../../routes/router'
 import { resetShellStateForTests, screenShortSide, viewportHeight, viewportWidth } from '../../../shell/shell-state'
@@ -15,13 +17,15 @@ import {
   isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
 } from '../../../test-support/keepers-graphql'
 import { routed } from '../../../test-support/routed-screen'
+import { loadKeeperRosterSource, readKeeperRosterSources } from '../../keepers/keeper-roster-read'
 import { WorkflowsTab } from '../workflows-tab'
 import { resetWorkflowsTabReadsForTest } from '../workflows-tab-reads'
-import { NoGpu, type LookModule, type LookStage } from './look'
+import { NoGpu, type LookModule, type LookStage } from '../../../flow-views/look'
+import { HALF_HOUR_SEC, turnSeconds } from '../../../flow-views/scene'
 import './look-card-ask'
 
 const made = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }))
-vi.mock('./catalogue', async () => {
+vi.mock('../../../flow-views/catalogue', async () => {
   const { LANES_LOOK_PREFS } = await import('../../../lib/user-prefs')
   const look = { name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '', load: () => made.load?.() }
   return { LOOKS: Object.fromEntries(LANES_LOOK_PREFS.filter((id) => id !== 'list').map((id) => [id, look])) }
@@ -34,12 +38,14 @@ const draws = async (): Promise<LookModule> => ({
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 
 let rosterStatus = 200
+let turns: readonly Record<string, unknown>[] = []
 const picker = () => screen.findByTestId('lanes-look-glass')
 
 describe('a look on the Lanes screen', () => {
   beforeEach(() => {
     drawn.length = 0
     rosterStatus = 200
+    turns = []
     made.load = draws
     localStorage.clear()
     resetUserPrefs()
@@ -58,21 +64,23 @@ describe('a look on the Lanes screen', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (isKeepersRosterGqlUrl(url, init)) {
         if (rosterStatus !== 200) return new Response('down', { status: rosterStatus })
-        return json(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'ada' }] }))
+        return json(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'ada', keepalive_running: true, status: 'idle', phase: 'idle' }] }))
       }
-      if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+      if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: turns }))
       if (graphqlOperation(url, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       return new Response('down', { status: 502 })
     })
   })
   afterEach(() => {
     cleanup()
+    resetObserverStateForTests()
     resetWorkflowsTabReadsForTest()
     resetRelayEnvironmentForTest()
     resetUserPrefs()
     resetShellStateForTests()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    nowMs1sSignal.value = Date.now()
   })
 
   const mount = () => act(async () => {
@@ -107,6 +115,21 @@ describe('a look on the Lanes screen', () => {
     expect(userPrefs.value.lanesLook).toBe('list')
   })
 
+  it('opens a quiet picture directly from the list with no intermediate renderer or preference change', async () => {
+    updateUserPrefs({ lanesLook: 'list' })
+    await mount()
+    const arrow = await screen.findByRole('button', { name: '그림 선택' })
+    await act(async () => { fireEvent.click(arrow) })
+    const picture = await screen.findByTestId('lanes-look-quiet')
+    expect(userPrefs.value.lanesLook).toBe('list')
+    expect(drawn).toHaveLength(0)
+    await act(async () => { fireEvent.click(picture) })
+    await waitFor(() => expect(drawn).toHaveLength(1))
+    expect(userPrefs.value.lanesLook).toBe('quiet')
+    expect(screen.queryByRole('group', { name: '모습' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('lanes-looks'))
+  })
+
   it('says it when the Keepers could not be read, and draws no look that would count none', async () => {
     rosterStatus = 500
     updateUserPrefs({ lanesLook: 'glass' })
@@ -125,6 +148,53 @@ describe('a look on the Lanes screen', () => {
     for (let i = 0; i < 5; i += 1) await act(async () => { updateUserPrefs({ uiScale: 1 + i / 20 }) })
     expect(reads()).toBe(before)
     expect(drawn).toHaveLength(1)
+  })
+
+  it('holds only the observed turn through a stream gap until another turn read answers', async () => {
+    let wall = Math.floor(Date.now() / 1000)
+    vi.spyOn(Date, 'now').mockImplementation(() => wall * 1000)
+    const started = wall - 70
+    turns = [{ keeper_name: 'ada', status: 'ok', turn: { lane: 'chat_operation', owner_key: 'owner-ada', started_at_unix: started } }]
+    updateUserPrefs({ lanesLook: 'glass' })
+    await mount()
+    const row = () => drawn[0]?.scene.value.keepers[0]
+    await waitFor(() => expect(row()?.activity).toBe('turning'))
+    const stage = drawn[0]!
+    const day = stage.scene.value.dayStartsAt
+    const liveTurns = readKeeperRosterSources().turns
+    await act(async () => { markStreamGap('observer_disconnected') })
+    // The gap notifies the mounted tab to refresh all sources once.
+    await waitFor(() => {
+      const refreshed = readKeeperRosterSources().turns
+      expect(refreshed.kind).toBe('value')
+      expect(refreshed).not.toBe(liveTurns)
+    })
+    await waitFor(() => expect(row()?.turnUntil).toBe(wall))
+    const elapsed = () => turnSeconds(row()!, wall)
+    expect(elapsed()).toBe(70)
+
+    // Cross a chart bucket with no read. Then refresh the listing alone.
+    wall += HALF_HOUR_SEC + 1
+    await act(async () => { nowMs1sSignal.value = Date.now() })
+    await waitFor(() => expect(stage.scene.value.dayStartsAt).toBeGreaterThan(day))
+    expect(row()?.activity).toBe('turning')
+    expect(elapsed()).toBe(70)
+    const beforeListing = stage.scene.value
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    await waitFor(() => expect(stage.scene.value).not.toBe(beforeListing))
+    expect(elapsed()).toBe(70)
+
+    await act(async () => { await loadKeeperRosterSource('turns', 'manual') })
+    await waitFor(() => expect(elapsed()).toBe(wall - started))
+    turns = []
+    await act(async () => { await loadKeeperRosterSource('turns', 'manual') })
+    await waitFor(() => expect(row()?.activity).toBe('unobserved'))
+    expect(elapsed()).toBeNull()
+    turns = [{ keeper_name: 'ada', status: 'ok', turn: null }]
+    await act(async () => { await loadKeeperRosterSource('turns', 'manual') })
+    await waitFor(() => expect(row()?.activity).toBe('idle'))
+    expect(elapsed()).toBeNull()
+    expect(drawn.at(-1)).toBe(stage)
   })
 
   it('shows the list with one line when the look cannot be drawn, and tries again when it is chosen again', async () => {

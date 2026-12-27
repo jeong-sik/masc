@@ -44,10 +44,10 @@ let artifact_of_json json =
 ;;
 
 module Artifact_key = struct
-  type t = string * string
+  type t = Agent_core_sha256.t * string
 
   let compare (left_sha, left_mime) (right_sha, right_mime) =
-    match String.compare left_sha right_sha with
+    match Agent_core_sha256.compare left_sha right_sha with
     | 0 -> String.compare left_mime right_mime
     | order -> order
   ;;
@@ -58,9 +58,9 @@ module Artifact_map = Map.Make (Artifact_key)
 type artifact_error =
   | Invalid_reference of string
   | Read_failed of string
-  | Missing of string
+  | Missing of Agent_core_sha256.t
   | Length_mismatch of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; expected : int
       ; actual : int
       }
@@ -69,12 +69,13 @@ let artifact_error_to_string ~store = function
   | Invalid_reference detail ->
     Printf.sprintf "%s artifact reference is invalid: %s" store detail
   | Read_failed detail -> Printf.sprintf "%s artifact read failed: %s" store detail
-  | Missing sha256 -> Printf.sprintf "%s artifact is absent: %s" store sha256
+  | Missing sha256 ->
+    Printf.sprintf "%s artifact is absent: %s" store (Agent_core_sha256.to_hex sha256)
   | Length_mismatch { sha256; expected; actual } ->
     Printf.sprintf
       "%s artifact length mismatch sha256=%s expected=%d actual=%d"
       store
-      sha256
+      (Agent_core_sha256.to_hex sha256)
       expected
       actual
 ;;

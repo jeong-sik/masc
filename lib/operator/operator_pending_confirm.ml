@@ -527,8 +527,17 @@ let pending_confirm_scope_of_entries ?actor entries =
   in
   { actor_filter; all_entries; visible_entries; hidden_entries }
 
-let pending_confirm_scope ?actor config =
-  pending_confirm_scope_of_entries ?actor (read_pending_confirms config)
+(* Whoever may see no staged action does not have the store opened for them: a
+   store that does not read raises, and its error quotes the file. *)
+let pending_confirm_scope ?actor ~caller config =
+  let entries =
+    if Keeper_access.holds_admin ~caller then
+      List.filter
+        (Server_keeper_waiting_inventory.confirm_shown_to ~caller)
+        (read_pending_confirms config)
+    else []
+  in
+  pending_confirm_scope_of_entries ?actor entries
 
 let available_action_to_yojson (entry : available_action) =
   `Assoc

@@ -61,8 +61,8 @@ export type Change =
   /** `with_steps` are the steps somebody agreed to lose with it. Unless just those would go, nothing does, and the refusal names them all. */
   | { readonly change: 'disconnect_account'; readonly account: string; readonly with_steps: readonly PlaceBody[] }
 
-/** A step as a write sends it. The request values go back as they came, whether or not a person can edit them here. */
-export function stepBody(step: ModelStep): StepBody {
+/** A step as a write sends it and a preset keeps it. The request values go back as they came, whether or not a person can edit them here. */
+export function stepBody(step: Pick<ModelStep, 'service' | 'model' | 'effort' | 'thinking' | 'ownAccounts' | 'request'>): StepBody {
   return {
     service: step.service,
     model: step.model,

@@ -133,6 +133,7 @@ module Code : sig
     | Lsp_process_manager_unavailable
     | Keeper_unknown
     | Playground_missing
+    | Keeper_language_server_not_run
 
   type attachment =
     | Attachment_unreadable

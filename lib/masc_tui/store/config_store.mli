@@ -64,7 +64,7 @@ type save_state =
   | Save_in_flight of Wire_config.patch_op String_map.t
       (** The edits the save sent, by [full_key]. *)
   | Save_succeeded of Wire_config.patch_response
-  | Save_failed of string
+  | Save_failed of { reason : string; invalid_field : string option }
 
 type t = {
   active_tab : Nav.settings_tab;
@@ -175,6 +175,13 @@ val clear_in_flight : t -> t
 (** Reset in-flight [Save_in_flight] and [Dry_run_loading] states back to idle
     when leaving an epoch whose replies are abandoned, preserving staged
     [dirty_fields]. *)
+
+val patch_diff_rows :
+  Wire_config.patch_response -> Masc_tui_ui.Diff.numbered list
+(** What the patch changes, a row for every line of its hunks. A hunk line has
+    one mark in front of the file's own text, so ["--- x"] is a removed
+    ["-- x"]. *)
+
 val apply_patch_response :
   ?target:Wire_config.config_target ->
   dry_run:bool ->
@@ -185,10 +192,7 @@ val apply_patch_response :
 (** [ops] are the edits the request carried. A save unstages those and keeps
     an edit staged or changed while the save was out. *)
 val apply_patch_error :
-  ?target:Wire_config.config_target -> dry_run:bool -> string -> t -> t
-
-val section_title_say : settings_tree_section -> Say.t
-(** Localized display title for a settings tree section. *)
+  patch:Wire_config.patch_request -> invalid_field:string option -> string -> t -> t
 
 val tree_sections : t -> settings_tree_section list
 (** The loaded fields in groups, by the server's entity or by table, filtered
@@ -261,6 +265,10 @@ val build_patch_request :
   dry_run:bool -> t -> (Wire_config.patch_request, string) result
 
 val is_editing_field : t -> bool
+
+val focus_correction : full_key:string -> t -> t option
+(** Select the editable field named by the server, leaving searches and ongoing edits alone. *)
+
 val is_editing_new_keeper_name : t -> bool
 val begin_edit_new_keeper_name : t -> t
 val begin_edit_field :

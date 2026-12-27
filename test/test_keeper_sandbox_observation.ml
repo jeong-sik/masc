@@ -268,7 +268,6 @@ let test_kata_name_observation_does_not_claim_start_or_ownership () =
   let project observation scoped_name_seen has_containers =
     Keeper_sandbox_control.Kata_status_for_testing.project
       ~observation ~scoped_name_seen ~has_containers
-      ~initial_effective_mode:(Some "microvm_vm_not_running")
       ~initial_why_no_container:(Some "a guest is created on first execution") in
   List.iter (fun observation ->
     let mode, reason = project observation (Some false) false in

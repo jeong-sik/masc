@@ -70,6 +70,16 @@ type schedule_reaction = {
 
 type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
 
+(* Why the runner left a due run unsent: the server's Schedule_runner.hold_reason.
+   The last three say what a Lane action that has not started waits for. *)
+type schedule_hold_reason =
+  | Hold_waiting_until
+  | Hold_previous_occurrence_unconsumed
+  | Hold_target_intake_fenced
+  | Hold_target_unread
+  | Hold_no_worker
+  | Hold_in_queue
+
 type schedule_run = {
   planned_at : float option;
   dispatch_started_at : float option;
@@ -86,7 +96,7 @@ type schedule_observation = {
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
   queue : schedule_queue_status option;
-  hold_reason : string option;
+  hold_reason : schedule_hold_reason option;
 }
 
 type schedule_row = {
@@ -166,21 +176,32 @@ type schedule_repeat = Schedule_recurrence.recurrence =
   | Daily of { hour : int; minute : int; second : int; timezone : string }
   | Cron of { expression : string; timezone : string }
 
+type local_date
+
+val local_date : string -> local_date option
+(** Keep the validated [YYYY-MM-DD] text for the server to interpret
+    in the schedule's time zone. *)
+
+type schedule_start =
+  | Next_occurrence
+  | After_seconds of int
+  | From_date of local_date
+
 type schedule_create_request = private {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int option;
+  first_run : schedule_start;
   repeat : schedule_repeat;
 }
 
 val make_schedule_create :
   keeper_name:string ->
   message:string ->
-  first_due_in_sec:int option ->
+  first_run:schedule_start ->
   repeat:schedule_repeat ->
   (schedule_create_request, Masc_tui_core.Say.t) result
-(** Check the recurrence with the server's rules. An explicit delay starts
-    at dispatch. Without one, the server chooses the next daily or cron slot. *)
+(** An explicit delay starts at dispatch. Daily and cron can also use the
+    next matching time, optionally starting on a given local date. *)
 
 val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
 (** Body for [POST /api/v1/tools/masc_schedule_create]. *)

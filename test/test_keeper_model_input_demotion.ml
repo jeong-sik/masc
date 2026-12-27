@@ -955,7 +955,7 @@ let completed_arguments_restore_through_reader () =
     Alcotest.(check string) "argument MIME" "application/json" reference.mime;
     let rec pages offset chunks count =
       let _, page = Masc.Keeper_artifact_read.handle_with_page ~base_path
-          ~args:(`Assoc ["sha256", `String reference.sha256; "offset", `Int offset]) in
+          ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256); "offset", `Int offset]) in
       match page with
       | None -> Alcotest.fail "existing reader did not return a page"
       | Some page ->

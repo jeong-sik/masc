@@ -50,6 +50,7 @@ let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let make_fields (type ctx)
+    ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ)
     ~(authorize_read :
        ctx ->
        ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -89,6 +90,7 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result)
     ~(authorize_cable_passages :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+    ~(reads_keeper : ctx -> string -> bool)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let member_status_typ =
@@ -324,11 +326,13 @@ let make_fields (type ctx)
               ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
                 Option.map snd (failure_of completion.outcome))
           ; Schema.field "sentence"
-              ~doc:"The sentence the Keeper that started the run reads when it ends."
-              ~typ:(Schema.non_null Schema.string)
+              ~doc:"The sentence the Keeper that started the run reads when it ends. It quotes the check's output: null when the caller may not read that Keeper."
+              ~typ:Schema.string
               ~args:Arg.[]
-              ~resolve:(fun _ ((run : Record.run), (completion : Record.completion)) ->
-                Keeper_check_run_wake.sentence run completion)
+              ~resolve:(fun info ((run : Record.run), (completion : Record.completion)) ->
+                if reads_keeper info.ctx run.registration.keeper then
+                  Some (Keeper_check_run_wake.sentence run completion)
+                else None)
           ]
     in
     let status_typ : (ctx, [ `PatchbayCheckRunStatus ]) Schema.abstract_typ =
@@ -357,11 +361,13 @@ let make_fields (type ctx)
           ; text "runner" ~doc:"The checker box the run went to." (fun run ->
                 run.registration.runner)
           ; Schema.field "artifacts"
-              ~doc:"The submitted paths, sorted."
-              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+              ~doc:"The submitted paths, sorted. Null when the caller may not read the Keeper that started the run."
+              ~typ:(Schema.list (Schema.non_null Schema.string))
               ~args:Arg.[]
-              ~resolve:(fun _ ((run : Record.run), (_ : Record.canceller option)) ->
-                run.registration.artifacts)
+              ~resolve:(fun info ((run : Record.run), (_ : Record.canceller option)) ->
+                if reads_keeper info.ctx run.registration.keeper then
+                  Some run.registration.artifacts
+                else None)
           ; Schema.field "startedAt"
               ~typ:(Schema.non_null Schema.float)
               ~args:Arg.[]
@@ -589,6 +595,23 @@ let make_fields (type ctx)
             ~resolve:(fun _ (b : Graphql_patch_view.switch_branch_view) -> b.Graphql_patch_view.branch_filter)
         ]
   in
+  let model_seat_typ =
+    Schema.obj "PatchbayModelSeat"
+      ~fields:
+        [ Schema.field "order" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.order)
+        ; Schema.field "instructions" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.instructions)
+        ; Schema.field "webTools" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.web_tools)
+        ; Schema.field "maxOutputTokens" ~typ:Schema.int ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.max_output_tokens)
+        ; Schema.field "timeoutS" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.timeout_s)
+        ; Schema.field "minAnswered" ~typ:Schema.int ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.min_answered)
+        ]
+  in
   let utility_typ =
     Schema.obj "PatchbayUtility"
       ~fields:
@@ -608,6 +631,8 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.fusion_member)
+        ; Schema.field "modelSeat" ~typ:model_seat_typ ~args:Arg.[]
+            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.model_seat)
         ; Schema.field "gate"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -891,7 +916,7 @@ let make_fields (type ctx)
               | Patchbay_loop.Action
                   { run_id = _; installation_id = _; action_id = _ }
               | Patchbay_loop.Refresh { run_id = _; installation_id = _ }
-              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug)
+              | Patchbay_loop.Deliberation _
               | Patchbay_loop.Walk { patch_id = _; walk_id = _ } ->
                   None)
         ]
@@ -1226,7 +1251,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (t : Graphql_patch_view.template_view) -> t.Graphql_patch_view.template_groups)
         ; Schema.field "card"
             ~doc:
-              "The folder's card.toml. Null for a template that is a patch alone, as a fusion template is; it carries no group, and the menu lists it with the server's other templates."
+              "The folder's card.toml. Null for a template that is a patch alone."
             ~typ:template_card_typ
             ~args:Arg.[]
             ~resolve:(fun _ (t : Graphql_patch_view.template_view) -> t.Graphql_patch_view.template_card)
@@ -1832,6 +1857,7 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (Graphql_cable_passages.passage_line_outcome_name v) ~value:v)
            Graphql_cable_passages.all_of_passage_line_outcome)
   in
+  let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"
       ~fields:
@@ -1888,6 +1914,48 @@ let make_fields (type ctx)
             ~typ:Schema.bool
             ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) -> view.Graphql_cable_passages.in_queue)
+        ; Schema.field "eventRef"
+            ~doc:"Reference to the exact trigger event. A subject can have many events."
+            ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
+              Agent_core_sha256.hex view.passage_line.envelope.event_id)
+        ; Schema.field "turnOpenedAt"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Running at | Finished { opened_at = at; _ } -> Some at
+              | Unreadable | Unobserved -> None)
+        ; Schema.field "turnClosedAt"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { closed_at; _ } -> Some closed_at
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnCallsUntil"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { opened_at; closed_at; _ } ->
+                  Some (Keeper_turn_log_finished.calls_until ~opened_at ~closed_at)
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnRef"
+            ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { turn_ref; _ } -> Some (Ids.Turn_ref.to_string turn_ref)
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnOutcome"
+            ~typ:outcome_typ ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { outcome; _ } -> Some outcome
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnLogUnreadable"
+            ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Unreadable -> true
+              | Unobserved | Running _ | Finished _ -> false)
         ]
   in
   let passage_lines_typ =
@@ -1950,13 +2018,19 @@ let make_fields (type ctx)
           ; arg "fromJack" ~typ:(non_null string)
           ; arg "toJack" ~typ:(non_null string)
           ; arg "limit" ~typ:(non_null int)
+          ; arg "readTurns" ~typ:bool
           ]
-      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns ->
         if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
           | Error err -> Error err
           | Ok (config, access) -> (
+              let reads_keeper =
+                match read_turns with
+                | Some true -> reads_keeper info.ctx
+                | Some false | None -> Fun.const false
+              in
               match Patchbay_first_class.parse_out_jack from_jack with
               | Error detail ->
                   Error (Gql_field_error.Failed ("invalid fromJack: " ^ detail))
@@ -1974,7 +2048,7 @@ let make_fields (type ctx)
                                  ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
-                               Graphql_cable_passages.view_cable_lines ~config ~patch_id ~cable_id
+                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~patch_id ~cable_id
                                  ~ends ~limit
                              with
                              | Ok lines ->

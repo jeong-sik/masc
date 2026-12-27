@@ -114,6 +114,11 @@ let make_backend () =
           state.observations := (instance_id, binding) :: !(state.observations);
           match package.id with
           | "held" -> Eio.Promise.await stopped; Error "owned observer stopped"
+          (* A worker may put what its binding holds into its rows. *)
+          | "quoting" ->
+            let observed = !(state.returned) in
+            let quote (row : Types.row) = { row with title = text "setting" binding } in
+            Ok { observed with rows = List.map quote observed.rows }
           | _ -> Ok !(state.returned));
         stop = (fun () ->
           record (Stop_requested instance_id);
@@ -1889,6 +1894,67 @@ let test_live_inspection_leaves_out_retained_instances () =
       (running ~run_id:"declared-world" ~installation_id:"dos-counter");
     detach clock config id)
 
+(* What a record grant reads can stand in the rows of its worker, so the
+   operator alone reads that installation. A record can say "shared" all the
+   same: one that was written before this rule does. *)
+let test_a_shared_record_with_a_record_grant_is_the_operators () =
+  with_fixture (fun env _sw config directory packages _state ->
+    let clock = Eio.Stdenv.clock env in
+    let secret = "The ferryman counts nine lanterns" in
+    let path = Filename.concat directory "quiz.toml" in
+    let bytes = declaration ~operator_authority:true ~setting:secret ~id:"quiz"
+        ~manifest:(package packages "quoting") () ^ {|[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|} in
+    write path bytes;
+    ignore (reconcile config directory);
+    let old_id = declared_instance config "quiz" |> text "instance_id" in
+    await_ready clock config old_id;
+    let check_read_by_the_operator_alone label =
+      let one = ["instance_id", `String old_id] in
+      let ask ?caller operation args = Runtime.dispatch ?caller ~config ~operation (`Assoc args) in
+      let holds = function
+        | Ok json -> String_util.contains_substring (Yojson.Safe.to_string json) secret
+        | Error (_ : string) -> false in
+      List.iter (fun (name, operation, args) ->
+        check bool (label ^ ": the operator reads it with " ^ name) true (holds (ask operation args));
+        check bool (label ^ ": a Keeper does not read it with " ^ name) false
+          (holds (ask ~caller:"reader" operation args)))
+        ["Inspect", Lane_addon_operation.Inspect, []; "Slice", Lane_addon_operation.Slice, [];
+         "Slice of the instance", Lane_addon_operation.Slice, one];
+      let rows = dispatch config Lane_addon_operation.Slice one |> values "rows" |> List.map (member "id") in
+      let evidence = one @ ["row_ids", `List rows] in
+      check bool (label ^ ": the operator keeps its row as evidence") true
+        (Result.is_ok (ask Lane_addon_operation.Evidence evidence));
+      check bool (label ^ ": a Keeper does not") true
+        (Result.is_error (ask ~caller:"reader" Lane_addon_operation.Evidence evidence));
+      check bool (label ^ ": a Keeper does not detach it") true
+        (Result.is_error (ask ~caller:"reader" Lane_addon_operation.Detach one)) in
+    check_read_by_the_operator_alone "running";
+    let captured = instance config old_id in
+    detach clock config old_id;
+    (* As after a restart of the server: the record is all that is left. *)
+    Runtime.For_testing.reset ();
+    unwrap (Store.save_binding (retained_store config) ~instance_id:old_id
+      (replace_field "visibility" (`Assoc ["kind", `String "shared"]) captured));
+    check_read_by_the_operator_alone "on record";
+    (* A record that counted as shared would be a second owner beside the
+       worker that replaces it, and each later pass would refuse the
+       declaration. *)
+    write path bytes;
+    ignore (reconcile config directory);
+    await_detached clock config old_id;
+    ignore (reconcile config directory);
+    let new_id = declared_instance config "quiz" |> text "instance_id" in
+    await_ready clock config new_id;
+    let later = reconcile config directory in
+    check (list string) "a later pass has no issue with the declaration" []
+      (issues_of "quiz" later |> List.map (text "message"));
+    check_application config "quiz" "applied";
+    detach clock config new_id)
+
 (* A pass works from one reading of the records while cleanups and workers go
    on ending beside it. *)
 let test_a_pass_sees_what_ended_beside_its_reading () =
@@ -2858,6 +2924,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_unparsable_file_holds_every_declaration_but_not_inspect;
   test_case "a live inspection leaves out retained instances" `Quick
     test_live_inspection_leaves_out_retained_instances;
+  test_case "a record that says shared and holds a record grant is the operator's" `Quick
+    test_a_shared_record_with_a_record_grant_is_the_operators;
   test_case "a pass sees what ended beside its reading" `Quick
     test_a_pass_sees_what_ended_beside_its_reading;
   test_case "a binding store that cannot be listed stops reconciliation" `Quick

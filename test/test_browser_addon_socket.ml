@@ -3,6 +3,12 @@ module Socket = Masc.Browser_addon_socket
 let ok = function Ok value -> value | Error detail -> Alcotest.fail detail
 let lease result = result |> Result.map_error Lease.error_to_string |> ok
 let check = Alcotest.check Alcotest.bool
+(* A socket's path holds at most 103 bytes on macOS, and the temporary folder a
+   test is given takes most of them there. *)
+let () =
+  let short=Filename.temp_dir ~temp_dir:"/tmp" "masc-bs-" "" in
+  at_exit (fun () -> Fs_compat.remove_tree short);
+  Filename.set_temp_dir_name short
 (* Where a slot's tests have files left for the Keeper moved: beside the
    slot, so the slot holds only its claim. *)
 let kept_root directory = directory ^ "-kept"
@@ -18,6 +24,8 @@ let with_claim ?(source=fun _ -> Socket.Ego) ?(context=Fun.id) work =
     | Some (`String root) -> root | _ -> Alcotest.fail "missing allocation directory")
     | _ -> Alcotest.fail "invalid allocation intent" in
   check "new allocation is absent" false (Sys.file_exists root);
+  check "it lies in the folder no Keeper's command enters" true
+    (Runtime_process_folder.private_dir () = Ok (Filename.dirname root));
   Fun.protect ~finally:(fun () ->
     if Sys.file_exists root then Fs_compat.remove_tree root;
     if Sys.file_exists (kept_root directory) then Fs_compat.remove_tree (kept_root directory);
@@ -52,6 +60,19 @@ let interrupted_acquisition () = with_claim (fun admission directory root ->
   lease (Lease.retire admission);
   released (cleanup ~admission ~directory);
   check "intent recovers pre-record allocation" false (Sys.file_exists root))
+(* The system may clear the temporary folder, as many do when they start. The
+   record of the allocation stays, and the server reads it before it starts. *)
+let a_cleared_temporary_folder () = with_claim (fun admission directory root ->
+  let instance_id=Lease.instance_id admission in
+  let context=Some (ok (Socket.context ~instance_id ~source:Socket.Ego)) in
+  let readable ()=ok (Socket.check_retained ~instance_id ~slot:(Unix.realpath directory) context) in
+  socket (Socket.socket_path (ok (Socket.acquire ~admission ~directory)));
+  lease (Lease.retire admission);
+  Fs_compat.remove_tree (Filename.dirname root);
+  readable ();
+  released (cleanup ~admission ~directory);
+  readable ();
+  released (cleanup ~admission ~directory))
 let unknown_resources () = with_claim (fun admission directory root ->
   Unix.mkdir root 0o700;socket (Filename.concat root "s");
   lease (Lease.retire admission);
@@ -472,6 +493,7 @@ let opaque_release_boundary () = with_claim ~context:opaque_backends (fun admiss
 let () = Alcotest.run "browser addon socket ownership" ["recovery",[
   Alcotest.test_case "original allocation recovery and historical release" `Quick cleanup_after_reopen;
   Alcotest.test_case "crash before acquisition record" `Quick interrupted_acquisition;
+  Alcotest.test_case "an allocation the system cleared away is released" `Quick a_cleared_temporary_folder;
   Alcotest.test_case "unconfirmed socket is retained" `Quick unknown_resources;
   Alcotest.test_case "replacement identity is retained" `Quick replaced_directory;
   Alcotest.test_case "an owned backend releases once its worker settled" `Quick owned_backend_cleanup;

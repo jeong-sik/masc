@@ -5,12 +5,13 @@ import { createHash } from 'node:crypto'
 import { pitchName } from './studio-tui-layout.mjs'
 import { renderScore } from './engine.mjs'
 import { readScore } from './score-reader.mjs'
+import { scoreSource } from './studio-web/score-formats.mjs'
 import { fluidRenderPlan } from './soundfont.mjs'
 import { sourceAudioClock, sourceAudioFrames } from './source-audio-clock.mjs'
 import { importMidiSource, midiSourcePattern } from './midi-source.mjs'
 
 function scoreBar(job) {
-  const source = Buffer.from(job.source, 'base64')
+  const source = scoreSource(job.sourceName, Buffer.from(job.source, 'base64'))
   if (job.width) return renderScore(source, { width: job.width, tracks: [job.track], bar: job.bar, staff: job.staff, displayColors: scoreColors }).pages[0]
   const { score } = readScore(source)
   const track = score.tracks[job.track]

@@ -1,11 +1,16 @@
 /** What the reader may change on the rack as it stands, and what they are told when they may not. */
 
 import type { PatchbayPractice } from '../../routes/paths'
-import { patchRequiresOperatorAuthority, type PatchbayAccess, type PatchbayPatch } from './patchbay-model'
+import { patchRequiresOperatorAuthority, type PatchAuthoritySource, type PatchbayAccess, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { VIEW_MODE_EDIT_NOTE } from './patchbay-rack-helpers'
 
 export type OverwriteBlock = 'unlisted' | 'read-only'
+
+export function samePatchAuthority(left: PatchAuthoritySource, right: PatchAuthoritySource): boolean {
+  return left.access?.owner?.id === right.access?.owner?.id
+    && patchRequiresOperatorAuthority(left) === patchRequiresOperatorAuthority(right)
+}
 
 /** Only the latest listing can grant rights to an existing file. An edit base records
  *  the version the user saw, even when the file is no longer in that listing. */
@@ -13,6 +18,28 @@ export function storedTarget(listed: PatchbayPatch | null | undefined) {
   const access = listed?.access
   const block: OverwriteBlock | null = listed == null ? 'unlisted' : access?.editable === false ? 'read-only' : null
   return { access, block, operatorAuthority: listed?.operatorAuthority }
+}
+
+/** Every operation on the document uses the revision this edit started on.
+ * The latest listing can withhold an operation but cannot advance that revision. */
+export function patchWriteBase(patch: PatchbayPatch, isNew: boolean) {
+  const source = patch.editBase
+  const base = source?.current
+  const revision = base?.id === patch.id ? base.revision : undefined
+  const creating = isNew && base == null
+  if (!creating && !revision) return null
+  return { source, base, revision, creating }
+}
+
+/** A plan or a previous version belongs to the file whose edit began here.
+ * The same document bytes can be listed under another owner. */
+export function currentPatchEdit(patch: PatchbayPatch, isNew: boolean, listed: PatchbayPatch | null) {
+  const start = patchWriteBase(patch, isNew)
+  if (!start) return null
+  if (start.creating) return listed === null ? start : null
+  if (!start.base || !listed || storedTarget(listed).block !== null || listed.id !== patch.id
+    || listed.revision !== start.revision || !samePatchAuthority(start.base, listed)) return null
+  return start
 }
 
 export interface EditRights {

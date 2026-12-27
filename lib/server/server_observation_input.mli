@@ -10,7 +10,6 @@ type keeper_change =
   | Chat
   | Native_tasks
   | Child_content
-  | Memory_journal
   | Async_requests
   | Asks
   | Tool_approval_waits

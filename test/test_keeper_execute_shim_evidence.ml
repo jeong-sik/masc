@@ -1,5 +1,5 @@
 (* Real Execute owner -> framed OpenSSH transport -> model-visible output.
-   The isolated ssh executable answers the shim protocol; it does not claim
+   The shim behind {!Ssh_stand_in} answers the protocol; it does not claim
    Linux sandbox enforcement or execute the requested payload. *)
 open Alcotest
 open Masc
@@ -36,19 +36,13 @@ let long_output () =
 
 let stub_main () =
   let request_log = Sys.argv.(2) and response_kind = Sys.argv.(3) in
-  let args = Array.to_list (Array.sub Sys.argv 4 (Array.length Sys.argv - 4)) in
-  if List.mem "masc-exec-shim --probe" args then (
-    print_string (Exec_ssh_protocol.render_probe
+  if Array.mem "--probe" Sys.argv then (
+    print_endline (Exec_ssh_protocol.render_probe
       { name = "masc-exec-shim"
       ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
       ; capabilities = [Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability]
       ; release = None; boot_id = None });
     exit 0);
-  if String.equal response_kind "connect-refused" then (
-    prerr_string "connection refused";
-    exit 255);
-  print_string "ready\n";
-  flush stdout;
   let header = read_exact Unix.stdin 8 in
   let length = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin length in
@@ -120,7 +114,8 @@ let with_env key value f =
   Unix.putenv key value;
   Fun.protect ~finally:(fun () -> Unix.putenv key (Option.value previous ~default:"")) f
 
-let with_workspace ?(private_home = false) ~response_kind f =
+(* [on_dial] is shell text that every ssh runs first. *)
+let with_workspace ?(private_home = false) ?on_dial ~response_kind f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -159,6 +154,7 @@ let with_workspace ?(private_home = false) ~response_kind f =
       ; tenant = None
       ; private_home
       ; allowed_paths = [] });
+  Ssh_stand_in.save_registered_keys ~base_path;
   (match Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> () | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
   (match Keeper_gate_mode.set config ~actor:"fixture" Keeper_gate_mode.Auto_judge with
@@ -167,10 +163,10 @@ let with_workspace ?(private_home = false) ~response_kind f =
   let request_log = Filename.concat base_path "requests.jsonl" in
   let executable = if Filename.is_relative Sys.executable_name
     then Filename.concat (Sys.getcwd ()) Sys.executable_name else Sys.executable_name in
-  let ssh = Filename.concat bin_dir "ssh" in
-  save ssh (Printf.sprintf "#!/bin/sh\nexec %s --ssh-receipt-stub %s %s \"$@\"\n"
-    (Filename.quote executable) (Filename.quote request_log) (Filename.quote response_kind));
-  Unix.chmod ssh 0o700;
+  let (_ : string) =
+    Ssh_stand_in.install ?on_dial ~dir:bin_dir
+      ~shim:(Printf.sprintf "#!/bin/sh\nexec %s --ssh-receipt-stub %s %s \"$@\"\n"
+        (Filename.quote executable) (Filename.quote request_log) (Filename.quote response_kind)) () in
   with_env "PATH" (bin_dir ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"") @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let run ?(rewrite = Keeper_shell_tool_command.refuse_reserved_command) ?gate_grant ?replay_gate_input
@@ -191,7 +187,8 @@ let with_workspace ?(private_home = false) ~response_kind f =
       | None -> fail ("completed Execute carried no execution evidence: " ^ execution.raw_output)
     in
     (Yojson.Safe.from_string execution.raw_output, evidence) in
-  f execute (fun () -> List.map Yojson.Safe.from_string (lines request_log)) run base_path
+  Ssh_stand_in.as_server ~sw (fun () ->
+    f execute (fun () -> List.map Yojson.Safe.from_string (lines request_log)) run base_path)
 
 let field name value = Yojson.Safe.Util.member name value
 let text name value = field name value |> Yojson.Safe.Util.to_string
@@ -494,7 +491,8 @@ let test_transport_loss_is_unknown_without_replay () =
 (* The connection never opened. The Keeper reads that nothing was sent, not
    that its command may have run, and goes on with its turn. *)
 let test_a_connection_that_never_opened_sent_nothing () =
-  with_workspace ~response_kind:"connect-refused" @@ fun _execute requests run _base_path ->
+  with_workspace ~on_dial:"echo 'connection refused' >&2\nexit 255" ~response_kind:"recorded"
+  @@ fun _execute requests run _base_path ->
   with_stream_end @@ fun recorded ->
   let result = run ~always_allow:true ["echo"; "first"] in
   check int "no request reached the endpoint" 0 (List.length (requests ()));
@@ -558,7 +556,9 @@ let test_recorded_shim_refusal_proves_nothing_ran () =
     (List.map (text "outcome") !recorded)
 
 let store ~base_path content =
-  (Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:content ~mime:"text/plain").sha256
+  Agent_core_sha256.to_hex
+    (Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+       ~bytes:content ~mime:"text/plain").sha256
 
 let stdin_result sha256 = ["stdin_result", `String sha256]
 
@@ -583,7 +583,8 @@ let test_a_long_output_is_stored_whole () =
     check (list (pair string int)) (label "the stored stream is every byte the command printed")
       [store ~base_path printed, String.length printed]
       (Tool_output.normalized_artifact_refs_in_json (field "stdout_artifact" payload)
-       |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+       |> List.map (fun (reference : Tool_output.artifact_ref) ->
+            Agent_core_sha256.to_hex reference.sha256, reference.bytes));
     check (list string) (label "its files are released once the result is stored") []
       (capture_files ~base_path))
     [ "recorded-long", "effect", true, false
@@ -639,7 +640,8 @@ let test_an_approved_call_reads_the_stored_result_it_named () =
   check (list (pair string int)) "the request carries the store's reference to its input"
     [sha256, String.length long_result]
     (Tool_output.normalized_artifact_refs_in_json entry.input
-     |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+     |> List.map (fun (reference : Tool_output.artifact_ref) ->
+          Agent_core_sha256.to_hex reference.sha256, reference.bytes));
   check bool "the request names this host's folder and not the endpoint's, as stored approvals do" false
     (String.starts_with ~prefix:"/srv/masc/playground" (text "cwd" entry.input));
   ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:entry.id

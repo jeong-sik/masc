@@ -279,14 +279,13 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
         Agent_core.Llm_provider.Provider_kind.to_string kind
       | Some _ | None -> ""
     in
-    let provider = inference_provider_bucket ~provider:raw_provider ~model:response.model in
-    let model_bucket = inference_model_bucket ~provider:raw_provider ~model:response.model in
+    let provider = inference_provider_bucket ~provider:raw_provider in
     let cost_usd =
       match response.usage with
       | Some usage -> usage.cost_usd
       | None -> None
     in
-    observe_inference_cost ~provider ~model_bucket cost_usd;
+    observe_inference_cost ~provider cost_usd;
     let payload =
       `Assoc
         ([ "agent_name", `String agent_name
@@ -441,9 +440,7 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
          ?tool_name:(Json_util.assoc_string_opt "tool_name" payload)
          ())
   | Agent_core.Event_bus.InferenceTelemetry
-      { provider
-      ; model
-      ; prompt_tokens
+      { prompt_tokens
       ; completion_tokens
       ; prompt_ms
       ; decode_ms
@@ -451,12 +448,8 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
       ; _
       } ->
     (* Per-token telemetry from agent-core boundary; not surfaced over SSE. Preserve
-         the aggregate signal with bounded Otel_metric_store labels so operators can
-         see model-family/token-bin trends without flooding SSE consumers or
-         creating raw-model cardinality. *)
+         the aggregate rates without flooding SSE consumers. *)
     observe_inference_telemetry
-      ~provider
-      ~model
       ~prompt_tokens
       ~completion_tokens
       ~prompt_ms

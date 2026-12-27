@@ -23,6 +23,7 @@ let matches form kind =
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _ | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _ | Nav.Board_comment _ | Nav.Github_token_form _
       | Nav.Code_finder_form | Nav.Skill_create_form | Nav.Preset_create_form
@@ -78,10 +79,10 @@ let declaration ~now ~file_name result (m : Model.t) =
           ~en:("Save addon declaration: " ^ file_name)
       in
       fail ~now ~source:(Health.Source_runtime "addons") ~context Declaration err m
-  | Ok (doc : Wire_lane_addons.addon_declaration_document) ->
+  | Ok ({ document; durability } : Wire_lane_addons.addon_declaration_receipt) ->
       let runtime =
         Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
-          ~source_path:doc.source_path doc m.runtime
+          ~source_path:document.source_path document m.runtime
       in
       let runtime =
         {
@@ -89,12 +90,24 @@ let declaration ~now ~file_name result (m : Model.t) =
           lane_addons = Observed.invalidate runtime.lane_addons;
         }
       in
-      let toast =
-        Say.make ~ko:("Add-on 선언 저장 완료: " ^ file_name)
-          ~en:("Add-on declaration saved: " ^ file_name)
+      let ko = "Add-on 선언 저장 완료: " ^ file_name in
+      let en = "Add-on declaration saved: " ^ file_name in
+      let level, toast =
+        match durability with
+        | Wire_lane_addons.Declaration_durable ->
+            Model.Toast_success, Say.make ~ko ~en
+        | Wire_lane_addons.Declaration_unconfirmed detail ->
+            let detail = Chat_secrets.scrub_secrets_in_text detail in
+            ( Model.Toast_warning
+            , Say.make
+                ~ko:
+                  (ko ^ " · 디스크에 남았는지는 확인하지 못했습니다: " ^ detail)
+                ~en:
+                  (en ^ " · Whether it reached the disk is not known: "
+                 ^ detail) )
       in
       ( close Declaration { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success toast
+        |> Model.with_toast ~now ~level toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] )
 
 let addon_action ~now result (m : Model.t) =

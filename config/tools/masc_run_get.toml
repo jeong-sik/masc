@@ -3,7 +3,8 @@ name = "masc_run_get"
 domain = "work"
 description = """
 Read a task's plan and metadata together. Omit revision for the current \
-plan, creating a blank run if missing. Supply a revision to read only that \
+plan, creating a blank run only when no record or archive exists. \
+If history exists without a current record, reading fails. Supply a revision to read only that \
 committed version. A missing version is an error and never creates a run. \
 Use run.revision to identify the version returned."""
 

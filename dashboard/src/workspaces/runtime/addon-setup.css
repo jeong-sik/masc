@@ -33,5 +33,11 @@
 .lane-setup summary, .lw-advanced summary { cursor: pointer; }
 .lw-advanced { min-width: 0; }
 .lw-advanced > summary { color: var(--fg-2); }
+.lw-wiring ol { margin-block: var(--sp-2); padding-inline-start: 1.5em; }
+.lw-wiring li { padding-block: var(--sp-2); border-bottom: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.lw-wiring li > strong, .lw-wiring a { display: block; }
+.lw-wiring li > div { padding-inline-start: var(--sp-2); margin-block-start: var(--sp-1); }
+.lw-wiring a { padding-block: var(--sp-1); }
+.lw-wiring small { color: var(--fg-3); }
 .lw-advanced > .lw-stack { display: flex; flex-direction: column; gap: var(--sp-3); }
 .rack-module .lw-launch { color: var(--ok-fg); font-size: var(--fs-12); font-weight: 650; }

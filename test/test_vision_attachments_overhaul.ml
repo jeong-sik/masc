@@ -323,8 +323,6 @@ let test_checkpoint_preserves_images_without_eviction () =
   let saved =
     match
       Keeper_context_core.save_agent_core_checkpoint
-        ~base_path:base_dir
-        ~runtime_id:"nonexistent.text_only"
         ~keeper_name:"alpha"
         ~session
         ~agent_name:"alpha"
@@ -1038,10 +1036,13 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       ; caption = None
       }
   in
+  let occurrence : Keeper_chat_events.tool_stream_occurrence =
+    { stream_scope = 8; block_index = 3; provider_message_id = None }
+  in
   let tool_att_ev =
     Keeper_chat_events.Attachment_emitted
       { attachment_id = generated.id
-      ; role = Keeper_chat_events.Attachment_tool
+      ; role = Keeper_chat_events.Attachment_tool (Some occurrence)
       ; tool_call_id = Some "tc-gen-1"
       ; caption = None
       }
@@ -1071,6 +1072,8 @@ let test_upload_first_ingress_agui_and_history_attachments () =
      check string "tool role" "tool" (json_string "role" payload);
      check string "tool origin" "model_generated" (json_string "origin" payload);
      check string "tool_call_id preserved" "tc-gen-1" (json_string "tool_call_id" payload);
+     check int "file scope" occurrence.stream_scope (json_int "toolStreamScope" payload);
+     check int "file block" occurrence.block_index (json_int "toolCallBlockIndex" payload);
      check string "generated filename preserved" "generated-1.png" (json_string "filename" payload);
      check int "generated width preserved" 2 (json_int "width" payload)
    | _ -> fail "expected tool Attachment_emitted to project to KEEPER_ATTACHMENT");
@@ -1081,6 +1084,15 @@ let test_upload_first_ingress_agui_and_history_attachments () =
     | Ok decoded -> decoded
     | Error detail -> failf "Attachment_emitted journal decode failed: %s" detail
   in
+  check bool "the attachment keeps the result position on replay" true
+    (roundtrip_ev tool_att_ev = tool_att_ev);
+  let wrong_role =
+    match Keeper_chat_event_log.keeper_chat_event_to_json tool_att_ev with
+    | `Assoc fields -> `Assoc (("role", `String "user") :: List.remove_assoc "role" fields)
+    | _ -> fail "expected a journal event object"
+  in
+  check bool "a tool position cannot be assigned to a user upload" true
+    (Result.is_error (Keeper_chat_event_log.keeper_chat_event_of_json wrong_role));
   let replayed =
     Server_keeper_chat_replay.replay
       ~base_path:base_dir

@@ -4,10 +4,10 @@ open Masc_tui_core
 
 (** {1 Sort and Filter} *)
 
-type board_sort =
-  | Sort_recent
+type board_sort = Board_posts_graphql_t.board_sort_order =
   | Sort_hot
   | Sort_trending
+  | Sort_recent
   | Sort_updated
   | Sort_discussed
 

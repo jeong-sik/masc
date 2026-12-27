@@ -439,7 +439,7 @@ let test_person_side_table () =
             Alcotest.(check bool)
               "person keeper resolve_assignment_for_keeper cannot resolve host default route"
               true
-              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" (Runtime.get_default_route ()) with
+              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" "main" with
                | `Missing -> true
                | `Lane _ -> false);
             let op_name = get (Engine_name.of_string "op-side-table") in
@@ -448,7 +448,7 @@ let test_person_side_table () =
              | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
             Alcotest.(check (option string))
               "registered Operator keeper falls back to host default route"
-              (Some (Runtime.get_default_route ()))
+              (Some "main")
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "op-side-table");
             Alcotest.(check bool)
               "registered Operator keeper cannot resolve a person runtime via resolve_assignment_for_keeper"
@@ -473,7 +473,7 @@ let test_person_side_table () =
                Alcotest.(check bool)
                  "the assign tool offers the host default route"
                  true
-                 (List.mem (Runtime.get_default_route ()) choices)
+                 (List.mem "main" choices)
              | Masc.Keeper_runtime_assign.Committed _
              | Masc.Keeper_runtime_assign.Unchanged _
              | Masc.Keeper_runtime_assign.Not_read _
@@ -493,11 +493,11 @@ let test_person_side_table () =
             Alcotest.(check (list string))
               "person keeper surface candidates cannot resolve host default route"
               []
-              (ordered_ids ~keeper_name:"kp-alice" (Runtime.get_default_route ()));
+              (ordered_ids ~keeper_name:"kp-alice" "main");
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve host default route"
               []
-              (ordered_ids ~keeper_name:"kp-ghost" (Runtime.get_default_route ()));
+              (ordered_ids ~keeper_name:"kp-ghost" "main");
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve a person runtime"
               []
@@ -509,19 +509,41 @@ let test_person_side_table () =
             Alcotest.(check bool)
               "operator keeper surface candidates resolve host default route"
               true
-              (ordered_ids ~keeper_name:"op-side-table" (Runtime.get_default_route ()) <> []);
+              (ordered_ids ~keeper_name:"op-side-table" "main" <> []);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name returns None for unassigned"
               None
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "kp-unassigned");
+            Alcotest.(check bool)
+              "Keeper_meta_contract.runtime_route says that none is assigned"
+              true
+              (Masc.Keeper_meta_contract.runtime_route ~keeper_name:"kp-unassigned"
+               = Error Masc.Keeper_meta_contract.Runtime_unassigned);
+            (* Which tools a Keeper has depends on its client. Runtimes are
+               loaded here, so the assignment is all that is missing. *)
+            let declarations =
+              List.fold_left Filename.concat base_path [ ".masc"; "config"; "keepers" ]
+            in
+            Fs_compat.mkdir_p declarations;
+            Fs_compat.save_file
+              (Filename.concat declarations "kp-unassigned.toml")
+              "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n\
+               instructions = \"Help the person who owns this Keeper.\"\n";
+            Alcotest.(check (option string))
+              "the tool list of an unassigned Keeper gives the reason its route gives"
+              (Some
+                 Masc.Keeper_meta_contract.(missing_runtime_route_to_string Runtime_unassigned))
+              (match
+                 Masc.Keeper_effective_tool_surface.approval_surface
+                   ~base_path
+                   ~keeper_name:"kp-unassigned"
+               with
+               | Ok (_ : Masc.Keeper_effective_tool_surface.approval_surface) -> None
+               | Error detail -> Some detail);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name resolves assigned person keeper"
               (Some runtime_id_str)
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "kp-alice");
-            Alcotest.(check string)
-              "Keeper_direct_runtime_continuation.For_testing.current_assignment returns empty for unassigned"
-              ""
-              (Masc.Keeper_direct_runtime_continuation.For_testing.current_assignment "kp-unassigned");
             (* RFC §6.5: person usage never updates operator usage table or sink observer. *)
             let observer_calls = ref 0 in
             Runtime_provider_usage_window.set_record_observer (fun ~scope:_ ~observed_at:_ _ ->

@@ -82,17 +82,7 @@ let infra_detail_max_scroll (m : Model.t) =
           match Infra_store.change_preview_rows fc with
           | [] -> 0
           | rows ->
-              let _, right_rect =
-                if zoomed then (Rect.empty, br)
-                else
-                  let left_ratio =
-                    Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w
-                      ~base:0.42 m
-                  in
-                  Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                    ~left_ratio ~top_ratio:0.46 bp br
-              in
-              let inner = Surface_frame.ui_card_inner right_rect in
+              let inner = Surface_frame.ui_card_inner (Infra_panes.repos ~bp br m).change in
               if Rect.is_empty inner then 0
               else
                 let band_h = if inner.h >= 5 then 2 else 1 in
@@ -119,19 +109,20 @@ let infra_detail_max_scroll (m : Model.t) =
                         | Observed.Value { data = snap; _ } -> (
                             if Option.is_some snap.repositories_error then 1
                             else
+                              let reader_h =
+                                if Option.is_some snap.reader_problem then 1
+                                else 0
+                              in
                               match
                                 Infra_store.pulls_entry_for ~repo_id:r.id
                                   m.infra
                               with
                               | Some entry -> (
-                                  match
-                                    Wire_infra.classify_pr_entry_state
-                                      entry.state
-                                  with
-                                  | Wire_infra.Pr_entry_read ->
+                                  match entry.state with
+                                  | Wire_infra.Pulls_read { pulls; _ } ->
                                       if not zoomed then 1
                                       else
-                                        let pr_n = List.length entry.pulls in
+                                        let pr_n = List.length pulls in
                                         let avail =
                                           max 0 (inner.h - band_h - 1 - git_h - 3)
                                         in
@@ -139,21 +130,11 @@ let infra_detail_max_scroll (m : Model.t) =
                                         else if pr_n <= min 3 avail then 1 + pr_n
                                         else if avail = 1 then 2
                                         else 2 + min 3 (avail - 1)
-                                  | Wire_infra.Pr_entry_failed -> 1
-                                  | Wire_infra.Pr_entry_other _ -> (
-                                      match
-                                        Wire_infra.classify_pulls_reader_state
-                                          snap.reader_state
-                                      with
-                                      | Wire_infra.Reader_ready -> 0
-                                      | Wire_infra.Reader_other _ -> 1))
-                              | None -> (
-                                  match
-                                    Wire_infra.classify_pulls_reader_state
-                                      snap.reader_state
-                                  with
-                                  | Wire_infra.Reader_ready -> 0
-                                  | Wire_infra.Reader_other _ -> 1))
+                                  | Wire_infra.Pulls_failed _ -> 1
+                                  | Wire_infra.Pulls_not_read
+                                  | Wire_infra.Pulls_not_github ->
+                                      reader_h)
+                              | None -> reader_h)
                         | Observed.Failed _ -> 1
                         | Observed.Loading _ | Observed.Absent
                         | Observed.Unreported ->

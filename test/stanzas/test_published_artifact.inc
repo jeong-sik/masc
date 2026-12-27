@@ -18,7 +18,7 @@
 (test
  (name test_published_artifact_checks)
  (modules test_published_artifact_checks)
- (libraries masc masc.sse_event masc.masc_core masc.fs_compat
+ (libraries masc masc.agent_core.digest masc.sse_event masc.masc_core masc.fs_compat
   alcotest eio eio_main eio.unix unix yojson))
 
 (test

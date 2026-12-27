@@ -110,7 +110,7 @@ val load_artifact :
     I/O offloaded from the Eio domain. Callers choose their Keeper's store. *)
 
 val load_history_media :
-  base_path:string -> max_bytes:int -> string ->
+  base_path:string -> max_bytes:int -> Agent_core_sha256.t ->
   (string option, Tool_blob_store.fetch_error) result
 (** Read the raw bytes the Agent Core media store of [base_path]
     ({!Tool_blob_media_store.of_base_path}) holds under this SHA-256, with the

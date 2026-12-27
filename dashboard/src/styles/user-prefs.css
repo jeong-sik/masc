@@ -173,14 +173,19 @@
   --fs-12: max(11px, calc(12px * var(--ui-scale, 1)));
 }
 
-/* ── Explicit Reduce Motion ──────────────────────────────────────────── */
+/* The system or the dashboard can request reduced motion. A nonzero
+   duration would give every element a transition on all properties by
+   default, leaving a list row hidden when Escape tries to focus it. */
 
+:root[data-reduce-motion="on"],
+:root[data-reduce-motion="on"]::before,
+:root[data-reduce-motion="on"]::after,
 :root[data-reduce-motion="on"] *,
 :root[data-reduce-motion="on"] *::before,
 :root[data-reduce-motion="on"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
   scroll-behavior: auto !important;
 }
 

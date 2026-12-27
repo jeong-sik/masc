@@ -97,7 +97,7 @@ let removals () =
 
 let world_flow () =
   let row rev recorded_at : Wire_memory_diff.world_revision_tick =
-    { rev; recorded_at; batch_id = "b"; fact_id = string_of_int rev; op = "added" } in
+    { rev; recorded_at; batch_id = "b"; fact_id = string_of_int rev; op = World_op_added } in
   let diff : Wire_memory_diff.memory_diff =
     { scope = Scope_world; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 3;

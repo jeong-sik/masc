@@ -103,6 +103,8 @@ let test_korean_and_unicode_display_width () =
       Alcotest.(check bool) "row cell width <= 80" true
         (Grapheme.display_width row <= 80))
     wide_rows;
+  Alcotest.(check bool) "a combining mark on its letter is drawn" true
+    (render ~cols:120 "flowchart LR\nA[한글] -->|café| B[e\xcc\x81]" <> []);
   (* Box around "한국어 노드" needs 11 cells + 4 pad = 15 cells, plus arrow + B[결과] (8 cells)
      -> requires well over 20 cells horizontally, so cols:20 must fail Too_wide and suggest TD! *)
   match failure ~cols:20 source with
@@ -203,6 +205,13 @@ let test_refusals_and_failures () =
    | Mermaid.Unsupported _ -> ()
    | Mermaid.Parse_error _ | Mermaid.Too_wide _ ->
        Alcotest.fail "expected Unsupported for subgraph crossing");
+  (match
+     failure ~cols:120
+       "flowchart TD\nA[repeat] -->|repeat| B[repeat]\nB -->|back| A"
+   with
+   | Mermaid.Unsupported _ -> ()
+   | Mermaid.Parse_error _ | Mermaid.Too_wide _ ->
+       Alcotest.fail "expected Unsupported for overlapping parallel edge labels");
   (* Standalone combining mark (zero-width) is rejected cleanly *)
   (match failure "graph TD\nA[\xcc\x81]" with
    | Mermaid.Unsupported _ -> ()
@@ -214,76 +223,6 @@ let test_refusals_and_failures () =
   | Mermaid.Unsupported _ -> ()
   | Mermaid.Parse_error _ | Mermaid.Too_wide _ ->
       Alcotest.fail "expected Unsupported for stripped default-ignorable tag scalar"
-
-let test_canvas_source_positions_and_undrawn () =
-  let ok_fixtures =
-    [
-      "flowchart TD\nA[repeat] -->|repeat| B[repeat]";
-      "flowchart LR\nA[한글] -->|café| B[e\xcc\x81]";
-      "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: hello";
-      "stateDiagram-v2\n[*] --> Active\nActive: label";
-    ]
-  in
-  List.iter
-    (fun source ->
-      match
-        ( Mermaid.render_with_source_labels ~cols:120 source,
-          Mermaid.render ~cols:120 source )
-      with
-      | Ok traced, Ok plain ->
-          Alcotest.(check (list string)) "identical rows" plain traced.rendered_rows;
-          let labels =
-            match traced.labels with
-            | Mermaid.Complete ls -> ls
-            | Mermaid.Incomplete _ -> Alcotest.fail "expected Complete labels"
-          in
-          List.iteri
-            (fun row text ->
-              let positions = traced.rendered_positions.(row) in
-              Alcotest.(check int) "one position per byte" (String.length text)
-                (Array.length positions);
-              Array.iteri
-                (fun byte -> function
-                  | None -> ()
-                  | Some (pos : Mermaid.semantic_position) ->
-                      let lbl =
-                        List.find
-                          (fun (l : Mermaid.sourced_label) -> l.identity = pos.identity)
-                          labels
-                      in
-                      Alcotest.(check char) "glyph matches semantic byte"
-                        text.[byte] lbl.text.[pos.byte])
-                positions)
-            plain
-      | _ -> Alcotest.fail ("expected traced render to succeed for: " ^ source))
-    ok_fixtures;
-  (* Traced and plain rendering agree identically on overlapping-edge refusal *)
-  let overlap_src =
-    "flowchart TD\nA[repeat] -->|repeat| B[repeat]\nB -->|back| A"
-  in
-  (match
-     ( Mermaid.render_with_source_labels ~cols:120 overlap_src,
-       Mermaid.render ~cols:120 overlap_src )
-   with
-   | Error traced, Error plain ->
-       Alcotest.(check bool) "traced and plain agree on refusal" true
-         (traced = plain)
-   | _ -> Alcotest.fail "expected overlapping parallel edge labels to be refused");
-  (* Styling statements interleaved between declarations trigger source fallback *)
-  (match
-     Mermaid.render_with_status ~cols:120
-       "graph TD\nA[first]\nclassDef hot fill:red\nB[second]"
-   with
-   | Error (Mermaid.Unsupported _) -> ()
-   | Ok _ | Error (Mermaid.Parse_error _ | Mermaid.Too_wide _) ->
-       Alcotest.fail "interleaved classDef should require source fallback");
-  (* Trailing styling is preserved as undrawn_sources *)
-  match
-    Mermaid.render_with_status ~cols:120
-      "graph TD\nA[ok]\n  style A fill:#f00"
-  with
-  | Ok { undrawn_sources = [ { placement = Mermaid.After_diagram; _ } ]; _ } -> ()
-  | _ -> Alcotest.fail "trailing style should report After_diagram undrawn span"
 
 let test_quoted_semicolons_and_class_attachment () =
   let semi_src =
@@ -309,12 +248,6 @@ let test_quoted_semicolons_and_class_attachment () =
     (List.map (fun (n : Mermaid.node) -> n.label) gc.nodes);
   let cls_rows = render ~cols:100 cls_src in
   Alcotest.(check bool) ":::className flowchart renders" true (cls_rows <> []);
-  (match Mermaid.render_with_source_labels ~cols:100 "flowchart TD\nA[\"a; b\"]:::ok --> B[\"#quot;x#quot;\"]:::warn" with
-   | Ok { labels = Mermaid.Complete _; rendered_rows; _ } ->
-       Alcotest.(check bool) "traced render succeeds with quoted ; and :::class"
-         true (rendered_rows <> [])
-   | Ok { labels = Mermaid.Incomplete _; _ } | Error _ ->
-       Alcotest.fail "traced render must map quoted ; and :::class completely");
   match failure "flowchart TD\nA[\"bad\"]::: --> B" with
   | Mermaid.Parse_error { line; _ } -> Alcotest.(check int) "empty ::: fails line 2" 2 line
   | Mermaid.Unsupported _ | Mermaid.Too_wide _ ->
@@ -368,36 +301,6 @@ let test_render_adaptive_lr_to_td_fallback () =
 let rows_fit cols rows =
   List.for_all (fun row -> Grapheme.display_width row <= cols) rows
 
-(* Every glyph of every row is the byte of its label that its position names. *)
-let check_traced_rows source cols =
-  match
-    ( Mermaid.render_with_source_labels ~cols source,
-      Mermaid.render ~cols source )
-  with
-  | Ok traced, Ok plain ->
-      Alcotest.(check (list string)) "traced rows equal plain rows" plain traced.rendered_rows;
-      Alcotest.(check int) "a drawn break leaves no undrawn source" 0
-        (List.length traced.undrawn_sources);
-      (match traced.labels with
-       | Mermaid.Incomplete _ -> Alcotest.fail "expected Complete labels"
-       | Mermaid.Complete labels ->
-           List.iteri
-             (fun row text ->
-               Array.iteri
-                 (fun byte -> function
-                   | None -> ()
-                   | Some (pos : Mermaid.semantic_position) ->
-                       let lbl =
-                         List.find
-                           (fun (l : Mermaid.sourced_label) -> l.identity = pos.identity)
-                           labels
-                       in
-                       Alcotest.(check char) "glyph matches semantic byte" text.[byte]
-                         lbl.text.[pos.byte])
-                 traced.rendered_positions.(row))
-             plain)
-  | _ -> Alcotest.fail ("expected traced render to succeed for: " ^ source)
-
 let test_box_labels_keep_line_breaks () =
   let src = "flowchart TD\nE[\"one<br/>two words<br/>three\"] --> F(\"a<br/>bb\")" in
   let labels (g : Mermaid.graph) =
@@ -414,13 +317,7 @@ let test_box_labels_keep_line_breaks () =
     (labels (parsed "flowchart TD\nC((alpha<br/>beta))"));
   Alcotest.(check bool) "and draws it on one row" true
     (List.exists (contains "alpha beta") (render ~cols:40 "flowchart TD\nC((alpha<br/>beta))"));
-  check_traced_rows src 40;
-  (match Mermaid.render_with_status ~cols:40 src with
-   | Ok { Mermaid.undrawn_sources = []; _ } -> ()
-   | Ok _ -> Alcotest.fail "a drawn break is not undrawn source"
-   | Error (Mermaid.Unsupported what) -> Alcotest.failf "a drawn break needs no source: %s" what
-   | Error (Mermaid.Parse_error { line; what }) -> Alcotest.failf "line %d: %s" line what
-   | Error (Mermaid.Too_wide { cells; cols; _ }) -> Alcotest.failf "%d cells in %d cols" cells cols)
+  Alcotest.(check bool) "a box label with breaks is drawn" true (render ~cols:40 src <> [])
 
 let find_col needle row =
   let n = String.length needle and h = String.length row in
@@ -465,7 +362,6 @@ let test_fan_out_edge_labels () =
        Alcotest.(check bool) "first_branch pairs with Left and second_branch with Right" true
          (cl < c1 && c1 < cr && cr < c2)
    | _ -> Alcotest.fail "expected both fan-out labels and target boxes in TD rows");
-  check_traced_rows td_fanout 80;
   (* Left-right fan-out preserves branch-to-label pairing *)
   let lr_fanout =
     "flowchart LR\n\
@@ -484,7 +380,6 @@ let test_fan_out_edge_labels () =
        Alcotest.(check bool) "alpha pairs with Top and beta with Bottom" true
          (ra < rt && rt < rb && rb < rbot)
    | _ -> Alcotest.fail "expected both LR fan-out labels and target boxes");
-  check_traced_rows lr_fanout 80;
   (* Diamond fan-out + fan-in: top fan-out targets have exclusive in_degree=1,
      bottom fan-in sources have single outgoing labels -> all 4 unambiguous *)
   let diamond =
@@ -494,9 +389,10 @@ let test_fan_out_edge_labels () =
      B -->|merge_l| D[End]\n\
      C -->|merge_r| D"
   in
-  check_traced_rows diamond 100;
+  Alcotest.(check bool) "diamond fan-out and fan-in fits 100 cols" true
+    (rows_fit 100 (render ~cols:100 diamond));
   (* Ambiguous fan-out targeting a shared in_degree > 1 destination MUST be
-     refused identically in traced and plain modes so callers show raw Mermaid *)
+     refused so callers show raw Mermaid *)
   let shared_target_cases =
     [
       "flowchart TD\n\
@@ -512,14 +408,9 @@ let test_fan_out_edge_labels () =
   in
   List.iter
     (fun src ->
-      match
-        ( Mermaid.render_with_source_labels ~cols:120 src,
-          Mermaid.render ~cols:120 src )
-      with
-      | Error (Mermaid.Unsupported _ as traced), Error (Mermaid.Unsupported _ as plain) ->
-          Alcotest.(check bool) "shared-target fan-out refusal agrees in traced and plain"
-            true (traced = plain)
-      | _ ->
+      match failure ~cols:120 src with
+      | Mermaid.Unsupported _ -> ()
+      | Mermaid.Parse_error _ | Mermaid.Too_wide _ ->
           Alcotest.failf
             "expected Unsupported refusal for ambiguous shared-target fan-out:\n%s" src)
     shared_target_cases;
@@ -533,8 +424,7 @@ let test_fan_out_edge_labels () =
   in
   let leaf_rows = render ~cols:40 leaf_sibling_src in
   Alcotest.(check bool) "leaf-sibling TD graph fits cols=40 without needless widening" true
-    (rows_fit 40 leaf_rows);
-  check_traced_rows leaf_sibling_src 40
+    (rows_fit 40 leaf_rows)
 
 let () =
   Alcotest.run "masc_tui_v2_mermaid"
@@ -551,8 +441,6 @@ let () =
             test_sequence_diagram;
           Alcotest.test_case "unsupported / parse error / zero-width refusals" `Quick
             test_refusals_and_failures;
-          Alcotest.test_case "source byte positions & undrawn source decisions" `Quick
-            test_canvas_source_positions_and_undrawn;
           Alcotest.test_case "quoted semicolons & :::className suffixes" `Quick
             test_quoted_semicolons_and_class_attachment;
           Alcotest.test_case "render_adaptive auto-retries LR/RL as TD on Too_wide"

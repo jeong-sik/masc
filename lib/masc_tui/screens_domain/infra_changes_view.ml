@@ -121,25 +121,9 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let inf = model.infra in
-  let zoomed = Model.is_zoomed_active model in
-  let left_rect, right_rect =
-    if zoomed then (Rect.empty, rect)
-    else
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42 model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.46 bp rect
-  in
-  let repos_rect, changes_rect =
-    match
-      Layout.split_v_bp bp left_rect [ Layout.Ratio 0.50; Layout.Flex 1 ]
-    with
-    | [ a; b ] -> (a, b)
-    | _ -> (left_rect, Rect.empty)
-  in
+  let panes = Infra_panes.repos ~bp rect model in
   let repos_inner =
-    Card.draw ~cache grid ~rect:repos_rect ~theme
+    Card.draw ~cache grid ~rect:panes.repositories ~theme
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[n] 추가" ~en:"[n] Add"))
          (Say.resolve lang (Say.make ~ko:"등록된 Git 저장소" ~en:"Registered Repos")))
@@ -186,11 +170,12 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
               let pr_suffix =
                 match Infra_store.pulls_entry_for ~repo_id:r.id inf with
                 | Some e -> (
-                    match Wire_infra.classify_pr_entry_state e.state with
-                    | Wire_infra.Pr_entry_read when e.pulls <> [] ->
-                        Printf.sprintf " · %dPR" (List.length e.pulls)
-                    | Wire_infra.Pr_entry_failed -> " · PR!"
-                    | Wire_infra.Pr_entry_read | Wire_infra.Pr_entry_other _ ->
+                    match e.state with
+                    | Wire_infra.Pulls_read { pulls = (_ :: _ as pulls); _ } ->
+                        Printf.sprintf " · %dPR" (List.length pulls)
+                    | Wire_infra.Pulls_failed _ -> " · PR!"
+                    | Wire_infra.Pulls_read { pulls = []; _ }
+                    | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github ->
                         "")
                 | None -> ""
               in
@@ -252,7 +237,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let ch_focused = changes <> [] && Pane_focus.pane_focused model 1 in
   let ch_inner =
-    Card.draw ~cache grid ~rect:changes_rect ~theme
+    Card.draw ~cache grid ~rect:panes.changes ~theme
       (H.card_spec ?subtitle:gap_note ~focused:ch_focused
          (Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"Keeper 파일 변경" ~en:"Keeper File Changes"))
@@ -330,7 +315,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let diff_pane_idx = if changes <> [] then 2 else 1 in
   let diff_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.change ~theme
       (H.card_spec ?subtitle:diff_subtitle
          ~focused:(Pane_focus.detail_pane_focused ~detail_index:diff_pane_idx model)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[o] URL 열기" ~en:"[o] Open URL"))
@@ -480,34 +465,23 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    incr y
                | None -> (
                    let draw_reader_state () =
-                     match Wire_infra.classify_pulls_reader_state snap.reader_state with
-                     | Wire_infra.Reader_ready -> ()
-                     | Wire_infra.Reader_other _ ->
-                         let detail =
-                           match snap.reader_detail with
-                           | Some d -> " (" ^ d ^ ")"
-                           | None -> ""
-                         in
+                     match snap.reader_problem with
+                     | None -> ()
+                     | Some problem ->
                          ignore
                            (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
                               ~max_w:pr_clip.w
                               ~style:(H.whisper_style ~theme ())
-                              (Printf.sprintf "%s: %s%s"
+                              (Printf.sprintf "%s: %s"
                                  (Say.resolve lang
                                     (Say.make ~ko:"PR 조회기" ~en:"PR reader"))
-                                 snap.reader_state detail));
+                                 problem));
                          incr y
                    in
                    match Infra_store.pulls_entry_for ~repo_id:r.id inf with
                    | Some entry -> (
-                       match Wire_infra.classify_pr_entry_state entry.state with
-                       | Wire_infra.Pr_entry_failed ->
-                           let detail =
-                             Option.value entry.failure_summary
-                               ~default:
-                                 (Say.resolve lang
-                                    (Say.make ~ko:"조회 실패" ~en:"fetch failed"))
-                           in
+                       match entry.state with
+                       | Wire_infra.Pulls_failed detail ->
                            ignore
                              (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
                                 ~y:!y ~max_w:pr_clip.w
@@ -515,69 +489,50 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                 (Printf.sprintf "%s PRs: %s"
                                    (Glyph.to_utf8 Glyph.Live_failing) detail));
                            incr y
-                       | Wire_infra.Pr_entry_read ->
-                           let n_prs = List.length entry.pulls in
+                       | Wire_infra.Pulls_read { pulls; undecodable } ->
+                           let n_prs = List.length pulls in
                            let undec_s =
-                             if entry.undecodable > 0 then
+                             if undecodable > 0 then
                                Say.resolve lang
                                  (Say.make
                                     ~ko:
                                       (Printf.sprintf " (+해석 불가 %d건)"
-                                         entry.undecodable)
+                                         undecodable)
                                     ~en:
                                       (Printf.sprintf " (+%d undecodable)"
-                                         entry.undecodable))
+                                         undecodable))
                              else ""
                            in
                            let pr_tone (pr : Wire_infra.repository_pull_row) =
-                             let checks =
-                               Wire_infra.classify_pr_checks_state pr.checks
-                             in
-                             let mergeable =
-                               Wire_infra.classify_pr_mergeable_state pr.mergeable
-                             in
-                             let review =
-                               Wire_infra.classify_pr_review_state pr.review
-                             in
-                             match (checks, mergeable) with
-                             | ( Wire_infra.Checks_failing
-                               , ( Wire_infra.Mergeable_conflicting
-                                 | Wire_infra.Mergeable_other _ ) )
-                             | ( ( Wire_infra.Checks_passing
-                                 | Wire_infra.Checks_running
-                                 | Wire_infra.Checks_other _ )
-                               , Wire_infra.Mergeable_conflicting ) ->
+                             match (pr.checks, pr.mergeable) with
+                             | FAILING, (MERGEABLE | CONFLICTING | MERGE_UNKNOWN)
+                             | (PASSING | RUNNING | CHECKS_NONE), CONFLICTING ->
                                  Theme.Status_critical
-                             | Wire_infra.Checks_running, Wire_infra.Mergeable_other _ ->
+                             | RUNNING, (MERGEABLE | MERGE_UNKNOWN) ->
                                  Theme.Status_attention
-                             | Wire_infra.Checks_passing, Wire_infra.Mergeable_other _ -> (
-                                 match review with
-                                 | Wire_infra.Review_changes_requested ->
-                                     Theme.Status_attention
-                                 | Wire_infra.Review_approved -> Theme.Status_ok
-                                 | Wire_infra.Review_other _ ->
-                                     Theme.Status_active)
-                             | Wire_infra.Checks_other _, Wire_infra.Mergeable_other _ -> (
-                                 match review with
-                                 | Wire_infra.Review_changes_requested ->
-                                     Theme.Status_attention
-                                 | Wire_infra.Review_approved
-                                 | Wire_infra.Review_other _ ->
+                             | PASSING, (MERGEABLE | MERGE_UNKNOWN) -> (
+                                 match pr.review with
+                                 | CHANGES_REQUESTED -> Theme.Status_attention
+                                 | APPROVED -> Theme.Status_ok
+                                 | WAITING | REVIEW_NONE -> Theme.Status_active)
+                             | CHECKS_NONE, (MERGEABLE | MERGE_UNKNOWN) -> (
+                                 match pr.review with
+                                 | CHANGES_REQUESTED -> Theme.Status_attention
+                                 | APPROVED | WAITING | REVIEW_NONE ->
                                      Theme.Status_active)
                            in
                            let head_rev_tag (pr : Wire_infra.repository_pull_row) =
-                             match
-                               Wire_infra.classify_pr_head_review_state
-                                 pr.head_review
-                             with
-                             | Wire_infra.Head_not_reviewed -> " !head-rev"
-                             | Wire_infra.Head_review_other _ -> ""
+                             match pr.head_review with
+                             | NOT_REVIEWED_ON_HEAD -> " !head-rev"
+                             | REVIEWED_ON_HEAD | REVIEW_HISTORY_INCOMPLETE
+                             | HEAD_REVIEW_UNKNOWN ->
+                                 ""
                            in
                            if not (Model.is_zoomed_active model) then begin
                              (* Split view: default-collapse Open PRs to a crisp 1-line summary
                                 so the working-tree diff stays visible above the fold. *)
                              let summary_line, tone_opt =
-                               match entry.pulls with
+                               match pulls with
                                | [] ->
                                    ( Say.resolve lang
                                        (Say.make
@@ -604,9 +559,10 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                           ~ko:(Printf.sprintf "PR %d건%s" n_prs undec_s)
                                           ~en:(Printf.sprintf "Open PRs: %d%s" n_prs undec_s))
                                    in
-                                   ( Printf.sprintf "%s · #%d %s[%s/%s/%s]%s%s%s"
-                                       prefix pr.number draft_tag pr.checks pr.review
-                                       pr.mergeable head_rev_s extra_s title_s
+                                   ( Printf.sprintf "%s · #%d %s[%s]%s%s%s"
+                                       prefix pr.number draft_tag
+                                       (Wire_infra.pull_states_text pr)
+                                       head_rev_s extra_s title_s
                                    , Some (pr_tone pr) )
                              in
                              let st =
@@ -652,9 +608,10 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                    let title_s = Option.value pr.title ~default:"" in
                                    let head_rev_s = head_rev_tag pr in
                                    let row_txt =
-                                     Printf.sprintf "  #%d %s[%s/%s/%s]%s %s %s"
-                                       pr.number draft_tag pr.checks pr.review
-                                       pr.mergeable head_rev_s author_s title_s
+                                     Printf.sprintf "  #%d %s[%s]%s %s %s"
+                                       pr.number draft_tag
+                                       (Wire_infra.pull_states_text pr)
+                                       head_rev_s author_s title_s
                                    in
                                    ignore
                                      (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
@@ -662,7 +619,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                         ~style:(H.status_style ~theme tone) row_txt);
                                    incr y
                                  end)
-                               entry.pulls;
+                               pulls;
                              let hidden_prs = n_prs - max_pr_rows in
                              if show_more && hidden_prs > 0 && !y < bot then begin
                                ignore
@@ -675,7 +632,9 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                incr y
                              end
                            end
-                       | Wire_infra.Pr_entry_other _ -> draw_reader_state ())
+                       | Wire_infra.Pulls_not_read
+                       | Wire_infra.Pulls_not_github ->
+                           draw_reader_state ())
                    | None -> draw_reader_state ()))
           | Observed.Failed { reason; _ } when !y < bot ->
               let pr_clip =

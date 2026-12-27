@@ -743,6 +743,11 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
   Server_provider_rest_broadcast.install ~sw ~clock ~config
     ~tell_operator:Server_runtime_alerts.tell_operator;
+  Option.iter
+    (fun (zone, (_ : unit -> int)) ->
+      Server_accounts_stopped.install ~sw ~zone
+        ~tell_operator:Server_accounts_stopped.tell_operator)
+    (Runtime_account_access.current_multi_account_zone ());
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
   Runtime_metrics_history.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;
@@ -953,15 +958,6 @@ let install_run_change_broadcasts () =
   Atomic.set
     Exact_lane_run_registry.change_observer_fn
     (broadcast Sse_event.Internal_agent_runs.Exact_lane)
-;;
-
-(* Every run of a preset with such a seat fails there. A server that starts goes on
-   with the file as it is, and a save refuses only the seats it adds. *)
-let warn_fusion_seats_on_no_order text =
-  match Runtime_config_check.fusion_seats_on_no_order text with
-  | Ok [] -> ()
-  | Ok (_ :: _ as seats) -> Log.Server.warn "%s" (String.concat "; " seats)
-  | Error detail -> Log.Server.warn "The Fusion seats could not be read: %s" detail
 ;;
 
 (* The domains of the process that no pool owns. The calling domain counts as
@@ -1239,7 +1235,6 @@ let initialize_owner_state_blocking
     | Error reason -> Error reason
     | Ok observation ->
       Runtime.init_default_degraded_observation observation
-      |> Result.map (fun () -> warn_fusion_seats_on_no_order observation.Runtime_config_projection.source_text)
       |> Result.map_error (fun detail -> Runtime_startup_state.Config_invalid { detail })
   in
   (match runtime_initialization with
@@ -1532,7 +1527,7 @@ let bootstrap_theme_assets () =
    binary's prompts into a directory of its own, removed at exit, and
    reads the workspace's saved overrides on top. *)
 let bootstrap_prompt_registry_from_binary ~base_path =
-  let dir = Filename.temp_dir "masc-probe-prompts" "" in
+  let dir = Runtime_process_folder.create ~purpose:"probe-prompts" in
   at_exit (fun () ->
     try Fs_compat.remove_tree dir with
     | Sys_error msg | Invalid_argument msg ->
@@ -1743,7 +1738,6 @@ let claim_and_start_keeper_persistence
       ~claimed_persistence
       ~sw
       ~clock
-      ~net
       ~proc_mgr
       state
   with

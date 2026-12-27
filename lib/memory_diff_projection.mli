@@ -43,12 +43,14 @@ val parse_diff_query :
   to_rev:string option ->
   (diff_scope * diff_range, string * string) result
 
+(** The active shared facts this reader gets now, and how many they were at the
+    end of [range], or [None] when the retained history does not prove it or
+    [range] goes past the changes this reader gets. The history is read with the
+    same [reads_fact] ({!World_memory_store.read_balance_snapshot}). *)
 val world_balance_counts :
-  snapshot:World_memory_store.consistent_snapshot ->
-  verified:bool ->
-  head:int ->
+  reads_fact:(World_memory_types.world_fact -> bool) ->
   range:Librarian_history_window.range ->
-  (World_memory_types.change_event * World_memory_store.shared_change) list ->
+  World_memory_store.balance_snapshot ->
   int * int option
 
 val keeper_balance :
@@ -77,8 +79,13 @@ type retrieval_heat_summary =
 
 val retrieval_heat_summary_to_json : retrieval_heat_summary -> Yojson.Safe.t
 
-val fleet_retrieval_heat : now:float -> keepers_dir:string -> retrieval_heat_summary
-(** Warm-cached fleet retrieval heat summary across all Keepers in [keepers_dir]. *)
+val fleet_retrieval_heat :
+  now:float ->
+  reads_keeper:(string -> bool) ->
+  keepers_dir:string ->
+  retrieval_heat_summary
+(** Warm-cached retrieval heat summary across the Keepers in [keepers_dir] that
+    this reader may read. *)
 
 type diff_range_view =
   { window : diff_window option
@@ -327,6 +334,7 @@ type diff_result =
 
 val read_diff :
   ?now:float ->
+  reads_keeper:(string -> bool) ->
   config:Workspace.config ->
   scope:diff_scope ->
   range:diff_range ->
@@ -334,4 +342,9 @@ val read_diff :
   (diff_result, string) result
 (** Read the World or Keeper memory diff for [scope] and [range]. Returns
     [Error detail] when the backing SQLite database, Keeper snapshot, or
-    memory history log is unavailable. *)
+    memory history log is unavailable.
+
+    The World diff holds the changes of the facts whose Keepers [reads_keeper]
+    accepts, and its counts, revisions and retrieval heat are over those. A
+    Keeper diff is one Keeper's own memory: the caller judges that Keeper before
+    the call, and [reads_keeper] is not asked. *)

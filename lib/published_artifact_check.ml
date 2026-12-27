@@ -1,5 +1,5 @@
 type state = Checked | Unchecked
-type target = { id : string; revision : int; body_sha256 : string }
+type target = { id : string; revision : int; body_sha256 : Agent_core_sha256.t }
 type request =
   { target : target; state : state; expected_change_id : string option }
 type t =
@@ -24,9 +24,9 @@ let target fields =
     | Some (`Int n) when n > 0 -> Ok n
     | _ -> Error "revision must be a positive integer" in
   let* body_sha256 = Published_artifact.required "body_sha256" fields in
-  let* () = match Tool_output.validate_sha256 body_sha256 with
-    | Ok () -> Ok ()
-    | Error error -> Error (Tool_output.invalid_sha256_to_string error) in
+  let* body_sha256 =
+    Agent_core_sha256.of_hex body_sha256
+    |> Result.map_error Agent_core_sha256.hex_error_to_string in
   Ok { id; revision; body_sha256 }
 
 let state fields = match List.assoc_opt "checked" fields with
@@ -59,7 +59,7 @@ let of_json json =
 
 let target_fields (target : target) =
   ["id", `String target.id; "revision", `Int target.revision;
-   "body_sha256", `String target.body_sha256]
+   "body_sha256", `String (Agent_core_sha256.to_hex target.body_sha256)]
 
 let state_json = function Checked -> `Bool true | Unchecked -> `Bool false
 
@@ -74,4 +74,4 @@ let create ~actor ~at ~change_id (request : request) =
 
 let same_target (a : target) (b : target) =
   String.equal a.id b.id && a.revision = b.revision
-  && String.equal a.body_sha256 b.body_sha256
+  && Agent_core_sha256.equal a.body_sha256 b.body_sha256

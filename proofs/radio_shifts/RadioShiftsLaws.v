@@ -1963,3 +1963,241 @@ Proof.
   destruct (a_presenter_has_one_microphone p H) as [_ [_ [E _]]].
   unfold eligible in E. rewrite R, S in E. discriminate E.
 Qed.
+
+(** ---- At the change of presenter ---- *)
+
+(** The last [window] seconds, including the first but never the cut.
+    The caller takes the whole second containing the sample. Cuts and
+    windows are themselves whole seconds. *)
+Definition closing (now cut window : nat) : bool :=
+  (now <? cut) && (cut <=? now + window).
+
+Theorem closing_is_before_the_cut :
+  forall now cut window,
+    closing now cut window = true <-> now < cut /\ cut <= now + window.
+Proof.
+  intros. unfold closing. rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le.
+  reflexivity.
+Qed.
+
+(** [active] is the presenter admitted at this tick, not a name copied
+    from the timetable before trying to take the microphone. *)
+Definition to_cue (live scheduled : bool) (t : slot) (active : option string)
+  (s : shift) : bool :=
+  live && scheduled && hosted t && of_slot t s
+  && same_status (sh_status s) On_air && is_who active (sh_host s).
+
+Theorem a_shift_cue_reaches_its_actual_presenter :
+  forall live scheduled t active s,
+    to_cue live scheduled t active s = true ->
+    active = Some (sh_host s) /\ sh_status s = On_air /\ of_slot t s = true.
+Proof.
+  intros live scheduled t active s H. unfold to_cue in H.
+  repeat rewrite andb_true_iff in H.
+  destruct H as [[[_ S] A] P].
+  destruct active as [who|]; [|discriminate P].
+  unfold is_who in P. apply String.eqb_eq in P. subst who.
+  destruct (sh_status s); try discriminate A. auto.
+Qed.
+
+(** Look ahead across an empty hour too, without taking a microphone. *)
+Definition preparing (live fresh scheduled : bool) (t : slot)
+  (now window : nat) : bool :=
+  live && fresh && scheduled && sl_open t && closing now (sl_end t) window.
+
+Theorem no_preparation_on_a_stale_timetable :
+  forall live fresh scheduled t now window,
+    preparing live fresh scheduled t now window = true ->
+    live = true /\ fresh = true /\ scheduled = true /\ sl_open t = true /\
+    closing now (sl_end t) window = true.
+Proof.
+  intros live fresh scheduled t now window H. unfold preparing in H.
+  repeat rewrite andb_true_iff in H. tauto.
+Qed.
+
+(** A clock correction must not invite a presenter back to prepare. *)
+Definition still_ahead (known : option shift) : bool :=
+  match known with
+  | None => true
+  | Some s =>
+      negb (same_status (sh_status s) On_air || same_status (sh_status s) Completed)
+  end.
+
+Definition incoming (here there : slot) (host : option string)
+  (next : microphone) : option string :=
+  if (sl_end here =? sl_start there) && hosted there && still_ahead (mc_shift next)
+  then match mc_host next with
+       | Some p => if airing here && is_who host p then None else Some p
+       | None => None
+       end
+  else None.
+
+Theorem preparing_only_the_next_presenter :
+  forall here there host next who,
+    incoming here there host next = Some who ->
+    sl_end here = sl_start there /\ hosted there = true /\
+    mc_host next = Some who /\ (airing here = true -> host <> Some who).
+Proof.
+  intros here there host next who H. unfold incoming in H.
+  destruct ((sl_end here =? sl_start there) && hosted there &&
+    still_ahead (mc_shift next)) eqn:E; [|discriminate H].
+  rewrite !andb_true_iff, Nat.eqb_eq in E.
+  destruct (mc_host next) as [p|]; [|discriminate H].
+  destruct (airing here && is_who host p) eqn:D; [discriminate H|].
+  inversion H; subst. split; [tauto|]. split; [tauto|].
+  split; [reflexivity|]. intros A Same.
+  rewrite A, Same in D. unfold is_who in D.
+  rewrite String.eqb_refl in D. discriminate D.
+Qed.
+
+Theorem no_preparation_after_a_clock_rollback :
+  forall here there host next s,
+    mc_shift next = Some s ->
+    (sh_status s = On_air \/ sh_status s = Completed) ->
+    incoming here there host next = None.
+Proof.
+  intros here there host next s S A.
+  assert (D : still_ahead (mc_shift next) = false).
+  { rewrite S. unfold still_ahead. destruct A as [A|A]; rewrite A; reflexivity. }
+  unfold incoming. rewrite D, andb_false_r. reflexivity.
+Qed.
+
+Definition private_line (mic back : bool) (line : option string)
+  (expected : string) : bool :=
+  mic && back && is_who line expected.
+
+Theorem a_preparation_needs_both_lines :
+  forall mic back line expected,
+    private_line mic back line expected = true <->
+    mic = true /\ back = true /\ line = Some expected.
+Proof.
+  intros mic back [name|] expected; unfold private_line, is_who;
+    rewrite !andb_true_iff.
+  - rewrite String.eqb_eq. intuition congruence.
+  - intuition discriminate.
+Qed.
+
+(** A reading hands over its own book and music, even across empty
+    hours. The presenter who signed off before it is not its host. *)
+Definition after_reading (prior : option (bool * nat)) : option nat :=
+  match prior with
+  | Some (true, since) => Some since
+  | _ => None
+  end.
+
+Theorem a_reading_hands_over_its_own_hours :
+  forall prior since,
+    after_reading prior = Some since <-> prior = Some (true, since).
+Proof.
+  intros [[[] first]|] since; cbn; intuition congruence.
+Qed.
+
+(** Relief during a presenter's absence. A planned host can be reserved
+    from the cut onwards. Looking back needs a record of the assignment,
+    including the actual presenter of an already completed shift. *)
+Inductive commitment :=
+| From_plan (who : option string)
+| From_record (who : option string).
+
+Definition at_handover (future ended : bool) (m : microphone) : commitment :=
+  let planned := From_plan (if future then mc_host m else None) in
+  match mc_shift m with
+  | None => planned
+  | Some s =>
+      match sh_status s with
+      | Invited => planned
+      | Completed => From_record (if ended then Some (sh_host s) else mc_host m)
+      | _ => From_record (mc_host m)
+      end
+  end.
+
+Theorem a_plan_alone_cannot_fill_in_the_past :
+  forall ended m who,
+    at_handover false ended m <> From_plan (Some who).
+Proof.
+  intros ended [host [s|]] who; cbn [at_handover mc_shift mc_host].
+  - destruct (sh_status s); discriminate.
+  - discriminate.
+Qed.
+
+Theorem a_finished_shift_names_its_actual_presenter :
+  forall future m s,
+    mc_shift m = Some s -> sh_status s = Completed ->
+    at_handover future true m = From_record (Some (sh_host s)).
+Proof.
+  intros future m s H E. unfold at_handover. rewrite H, E. reflexivity.
+Qed.
+
+(** The list contains one observation at every change of programme.
+    A single gap is enough to keep a person in the set of possible
+    substitutes. An empty list carries no evidence of a commitment. *)
+Definition always_busy (turns : list (list string)) (who : string) : bool :=
+  match turns with
+  | [] => false
+  | _ :: _ => forallb (fun turn => existsb (String.eqb who) turn) turns
+  end.
+
+Definition available_for_relief (excluded : list string) (turns : list (list string))
+  (roster : list string) : list string :=
+  filter (fun who => negb (existsb (String.eqb who) excluded)
+                     && negb (always_busy turns who)) roster.
+
+Theorem no_offer_to_an_excluded_presenter :
+  forall excluded turns roster who,
+    In who (available_for_relief excluded turns roster) -> ~ In who excluded.
+Proof.
+  intros excluded turns roster who H E. apply filter_In in H as [_ F].
+  apply andb_true_iff in F as [F _]. apply negb_true_iff in F.
+  apply (proj2 (on_the_roster who excluded)) in E. congruence.
+Qed.
+
+Theorem a_free_handover_keeps_the_substitute :
+  forall excluded turns roster who turn,
+    In who roster -> ~ In who excluded -> In turn turns -> ~ In who turn ->
+    In who (available_for_relief excluded turns roster).
+Proof.
+  intros excluded turns roster who turn R E T F.
+  apply filter_In. split; [exact R |]. apply andb_true_iff. split.
+  - apply negb_true_iff. destruct (existsb (String.eqb who) excluded) eqn:H.
+    + exfalso. apply E. apply on_the_roster. exact H.
+    + reflexivity.
+  - apply negb_true_iff. destruct turns as [|head rest]; [contradiction|].
+    destruct (always_busy (head :: rest) who) eqn:B; [|reflexivity].
+    change (forallb (fun names => existsb (String.eqb who) names) (head :: rest) = true) in B.
+    rewrite forallb_forall in B. specialize (B turn T).
+    exfalso. apply F. apply on_the_roster. exact B.
+Qed.
+
+Theorem no_failed_relief_report_without_a_reply :
+  forall excluded turns roster who turn told boundary offers,
+    In who roster -> ~ In who excluded -> In turn turns -> ~ In who turn ->
+    relief_from (available_for_relief excluded turns roster) told boundary offers = Nobody_comes ->
+    exists o passed, In o offers /\ of_host o = who /\
+      passed_at o = Some passed /\ passed <= boundary.
+Proof.
+  intros excluded turns roster who turn told boundary offers R E T F H.
+  eapply everybody_was_asked_before_nobody_comes; [exact H|].
+  eapply a_free_handover_keeps_the_substitute; eassumption.
+Qed.
+
+Definition choose_relief (pending : bool) (excluded roster : list string) : option string :=
+  if pending then None
+  else match available_for_relief excluded [] roster with
+       | who :: _ => Some who
+       | [] => None
+       end.
+
+Theorem the_only_invitation_is_to_the_first_available :
+  forall pending excluded roster who,
+    choose_relief pending excluded roster = Some who ->
+    pending = false /\ ~ In who excluded /\
+    exists rest, available_for_relief excluded [] roster = who :: rest.
+Proof.
+  intros [] excluded roster who H; [discriminate H|].
+  unfold choose_relief in H.
+  destruct (available_for_relief excluded [] roster) as [|first rest] eqn:E; [discriminate H|].
+  inversion H; subst first. split; [reflexivity|]. split.
+  - apply (no_offer_to_an_excluded_presenter excluded [] roster who).
+    rewrite E. left. reflexivity.
+  - exists rest. reflexivity.
+Qed.

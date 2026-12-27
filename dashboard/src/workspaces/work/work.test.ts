@@ -305,6 +305,7 @@ function gqlTask(opts: {
     lastTransitionAt: opts.lastTransitionAt ?? '',
     goalId: opts.goalId ?? null,
     lifecycle,
+    contract: null,
     unansweredRejection: opts.unansweredRejection ?? null,
     flawRejections: opts.flawRejections ?? [],
     handoff: opts.handoff ?? null,
@@ -431,9 +432,13 @@ describe('workspaces/work', () => {
     await flushUi()
   }
 
-  async function openWorkTab(subroute: 'tasks' | 'schedules', query = '') {
+  function renderWorkTab(subroute: 'tasks' | 'schedules', query = '') {
     navigate('/work/' + subroute + query)
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+  }
+
+  async function openWorkTab(subroute: 'tasks' | 'schedules', query = '') {
+    renderWorkTab(subroute, query)
     await flushUi(4)
   }
 
@@ -564,12 +569,12 @@ describe('workspaces/work', () => {
 
   it('Tasks filter counts reconcile Active = Claimed + InProgress and enforce goalless set_task_goal rule', () => {
     const tasks: TaskItem[] = [
-      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
-      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
-      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
-      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
-      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
-      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
+      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', criteria: null, unansweredRejection: null, flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' } },
     ]
 
     const counts = computeTaskFilterCounts(tasks)
@@ -1522,6 +1527,7 @@ describe('workspaces/work', () => {
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(container.textContent).toContain('Observed Task')
+      expect(container.querySelector('details[aria-label="작업 계획"]')).toBeNull()
       expect(container.textContent).not.toContain('+ 새 Task')
       expect(container.querySelector('[aria-label="Task 작업 제어"]')).not.toBeNull()
       const buttonNames = Array.from(container.querySelectorAll('button'), (button) => button.textContent?.trim())
@@ -1609,6 +1615,61 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.textContent).toContain('끝난 Task 7건 생략')
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
+  })
+
+  it('Tasks discards the previous plan on a Task or session change', async () => {
+    const requested: unknown[] = []
+    let finish!: (response: Response) => void
+    const slow = new Promise<Response>(resolve => { finish = resolve })
+    const plan = (taskId: string, text: string) => jsonResponse({
+      data: {
+        taskInspection: {
+          __typename: 'TaskInspectionBacklog', taskId,
+          runPlan: {
+            __typename: 'TaskPlanRevision', taskId, revision: '1', previousRevision: '0',
+            updatedAt: '2026-12-25T02:00:00Z', plan: text,
+          },
+        },
+      },
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isTasksGql(url)) return gqlTasks([
+        gqlTask({ id: 'task-99', title: 'Slow task', status: 'in_progress', priority: 1 }),
+        gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', priority: 2 }),
+      ])
+      const asked = parseGraphqlRequest(input, init)
+      if (asked?.op === 'TaskPlanSectionQuery') {
+        requested.push(asked.vars)
+        return asked.vars.taskId === 'task-99' ? slow : plan('task-100', 'Current plan')
+      }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    const disclosure = () => within(container).getByLabelText<HTMLDetailsElement>('작업 계획')
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(4)
+    expect(requested).toEqual([])
+    act(() => { disclosure().open = true })
+    await flushUi()
+    expect(requested).toEqual([{ taskId: 'task-99', revision: null }])
+    fireEvent.click(within(container).getByRole('button', { name: /Second task/ }))
+    await flushUi(4)
+    expect(disclosure().open).toBe(false)
+    act(() => { disclosure().open = true })
+    await flushUi()
+    expect(disclosure().querySelector('pre')?.textContent).toBe('Current plan')
+    finish(plan('task-99', 'Late plan'))
+    await flushUi()
+    expect(disclosure().querySelector('pre')?.textContent).toBe('Current plan')
+    act(() => { bumpSessionEpoch() })
+    await flushUi(4)
+    expect(container.textContent).not.toContain('Current plan')
+    expect(requested).toEqual([{ taskId: 'task-99', revision: null }, { taskId: 'task-100', revision: null }])
   })
 
   it('Tasks tab reads a Task history once it is opened, pages through it, and starts over when asked', async () => {
@@ -4629,14 +4690,15 @@ describe('workspaces/work', () => {
 
   it('opens a Task, returns to its list and opens a schedule on a phone', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isPublishedArtifactsRead(url, init)) return gqlPublishedArtifacts()
       if (isTasksGql(url)) {
         return gqlTasks([
           gqlTask({ id: 'task-1', title: 'First task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
-      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests()
       const nightlyReq = gqlScheduleRequestFromRest({
         schedule_id: 'sched-1',
         status: 'pending',
@@ -4659,8 +4721,10 @@ describe('workspaces/work', () => {
     const active = (name: string) => view.getByRole('button', { name, pressed: true })
     const width = viewportWidth.value
     try {
-      await act(async () => { viewportWidth.value = 390 })
-      await openWorkTab('tasks')
+      await act(async () => {
+        viewportWidth.value = 390
+        renderWorkTab('tasks')
+      })
       // The first item is already selected. Picking it must still open the detail.
       const tasks = within(await view.findByRole('region', { name: 'Task 목록' }))
       const task = await tasks.findByRole('button', { name: /First task/ })
@@ -4671,7 +4735,7 @@ describe('workspaces/work', () => {
       fireEvent.click(view.getByRole('button', { name: 'Task 목록' }))
       expect(active('Task 목록')).toBeTruthy()
 
-      await openWorkTab('schedules')
+      await act(async () => { renderWorkTab('schedules') })
       const schedules = within(await view.findByRole('region', { name: '예약 목록' }))
       const schedule = await schedules.findByRole('button', { name: /Nightly run/ })
       expect(active('예약 목록')).toBeTruthy()
@@ -5031,7 +5095,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
     const detail = container.querySelector('.md-detail')!
     expect(detail.querySelector('[data-testid="task-not-observed"]')?.textContent?.replace(/\s+/g, ' ').trim())
-      .toBe('이 링크가 가리키는 Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
+      .toBe('Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
     expect(detail.textContent).not.toContain('First task')
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
     expect(inspectedIds(fetchMock)).toEqual(['task-gone'])
@@ -5072,6 +5136,7 @@ describe('workspaces/work', () => {
     const detail = container.querySelector('.md-detail')!
     expect(detail.textContent).toContain('Archived task')
     expect(detail.textContent).not.toContain('First task')
+    expect(detail.querySelector('details[aria-label="작업 계획"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-archived-notice"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-unlisted-notice"]')).toBeNull()
     // Delete answers "already absent" for a task the backlog does not hold,

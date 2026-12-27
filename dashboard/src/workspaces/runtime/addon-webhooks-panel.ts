@@ -21,6 +21,7 @@ import {
   fullEndpointUrl,
   generateWebhookKey,
   isLocalhostUrl,
+  parsePokePayload,
   parseWebhookKey,
   pokeInboundWebhook,
   pokeReceiptLabel,
@@ -51,6 +52,8 @@ import {
   type WebhookPresetTemplate,
 } from './addon-webhooks'
 import { eventKeyLabel, eventKeyText, takesEventKey } from './webhook-event-key'
+import { conditionRows, type ConditionDraft } from './webhook-condition'
+import { WebhookConditionEditor } from './webhook-condition-editor'
 
 export interface AddonWebhooksPanelProps {
   readonly fileName: string
@@ -104,6 +107,7 @@ function initialDraft(
         ? String(editing.timestampToleranceSeconds)
         : '',
       eventKey: eventKeyText(editing.eventKey),
+      conditions: conditionRows(editing.deliverWhen),
     }
   }
   const existingBindings = inventory?.bindings ?? []
@@ -246,15 +250,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     event.preventDefault()
     if (pokeBusy || keyBusy || formBusy || inventory === null || !inventory.enabled || !inventory.operatorAuthority) return
     setPokeReceipt(null)
-    let parsedPayload: unknown
-    const trimmed = pokePayloadText.trim()
-    if (trimmed !== '') {
-      try {
-        parsedPayload = JSON.parse(trimmed)
-      } catch {
-        setPokeError('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
-        return
-      }
+    const payload = parsePokePayload(pokePayloadText)
+    if (!payload.ok) {
+      setPokeError(payload.error)
+      return
     }
     const startEpoch = currentSessionEpoch()
     const gen = ++pokeGenRef.current
@@ -265,7 +264,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
         expectedSourceRevision: inventory.sourceRevision,
         installationId: inventory.installationId,
         bindingId: binding.id,
-        payload: parsedPayload,
+        payload: payload.value,
       })
       if (!mountedRef.current || pokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
@@ -985,12 +984,23 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               </label>
             `}
           </div>
+          ${draft.direction === 'inbound' && html`
+            <${WebhookConditionEditor} rows=${draft.conditions ?? []} disabled=${formBusy}
+              onChange=${(conditions: readonly ConditionDraft[]) => {
+                setFormError(null)
+                setDraft(current => ({ ...current, conditions }))
+              }} />
+          `}
           <div className="rack-wh-key-note">
             <strong>${draftProtocolInfo.shortLabel}</strong> · 호환: ${draftProtocolInfo.providers.join(', ')} · 규격: <span className="mono">${draftProtocolInfo.headerSpec}</span>
           </div>
           ${draftTakesEventKey && html`
             <div className="rack-wh-key-note">
-              같은 알림으로 볼 칸은 보내는 쪽이 id 를 주지 않을 때 씁니다. 본문의 칸을 한 줄에 하나씩 적으면, 적은 칸의 값이 모두 같은 알림은 다시 와도 한 번만 전달합니다. 다른 알림일 때 값이 달라지는 칸은 빠짐없이 적으세요. 주문 번호만 적으면 결제와 취소가 한 알림이 됩니다. 비워 두면 id 가 없는 알림은 올 때마다 새 이벤트입니다.
+              본문 경로를 한 줄에 하나씩 적으세요. 이름 끝 공백과 줄바꿈은 JSON 문자열로 적으세요.
+              모든 칸에 정수나 내용이 있는 문자열이 있으면 그 값들로 중복을 판단합니다.
+              주문 번호만 적으면 결제와 취소가 한 알림이 됩니다.
+              이 기준을 쓸 수 없으면 발신자 ID를 씁니다. 빈 문자열이 전달 조건에 맞아도 마찬가지입니다.
+              두 기준이 다 없으면 알림이 올 때마다 새로 받습니다.
             </div>
           `}
           ${sharedPort && html`

@@ -1,0 +1,11 @@
+From MascRadioBreaks Require Import RadioBreaksLaws.
+
+Print Assumptions a_listener_or_question_keeps_the_presenter.
+Print Assumptions an_unsuccessful_attempt_releases_the_desk.
+Print Assumptions a_lost_invitation_does_not_silence_the_desk.
+Print Assumptions a_rewrite_only_covers_what_was_already_playing.
+Print Assumptions a_call_needs_the_floor.
+Print Assumptions the_next_line_must_be_free.
+Print Assumptions no_song_cue_for_a_ready_script.
+Print Assumptions a_reminder_follows_a_real_call.
+Print Assumptions relief_respects_the_queue_and_wait.

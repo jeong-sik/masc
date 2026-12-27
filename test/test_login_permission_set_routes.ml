@@ -555,6 +555,59 @@ let non_admins_and_bad_requests_are_refused () =
     check "attach invalid set id" (Ps.attach_member t.routes (request admin) ~user_id:member_str ~body:{|{"permission_set_id":".."}|}) 400)
 ;;
 
+(* A revision that was written to the external store and never reached the log
+   blocks the set. The list says so, and the same revision made again closes
+   it. *)
+let a_revision_that_was_given_up_is_shown_and_made_again () =
+  let module S = Authz_external_store in
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let id = created (Ps.create t.routes (request admin) ~body:read_only_body) in
+    let intent =
+      { S.previous_record_hash = Authz_record.head_hash (Z.snapshot t.zone).Z.head
+      ; intended_next_record_digest =
+          Option.get (Authz_record.Hash.of_hex (String.make 64 'a'))
+      ; change =
+          S.Change.Authz
+            { event = S.Change.Policy_revoke
+            ; subject = Subject.Permission_set (get_ok (Permission_set_id.of_string id))
+            }
+      }
+    in
+    let store, (_ : S.State.t), (_ : S.recovered) =
+      get_ok (S.open_at_start ~path:t.store_path ~init:S.State.empty ~step:S.apply)
+    in
+    let (_ : S.State.t) =
+      get_ok
+        (get_ok
+           (S.with_writer store (fun writer (_ : S.State.t) ->
+              S.append writer [ S.Intent_pending intent; S.Aborted_intent intent ])))
+    in
+    let zone =
+      match
+        Z.open_at_start
+          ~changes:None
+          ~now_ms:(fun () -> !(t.clock_ms))
+          ~log_path:t.log_path
+          ~store_path:t.store_path
+      with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+    in
+    let routes = { t.routes with R.zone = zone } in
+    let pending () =
+      Option.bind
+        (List.assoc_opt id (listed (Ps.list routes (read admin))))
+        (List.assoc_opt "revocation_pending")
+    in
+    Alcotest.(check (option json_testable)) "the set is blocked" (Some (`Bool true)) (pending ());
+    Alcotest.(check int)
+      "revised again"
+      204
+      (code (Ps.revise routes (request admin) ~permission_set_id:id ~body:revised_body));
+    Alcotest.(check (option json_testable)) "the block is closed" (Some (`Bool false)) (pending ()))
+;;
+
 let every_name_the_list_offers_can_be_saved () =
   with_installation (fun t ->
     let admin = Some t.admin in
@@ -598,6 +651,10 @@ let () =
             "an Admin creates, lists, revises, and deletes"
             `Quick
             an_admin_creates_lists_revises_and_deletes
+        ; Alcotest.test_case
+            "a revision that was given up is shown and made again"
+            `Quick
+            a_revision_that_was_given_up_is_shown_and_made_again
         ; Alcotest.test_case
             "every name the list offers can be saved"
             `Quick

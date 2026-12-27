@@ -156,6 +156,16 @@ async function createAudioProject(root, title, sourceName, original, waveform, e
 
 const storedSounds = sounds => Object.keys(sounds).length ? { sounds } : {}
 
+// The library title belongs to the project. Renaming the GP score itself
+// would also change the title on printed pages and subsequent exports.
+async function copyTitle(root, title) {
+  const titles = new Set((await studioList(root)).map(project => project.title))
+  for (let number = 1; ; number++) {
+    const candidate = title + ' (GP 사본 ' + number + ')'
+    if (!titles.has(candidate)) return candidate
+  }
+}
+
 async function createProject(root, request, fork = null, markSaveEffect) {
   const id = randomUUID()
   let sourceName = null, original = null, backing
@@ -171,11 +181,14 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     sourceName = nameOf(request.name)
     original = originalBytes(request.data)
     const extension = extname(sourceName)
+    if (request.gpCopy !== undefined && (request.gpCopy !== true || extension.toLowerCase() !== '.gp'))
+      throw fault('invalid', '기보 사본은 GP 파일로 저장하세요.')
     if (extension.toLowerCase() === '.wav' || extension.toLowerCase() === '.wave') {
       const waveform = await importStudioAudio(original)
       return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames), markSaveEffect)
     }
     backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, []) : await importBacking(sourceName, original)
+    if (request.gpCopy) backing.title = await copyTitle(root, backing.title)
   }
   // Parse the generated performance before anything becomes visible in the library.
   const source = fork?.midi ?? importMidiSource(backing.bytes)

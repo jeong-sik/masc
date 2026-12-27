@@ -85,14 +85,14 @@ let diff_reads cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_git_diff { path; _ }; _ } -> Some path
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let file_reads cmds =
   List.filter_map
     (function
       | Cmd.Http_get { req = Cmd.Get_workspace_file { path; _ }; _ } -> Some path
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let reviewing_model () =
   let m = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in

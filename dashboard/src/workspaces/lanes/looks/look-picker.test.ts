@@ -1,18 +1,21 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
-import type { LookId } from './catalogue'
+import type { LookId } from '../../../flow-views/catalogue'
 
 const NAMES = ['one', 'two', 'three', 'four', 'five', 'six']
+vi.mock('../../../lib/flow-view-ids', () => ({ FLOW_VIEW_IDS: NAMES }))
 vi.mock('../../../lib/user-prefs', async (real) => ({
-  ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES], FIRST_LANES_PICTURE: 'four',
+  ...await real<object>(), FIRST_LANES_PICTURE: 'four',
 }))
-vi.mock('./catalogue', () => ({
+vi.mock('../../../flow-views/catalogue', () => ({
   LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
 }))
 const { LookPicker } = await import('./look-picker')
+const { viewportWidth } = await import('../../../shell/shell-state')
+const widthBefore = viewportWidth.peek()
 
 const wore = vi.fn()
 /** The Lanes screen, as far as the picker knows it. */
@@ -21,7 +24,7 @@ function Bar({ failed = false }: { readonly failed?: boolean }) {
   const onChoose = (id: LookId) => { wore(id); setChosen(id) }
   return h('div', null, h(LookPicker, { chosen, worn: chosen !== null && !failed, failed: chosen !== null && failed, onChoose }), h('button', { type: 'button', onClick: () => setChosen(null) }, '목록'))
 }
-/** The one button of the wardrobe. It comes before everything else here. */
+/** The name and swatch come first. */
 const bar = () => { const [first] = screen.getAllByRole('button'); if (first === undefined) throw new Error('no button'); return first }
 const tile = (name: string) => screen.getByTestId(`lanes-look-${name}`)
 const isOpen = () => screen.queryByRole('group') !== null
@@ -29,7 +32,7 @@ const key = (name: string) => fireEvent.keyDown(document.activeElement ?? docume
 const press = (on: Element) => { fireEvent.pointerDown(on); fireEvent.click(on) }
 
 describe('LookPicker', () => {
-  afterEach(() => { cleanup(); wore.mockClear(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); wore.mockClear(); viewportWidth.value = widthBefore })
 
   it('wears each look that is pressed and stays open, until a press elsewhere', () => {
     render(h(Bar, {}))
@@ -64,9 +67,62 @@ describe('LookPicker', () => {
     expect(wore).toHaveBeenLastCalledWith('four')
   })
 
+  it('can dismiss the gallery from the list without choosing and return focus to its arrow', () => {
+    render(h(Bar, {}))
+    const arrow = screen.getByRole('button', { name: '그림 선택' })
+    press(arrow)
+    expect(isOpen()).toBe(true)
+    key('End')
+    expect(document.activeElement).toBe(tile('six'))
+    key('Escape')
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(arrow)
+    expect(wore).not.toHaveBeenCalled()
+  })
+
+  it('follows the rendered bar when it changes width without a window resize', () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private read: () => void) {}
+      observe(element: Element) { observers.set(element, this.read) }
+      unobserve(element: Element) { observers.delete(element) }
+      disconnect() { for (const [element, read] of observers) if (read === this.read) observers.delete(element) }
+    })
+    try {
+      viewportWidth.value = 1050
+      render(h(Bar, {}))
+      const trigger = screen.getByRole('button', { name: '그림 선택' })
+      press(trigger)
+      key('End')
+      const menu = screen.getByRole('group', { name: '모습' })
+      const header = trigger.parentElement?.parentElement
+      const resize = observers.get(menu)
+      if (!header || !resize) throw new Error('the open grid must follow its rendered size')
+      // happy-dom has no layout engine or offsetParent getter.
+      let width = 800
+      Object.defineProperty(menu, 'offsetParent', { configurable: true, value: header })
+      Object.defineProperty(header, 'clientWidth', { configurable: true, get: () => width })
+      act(resize)
+      const resizeBar = observers.get(header)
+      if (!resizeBar) throw new Error('the bar must be observed')
+      for (const [room, above] of [[800, 'three'], [546, 'four'], [800, 'three']] as const) {
+        width = room
+        act(resizeBar)
+        expect(document.activeElement).toBe(tile('six'))
+        key('ArrowUp')
+        expect(document.activeElement).toBe(tile(above))
+        key('ArrowDown')
+      }
+      key('Escape')
+      expect(observers.size).toBe(0)
+      expect(document.activeElement).toBe(trigger)
+      expect(wore).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('goes from picture to picture by key, wears one by Enter only, and gives the focus back on Escape', () => {
     // There is room for four of the six, so they stand three by three.
-    vi.stubGlobal('innerWidth', 800)
+    viewportWidth.value = 800
     render(h(Bar, {}))
     press(bar())
     press(bar())
@@ -83,6 +139,15 @@ describe('LookPicker', () => {
     key('ArrowUp')
     expect(document.activeElement).toBe(tile('three'))
     key('Home')
+    expect(document.activeElement).toBe(tile('one'))
+    // With the panel open, reflow to two columns without resetting focus.
+    key('ArrowRight')
+    act(() => { viewportWidth.value = 546 })
+    expect(document.activeElement).toBe(tile('two'))
+    key('ArrowDown')
+    expect(document.activeElement).toBe(tile('four'))
+    act(() => { viewportWidth.value = 800 })
+    key('ArrowUp')
     expect(document.activeElement).toBe(tile('one'))
     expect(wore).not.toHaveBeenCalled()
     key('Escape')

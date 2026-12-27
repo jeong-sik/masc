@@ -10,13 +10,13 @@ import { ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import { patchbayPath, patchbayTriggerSetupPath, patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
-import type { PatchbaySnapshot } from './patchbay-model'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
 import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
-import { filterWizardTriggers, WIZARD_TRIGGER_CHOICES } from './patchbay-trigger-choices'
+import { filterWizardTriggers, WIZARD_TRIGGER_CHOICES } from '../runtime/addon-trigger-choices'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import type { WizardWireOutcome } from './patchbay-wizard-wire'
 
@@ -2264,6 +2264,39 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
     `
   }
+
+  it('빠른 연결에서 전송 전에 잘못된 조건을 고치고 정수 조건을 저장 요청에 넣는다', async () => {
+    const writes: unknown[] = []
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input) === '/api/v1/lane-addons/declaration/edit') {
+        const request: unknown = JSON.parse(String(init?.body))
+        writes.push(request)
+      }
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    })
+    const view = render(coldGithubWizard(false))
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: '__create_new__' } })
+    const toggle = view.getByTestId('pb-wiz-advanced-toggle')
+    fireEvent.click(toggle)
+    fireEvent.click(view.getByRole('button', { name: '조건 추가' }))
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number' } })
+    fireEvent.change(view.getByLabelText('비교 방법'), { target: { value: 'gte' } })
+    fireEvent.input(view.getByLabelText('기준 정수'), { target: { value: '100.5' } })
+    fireEvent.click(toggle)
+    const submit = () => act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    await submit()
+    expect(writes).toEqual([])
+    expect(view.getByLabelText('기준 정수')).toHaveProperty('value', '100.5')
+    fireEvent.input(view.getByLabelText('기준 정수'), { target: { value: '101' } })
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number\n' } })
+    await submit()
+    expect(writes).toEqual([])
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number' } })
+    await submit()
+    expect(writes).toMatchObject([{ change: { kind: 'add_webhook', fields: {
+      direction: 'inbound', deliver_when: { '/issue/number': { gte: 101 } },
+    } } }])
+  })
 
   it('keeps an explicitly chosen Keeper when a shared installation arrives during setup', async () => {
     const requests: unknown[] = []

@@ -44,8 +44,8 @@
       operation) was admitted. It defaults to {!Authorization_scope.all} for
       direct non-queued turns and narrows queued turns without re-checking the
       originating PAT.
-    - [initiator_permission_set]: the scope of the permission set attached to
-      the owner while their stored role is Member (RFC
+    - [initiator_permission_set]: the permission set attached to the owner,
+      with its scope, while their stored role is Member (RFC
       a-person-is-narrowed-inside-their-role 2.2 and 2.3). [Found None] for an
       Admin, Player, service, or unattached Member.
 

@@ -162,9 +162,18 @@ let show = closed (
 
 (* -- Releasing. -- *)
 
+let print = closed (
+    that (function
+        | { Protocol.size = None; bleed = None } -> Error "must have size or bleed"
+        | print -> Ok print)
+      (let+ size = may "size" (told "Of the paper, such as A3 or 297x420mm, or of the picture, such as 4320x5400" text)
+       and+ bleed = may "bleed" (told "What is cut off on each side, such as 3mm" text) in
+       { Protocol.size; bleed }))
+
 let release = closed (
-    let+ draft = need "draft" (told "The one that goes out, such as slow-bread/4" at_draft) and+ note = note in
-    Release { draft; note })
+    let+ draft = need "draft" (told "The one that goes out, such as slow-bread/4" at_draft)
+    and+ print = may "print" (told "What a sheet of a fixed size is printed for" print) and+ note = note in
+    Release { draft; print; note })
 
 (* -- The list of tools. -- *)
 
@@ -190,5 +199,6 @@ let all = [
   { name = release_name; keeps = true; takes = release;
     says = "Give a draft out as files for whoever builds with it, under a version.\n\
             The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \
-            It never changes and is open to every Keeper. It says who chose the draft, or that nobody did. Every \
-            Keeper can give out a draft that a person chose; for any other it has to come into the design." } ]
+            A sheet of a fixed size, such as 1080x1350, is in it as PNG and PDF for print, too. It never changes and \
+            is open to every Keeper. It says who chose the draft, or that nobody did. Every Keeper can give out a draft \
+            that a person chose; for any other it has to come into the design." } ]

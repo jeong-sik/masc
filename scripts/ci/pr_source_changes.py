@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from functools import cache
 from pathlib import Path
 from typing import Iterable, assert_never, cast
 
@@ -74,42 +75,16 @@ BINARY_FREE_DIRS = (
     "sandbox-images/ocaml/", "lib/masc_tui/protocol/",
 )
 BINARY_FREE_FILES = (*CHECK_DEFINITIONS, ".github/workflows/pr-python-bin-free.yml", "masc.opam", "dune-project")
-# addons/tests/test_radio_web.py imports the radio package and the shared
-# protocol module, loads the installer and the operator CLI from scripts/, and
-# runs the receiver's Node tests beside it (radio_player/,
-# radio_report.test.cjs, radio_nacre.test.cjs, radio_replay.test.cjs).
-# test_radio_receiver_version.py checks the version
-# report a public receiver sends and the page a receiver follows. The Python
-# packages they install come from addons/tests/radio_ci_requirements.txt. No
-# other workflow runs them (#60629), so a change to any of these, or to the
-# workflow or this script, runs them in `changes`.
-# test_radio_recording_decider.py and test_radio_canonical_recordings.py ask
-# masc-radio-recording. Each test_radio_*_in_ocaml.py asks masc-addon-worker how
-# it reads a station's settings or radio-store-driver how it keeps a station's
-# records. `type-check` builds all three, so the sources that answer count too.
+# Radio test registrations belong to the radio jobs. Changing the manifest
+# exercises both jobs without changing the shared proof selector.
+RADIO_MANIFEST = "scripts/ci/radio-pr.json"
 RADIO_PACKAGE = "addons/radio/"
 RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
-RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py",
-               "addons/tests/test_radio_song_notes.py", "addons/tests/test_radio_song_cards.py",
-               "addons/tests/test_radio_show_songs.py",
-               "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py")
-RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_\w+_in_ocaml\.py")
+RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_[^/]*_in_ocaml\.py")
+# type-check builds masc-radio-recording, masc-addon-worker and radio-store-driver.
 RADIO_PROGRAMS = ("lib/radio_", "bin/masc_radio_recording.ml", "lib/iana_zone/", "lib/addon_database/",
                   "lib/addon_records/", "lib/otoml_strings/", "lib/sqlite_file/", "lib/result_list/",
                   "bin/masc_addon_worker.ml")
-RADIO_TEST_FIXTURES = (
-    "addons/tests/radio_page.py",
-    "addons/tests/radio_report.test.cjs",
-    "addons/tests/radio_nacre.test.cjs",
-    "addons/tests/radio_replay.test.cjs",
-    "addons/tests/radio_notes.test.cjs",
-    "addons/tests/radio_ci_requirements.txt",
-)
-RADIO_READ = ("addons/protocol.py", "addons/tests/radio_fixture.py",
-              "addons/tests/radio_script_desk_case.py", "addons/tests/stdio_fixture.py",
-              "addons/tests/test_radio_reserve.py",
-              "scripts/install-radio.py", "scripts/lib/stable_executable.py", "scripts/radio-ctl.py",
-              "scripts/ci/run_tests_without_skips.py")
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +107,7 @@ class Top:
 
     stack: int
     base_sha: str
+    base_ref: str | None
 
 
 type Plan = Alone | Lower | Top
@@ -167,18 +143,53 @@ def is_rocq_input(path: str) -> bool:
 
 
 def needs_rocq_check(paths: Iterable[str]) -> bool:
+    """Release publication has paths alone, so it cannot prove a regular file edit."""
     return any(is_rocq_input(path) for path in paths)
 
 
+@dataclass(frozen=True, slots=True)
+class RadioInputs:
+    tests: tuple[str, ...]
+    inputs: tuple[str, ...]
+
+
+@cache
+def radio_inputs() -> RadioInputs:
+    # Release and merge tools import the source filters alone. Only a PR
+    # deciding whether to run radio tests needs the adjacent manifest.
+    manifest = Path(__file__).with_name(Path(RADIO_MANIFEST).name)
+    raw: object = json.loads(manifest.read_text(encoding="utf-8"))
+
+    def paths(key: str) -> tuple[str, ...]:
+        entries = _field(raw, key)
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"{RADIO_MANIFEST} needs a nonempty {key} list")
+        result: list[str] = []
+        for path in cast("list[object]", entries):
+            if not isinstance(path, str) or not path or len(path.splitlines()) != 1 or path != path.strip():
+                raise ValueError(f"invalid {key} path in {RADIO_MANIFEST}")
+            result.append(path)
+        return tuple(result)
+
+    tests = paths("web") + paths("programs")
+    for path in tests:
+        if not re.fullmatch(r"addons/tests/test_radio_[\w-]+\.py", path) or RADIO_IN_OCAML.fullmatch(path):
+            raise ValueError(f"invalid explicit radio test {path!r}")
+    if len(frozenset(tests)) != len(tests):
+        raise ValueError(f"duplicate radio test in {RADIO_MANIFEST}")
+    return RadioInputs(tests, paths("inputs"))
+
+
 def is_radio_web_input(path: str) -> bool:
+    radio = radio_inputs()
     return (
-        path.startswith(RADIO_PACKAGE)
+        path == RADIO_MANIFEST
+        or path.startswith(RADIO_PACKAGE)
         or path.startswith(RADIO_PLAYER_TESTS)
         or path.startswith(RADIO_PROGRAMS)
-        or path in RADIO_TESTS
+        or path in radio.tests
         or RADIO_IN_OCAML.fullmatch(path) is not None
-        or path in RADIO_TEST_FIXTURES
-        or path in RADIO_READ
+        or path in radio.inputs
         or path in CHECK_DEFINITIONS
     )
 
@@ -228,10 +239,12 @@ def plan(raw_stack: str) -> Plan:
         return Alone("the payload stack has no usable number, position and size")
     if position < size:
         return Lower(number)
-    sha = _field(_field(stack, "base"), "sha")
+    base = _field(stack, "base")
+    sha = _field(base, "sha")
     if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
         return Alone("the payload stack has no base.sha")
-    return Top(number, sha)
+    ref = _field(base, "ref")
+    return Top(number, sha, ref if isinstance(ref, str) else None)
 
 
 def _git(git_dir: str, *args: str) -> str:
@@ -298,6 +311,26 @@ def needs_binary_free(paths: Iterable[str]) -> bool:
     )
 
 
+def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str | None, ...]) -> bool:
+    """Only ordinary PRs can omit edits to existing proof documentation."""
+    if found.since is None or any(not ref or ref.startswith("release/") for ref in refs):
+        return needs_rocq_check(found.paths)
+    inputs = tuple(path for path in found.paths if is_rocq_input(path))
+    if not inputs:
+        return False
+    if any(not path.startswith(ROCQ_PROOFS) or not path.endswith(".md") for path in inputs):
+        return True
+    # proof_inventory.files_below rejects symlinks even for files the prover
+    # never opens. Both trees must have ordinary documents at the same paths.
+    # ls-tree needs no blobs, and a literal path cannot select other files.
+    for tree in (found.since, merge):
+        modes = _git(git_dir, "--literal-pathspecs", "ls-tree", "--format=%(objectmode)",
+                     tree, "--", *inputs).splitlines()
+        if len(modes) != len(inputs) or any(mode != "100644" for mode in modes):
+            return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class Checks:
     src: bool
@@ -309,11 +342,11 @@ class Checks:
     suite_since: str | None
 
 
-def checks(found: Scope) -> Checks:
+def checks(found: Scope, *, rocq: bool) -> Checks:
     paths = found.paths
     return Checks(
         src=needs_type_check(paths),
-        rocq=needs_rocq_check(paths),
+        rocq=rocq,
         radio_web=needs_radio_web_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
@@ -336,12 +369,19 @@ def main() -> int:
     paths_out: Path = args.paths_out
     if _SHA.fullmatch(merge) is None:
         parser.error("--merge must be a full commit sha")
-    found = scope(git_dir, remote, merge, plan(os.environ.get("STACK_JSON", "")))
+    chosen = plan(os.environ.get("STACK_JSON", ""))
+    found = scope(git_dir, remote, merge, chosen)
     with paths_out.open("wb") as output:
         for path in found.paths:
             output.write(os.fsencode(path) + b"\0")
     print(found.reason, file=sys.stderr)
-    print(json.dumps(asdict(checks(found))))
+    # GITHUB_BASE_REF at the top names the layer below it. The whole stack
+    # may target a release even when both feature branches have ordinary names.
+    refs: tuple[str | None, ...] = (os.environ.get("GITHUB_HEAD_REF"), os.environ.get("GITHUB_BASE_REF"))
+    if isinstance(chosen, Top):
+        refs = (*refs, chosen.base_ref)
+    rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
+    print(json.dumps(asdict(checks(found, rocq=rocq))))
     return 0
 
 

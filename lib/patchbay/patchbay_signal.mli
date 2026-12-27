@@ -163,6 +163,9 @@ type trigger_fact =
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
 
+val accepts_schedule_tick : keeper_name:string -> Patchbay_first_class.in_jack -> bool
+(** A tick goes only to the inbox of the Keeper the schedule wakes. *)
+
 val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output, action or
     check name follows a [':']. *)
@@ -216,21 +219,8 @@ type cable = {
   gate : gate_condition option;
 }
 
-type fusion_seat_role =
-  | Fusion_input | Fusion_panel of string | Fusion_first_judge of string
-  | Fusion_final_judge | Fusion_output
-
-type fusion_seat = private {
-  preset : Patchbay_first_class.slug;
-  node : Fusion_seat_graph.node;
-  role : fusion_seat_role;
-}
-
-val fusion_seat : preset:Patchbay_first_class.slug -> Fusion_seat_graph.node -> (fusion_seat, string) result
-val fusion_seat_fields : fusion_seat_role -> string * string option
-
 type utility_spec =
-  [ `Fusion_seat of fusion_seat
+  [ `Fusion_seat of Patchbay_panel.t
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]

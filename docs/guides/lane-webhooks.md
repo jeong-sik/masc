@@ -218,16 +218,52 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
 ```
 
 - Each key is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the
-  payload that `masc_lane_evidence` shows. Each value is the exact string
-  expected there. All of them must hold. Numbers and booleans cannot be compared.
+  payload that `masc_lane_evidence` shows. Each condition must match. A string
+  requires an exact string match. A missing field or a different type fails the match.
 - A delivery that does not meet the condition still gets HTTP 202 and keeps its
   receipt. It rings no cable. The server log names its event ID, and the cable
   has no passage record for it.
 - A sender's retry keeps the decision made on first arrival.
-- The Dashboard's test signal is read the same way, and its reply says when the
-  signal was not offered. The Dashboard shows the condition and keeps it when
-  you edit another field. Change the condition itself in the TOML.
+- The Dashboard checks a test signal the same way. A matching test signal
+  can reach a connected Keeper. Its reply says when the signal was not offered.
 - Without `deliver_when`, every delivery is offered.
+
+To offer only paid orders of at least 50,000 won, use this condition on an
+inbound connection whose sender reports the amount in whole won.
+
+```toml
+deliver_when = { "/status" = "paid", "/amount" = { gte = 50000 } }
+```
+
+To set this up in the Dashboard, start an inbound webhook in Patchbay and
+open **고급 설정**. For a saved connection, choose **편집** on the Webhook card.
+Under **전달 조건**, choose **조건 추가** twice and fill in both rows.
+
+| 본문 경로 | 비교 방법 | Value |
+| --- | --- | --- |
+| `/status` | 문자열 일치 | `paid` |
+| `/amount` | 정수 이상 (≥) | `50000` |
+
+Save the connection. An order with `{"status":"paid","amount":49999}`
+keeps its receipt without entering the cable. An amount of `50000` on a paid
+order reaches the cable. Delete the last condition and save to offer every
+event again. Deleting a row and leaving its value blank have different effects.
+An empty string matches only an empty string.
+
+For a path that ends with a space or contains a line break, enter a JSON
+string such as `"/order "` or `"/order\n/tenant"` in both the condition and
+the event key. Each quoted path stays on one line. To match a value containing
+carriage returns, choose **문자열 일치 (JSON 표기)** and enter a quoted string
+such as `"paid\r\n"`. **문자열 일치** takes all text literally, including quotes.
+
+Use one comparison per field. The choices are `gt` (greater than), `gte`
+(at least), `lt` (less than), and `lte` (at most). Thresholds must be integers
+from −9,007,199,254,740,991 through 9,007,199,254,740,991 so the Dashboard can
+save them without rounding. The payload field must be a JSON integer.
+For example, `50000` passes the amount check. The string `"50000"`, `50000.0`
+and `5e4` do not. For fractional currencies, use an integer count of the
+smallest unit the sender reports. If you set `event_key`, include both
+`/status` and `/amount` along with the fields that identify the order.
 
 ### Tell repeats apart when the sender gives no ID
 
@@ -258,7 +294,8 @@ time, and rings no cable. The same order with another status is a new event.
 - Each item is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into that
   payload. The value there must be an integer, or a string that is not blank. A
   delivery without such a value in every field is received as if there were no
-  `event_key`, so nothing is merged by a guess.
+  `event_key`. This includes an empty string that passes an exact condition.
+  With no sender ID either, a retry is a new event.
 - The rest of the body may differ, as when a retry carries a new time. The
   receipt keeps the first body, and the server log names its event ID.
 - If the sender also gives an ID, the declared fields are used and not the ID.

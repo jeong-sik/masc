@@ -5,6 +5,7 @@ import { observedFailed, observedLoading, observedValue, type Observed } from '.
 import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
+import { REFRESH_MIN_BUSY_MS } from '../primitives/refresh-button'
 import { ReadAgain, ReadState } from './read-state'
 
 const UNREACHED: ApiError = { kind: 'network', status: null, code: null, message: '서버에 닿지 않습니다', retryable: true }
@@ -40,6 +41,28 @@ describe('ReadAgain', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
   const shown = () => screen.queryByTestId('read-again') !== null
+
+  it('keeps a quick successful retry visible for the button’s busy interval without focus', async () => {
+    const read = vi.fn(async () => {})
+    function Toolbar() {
+      const [observation, setObservation] = useState<Observed<unknown>>(FAILED)
+      const retry = async () => {
+        await read()
+        setObservation(observedValue([]))
+      }
+      return html`<${ReadAgain} reads=${[observation]} onReread=${retry} />`
+    }
+    const view = render(html`<${Toolbar} />`)
+    const target = view.getByRole('button')
+    await act(async () => { fireEvent.click(target) })
+    expect(document.activeElement).not.toBe(target)
+    expect(read).toHaveBeenCalledOnce()
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS - 1) })
+    expect(view.getByRole('button')).toBe(target)
+    expect(target.getAttribute('aria-busy')).toBe('true')
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(shown()).toBe(false)
+  })
 
   it('stands while a read has failed, kept value or not, and while the first one stays out too long', () => {
     const reread = vi.fn(() => Promise.resolve())

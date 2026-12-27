@@ -40,7 +40,8 @@ let test_the_default_names_an_order () =
     "[runtime]\ndefault = \"coding\"\n" ^ coding_order ^ account_tables ^ model_tables
   in
   with_runtime_text content (fun _path ->
-    Alcotest.(check string) "the route is the order" "coding" (Runtime.get_default_route ());
+    let route, _, _ = Runtime.get_default_route_and_runtimes () in
+    Alcotest.(check (option string)) "the route is the order" (Some "coding") route;
     Alcotest.(check string) "the runtime it enters on is the order's head" "openai.gpt"
       (Runtime.get_default_runtime_id ()))
 ;;

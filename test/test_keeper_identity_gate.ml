@@ -194,11 +194,11 @@ let invocation () =
     ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1;
                 execution_mode = Agent_core.Tool_contract.Serial }
 
-let execute ?post ?(invocation = invocation ()) ?(accepts_image_input = false) ?(inline_ceiling_bytes = Common.max_tool_result_wire_bytes)
+let execute ?post ?record_gate_result ?(invocation = invocation ()) ?(accepts_image_input = false) ?(inline_ceiling_bytes = Common.max_tool_result_wire_bytes)
     ~base_path tool_fixture arguments =
   let config = Masc.Workspace.default_config base_path in
   let tool =
-    Gate.agent_tool ?transports:(Option.map transports_of_post post) ~accepts_image_input ~config
+    Gate.agent_tool ?transports:(Option.map transports_of_post post) ?record_gate_result ~accepts_image_input ~config
       ~meta:(meta ()) ~inline_ceiling_bytes:(fun () -> inline_ceiling_bytes) tool_fixture
   in
   Agent_core.Base.Tool.execute ~invocation tool arguments
@@ -394,14 +394,14 @@ let stored_body ~base_path marker =
       | Ok None -> Alcotest.fail "the reference names no stored body"
       | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
 
-let allowed_call ?(before_call = fun ~base_path:_ -> ()) ~call_text ~call_is_error () =
+let allowed_call ?record_gate_result ?(before_call = fun ~base_path:_ -> ()) ~call_text ~call_is_error () =
   let base_path = temp_base () in
   allow_external ~base_path;
   project_token ~base_path;
   before_call ~base_path;
   let post, _sent = recording_transport ~call_text ~call_is_error () in
   ( base_path,
-    execute ~post ~base_path
+    execute ~post ?record_gate_result ~base_path
       (offered ~read_only:true "getJiraIssue")
       (`Assoc [ ("key", `String "PK-1") ]) )
 
@@ -627,6 +627,77 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
       (Tool_result.recorded_call_outcome row = Tool_result.Recorded_deferred);
     check Alcotest.bool "the hook consumed this invocation's decision" true
       (Option.is_none (Log.consume_disposition ~invocation:owner ())))
+
+(* The judge of a later call reads how this one ended and what the service said. A call
+   that waits for an approval answers the model with [Ok]. A long answer reaches the
+   model as a reference, so the judge has to get its text from elsewhere. *)
+let test_every_ending_reaches_the_evidence_of_the_turn () =
+  let module Evidence = Masc.Keeper_gate_causal_context in
+  let turn =
+    Evidence.create ~turn_id:(Some 1) ~origin:Keeper_approval_origin.unavailable ~initial:`Null
+  in
+  let record_gate_result = Evidence.record turn in
+  let input = `Assoc [ ("key", `String "PK-1") ] in
+  let base_path = temp_base () in
+  install_queue ~base_path;
+  let told : Agent_core.Types.tool_result -> string = function
+    | Ok output -> output.content
+    | Error error -> error.message
+  in
+  let _, answered =
+    allowed_call ~record_gate_result ~call_text:"the issue" ~call_is_error:false () in
+  let _, refused =
+    allowed_call ~record_gate_result ~call_text:"no such issue" ~call_is_error:true () in
+  let waits =
+    execute ~post:(unreachable_transport ()) ~record_gate_result ~base_path
+      (offered "addCommentToJiraIssue") input
+  in
+  let long = oversized_answer () in
+  let _, long_answered =
+    allowed_call ~record_gate_result ~call_text:long ~call_is_error:false () in
+  let _, long_refused =
+    allowed_call ~record_gate_result ~call_text:long ~call_is_error:true () in
+  let ends text =
+    let lines = String.split_on_char '\n' text in
+    List.hd lines, List.hd (List.rev lines)
+  in
+  let saved = (Evidence.for_judge ~base_path ~keeper_name turn).snapshot () in
+  let shown reads_results =
+    Masc.Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved |> fst
+  in
+  let check_ordinary snapshot =
+    check Alcotest.bool "no attached requests" true
+      (member "completed_tool_calls" snapshot = Some (`List []));
+    check Alcotest.bool "attached requests do not count as omitted" true
+      (member "completed_tool_calls_omitted" snapshot = Some (`Int 0))
+  in
+  check_ordinary ((Evidence.snapshot turn).snapshot ());
+  check_ordinary (shown false);
+  let calls =
+    let open Yojson.Safe.Util in
+    shown true |> member "completed_tool_calls" |> to_list
+    |> List.map (fun call ->
+      check Alcotest.bool "as the model called it" true (member "input" call = input);
+      let text field = call |> member field |> to_string in
+      text "operation", text "disposition", text "returned")
+  in
+  let short, stored = List.filteri (fun i _ -> i < 3) calls, List.filteri (fun i _ -> i >= 3) calls in
+  check Alcotest.(list (triple string string string)) "each call and its ending"
+    [ "atlassian_getJiraIssue", "completed", told answered
+    ; "atlassian_getJiraIssue", "failed", told refused
+    ; "atlassian_addCommentToJiraIssue", "deferred", told waits
+    ]
+    short;
+  List.iter
+    (fun answer ->
+       check Alcotest.bool "the model got a reference" true (Tool_output.is_marker (told answer)))
+    [ long_answered; long_refused ];
+  check Alcotest.(list (triple string string (pair string string)))
+    "a stored answer, from its first line to its last"
+    [ "atlassian_getJiraIssue", "completed", ends long
+    ; "atlassian_getJiraIssue", "failed", (fst (ends long), retry_warning)
+    ]
+    (List.map (fun (operation, ending, returned) -> operation, ending, ends returned) stored)
 
 (* A Gate that cannot record its decision runs nothing; that is a dependency
    being down, not a fault in the call. A workspace whose approval queue was
@@ -1150,7 +1221,8 @@ let test_shared_images_are_retained_for_one_call () =
     check str "sniffed raster type" "image/png" meta_image.mime;
     check str "no binary preview text" "" meta_image.preview;
     check str "exact stored image bytes" bytes (fetch_reference ~base_path meta_image);
-    check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
+    check str "same bytes as the other Keeper's capture" other.sha256
+      (Agent_core_sha256.to_hex meta_image.sha256);
     check Alcotest.(result bool string) "no new attachment pin for matching bytes" (Ok false)
       (Attachment_store.check_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
     check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
@@ -1206,15 +1278,15 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
     check str "media artifact stores decoded bytes" bytes (fetch_reference ~base_path reference);
     check str "binary artifact preview is empty" "" reference.preview;
     check Alcotest.bool "media artifact is model-readable" true
-      (contains ~needle:reference.sha256 visible))
+      (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) visible))
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "parameterized original MIME remains visible" true
     (contains ~needle:"audio/wav; rate=16000" visible);
   check str "private raw reference has no preview" "" raw.preview;
   check Alcotest.bool "private raw reference is absent from model summary" false
-    (contains ~needle:raw.sha256 normal.content);
+    (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) normal.content);
   check Alcotest.bool "private raw reference is absent from model metadata" false
-    (contains ~needle:raw.sha256 (Yojson.Safe.to_string (Option.value normal._meta ~default:`Null)));
+    (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) (Yojson.Safe.to_string (Option.value normal._meta ~default:`Null)));
   let original = Yojson.Safe.from_string (fetch_reference ~base_path raw) in
   check Alcotest.bool "raw owner retains full audience content" true
     (member "content" original = Some content);
@@ -1250,7 +1322,7 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
     let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in
     let status_refs = Tool_output.normalized_artifact_refs_in_json status in
     check Alcotest.bool "status does not expose the private audit handle" false
-      (contains ~needle:raw.sha256 (Yojson.Safe.to_string status));
+      (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) (Yojson.Safe.to_string status));
     check Alcotest.int "status keeps visible media and manifest references" 4 (List.length status_refs);
     check Alcotest.int "carrier is cleared only after log commit" 0
       (List.length (Log.peek_retained_artifacts ~invocation ())));
@@ -1280,8 +1352,9 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
   check str "normal and approved replay use identical model text" normal.content replayed.raw_output;
   check Alcotest.bool "normal and replay preserve identical native blocks" true
     (normal.content_blocks = replayed.content_blocks);
-  check str "normal and replay retain the same raw content address" raw.sha256
-    (raw_reference replayed.retained_artifacts).sha256;
+  check str "normal and replay retain the same raw content address"
+    (Agent_core_sha256.to_hex raw.sha256)
+    (Agent_core_sha256.to_hex (raw_reference replayed.retained_artifacts).sha256);
   check Alcotest.int "approved request sent once" 1 (List.length (tool_calls replay_sent))
 
 let test_large_mcp_text_keeps_native_media_and_filters_private_text () =
@@ -1329,7 +1402,7 @@ let test_unsupported_image_format_is_a_byte_reference () =
   check str "SVG remains readable by its original content address" "<svg/>"
     (fetch_reference ~base_path reference);
   check Alcotest.bool "SVG reference reaches the model" true
-    (contains ~needle:reference.sha256 (visible_body ~base_path output.content));
+    (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) (visible_body ~base_path output.content));
   check Alcotest.int "format projection sends only once" 1 (List.length (tool_calls sent))
 
 let test_generic_mcp_resources_keep_bytes_and_public_ownership () =
@@ -1478,11 +1551,11 @@ let assert_error_media_references ~base_path ~references ~message =
       | Some reference -> reference | None -> Alcotest.fail ("error result lost media: " ^ mime) in
     check str "error media bytes remain readable" bytes (fetch_reference ~base_path reference);
     check Alcotest.bool "error carries each visible media reference" true
-      (contains ~needle:reference.sha256 message))
+      (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) message))
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "error never exposes raw envelope reference" false
-    (contains ~needle:(raw_reference references).sha256 message);
-  let private_sha = Agent_core_sha256.(to_hex (digest_string "private image")) in
+    (contains ~needle:(Agent_core_sha256.to_hex (raw_reference references).sha256) message);
+  let private_sha = Agent_core_sha256.digest_string "private image" in
   check Alcotest.bool "error does not reference a user-only media body" false
     (List.exists (fun (reference : Tool_output.artifact_ref) -> reference.sha256 = private_sha) references);
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:private_sha with
@@ -1619,7 +1692,7 @@ let test_host_replay_retains_mcp_artifacts_across_settlement_and_repair () =
     let model = Replay.append_model_evidence ~approval_id ~user_message:"continue"
       settled.outcome in
     check Alcotest.bool "model replay instruction omits the private raw root" false
-      (contains ~needle:raw.sha256 model.text);
+      (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) model.text);
     let sidecar = Yojson.Safe.from_file
       (Queue.For_testing.replay_results_store_path ~base_path) in
     check Alcotest.bool "private roots are in the actual Gate sidecar" true
@@ -1735,6 +1808,8 @@ let () =
             test_a_call_that_was_never_sent_reaches_the_observers_as_pre_effect;
           Alcotest.test_case "a deferral reaches the observers as deferred" `Quick
             test_a_deferral_reaches_the_observers_as_deferred;
+          Alcotest.test_case "every ending reaches the evidence of the turn" `Quick
+            test_every_ending_reaches_the_evidence_of_the_turn;
           Alcotest.test_case "an unavailable Gate is a dependency failure" `Quick
             test_an_unavailable_gate_reaches_the_observers_as_a_dependency_failure;
         ] );

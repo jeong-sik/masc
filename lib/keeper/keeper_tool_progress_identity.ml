@@ -68,7 +68,7 @@ let disposition_of_json = function
    identity. *)
 type output_evidence =
   | Tool_answer of Yojson.Safe.t
-  | Stored_blob of { sha256 : string; bytes : int; mime : string }
+  | Stored_blob of { sha256 : Agent_core_sha256.t; bytes : int; mime : string }
   | Inline_output of string
 
 let output_evidence ?base_path ~tool_name output_text =
@@ -177,14 +177,14 @@ let memory_identity_fingerprint = function
     digest_json (`Assoc [ "tool", `String "retract"; "memory_id", `String memory_id ])
 ;;
 
-let digest_tool_input ~tool_name:_ input =
+let digest_tool_input input =
   Some (digest_json (redacted_input input))
 ;;
 
 let stored_output_identity_json ~sha256 ~bytes ~mime =
   `Assoc
     [ "kind", `String "stored"
-    ; "sha256", `String sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex sha256)
     ; "bytes", `Int bytes
     ; "mime", `String mime
     ]
@@ -219,7 +219,7 @@ let compute_tool_io ~base_path ~tool_name ~input ~output_text =
     let fingerprint = memory_identity_fingerprint identity in
     Some { input_fingerprint = fingerprint; output_fingerprint = fingerprint }
   | None ->
-    (match digest_tool_input ~tool_name input, evidence_fingerprint evidence with
+    (match digest_tool_input input, evidence_fingerprint evidence with
      | Some input_fingerprint, Some output_fingerprint ->
        Some { input_fingerprint; output_fingerprint }
      | None, _ | _, None -> None)

@@ -21,6 +21,10 @@
   ollama_stream
   gemini_stream
   responses_stream
+  responses_output
+  responses_item
+  responses_frame
+  responses_usage
   responses_lifecycle
   openai_stream
   model_catalog_embedded

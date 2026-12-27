@@ -22,7 +22,6 @@ type t =
   ; reply_to_message_id : string option
   ; review : (draft:string -> (unit, string) result) option
   ; show_activity : (unit -> (unit, Rest.error) result) option
-  ; new_payload : unit -> Rich.t
   ; on_upload : Connector_upload.t -> unit
   ; on_send_result : (unit, Rest.error) result -> unit
   ; mutable payload : Rich.t
@@ -95,9 +94,9 @@ let discard_payload t reason =
          { request_id = "keeper_chat_discord.media_withheld"; reason = detail; body_bytes = 0 })
 ;;
 
-let replace_payload t =
+let replace_payload t boundary =
   ignore (discard_payload t Attempt_replaced : (unit, Rest.error) result);
-  t.payload <- t.new_payload ()
+  t.payload <- Rich.restart t.payload boundary
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -320,14 +319,14 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
     Settled
   | Run_started { run_id = _; thread_id = _ } ->
     Calls.restart_preview t.calls;
-    replace_payload t;
+    replace_payload t New_run;
     refresh_activity t;
     (* A new run's work is its own; the previous run's trail was delivered
        with the previous run's reply. *)
     t.trail <- Trail.for_channel ();
     Reading (new_run (fresh_nonce ()))
   | Agent_core_runtime_attempt_started _ ->
-    replace_payload t;
+    replace_payload t New_attempt;
     (* The interrupted attempt's text leaves the screen now, by the same
        rule as a tool call start, rather than when the next attempt
        first writes or calls a tool. *)
@@ -361,7 +360,7 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
   | Attachment_emitted { role; attachment_id; caption; _ } ->
     (match role with
      | Events.Attachment_user -> Rich.keep_private t.payload attachment_id
-     | Events.Attachment_tool | Events.Attachment_assistant ->
+     | Events.Attachment_tool _ | Events.Attachment_assistant ->
        Rich.attachment t.payload ~attachment_id ~caption);
     Reading run
   | Image_block { url; caption } ->
@@ -447,7 +446,6 @@ let run ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_messag
       }
   in
   let receipt = Receipt.create on_visible_reply in
-  let new_payload () = Rich.create ?destination ?base_url () in
   let t =
     { calls
     ; receipt
@@ -456,10 +454,9 @@ let run ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_messag
     ; reply_to_message_id
     ; review = release_reply
     ; show_activity = (if Option.is_some release_reply then None else show_activity)
-    ; new_payload
     ; on_upload
     ; on_send_result
-    ; payload = new_payload ()
+    ; payload = Rich.create ?destination ?base_url ()
     ; trail = Trail.for_channel ()
     ; activity_failure_logged = false
     }

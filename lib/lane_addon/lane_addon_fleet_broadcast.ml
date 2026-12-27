@@ -27,7 +27,8 @@ let admit_fleet m ~config ~caller ~access ~request_id evidence =
     |> Result.map_error Workspace_broadcast.broadcast_error_to_string in
   let* artifact_sha256=match List.assoc_opt "keeper_artifact" fields with
     | Some value -> (match Tool_output.normalized_artifact_ref_of_json value with
-        | Tool_output.Decoded_normalized_artifact_ref reference -> Ok reference.sha256
+        | Tool_output.Decoded_normalized_artifact_ref reference ->
+            Ok (Agent_core_sha256.to_hex reference.sha256)
         | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ -> Error "published evidence artifact is invalid")
     | None -> Error "published evidence artifact is missing" in
   let* operation_id=Fleet_ledger.Request_id.of_string request_id in

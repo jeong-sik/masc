@@ -11,10 +11,12 @@ type fact =
       notice : Say.t option;
     }
 
+type section = Label of string | Requirement of string | Prose of string
+
 type description = {
   heading : Rect.t;
   body : Rect.t;
-  markdown : string;
+  sections : section list;
 }
 
 type t = {
@@ -64,7 +66,72 @@ let facts work (task : Wire_tasks.task) =
   Started :: Goal_link
   :: List.filter_map Fun.id [ outcome; evidence work task ]
 
-let of_task ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) =
+let criteria (task : Wire_tasks.task) =
+  match task.contract with
+  | None | Some { completion_contract = []; required_evidence = [] } -> None
+  | Some _ as contract -> contract
+
+let has_description (task : Wire_tasks.task) =
+  Option.is_some task.description || Option.is_some (criteria task)
+
+(* Criteria and evidence are literal strings. Only the description accepts
+   Markdown or MASC links. Keep the distinction through wrapping. *)
+let description_for ~lang (task : Wire_tasks.task) (area : Rect.t) =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  let items label = function
+    | [] -> []
+    | values -> Label label :: List.map (fun text -> Requirement text) values
+  in
+  let sections =
+    match criteria task with
+    | None -> Option.to_list (Option.map (fun text -> Prose text) task.description)
+    | Some contract ->
+        items (say ~ko:"완료 조건" ~en:"Completion criteria") contract.completion_contract
+        @ items (say ~ko:"필요한 증거" ~en:"Required evidence") contract.required_evidence
+        @ (match task.description with
+           | None -> []
+           | Some text -> [ Label (say ~ko:"설명" ~en:"Description"); Prose text ])
+  in
+  match sections with
+  | [] -> None
+  | _ :: _ when area.h <= 0 -> None
+  | _ :: _ ->
+      let heading, body =
+        Rect.split_v area ~top_h:(if area.h >= 3 then 1 else 0)
+      in
+      Some { heading; body; sections }
+
+let description_lines ~theme { body; sections; _ } =
+  let open Masc_tui_ui in
+  let module Line = Markdown_line in
+  let width = body.w in
+  let base_style = Typography.primary theme in
+  let label_style = Typography.structure ~bold:true theme in
+  let bullet = Line.span label_style "• " in
+  let indent = Line.width_of [ bullet ] in
+  let continuation = Line.span base_style (String.make indent ' ') in
+  let item text =
+    if width < indent + Line.least_width then Line.literal ~width ~base_style text
+    else
+      Line.literal ~width:(width - indent) ~base_style text
+      |> List.mapi (fun i (row : Line.t) ->
+             let prefix = if i = 0 then bullet else continuation in
+             { row with spans = prefix :: row.spans })
+  in
+  let render = function
+    | Label text -> Line.literal ~width ~base_style:label_style text
+    | Requirement text -> item text
+    | Prose text ->
+        Chat_tool_output.rewrite_masc_links_for_markdown text
+        |> Markdown.render_lines ~width ~theme
+  in
+  if Rect.is_empty body then [] else List.concat_map render sections
+
+let description_max_scroll ~theme = function
+  | None -> 0
+  | Some d -> Detail_text.rows_max_scroll d.body (List.length (description_lines ~theme d))
+
+let of_task ~lang ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) =
   let take rows rect = Rect.split_v rect ~top_h:rows in
   let content = Detail_text.ops_pad_content ~bp inner in
   let title, rest =
@@ -76,18 +143,8 @@ let of_task ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) 
     let rows, rest = take (List.length facts) rest in
     (List.mapi (fun i fact -> ({ rows with y = rows.y + i; h = 1 }, fact)) facts, rest)
   in
-  let description, below =
-    match task.description with
-    | Some text when rest.h > 0 ->
-        let heading, body = take (if rest.h >= 3 then 1 else 0) rest in
-        let markdown = Chat_tool_output.rewrite_masc_links_for_markdown text in
-        (Some { heading; body; markdown }, body)
-    | Some _ | None -> (None, rest)
-  in
+  let description = description_for ~lang task rest in
+  let below = match description with None -> rest | Some d -> d.body in
   { content; title; facts; description; below }
 
-let max_scroll ~theme { description; _ } =
-  match description with
-  | None -> 0
-  | Some { body; markdown; heading = _ } ->
-      Detail_text.markdown_max_scroll ~theme ~width:body.w ~height:body.h markdown
+let max_scroll ~theme { description; _ } = description_max_scroll ~theme description

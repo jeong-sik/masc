@@ -43,7 +43,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-live-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-1"
+          { occurrence = None; tool_call_id = "tc-1"
           ; approval_id = "ap-1"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -72,7 +72,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-err-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-2"
+          { occurrence = None; tool_call_id = "tc-2"
           ; approval_id = "ap-2"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -95,7 +95,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-retry-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-3"
+          { occurrence = None; tool_call_id = "tc-3"
           ; approval_id = "ap-3"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -220,7 +220,7 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
       (stream_calls_of_run ?post_approval
          [ tool_started 0 "Bash"
          ; Masc.Keeper_chat_events.Tool_approval_requested
-             { tool_call_id = "Bash-call"
+             { occurrence = None; tool_call_id = "Bash-call"
              ; approval_id = "ap-plan-1"
              ; tool_call_name = "Bash"
              ; args = "{}"
@@ -248,7 +248,7 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
 let test_plan_title_tracks_remaining_questions () =
   let module E = Masc.Keeper_chat_events in
   let ask id = E.Tool_approval_requested
-    { tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
+    { occurrence = None; tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
     ; args = "{}"; question = "private prompt"; because = "private rule" }
   and finish id = E.Tool_approval_settled
     { tool_call_id = id; approval_id = "ap-" ^ id; outcome = E.Answered_deny }
@@ -466,7 +466,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
   in
   let approval_requested ~call_id ~approval_id =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = call_id
+      { occurrence = None; tool_call_id = call_id
       ; approval_id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"
@@ -606,7 +606,7 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
       ~set_activity_status
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-title"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-t1"
+          { occurrence = None; tool_call_id = "tc-t1"
           ; approval_id = "ap-t1"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -709,19 +709,26 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
   in
   let timed_out registration =
     ignore (register registration);
-    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    ignore (A.mark_timed_out ~now:1. ~expires_at:(Some 11.) ~approval_id);
     Option.get (A.find_prompt ~now:2. ~approval_id)
   in
   let claim prompt =
     A.claim_slack_settlement ~prompt ~actor:"U123" ~outcome_label:"approved"
   in
   Fun.protect ~finally:(fun () -> A.remove_prompt ~approval_id) (fun () ->
+    List.iter (fun expires_at ->
+      ignore (register 'a');
+      check bool "retire the buttons even when no late answer is possible" true
+        (Option.is_some (A.mark_timed_out ~now:1. ~expires_at ~approval_id));
+      check bool "no prompt remains for an expired or unrecorded wait" true
+        (Option.is_none (A.find_prompt ~now:1. ~approval_id)))
+      [ None; Some (Float.pred 1.) ];
     let old = register 'a' in
     let current = register 'b' in
     check bool "a stale lookup cannot claim its replacement" false (claim old);
     check bool "the replacement remains available" true (claim current);
     let racing = register 'a' in
-    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    ignore (A.mark_timed_out ~now:1. ~expires_at:(Some 11.) ~approval_id);
     check bool "the journal recognizes the same card after its timeout" true
       (A.claim_late_settlement ~now:2. ~prompt:racing);
     check bool "one claim across both phases" false
@@ -736,7 +743,7 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
     check bool "the journal can win before the adapter observes the timeout" true
       (A.claim_late_settlement ~now:2. ~prompt:open_card);
     check bool "the adapter has no second edit" true
-      (Option.is_none (A.mark_timed_out ~now:2. ~ttl_sec:10. ~approval_id));
+      (Option.is_none (A.mark_timed_out ~now:2. ~expires_at:(Some 12.) ~approval_id));
     let old = timed_out 'a' in
     let current = timed_out 'b' in
     check bool "a stale late lookup cannot consume its replacement" false
@@ -795,7 +802,7 @@ let test_approval_buttons_only_for_a_live_question () =
       | E.Tool_approval_settled { outcome; _ } -> outcomes := outcome :: !outcomes
       | _ -> ()
     in
-    let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
+    let gate = Gate.create ~occurrence_for:(Fun.const None) ~registry ~late_approvals ~clock ~keeper_name ~base_path
         ~origin ~publish ~redact_text:Fun.id ~timeout_sec:(fun () -> timeout_sec) in
     gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
                        ; prompt = { question = "Allow?"; because = "operator" } }
@@ -1016,7 +1023,7 @@ let test_an_approval_shows_what_runs_behind_a_header () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-header"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-header"
+          { occurrence = None; tool_call_id = "tc-header"
           ; approval_id = "ap-header"
           ; tool_call_name = "Execute"
           ; args = json_string (`Assoc [ "command", `String (command "arguments") ])
@@ -1051,7 +1058,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   let statuses = ref [] in
   let approval_req =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-10"
+      { occurrence = None; tool_call_id = "tc-10"
       ; approval_id = "ap-10"
       ; tool_call_name = "keeper_shell"
       ; args =
@@ -1122,7 +1129,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   let claimed_id = "ap-10-slack-claimed" in
   let claimed_req =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-10-c"
+      { occurrence = None; tool_call_id = "tc-10-c"
       ; approval_id = claimed_id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"
@@ -1170,16 +1177,23 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
        check bool "settled prompt cleaned from registry" true
          (Option.is_none
             (Slack_tool_approval.find_prompt ~now:1001.0 ~approval_id:claimed_id)));
-  (* On Timed_out, Keeper_chat_slack removes buttons and retains the prompt in
-     Timed_out_pending_late for Keeper_late_approval.ttl_sec so a racing late
-     Slack click remains verifiable. *)
+  (* The adapter handles the timeout halfway through the gate's interval. *)
   let timeout_updates = ref [] in
   let timeout_stream = Masc.Keeper_chat_events.create () in
   let timeout_id = "ap-10-timeout" in
+  let module Late = Masc.Keeper_late_approval in
+  let base_path = Filename.get_temp_dir_name () in
+  let noted = 2000.0 and window = Late.configured_window_sec () in
+  let expires_at = noted +. window in
+  let registration = String.make 64 'a' in
+  Late.note_timed_out (Late.shared ()) ~base_path ~keeper_name:feedback_keeper
+    ~tool_call_id:"tc-10-t" ~approval_id:timeout_id ~tool_name:"keeper_shell"
+    ~slack_registration:registration ~slack_owner_registration:registration
+    ~args:(`Assoc []) ~now:noted ();
   List.iter (Masc.Keeper_chat_events.publish timeout_stream)
     [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap-t"; thread_id = "t" }
     ; Masc.Keeper_chat_events.Tool_approval_requested
-        { tool_call_id = "tc-10-t"
+        { occurrence = None; tool_call_id = "tc-10-t"
         ; approval_id = timeout_id
         ; tool_call_name = "keeper_shell"
         ; args = "{}"
@@ -1198,7 +1212,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:timeout_id)
     (fun () ->
-       run_turn ~keeper_name:feedback_keeper ~events:timeout_stream
+       run_turn ~keeper_name:feedback_keeper ~events:timeout_stream ~base_path
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
@@ -1211,12 +1225,12 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~update_approval:(fun ~ts ~content ~blocks ->
            timeout_updates := (ts, content, blocks) :: !timeout_updates;
            Ok ())
-         ~now:(fun () -> 2000.0)
+         ~now:(fun () -> noted +. window /. 2.)
          ();
        check int "timeout removes buttons via chat.update" 1
          (List.length !timeout_updates);
        (match
-          Slack_tool_approval.find_prompt ~now:2050.0 ~approval_id:timeout_id
+          Slack_tool_approval.find_prompt ~now:expires_at ~approval_id:timeout_id
         with
         | Some
             { Slack_tool_approval.settlement =
@@ -1227,10 +1241,10 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
             (Some (String.make 64 'a')) registration
         | Some _ | None ->
           fail "timed-out prompt must stay retained for late approval within TTL");
-       check bool "timed-out prompt expires after ttl_sec" true
+       check bool "delayed settlement did not restart the clock" true
          (Option.is_none
             (Slack_tool_approval.find_prompt
-               ~now:(2000.0 +. Masc.Keeper_late_approval.ttl_sec +. 1.0)
+               ~now:(Float.succ expires_at)
                ~approval_id:timeout_id)))
 
 let test_approval_rate_limit_releases_prompt_without_retry () =
@@ -1260,7 +1274,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
   List.iter (E.publish stream)
     [ E.Run_started { run_id = "approval-rate-limit"; thread_id = "t" }
     ; E.Tool_approval_requested
-        { tool_call_id = "tc-rate-limit"; approval_id; tool_call_name = "keeper_shell"
+        { occurrence = None; tool_call_id = "tc-rate-limit"; approval_id; tool_call_name = "keeper_shell"
         ; args = "{}"; question = "Allow?"; because = "policy" }
     ; E.Run_finished { run_id = "approval-rate-limit" } ];
   E.close stream;
@@ -1278,7 +1292,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
 let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt () =
   let make_req id =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-" ^ id
+      { occurrence = None; tool_call_id = "tc-" ^ id
       ; approval_id = "ap-" ^ id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"

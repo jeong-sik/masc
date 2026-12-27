@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionEpoch } from '../../../core/auth'
 import { ok } from '../../../lib/result'
 import { shellToasts } from '../../../shell/shell-state'
-import { forgetUnsavedPatch, keepUnsavedPatch } from '../patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch } from '../../../patchbay/patchbay-drafts'
 import { DESK, desk, DRAFT, FILED, flow, inbox, line, ownedBy, readDocument, TEAM_ALL } from './lane-desk.test-fixture'
 import { laneMovesFor } from './lane-hand'
 
@@ -47,6 +47,48 @@ describe('connect from a flow', () => {
     answer(ids?.[1] ?? '')
     await settled()
     expect(lines('a')?.at(-1)?.slice(1)).toEqual([DRAFT, inbox('kim'), 'STEER'])
+  })
+
+  it.each([true, false])('copies the chosen author exclusion (%s) after the cables change order', async (excludeActor) => {
+    const event = 'domain:tasks.out.task_done'
+    const first = line('one', event, inbox('lee'), { excludeActor: !excludeActor })
+    const next = line('two', event, inbox('park'), { excludeActor })
+    const { moves, savePatch, stored, write, reread, answer, settled } = desk([flow('a', [first, next])])
+    moves.connect({ kind: 'flow', id: 'a' }, 'kim')
+    const [other, chosen] = moves.question.peek()?.options ?? []
+    if (!other || !chosen) throw new Error('the two rules need a choice')
+    expect(other.detail).not.toEqual(chosen.detail)
+    expect(savePatch).not.toHaveBeenCalled()
+    write(flow('a', [next, first]))
+    await reread()
+    answer(chosen.id)
+    await settled()
+    expect(stored.get('a')?.cables.at(-1)).toMatchObject({ fromJack: event, toJack: inbox('kim'), excludeActor })
+  })
+
+  it('refuses a delivery choice removed while the question was open', async () => {
+    const one = line('one', DRAFT, inbox('lee'))
+    const two = line('two', DRAFT, inbox('park'), { excludeActor: true })
+    const { moves, savePatch, write, reread, answer, optionIds, said } = desk([flow('a', [one, two])])
+    moves.connect({ kind: 'flow', id: 'a' }, 'kim')
+    const chosen = optionIds()?.[1]
+    if (!chosen) throw new Error('no second rule')
+    write(flow('a', [one, { ...two, excludeActor: false }]))
+    await reread()
+    answer(chosen)
+    expect(said()?.tone).toBe('refused')
+    expect(savePatch).not.toHaveBeenCalled()
+  })
+
+  it('uses one rule for equivalent always-open gates and unfiltered events', async () => {
+    const { moves, stored, settled } = desk([flow('a', [
+      line('one', DRAFT, inbox('lee')),
+      line('two', DRAFT, inbox('park'), { gate: 'true', whenFilter: '' }),
+    ])])
+    moves.connect({ kind: 'flow', id: 'a' }, 'kim')
+    expect(moves.question.peek()).toBeNull()
+    await settled()
+    expect(stored.get('a')?.cables.at(-1)).toMatchObject({ fromJack: DRAFT, toJack: inbox('kim') })
   })
 
   it('leaves from the gate and not from the event before it', async () => {
@@ -107,6 +149,50 @@ describe('connect from a sender', () => {
     await settled()
     expect(lines('a')).toHaveLength(1)
     expect(lines('b')).toHaveLength(2)
+  })
+
+  function choosingDraftFlow() {
+    const room = desk([
+      flow('a', [line('one', DRAFT, inbox('lee'))]),
+      flow('b', [line('two', DRAFT, inbox('park'))]),
+      flow('c', [line('three', FILED, inbox('kim'))]),
+    ])
+    room.moves.connect({ kind: 'sender', key: DESK }, 'kim')
+    expect(room.optionIds()).toEqual(['a', 'b'])
+    return room
+  }
+
+  it('refuses a flow answer when another flow has taken the only available event', async () => {
+    const { write, reread, answer, said, savePatch } = choosingDraftFlow()
+    write(flow('c', [line('three', DRAFT, inbox('kim'))]))
+    await reread()
+    answer('a')
+    expect(said()?.tone).toBe('refused')
+    expect(savePatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original event when another event becomes available during the flow choice', async () => {
+    const { write, reread, answer, settled, stored } = choosingDraftFlow()
+    write(flow('c', [line('three', FILED, inbox('lee'))]))
+    await reread()
+    answer('b')
+    await settled()
+    expect(stored.get('b')?.cables[1]).toMatchObject({ fromJack: DRAFT, toJack: inbox('kim') })
+  })
+
+  it('does not replace a disappearing flow choice with a new flow', async () => {
+    const { moves, stored, answer, reread, optionIds, savePatch, said } = desk([
+      flow('a', [line('one', DRAFT, inbox('lee'))]), flow('b', [line('two', DRAFT, inbox('park'))]),
+    ])
+    moves.connect({ kind: 'sender', key: DESK }, 'kim')
+    answer(DRAFT)
+    expect(optionIds()).toContain('b')
+    stored.clear()
+    await reread()
+    answer('b')
+    expect(said()?.tone).toBe('refused')
+    expect(savePatch).not.toHaveBeenCalled()
+    expect(stored.size).toBe(0)
   })
 
   it('starts a flow that is on for a sender without one, and undo deletes it', async () => {

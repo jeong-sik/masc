@@ -119,8 +119,7 @@ let test_wire_config () =
   in
   ignore (expect_err "receipt cannot promise an unsupported reload scope"
             (Wire_config.decode_patch_response unsupported) : string);
-  Alcotest.(check int) "1 diff hunk" 1 (List.length patch_resp.diff_hunks);
-  Alcotest.(check bool) "unified_diff non-empty" true (String.length patch_resp.unified_diff > 0)
+  Alcotest.(check int) "1 diff hunk" 1 (List.length patch_resp.diff_hunks)
 
 let test_round3_wire_config_unset_sentinels () =
   (* R3-P1-1: non-secret Registry.all sentinel display strings on boolean/float/int
@@ -389,13 +388,11 @@ let test_settings_leave_models_to_the_models_screen () =
                 [ field ~table:"runtime.services.claude-code.models.sonnet" ~key:"max-context" [];
                   field ~table:"keeper" ~key:"max_context_override" readable ] );
               ( "routing_failover",
-                [ field ~table:"runtime.orders.primary" ~key:"max-context" [];
-                  field ~table:"fusion.presets.main" ~key:"seats" readable ] ) ]))
+                [ field ~table:"runtime.orders.primary" ~key:"max-context" [] ] ) ]))
   in
   Alcotest.(check (list (pair bool (list string))))
-    "only Fusion and the Keeper's own context limit are read"
-    [ (true, [ "keeper.max_context_override" ]);
-      (true, [ "fusion.presets.main.seats" ]) ]
+    "only the Keeper's own context limit is read"
+    [ (true, [ "keeper.max_context_override" ]); (true, []) ]
     (List.map
        (fun (s : Wire_config.schema_section) ->
          ( s.category = Wire_config.Cat_keepers_companies,
@@ -416,10 +413,10 @@ let test_settings_leave_models_to_the_models_screen () =
          List.map (fun (f : Wire_config.schema_field) -> f.full_key) s.fields)
        new_keeper.sections);
   ignore
-    (expect_err "a Fusion row this build cannot read is an error"
+    (expect_err "an unreadable Keeper context limit is an error"
        (Wire_config.decode_config_schema
           (schema
-             [ ("routing_failover", [ field ~table:"fusion" ~key:"enabled" [] ]) ]))
+             [ ("runtime_providers", [ field ~table:"keeper" ~key:"max_context_override" [] ]) ]))
       : string);
   ignore
     (expect_err "a section with an unknown id is an error"

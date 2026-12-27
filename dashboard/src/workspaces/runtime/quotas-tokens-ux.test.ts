@@ -19,7 +19,7 @@ function readyMetrics(overrides: Parameters<typeof readyRuntimeMetrics>[0] = {})
   return readyRuntimeMetrics({ observedAt: NOW, runtimes, ...overrides })
 }
 
-describe('TokensSection keyboard search and error filtering', () => {
+describe('TokensSection', () => {
   let host: HTMLElement
 
   beforeEach(() => {
@@ -43,6 +43,52 @@ describe('TokensSection keyboard search and error filtering', () => {
       )
     })
   }
+
+  it('distinguishes zero, unreported and partial input, then updates the hovered hour and table on refresh', () => {
+    const hour = 3600
+    const base = Math.floor(NOW / hour) * hour
+    const read = (secondInput: number | null) => readyMetrics({
+      observedAt: base + 60, bucketMinutes: 60, windowMinutes: 120,
+      runtimes: [
+        {
+          runtime_id: 'rt-a', entry_count: 3,
+          buckets: [
+            { ts_start: base - 2 * hour, entry_count: 1, input_tokens: 0 },
+            { ts_start: base - hour, entry_count: 1 },
+            { ts_start: base, entry_count: 1, input_tokens: 12, output_tokens: 2 },
+          ],
+        },
+        {
+          runtime_id: 'rt-b', entry_count: 1,
+          buckets: [{ ts_start: base, entry_count: 1, input_tokens: secondInput, output_tokens: 5 }],
+        },
+      ],
+    })
+    draw(read(null))
+    const toggle = host.querySelector('[data-testid="qo-tokens-table-toggle"]')
+    if (!toggle) throw new Error('expected a table toggle')
+    fireEvent.click(toggle)
+    const [zero, unreported, partial] = host.querySelectorAll('[data-testid="qo-tokens-chart"] .qo-hit')
+    if (!zero || !unreported || !partial) throw new Error('expected three hourly slots')
+    expect(zero.parentElement?.textContent).not.toMatch(/[?*]/)
+    expect(unreported.parentElement?.textContent).toContain('?')
+    expect(partial.parentElement?.textContent).toContain('*')
+    const tipInput = () => host.querySelector('.qo-tip dd')?.textContent
+    fireEvent.mouseEnter(zero)
+    expect(tipInput()).toBe('0')
+    fireEvent.mouseEnter(unreported)
+    expect(tipInput()).toBe('보고 없음')
+    fireEvent.mouseEnter(partial)
+    expect(tipInput()).toBe('12 (일부)')
+
+    const latest = (label: string) => host.querySelector(`table tbody tr td[data-label="${label}"]`)?.textContent
+    expect(latest('입력')).toBe('12 (일부)')
+    expect(latest('출력')).toBe('7')
+    draw(read(8))
+    expect(tipInput()).toBe('20')
+    expect(latest('입력')).toBe('20')
+    expect(partial.parentElement?.textContent).not.toContain('*')
+  })
 
   it('focuses search on `/`, finds a runtime hidden inside ranks.rest, and restores the fold on Escape', () => {
     draw(readyMetrics(), (id) => (id === 'z-hidden.gemini-flash' ? 'Gemini Flash (숨김)' : id))

@@ -299,6 +299,39 @@ let test_vibe_and_kimi_vendor_and_uv_tool_bin_dir () =
     (Install.locate Install.Mistral_vibe ~command:"vibe-acp")
 ;;
 
+(* What a vendor's script unpacks and starts lies beside the script, in the
+   folder that masc made for this one installation. *)
+let test_the_vendor_script_gets_a_folder_of_its_own () =
+  with_home @@ fun home ->
+  let seen = Filename.concat home "seen" in
+  let script = ref "" in
+  let rec output_path = function
+    | "--output" :: path :: _ -> path
+    | _ :: rest -> output_path rest
+    | [] -> fail "the download names no file"
+  in
+  let run_step = function
+    | "curl" :: options ->
+      script := output_path options;
+      Out_channel.with_open_text !script (fun oc ->
+        Printf.fprintf oc "printf %%s \"$TMPDIR\" > %s\n" (Filename.quote seen));
+      Ok ()
+    | [] -> Error "no program"
+    | program :: _ as argv ->
+      let pid =
+        Unix.create_process program (Array.of_list argv) Unix.stdin Unix.stdout Unix.stderr
+      in
+      (match snd (Unix.waitpid [] pid) with
+       | Unix.WEXITED 0 -> Ok ()
+       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Error "the script failed")
+  in
+  with_path [ "/usr/bin"; "/bin" ] @@ fun () ->
+  check bool "this script installs no client" true
+    (Result.is_error (Install.install ~run:run_step Install.Codex));
+  check string "its temporary folder" (Filename.dirname !script)
+    (In_channel.with_open_text seen In_channel.input_all)
+;;
+
 let () =
   run
     "runtime_official_cli_install"
@@ -326,6 +359,10 @@ let () =
             test_removed_working_directory
         ; test_case "vibe-acp and kimi resolve via UV_TOOL_BIN_DIR and ~/.local/bin" `Quick
             test_vibe_and_kimi_vendor_and_uv_tool_bin_dir
+        ] )
+    ; ( "install"
+      , [ test_case "the vendor script gets a folder of its own" `Quick
+            test_the_vendor_script_gets_a_folder_of_its_own
         ] )
     ]
 ;;

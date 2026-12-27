@@ -16,7 +16,7 @@ let window_deferral ~until : Wire_runtime_standing.t option =
   Some
     { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
       cause = Some Wire_runtime_standing.Cause_window;
-      until = Some (until, Wire_runtime_standing.Until_by_provider) }
+      until = Some (until, Wire_runtime_standing.By_provider) }
 
 let payment_block : Wire_runtime_standing.t option =
   Some
@@ -221,6 +221,7 @@ let make_rich_model ~lang ~cols ~rows =
             notes = None;
           };
       goal_link = Wire_tasks.Linked "goal-1";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -899,17 +900,6 @@ let make_rich_model ~lang ~cols ~rows =
             tool_ms = 9_100.0;
           };
         ];
-      fleet =
-        {
-          turns_total = 690;
-          calls_per_turn = 5.1;
-          tool_s_per_turn = 1.4;
-          output_tokens_per_turn = 2637.0;
-          input_tokens_per_turn = 10144.0;
-          cost_usd_per_turn = 0.12;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 95.7;
-        };
       velocity;
     }
   in
@@ -2291,17 +2281,6 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       generated_at_unix = now_unix;
       days_covered = 22;
       keepers = eff_rows;
-      fleet =
-        {
-          turns_total = 4200;
-          calls_per_turn = 2.4;
-          tool_s_per_turn = 1.2;
-          output_tokens_per_turn = 120.0;
-          input_tokens_per_turn = 2100.0;
-          cost_usd_per_turn = 0.16;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.unreported;
-        };
       velocity = [];
     }
   in
@@ -2485,7 +2464,7 @@ let test_wave2_tools_artifacts_board_renders () =
                  file_value = Some "Default";
                  override_value = Some "Line1\nLine2";
                  file_path = None;
-                 source = "override";
+                 source = Prompts_graphql_t.OVERRIDE;
                  has_override = true;
                  override_default_moved = false;
                  char_count = 11;
@@ -2679,7 +2658,8 @@ let test_wave2_tools_artifacts_board_renders () =
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
         |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:sel_art.id
         |> Knowledge_documents_store.apply_artifact_detail ~observed_at:now_mono html_detail
-        |> Knowledge_documents_store.apply_artifact_checks ~observed_at:now_mono [ chk ]
+        |> Knowledge_documents_store.apply_artifact_checks ~observed_at:now_mono
+             { checks = [ chk ]; unreadable = [] }
         |> Knowledge_documents_store.set_artifact_search "Val2";
     }
   in
@@ -2769,34 +2749,30 @@ let test_wave2_tools_artifacts_board_renders () =
 let test_layer3_repos_prs_git_drift () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
   let sel_repo = Option.get (Infra_store.selected_repository m_base.infra) in
-  let pulls_snap : Wire_infra.repository_pulls_snapshot =
+  let pull : Wire_infra.repository_pull_row =
     {
-      reader_state = "ready";
-      reader_detail = None;
+      repo_slug = "jeong-sik/masc";
+      number = 54666;
+      draft = false;
+      checks = PASSING;
+      review = APPROVED;
+      mergeable = MERGEABLE;
+      author = Some "jeong-sik";
+      keeper = None;
+      title = Some "Operator visibility wave";
+      head_review = REVIEWED_ON_HEAD;
+    }
+  in
+  let pulls_snap pulls : Wire_infra.repository_pulls_snapshot =
+    {
+      reader_problem = None;
       repositories_error = None;
       entries =
         [
           {
             repository_id = sel_repo.id;
             slug = Some "jeong-sik/masc";
-            state = "read";
-            undecodable = 0;
-            failure_summary = None;
-            pulls =
-              [
-                {
-                  repo_slug = "jeong-sik/masc";
-                  number = 54666;
-                  draft = false;
-                  checks = "passing";
-                  review = "approved";
-                  mergeable = "mergeable";
-                  author = Some "jeong-sik";
-                  keeper = None;
-                  title = Some "Operator visibility wave";
-                  head_review = "reviewed_on_head";
-                };
-              ];
+            state = Pulls_read { pulls; undecodable = 0 };
           };
         ];
     }
@@ -2830,7 +2806,8 @@ let test_layer3_repos_prs_git_drift () =
       infra =
         m_base.infra
         |> Infra_store.set_tab Nav.Infra_repos_changes
-        |> Infra_store.apply_repository_pulls ~observed_at:now_mono pulls_snap
+        |> Infra_store.apply_repository_pulls ~observed_at:now_mono
+             (pulls_snap [ pull ])
         |> Infra_store.apply_repository_detail ~repo_id:sel_repo.id
              ~observed_at:now_mono repo_obs;
     }
@@ -2846,14 +2823,9 @@ let test_layer3_repos_prs_git_drift () =
     { compact with infra = m_repo.infra;
       nav = { compact.nav with workspace = Nav.Infra; pane_index = 2 } }
   in
-  let extra_pull (entry : Wire_infra.repository_pulls_entry) =
-    match entry.pulls with
-    | first :: rest -> { entry with pulls = first :: { first with number = 54667 } :: rest }
-    | [] -> entry
-  in
   let two_pulls =
     { compact with infra = Infra_store.apply_repository_pulls ~observed_at:now_mono
-        { pulls_snap with entries = List.map extra_pull pulls_snap.entries } compact.infra }
+        (pulls_snap [ pull; { pull with number = 54667 } ]) compact.infra }
   in
   let diff_end model =
     let last, _ = Update_nav_move.apply_move model Masc_tui_keymap.Keymap.End in

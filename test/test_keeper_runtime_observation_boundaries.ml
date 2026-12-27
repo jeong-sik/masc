@@ -139,7 +139,7 @@ let check_registry_observation terminal ~core_error ~expected ~expected_timeout_
 let check_error_observation err expected expected_timeout_prefix () =
   Alcotest.(check bool) "raw error retains the timeout source and phase"
     true (KPB.classify_core_error err = expected);
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error:"synthetic observation" err in
+  let terminal = Keeper_turn_terminal.of_failure err in
   check_registry_observation terminal ~core_error:(Some err) ~expected
     ~expected_timeout_prefix
 
@@ -238,7 +238,7 @@ let test_provider_network_timeout_without_phase_reaches_registry () =
          ; detail = "synthetic timeout"
          })
   in
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error:"synthetic observation" error in
+  let terminal = Keeper_turn_terminal.of_failure error in
   check_registry_observation terminal ~core_error:(Some error)
     ~expected:(KPB.Provider_timeout { source = KPB.Agent_core_provider; phase = None })
     ~expected_timeout_prefix:(Some "Provider timeout")
@@ -428,7 +428,7 @@ let test_transient_network_failure_advances_crash_streak () =
     (fun () ->
        ignore (R.For_testing.register ~base_path meta.name meta);
        KUF.record_failure_observation ~config ~meta ~err
-         ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:"TLS handshake" err)
+         ~terminal_reason:(Keeper_turn_terminal.of_failure err)
          ~error_text:"TLS handshake"
          ~walk_causes:""
          ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
@@ -437,7 +437,7 @@ let test_transient_network_failure_advances_crash_streak () =
          1
          (R.get_turn_failures ~base_path meta.name);
        KUF.record_failure_observation ~config ~meta ~err
-         ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:"TLS handshake" err)
+         ~terminal_reason:(Keeper_turn_terminal.of_failure err)
          ~error_text:"TLS handshake"
          ~walk_causes:""
          ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
@@ -649,7 +649,7 @@ let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
 
 let record_failed_turn ~config ~meta err =
   let error_text = Agent_core.Error.to_string err in
-  let terminal_reason = Keeper_turn_terminal.of_failure ~raw_error:error_text err in
+  let terminal_reason = Keeper_turn_terminal.of_failure err in
   KUF.record_failure_observation ~config ~meta ~terminal_reason ~err ~error_text
     ~walk_causes:"" ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
 

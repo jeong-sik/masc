@@ -276,7 +276,7 @@ let handle_web_fetch_with_outcome
   |> finish_web_read ~config ~meta ~tool_name
 ;;
 
-let handle_context_status_with_outcome ~config ~(meta : keeper_meta) ~ctx_work ~args:_ =
+let handle_context_status_with_outcome ~config ~(meta : keeper_meta) ~ctx_work =
   Keeper_tool_memory_runtime.keeper_context_status_with_outcome ~config ~meta ~ctx_work
 ;;
 

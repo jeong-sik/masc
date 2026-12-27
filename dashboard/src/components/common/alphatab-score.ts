@@ -270,13 +270,17 @@ export function renderScoreToSvgChunks(
   palette: AlphaTabThemePalette,
   trackIndex = 0,
   onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
+  onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
+  onFragment?: (x: number, y: number) => void,
 ): readonly string[] {
   const settings = new alphaTab.Settings()
+  settings.core.includeNoteBounds = Boolean(onBeat)
   settings.core.engine = 'svg'
   settings.core.useWorkers = false
   settings.display.staveProfile = toAlphaTabStaveProfile(alphaTab, profile)
   settings.display.scale = 0.9
   settings.display.stretchForce = 0.9
+  if (onBeat) settings.display.justifyLastSystem = true
   applyAlphaTabPalette(alphaTab, settings, palette)
 
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
@@ -291,11 +295,13 @@ export function renderScoreToSvgChunks(
   })
   renderer.partialRenderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })
   renderer.renderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })
@@ -305,10 +311,12 @@ export function renderScoreToSvgChunks(
 
   try {
     renderer.renderScore(score, score.tracks.length > 0 ? [trackIndex] : [])
-    if (onBar && renderer.boundsLookup) {
+    if ((onBar || onBeat) && renderer.boundsLookup) {
       for (const bar of score.masterBars) {
-        const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)?.visualBounds
-        if (bounds) onBar(bar.index, bounds)
+        const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
+        if (!bounds) continue
+        onBar?.(bar.index, bounds.visualBounds)
+        if (onBeat) for (const staff of bounds.bars) for (const beat of staff.beats) onBeat(beat)
       }
     }
   } finally {
@@ -712,15 +720,6 @@ class SimpleEmitterOfT<T> {
   }
 }
 
-function resolveAudioContextCtor(): (new (options: AudioContextOptions) => AudioContext) | null {
-  if (typeof window === 'undefined') return null
-  const w = window as unknown as {
-    AudioContext?: new (options: AudioContextOptions) => AudioContext
-    webkitAudioContext?: new (options: AudioContextOptions) => AudioContext
-  }
-  return w.AudioContext ?? w.webkitAudioContext ?? null
-}
-
 /**
  * Self-contained Web Audio `ISynthOutput` backed by `AudioBufferSourceNode`
  * scheduling. Runs without external AudioWorklet/Worker script URLs so it works
@@ -746,13 +745,12 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   readonly sampleRate = SYNTH_SAMPLE_RATE
 
   open(bufferTimeInMilliseconds: number): void {
-    const AudioCtx = resolveAudioContextCtor()
-    if (!AudioCtx) {
+    if (typeof AudioContext === 'undefined') {
       throw new Error('이 환경에서는 Web Audio API(AudioContext)를 사용할 수 없습니다.')
     }
     if (!this.ctx) {
       // Speakers often run at another rate. The browser converts to it.
-      this.ctx = new AudioCtx({ sampleRate: this.sampleRate })
+      this.ctx = new AudioContext({ sampleRate: this.sampleRate })
     }
     this.targetBufferFrames = Math.max(
       AUDIO_CHUNK_FRAMES * 2,
@@ -1009,7 +1007,7 @@ function useMidiSynthPlayer(
       synthRef.current.playPause()
       return
     }
-    if (!resolveAudioContextCtor()) {
+    if (typeof AudioContext === 'undefined') {
       setStatus('error')
       setError('이 브라우저/환경에서는 Web Audio 재생을 지원하지 않습니다.')
       return

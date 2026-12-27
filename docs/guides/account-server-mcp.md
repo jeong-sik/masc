@@ -48,7 +48,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_my_keeper_conversation_new` | Starts a new conversation of a Keeper. | `manage_own_keeper` |
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |
 | `masc_my_keeper_conversation_delete` | Deletes a conversation of yours, and asks Claude Code to purge what it keeps of it. | `manage_own_keeper` |
-| `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, its cables that wake no Keeper, its revision and its TOML. | `read_state` |
+| `masc_my_patches` | Lists the patches you can read, their owners, edit permissions, undeliverable cables, revisions and TOML. Personal tokens omit patches with panel seats. | `read_state` |
 | `masc_my_patch_jacks` | The modules a cable may connect and the ports they have, or the jacks of one module. | `read_state` |
 | `masc_my_patch_save` | Saves a patch. A new one is yours. The answer names its cables that wake no Keeper. | `use_tool` |
 | `masc_my_patch_delete` | Deletes your patch or a shared one. | `use_tool` |
@@ -102,8 +102,9 @@ The server looks for new definitions every 30 seconds by default
 (`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox
 with the `base` image, which setup builds. A server without them refuses the
 start. You are not told: its log says so, and `/health?full=1` lists the Keeper
-under `configured_without_meta_names`. Give an `autonomous` Keeper its Runtime right
-away: until it has one, the turns it takes on its own fail.
+under `configured_without_meta_names`. An `autonomous` Keeper takes no turn
+of its own before it has a Runtime. After `masc_my_keeper_assign` it begins by
+itself, as a rule within five minutes.
 
 The list does not decide what a call may do: each call is judged by the
 credential on its own. A read-only PAT lists the `masc_my_*` tools and is
@@ -309,11 +310,14 @@ document, the same document the Patchbay screen edits.
   `authority.deletable` separately from GraphQL. An operator can delete
   another person's patch after confirmation, even though they cannot
   edit it.
-- **Everyone reads every patch.** `masc_my_patches` lists each stored patch
-  with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
-  of an owned one, and `editable`: whether a save of it, unchanged, would
-  pass for you. A token without `use_tool` saves nothing, so it reads
-  `mine` and `editable` as false on every patch, as GraphQL answers.
+- **Which patches you can read.** Only an operator session sees patches
+  with panel seats because their TOML carries model instructions. This
+  includes disabled drafts. A personal access token omits these patches
+  even when the operator issued it. Other patches remain visible.
+  Each entry in `masc_my_patches` gives its `authority` (`operator`, `shared`
+  or `owned`). An owned patch also gives `owner` and `mine`.
+  The `editable` field says whether you can save the patch unchanged.
+  Without `use_tool`, both `mine` and `editable` are false.
   `refused_patches` lists what the server does not read: a file that does
   not parse, a patch set aside for a cycle or a walk law, and the patches
   folder when it cannot be read. Each comes by id or file name and reason,
@@ -367,10 +371,10 @@ document, the same document the Patchbay screen edits.
 - **What the list does not promise.** A save still checks the cable as a
   whole: `route_owner` needs a task the event points at, and a schedule's
   output goes only to a Keeper's inbox. An add-on's jacks are listed while
-  the add-on is turned off too. Utilities and walks are declared inside a
+  the add-on is turned off too. Utilities, panels and walks are declared inside a
   patch, so no jack of theirs is listed.
 - **What your token reads.** A token never reads as the operator, so it
-  reads no Fusion profile and only the add-ons it may see. A schedule is
+  reads only the add-ons it may see. A schedule is
   listed while it has not ended, when you may read it and its delivery is
   `patchbay`. An Admin's Patchbay screen reads as the operator and shows
   more jacks than the Admin's token lists.

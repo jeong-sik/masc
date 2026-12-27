@@ -194,15 +194,15 @@ val claim_slack_settlement :
 
 val mark_timed_out :
   now:float ->
-  ttl_sec:float ->
+  expires_at:float option ->
   approval_id:string ->
   active_prompt option
 (** Called when [Tool_approval_settled { outcome = Timed_out }] arrives:
     - Reaps expired [Timed_out_pending_late] entries at [now].
-    - If [Open] and [ttl_sec > 0.0], transitions to
-      [Timed_out_pending_late] with the prior snapshot and expiry [now +. ttl_sec] and returns the
-      prior [Open] entry so the adapter removes the buttons while keeping
-      coordinates available for a racing late click.
+    - If [Open] and the question has an unexpired deadline, transitions to
+      [Timed_out_pending_late] with that deadline and the prior snapshot.
+      Otherwise it removes the entry. In both cases the adapter gets the
+      prior [Open] entry to remove its buttons.
     - If [Settled_via_slack _], removes the entry and returns it so the adapter
       skips overwriting the gateway's [chat.update]. *)
 

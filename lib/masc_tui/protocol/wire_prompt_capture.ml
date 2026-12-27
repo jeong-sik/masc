@@ -36,23 +36,15 @@ let decode_prompt_block_destination ~field json =
   | other ->
       Error (Printf.sprintf "unknown %s: %S" field other)
 
-let is_lower_hex_char = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-
-let validate_sha256_hex ~field raw =
-  if
-    Int.equal (String.length raw) 64
-    && String.for_all is_lower_hex_char raw
-  then Ok raw
-  else
-    Error
-      (Printf.sprintf "invalid %s: expected 64 lowercase hex chars, got %S"
-         field raw)
+let sha256_of_hex ~field raw =
+  Agent_core_sha256.of_hex raw
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+         Printf.sprintf "invalid %s: expected 64 lowercase hex chars, got %S"
+           field raw)
 
 let required_sha256_field json field =
   let* raw = required_nonblank_string json field in
-  validate_sha256_hex ~field raw
+  sha256_of_hex ~field raw
 
 let required_positive_int_field json field =
   let* n = required_int_field json field in
@@ -83,7 +75,7 @@ let require_turn_ref_matches ~field ~raw_turn_ref ~trace_id ~absolute_turn =
 type prompt_index_block = {
   pib_id : Prompt_block_id.t;
   pib_bytes : int;
-  pib_sha256 : string;
+  pib_sha256 : Agent_core_sha256.t;
   pib_destination : prompt_block_destination;
 }
 
@@ -118,7 +110,7 @@ let decode_prompt_index_block (row : Prompt_captures_graphql_t.block) =
   let* pib_id = Prompt_block_id.of_string raw_id in
   let* pib_bytes = nonnegative ~what:"keeperPromptCaptures blocks[].bytes" row.bytes in
   let* raw_sha256 = prompt_capture_nonblank "blocks[].sha256" row.sha256 in
-  let* pib_sha256 = validate_sha256_hex ~field:"sha256" raw_sha256 in
+  let* pib_sha256 = sha256_of_hex ~field:"sha256" raw_sha256 in
   let pib_destination =
     match row.destination with
     | Prompt_captures_graphql_t.Block_dest_system_prompt -> Dest_system_prompt
@@ -192,7 +184,7 @@ let decode_prompt_capture_index json =
 type prompt_captured_block = {
   pcb_id : Prompt_block_id.t;
   pcb_bytes : int;
-  pcb_sha256 : string;
+  pcb_sha256 : Agent_core_sha256.t;
   pcb_destination : prompt_block_destination;
   pcb_text : string;
 }
@@ -224,8 +216,8 @@ let decode_prompt_captured_block json =
       (Printf.sprintf "prompt-capture block %s: bytes %d != text length %d"
          raw_id pcb_bytes (String.length pcb_text))
   else
-    let computed = Agent_core_sha256.hex pcb_text in
-    if not (String.equal pcb_sha256 computed) then
+    let computed = Agent_core_sha256.digest_string pcb_text in
+    if not (Agent_core_sha256.equal pcb_sha256 computed) then
       Error
         (Printf.sprintf "prompt-capture block %s: sha256 mismatch" raw_id)
     else Ok { pcb_id; pcb_bytes; pcb_sha256; pcb_destination; pcb_text }
@@ -309,7 +301,7 @@ type prompt_block_diff =
   | Block_diff_added of {
       id : Prompt_block_id.t;
       to_bytes : int;
-      to_sha256 : string;
+      to_sha256 : Agent_core_sha256.t;
       to_destination : prompt_block_destination;
       added_lines : int;
       hunks : prompt_diff_hunk list;
@@ -317,7 +309,7 @@ type prompt_block_diff =
   | Block_diff_removed of {
       id : Prompt_block_id.t;
       from_bytes : int;
-      from_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
       from_destination : prompt_block_destination;
       removed_lines : int;
       hunks : prompt_diff_hunk list;
@@ -327,8 +319,8 @@ type prompt_block_diff =
       from_bytes : int;
       to_bytes : int;
       delta_bytes : int;
-      from_sha256 : string;
-      to_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
+      to_sha256 : Agent_core_sha256.t;
       from_destination : prompt_block_destination;
       to_destination : prompt_block_destination;
       added_lines : int;
@@ -338,22 +330,22 @@ type prompt_block_diff =
   | Block_diff_unchanged of {
       id : Prompt_block_id.t;
       bytes : int;
-      sha256 : string;
+      sha256 : Agent_core_sha256.t;
       destination : prompt_block_destination;
     }
 
 type prompt_carrier_diff =
   | Carrier_both_absent
-  | Carrier_same of { bytes : int; sha256 : string }
+  | Carrier_same of { bytes : int; sha256 : Agent_core_sha256.t }
   | Carrier_added of {
       to_bytes : int;
-      to_sha256 : string;
+      to_sha256 : Agent_core_sha256.t;
       added_lines : int;
       hunks : prompt_diff_hunk list;
     }
   | Carrier_removed of {
       from_bytes : int;
-      from_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
       removed_lines : int;
       hunks : prompt_diff_hunk list;
     }
@@ -361,8 +353,8 @@ type prompt_carrier_diff =
       from_bytes : int;
       to_bytes : int;
       delta_bytes : int;
-      from_sha256 : string;
-      to_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
+      to_sha256 : Agent_core_sha256.t;
       added_lines : int;
       removed_lines : int;
       hunks : prompt_diff_hunk list;

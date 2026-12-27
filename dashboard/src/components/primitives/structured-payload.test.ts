@@ -270,6 +270,23 @@ describe('StructuredPayloadView', () => {
     for (const { text, secret } of cases.values) expect(isSecretJsonValue(text), text).toBe(secret)
   })
 
+  it('masks credentials across naming styles and leaves usage counts readable', () => {
+    const example = {
+      accessToken: 'example',
+      'service.access.token': 'example',
+      data: [{ PrivateKey: 'example', accessTokenCount: 4 }],
+      maxTokens: 128,
+    }
+    expect(redactJsonValue(example)).toEqual({
+      accessToken: '[REDACTED]',
+      'service.access.token': '[REDACTED]',
+      data: [{ PrivateKey: '[REDACTED]', accessTokenCount: 4 }],
+      maxTokens: 128,
+    })
+    expect(proseHoldsSecret('tool --signingKey example')).toBe(true)
+    expect(proseHoldsSecret('accessTokenCount=4')).toBe(false)
+  })
+
   it('matches TUI Secret_patterns for cookies, mpat_/msvc_, ASIA keys, mid-string GitHub tokens, and DAG-shared refs', () => {
     expect(isSecretJsonKey('cookie')).toBe(true)
     expect(isSecretJsonKey('set-cookie')).toBe(true)

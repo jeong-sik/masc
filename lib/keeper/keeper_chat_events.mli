@@ -30,13 +30,26 @@ val same_text_response : text_response -> text_response -> bool
 
 type role = User | Assistant
 
+type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
+  { stream_scope : int
+  ; provider_message_id : string option
+  ; block_index : int
+  }
+(** Server-owned streamed tool occurrence. [stream_scope]/[block_index] is the
+    live row authority. Provider message/call ids are optional correlation
+    data and may be blank or reused. *)
+
 type attachment_role =
   | Attachment_user
-  | Attachment_tool
+  | Attachment_tool of tool_stream_occurrence option
+      (** Only the result's own occurrence can place the attachment on a
+          tool card. Files without a binding stay visible in the message. *)
   | Attachment_assistant
 
 val attachment_role_to_string : attachment_role -> string
-val attachment_role_of_string : string -> attachment_role option
+val attachment_role_of_string :
+  ?occurrence:tool_stream_occurrence -> string -> attachment_role option
+val attachment_occurrence : attachment_role -> tool_stream_occurrence option
 
 type stream_protocol_error_kind =
   | Tool_start_duplicate_index
@@ -46,6 +59,9 @@ type stream_protocol_error_kind =
   | Tool_replay_mismatch
   | Tool_delta_invalid_kind
   | Tool_attempt_superseded
+  | Tool_call_incomplete
+      (** The provider left one function call unfinished. Its siblings
+          can still complete in the same response. *)
   | Tool_message_start_conflict
   | Stream_event_after_terminal
   | Tool_occurrence_mapping_invalid
@@ -79,15 +95,6 @@ type runtime_attempt_scope_disposition =
 (** Pre-advance authority for a runtime fallback boundary. The durable stream
     accumulator decides whether the prior scope was sealed; worker transport
     and live projection carry this closed value without recomputing it. *)
-
-type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
-  { stream_scope : int
-  ; provider_message_id : string option
-  ; block_index : int
-  }
-(** Server-owned streamed tool occurrence. [stream_scope]/[block_index] is the
-    live row authority. Provider message/call ids are optional correlation
-    data and may be blank or reused. *)
 
 type model_content_channel = Model_text | Model_thinking
 
@@ -140,17 +147,27 @@ type native_tool =
 (** An official client's built-in tool observation. Missing provider identity
     stays absent. This is not a MASC tool execution receipt. *)
 
+type approval_source = Live_answer | Stored_answer
+
+type release_stop =
+  | Recheck_denied
+  | Recheck_timed_out
+  | Recheck_cancelled
+  | Recheck_failed
+
 type approval_settlement =
   | Answered_approve
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
   | Remembered_withheld
+  | Stopped_after_approval of approval_source * release_stop
   | Timed_out
   | Displaced
   | Cancelled
   | Failed
 
+val approved : approval_source -> approval_settlement
 val approval_settlement_to_string : approval_settlement -> string
 val approval_settlement_of_string : string -> approval_settlement option
 (** Strict inverse of {!approval_settlement_to_string}; the journal decode
@@ -261,7 +278,10 @@ type keeper_chat_event =
       (** Update an existing native row without closing a content channel or
           providing a MASC execution result. *)
   | Tool_approval_requested of
-      { tool_call_id : string
+      { occurrence : tool_stream_occurrence option
+        (** Same admission key as the future result. An unbound question
+            stays on its own card, even when a provider id is present. *)
+      ; tool_call_id : string
       ; approval_id : string
       ; tool_call_name : string
       ; args : string
@@ -279,9 +299,10 @@ type keeper_chat_event =
       ; approval_id : string
       ; outcome : approval_settlement
       }
-      (** How the wait ended: the operator's answer, or that nobody gave one.
-          Sent so a pane showing the prompt stops showing it, including on the
-          paths where no answer arrived. *)
+      (** State of one approval, keyed by [approval_id]. The first event closes
+          the prompt. An approval may be refined once to [Stopped_after_approval]
+          if the final check after publication prevents release. Neither an
+          answer nor its publication is evidence of tool execution. *)
   | Tool_result_ready of
       { occurrence : tool_stream_occurrence
       ; tool_call_id : string option

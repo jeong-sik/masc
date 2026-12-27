@@ -28,6 +28,9 @@ type t = private
           reference directly; [None] means no producer-owned artifact exists.
           Private audit receipts must never be assigned here. *)
   ; raw_output : string
+  ; whole_text : string option
+      (** All the text the model can read of the result, for the judge of a later
+          call. [None]: that is [raw_output]. *)
   ; data : Yojson.Safe.t option
   ; content_blocks : Llm_provider.Types.content_block list option
       (** Producer-owned multimodal content, preserved independently of JSON data
@@ -158,6 +161,10 @@ val with_model_artifact : Tool_output.artifact_ref -> t -> t
 (** Attach the producer's complete public result without changing its effect
     disposition. The referenced body includes any composed failure warning.
     Deferred executions have no final public result and remain unchanged. *)
+
+val with_whole_text : string -> t -> t
+(** For a producer whose [raw_output] leaves text out: it names a stored answer by its
+    marker, or is written for a person. *)
 
 val success_with_blocks :
   content_blocks:Llm_provider.Types.content_block list option -> string -> t

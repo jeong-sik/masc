@@ -2,9 +2,9 @@ name = "masc_schedule_create"
 domain = "work"
 description = """
 Wake a Keeper at a later time. due_in_sec counts seconds from this call.
-Create a durable Keeper wake request. Give exactly one of due_in_sec, \
-due_at_iso or due_at_unix; a daily or cron recurrence may give none and \
-derive its first due time. A Keeper sees the current time only on its turn's \
+For one_shot and interval give one of due_in_sec, due_at_iso or due_at_unix. \
+For daily and cron omit these to start with the next occurrence, optionally \
+from recurrence_start_date. A Keeper sees the current time only on its turn's \
 first request, not after a tool round, so prefer due_in_sec to an absolute \
 time computed from that reading. For 'every day at 09:00 KST', use \
 recurrence_kind=daily, recurrence_hour=9, recurrence_minute=0, \
@@ -175,9 +175,17 @@ numeric ranges, and steps such as */15 or 1-5/2."""
 name = "recurrence_timezone"
 type = "string"
 description = """
-Required when recurrence_kind is daily or cron. Fixed-offset only: UTC, \
-Asia/Seoul/KST as +09:00 aliases, or offsets like +09:00/UTC+09:00. \
-DST-aware IANA zones are not supported."""
+For daily and cron, give an IANA region such as America/New_York or \
+Asia/Seoul, or a fixed clock such as UTC, KST, +09:00 or UTC+09:00. \
+Skip missing local times and run a repeated time only on its first occurrence."""
+
+[[params]]
+name = "recurrence_start_date"
+type = "string"
+description = """
+Optional YYYY-MM-DD in recurrence_timezone. Give the daily or cron rule \
+in this call. The server finds the first future occurrence on or after \
+this local date. Omit due_at_unix, due_at_iso and due_in_sec."""
 
 [[params]]
 name = "allow_unregistered_keeper"

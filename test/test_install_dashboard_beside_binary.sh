@@ -389,8 +389,9 @@ printf '%s\n' '{"scripts":{"build":"vite build"}}' >"$repo/dashboard/package.jso
 cat >"$repo/scripts/dune-local.sh" <<'DUNE'
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p _build/default/bin
-cp "$MASC_TEST_BUILD_OUTPUTS"/*.exe _build/default/bin/
+bin="${DUNE_BUILD_DIR:-_build}/default/bin"
+mkdir -p "$bin"
+cp "$MASC_TEST_BUILD_OUTPUTS"/*.exe "$bin/"
 commit=""
 state=""
 while IFS= read -r line; do
@@ -400,8 +401,8 @@ while IFS= read -r line; do
   esac
 done < <(sh lib/build_commit/probe-commit.sh --print-env)
 printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s/%s;\nexit 0\n' \
-  "$commit" "$state" >_build/default/bin/main_eio.exe
-chmod +x _build/default/bin/main_eio.exe
+  "$commit" "$state" >"$bin/main_eio.exe"
+chmod +x "$bin/main_eio.exe"
 if [ -n "${MASC_TEST_MUTATE_AFTER_BUILD:-}" ]; then
   printf 'concurrent-edit\n' >>"$MASC_TEST_MUTATE_AFTER_BUILD"
 fi
@@ -450,6 +451,8 @@ commit_fixture() {
     git -C "$repo" rev-parse HEAD
 }
 export PATH="$dir/tools:$PATH"
+# The top-level Makefile exports this path before calling mk/build.mk.
+export DUNE_BUILD_DIR="$repo/_build"
 first=$(commit_fixture first)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first make build failed"; }
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install failed"; }
@@ -487,6 +490,17 @@ assert_server "$dir/prefix" "$third"
 assert_bundle "$dir/prefix" "$third" "$third/clean"
 assert_no_leftovers "$dir/prefix"
 
+# The deploy worktree still holds the third server and the primary checkout
+# holds the second. make install must replace the former and leave the latter.
+git -C "$repo" branch -m main
+fourth=$(commit_fixture fourth)
+(cd "$repo" && make -f mk/build.mk install PREFIX="$dir/prefix" BASE_PATH="$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "make install from clean main failed"; }
+assert_server "$dir/prefix" "$fourth"
+assert_bundle "$dir/prefix" "$fourth" "$fourth/clean"
+[ "$(source_identity_of "$repo/_build/default/bin/main_eio.exe")" = "$second/clean" ] ||
+    fail "the deploy build overwrote the primary checkout's binary"
+
 # A modified local checkout (tracked edit + untracked file) builds and installs
 # its matching server and Dashboard pair, and skips redundant rebuilds while
 # the working tree is unchanged.
@@ -494,7 +508,7 @@ printf 'local wip edit\n' >>"$repo/core.ml"
 printf 'untracked note\n' >"$repo/notes.tmp"
 modified_one=$(dashboard_checkout_source_identity "$repo")
 case "$modified_one" in
-  "$third/modified:"*) ;;
+  "$fourth/modified:"*) ;;
   *) fail "expected modified source identity for dirty checkout, got: $modified_one" ;;
 esac
 (cd "$repo" && bash scripts/install-local-build.sh \

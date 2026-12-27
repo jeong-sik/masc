@@ -85,7 +85,7 @@ fi
 TAG=v0.89.0
 PLATFORM=linux-x64
 URL="https://github.com/jeong-sik/masc/releases/download/$TAG"
-TOOLS="$(mktemp -d)"
+TOOLS="$(mktemp -d "$HOME/masc-upgrade.XXXXXX")"
 for f in SHA256SUMS "masc-deployment-preflight-helper-$PLATFORM" \
          "masc-check-runtime-deployment-preflight-$PLATFORM"; do
   curl -fsSL -o "$TOOLS/$f" "$URL/$f"
@@ -98,7 +98,8 @@ NEW="$TOOLS/masc-deployment-preflight-helper-$PLATFORM"
 GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 ```
 
-두 파일 모두 `OK`가 나와야 합니다.
+두 파일 모두 `OK`가 나와야 합니다. 받는 곳은 홈 폴더 아래 `masc-upgrade.`로 시작하는 폴더입니다. 임시
+폴더에는 Keeper의 명령도 쓸 수 있습니다. 다 올린 뒤에 지웁니다.
 
 ## 1. 옛 서버가 도는 동안
 
@@ -981,9 +982,8 @@ printenv AGENT_CORE_MODEL_CATALOG
   `install.sh --provider`, `install.sh --wizard`는
   [`[runtime.orders.<이름>]`](../RUNTIME-TOML-REFERENCE.md)으로 옮길 때까지 모델
   설정에서 멈춥니다 (#61973, #61974).
-- 남아 있어도 읽지 않는 것: `[slack_guests]` 표(#61491), `[fusion]`의
-  `default_preset`(#61857)과 `staged_judge_group_size`(#61856), `[graphql_hive]`의
-  `cdn_*` 키(#61828).
+- 0.89.0은 `[slack_guests]` 표(#61491)와 `[graphql_hive]`의 `cdn_*` 키(#61828)를 무시합니다.
+  패널 심의에서는 `default_preset`(#61857)과 `staged_judge_group_size`(#61856)를 무시합니다.
 
 ## 4. 모두 통과할 때까지 검사하기
 
@@ -1342,7 +1342,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 
    ```sh
    # [되돌리기-2]
-   OLD="$(mktemp -d)"
+   OLD="$(mktemp -d "$HOME/masc-upgrade.XXXXXX")"
    curl -fsSL -o "$OLD/install.sh" \
      https://github.com/jeong-sik/masc/releases/download/v0.88.0/install.sh &&
    bash "$OLD/install.sh" --version v0.88.0 --base-path "$BASE" --force --no-wizard

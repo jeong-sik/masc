@@ -6,14 +6,13 @@ module KES = Masc.Keeper_tool_shared_runtime
 
 module Workspace = Masc.Workspace
 
-let project_replay_message_exn ~base_path
+let project_replay_message_exn
     (message : Masc.Keeper_gate_replay.model_message) =
   match message.replay_evidence with
   | [] | _ :: _ :: _ -> fail "model message requires one replay evidence"
   | [ evidence ] ->
     (match
        Masc.Keeper_gate_replay.project_model_input
-         ~base_path
          evidence
          [ Agent_core.Types.user_msg message.text ]
      with
@@ -373,7 +372,6 @@ let test_approved_web_search_replays_without_model_resubmission () =
          in
          let projected_message =
            project_replay_message_exn
-             ~base_path:config.base_path
              model_message
          in
          let projected_evidence =
@@ -397,8 +395,8 @@ let test_approved_web_search_replays_without_model_resubmission () =
           | Tool_output.Decoded_normalized_artifact_ref decoded ->
             check string
               "provider-only projection keeps the durable replay identity"
-              output_ref.sha256
-              decoded.sha256
+              (Agent_core_sha256.to_hex output_ref.sha256)
+              (Agent_core_sha256.to_hex decoded.sha256)
           | Tool_output.Not_normalized_artifact_ref ->
             fail "provider replay evidence lost its artifact reference"
           | Tool_output.Invalid_normalized_artifact_ref { detail } ->
@@ -559,7 +557,7 @@ let approved_web_search_resolution
       ~gate_context:(fun () ->
         { Masc.Keeper_gate.turn_id = Some 18
         ; origin = Keeper_approval_origin.unavailable
-        ; snapshot = `Assoc []
+        ; snapshot = (fun () -> `Assoc [])
         })
       ~name:"WebSearch"
       ~input

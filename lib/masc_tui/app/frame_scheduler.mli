@@ -82,7 +82,7 @@ val record_rendered :
 (** Clear the dirty bit and record the render and diff costs. Any terminal
     output, including a cursor change, paces subsequent frames. *)
 
-val record_skipped_backpressure : now_ns:int64 -> t -> t
+val record_skipped_backpressure : t -> t
 (** Record a frame skipped due to stdout backpressure while keeping the dirty
     flag armed for the retry slot. *)
 

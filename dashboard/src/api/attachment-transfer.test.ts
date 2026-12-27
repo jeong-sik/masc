@@ -4,7 +4,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets
 import { makeSignedInSession } from '../test-support/auth-session'
 import {
   downloadAttachment, downloadDocumentRenditionPdf, fetchAttachmentBlob, fetchAttachmentPlayback,
-  fetchDocumentPageBlob, uploadAttachment,
+  fetchDocumentPageBlob, fetchDocumentText, uploadAttachment,
 } from './attachments'
 
 const id = 'att_' + 'a'.repeat(64)
@@ -50,6 +50,24 @@ describe('Attachment session ownership', () => {
     expect(fetchImpl).toHaveBeenCalledOnce()
   })
 
+  it('drops an accepted job response without playing its body or requesting it again', async () => {
+    const response = Response.json({ state: 'queued' }, { status: 202 })
+    const read = vi.spyOn(response, 'arrayBuffer')
+    const fetchImpl = vi.fn<typeof fetch>(async () => response)
+    expect(await fetchAttachmentPlayback(file.url, 'audio', { fetchImpl }))
+      .toMatchObject({ ok: false, error: { status: 202, code: 'invalid_playback_range' } })
+    expect(read).not.toHaveBeenCalled()
+    expect(response.bodyUsed).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('rejects an empty playback body even when the server omits the length', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { headers: { 'Content-Type': 'video/webm' } }))
+    expect(await fetchAttachmentPlayback(file.url, 'video', { fetchImpl }))
+      .toMatchObject({ ok: false, error: { kind: 'decode', code: 'empty_body', retryable: false } })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
   it.each([
     [206, 'bytes 0-0/12', 'text/html'], [206, 'bytes 0-0/10', 'audio/mp4'],
     [206, 'bytes 2-2/10', 'video/mp4'], [206, 'bytes 0-0/*', 'video/mp4'],
@@ -81,9 +99,10 @@ describe('Attachment session ownership', () => {
     expect(fetchImpl.mock.calls.map(([, init]) => new Headers(init?.headers).get('range'))).toEqual([null, null])
   })
 
-  it.each(['preview', 'thumbnail', 'download', 'page', 'pdf'] as const)(
+  it.each(['preview', 'thumbnail', 'download', 'page', 'pdf', 'playback'] as const)(
     'stops a %s when the session changes while reading a successful body', async kind => {
-      const response = new Response(bytes, { headers: { 'Content-Type': 'image/png' } })
+      const mime = kind === 'playback' ? 'audio/mpeg' : 'image/png'
+      const response = new Response(bytes, { headers: { 'Content-Type': mime } })
       const read = vi.spyOn(response, 'arrayBuffer').mockImplementation(async () => {
         bumpSessionEpoch()
         // A transport may already have buffered the complete response.
@@ -102,15 +121,59 @@ describe('Attachment session ownership', () => {
           case 'download': return downloadAttachment(file, options)
           case 'page': return fetchDocumentPageBlob(file, 1, options)
           case 'pdf': return downloadDocumentRenditionPdf(file, options)
+          case 'playback': return fetchAttachmentPlayback(file.url, 'audio', options)
         }
       }
       expect(await run()).toMatchObject({ ok: false, error: { kind: 'epoch_stale', retryable: false } })
       expect(read).toHaveBeenCalledOnce()
+      expect(fetchImpl).toHaveBeenCalledOnce()
       expect(fetchImpl.mock.calls[0]![1]?.signal?.aborted).toBe(true)
       expect(click).not.toHaveBeenCalled()
       expect(create).not.toHaveBeenCalled()
     },
   )
+
+  it.each(['success', 'body failure', 'document error'] as const)(
+    'discards text from a previous session on %s', async outcome => {
+      const response = new Response(null, { status: outcome === 'document error' ? 422 : 200 })
+      if (outcome === 'document error') {
+        vi.spyOn(response, 'json').mockImplementation(async () => {
+          bumpSessionEpoch()
+          return { error: { code: 'encrypted_document' } }
+        })
+      } else {
+        vi.spyOn(response, 'text').mockImplementation(async () => {
+          bumpSessionEpoch()
+          if (outcome === 'body failure') throw new TypeError('connection closed')
+          return 'earlier session'
+        })
+      }
+      const fetchImpl = vi.fn<typeof fetch>(async () => response)
+      expect(await fetchDocumentText(file, { fetchImpl })).toMatchObject({
+        ok: false, error: { kind: 'epoch_stale', retryable: false },
+      })
+      const request = fetchImpl.mock.calls[0]![1]!
+      expect(request.signal?.aborted).toBe(true)
+      expect(new Headers(request.headers).get('Accept')).toBe('text/markdown, text/plain')
+    },
+  )
+
+  it('discards buffered text on caller cancellation and releases the next read', async () => {
+    const controller = new AbortController()
+    const response = new Response()
+    vi.spyOn(response, 'text').mockImplementation(async () => {
+      controller.abort()
+      return 'cancelled'
+    })
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(new Response('current'))
+    expect(await fetchDocumentText(file, { signal: controller.signal, fetchImpl })).toMatchObject({
+      ok: false, error: { kind: 'aborted', retryable: false },
+    })
+    expect(await fetchDocumentText(file, { fetchImpl })).toEqual({ ok: true, value: 'current' })
+    const finished = fetchImpl.mock.calls[1]![1]!.signal!
+    bumpSessionEpoch()
+    expect(finished.aborted).toBe(false)
+  })
 
   it('cancels a caller separately from a failed stream and releases the subscription', async () => {
     const controller = new AbortController()

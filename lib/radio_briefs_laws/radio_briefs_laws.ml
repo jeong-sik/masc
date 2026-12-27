@@ -36,6 +36,14 @@ let flat_map f =
   | x :: l0 -> app (f x) (flat_map0 l0)
   in flat_map0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -234,3 +242,45 @@ let asked_before editions = function
        | Some e -> (d, e) :: []
        | None -> [])
     | None -> []) later
+
+(** val occurrence : bool -> bool -> int -> int -> bool **)
+
+let occurrence current_settings hosted start actual =
+  (&&) ((&&) current_settings hosted) ((=) start actual)
+
+(** val assignment :
+    string option -> string -> string option -> string option **)
+
+let assignment scheduled host booking =
+  if is_asked scheduled (Some host) then None else booking
+
+(** val editor_line : bool -> bool -> bool **)
+
+let editor_line =
+  (&&)
+
+(** val active_desk : bool -> int -> int -> bool **)
+
+let active_desk live first start =
+  (&&) live ((=) first start)
+
+type access =
+| Ended
+| Outside_team
+| May_edit
+
+(** val open_to_edit :
+    int -> int -> bool -> string option -> string -> access **)
+
+let open_to_edit now past newsroom actor host =
+  if (<) now past
+  then (match actor with
+        | Some name ->
+          if (||) newsroom ((=) name host) then May_edit else Outside_team
+        | None -> May_edit)
+  else Ended
+
+(** val unavailable : (string -> bool) -> string list -> string list **)
+
+let unavailable known songs =
+  filter (fun id -> negb (known id)) songs

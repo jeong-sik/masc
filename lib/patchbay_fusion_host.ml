@@ -5,17 +5,19 @@ module OS = Patchbay_owed_signals
 open Result.Syntax
 
 type emit =
+  patch_id:string ->
   happened_at:float ->
   outcome:string ->
   Patchbay_signal.trigger_envelope ->
   (unit, string) result
 
 type ground = {
+  default_order : string option;
   fork : (unit -> unit) -> unit;
   compute :
-    graph:Fusion_seat_graph.t option ->
+    plan:Fusion_seat_graph.plan ->
     FR.patchbay_fusion_invocation ->
-    (Fusion_orchestrator.compute_outcome, Fusion_seat_graph.error) result;
+    (Fusion_types.deliberation_evidence, Fusion_seat_graph.error) result;
 }
 
 (* A receipt is read and written back in two steps. Only this module writes
@@ -68,45 +70,18 @@ let recover_once ~masc_dir =
    call that ends before they do, and the journal refuses to close a call with
    open children. *)
 let live_ground ~(config : Workspace.config) =
-  let* policy = Fusion_config_loader.load ~base_path:config.base_path in
+  let default_order = (Runtime.runtime_state ()).default_route in
   let* net =
     Option.to_result ~none:"fusion deliberate: the server network is not set"
       (Eio_context.get_net_opt ())
   in
-  (* A cable names a profile by its address ({!Patchbay_fusion_wiring}). The
-     run takes the profile the policy has under that address. A patch that
-     wires the profile's seats runs that wiring, and needs the profile. *)
-  let compute ~graph (invocation : FR.patchbay_fusion_invocation) =
-    Eio.Switch.run @@ fun run_sw ->
-    let run invocation =
-      match graph with
-      | None ->
-          Ok
-            (Fusion_orchestrator.compute_for_patch ~base_dir:config.base_path
-               ~sw:run_sw ~net ~policy ~invocation)
-      | Some graph ->
-          Fusion_orchestrator.compute_graph_for_patch
-            ~base_dir:config.base_path ~sw:run_sw ~net ~policy ~graph
-            ~invocation
-    in
-    match
-      ( Result.bind
-          (Patchbay_first_class.validate_slug invocation.preset)
-          (Patchbay_fusion_wiring.lookup_profile ~policy),
-        graph )
-    with
-    | Error detail, (Some (_ : Fusion_seat_graph.t) | None) ->
-        Error (Fusion_seat_graph.Profile_unavailable detail)
-    | Ok None, Some (_ : Fusion_seat_graph.t) ->
-        Error
-          (Fusion_seat_graph.Profile_unavailable
-             ("unknown Fusion profile: " ^ invocation.preset))
-    | Ok None, None -> run invocation
-    | Ok (Some profile), (Some (_ : Fusion_seat_graph.t) | None) ->
-        run (FR.with_configured_preset invocation profile)
+  let compute ~plan invocation =
+    Eio.Switch.run @@ fun sw ->
+    Fusion_orchestrator.compute_for_patch ~base_dir:config.base_path ~sw ~net
+      ~plan ~invocation
   in
   match Eio_context.root_post () with
-  | Some fork -> Ok { fork; compute }
+  | Some fork -> Ok { default_order; fork; compute }
   | None -> Error "fusion deliberate: no server switch takes the run"
 
 (* How a deliberation ended. *)
@@ -115,21 +90,12 @@ type ending =
   | Degraded of ES.degrade_reason
 
 let ending_of_outcome :
-    (Fusion_orchestrator.compute_outcome, Fusion_seat_graph.error) result ->
+    (Fusion_types.deliberation_evidence, Fusion_seat_graph.error) result ->
     ending = function
-  | Error (Fusion_seat_graph.Policy_denied reason)
-  | Ok (Fusion_orchestrator.Compute_denied reason) ->
-      Degraded (ES.Gate_denied reason)
-  | Error
-      (( Fusion_seat_graph.Profile_unavailable _
-       | Fusion_seat_graph.Unknown_seat _ | Fusion_seat_graph.Invalid_cable _
-       | Fusion_seat_graph.Duplicate_cable _ | Fusion_seat_graph.Cycle _
-       | Fusion_seat_graph.Missing_output | Fusion_seat_graph.Multiple_outputs
-       | Fusion_seat_graph.Unreachable_output
-       | Fusion_seat_graph.Panel_results_mismatch _ ) as reason) ->
+  | Error reason ->
       Degraded
         (ES.Invalid_seat_graph (Fusion_seat_graph.error_to_string reason))
-  | Ok (Fusion_orchestrator.Computed evidence) -> (
+  | Ok evidence -> (
       match evidence.judge with
       | Ok (_ : Fusion_types.judge_synthesis) -> Settled evidence
       | Error (Fusion_types.Panels_unavailable skip) ->
@@ -186,7 +152,7 @@ let publish ~masc_dir ~(emit : emit) (owed : FR.pending_emission) =
     ES.read_delivery_text ~masc_dir ~run_id:owed.fusion_run_id
       ~expected_digest:owed.evidence_revision_digest
   in
-  let* () = emit ~happened_at:owed.ended_at ~outcome envelope in
+  let* () = emit ~patch_id:owed.patch_id ~happened_at:owed.ended_at ~outcome envelope in
   let* (_ : FR.receipt) =
     with_ledger (fun () ->
         FR.mark_emitted ~masc_dir ~request_id:owed.request_id)
@@ -260,7 +226,7 @@ let conclude ~masc_dir ~emit ~request_id ending =
    failure that is not caught here would be told nowhere. A run the server's
    stop cancels keeps its receipt as it is, and [recover] closes it at the next
    start. *)
-let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph
+let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~wiring
     ~preset_slug ~request_id ~event first rest =
   try
     let ending =
@@ -283,7 +249,11 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph
               FR.build_invocation ~request_id ~preset_slug ~prompt
             with
             | Ok invocation ->
-                ending_of_outcome (ground.compute ~graph invocation)
+                let outcome =
+                  let* plan = Patchbay_fusion_wiring.plan ~default_order:ground.default_order wiring in
+                  ground.compute ~plan invocation
+                in
+                ending_of_outcome outcome
             | Error detail ->
                 Log.Keeper.warn
                   "patchbay_fusion_host: deliberation request_id=%s not started: %s"
@@ -306,13 +276,13 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph
         request_id (Printexc.to_string exn)
 
 let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline
-    ~patch_id ~cable_id ~preset ~graph
+    ~patch_id ~cable_id ~wiring
     (envelope : Patchbay_signal.trigger_envelope) : Patchbay_passage.outcome =
   match envelope.refs with
   | [] -> Patchbay_passage.Not_delivered Patchbay_passage.No_pointer
   | first :: rest -> (
       let masc_dir = Workspace.masc_dir config in
-      let preset_slug = Patchbay_first_class.slug_to_string preset in
+      let preset_slug = Patchbay_first_class.slug_to_string (Patchbay_fusion_wiring.preset wiring) in
       try
         match ground () with
         | Error detail -> Patchbay_passage.Refused { detail }
@@ -352,7 +322,7 @@ let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline
                   | FR.Admit_new_dispatch receipt ->
                       let request_id = receipt.request_id in
                       ground.fork (fun () ->
-                          run ~config ~masc_dir ~emit ~ground ~headline ~graph
+                          run ~config ~masc_dir ~emit ~ground ~headline ~wiring
                             ~preset_slug ~request_id ~event:envelope first rest);
                       (Patchbay_passage.Delivered { row_id = Some request_id }, [])
                 in

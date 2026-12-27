@@ -35,5 +35,10 @@ val promote_from_librarian
 val fold_shared_claims : base_path:string -> unit
 
 (** Read-only World Memory Index snapshot injected into per-Keeper Librarian
-    context so sibling Keepers see shared canonical knowledge without blocking. *)
-val read_index_snapshot_for_librarian : base_path:string -> string option
+    context so sibling Keepers see shared canonical knowledge without blocking.
+    What the Librarian writes from it is its Keeper's memory, so [reads_keeper]
+    says which Keepers that Keeper's turn may read. *)
+val read_index_snapshot_for_librarian
+  :  reads_keeper:(string -> bool)
+  -> base_path:string
+  -> string option

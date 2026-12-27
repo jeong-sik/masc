@@ -62,10 +62,10 @@ let test_messages_http_runtime_loads_and_assignment_resolves () =
        | Error msg ->
          Alcotest.failf "messages-http runtime init_default failed: %s" msg
        | Ok () ->
-         Alcotest.(check string)
+         Alcotest.(check (option string))
            "nu assignment resolves to kimi.kimi-for-coding"
-           "kimi.kimi-for-coding"
-           (entry_runtime (KMC.runtime_id_of_meta (make_meta "nu")));
+           (Some "kimi.kimi-for-coding")
+           (Option.map entry_runtime (KMC.runtime_route_of_keeper_name "nu"));
          Alcotest.(check bool)
            "messages-http runtime is materialized"
            true
@@ -74,13 +74,13 @@ let test_messages_http_runtime_loads_and_assignment_resolves () =
 
 (* ---- the per-keeper selection actually reaches the dispatcher ---- *)
 
-let test_assignment_drives_runtime_id_of_meta () =
+let test_assignment_drives_the_route () =
   with_runtime_initialized (fun () ->
     (* [routingtest] is assigned the order [gpt] in [[runtime.assignments]]. *)
-    Alcotest.(check string)
+    Alcotest.(check (option string))
       "assigned keeper dispatches to its runtime.toml assignment, not the global default"
-      "gpt"
-      (KMC.runtime_id_of_meta (make_meta "routingtest")))
+      (Some "gpt")
+      (KMC.runtime_route_of_keeper_name "routingtest"))
 ;;
 
 (* What masc_keeper_up and the assignment tool do: one commit inside the
@@ -116,10 +116,10 @@ let test_runtime_assignment_writer_updates_runtime_toml () =
       "in-process assignment cache refreshed"
       (Some "main")
       (Runtime.runtime_id_for_keeper "routingtest");
-    Alcotest.(check string)
-      "meta runtime resolver sees updated assignment"
-      "main"
-      (KMC.runtime_id_of_meta (make_meta "routingtest")))
+    Alcotest.(check (option string))
+      "the Keeper's route follows the updated assignment"
+      (Some "main")
+      (KMC.runtime_route_of_keeper_name "routingtest"))
 ;;
 
 (* masc_keeper_up hands back the order that the file has for the Keeper, and a
@@ -138,10 +138,10 @@ let test_a_keeper_goes_by_the_name_that_the_file_gives_an_order () =
   in
   Alcotest.(check string) "the Keeper is put on it" "written" (put ());
   Alcotest.(check string) "and stays there" "unchanged" (put ());
-  Alcotest.(check string)
+  Alcotest.(check (option string))
     "a turn goes by it"
-    night
-    (KMC.runtime_id_of_meta (make_meta "routingtest"))
+    (Some night)
+    (KMC.runtime_route_of_keeper_name "routingtest")
 ;;
 
 (* The inventory reports two kind fields per provider: [runtime_kind] is the
@@ -954,95 +954,22 @@ let test_runtime_config_text_save_rejects_invalid_without_write () =
       (Runtime.get_default_runtime_id ()))
 ;;
 
-(* A save must not put a broken [fusion] on disk: a bad table refuses every
-   Fusion run until the file is fixed by hand. The same text with a valid
-   quorum saves, so the rejection is the fusion check and not something else in
-   the fixture. *)
-let fusion_section ~min_answered =
-  Printf.sprintf
-    {|
-[fusion]
-enabled = true
-
-[fusion.presets.pair]
-panel = ["gpt", "main"]
-judge = "gpt"
-panel_system_prompt = "Answer."
-judge_system_prompt = "Judge."
-min_answered = %d
-|}
-    min_answered
-;;
-
-let test_runtime_config_text_save_rejects_invalid_fusion_without_write () =
-  with_runtime_file (fun path ->
-    let before = Fs_compat.load_file path in
-    let broken = runtime_config_openai_default ^ fusion_section ~min_answered:3 in
-    (match Runtime_config_commit.validate_config_text ~runtime_config_path:path broken with
-     | Ok () -> Alcotest.fail "preview must refuse a quorum above the panel seat count"
-     | Error msg ->
-       Alcotest.(check bool) "preview names min_answered" true
-         (string_contains msg "min_answered"));
-    (match Runtime_config_commit.save_config_text ~runtime_config_path:path broken with
-     | Ok _receipt -> Alcotest.fail "save must refuse a quorum above the panel seat count"
-     | Error msg ->
-       Alcotest.(check bool) "save names the preset" true (string_contains msg "pair"));
-    Alcotest.(check string)
-      "runtime.toml unchanged after fusion validation failure"
-      before
-      (Fs_compat.load_file path);
-    match
-      Runtime_config_commit.save_config_text
-        ~runtime_config_path:path
-        (runtime_config_openai_default ^ fusion_section ~min_answered:2)
-    with
-    | Ok _receipt -> ()
-    | Error msg -> Alcotest.failf "a valid fusion section must save: %s" msg)
-;;
-
-(* A broken [fusion] can already be on disk: boot tolerates it and a hand edit
-   can write it. A save that leaves [fusion] as the file has it is not judged on
-   it, so an unrelated write such as a keeper purge still goes through. A save
-   that changes the table is judged, even from broken to still broken. *)
-let test_runtime_config_text_save_judges_fusion_only_when_changed () =
-  with_runtime_file (fun path ->
-    let broken = fusion_section ~min_answered:3 in
-    write_file path (runtime_config ^ broken);
-    (match Runtime.init_default ~config_path:path with
-     | Ok () -> ()
-     | Error msg -> Alcotest.failf "boot must not refuse a broken [fusion]: %s" msg);
-    (match Runtime_config_commit.save_config_text ~runtime_config_path:path (runtime_config_openai_default ^ broken) with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "a save that keeps [fusion] as it is must pass: %s" msg);
-    Alcotest.(check string) "the unrelated change is on disk" "openai.gpt"
-      (Runtime.get_default_runtime_id ());
-    let still_broken = runtime_config_openai_default ^ fusion_section ~min_answered:4 in
-    (match Runtime_config_commit.validate_config_text ~runtime_config_path:path still_broken with
-     | Ok () -> Alcotest.fail "preview must judge a [fusion] the save changes"
-     | Error msg ->
-       Alcotest.(check bool) "preview names min_answered" true (string_contains msg "min_answered"));
-    match Runtime_config_commit.save_config_text ~runtime_config_path:path still_broken with
-    | Ok _receipt -> Alcotest.fail "a save that changes [fusion] must leave it loadable"
-    | Error msg ->
-      Alcotest.(check bool) "save names min_answered" true (string_contains msg "min_answered"))
-;;
-
 let test_undeclared_keeper_falls_to_default () =
   with_empty_workspace (fun () ->
     with_runtime_initialized (fun () ->
       (* no keepers/nobody.toml → runtime_id = None → [runtime].default *)
-      Alcotest.(check string)
+      Alcotest.(check (option string))
         "undeclared keeper dispatches to [runtime].default"
-        (Runtime.get_default_route ())
-        (KMC.runtime_id_of_meta (make_meta "nobody"))))
+        (Some "main")
+        (KMC.runtime_route_of_keeper_name "nobody")))
 ;;
 
 let suites =
   [ ( "runtime-assignment routing"
     , [ Alcotest.test_case
-            "[runtime.assignments] drives runtime_id_of_meta"
+            "[runtime.assignments] drives the Keeper's route"
             `Quick
-            test_assignment_drives_runtime_id_of_meta
+            test_assignment_drives_the_route
       ; Alcotest.test_case
             "unassigned keeper falls to [runtime].default"
             `Quick
@@ -1129,14 +1056,6 @@ let suites =
             "dashboard raw runtime.toml save rejects invalid source before write"
             `Quick
             test_runtime_config_text_save_rejects_invalid_without_write
-      ; Alcotest.test_case
-            "runtime.toml save rejects an invalid [fusion] before write"
-            `Quick
-            test_runtime_config_text_save_rejects_invalid_fusion_without_write
-      ; Alcotest.test_case
-            "runtime config save judges fusion only when changed"
-            `Quick
-            test_runtime_config_text_save_judges_fusion_only_when_changed
       ; Alcotest.test_case
             "messages-http provider loads and keeper assignment resolves"
             `Quick

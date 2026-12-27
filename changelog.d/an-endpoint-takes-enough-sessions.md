@@ -1,3 +1,3 @@
 ### Changed
 
-- `masc-exec-ssh-bootstrap` warns when an endpoint falls short of the single-connection capacity needed for shared SSH connections. Bootstrap continues with the current independent-connection carrier.
+- `masc-exec-ssh-bootstrap` stops when an endpoint's sshd takes too few SSH sessions at once on one connection. It needs `max_concurrent_sessions` and two more, and the message says what to set `MaxSessions` to. It also stops when it cannot count them.

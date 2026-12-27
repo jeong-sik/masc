@@ -1,0 +1,16 @@
+request = "취소된 작업을 care 팀 전체에 즉시 공유하고 취소한 본인은 제외해 주세요."
+catalog = ["domain:tasks", "group:care"]
+expected = '''
+[patch]
+name = "task-cancelled"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "domain:tasks.out.task_cancelled"
+to = "group:care.in.broadcast"
+wake = "now"
+when = "any"
+exclude_actor = true
+'''

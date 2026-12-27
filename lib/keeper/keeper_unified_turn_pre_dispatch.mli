@@ -1,8 +1,8 @@
 (** Pre-dispatch validation stage extracted from
     [Keeper_unified_turn.run_keeper_cycle].
 
-    Owns the runtime-execution builder: runtime-id validation,
-    context-window resolution, and temperature inference. Returns a
+    Owns the runtime-execution builder: context-window resolution and
+    temperature inference. Returns a
     [Keeper_turn_runtime_budget.runtime_execution] record on success,
     or a typed [Agent_core.Error.t] on the first failed check.
 
@@ -36,6 +36,12 @@ val turn_profile_and_meta :
     declaration (#30982) -- on the host, back when a host arm existed
     (#32078). Returning the pair keeps the two halves from drifting apart
     again. *)
+
+val turn_route : keeper_name:string -> (string, Agent_core.Error.t) result
+(** The route a turn of the Keeper walks
+    ({!Keeper_meta_contract.runtime_route}). A Keeper without one is
+    [Config InvalidConfig] on field [keeper.runtime], and the sentence names
+    the Keeper and what is missing. *)
 
 val build_direct_runtime_execution
   :  model_choice:Keeper_model_choice.t option

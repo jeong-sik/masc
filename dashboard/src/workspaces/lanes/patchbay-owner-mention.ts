@@ -2,7 +2,7 @@ import { html } from '../../lib/html'
 import {
   CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
   toggleChannel, typedChannels,
-} from './patchbay-channel-filter'
+} from '../../patchbay/patchbay-channel-filter'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import './patchbay-connector-filter.css'
 

@@ -240,6 +240,10 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (t : Masc_domain.task) ->
                   wrap_task_lifecycle t.task_status)
+            ; Schema.field "contract"
+                ~typ:Graphql_task_fields.task_contract_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.contract)
             ; Schema.io_field "goal"
                 ~typ:self.eg_goal.Graphql_nodes.typ
                 ~args:Arg.[]
@@ -876,17 +880,25 @@ let entity_graph : entity_graph_types =
             ; Schema.field "state"
                 ~typ:(Schema.non_null Graphql_verification_runs.verification_run_state_typ)
                 ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                ~resolve:(fun info (r : Verification_run_registry.run) ->
                   match r.status with
                   | Verification_run_registry.Running -> Graphql_verification_runs.vr_state_as_running ()
                   | Verification_run_registry.Completed
                       { outcome; evaluator_runtime; elapsed_s; tools } ->
+                      let live = Graphql_request_context.require_live info.ctx in
+                      (* The verifier of a Task reads the files of the Keeper
+                         that did the work. *)
+                      let words_readable =
+                        live.Graphql_request_context.sources.reads_keeper r.producer
+                      in
                       Graphql_verification_runs.vr_state_as_completed
                         {
                           Graphql_verification_runs.vr_outcome = outcome;
                           vr_evaluator_runtime = evaluator_runtime;
                           vr_elapsed_seconds = elapsed_s;
-                          vr_tools = tools;
+                          vr_tools =
+                            Graphql_verification_runs.tool_calls ~words_readable
+                              tools;
                         })
             ; Schema.io_field "task"
                 ~typ:self.eg_task.Graphql_nodes.typ

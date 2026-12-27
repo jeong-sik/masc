@@ -30,23 +30,11 @@ type row = {
   tool_ms <json name="toolMs"> : float;
 }
 
-type fleet = {
-  turns_total <json name="turnsTotal"> : int;
-  calls_per_turn <json name="callsPerTurn"> : float;
-  tool_s_per_turn <json name="toolSPerTurn"> : float;
-  output_tokens_per_turn <json name="outputTokensPerTurn"> : float;
-  input_tokens_per_turn <json name="inputTokensPerTurn"> : float;
-  cost_usd_per_turn <json name="costUsdPerTurn"> : float;
-  cost_complete <json name="costComplete"> : bool;
-  cache_hit_pct <json name="cacheHitPct"> : float nullable;
-}
-
 type month = {
   month : string;
   window_kind <json name="windowKind"> : window_kind;
   generated_at <json name="generatedAt"> : float;
   days_covered <json name="daysCovered"> : int;
-  fleet : fleet;
   keepers : row list;
 }
 

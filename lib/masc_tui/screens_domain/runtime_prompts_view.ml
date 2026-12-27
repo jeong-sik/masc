@@ -170,13 +170,15 @@ let render ~(model : Model.t) ~cache ~(panes : Pane_split.t)
               List.map
                 (fun (p : Wire_prompts.prompt_item) ->
                   let b, tone =
-                    if String.equal p.source "missing" then
-                      ("[MISS]", Some Theme.Status_critical)
-                    else if p.has_override && p.override_default_moved then
-                      ("[DRIFT]", Some Theme.Status_attention)
-                    else if p.has_override then
-                      ("[OVR]", Some Theme.Status_attention)
-                    else ("[DEF]", Some Theme.Status_ok)
+                    match p.source with
+                    | Prompts_graphql_t.MISSING ->
+                        ("[MISS]", Some Theme.Status_critical)
+                    | Prompts_graphql_t.(OVERRIDE | FILE) ->
+                        if p.has_override && p.override_default_moved then
+                          ("[DRIFT]", Some Theme.Status_attention)
+                        else if p.has_override then
+                          ("[OVR]", Some Theme.Status_attention)
+                        else ("[DEF]", Some Theme.Status_ok)
                   in
                   (b, Printf.sprintf "%s (%dB)" p.key p.char_count, tone))
                 items

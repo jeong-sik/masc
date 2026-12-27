@@ -214,7 +214,7 @@ let map ~jobs ?(on_start = fun _ -> ()) ?(on_result = fun _ _ -> ()) thunks =
   in
   (if jobs <= 1 || count <= 1 then run_here ()
    else
-     match Filename.temp_dir "forked-map-" "" with
+     match Runtime_process_folder.create ~purpose:"forked-map" with
      | directory -> run_in_processes directory
      | exception Sys_error detail ->
        (* No child could hand a result back, so no job runs. Each one says why,

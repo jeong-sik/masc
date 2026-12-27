@@ -86,9 +86,7 @@ let mapping_failed t detail =
 ;;
 
 let mapped t ~publish = function
-  | Ok value ->
-    publish value;
-    Ok ()
+  | Ok value -> Ok (publish value)
   | Error detail -> mapping_failed t detail
 ;;
 
@@ -106,27 +104,36 @@ let on_event t event =
 ;;
 
 (* The attachments are read from the log of finished calls, outside the lock. *)
-let publish_attachments t ~tool_call_id ~execution_id =
+let publish_attachments t ~tool_call_id ~execution_id occurrence =
   List.iter
     (fun attachment_id ->
        publish t
          (Events.Attachment_emitted
-            { attachment_id; role = Events.Attachment_tool; tool_call_id; caption = None }))
+            { attachment_id; role = Events.Attachment_tool (Some occurrence); tool_call_id; caption = None }))
     (t.stored_attachments execution_id)
 ;;
 
 let on_result t ~tool_call_id ~execution_id ~is_error occurrence =
   let open Result.Syntax in
   let tool_call_id = if String.trim tool_call_id = "" then None else Some tool_call_id in
-  let+ () =
-    while_open t ~closed:(Ok ()) (fun () ->
+  let+ bound =
+    while_open t ~closed:(Ok None) (fun () ->
       occurrence ()
       |> mapped t ~publish:(fun occurrence ->
         t.bridge <- Bridge.record_tool_result t.bridge occurrence;
         t.publish_event
-          (Events.Tool_result_ready { occurrence; tool_call_id; execution_id; is_error })))
+          (Events.Tool_result_ready { occurrence; tool_call_id; execution_id; is_error });
+        Some occurrence))
   in
-  publish_attachments t ~tool_call_id ~execution_id
+  Option.iter (publish_attachments t ~tool_call_id ~execution_id) bound
+;;
+
+let tool_occurrence t invocation =
+  let module I = Agent_core.Tool_contract.Invocation in
+  while_open t ~closed:None (fun () ->
+    Calls.planned_occurrence t.calls ~turn:(I.turn invocation)
+      ~planned_index:(I.planned_index invocation) ~tool_call_id:(I.tool_use_id invocation)
+    |> Result.to_option)
 ;;
 
 let on_tool_result_ready t ~tool_call_id ~turn ~planned_index ~execution_id ~is_error =

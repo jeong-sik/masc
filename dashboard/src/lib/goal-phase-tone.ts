@@ -1,30 +1,25 @@
 /**
- * Canonical GoalPhase semantic tone classifier shared across Work and Pulse workspaces.
+ * Goal phases shared by Work, Pulse and Patchbay.
  */
 
-export type CanonicalGoalPhase =
-  | 'Executing'
-  | 'Verifying'
-  | 'Awaiting_confirmation'
-  | 'Blocked'
-  | 'Paused'
-  | 'Completed'
-  | 'Dropped'
+export const GOAL_PHASES = [
+  'Executing',
+  'Verifying',
+  'Awaiting_confirmation',
+  'Blocked',
+  'Paused',
+  'Completed',
+  'Dropped',
+] as const
+
+export type CanonicalGoalPhase = typeof GOAL_PHASES[number]
 
 export type GoalSemanticTone = 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'idle'
 
+const phasesByName = new Map(GOAL_PHASES.map(phase => [phase.toLowerCase(), phase] as const))
+
 export function parseCanonicalGoalPhase(raw: string | null | undefined): CanonicalGoalPhase | null {
-  if (!raw) return null
-  switch (raw.trim().toLowerCase()) {
-    case 'executing': return 'Executing'
-    case 'verifying': return 'Verifying'
-    case 'awaiting_confirmation': return 'Awaiting_confirmation'
-    case 'blocked': return 'Blocked'
-    case 'paused': return 'Paused'
-    case 'completed': return 'Completed'
-    case 'dropped': return 'Dropped'
-    default: return null
-  }
+  return raw ? phasesByName.get(raw.trim().toLowerCase()) ?? null : null
 }
 
 export function goalPhaseSemanticTone(phase: CanonicalGoalPhase): GoalSemanticTone {

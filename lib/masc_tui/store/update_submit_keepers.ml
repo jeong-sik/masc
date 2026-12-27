@@ -3,6 +3,11 @@ open Masc_tui_protocol
 open Result.Syntax
 module Form = Update_submit_form
 
+let create_group form =
+  let group = Keeper_group_form.creation ~raw_text:(Form.raw_text form) in
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_keeper_group_create { modal_submission_id; group })
+
 let path_and_root (ws : Wire_common.expected_workspace) =
   (ws.base_path, ws.masc_root)
 
@@ -108,7 +113,7 @@ let write_operator_note (form : Form.t) ~keeper =
   let* () =
     Form.require
       (String.length text <= max_bytes)
-      (Printf.sprintf "Operator note exceeds %d-byte server cap" max_bytes)
+      (Printf.sprintf "The words exceed the server's limit of %d bytes" max_bytes)
   in
   let modal_submission_id, m =
     Model.modal_mark_submitting_with_id form.modal form.m

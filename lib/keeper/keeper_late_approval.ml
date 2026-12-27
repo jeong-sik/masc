@@ -5,11 +5,9 @@ module String_map = Map.Make (String)
    does not hold it (registry.mli: a call whose waiter is gone is not held
    for later) — but the question's description is kept so an answer that
    arrives late can still be attributed to the exact call it was shown
-   for. [expired_noted_at] bounds that courtesy: an ask older than [ttl_sec]
-   is reaped before it can be answered, because an answer that late is not
-   about the moment the operator was shown. *)
+   for. The window captured with the question also bounds the one retry. *)
 
-(* Structured origin scope of a late approval. Carried explicitly on every v3
+(* Structured origin scope of a late approval. Carried explicitly on every
    journal row and in-memory record so Slack vs non-Slack and outside-text
    isolation never depend on string prefixes or free-form actor labels. *)
 type ask_scope =
@@ -63,6 +61,17 @@ let ask_scope_of_binding = function
   | Outside_text_slack_ask _ -> Outside_text_slack
 ;;
 
+type window = { since : float; seconds : float }
+
+let deadline window = window.since +. window.seconds
+let configured_window_sec () = File_setting.(read approval_late_window_sec)
+
+let valid_window window =
+  Float.is_finite window.since
+  && Float.is_finite window.seconds && window.seconds > 0.0
+  && Float.is_finite (deadline window)
+;;
+
 type expired_ask =
   { expired_base_path : string
   ; expired_keeper_name : string
@@ -71,7 +80,7 @@ type expired_ask =
   ; expired_tool_name : string
   ; expired_binding : ask_binding
   ; expired_args_fingerprint : string
-  ; expired_noted_at : float
+  ; question_window : window
   }
 
 (* An answer names one physical question. A retry has a fresh call id,
@@ -115,7 +124,7 @@ type remembered = {
      boundary (task-1662). *)
 ; remembered_decision_actor : string
 ; remembered_reviewer : Outside_text_writer.identity option
-; remembered_answered_at : float
+; retry_window : window
 }
 
 let without_answer identity =
@@ -139,23 +148,19 @@ let record_answer ask ~decision ~actor ~reviewer ~at ~expired ~remembered =
     ; remembered_decision = decision
     ; remembered_decision_actor = actor
     ; remembered_reviewer = reviewer
-    ; remembered_answered_at = at }
+    ; retry_window = { ask.question_window with since = at } }
   in
   pending, entry :: others
 ;;
-
-(* Both the Slack prompt and the journal use this limit after timeout.
-   [approval.wait_sec] controls the original wait, which may be indefinite. *)
-let ttl_sec = 900.0
 
 (* A caller can sample the clock before another caller writes, yet
    acquire the mutex later. Keep a newer entry for its own callers, but never use
    it early. Recovery checks the very same interval at the answer's time. *)
 type age = Before_record | In_window | Expired
 
-let age_at ~now recorded_at =
-  if now < recorded_at then Before_record
-  else if now -. recorded_at <= ttl_sec then In_window
+let age_at ~now window =
+  if not (Float.is_finite now) || now < window.since then Before_record
+  else if valid_window window && now <= deadline window then In_window
   else Expired
 ;;
 
@@ -167,7 +172,7 @@ type tracked_uncertain =
   { attempt : uncertain_attempt
   ; scope : ask_scope
   }
-let journal_schema = "masc.late_approval.v3"
+let window_field = "window_sec"
 
 (* The journal's row kinds. Every row is written and replayed in this module;
    [journal_op_to_string] is the "op" value on disk. *)
@@ -191,8 +196,34 @@ let journal_op_of_string raw =
   List.find_opt (fun op -> String.equal (journal_op_to_string op) raw) all_of_journal_op
 ;;
 
+(* Permission to retry and evidence of an execution have different
+   lifetimes. The latter remains actionable even without any question. *)
+let permission_schema = "masc.late_approval.v4"
+let execution_schema = "masc.late_approval.v3"
+
+let journal_schema = function
+  | Note_timed_out | Remember_late -> permission_schema
+  | Consume | Deliver | Ack_uncertain -> execution_schema
+;;
+
+let current_record fields =
+  match List.assoc_opt "schema" fields with
+  | Some (`String tag) when String.equal tag permission_schema -> true
+  | Some (`String tag) when String.equal tag execution_schema ->
+    (* A permission under a different contract cannot authorize a retry.
+       Unrecognized or ambiguous receipts still reach strict validation. *)
+    (match List.filter_map (function "op", value -> Some value | _ -> None) fields with
+     | [`String name] when not (List.mem_assoc "consume_id" fields) ->
+       (match journal_op_of_string name with
+        | Some op -> String.equal (journal_schema op) tag
+        | None -> true)
+     | _ -> true)
+  | _ -> false
+;;
+
 type t =
   { mutable expired : expired_ask list
+  ; read_window_sec : unit -> float
   ; mutable remembered : remembered list
   ; mutable uncertain : tracked_uncertain list
   ; mutable journal_error : journal_error option
@@ -201,8 +232,9 @@ type t =
   ; mutex : Stdlib.Mutex.t
   }
 
-let create () =
+let create ?(read_window_sec = configured_window_sec) () =
   { expired = []
+  ; read_window_sec
   ; remembered = []
   ; uncertain = []
   ; journal_error = None
@@ -221,6 +253,16 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
    for its own [shared]. *)
 let shared_store = create ()
 let shared () = shared_store
+
+let pending_deadline t ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  with_store t (fun () ->
+    if Option.is_some t.journal_error then None
+    else
+      List.find_opt
+        (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
+        t.expired
+      |> Option.map (fun ask -> deadline ask.question_window))
+;;
 
 (* Keep the private registration off disk and out of operator-facing
    uncertainty records. Scope isolation is enforced structurally via
@@ -266,7 +308,7 @@ type journal_row =
       ; binding : ask_binding
       ; tool_call_id : string
       ; approval_id : string
-      ; at : float
+      ; question_window : window
       }
   | Row_remember_late of
       { line_number : int
@@ -303,7 +345,7 @@ let decode_records records =
       | None -> bad "invalid late approval scope" in
     let required, optional = match op with
       | Note_timed_out ->
-        ( ["tool_call_id"; "approval_id"]
+        ( ["tool_call_id"; "approval_id"; window_field]
           @ (match scope with
              | Plain | Outside_text -> []
              | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
@@ -321,7 +363,7 @@ let decode_records records =
      with
      | Ok () -> ()
      | Error detail -> bad detail);
-    if string "schema" <> journal_schema then bad "unknown journal schema";
+    if string "schema" <> journal_schema op then bad "wrong schema for journal operation";
     let base_path, keeper, tool, fingerprint =
       string "base_path", string "keeper", string "tool", string "fingerprint" in
     let identity =
@@ -349,9 +391,17 @@ let decode_records records =
           | Outside_text_slack ->
             Outside_text_slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
         in
+        let seconds =
+          match List.assoc_opt window_field fields with
+          | Some (`Float value) -> value
+          | Some (`Int value) -> float_of_int value
+          | None | Some _ -> bad "invalid late approval window"
+        in
+        let question_window = { since = at; seconds } in
+        if not (valid_window question_window) then bad "invalid late approval window";
         Some (Row_note_timed_out
           { identity; binding; tool_call_id = string "tool_call_id"
-          ; approval_id = string "approval_id"; at })
+          ; approval_id = string "approval_id"; question_window })
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
@@ -396,10 +446,10 @@ let reap_locked t ~now =
   in
   t.expired <-
     List.filter
-      (fun ask -> keep ask.expired_noted_at)
+      (fun ask -> keep ask.question_window)
       t.expired;
   t.remembered <-
-    List.filter (fun entry -> keep entry.remembered_answered_at) t.remembered
+    List.filter (fun entry -> keep entry.retry_window) t.remembered
 
 let bind_to_journal ?now ~base_path t =
   let path = Keeper_gate_path.late_approval_log ~base_path in
@@ -417,9 +467,8 @@ let bind_to_journal ?now ~base_path t =
            already cut by the recovery read. A complete row this schema
            cannot read is replayed as nothing: one foreign or future-schema
            line must not fence the whole store. Its contents stay in the
-           journal. Only the skip is logged. Rows carrying this schema's tag reach
-           [decode_records] — an unverifiable v3 row cannot be told
-           apart from a tampered one, so those still fail the restore. *)
+           journal. [decode_records] checks every current row before
+           replay, including execution receipts without any live question. *)
         let skipped = ref 0 in
         let records =
           snapshot.Fs_compat.bytes
@@ -433,8 +482,7 @@ let bind_to_journal ?now ~base_path t =
                    with Yojson.Json_error _ -> None
                  in
                  match parsed with
-                 | Some (`Assoc fields)
-                   when List.assoc_opt "schema" fields = Some (`String journal_schema) ->
+                 | Some (`Assoc fields) when current_record fields ->
                      Some (index + 1, fields)
                  | _ ->
                      incr skipped;
@@ -448,7 +496,7 @@ let bind_to_journal ?now ~base_path t =
         let uncertain = ref [] in
         List.iter
           (function
-            | Row_note_timed_out { identity; binding; tool_call_id; approval_id; at } ->
+            | Row_note_timed_out { identity; binding; tool_call_id; approval_id; question_window } ->
                 live_asks :=
                   { expired_base_path = identity.row_base_path
                   ; expired_keeper_name = identity.row_keeper
@@ -457,11 +505,11 @@ let bind_to_journal ?now ~base_path t =
                   ; expired_tool_name = identity.row_tool
                   ; expired_binding = binding
                   ; expired_args_fingerprint = identity.row_fingerprint
-                  ; expired_noted_at = at
+                  ; question_window
                   }
                   :: !live_asks
             | Row_remember_late { line_number; identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
-                (* A v3 answer cannot create its own permission, change the
+                (* An answer cannot create its own permission, change the
                    question or revive a decision a previous call spent. *)
                 let matches ask =
                   same_ask ask ~base_path:identity.row_base_path
@@ -470,7 +518,7 @@ let bind_to_journal ?now ~base_path t =
                 (match List.find_opt matches !live_asks with
                  | Some ask when same_identity (identity_of_ask ask) identity ->
                    let pending, answers =
-                     match age_at ~now:at ask.expired_noted_at with
+                     match age_at ~now:at ask.question_window with
                      | In_window ->
                          record_answer ask ~decision ~actor ~reviewer ~at
                            ~expired:!live_asks ~remembered:!remembered
@@ -563,7 +611,7 @@ let uncertain_attempts t ~base_path = with_store t (fun () ->
            if String.equal attempt.base_path base_path then Some attempt else None)
          t.uncertain))
 
-let append_record_locked t record =
+let append_record_locked t op record =
   if Option.is_some t.journal_error then Error ()
   else match t.journal_path with
   (* An unbound store keeps the pre-journal behavior (the same contract
@@ -572,7 +620,12 @@ let append_record_locked t record =
      in-memory state is the whole authority. *)
   | None -> Ok ()
   | Some path -> (
-      let line = Yojson.Safe.to_string (`Assoc (("schema", `String journal_schema) :: record)) ^ "\n" in
+      let fields =
+        ("schema", `String (journal_schema op))
+        :: ("op", `String (journal_op_to_string op))
+        :: record
+      in
+      let line = Yojson.Safe.to_string (`Assoc fields) ^ "\n" in
       match
         Eio_guard.run_in_systhread
           ~label:"late-approval-journal-append"
@@ -612,9 +665,11 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
       Some (Outside_text_slack_ask { owner_fingerprint = owner_fingerprint owner })
     | (None | Some _), Some _, None | (None | Some _), None, Some _ -> None
   in
+  let question_window = { since = now; seconds = t.read_window_sec () } in
   match binding_opt with
   | None ->
     Log.Keeper.warn ~keeper_name "Skipped a late approval without paired Slack registrations"
+  | Some _ when not (valid_window question_window) -> ()
   | Some binding ->
     let entry =
       { expired_base_path = base_path
@@ -624,7 +679,7 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
       ; expired_tool_name = tool_name
       ; expired_binding = binding
       ; expired_args_fingerprint = fingerprint_of ?scope ~slack_registration args
-      ; expired_noted_at = now
+      ; question_window
       }
     in
     let scope_name = ask_scope_to_string (ask_scope_of_binding binding) in
@@ -638,15 +693,15 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
     with_store t (fun () ->
         reap_locked t ~now;
         let appended =
-          append_record_locked t
-            ([ ("op", `String (journal_op_to_string Note_timed_out))
-            ; ("base_path", `String base_path)
+          append_record_locked t Note_timed_out
+            ([ ("base_path", `String base_path)
             ; ("keeper", `String keeper_name)
             ; ("tool_call_id", `String tool_call_id)
             ; ("approval_id", `String approval_id)
             ; ("tool", `String tool_name)
             ; ("scope", `String scope_name)
             ; ("fingerprint", `String entry.expired_args_fingerprint)
+            ; (window_field, `Float question_window.seconds)
             ; ("at", `Float now)
             ] @ owner_fields)
         in
@@ -694,7 +749,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
   (* Authority reads can yield. Neither the account lookup nor a Slack
      prompt claim belongs inside the journal transaction. *)
   match candidate with
-  | Some ask when age_at ~now ask.expired_noted_at <> In_window -> No_matching_ask
+  | Some ask when age_at ~now ask.question_window <> In_window -> No_matching_ask
   | None -> No_matching_ask
   | Some ask ->
     match check_late_reviewer ask reviewer with
@@ -706,8 +761,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
         else (
           let scope = ask_scope_of_binding ask.expired_binding in
           let record =
-            [ ("op", `String (journal_op_to_string Remember_late))
-            ; ("base_path", `String base_path)
+            [ ("base_path", `String base_path)
             ; ("keeper", `String keeper_name)
             ; ("tool_call_id", `String tool_call_id)
             ; ("approval_id", `String approval_id)
@@ -722,7 +776,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
                | None -> []
                | Some person -> ["reviewer", Outside_text_writer.identity_to_json person])
           in
-          match append_record_locked t record with
+          match append_record_locked t Remember_late record with
           | Error () ->
               (* Nothing stands without its journal row: the operator's
                  answer is lost across a restart, but a remembered entry
@@ -754,7 +808,7 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
           List.find_opt (fun entry -> same_identity identity entry.remembered_identity) t.remembered
       with
       | None -> None
-      | Some entry when age_at ~now entry.remembered_answered_at <> In_window -> None
+      | Some entry when age_at ~now entry.retry_window <> In_window -> None
       | Some entry -> (
           let consume_id = Random_id.uuid_v7 () in
           let scope_name = ask_scope_to_string scope_tag in
@@ -764,9 +818,8 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
              re-offers this decision instead of silently dropping it, and
              the call is asked about live. *)
           match
-            append_record_locked t
-              [ ("op", `String (journal_op_to_string Consume))
-              ; ("consume_id", `String consume_id)
+            append_record_locked t Consume
+              [ ("consume_id", `String consume_id)
               ; ("base_path", `String base_path)
               ; ("keeper", `String keeper_name)
               ; ("tool", `String tool_name)
@@ -793,9 +846,8 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
                  effect completion. If this append fails the decision still
                  returns, so the exact consume remains outcome-unknown. *)
               (match
-                 append_record_locked t
-                   [ ("op", `String (journal_op_to_string Deliver))
-                   ; ("consume_id", `String consume_id)
+                 append_record_locked t Deliver
+                   [ ("consume_id", `String consume_id)
                    ; ("base_path", `String base_path)
                    ; ("keeper", `String keeper_name)
                    ; ("tool", `String tool_name)
@@ -838,8 +890,8 @@ let ack_uncertain t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     else match List.find_opt matches t.uncertain with
     | None -> Not_uncertain
     | Some { attempt; scope } ->
-        match append_record_locked t
-          ["op", `String (journal_op_to_string Ack_uncertain); "consume_id", `String consume_id;
+        match append_record_locked t Ack_uncertain
+          ["consume_id", `String consume_id;
            "base_path", `String base_path; "keeper", `String keeper_name;
            "tool", `String attempt.tool_name; "scope", `String (ask_scope_to_string scope);
            "fingerprint", `String attempt.args_fingerprint;

@@ -111,7 +111,7 @@ let claim_next_r
              ~after_commit:(fun () ->
                Task_cache_invariant.clear_stale_agent_task config
                  ~cause:Task_cache_invariant.After_commit
-                 ~agent_name ~task_id:task.id ~status:final_status
+                 ~agent_name ~task_id:task.id
                  ~module_name:"claim_next_r.claim")
              ~record
              ~action:"claim_next"

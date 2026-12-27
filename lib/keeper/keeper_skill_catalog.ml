@@ -68,8 +68,7 @@ let parse_document (document : Agent_core.Skill_document.t) =
     }
 ;;
 
-let parse_skill ?(descriptors = []) ~directory content =
-  ignore (descriptors : Keeper_tool_descriptor.t list);
+let parse_skill ~directory content =
   match Agent_core.Skill_document.decode ~directory_name:directory content with
   | Unloadable diagnostics -> Error (Definition_rejected { directory; diagnostics })
   | Loaded document -> parse_document document
@@ -79,13 +78,13 @@ type authored_source_error =
   | Source_too_large of { bytes : int; max_bytes : int }
   | Invalid_document of error
 
-let validate_authored_source ~descriptors ~directory source_text =
+let validate_authored_source ~directory source_text =
   let max_bytes = Skill_source_config.skill_file_max_bytes in
   let bytes = String.length source_text in
   if bytes > max_bytes
   then Error (Source_too_large { bytes; max_bytes })
   else
-    parse_skill ~descriptors ~directory source_text
+    parse_skill ~directory source_text
     |> Result.map_error (fun error -> Invalid_document error)
 ;;
 

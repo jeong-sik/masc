@@ -31,6 +31,14 @@ val update_workspace_guard :
 
 val refresh_discovered_credential : Executor_state.t -> unit
 
+val use_session_signed_in_elsewhere : Executor_state.t -> refused:Http_client.credential -> bool
+(** Read the credential of this machine again after the server refused
+    [refused]. [true] when a session other than [refused] is in use now: another
+    terminal of the workspace, or [masc login], signed in meanwhile and saved
+    it. A caller asks this before {!refresh_local_session_via_login}, which
+    replaces the session in the file with one more. An explicit credential is
+    left as it is. *)
+
 val refresh_local_session_via_login : Executor_state.t -> (unit, string) result
 
 val http_credential_rejected : Masc_tui_store.Msg.startup_probe_error -> bool

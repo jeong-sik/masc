@@ -34,12 +34,11 @@ val presence_transition :
     last send so the next connected poll publishes again. *)
 
 val start :
-  sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   workspace_config:Workspace.config ->
   unit ->
   unit
-(** [start ~sw ~clock ~workspace_config ()] runs the polling loop until
+(** [start ~clock ~workspace_config ()] runs the polling loop until
     cancelled. It is intended to be called from a managed subsystem fiber.
 
     Safe to call regardless of whether the Discord gateway is running; the

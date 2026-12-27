@@ -66,7 +66,7 @@ let validate_known_keeper_field_types doc =
       then None
       else
         Some
-          (Printf.sprintf
+          (Some key, Printf.sprintf
              "%s must be a TOML %s, got %s"
              name
              (key_kind_word expected)
@@ -77,9 +77,10 @@ let validate_known_keeper_field_types doc =
   | Some error -> Error error
 ;;
 
-let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
-    : (keeper_profile_defaults, string) result =
+let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
+    : (keeper_profile_defaults, Keeper_toml_key.t option * string) result =
   let k = Keeper_toml_key.full_name in
+  let reject key detail = Error (Some key, detail) in
   let str key = Keeper_toml_loader.toml_string_opt doc (k key) in
   let bool_ key = Keeper_toml_loader.toml_bool_opt doc (k key) in
   let int_ key = Keeper_toml_loader.toml_int_opt doc (k key) in
@@ -96,14 +97,14 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     | Some raw ->
       (match of_string raw with
        | Some value -> Ok (Some value)
-       | None -> Error (invalid raw))
+       | None -> reject key (invalid raw))
   in
   let* () =
     match detect_unknown_keeper_toml_keys doc with
     | [] -> Ok ()
     | fields ->
         Error
-          (Printf.sprintf
+          (None, Printf.sprintf
              "unknown keeper TOML keys: %s; accepted keys: %s"
              (String.concat ", " fields)
              (String.concat ", " (List.map k Keeper_toml_key.all)))
@@ -147,6 +148,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       (Ok [])
       doc
     |> Result.map List.rev
+    |> Result.map_error (fun detail -> None, detail)
   in
   let* () = validate_known_keeper_field_types doc in
   let* sandbox_profile =
@@ -173,7 +175,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     match sandbox_profile, network_mode with
     | Some profile, Some mode -> (
         match network_mode_rejection profile mode with
-        | Some message -> Error message
+        | Some message -> reject Keeper_toml_key.Network_mode message
         | None -> Ok ())
     | Some _, None | None, _ -> Ok ()
   in
@@ -189,7 +191,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     match sandbox_profile, remote_endpoint with
     | Some Remote_ssh, _ -> Ok ()
     | (None | Some (Docker | Micro_vm)), Some _ ->
-        Error
+        reject Keeper_toml_key.Remote_endpoint
           "remote_endpoint_requires_remote_ssh: keeper.remote_endpoint is \
            only valid with sandbox_profile = \"remote_ssh\""
     | (None | Some (Docker | Micro_vm)), None -> Ok ()
@@ -208,14 +210,14 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
         (match Keeper_microvm_backend.of_string raw with
         | Some backend -> Ok (Some backend)
         | None ->
-            Error
+            reject Keeper_toml_key.Microvm_backend
               (Printf.sprintf
                  "microvm_backend_unknown: keeper.microvm_backend = %S is not \
                   one of: %s"
                  raw
                  (String.concat ", " Keeper_microvm_backend.valid_strings)))
     | (None | Some (Docker | Remote_ssh)), Some _ ->
-        Error
+        reject Keeper_toml_key.Microvm_backend
           "microvm_backend_requires_microvm: keeper.microvm_backend is only \
            valid with sandbox_profile = \"microvm\""
   in
@@ -237,7 +239,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     match sandbox_profile, observation_run with
     | Some profile, Some run -> (
         match observation_run_rejection profile run with
-        | Some message -> Error message
+        | Some message -> reject Keeper_toml_key.Observation_run message
         | None -> Ok ())
     | Some _, None | None, _ -> Ok ()
   in
@@ -258,7 +260,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     | Some name ->
       (match Keeper_sandbox_image_catalog.name_error ~field:"keeper.sandbox_image" name with
        | None -> Ok (Some name)
-       | Some detail -> Error ("sandbox_image_invalid: " ^ detail))
+       | Some detail -> reject Keeper_toml_key.Sandbox_image ("sandbox_image_invalid: " ^ detail))
   in
   let* max_context_override =
     match int_ Max_context_override with
@@ -266,6 +268,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     | Some value ->
       Keeper_config.validate_max_context_override_value value
       |> Result.map Option.some
+      |> Result.map_error (fun detail -> Some Keeper_toml_key.Max_context_override, detail)
   in
   (* The guest's size, each dimension on its own: an unset one takes the
      workspace default (runtime.toml [sandbox]). A value that does not parse
@@ -278,6 +281,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       parse raw
       |> Result.map Option.some
       |> Result.map_error (fun detail ->
+        Some key,
         Printf.sprintf
           "%s_invalid: %s: %s"
           (snd (Keeper_toml_key.table_and_key key))
@@ -324,3 +328,8 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       mcp_servers;
       meter = bool_ Meter;
     }
+;;
+
+let profile_defaults_of_toml doc =
+  Result.map_error snd (parse_profile_fields doc)
+;;

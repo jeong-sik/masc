@@ -132,6 +132,7 @@ export type KeeperChatStreamEvent =
   | {
       readonly type: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED'
       readonly approvalId: string
+      readonly streamKey?: string
       readonly toolCallId?: string
       readonly toolName: string
       readonly args?: string
@@ -148,6 +149,8 @@ export type KeeperChatStreamEvent =
       readonly type: 'masc.KEEPER_ATTACHMENT'
       readonly attachment: AttachmentRef
       readonly role: 'user' | 'assistant' | 'tool'
+      /** Only a tool result carrying a position can update a tool card. */
+      readonly streamKey?: string
       readonly toolCallId?: string
       readonly response?: KeeperStreamResponse
     }

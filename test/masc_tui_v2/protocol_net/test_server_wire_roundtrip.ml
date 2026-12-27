@@ -1492,7 +1492,9 @@ let test_published_artifact_roundtrip () =
   let sha256 = String.make 64 'a' in
   let body =
     match
-      Tool_output.make_artifact_ref ~sha256 ~bytes:2048 ~preview:"# Weekly"
+      Tool_output.make_artifact_ref
+        ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256))
+        ~bytes:2048 ~preview:"# Weekly"
         ~mime:"text/markdown"
     with
     | Ok body -> body
@@ -1539,7 +1541,8 @@ let test_published_artifact_roundtrip () =
                                     ( "body",
                                       `Assoc
                                         [
-                                          ("sha256", `String revision.body.sha256);
+                                          ("sha256",
+                                           `String (Agent_core_sha256.to_hex revision.body.sha256));
                                           ("bytes", `Int revision.body.bytes);
                                           ("mime", `String revision.body.mime);
                                         ] );
@@ -2090,7 +2093,7 @@ let test_goal_confirmation_roundtrip () =
             ~query:Masc_tui_protocol.Planning_graphql_query.query ()
         in
         match
-          Wire_planning.decode_planning_graphql ~observed_at
+          Wire_planning.decode_planning_graphql
             (Yojson.Safe.from_string response.body)
         with
         | Error e -> Alcotest.fail ("planning decode failed: " ^ e)
@@ -2236,13 +2239,13 @@ let test_schedule_create_roundtrip () =
   let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
   let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
   let dispatched_at = timestamp "2026-12-25T00:00:00Z" in
-  let request repeat first_due_in_sec =
+  let request repeat first_run =
     Wire_schedules.make_schedule_create ~keeper_name:"alpha"
-      ~message:"Check the queue" ~first_due_in_sec ~repeat
+      ~message:"Check the queue" ~first_run ~repeat
   in
-  let check_wake label repeat first_due_in_sec expected =
+  let check_wake label repeat first_run expected =
     let body =
-      request repeat first_due_in_sec
+      request repeat first_run
       |> Result.map_error (Say.resolve Say.Lang_en)
       |> ok |> Wire_schedules.encode_schedule_create
     in
@@ -2257,7 +2260,13 @@ let test_schedule_create_roundtrip () =
     let recurrence = ok (Masc.Tool_schedule.recurrence_of_arg args) in
     Alcotest.(check bool) (label ^ ": server read the chosen rule") true
       (recurrence = repeat);
-    match Masc.Tool_schedule.resolve_due_at ~dispatched_at recurrence args with
+    let due =
+      let open Result.Syntax in
+      let* supplied_kind = Masc.Tool_schedule.strict_string args "recurrence_kind" in
+      let* inputs = Masc.Tool_schedule.due_inputs_of_args args in
+      Masc.Tool_schedule.resolve_due_at ~dispatched_at ~supplied_kind recurrence inputs
+    in
+    match due with
     | Ok due_at ->
         Alcotest.(check (float 0.001)) (label ^ ": first wake") (timestamp expected)
           due_at
@@ -2266,7 +2275,7 @@ let test_schedule_create_roundtrip () =
   let open Wire_schedules in
   let refuse_clock ~hour ~minute ~second expected =
     let repeat = Daily { hour; minute; second; timezone = "KST" } in
-    match Schedule_domain.check_recurrence repeat, request repeat None with
+    match Schedule_domain.check_recurrence repeat, request repeat Next_occurrence with
     | Error reason, Error _ ->
         Alcotest.(check bool) "identifies the clock component" true (reason = expected)
     | Ok _, _ | Error _, Ok _ -> Alcotest.fail "invalid clock accepted"
@@ -2274,18 +2283,50 @@ let test_schedule_create_roundtrip () =
   refuse_clock ~hour:24 ~minute:0 ~second:0 Schedule_domain.Hour_out_of_range;
   refuse_clock ~hour:9 ~minute:60 ~second:0 Schedule_domain.Minute_out_of_range;
   refuse_clock ~hour:9 ~minute:0 ~second:60 Schedule_domain.Second_out_of_range;
-  check_wake "once" One_shot (Some 600) "2026-12-25T00:10:00Z";
-  check_wake "every 30m" (Interval { interval_sec = 1800 }) (Some 600)
+  check_wake "once" One_shot (After_seconds 600) "2026-12-25T00:10:00Z";
+  check_wake "every 30m" (Interval { interval_sec = 1800 }) (After_seconds 600)
     "2026-12-25T00:10:00Z";
   check_wake "daily"
     (Daily { hour = 9; minute = 0; second = 0; timezone = "Asia/Seoul" })
-    None "2026-12-26T00:00:00Z";
+    Next_occurrence "2026-12-26T00:00:00Z";
   check_wake "daily with seconds"
     (Daily { hour = 9; minute = 0; second = 15; timezone = "+09:00" })
-    None "2026-12-25T00:00:15Z";
+    Next_occurrence "2026-12-25T00:00:15Z";
+  check_wake "morning on the New York winter clock"
+    (Daily { hour = 9; minute = 0; second = 0; timezone = "America/New_York" })
+    Next_occurrence "2026-12-25T14:00:00Z";
+  let morning timezone = Daily { hour = 9; minute = 0; second = 0; timezone } in
+  let from text =
+    match local_date text with
+    | Some date -> From_date date
+    | None -> Alcotest.fail ("valid start date refused: " ^ text)
+  in
+  let saturday = from "2027-01-02" in
+  check_wake "daily on the selected local date" (morning "Pacific/Kiritimati")
+    saturday "2027-01-01T19:00:00Z";
+  check_wake "skip a missing local time on the start date"
+    (Daily { hour = 2; minute = 30; second = 0; timezone = "America/New_York" })
+    (from "2027-03-14") "2027-03-15T06:30:00Z";
+  Alcotest.(check bool) "once cannot start on a calendar date" true
+    (Result.is_error (request One_shot saturday));
+  Alcotest.(check bool) "an elapsed interval needs a delay" true
+    (Result.is_error (request (Interval { interval_sec = 1800 }) saturday));
+  let body =
+    request (morning "Missing/Zone") Next_occurrence
+    |> Result.map_error (Say.resolve Say.Lang_en) |> ok |> encode_schedule_create
+  in
+  let args = match validate body with
+    | Ok args -> args
+    | Error rejection -> Alcotest.fail rejection.Masc.Tool_input_validation.message
+  in
+  Alcotest.(check bool) "the server decides which region files are available" true
+    (Result.is_error (Masc.Tool_schedule.recurrence_of_arg args));
+  Alcotest.(check bool) "the client refuses non-region keys" true
+    (Result.is_error (request (morning "right/America/New_York") Next_occurrence));
   let weekdays = Cron { expression = "0 9 * * 1-5"; timezone = "KST" } in
-  check_wake "weekdays" weekdays None "2026-12-28T00:00:00Z";
-  check_wake "explicit first delay" weekdays (Some 90) "2026-12-25T00:01:30Z"
+  check_wake "weekdays" weekdays Next_occurrence "2026-12-28T00:00:00Z";
+  check_wake "weekdays starting Saturday" weekdays saturday "2027-01-04T00:00:00Z";
+  check_wake "explicit first delay" weekdays (After_seconds 90) "2026-12-25T00:01:30Z"
 
 (* PUT /api/v1/wiki/:slug answers with the revision it wrote and no page.
    The decoded answer agrees with the page read back with GET, and a second
@@ -2533,7 +2574,7 @@ let server_change_label (row : Change.t) =
     | Change.Written { content } -> Printf.sprintf "write %S" content
     | Change.Inserted { line; text } -> Printf.sprintf "insert %d %S" line text
     | Change.Received_from_host -> "from host"
-    | Change.Materialized { sha256 } -> "materialize " ^ sha256
+    | Change.Materialized { sha256 } -> "materialize " ^ Agent_core_sha256.to_hex sha256
   in
   let path =
     match row.location with
@@ -2598,7 +2639,7 @@ let test_repository_activity_roundtrip () =
       change_row ~path:"assets/inbound.bin" Change.Received_from_host;
       change_row ~path:"assets/blob.bin"
         ~line_evidence:(Evidence.written "x\ny")
-        (Change.Materialized { sha256 = String.make 64 'a' });
+        (Change.Materialized { sha256 = Agent_core_sha256.digest_string "x\ny" });
       change_row ~path:"lib/failed.ml" ~succeeded:false
         (Change.Written { content = "zzz" });
       change_row ~path:"lib/old.ml"

@@ -1,6 +1,6 @@
 /** Opening the forms of the second bar, and giving the patch on the rack the name typed in one. */
 
-import { nextUniqueSlug, type PatchbayPatch } from './patchbay-model'
+import { nextUniqueSlug, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { RackForms } from './patchbay-rack-forms'
 
 export interface NamingSteps {

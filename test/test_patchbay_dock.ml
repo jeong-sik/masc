@@ -29,7 +29,6 @@ let catalog : Dock.catalog =
   ; keepers = [ "scout"; "reader"; "writer" ]
   ; groups = [ slug "reviewers" ]
   ; goals = []
-  ; fusions = []
   ; sub_boards = []
   ; schedules = []
   ; tools = [ "masc_transition" ]

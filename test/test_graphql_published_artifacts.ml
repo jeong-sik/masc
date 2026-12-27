@@ -618,7 +618,7 @@ let test_published_artifact_is_the_same_on_every_path () =
 let test_published_artifact_without_its_latest_body () =
   with_workspace @@ fun ~base_path ~config ->
   let artifact_id, latest = publish_two_revisions ~base_path in
-  let sha256 = latest.A.body.sha256 in
+  let sha256 = Agent_core_sha256.to_hex latest.A.body.sha256 in
   let blob =
     Filename.concat
       (Filename.concat

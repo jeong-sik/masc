@@ -10,11 +10,17 @@ type posted_approval =
   }
 
 let approval_settlement_label = function
-  | Keeper_chat_events.Answered_approve -> "승인됨"
+  | Keeper_chat_events.Answered_approve -> "승인됨 · 실행 여부는 작업 결과에서 확인"
   | Keeper_chat_events.Answered_deny -> "거절됨"
-  | Keeper_chat_events.Remembered_approve -> "이전 승인으로 자동 승인됨"
+  | Keeper_chat_events.Remembered_approve -> "이전 승인 적용 · 실행 여부는 작업 결과에서 확인"
   | Keeper_chat_events.Remembered_deny -> "이전 거절로 자동 거절됨"
   | Keeper_chat_events.Remembered_withheld -> "권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가"
+  | Keeper_chat_events.Stopped_after_approval (_, reason) ->
+    (match reason with
+     | Recheck_denied -> "승인 후 실행 중단 · 권한 또는 요청 조건 변경"
+     | Recheck_timed_out -> "승인 후 실행 중단 · 확인 시간 초과"
+     | Recheck_cancelled -> "승인 후 실행 중단 · 확인 취소"
+     | Recheck_failed -> "승인 후 실행 중단 · 확인 실패")
   | Keeper_chat_events.Timed_out -> "시간 초과로 거절됨"
   | Keeper_chat_events.Displaced -> "대체되어 취소됨"
   | Keeper_chat_events.Cancelled -> "취소됨"

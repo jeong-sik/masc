@@ -38,6 +38,7 @@
   board_tool_schemas
   board_tool_sub_board)
  (libraries
+  masc.agent_core.digest
   eio
   eio.unix
   re

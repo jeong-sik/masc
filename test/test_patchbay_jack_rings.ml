@@ -181,7 +181,7 @@ let beside_rack =
 
 let rack = R.In_patch { patch = rack_doc; others = beside_rack }
 
-(* What a row's jack answers. An observer's jack answers as
+(* What a row's jack answers. A workspace observer's jack answers as
    [Patchbay_producer.produces] does; that suite checks [produces] against
    the engine in both directions. *)
 type expect =
@@ -267,9 +267,9 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
           FC.Out_goal_criterion_reviewed;
       ]
   | FC.Out_fusion_settled ->
-      [ observer "fusion settled" (FC.Mod_fusion (slug "f")) FC.Out_fusion_settled ]
+      [ ("an undeclared panel's answer", jack (FC.Mod_fusion (slug "f")) FC.Out_fusion_settled, Silent) ]
   | FC.Out_fusion_degraded ->
-      [ observer "fusion degraded" (FC.Mod_fusion (slug "f")) FC.Out_fusion_degraded ]
+      [ ("an undeclared panel's failure", jack (FC.Mod_fusion (slug "f")) FC.Out_fusion_degraded, Silent) ]
   | FC.Out_board_post_published ->
       [ observer "board post_published" (FC.Mod_board FC.All_boards) FC.Out_board_post_published ]
   | FC.Out_board_comment_published ->
@@ -556,6 +556,59 @@ let test_each_row_answers () =
         (rows_of_port port))
     ports
 
+let test_panel_scope () =
+  let toml = {|
+[patch]
+name = "review"
+operator_authority = true
+
+[[utilities]]
+id = "input"
+kind = "fusion_input"
+preset = "review"
+
+[[utilities]]
+id = "speaker"
+kind = "fusion_panel"
+preset = "review"
+seat = "expert"
+instructions = "Answer the question."
+
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = "review"
+instructions = "Assess the answer."
+
+[[utilities]]
+id = "output"
+kind = "fusion_output"
+preset = "review"
+
+[[cables]]
+id = "notify"
+from = "fusion:review.out.all"
+to = "keeper:reader.in.inbox"
+|} in
+  let patch =
+    match Patchbay_toml.parse_toml ~id:"local" toml with
+    | Ok patch -> patch
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+  in
+  let here = R.can_ring ~installed (R.In_patch { patch; others = [] }) in
+  let beside = R.can_ring ~installed (R.In_patch { patch = rack_doc; others = [patch] }) in
+  let outside = R.can_ring ~installed R.Outside_patch in
+  List.iter
+    (fun port ->
+      let output = jack (FC.Mod_fusion (slug "review")) port in
+      let label where = FC.out_jack_to_string output ^ " " ^ where in
+      Alcotest.(check bool) (label "in its own patch") true (here output);
+      Alcotest.(check bool) (label "in a neighboring patch") false (beside output);
+      Alcotest.(check bool) (label "outside a patch") false (outside output);
+      Alcotest.(check bool) (label "under another name") false
+        (here (jack (FC.Mod_fusion (slug "other")) port)))
+    [ FC.Out_fusion_settled; FC.Out_fusion_degraded; FC.Out_all ]
+
 (* A jack no patch holds yet is offered as the add-on and the grammar
    allow: no cable asks for an action there, so any action of an add-on that
    acts may complete, and no utility is declared. *)
@@ -740,6 +793,8 @@ let () =
           Alcotest.test_case "every kind of port has its sample" `Quick
             test_every_kind_has_its_sample;
           Alcotest.test_case "each row answers" `Quick test_each_row_answers;
+          Alcotest.test_case "only the declaring patch offers panel outputs" `Quick
+            test_panel_scope;
           Alcotest.test_case "a jack outside a patch" `Quick test_outside_a_patch;
           Alcotest.test_case "every jack the engine rings can ring" `Quick
             test_every_jack_the_engine_rings_can_ring;

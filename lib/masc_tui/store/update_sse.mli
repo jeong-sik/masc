@@ -28,7 +28,6 @@ val apply_chat_stream_chunk :
   Model.t * Cmd.t list
 
 val apply_chat_stream_decode_warning :
-  now:Clock.Mono.t ->
   keeper:string ->
   request_id:string ->
   reason:string ->

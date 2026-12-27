@@ -218,7 +218,8 @@ type t =
           (** The digest of the run's stored evidence file. *)
     }
       (** From [fusion:<preset>], with one [fusion_run] pointer: the run's
-          id at the digest of its evidence. It names nobody who made it. *)
+          id at the digest of its evidence. The host supplies the receipt's
+          patch id to {!Patchbay_engine.step_panel_end}. *)
   | Walk_finished of {
       key : Patch_walk_key.t;
       subject_key : string;

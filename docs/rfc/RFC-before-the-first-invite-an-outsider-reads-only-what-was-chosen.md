@@ -128,7 +128,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
   - `.masc` 나 `.env` 로 시작하는 것
   - 이름에 `credentials` 가 든 것
 - 내용 검색은 git 으로 찾은 줄마다 같은 규칙으로 파일을 다시 검증하고, 읽을 수 있는 것만 돌려준다(`workspace_search`, 소스).
-- `git/diff` 는 내용 검색과 달리 파일마다 검사하지 않는다. 디렉터리 경로도 받고, 규칙은 요청한 경로의 조각만 본다. 결과에는 파일 이름이 없고 바뀐 줄만 이어서 나온다(`Git_unified_diff.parse` 가 파일 머리를 건너뛴다). git 에 올라간 `credentials*` 파일의 바뀐 줄이 diff 로 나올 수 있다(소스, 실행하지 않았다).
+- `git/diff` 는 파일 하나의 바뀐 줄만 돌려준다. git 이 먼저 적는 「바뀐 파일 목록」에 요청한 파일 말고 다른 것이 있으면 400 `Invalid path` 로 거절한다. 그래서 폴더 경로로는 그 아래 `credentials*` 의 줄을 볼 수 없다. 경로에 든 `*` 같은 글자는 글자 그대로 읽는다(`Git_unified_diff.patch_of_file`, 소스).
 - 이 규칙은 「비밀 이름 거부 목록」이다. 「보여도 되는 곳 허용 목록」이 아니다. 이름이 비밀처럼 보이지 않는 개인 기록은 막지 않는다.
 - 실측: 운영 서버와 같은 0.83.26 빌드로 임시 폴더에 scratch 서버를 띄웠다(`--port 18950`, 운영 서버는 건드리지 않았다). 폴더에 `memory/private.md`, `docs/public.md`, `.env` 를 두고, 서버를 멈춘 사이에 Service 자격을 발급해서(`masc auth service-credential issue`) 그 자격으로 불렀다.
   - 200: `workspace/file?path=memory/private.md` 가 파일 내용을 돌려줬다. `workspace/search`, `workspace/tree`, `git/log`, `git/branches`, `git/diff` 도 200 이었다.
@@ -219,9 +219,9 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
     - 시작하는 함수(`start_memory_writers`)가 색인 동기화도 건다(`lib/server/server_runtime_bootstrap.ml`, `lib/world_memory/world_memory_curator.ml`, 소스).
     - 동기화가 폴더를 만들고 DB 를 열면 저장소 파일이 생긴다. 폴더나 DB 를 여는 데서 실패하면 파일이 생기지 않는다(`open_db`, `lib/world_memory/world_memory_store.ml`, 소스). scratch 서버에서는 `started_at` 4초 뒤에 파일이 생겼다(실측, §1.7).
     - Keeper 도구 `keeper_workspace_memory_read`(`CanReadState`)는 그 저장소가 있으면 그 저장소를 읽고, 없을 때만 원장을 읽는다(`lib/keeper/keeper_workspace_memory_read.ml`, 소스). 이름이 `keeper:`·`private:` 으로 시작하는 scope 는 거른다(`lib/world_memory/world_memory_types.ml`, 소스).
-  - `/mcp` 로 지금 닿는 길도 있다. MCP resource `masc://world-memory/` 아래 `claims`·`digest`·`index` 와 사실 하나를 읽는 `fact` 는 역할을 묻지 않아서 인증된 호출자가 통과한다. 변경 이력(`log`)만 Admin 이 필요하다. 비공개 scope 는 그 Keeper 에 `Private_read` 를 할 수 있는 호출자에게만 보이고, `log` 도 그런 사실의 변경을 뺀다(`reads_scope`, `reads_change`, `lib/mcp_server_eio_resource.ml`, 소스). Service 자격으로 scratch 서버에서 쟀다(§1.7).
+  - `/mcp` 로 지금 닿는 길도 있다. MCP resource `masc://world-memory/` 아래 `claims`·`digest`·`index` 와 사실 하나를 읽는 `fact` 는 역할을 묻지 않아서 인증된 호출자가 통과한다. 변경 이력(`log`)만 Admin 이 필요하다. 내용은 호출자마다 다르다. 사실은 그것을 낸 Keeper 를 모두 `Private_read` 로 읽는 호출자에게만 나가고, `log` 도 그런 사실의 변경만 싣는다. `digest` 는 그 호출자가 읽는 사실로 만든다(`World_memory_types.fact_readable`, `World_memory_store.digest_for_reader`, 소스). Service 자격으로 scratch 서버에서 쟀다(§1.7).
     - `claims` 는 저장소 파일이 있을 때만 저장소를 읽는다(`World_memory_store.exists`). 파일이 없으면 원장을 읽는다(`read_world_memory_claims_json`, 소스). `digest`·`index`·`fact` 에는 원장으로 내려가는 길이 없다(소스).
-    - 원장을 읽을 때 `Worker` 는 모든 claim 글, 충돌 설명, 뒷받침한 Keeper 이름(`supporting_keepers`)을 거르지 않고 받는다. 사실 참조(`members`)만 호출자가 `Private_read` 를 할 수 있는 Keeper 의 것으로 걸러진다(`reads_fact_ref`, 소스).
+    - 원장에서도 읽을 수 없는 Keeper의 사실이 하나라도 있는 claim과 충돌은 빠진다(`Workspace_memory_ledger.for_reader`, 소스). World Memory 저장소가 없으면 `briefing`의 상태는 `pending`이다.
     - 저장소 파일은 처음으로 쓰는 쪽이 DB 를 열 때까지 없다. 부팅 때는 색인 동기화가 먼저 쓴다. 읽는 쪽(`digest`·`index`·`fact`, `claims` 의 저장소 쪽)은 `create_if_missing:false` 라서 읽기만으로는 파일이 생기지 않는다(`lib/world_memory/world_memory_store.ml`, 소스). 폴더나 DB 를 여는 데서 계속 실패해도 없다. scratch 서버는 listen(15:47:58)한 뒤 11초 동안 파일이 없었고 15:48:09 에 생겼다. 쟀을 때 `claims` 응답의 `backend` 는 `sqlite_wal_mvcc` 라서 저장소 쪽을 읽었다(실측). 원장 쪽으로 내려가는 응답은 재지 않았다.
   - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 운영 서버의 resource 가 돌려주는 내용(scratch 는 비어 있었다), 운영 서버에 World Memory 저장소 파일이 있는지(없으면 `claims` 가 원장을 읽는다), `/mcp` 의 하위 경로(`/mcp/operator`·`/mcp/managed`·`/mcp/play`)에서 부른 도구와 resource(`/mcp` 만 불렀다).
 

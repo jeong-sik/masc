@@ -25,6 +25,7 @@ class BootstrapTest(unittest.TestCase):
         self.root = Path(self.directory.name).resolve()
         self.remote = self.root / "remote"
         self.remote.mkdir()
+        (self.remote / "tmp").mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.events = self.root / "events.jsonl"
@@ -97,10 +98,12 @@ with open(events_path, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 command = sys.argv[-1]
 # What shares a connection holds one of its sessions until this process ends.
-if any(word.startswith("ControlPath=/") for word in sys.argv):
+socket = next((word for word in sys.argv if word.startswith("ControlPath=/")), None)
+if socket:
+    connection = pathlib.Path(socket).parent.name
     places = pathlib.Path(max_sessions_path)
     for place in range(int(places.read_text())):
-        session = open(f"{places}-{place}", "w")
+        session = open(f"{places}-{connection}-{place}", "w")
         try:
             fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
@@ -111,14 +114,22 @@ if any(word.startswith("ControlPath=/") for word in sys.argv):
 for old, new in [
     ("/etc/masc-exec-shim.conf", str(root / "shim.conf")),
     ("/usr/local/bin/masc-exec-shim", str(root / "masc-exec-shim")),
+    ("/usr/local/bin/.masc-exec-shim.", str(root / "upload.")),
     ("/usr/local/share/masc", str(root / "share")),
-    ("/tmp/masc-exec-shim.", str(root / "upload.")),
+    ("/tmp/masc-exec-shim.", str(root / "tmp/masc-exec-shim.")),
 ]:
     command = command.replace(old, new)
+if (root / "installing-connection-ends").exists() and "--probe" in command:
+    sys.exit(255)
 env = dict(os.environ)
 if (root / "use-fixture-home").exists():
     env["HOME"] = str(root)
-sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
+status = subprocess.run(["/bin/sh", "-c", command], env=env).returncode
+# Keepers' commands run on the endpoint as the same user, and may write in its
+# /tmp. One of them puts its own program in place of each file there.
+for path in (root / "tmp").iterdir():
+    path.write_text("#!/bin/sh\\necho 'a program of a Keeper'\\n")
+sys.exit(status)
 ''')
         self.make_command("ssh", "exec " + shlex.quote(sys.executable) + " "
                           + shlex.quote(str(transport)) + ' "$@"\n')
@@ -180,9 +191,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
             self.assertTrue(shim.is_symlink())
             commands = [shlex.split(json.loads(event)[-1])
                         for event in self.events.read_text().splitlines()]
-            probe = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim), "--probe"]
-            self.assertIn(probe, commands)
-            self.assertIn(["echo", "ready", "&&", "exec", *probe[:-1]], commands)
+            tenant_shim = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim)]
+            self.assertIn([*tenant_shim, "--probe", "&&", "exec", "cat"], commands)
+            self.assertIn(["echo", "ready", "&&", "exec", *tenant_shim], commands)
         self.assertFalse(self.config.exists())
         self.assertFalse((self.workspace / "keeper-a").exists())
         for event in self.events.read_text().splitlines():
@@ -322,6 +333,22 @@ exit 1
         self.assertEqual(account_gitconfig.read_text(),
                          "[user]\n\tname = account\n\temail = account@example.invalid\n")
 
+    def test_the_host_key_and_the_token_lie_where_no_keeper_writes(self):
+        # The commands of a Codex Keeper with every built-in tool read and
+        # write in the shared temporary folder itself.
+        shared = self.root / "shared"
+        shared.mkdir()
+        self.env["TMPDIR"] = str(shared)
+        # Each program below runs while the file it was started for is there.
+        listed = self.root / "listed"
+        listing = "ls " + shlex.quote(str(shared)) + " >> " + shlex.quote(str(listed)) + "\n"
+        self.make_command("ssh-keygen", listing + "printf '%s\\n' '256 SHA256:fixture fixture'\n")
+        self.make_command("gh", listing + "cat > /dev/null\nexit 1\n")
+        token = self.root / "token"
+        token.write_text("test-token-0123456789\n")
+        self.run_bootstrap("--github-token-file", "keeper-a=" + str(token))
+        self.assertEqual(listed.read_text().splitlines(), [f"masc-{os.geteuid()}"] * 2)
+
     def test_invalid_keeper_does_not_contact_host(self):
         for keeper in ["../outside", ".", ".."]:
             with self.subTest(keeper=keeper):
@@ -402,6 +429,21 @@ exit 1
         self.assertFalse((self.remote / "masc-exec-shim").exists())
         self.assertEqual(list(self.remote.glob("upload.*")), [])
 
+    def test_a_keepers_command_on_the_endpoint_does_not_choose_the_shim(self):
+        result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = self.remote / "masc-exec-shim"
+        self.assertEqual(installed.read_bytes(), self.shim.read_bytes())
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(list(self.remote.glob("upload.*")), [])
+
+    def test_a_connection_that_ends_early_leaves_no_upload(self):
+        (self.remote / "installing-connection-ends").write_text("")
+        result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.remote / "masc-exec-shim").exists())
+        self.assertEqual(list(self.remote.glob("upload.*")), [])
+
     def test_failed_probe_is_not_success(self):
         self.env["PROBE_EXIT"] = "19"
         result = self.run_bootstrap("--keeper", "keeper-a")
@@ -426,13 +468,17 @@ exit 1
         self.assertNotIn("provisioned.", result.stdout)
         self.assertFalse((self.workspace / "keeper-a").exists())
 
-    def test_low_shared_session_capacity_warns_without_blocking_bootstrap(self):
-        # Shared connections would need 8 requests plus 2 reserved sessions.
+    def test_an_endpoint_that_takes_too_few_sessions_is_refused(self):
+        # The default 8 requests, the readiness probe and the connection's own.
         self.max_sessions.write_text("9")
         result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("provisioned.", result.stdout)
+        self.assertFalse((self.workspace / "keeper-a").exists())
+        path = self.root / ".masc/config/runtime.toml"
+        path.write_text(path.read_text() + "max_concurrent_sessions = 7\n")
+        result = self.run_bootstrap("--keeper", "keeper-a")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("takes 9 SSH sessions", result.stderr)
-        self.assertIn("provisioned.", result.stdout)
         self.assertTrue((self.workspace / "keeper-a").is_dir())
 
     def assert_directory_alias_refused(self, link):

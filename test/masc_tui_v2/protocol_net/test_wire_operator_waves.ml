@@ -753,10 +753,10 @@ let test_wave4_layer3_wire_codecs () =
   in
   Alcotest.(check int) "prompts count" 1 (List.length prompts.prompts);
   Alcotest.(check bool) "prompt has_override" true (List.hd prompts.prompts).has_override;
-  Alcotest.(check (pair string string)) "enum values read as the words the TUI shows"
-    ("primary", "override")
-    ( (List.hd prompts.prompts).operator_surface
-    , (List.hd prompts.prompts).source );
+  Alcotest.(check string) "prompt operator surface" "primary"
+    (List.hd prompts.prompts).operator_surface;
+  Alcotest.(check bool) "prompt source" true
+    ((List.hd prompts.prompts).source = Prompts_graphql_t.OVERRIDE);
   Alcotest.(check (list (pair string int))) "held back overrides"
     [ ("keeper.old", 12) ]
     (List.map

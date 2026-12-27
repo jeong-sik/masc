@@ -1732,10 +1732,10 @@ let test_uploads_resolve_at_the_keeper_boundary () =
         uploaded := List.map (fun file -> Rest.upload_filename file, Rest.upload_media_type file)
           (first :: rest);
         Ok ())
-      [ reply_started; attach Attachment_user incoming; attach Attachment_tool capture
+      [ reply_started; attach Attachment_user incoming; attach (Attachment_tool None) capture
       ; attach Attachment_assistant incoming; attach Attachment_assistant image
       ; E.Image_block { url = Attachment_store.url_of_id image; caption = Some "chart" }
-      ; attach Attachment_tool clip
+      ; attach (Attachment_tool None) clip
       ; E.Audio_block { token = clip; mime = "audio/mpeg"; message_text = "voice"; duration_sec = None }
       ; E.Agent_core_media_delta
           { index = 1; media_type = "text/plain"; media_ref = Attachment_store.url_of_id doc
@@ -1773,7 +1773,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   check_single_ok "a Markdown reference never authorizes reading a local file"
     (no_upload ~expected:[quoted] [reply_details quoted]);
   let remote = E.Image_block { url = "https://example.com/retired.png"; caption = None } in
-  let pending = [attach Attachment_tool image; delta; remote] in
+  let pending = [attach (Attachment_tool None) image; delta; remote] in
   List.iter (fun terminal ->
     check_single_ok "no rich result escapes an abandoned or externally delivered attempt"
       (no_upload ~expected:[] (pending @ terminal)))
@@ -1786,7 +1786,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   let approval = status Masc.Keeper_chat_blocks.Awaiting_gate_approval in
   let waiting = reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" in
   check_single_ok "private captures and incoming files are never announced"
-    (no_upload ~expected:[approval] [attach Attachment_user incoming; attach Attachment_tool capture; waiting]);
+    (no_upload ~expected:[approval] [attach Attachment_user incoming; attach (Attachment_tool None) capture; waiting]);
   let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
   check_single_ok "a discarded attempt cannot affect the next approval"
     (no_upload ~expected:[approval] (pending @ [restart; waiting]));
@@ -1824,7 +1824,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
           if List.length !posts = 1 || notice_delivered then Ok ()
           else Error (Rest.Network "notice failed"))
         ~send_files:(fun ~reply_to_message_id:_ ~files:_ -> incr uploads; Error lost)
-        [reply_started; attach Attachment_tool image; reply_details "Here."; reply_finished]
+        [reply_started; attach (Attachment_tool None) image; reply_details "Here."; reply_finished]
     in
     check int "never retry a share after a lost response" 1 !uploads;
     check (list string) "tell only what is known, once"
@@ -1845,7 +1845,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     groups := (report.required, report.count, report.status) :: !groups in
   let image_block = E.Image_block { url = base_url ^ local_url; caption = None } in
   ignore (no_upload ~on_upload ~expected:["파일 2개를 읽지 못해 올리지 못했습니다."]
-    [attach Attachment_tool image; delta; image_block; missing_voice; missing_voice; media_only]);
+    [attach (Attachment_tool None) image; delta; image_block; missing_voice; missing_voice; media_only]);
   check bool "two missing files despite five events" true
     (!groups = [true, 1, Connector_laws.Unshared; true, 1, Unshared]);
   let unread = "파일 1개를 읽지 못해 올리지 못했습니다." in
@@ -1870,7 +1870,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
       check (list (pair bool bool)) "only a delivered body has an answer receipt"
         [body, body] !receipts)
       [media_only, [unread], false; reply_details "Here.", ["Here."; unread], true])
-    [attach Attachment_tool image; delta; missing_voice]
+    [attach (Attachment_tool None) image; delta; missing_voice]
 ;;
 
 let limited_for retry_after_sec =
@@ -3263,6 +3263,43 @@ let test_review_link_and_image () =
   | _ -> fail "expected the link and image to be reviewed in one draft"
 ;;
 
+let test_retry_keeps_review_references () =
+  let module E = Masc.Keeper_chat_events in
+  let digest = String.make 64 'a' in
+  let input = E.Attachment_emitted
+    { attachment_id = Attachment_store.id_prefix ^ digest; role = Attachment_user
+    ; tool_call_id = None; caption = None }
+  in
+  let attempt index =
+    E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some index }
+  in
+  let previous = "https://files.example.org/public-chart.png" in
+  let media_ref = "https://files.example.org/earlier-figure.png" in
+  let generated media_ref = E.Agent_core_media_delta
+    { index = 0; media_type = "image/png"; media_ref
+    ; source_type = Agent_core.Types.Base64_kind
+    ; response = { response_generation = 1; response_scope = 0 } }
+  in
+  let _, reviews, sent, _ =
+    run_reviewed (fun ~draft:_ -> Error "held")
+      [ E.Run_started { run_id = "earlier"; thread_id = "thread-post" }
+      ; generated previous; reply_started; input; attempt 1
+      ; generated media_ref; reviewed_link "old note"; attempt 2
+      ; reply_details ("Revised report " ^ digest ^ " and " ^ media_ref ^ " vs " ^ previous)
+      ; reply_finished ]
+  in
+  check (list string) "a refusal sends just the notice" [not_sent] sent;
+  match reviews with
+  | [draft, []] ->
+    check bool "the current words remain" true (contains draft "Revised report");
+    check bool "a previous run cannot mask a public link in this draft" true
+      (contains draft previous);
+    check bool "input stays private from before the first attempt" false (contains draft digest);
+    check bool "an earlier output stays private" false (contains draft "earlier-figure");
+    check bool "the old payload is gone" false (contains draft "old note")
+  | _ -> fail "expected one review of the new answer before any request"
+;;
+
 let test_review_masks_confidential_text () =
   let module E = Masc.Keeper_chat_events in
   let id = Attachment_store.id_prefix ^ String.make 64 'd' in
@@ -3387,6 +3424,8 @@ let () =
         ; test_case "one review of files before sending to the same installation" `Quick test_review_freezes_the_selected_files
         ; test_case "show public destinations" `Quick test_review_link_and_image
         ; test_case "omit private values" `Quick test_review_masks_confidential_text
+        ; test_case "a retry keeps private references and drops the old delivery" `Quick
+            test_retry_keeps_review_references
         ] )
     ; ( "streaming-redaction"
       , [ test_case "holds back trailing token" `Quick

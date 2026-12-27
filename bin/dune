@@ -4,13 +4,14 @@
 (executable
  (name main_eio)
  (modules main_eio
-   masc_cli_account_login masc_cli_auth masc_cli_browser_lane_setup masc_cli_build_commit
+   masc_cli_account_login masc_cli_auth masc_cli_auth_recovery
+   masc_cli_browser_lane_setup masc_cli_build_commit
    masc_cli_carried_addon_setup masc_cli_checkpoint_inspect masc_cli_client_path
    masc_cli_config_set masc_cli_dashboard masc_cli_docker_session masc_cli_doctor
    masc_cli_document_renderer_setup masc_cli_fork_inspect masc_cli_identity masc_cli_init
    masc_cli_inspect_file masc_cli_keeper_create_cmd masc_cli_keeper_files
-   masc_cli_keeper_github masc_cli_login masc_cli_models masc_cli_onboarding
-   masc_cli_owner_upgrade masc_cli_prerequisites masc_cli_restart
+   masc_cli_keeper_github masc_cli_local_key masc_cli_login masc_cli_models
+   masc_cli_onboarding masc_cli_owner_upgrade masc_cli_pat masc_cli_prerequisites masc_cli_restart
    masc_cli_runtime_config_remote masc_cli_runtime_sample masc_cli_runtime_serving_context
    masc_cli_runtime_verify masc_cli_sandbox_host masc_cli_sandbox_image
    masc_cli_schedule_prune masc_cli_setup masc_cli_setup_cmd masc_cli_start masc_cli_stop
@@ -45,6 +46,7 @@
   masc.auth
   masc.dashboard_link
   masc.http_client
+  masc.json_field
   masc_cli_keeper_create
    masc.agent_core.digest
   masc.cli_editor
@@ -209,7 +211,7 @@
  (modules masc_exec_ssh_bootstrap)
  (public_name masc-exec-ssh-bootstrap)
  (package masc)
- (libraries masc masc.config masc.keeper_registry masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process fs_compat exec_shim cmdliner unix eio eio_main))
+ (libraries masc masc.config masc.keeper_registry masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process masc_eio_context fs_compat exec_shim cmdliner unix eio eio_main))
 
 ;; Capability probe runner.  Answers "can runtime R reach tool T"
 ;; without writing to the keeper's chat, checkpoint, or memory, which is what
@@ -223,6 +225,7 @@
   masc
   masc.masc_process
   masc.config
+  masc.config_dir_resolver
   masc.prompt_registry
   masc.server
   masc.runtime
@@ -255,6 +258,7 @@
  (libraries
   masc
   masc.config
+  masc.config_dir_resolver
   masc.fs_compat
   masc.masc_process
   masc.prompt_registry
@@ -287,7 +291,6 @@
   masc.masc_schedule
   masc.masc_tool_blob_store
   masc.multimodal
-  masc.fusion_core
   masc.run_registry_core
   masc.masc_types
   masc.masc_core

@@ -126,13 +126,18 @@ module Store_path : sig
   val equal : t -> t -> bool
 end
 
-(** The default external store path for this installation:
-    [<config dir>/authz-stores/authz-hw-<16 hex>.jsonl], where [<16 hex>] is
-    the SHA-256 prefix of the canonical base path. [Authz_bootstrap.prepare]
-    validates that the path lies strictly outside [base_path] (so a workspace
-    whose [base_path] contains [config_dir], such as [$HOME], fails closed with
-    [Inside_base_path]). *)
-val default_external_store_path : t -> (Store_path.t, Store_path.problem) result
+(** A path for an external store that is not there yet:
+    [<config dir>/authz-stores/authz-hw-<16 hex>-<32 hex>.jsonl]. The first
+    hex is the one of the install record, so [scripts/install.sh] finds the
+    stores that were made for a base path when it purges the workspace. The
+    second is random and each call draws it again, so a store that an earlier
+    installation of the same base path left is not in the way of a new one.
+    Which store belongs to a log is never read from the name: the install
+    record names it.
+    [Authz_bootstrap] checks that the path lies outside [base_path], so a
+    workspace whose [base_path] contains [config_dir], such as [$HOME], fails
+    with [Inside_base_path]. *)
+val new_external_store_path : t -> (Store_path.t, Store_path.problem) result
 
 type corruption =
   | Not_json
@@ -157,21 +162,58 @@ type read_error =
   | Under_longer_name of
       { path : string
       ; base_path : string
-      ; new_path : string
       ; new_base_path : string
       }
       (** The base path has no record of its own, and [path] is the file for
           [base_path], the longer name macOS has for the same folder
           ({!Workspace_root.data_volume_name}). masc went by that name when a
-          workspace was given by it, so the workspace is set up. The record is
-          right again once its base path is [new_base_path] and its file is
-          [new_path]. *)
+          workspace was given by it, so the workspace is set up.
+          {!Authz_recovery_files.recover} writes the record of [new_base_path],
+          the name masc goes by. *)
 
 (** The path of the external store the record names, or [None] when there is
     no record. *)
 val read : located -> (Store_path.t option, read_error) result
 
 val read_error_to_string : read_error -> string
+
+(** The places of the external stores that this computer may have. *)
+type known =
+  { stores : Store_path.t list
+        (** What the install records of the config directory name, whatever base
+            path each was written for, and then the [.jsonl] files in the
+            directory of {!new_external_store_path}. Each once. A record can name
+            a file that is not there. *)
+  ; unread : read_error list
+        (** The records and the paths that could not be read. *)
+  }
+
+(** Reads the names and the records of the config directory. [Error] is a config
+    directory that fails the test of {!read}, or a directory that cannot be
+    listed. *)
+val known_stores : t -> (known, read_error) result
+
+(** The file of the install record of another base path that names this store,
+    or [None] when every other record names another one. Two records name one
+    store when an owner moved a folder and wrote the record of the new path by
+    hand. A record that does not read may name it too, so it is an [Error]. *)
+val other_record : t -> Store_path.t -> (string option, read_error) result
+
+type forget_error = Not_removed of
+  { path : string
+  ; detail : string
+  }
+
+(** Removes the install record of this base path, whatever it holds, and the
+    one of its longer macOS name ({!Under_longer_name}). [Ok] too when there is
+    none. The external store that it named stays, and nothing names it any more.
+    The removal is not synced: a power cut can bring the record back, and the
+    caller asks again then. A config directory that fails the test of {!read} is
+    an [Error] and nothing is removed: the next start refuses it whether the
+    record is there or not. *)
+val forget : t -> (unit, forget_error) result
+
+val forget_error_to_string : forget_error -> string
 
 type write_error =
   | No_config_dir_to_write
@@ -196,8 +238,10 @@ type write_error =
 
 (** Writes the record for [external_store] over any record
     the base path has, whatever that record holds. The module does not look at
-    the external store. The caller keeps the rule of the design: it never
-    overwrites a record whose external store already exists. *)
+    the external store. The caller keeps the rule of the design: a first start
+    never overwrites a record whose external store already exists.
+    {!Authz_recovery_files.recover} does, with a store that agrees with the
+    log. *)
 val write : located -> external_store:Store_path.t -> (unit, write_error) result
 
 val write_error_to_string : write_error -> string

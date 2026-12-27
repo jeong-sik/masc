@@ -235,6 +235,29 @@ jobs:
           docker builder prune --all --force
           df -h /
 
+      # The path and the key prefix are the ones main-minimal-build.yml saves
+      # under. That build links the operator executables, so its entry holds
+      # the native objects of the libraries the selected suites link. Without
+      # it a single suite that links masc compiled for four to five minutes
+      # before it ran. The full run builds with coverage and starts clean.
+      # Restore only: pr-type-check.yml says why a pull request saves none.
+      - name: Dune build cache location
+        id: dune-cache
+        if: inputs.suite != ''
+        run: |
+          echo "DUNE_CACHE=enabled" >> "$GITHUB_ENV"
+          echo "DUNE_CACHE_ROOT=$RUNNER_TEMP/masc-dune-cache" >> "$GITHUB_ENV"
+          echo "prefix=main-dune-v2-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse Dune build artifacts from main
+        if: inputs.suite != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/masc-dune-cache
+          key: ${{ steps.dune-cache.outputs.prefix }}-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: |
+            ${{ steps.dune-cache.outputs.prefix }}-
+
       - name: Test
         id: tests
         env:

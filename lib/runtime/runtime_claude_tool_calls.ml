@@ -150,7 +150,6 @@ type control_phase =
   | Turn_admitted of turn_tools
 
 let send_control_response
-      io
       ~control_phase
       ~stage
       ~tool_effect_attempted
@@ -254,7 +253,6 @@ let send_mcp_answer io ~control_phase ~request_id (dispatch : Runtime_official_c
     | None -> `Assoc []
   in
   send_control_response
-    io
     ~control_phase
     ~stage:"control success response"
     ~tool_effect_attempted:dispatch.tool_called
@@ -442,7 +440,6 @@ let handle_control_request
       let detail = Printf.sprintf "unknown SDK MCP server %S" server_name in
       let* () =
         send_control_response
-          io
           ~control_phase
           ~stage:"control error response"
           ~tool_effect_attempted:false
@@ -490,7 +487,6 @@ let handle_control_request
   | unsupported ->
     let* () =
       send_control_response
-        io
         ~control_phase
         ~stage:"control error response"
         ~tool_effect_attempted:false

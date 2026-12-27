@@ -102,7 +102,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
             else String.concat ", " p.template_variables
           in
           push_kv ~prefix:"Key: "
-            (Printf.sprintf "%s · Source: %s%s" p.key p.source
+            (Printf.sprintf "%s · Source: %s%s" p.key
+               (Wire_prompts.prompt_source_text p.source)
                (if p.override_default_moved then " [DEFAULT MOVED]" else ""));
           push_kv ~prefix:"Category: "
             (Printf.sprintf "%s · Surface: %s · Vars: %s" p.category

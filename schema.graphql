@@ -1245,6 +1245,11 @@ type DashboardShell {
   groups: [DashboardShellGroup!]!
 }
 
+type DashboardShellAssigneeTasks {
+  assigneeName: String!
+  done24h: Int!
+}
+
 type DashboardShellCounts {
   agents: Int!
   tasks: Int
@@ -1298,6 +1303,7 @@ type DashboardShellPaths {
 
 type DashboardShellScorecard {
   tasksDone24h: Int
+  tasksDone24hByAssignee: [DashboardShellAssigneeTasks!]
   tasksDoneTotal: Int
   tasksInProgress: Int
   tasksClaimed: Int
@@ -5120,7 +5126,6 @@ type ModelOrder {
   steps: [ModelStep!]!
   answersNow: ModelPosition
   resumesAt: Float
-  fusionSeats: [String!]!
   goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }
@@ -5383,6 +5388,13 @@ type PatchbayCablePassageLine {
   undelivered: PatchbayUndeliveredReason
   refusalDetail: String
   inQueue: Boolean
+  eventRef: String!
+  turnOpenedAt: Float
+  turnClosedAt: Float
+  turnCallsUntil: Float
+  turnRef: String
+  turnOutcome: KeeperTurnOutcome
+  turnLogUnreadable: Boolean!
 }
 
 type PatchbayCablePassageLines {
@@ -5415,7 +5427,7 @@ type PatchbayCheckRun {
   keeper: String!
   task: String!
   runner: String!
-  artifacts: [String!]!
+  artifacts: [String!]
   startedAt: Float!
   timeoutSec: Int!
   status: PatchbayCheckRunStatus!
@@ -5431,7 +5443,7 @@ type PatchbayCheckRunEnded {
   ending: PatchbayCheckRunEnding!
   failedSteps: [String!]!
   progress: PatchbayCheckRunProgress
-  sentence: String!
+  sentence: String
 }
 
 enum PatchbayCheckRunEnding {
@@ -5671,6 +5683,15 @@ enum PatchbayMemberStatus {
   IDLE
   BUSY
   STOPPED
+}
+
+type PatchbayModelSeat {
+  order: String
+  instructions: String!
+  webTools: Boolean!
+  maxOutputTokens: Int
+  timeoutS: Float
+  minAnswered: Int
 }
 
 enum PatchbayModuleKind {
@@ -5954,6 +5975,7 @@ type PatchbayUtility {
   kind: PatchbayUtilityKind!
   fusionPreset: String
   fusionMember: String
+  modelSeat: PatchbayModelSeat
   gate: String
   branches: [PatchbaySwitchBranch!]!
 }
@@ -6647,7 +6669,7 @@ type Query {
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
-  patchbayCablePassages(cableId: String!, fromJack: String!, limit: Int!, patchId: String!, toJack: String!): PatchbayCablePassageLinesResult!
+  patchbayCablePassages(cableId: String!, fromJack: String!, limit: Int!, patchId: String!, readTurns: Boolean, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell: DashboardShell!
@@ -8027,6 +8049,7 @@ type Task implements Node {
   lastTransitionAt: String!
   goalId: String
   lifecycle: TaskLifecycle!
+  contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
   flawRejections: [TaskFlawRejection!]!
@@ -8062,6 +8085,11 @@ type TaskClaimed {
   assignee: Keeper
   assigneeName: String!
   claimedAt: String!
+}
+
+type TaskContract {
+  completionContract: [String!]!
+  requiredEvidence: [String!]!
 }
 
 enum TaskDeletionCleanupState {
@@ -8144,11 +8172,13 @@ type TaskInProgress {
 type TaskInspectionArchive {
   taskId: String!
   task: Task!
+  runPlan(revision: String): TaskPlanResult!
 }
 
 type TaskInspectionBacklog {
   taskId: String!
   task: Task!
+  runPlan(revision: String): TaskPlanResult!
 }
 
 type TaskInspectionDeletionRecorded {
@@ -8214,6 +8244,31 @@ enum TaskLoopWindow {
   DAY
   WEEK
   MONTH
+}
+
+type TaskPlanNotStarted {
+  taskId: String!
+}
+
+enum TaskPlanProblem {
+  INVALID_REVISION
+  REVISION_NOT_FOUND
+  UNREADABLE
+}
+
+union TaskPlanResult = TaskPlanNotStarted | TaskPlanRevision | TaskPlanUnavailable
+
+type TaskPlanRevision {
+  taskId: String!
+  revision: String!
+  previousRevision: String
+  updatedAt: String!
+  plan: String!
+}
+
+type TaskPlanUnavailable {
+  taskId: String!
+  reason: TaskPlanProblem!
 }
 
 enum TaskRejectionDelivery {
@@ -8754,9 +8809,9 @@ enum VerificationToolDisposition {
 
 type VerificationToolObservation {
   toolName: String!
-  inputJson: String!
+  inputJson: String
   disposition: VerificationToolDisposition!
-  outputExcerpt: String!
+  outputExcerpt: String
   outputTruncated: Boolean!
   durationMs: Float!
   finishedAt: Float!

@@ -6,6 +6,7 @@ import { shifted } from './note-edits.mjs'
 
 const constrain = (value, low, high) => Math.max(low, Math.min(value, high))
 const dragDistance = 5
+const numberShifts = { '+': 1, '-': -1, '[': -12, ']': 12 }
 const openString = (instrument, string) => instrument.tuning[string - 1] + instrument.capo
 const pitchOn = (instrument, string, fret) => openString(instrument, string) + fret
 const firstString = (instrument, pitch) => instrument.tuning.findIndex((_, i) => fretAt(instrument, i + 1, pitch) !== null) + 1
@@ -19,6 +20,7 @@ export function scorePoint(page, step, x, y) {
   const snap = constrain(Math.round((time - startTick) / step), 0, Math.ceil((endTick - startTick) / step) - 1)
   const tick = startTick + snap * step
   if (y < row.top + 20 || x < bar.left + bar.signature) return { bar, row, tick: startTick, time, part: 'ruler' }
+  if (page.compact) return { bar, row, tick, time, part: page.compact.part }
   if (page.tab && (!page.staff || y >= row.tabTop - stringSpace)) {
     const index = Math.round((constrain(y, row.tabTop, row.tabBottom) - row.tabTop) / stringSpace)
     return { bar, row, tick, time, part: 'tab', string: index + 1 }
@@ -52,7 +54,6 @@ export function scoreSurface(host, actions) {
   host.tabIndex = 0
   host.setAttribute('role', 'application')
   host.setAttribute('aria-label', '악보 편집')
-  host.setAttribute('aria-description', '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter로 입력합니다. 마디는 드래그로 고릅니다.')
   const lifetime = new AbortController()
   const on = (name, handler) => host.addEventListener(name, handler, { signal: lifetime.signal })
   let page, state, drawing, drag, typed, click, width, activePart, playhead
@@ -65,7 +66,7 @@ export function scoreSurface(host, actions) {
   function cursor() {
     const note = lead() ?? state.entry
     if (note) return note
-    const pitch = page.clef.drum ? 38 : page.tab ? openString(state.instrument, 1) : 60
+    const pitch = page.clef.drum ? 38 : page.tab ? openString(state.instrument, 1) : page.compact?.keyAt?.(playhead)?.center ?? 60
     return { tick: playhead, pitch }
   }
   function point(event) {
@@ -84,7 +85,7 @@ export function scoreSurface(host, actions) {
       // On a short screen the complete system may not fit. Stay on the
       // chosen staff when the player or the insertion point changes rows.
       const tab = activePart === 'tab' && page.tab
-      const y = scale * (tab ? stringY(row, note && fingerOf(note) || 1)
+      const y = scale * (page.compact ? row.bottomLine : tab ? stringY(row, note && fingerOf(note) || 1)
         : staffY(row, note ? page.written(note).degree : 4))
       if (y < host.scrollTop + padding || y > host.scrollTop + host.clientHeight - padding) host.scrollTop = y - host.clientHeight / 2
     }
@@ -111,7 +112,13 @@ export function scoreSurface(host, actions) {
   function draw(next) {
     const resized = state && state.scale !== next.scale
     if (!state || state.song.id !== next.song.id || state.track.id !== next.track.id || state.profile !== next.profile) {
-      activePart = next.profile === 'score' || next.track.channel === drumChannel ? 'staff' : 'tab'
+      activePart = next.track.channel === drumChannel || next.profile === 'score' ? 'staff'
+        : next.profile === 'tab' || next.profile === 'score-tab' ? 'tab' : next.profile
+      click = undefined
+      host.setAttribute('aria-description', activePart === 'numbered'
+        ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
+        : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
+          : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter로 입력합니다. 마디는 드래그로 고릅니다.')
       host.scrollTop = host.scrollLeft = 0
     }
     if (drag) cancel()
@@ -141,6 +148,7 @@ export function scoreSurface(host, actions) {
   }
   const moved = e => Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= dragDistance * Math.min(state.scale, 1)
   function placeAt(target) {
+    if (page.compact) return { tick: target.tick, pitch: cursor().pitch }
     if (!target.string) return { tick: target.tick, pitch: target.pitch }
     const { instrument } = state, current = cursor()
     const fret = fretAt(instrument, fingerOf(current), current.pitch) ?? 0
@@ -161,10 +169,12 @@ export function scoreSurface(host, actions) {
     typed = click = undefined
     const hit = e.target.closest('[data-note-id]')
     const note = hit && state.track.notes.find(n => n.id === hit.dataset.noteId)
-    const ids = note && state.picked.has(note.id) ? [...state.picked].filter(id => id !== note.id) : []
-    if (note) ids.push(note.id)
-    const notes = note && state.picked.has(note.id) ? state.track.notes.filter(n => state.picked.has(n.id)) : [note]
-    drag = { ...p, part: hit?.dataset.part ?? p.part, note, notes, ids,
+    const members = !note ? [] : hit.dataset.part === 'slash'
+      ? page.compact.groups.get(Number(hit.dataset.onset)) : [note]
+    const selected = note && members.every(n => state.picked.has(n.id))
+    const notes = selected ? state.track.notes.filter(n => state.picked.has(n.id)) : members
+    const ids = selected ? [...state.picked].filter(id => id !== note.id).concat(note.id) : members.map(n => n.id)
+    drag = { ...p, part: hit?.dataset.part ?? p.part, note, notes, ids, members, selected,
       id: e.pointerId, x: e.clientX, y: e.clientY, shift: e.shiftKey, multi: e.metaKey || e.ctrlKey || e.shiftKey }
     host.setPointerCapture(e.pointerId)
   })
@@ -196,16 +206,18 @@ export function scoreSurface(host, actions) {
       return
     }
     if (start.note) {
-      const id = start.note.id, picked = new Set(state.picked)
+      const picked = new Set(state.picked)
       if (start.multi) {
-        if (picked.has(id)) picked.delete(id)
-        else picked.add(id)
+        for (const note of start.members) {
+          if (start.selected) picked.delete(note.id)
+          else picked.add(note.id)
+        }
       }
       if (!start.multi) {
         actions.selectRange(start.bar.startTick, start.bar.startTick)
         actions.seek(start.note.tick)
       }
-      actions.select(start.multi ? [...picked] : [id])
+      actions.select(start.multi ? [...picked] : start.members.map(n => n.id))
       return
     }
     click = placeAt(start)
@@ -243,6 +255,25 @@ export function scoreSurface(host, actions) {
     showEntry(typed)
     actions.preview({ tick: typed.tick, pitch })
   }
+  function enterNumber(key, delta) {
+    if (key === '0') {
+      cancel()
+      actions.command('rest')
+      return
+    }
+    const source = typed && !typed.invalid ? typed : cursor()
+    const signature = page.compact.keyAt(source.tick)
+    const pitch = delta !== undefined ? source.pitch + delta : signature?.pitch(Number(key), source.pitch)
+    if (!signature || !Number.isInteger(pitch) || pitch < 0 || pitch > 127) {
+      cancel()
+      typed = { invalid: true }
+      actions.message(!signature ? '구간의 으뜸음과 음계를 정하세요.' : '숫자 1~7과 MIDI 음역을 확인하세요.')
+      return
+    }
+    typed = { tick: source.tick, pitch }
+    showEntry(typed)
+    actions.preview(typed)
+  }
   function enter() {
     if (!state.writable || typed?.invalid) return
     const selected = lead()
@@ -274,6 +305,7 @@ export function scoreSurface(host, actions) {
   function arrow(horizontal, vertical, expand) {
     const source = cursor(), { instrument, step, picked } = state
     if (expand && horizontal && state.range) return actions.extend(horizontal)
+    if (page.compact?.part === 'slash' && vertical) return
     if (picked.size) {
       if (state.writable) actions.move([...picked], { tick: horizontal * step, pitch: vertical })
       return
@@ -315,7 +347,12 @@ export function scoreSurface(host, actions) {
     }
     const command = { r: 'rest', t: 'tie', q: 'quantize', Delete: 'delete', Backspace: 'delete' }[key]
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[key]
-    if (page.tab && state.writable && key.length === 1 && key >= '0' && key <= '9') {
+    const digit = key.length === 1 && key >= '0' && key <= '9'
+    const delta = numberShifts[key]
+    if (page.compact?.part === 'numbered' && state.writable && (digit || delta !== undefined)) {
+      e.preventDefault()
+      if (!e.repeat) enterNumber(key, delta)
+    } else if (page.tab && state.writable && digit) {
       e.preventDefault()
       if (!e.repeat) enterDigit(Number(key))
     } else if (key === 'Enter') {

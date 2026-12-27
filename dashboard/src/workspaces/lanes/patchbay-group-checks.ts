@@ -25,8 +25,8 @@ import {
   type PatchbayCheckRunProgress,
   type PatchbayCheckRuns,
   type PatchbayGroupCheck,
-} from './patchbay-model'
-import type { CancelCheckRunOutcome } from './patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import type { CancelCheckRunOutcome } from '../../patchbay/patchbay-relay'
 import './patchbay-group-checks.css'
 
 /** The leading characters of a harness address shown on the card. The full address is in the tooltip. */
@@ -139,6 +139,14 @@ function cancelFailedText(message: string): string {
 
 function seconds(n: number): string {
   return n % 60 === 0 ? `${n / 60}분` : `${n}초`
+}
+
+/** What a run's line says on hover: the sentence its Keeper read when it ended, or while it runs the submitted
+ *  paths and the time limit. The sentence and the paths are left out when the reader may not read that Keeper. */
+function runTitle(run: PatchbayCheckRun): string | undefined {
+  if (run.status.kind === 'ended') return run.status.sentence ?? undefined
+  const limit = `한도 ${seconds(run.timeoutSec)}`
+  return run.artifacts === null ? limit : `${run.artifacts.join(', ')} · ${limit}`
 }
 
 /** A stop request this reader sent, until the server's read of the run shows it. A request that did not
@@ -271,11 +279,8 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
                     && run.status.kind === 'running'
                     && run.status.stopRequestedBy === null
                   const sendsAgain = request === undefined || request.phase === 'failed'
-                  const title = run.status.kind === 'ended'
-                    ? run.status.sentence
-                    : `${run.artifacts.join(', ')} · 한도 ${seconds(run.timeoutSec)}`
                   return html`
-                    <li key=${run.id} className="pb-group-check-run" data-testid=${`pb-group-check-run-${run.id}`} title=${title}>
+                    <li key=${run.id} className="pb-group-check-run" data-testid=${`pb-group-check-run-${run.id}`} title=${runTitle(run)}>
                       <span className="pb-group-check-run-check">${run.check}</span>
                       <span className="pb-group-check-run-who">${run.keeper} · ${run.task}</span>
                       <span className="pb-group-check-run-status" data-tone=${tone}>${text}</span>

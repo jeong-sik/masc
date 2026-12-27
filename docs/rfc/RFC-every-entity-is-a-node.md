@@ -182,7 +182,7 @@ val decode : string -> node_ref option
 | PublishedArtifact | `artifactId` (작업공간) | `read_latest` (`published_artifact_store.ml`). `read` 는 판의 본문까지 읽어서, 본문을 못 읽으면 목록에는 있는 산출물이 Node 로는 실패한다 | `publishedArtifact` 와 사람 회원 검사 | ② 뒤 |
 | Repository | `repositoryId` (작업공간) | `Repo_store.load_all` 이 읽은 목록에서 고른다. `find` 는 없는 id 와 읽지 못한 파일을 같은 오류로 답한다 | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
-| LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
+| LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 호출자가 읽을 수 있는 declaration 의 로그에서 고른다 (`lane_addon_host_cycle.ml`). 그 가운데 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
 | AsyncRequest | `requestId` (작업공간) | `load_canonical_request` (`keeper_msg_async_query.ml`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |
 
 **Patchbay·Lane·예약·저장소**
@@ -284,7 +284,7 @@ type KeeperRosterPage {
 
 - `KeeperRosterRow` 의 세 멤버는 그대로 `observation` 이 된다. 목록과 `node(id:)` 가 같은 `Keeper` 레코드를 준다. 감싸는 타입을 두는 까닭은 §4 의 마지막 대안에 있다.
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
-- 권한은 `Query.keepers` 를 따른다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
+- 권한은 `Query.keepers` 를 따른다(`CanReadState`). 고장의 원인 문장은 `reads_keeper` 가 참인 사람에게만 싣고, 나머지에게는 종류와 횟수와 움직일 사람만 말한다. 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
   - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓴다. 이 union 에 `KeeperTurnRefused` 멤버를 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
   - 턴 census 는 한 요청의 페이지 하나나 `node(id:)` 하나가 많아야 한 번 읽는다. `activeTurn` 을 고르지 않으면 읽지 않고, 로스터 캐시에 두지 않는다. 요청 단위 값 공유(부모 RFC §3.7)가 생기면 그리로 옮긴다.
 - `chatControlToken` 은 §6 의 1번이다.
@@ -368,7 +368,7 @@ Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우
 ## 6. 열린 질문
 
 1. **`chatControlToken` 을 GraphQL 에 둘까.** 12-09 RFC 는 옮기지 않기로 했다. Relay store 에 들어가면 Keeper 레코드를 읽는 화면 코드가 모두 볼 수 있다는 이유였다. #59551 이 옮겼다. 받는 사람은 REST 와 같다(`reads_keeper`). 채팅 시작·중단을 mutation 으로 옮기면 서버가 안에서 쓰고 화면은 토큰을 들 필요가 없다.
-2. **`keepers` 의 권한.** 목록은 `CanBroadcast` 세션에 소유와 상관없이 막힘 상세와 마지막 실패까지 준다. 턴은 `reads_keeper` 로 거른다. 12-09 RFC 의 열린 질문 1과 같다.
+2. **`keepers` 의 권한.** 정했다. 목록은 `CanReadState` 를 가진 사람 모두에게 모든 행을 준다. 막힘과 주의의 원인 문장은 그 Keeper 를 읽는 사람(`reads_keeper`)에게만 싣는다. 12-09 RFC 의 열린 질문 1의 답이다.
 3. **ProviderRuntime 과 Runtime 은 같은 실체인가.** id 공간이 같은지 확인하지 못했다.
 4. **PersonIntegration 과 SetupIntegration 은 같은 실체인가.** 같다면 한 타입으로 합친 뒤 Node 로 올린다. 다르면 둘 다 Node 가 아닌 것(§3.4)에 더한다. SetupIntegration 은 층 5 에서 다른 다섯과 같이 `id` 이름을 바꾼다. PersonIntegration 은 runtime.toml provider 를 사람에게 보이는 꼴로 옮긴 것이다(`lib/person_integrations_view.ml:107-111`). 그래서 `integrationId` 는 provider id 를 가리키는 값으로 그대로 둔다.
 5. **턴의 id.** `KeeperFailedTurn` 의 `traceId`·`turnId` 는 nullable 이고 `KeeperTurnRecords` 는 `absoluteTurn` 을 쓴다. 턴은 실체지만 id 가 하나가 아니다.

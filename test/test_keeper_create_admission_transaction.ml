@@ -550,8 +550,9 @@ other = "main"
        | Some _ -> ());
       match Store.read_meta config keeper_name with
       | Ok (Some meta) ->
-        check string "materialized Keeper resolves the preserved assignment"
-          expected_runtime (Masc.Keeper_meta_contract.runtime_id_of_meta meta)
+        check (option string) "materialized Keeper resolves the preserved assignment"
+          (Some expected_runtime)
+          (Masc.Keeper_meta_contract.runtime_route_of_keeper_name meta.name)
       | Ok None -> fail "boot produced no Keeper metadata"
       | Error detail -> fail detail)
 ;;

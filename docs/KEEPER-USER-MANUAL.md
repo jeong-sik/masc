@@ -569,8 +569,26 @@ field), or in TUI **4 Keepers → Dive → Config** (the same schema field); the
 Dive summary row only mirrors it read-only. For a new Keeper, you can set
 `keeper.group` during creation via `n` on **4 Keepers** (or the **2 Keepers &
 Companies** tab in Settings `,`). The id has to name an existing group file
-in every one of these places. The TUI has no group editor, so a group that
-does not exist yet is created from the dashboard or by writing the file.
+in every one of these places.
+
+### Create a group in the terminal
+
+1. Sign in as a workspace administrator. Press **Ctrl+K**, search for
+   **Create Keeper group** (**새 Keeper 그룹**), and press **Enter**.
+   You can start with an empty fleet.
+2. Enter an ID such as `news-desk`. Use up to 64 lowercase ASCII letters
+   and digits with single hyphens between them. Press **Tab** to move
+   between fields. The display name defaults to the ID.
+3. Optionally add a description, instructions, and existing goal IDs.
+   Put each goal ID on its own line. Use **Ctrl+J** or **Shift+Enter**
+   for a line break. Press **Enter** to create the group.
+4. Choose the new ID in **4 Keepers → Dive → Config → keeper.group**
+   for each member and save. The fleet lists a group once it has a member.
+
+An existing ID cannot be overwritten here. A refusal keeps your draft
+open for corrections. If the connection drops, check the group choices in
+Keeper settings before retrying. The server may have saved the group.
+Use the dashboard group settings to edit an existing group.
 
 `keeper.group` never routes Board mentions, never admits targetless Board
 discovery, and never grants permissions — keep `mention_targets` for exact
@@ -766,6 +784,8 @@ cp "./reference.png" "$exchange/to-keeper/"
 
 Scout calls `keeper_artifact_transfer` with `{"action":"host_list"}` and uses the returned file name in `{"action":"from_host","name":"reference.png","path":"references/reference.png"}`. To return a result, Scout calls `{"action":"to_host","path":"renders/result.png"}`. The host can then copy `"$exchange/from-keeper/result.png"` to its chosen destination. A new output name preserves an earlier result. The existing peer artifact transfer size setting applies in both directions.
 
+A file named `.git` or `HEAD` cannot be sent, neither to this directory nor to a shared folder. The same holds for any file in a folder where git keeps a repository, such as `project/.git`. Git started there would take its settings from that file. For the same reason, do not run `git init --bare` in a folder that a Keeper writes: git would keep the settings of a file named `config` that is already there. Make the repository in an empty folder of your own.
+
 Each Keeper gets its own directories. The files travel through the selected sandbox’s file operations. A host file manager can copy an individual file to a mounted or synced drive using the host’s own account.
 
 #### Hand operator evidence to a Keeper task
@@ -803,10 +823,9 @@ answers is a separate choice ([Which model answers](#which-model-answers)).
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
 builder. Sharing an existing guest on the same machine can save per-guest
-overhead. The commands still use that machine's resources, and each SSH
-command opens a fresh connection. If a Linux cloud instance lacks the
-virtualization support Kata needs, use Docker when a shared kernel is
-acceptable or connect by SSH to a separately provisioned Linux VM.
+overhead. The commands still use that machine's resources. If a Linux cloud
+instance lacks the virtualization support Kata needs, use Docker when a shared
+kernel is acceptable or connect by SSH to a separately provisioned Linux VM.
 
 For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary) and
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md).
@@ -1140,8 +1159,8 @@ A task moves through `todo`, `claimed`, `in_progress`, and
 `awaiting_verification`, and ends as `done` or `cancelled`. A rejected
 verification sends it back to `in_progress`.
 
-1. Someone creates a task — an MCP client or Keeper through `masc_add_task`,
-   or you by asking a Keeper in TUI chat.
+1. You can create a task in the dashboard or the TUI. An MCP client can call
+   `masc_add_task`, and a Keeper can use `keeper_task_create`.
 2. A Keeper claims it and starts taking turns.
 3. Work lands as file edits, commands, and board posts.
 4. Verification decides whether it is finished. On the runtime measured here
@@ -1151,6 +1170,38 @@ verification sends it back to `in_progress`.
 The board is where this is visible: 2,670 posts and 1,639 comments accumulated
 on that runtime. Most of the traffic is machine-written. That is expected, and
 it is why the board has sub-boards and search rather than one feed.
+
+### Set the criteria before work starts
+
+On the dashboard, open **Work → Tasks → 새 Task** and expand
+**완료 조건과 필요한 증거**. In the TUI, press `n` in **Work → Tasks**.
+Enter one item per line. In the TUI, use `Ctrl+J` for a new line.
+
+| Field | Example |
+| --- | --- |
+| 완료 조건 (completion criteria) | Reopening the saved report shows the same totals. |
+| 필요한 증거 (required evidence) | A test result comparing the totals before saving and after reopening. |
+
+You may fill in either field or both. Blank lines are ignored. Commas stay
+inside a single item. Leaving both fields empty creates a task without
+criteria. Check the wording before saving. These fields cannot be edited
+after creation. The evidence requested here describes what to submit later.
+
+Open the task details to read the original criteria. A Keeper can also
+look them up with `keeper_tasks_list`, `task_ids` and `projection="full"`.
+
+### Read a saved plan
+
+In **Work → Tasks**, select a task and expand **작업 계획**. This also works
+when you follow a link to an archived task. Opening a task without a run
+leaves it unstarted. A saved revision with an empty body still has a number.
+
+Choose **이전 판** to read the preceding revision. **최신 판 읽기** fetches
+the current one. Neither action changes the saved plan. If a read fails,
+**다시 시도** repeats the same request. Close the section to clear the text.
+
+The section is hidden in shared read-only views. The server checks both
+task inspection and plan access (`CanReadState` and `CanBroadcast`).
 
 ### Hand work to another Keeper
 
@@ -1231,7 +1282,8 @@ A personal Keeper or a missing registration, profile or runtime route
 yields `roster: null`. If the queue read itself fails, the row carries only
 `name` and `unavailable`. Omit the option for just the live turn and queue.
 Pass `name` to `masc_keeper_list` for details such as recent turns or a
-failure diagnosis. Submit the work with `masc_keeper_delegate`.
+failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
+failure and not its cause. Submit the work with `masc_keeper_delegate`.
 Track the original target and operation ID to confirm the result.
 
 ## Follow an input through a turn
@@ -1690,6 +1742,33 @@ observes that the only unfinished schedule was withdrawn and all other
 inputs settled, the loop can inspect the next queued request immediately.
 It still records no schedule completion. A replacement with the same ID
 retains its own queue position and requires a new turn.
+
+## Choose a local time for repeated work
+
+Open **Work → Schedules** to create or edit a daily or cron schedule.
+Choose the region where the work should happen. A daily report set for
+09:00 in `America/New_York` stays at 09:00 when the UTC offset changes.
+An optional start date belongs to that region. The server chooses the
+first matching time on or after that date that is still in the future.
+
+For the same schedule through `masc_schedule_create`, set
+`recurrence_kind=daily`, `recurrence_hour=9`, `recurrence_minute=0` and
+`recurrence_timezone=America/New_York`. Use `recurrence_start_date` in
+`YYYY-MM-DD` form if needed. Omit the explicit due time and delay when
+using a start date.
+
+The clock skips a time that does not exist. A repeated local minute runs
+only once. On the day New York turns its clocks back, a cron rule of
+`*/15 * * * *` moves from the first 01:45 to 02:00, 75 minutes later.
+For a fixed 15-minute gap use an interval of 900 seconds.
+
+The server needs system time zone files (`zoneinfo`) for named regions,
+including `Asia/Seoul`. Restart the server after updating the files.
+UTC, KST and signed offsets such as `+09:00` use fixed clocks. If a region
+is missing after moving a workspace, a delivery with an existing due time
+can still succeed. The schedule stops when the server cannot calculate
+the next time. Look up the schedule ID in the server log, restore the
+region data and create a new schedule for the remaining work.
 
 ## Scheduled work while a Keeper is busy
 

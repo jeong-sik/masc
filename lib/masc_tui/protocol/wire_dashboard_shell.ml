@@ -31,6 +31,7 @@ type dashboard_shell = {
   project : string option;
   version : string option;
   scorecard_24h : daily_scorecard;
+  tasks_done_24h_by_assignee : (string * int) list option;
   groups : shell_group list;
 }
 
@@ -115,6 +116,13 @@ let decode_dashboard_shell ~observed_at json =
   let* scorecard_24h =
     decode_dashboard_shell_scorecard ~observed_at shell.scorecard_24h
   in
+  let tasks_done_24h_by_assignee =
+    Option.map
+      (List.map
+         (fun (row : Dashboard_shell_graphql_t.dashboard_shell_assignee_tasks) ->
+           (row.assignee_name, row.done_24h)))
+      shell.scorecard_24h.tasks_done_24h_by_assignee
+  in
   let* groups =
     decode_list "dashboardShell.groups" decode_dashboard_shell_group shell.groups
   in
@@ -124,5 +132,6 @@ let decode_dashboard_shell ~observed_at json =
       project;
       version;
       scorecard_24h;
+      tasks_done_24h_by_assignee;
       groups;
     }

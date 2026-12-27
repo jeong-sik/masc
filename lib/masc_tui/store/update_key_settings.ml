@@ -67,13 +67,6 @@ let guard_settings_dirty_leave ~now (m : Model.t) act =
     , [] )
   else (next, commands)
 
-let patch_response_diff_row_count (resp : Wire_config.patch_response) =
-  if resp.diff_hunks <> [] then
-    List.fold_left
-      (fun acc (h : Wire_config.diff_hunk) -> acc + List.length h.lines)
-      0 resp.diff_hunks
-  else List.length (Masc_tui_ui.Diff.parse_unified resp.unified_diff)
-
 let settings_dry_run_max_scroll (m : Model.t) =
   match m.config.dry_run_preview with
   | Config_store.Dry_run_idle
@@ -81,7 +74,7 @@ let settings_dry_run_max_scroll (m : Model.t) =
   | Config_store.Dry_run_failed _ ->
       0
   | Config_store.Dry_run_ready resp ->
-      let n_rows = patch_response_diff_row_count resp in
+      let n_rows = List.length (Config_store.patch_diff_rows resp) in
       if n_rows <= 0 then 0
       else
         let modal_w = max 0 m.viewport.cols in

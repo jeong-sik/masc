@@ -297,7 +297,9 @@ let handle_providers = (fun state req reqd ->
 
 (* What each declared provider currently offers one Keeper. Names only --
    the same reason the secret projection reports names: a screen has no use
-   for a credential and every use for knowing whether one is there. *)
+   for a credential and every use for knowing whether one is there. The
+   services a Keeper is signed in to, and under which account names, are for
+   its readers, and so is every other Keeper the answer names. *)
 let handle_attached_tools = (fun state req reqd ->
       let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
       match Server_utils.query_param req "keeper" with
@@ -306,16 +308,24 @@ let handle_attached_tools = (fun state req reqd ->
           (`Assoc [ "error", `String "keeper is required" ])
           reqd
       | Some keeper ->
-        let request_authority = Server_request_authority.current () in
-        Http.Response.json_value ~compress:true ~request:req
-          (`Assoc
-            [ "keeper", `String keeper
-            ; ( "providers"
-              , Server_keeper_oauth.attached_tools_json
-                  ?request_authority ~base_path ~keeper () )
-            ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
-            ])
-          reqd)
+        Server_auth_gate_wrappers.with_keeper_access reqd
+          ~scope:Server_auth_context.Private_read ~keeper (fun () ->
+          let reads_keeper =
+            match Server_auth_context.current () with
+            | None -> fun (_ : string) -> false
+            | Some { Server_auth_context.caller; state } ->
+              fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
+          in
+          let request_authority = Server_request_authority.current () in
+          Http.Response.json_value ~compress:true ~request:req
+            (`Assoc
+              [ "keeper", `String keeper
+              ; ( "providers"
+                , Server_keeper_oauth.attached_tools_json
+                    ?request_authority ~base_path ~reads_keeper ~keeper () )
+              ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
+              ])
+            reqd))
 ;;
 
 (* Recording an app an operator made themselves. Admin, because what it

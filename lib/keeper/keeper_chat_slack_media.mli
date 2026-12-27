@@ -29,8 +29,8 @@ val keep_private : t -> string -> unit
 (** A stored file that the reply does not carry. A reviewer never sees the
     reference. *)
 
-val restart : t -> because:string -> unit
-(** Forget everything added so far. *)
+val restart : t -> Keeper_chat_review.restart -> unit
+(** Drop the previous delivery. Only a new run forgets its references. *)
 
 val drop_files : t -> because:string -> unit
 

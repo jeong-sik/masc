@@ -25,6 +25,7 @@ type keeper_lifecycle_op =
 
 type palette_action =
   | Pal_keymap_action of Keymap.action
+  | Pal_create_keeper_group
   | Pal_keeper_lifecycle of {
       keeper : string;
       op : keeper_lifecycle_op;

@@ -438,7 +438,8 @@ let test_a_blob_document_is_kept_as_a_byte_artifact () =
   in
   (* The marker's hash is the address of the bytes in the workspace blob
      store: the model reads them by it, and so does this case. *)
-  check Alcotest.string "the bytes are kept under that address" "binary" (fetch ~base_path sha256)
+  check Alcotest.string "the bytes are kept under that address" "binary"
+    (fetch ~base_path (Result.get_ok (Agent_core_sha256.of_hex sha256)))
 ;;
 
 let long_document =
@@ -677,7 +678,9 @@ let test_text_addressed_to_the_assistant_alone_stays_out_of_what_a_person_reads 
   check (Alcotest.bool) "the model reads it" true
     (List.exists (contains ~needle:"assistant-only-words") (blocks_of execution));
   check (Alcotest.bool) "a person does not" false
-    (contains ~needle:"assistant-only-words" execution.Execution.raw_output)
+    (contains ~needle:"assistant-only-words" execution.Execution.raw_output);
+  check (Alcotest.bool) "the judge of a later call reads what the model reads" true
+    (Option.exists (contains ~needle:"assistant-only-words") execution.Execution.whole_text)
 ;;
 
 (* ---- failures and renewal ---- *)

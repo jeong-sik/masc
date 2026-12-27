@@ -188,7 +188,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let reads_source cmds =
     List.find_map (function
       | Cmd.Http_get { req = Cmd.Get_verification_rocq { generation }; _ } -> Some generation
-      | _ -> None) (Cmd.flatten cmds)
+      | _ -> None) cmds
   in
   let requested cmds =
     match reads_source cmds with Some g -> g | None -> Alcotest.fail "missing Rocq read"
@@ -327,7 +327,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
              expected_next);
         Alcotest.(check bool)
           "Infra_code [s] triggers workspace fetches for cycled scope" true
-          (List.length (Cmd.flatten cmds) > 0);
+          (List.length cmds > 0);
         m_next)
       m_code
       (List.tl expected_code_scopes @ [ Wire_infra.Ws_project ])
@@ -1112,7 +1112,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
          beta_journal
     |> Knowledge_memory_store.apply_memory_health_keeper ~observed_at:t0 ~keeper:"beta"
          None
-    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
     |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
@@ -1129,7 +1129,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
      && Knowledge_state.String_set.mem "alpha" ks_beta.keeper_memory_facts_auth_denied);
   let ks_beta_failed_then_switched =
     ks_beta
-    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false
     |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false

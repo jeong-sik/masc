@@ -384,6 +384,89 @@ let recover (records : log_record list) : recovery_report =
   ; last_committed_seq = last_seq
   }
 
+module String_set = Set_util.StringSet
+
+(* Whom a change is about: the claim or the conflict it moved, and the Keepers
+   whose facts it names. *)
+type subject =
+  { entry : string option
+  ; keepers : string list
+  }
+
+(* The payloads are those the curator writes
+   ([Server_workspace_memory_curator]). Of a payload this cannot decode nobody
+   can say whose words it holds, so it is an error. *)
+let subject_of_change (change : change_entry) =
+  let* fields = require_object change.payload in
+  let word field = require_nonblank_string ~allow_newline:false field fields in
+  let of_fact ~entry =
+    let* json = require_field "fact" fields in
+    let* fact =
+      Workspace_memory_ledger.fact_ref_of_json json
+      |> Result.map_error (fun detail -> Invalid_field { field = "fact"; detail })
+    in
+    Ok { entry; keepers = [ Workspace_memory_ledger.fact_keeper_id fact ] }
+  in
+  let entry = Some change.fact_id in
+  let* kind = word "kind" in
+  match kind with
+  | "claim_created" | "claim_joined" | "conflict_created" | "conflict_joined" -> of_fact ~entry
+  | "fact_excluded" -> of_fact ~entry:None
+  | "claim_support_moved" ->
+    let* keeper = word "keeper_id" in
+    Ok { entry; keepers = [ keeper ] }
+  | "claim_shrank" ->
+    let field = "vanished_keepers" in
+    let* json = require_field field fields in
+    let* names =
+      match json with
+      | `List names -> Ok names
+      | _ -> Error (Invalid_field { field; detail = "expected an array" })
+    in
+    let* keepers =
+      Masc_result_list.map
+        (function
+          | `String keeper -> Ok keeper
+          | _ -> Error (Invalid_field { field; detail = "expected strings" }))
+        names
+    in
+    Ok { entry; keepers }
+  | "claim_retracted" | "conflict_dissolved" -> Ok { entry; keepers = [] }
+  | kind -> Error (Unknown_record_kind kind)
+
+let for_reader ~reads_keeper (report : recovery_report) =
+  let* changes =
+    Masc_result_list.map
+      (fun change ->
+         let* subject = subject_of_change change in
+         Ok (change, subject))
+      report.committed_changes
+  in
+  let readable subject = List.for_all reads_keeper subject.keepers in
+  (* One batch can create a claim from the facts of two Keepers. Each change
+     then holds the whole sentence and names only its own fact. *)
+  let withheld_entries =
+    List.fold_left
+      (fun withheld (_, subject) ->
+         match subject.entry with
+         | Some entry when not (readable subject) -> String_set.add entry withheld
+         | Some _ | None -> withheld)
+      String_set.empty
+      changes
+  in
+  let shown (_, subject) =
+    readable subject
+    && Option.for_all (fun entry -> not (String_set.mem entry withheld_entries)) subject.entry
+  in
+  let committed_changes = List.filter shown changes |> List.map fst in
+  let last_committed_seq =
+    List.fold_left
+      (fun acc (change : change_entry) -> max acc change.seq)
+      0
+      committed_changes
+  in
+  Ok { report with committed_changes; last_committed_seq }
+
 let log_path ~base_path =
   Filename.concat
     (Workspace_memory_ledger.directory ~base_path)

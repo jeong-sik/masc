@@ -631,73 +631,28 @@ export function dedupeHistoryToolRows(
 
 // ── Live Stream Tool Matching, Status Labels & Native Tool Formatters ─────
 
-export interface ToolCallMatchRef {
-  readonly toolCallId?: string
-  readonly streamKey?: string
-}
-
-/**
- * Matches a streaming tool call in a turn's `toolCalls` list without cross-
- * contaminating parallel tool calls. Prefers `(toolStreamScope, toolCallBlockIndex)`
- * (`streamKey`), then `toolCallId`.
- */
+/** Provider ids can repeat even when only one matching card is visible. */
 export function findToolCallIndex(
   list: readonly ChatToolBlock[],
-  ref: ToolCallMatchRef,
+  streamKey: string,
 ): number {
-  const { streamKey: sk, toolCallId: id } = ref
-  if (sk) {
-    const byKey = list.findIndex((t) => t.streamKey === sk)
-    if (byKey >= 0) return byKey
-  }
-  if (id) {
-    if (sk) {
-      // Only match by provider toolCallId when stream scopes don't conflict —
-      // prevents sequential IDs (`call_0`) from colliding across tool rounds.
-      const byId = list.findIndex(
-        (t) => t.id === id && (!t.streamKey || t.streamKey === sk),
-      )
-      if (byId >= 0) return byId
-    } else {
-      // Without a streamKey (e.g. approval events), scan backwards preferring
-      // an in-flight card over an earlier already-settled round with the same
-      // sequential provider ID (`call_0`).
-      let latestMatch = -1
-      for (let i = list.length - 1; i >= 0; i -= 1) {
-        const cur = list[i]!
-        if (cur.id !== id) continue
-        if (
-          cur.status === 'running'
-          || cur.status === 'awaiting_result'
-          || cur.status === 'awaiting_approval'
-          || cur.status === 'result_ready'
-        ) {
-          return i
-        }
-        if (latestMatch < 0) latestMatch = i
-      }
-      return latestMatch
-    }
-  }
-  return -1
+  return list.findIndex(tool => tool.streamKey === streamKey)
 }
 
 export function upsertStreamToolCall(
   existing: readonly ChatToolBlock[] | undefined,
-  ref: ToolCallMatchRef,
+  streamKey: string,
   updater: (cur: ChatToolBlock) => ChatToolBlock,
   createIfMissing?: () => ChatToolBlock,
 ): readonly ChatToolBlock[] {
-  const list = [...(existing ?? [])]
-  const idx = findToolCallIndex(list, ref)
+  const list = existing ?? []
+  const idx = findToolCallIndex(list, streamKey)
   if (idx >= 0) {
-    list[idx] = updater(list[idx]!)
-    return list
+    const next = [...list]
+    next[idx] = updater(list[idx]!)
+    return next
   }
-  if (createIfMissing) {
-    list.push(createIfMissing())
-  }
-  return list
+  return createIfMissing ? [...list, createIfMissing()] : list
 }
 
 export function toolStatusMeta(
@@ -998,18 +953,71 @@ export function findRecordedOperationReply(
 }
 
 /**
- * Merges a refreshed latest history head page into the existing transcript
- * without relying on wall-clock `ts` comparisons (which scramble same-second
- * rows) and while preserving earlier paginated rows and active optimistic turns.
+ * Where the rows on screen begin among the rows just read, or -1 when rows are missing between the two. A chat with no
+ * recorded row on screen goes on from the first question there that the Keeper can have read.
  */
-export function mergeLatestHistoryPage(
-  prev: readonly ChatTranscriptEntry[],
-  incoming: readonly ChatTranscriptEntry[],
-  streaming: { readonly operationId: string; readonly executionId: string } | null = null,
-  reconciledObserverOpIds?: ReadonlySet<string>,
+export function firstShownIndex(
+  read: readonly ChatTranscriptEntry[],
+  shown: readonly ChatTranscriptEntry[],
+): number {
+  const recorded = new Set(shown.filter((entry) => !isUnconfirmedEntry(entry)).map(({ id }) => id))
+  if (recorded.size > 0) return read.findIndex(({ id }) => recorded.has(id))
+  const asked = shown.find(({ role, deliveryState }) => role === 'user'
+    && (deliveryState === 'Delivered' || deliveryState === 'Confirming_delivery'))
+  return asked === undefined
+    ? 0
+    : read.findIndex((entry) => operationReceiptId(entry, 'accepted_user') === asked.operationId)
+}
+
+/** If a page with the question could not be read, put its local copy before
+ * the first tool or answer from that request. Only stored rows fix the order. */
+function joinHistoryRows(rows: readonly ChatTranscriptEntry[]): readonly ChatTranscriptEntry[] {
+  const pending = new Map<string, ChatTranscriptEntry>()
+  for (const row of rows) {
+    if (row.role === 'user' && row.deliveryProvenance === undefined && row.operationId !== undefined) {
+      pending.set(row.operationId, row)
+    }
+  }
+  if (pending.size === 0) return dedupeHistoryToolRows(rows)
+  const ordered: ChatTranscriptEntry[] = []
+  for (const row of rows) {
+    const id = row.deliveryProvenance === undefined
+      ? row.operationId
+      : operationReceiptId(row, 'tool_call', 'tool_delivery', 'terminal_result', 'settled_failure')
+    if (id !== undefined) {
+      const question = pending.get(id)
+      if (question) {
+        ordered.push(question)
+        pending.delete(id)
+      }
+      if (row.role === 'user' && row.deliveryProvenance === undefined) continue
+    }
+    ordered.push(row)
+  }
+  return dedupeHistoryToolRows(ordered)
+}
+
+interface HistoryRead {
+  readonly side?: 'earlier' | 'latest'
+  readonly streaming?: { readonly operationId: string; readonly executionId: string } | null
+  readonly reconciledObserverOpIds?: ReadonlySet<string>
   /** Rows with a turn's last words that are off the screen until their page is read again. */
-  putAside: readonly ChatTranscriptEntry[] = [],
+  readonly putAside?: readonly ChatTranscriptEntry[]
+}
+
+/** Either page can bring the receipt for a local question or reply.
+ * Keep the file order even when every row of a turn has the same timestamp. */
+export function mergeHistoryPage(
+  prev: readonly ChatTranscriptEntry[],
+  page: readonly ChatTranscriptEntry[],
+  { side = 'latest', streaming = null, reconciledObserverOpIds, putAside = [] }: HistoryRead = {},
 ): readonly ChatTranscriptEntry[] {
+  let incoming = page
+  if (side === 'earlier') {
+    const known = new Set(prev.map((row) => row.id))
+    incoming = page.filter((row) => !known.has(row.id))
+    if (incoming.length === 0) return prev
+  }
   const isRetiredObserverReply = (entry: ChatTranscriptEntry): boolean =>
     entry.role === 'assistant'
     && entry.deliveryProvenance === undefined
@@ -1021,21 +1029,16 @@ export function mergeLatestHistoryPage(
   if (incoming.length === 0) {
     return prev.filter((entry) => isUnconfirmedEntry(entry) && !isRetiredObserverReply(entry))
   }
-  // Keep the open stream's bubbles at their committed positions so incoming
-  // history cannot reorder them or replace entries that still receive deltas.
+  // The open stream still writes in its reply, so the reply stays as it is
+  // drawn and stands where the history has it. The question is whole once it
+  // is stored: its row takes the place of the one drawn when it was sent.
   let stored = incoming
   if (streaming !== null) {
-    const localEntries = prev.filter((entry) => entry.operationId === streaming.operationId
-      && entry.deliveryProvenance === undefined)
-    const localUser = localEntries.find((entry) => entry.role === 'user')
-    const localReply = localEntries.find((entry) => entry.role === 'assistant')
+    const localReply = prev.find((entry) => entry.role === 'assistant'
+      && entry.operationId === streaming.operationId && entry.deliveryProvenance === undefined)
     const settledFor = (id: string) => incoming.find((entry) => endedOperationId(entry) === id)
     const replyReceipt = settledFor(streaming.operationId) ?? settledFor(streaming.executionId)
-    stored = incoming.map((entry) => {
-      if (entry === replyReceipt && localReply) return localReply
-      if (localUser && operationReceiptId(entry, 'accepted_user') === streaming.operationId) return localUser
-      return entry
-    })
+    if (localReply) stored = incoming.map((entry) => entry === replyReceipt ? localReply : entry)
   }
   const loadedIds = new Set(incoming.map((row) => row.id))
   const accepted = new Set<string>()
@@ -1072,6 +1075,9 @@ export function mergeLatestHistoryPage(
   const withoutStoredWords = (entry: ChatTranscriptEntry): ChatTranscriptEntry =>
     wordsAreStored(entry) ? { ...entry, content: '', retainedImages: undefined } : entry
   stored = keepWordsSoFar(stored, [...prev.map(withoutStoredWords), ...putAside])
+  if (side === 'earlier') {
+    return joinHistoryRows([...stored, ...prev.filter(keep).map(withoutStoredWords)])
+  }
   const firstOverlapIdx = prev.findIndex((m) => loadedIds.has(m.id))
 
   if (firstOverlapIdx >= 0) {
@@ -1080,14 +1086,14 @@ export function mergeLatestHistoryPage(
       .slice(firstOverlapIdx)
       .filter((m) => keep(m) && isUnconfirmedEntry(m))
       .map(withoutStoredWords)
-    return dedupeHistoryToolRows([...earlier, ...stored, ...trailing])
+    return joinHistoryRows([...earlier, ...stored, ...trailing])
   }
 
-  // No ID overlap (e.g. initial load or >1 page burst): keep persisted rows ahead
+  // No ID overlap (the first page, or a conversation that began anew): keep persisted rows ahead
   // of the new head page and keep in-flight/failed optimistic entries trailing.
   const earlier = prev.filter((m) => keep(m) && !isUnconfirmedEntry(m))
   const trailing = prev.filter((m) => keep(m) && isUnconfirmedEntry(m)).map(withoutStoredWords)
-  return dedupeHistoryToolRows([...earlier, ...stored, ...trailing])
+  return joinHistoryRows([...earlier, ...stored, ...trailing])
 }
 
 export function formatTurnLaneLabel(lane: string): string {

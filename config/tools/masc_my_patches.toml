@@ -2,8 +2,10 @@ name = "masc_my_patches"
 domain = "keepers"
 title = "My Patches"
 description = """
-List the Patchbay patches, as the Patchbay screen reads them. The answer \
-is JSON: patches holds each patch with its patch_id, name, enabled, \
+List the patches visible to you in Patchbay. Patches with panel seats \
+contain model instructions. Only an operator session can read them. \
+Personal access tokens omit them even if the operator issued the token. \
+The JSON field patches holds each visible patch with its patch_id, name, enabled, \
 authority, editable, undelivered_cables, revision and toml. authority is \
 "operator", "shared" or "owned"; an owned patch also has owner, the \
 account id of the person it belongs to, and mine, true when that person \

@@ -106,6 +106,30 @@ export function parseActorKind(raw: unknown): ScheduleActorKind | null {
   }
 }
 
+/** Why the runner left a due run unsent. Mirrors `Schedule_runner.hold_reason_to_json`,
+ *  with what an unstarted target waits for as a kind of its own. */
+export type ScheduleHoldKind =
+  | 'waiting_until'
+  | 'previous_occurrence_unconsumed'
+  | 'target_intake_fenced'
+  | 'target_unread'
+  | 'no_worker'
+  | 'in_queue'
+  | 'target_not_started'
+
+function parseHoldKind({ kind, wait }: Record<string, unknown>): ScheduleHoldKind | null {
+  switch (kind) {
+    case 'waiting_until':
+    case 'previous_occurrence_unconsumed':
+    case 'target_intake_fenced':
+      return kind
+    case 'target_not_started':
+      return wait === 'target_unread' || wait === 'no_worker' || wait === 'in_queue' ? wait : kind
+    default:
+      return null
+  }
+}
+
 export interface ScheduleRow {
   readonly scheduleId: string
   readonly scheduleInstanceId: string | null
@@ -131,7 +155,7 @@ export interface ScheduleRow {
   readonly action: unknown
   readonly lastWake: ScheduleRun | null
   readonly queueStatus: QueueStatus | UnknownStatus | null
-  readonly hold: { readonly kind: string; readonly at: string | null } | null
+  readonly hold: { readonly kind: ScheduleHoldKind; readonly at: string | null } | null
 }
 
 export function scheduleKey(row: ScheduleRow): string {
@@ -264,7 +288,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
   const cancellation = isRecord(r.cancellation) ? r.cancellation : null
   const canceller = isRecord(cancellation?.cancelled_by) ? cancellation.cancelled_by : null
   const hold = isRecord(r.runner_hold) ? r.runner_hold : null
-  const holdKind = isRecord(hold?.reason) ? asNonEmptyString(hold.reason.kind) : null
+  const holdKind = isRecord(hold?.reason) ? parseHoldKind(hold.reason) : null
   return {
     scheduleId,
     scheduleInstanceId: asNonEmptyString(r.schedule_instance_id),
@@ -455,14 +479,15 @@ export function scheduleStatus(status: ScheduleStatus | UnknownStatus | null): S
 }
 
 /** What a due schedule waits for, from the `kind` of its `hold`. */
-export function holdLabel(kind: string): string {
+export function holdLabel(kind: ScheduleHoldKind): string {
   switch (kind) {
     case 'waiting_until': return '예약 전달 시각 대기'
     case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
+    case 'target_intake_fenced': return 'Keeper 종료가 끝날 때까지 대기'
     case 'target_unread': return 'Add-on 선언 읽기 대기'
     case 'no_worker': return 'Add-on 워커 대기'
     case 'in_queue': return 'Add-on에서 차례 대기'
-    default: return kind
+    case 'target_not_started': return 'Add-on 시작 대기'
   }
 }
 

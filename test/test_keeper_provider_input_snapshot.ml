@@ -115,9 +115,10 @@ let prompt_sha (manifest : Snapshot.manifest) =
 ;;
 
 let blob_path store sha256 =
+  let hex = Agent_core_sha256.to_hex sha256 in
   Filename.concat
-    (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2))
-    sha256
+    (Filename.concat (Tool_blob_store.root_dir store) (String.sub hex 0 2))
+    hex
 ;;
 
 (* The manifest is what a client parses, so its [wire] is pinned here as
@@ -227,7 +228,7 @@ let test_exact_turn_round_trip () =
          | Ok content ->
            check bool "the part read is the part listed" true (content.pc_part = part);
            check int "bytes" part.part_bytes (String.length content.pc_text);
-           check string "sha256 of the bytes" part.part_sha256
+           check string "sha256 of the bytes" (Agent_core_sha256.to_hex part.part_sha256)
              (Agent_core_sha256.hex content.pc_text))
       manifest.mf_parts;
     (match read_part config 7 0 with
@@ -324,7 +325,7 @@ let test_shared_pool_and_nested_worker_round_trip () =
              | Error error -> failf "%s" (Snapshot.read_error_to_string error)
              | Ok content ->
                check int "part byte count" part.part_bytes (String.length content.pc_text);
-               check string "part digest" part.part_sha256
+               check string "part digest" (Agent_core_sha256.to_hex part.part_sha256)
                  (Agent_core_sha256.hex content.pc_text);
                if part.part_index = 0 then
                  check string "system prompt" expected_prompt content.pc_text)
@@ -411,7 +412,12 @@ let test_repeated_history_is_content_deduplicated () =
   with_workspace (fun config ->
     write config 7;
     let store = Tool_blob_store.create ~base_path:config.base_path in
-    let first = Result.get_ok (Tool_blob_store.list_all store) |> List.sort String.compare in
+    let artifact_set () =
+      Result.get_ok (Tool_blob_store.list_all store)
+      |> List.map Agent_core_sha256.to_hex
+      |> List.sort String.compare
+    in
+    let first = artifact_set () in
     let first_snapshot = read config 7 in
     let snapshot_json =
       Snapshot.to_json first_snapshot.mf_snapshot |> Yojson.Safe.to_string
@@ -428,7 +434,7 @@ let test_repeated_history_is_content_deduplicated () =
     let sentinel_mtime = 1_500_000_000. in
     Unix.utimes prompt_path sentinel_mtime sentinel_mtime;
     write config 8;
-    let second = Result.get_ok (Tool_blob_store.list_all store) |> List.sort String.compare in
+    let second = artifact_set () in
     check (list string) "same content keeps the same artifact set" first second;
     check int "system, message, and schema blobs" 3 (List.length second);
     check (float 0.001)
@@ -844,7 +850,7 @@ let test_message_payload_matches_the_serialised_message () =
     string
     "digest is the sha256 of those bytes"
     (Agent_core_sha256.hex bytes)
-    (Snapshot.payload_sha256 payload)
+    (Agent_core_sha256.to_hex (Snapshot.payload_sha256 payload))
 ;;
 
 let test_world_recall_requires_a_fresh_carrier () =

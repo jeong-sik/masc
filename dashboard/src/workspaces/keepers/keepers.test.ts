@@ -1966,9 +1966,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(results.map(toolResultMarkdownPreview)).toEqual([null, '**report**', null])
   })
 
-  it('keeps stored and completed images while rejecting late response frames', async () => {
+  it('keeps stored images and completed images of this attempt while rejecting late frames', async () => {
     const before = `/api/v1/media/${'a'.repeat(64)}`
     const after = `/api/v1/media/${'b'.repeat(64)}`
+    const next = `/api/v1/media/${'c'.repeat(64)}`
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       messages: [{
         id: 'saved', role: 'assistant', content: '',
@@ -1997,6 +1998,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       media(1, before),
       { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_START', value: { content_generation: 3, stream_scope: 2 } },
       media(2, before),
+      media(4, next),
       runFinished(),
     ]
     const onRetainedImages = vi.fn()
@@ -2010,7 +2012,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(onRetainedImages.mock.calls).toEqual([
       [[{ path: before, workspaceEpoch }]],
-      [[{ path: before, workspaceEpoch }, { path: after, workspaceEpoch }]],
+      [[{ path: after, workspaceEpoch }]],
+      [[{ path: after, workspaceEpoch }, { path: next, workspaceEpoch }]],
     ])
   })
 
@@ -4047,7 +4050,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return json({ text: 'hello world' })
       }
       if (url.includes('/checkpoints')) {
-        return json({ keeper: 'code-reviewer-sister', trace_id: 'tr1', current_status: 'available', current: { snapshot_id: 'snap-1', message_count: 4, created_at: 100, latest_preview: null }, history: [] })
+        return json({ keeper: 'code-reviewer-sister', trace_id: 'tr1', current_status: 'available', current: { snapshot_id: 'snap-1', message_count: 4, created_at: 100, latest_preview: null }, current_error: null, history: [], history_errors: [] })
       }
       if (url.includes('/api/v1/config/schema')) {
         return json({
@@ -4231,9 +4234,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(ws.container.textContent).toContain('rg')
     })
 
-    const noteArea = ws.getByLabelText('운영자 노트 입력') as HTMLTextAreaElement
+    const noteArea = ws.getByLabelText('다음 턴에 전할 말 입력') as HTMLTextAreaElement
     fireEvent.input(noteArea, { target: { value: 'Prioritize tests next turn' } })
-    fireEvent.click(ws.getByRole('button', { name: '운영자 노트 저장' }))
+    fireEvent.click(ws.getByRole('button', { name: '다음 턴에 전하기' }))
     await waitFor(() => {
       expect(savedNoteBody).toEqual({ text: 'Prioritize tests next turn' })
     })
@@ -4307,14 +4310,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.getByRole('region', { name: 'Keeper 샌드박스 상태' }).textContent).toContain('샌드박스 불러오는 중')
     expect(view.queryByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')).toBeNull()
 
-    const note = view.getByLabelText('운영자 노트 입력') as HTMLTextAreaElement
+    const note = view.getByLabelText('다음 턴에 전할 말 입력') as HTMLTextAreaElement
     fireEvent.input(note, { target: { value: 'Temporary draft' } })
     fireEvent.input(note, { target: { value: '' } })
     await act(async () => {
       resolveNote(json({ keeper, pending: false, note: { text: 'Old saved note' } }))
       resolveSandbox(json({ error: 'Sandbox unavailable' }, 503))
     })
-    await view.findByText('저장된 노트', { exact: true })
+    expect((await view.findByTestId('keeper-words-delivered')).textContent).toContain('Old saved note')
     expect(note.value).toBe('')
     await view.findByRole('alert')
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 불러오기' }))
@@ -4328,18 +4331,65 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeeperLinkedTasksApiQuery')).toHaveLength(1)
 
     fireEvent.input(note, { target: { value: 'Save this draft' } })
-    fireEvent.click(view.getByRole('button', { name: '운영자 노트 저장' }))
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
     expect((view.getByRole('button', { name: '저장 중…' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.input(note, { target: { value: 'Keep editing during the save' } })
     await act(async () => {
       resolveSave(json({ ok: true, keeper, pending: true, note: { text: 'Save this draft' } }))
     })
     await waitFor(() =>
-      expect(shellToasts.value.some((t) => t.tone === 'success' && t.message === '운영자 노트 저장 완료')).toBe(true),
+      expect(shellToasts.value.some((t) => t.tone === 'success' && t.message === '다음 턴에 전합니다')).toBe(true),
     )
     expect(saves).toEqual([{ text: 'Save this draft' }])
     expect(note.value).toBe('Keep editing during the save')
     expect(view.getByText('저장되지 않은 초안')).toBeTruthy()
+  })
+
+  it('empties the box once a turn of this Keeper has read the words, even one that never succeeds', async () => {
+    const keeper = 'code-reviewer-sister'
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let note = { keeper, pending: true, note: { text: 'Resume task 195', created_at: 10, consumed_turn: null as number | null } }
+    let noteReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }),
+          { headers: observerHeaders })
+      }
+      if (url.endsWith('/operator-note')) {
+        noteReads += 1
+        return Response.json(note)
+      }
+      return Response.json({ entries: [], tools: [], rows: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    // The server sends this when a turn takes its place and when it lets go, whether or not it succeeded.
+    const turnMoves = (name: string) => act(async () => {
+      observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'keeper_turn_changed', name })}\n\n`))
+    })
+    try {
+      const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const box = view.getByLabelText('다음 턴에 전할 말 입력') as HTMLTextAreaElement
+      await waitFor(() => expect(box.value).toBe('Resume task 195'))
+      expect(view.queryByTestId('keeper-words-delivered')).toBeNull()
+
+      const before = noteReads
+      await turnMoves(keeper)
+      await waitFor(() => expect(noteReads).toBe(before + 1))
+      expect(box.value).toBe('Resume task 195')
+
+      note = { ...note, pending: false, note: { ...note.note, consumed_turn: 12 } }
+      await turnMoves('another-keeper')
+      await turnMoves(keeper)
+      await waitFor(() => expect(box.value).toBe(''))
+      expect(noteReads).toBe(before + 2)
+      const said = view.getByTestId('keeper-words-delivered').textContent
+      expect(said).toContain('Resume task 195')
+      expect(said).toContain('12')
+    } finally {
+      await finishObserver(observer, stream)
+    }
   })
 
   it.each([
@@ -4507,7 +4557,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 5. Work & Sandbox -> Admin sees sandbox totals and the terminal. Per-tool stats stay private.
     const work = render(html`<${KeeperWorkSandboxTab} keeperName="alice-personal" ownership=${otherPersonOwnership} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(work.getByTestId('keeper-work-owner-only')).toBeTruthy()
-    expect(work.queryByRole('textbox', { name: '운영자 노트 입력' })).toBeNull()
+    expect(work.queryByRole('textbox', { name: '다음 턴에 전할 말 입력' })).toBeNull()
     await waitFor(() => {
       expect(urls.some((u) => isKeeperSandboxGqlUrl(u, 'alice-personal'))).toBe(true)
       expect(work.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')

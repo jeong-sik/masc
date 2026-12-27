@@ -4,6 +4,7 @@ import { apiGet, apiMutate, authSession, canAccessMemberWorkspace, isEpochCurren
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
+import { sameBrief, type Brief } from './addon-workshop-contract'
 import { readReceipt, type QuestionReceipt, type QuestionRequest, type WorkshopOffer } from './addon-workshop-model'
 import type { LaneAddonInstanceRow } from './types'
 
@@ -28,9 +29,10 @@ const empty: Questions = { active: null, unresolved: [] }
 // Survive a trip to the wiring editor. Private questions never enter browser
 // storage or the URL. Session changes drop the requests and fence late replies.
 const queries = signal<ReadonlyMap<string, Questions>>(new Map())
+export interface Draft { text: string; brief?: Brief }
 interface Writing {
-  draft: string
-  paused: readonly string[]
+  draft: Draft
+  paused: readonly Draft[]
   query: string
   page: 'library' | 'make' | 'history'
 }
@@ -55,7 +57,7 @@ function allowed(epoch: number) {
   return isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.peek())
 }
 
-export function requestKey({ instance, epoch, offer }: QuestionTarget) {
+export function requestKey({ instance, epoch, offer }: Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>) {
   return JSON.stringify([epoch, workshopEndpoint.value, instance.instance_id, instance.incarnation, offer.scope])
 }
 
@@ -64,13 +66,13 @@ export function useWriting(target: QuestionTarget) {
   const { epoch } = target
   const base = workshopEndpoint.value
   const [initial] = useState(() => drafts.get(key))
-  const [draft, setDraft] = useState(initial?.draft ?? '')
-  const [pausedDrafts, setPausedDrafts] = useState<readonly string[]>(initial?.paused ?? [])
+  const [draft, setDraft] = useState<Draft>(initial?.draft ?? { text: '' })
+  const [pausedDrafts, setPausedDrafts] = useState<readonly Draft[]>(initial?.paused ?? [])
   const [query, setQuery] = useState(initial?.query ?? '')
   const [page, setPage] = useState<Writing['page']>(initial?.page ?? 'make')
   useLayoutEffect(() => {
     if (!allowed(epoch) || base !== resolveWorkspaceUrl(actions)) return
-    if (!draft && !pausedDrafts.length && !query && page === 'make') drafts.delete(key)
+    if (!draft.text && !draft.brief && !pausedDrafts.length && !query && page === 'make') drafts.delete(key)
     else drafts.set(key, { draft, paused: pausedDrafts, page, query })
   }, [key, base, epoch, draft, pausedDrafts, page, query])
   return { draft, setDraft, pausedDrafts, setPausedDrafts, page, setPage, query, setQuery }
@@ -104,19 +106,19 @@ export function useQuestionRequest(target: QuestionTarget) {
     if (!held.active && held.unresolved.includes(item)) put(item, held.unresolved.filter(other => other !== item))
   }
 
-  async function submit(topic: string) {
+  async function submit(topic: string, brief?: Brief) {
     if (!mounted.current || !enabled || !allowed(epoch) || !canWriteWorkspaceContent(authSession.peek()) ||
         resolveWorkspaceUrl(actions) !== base || current().active ||
         !topic.trim() || Array.from(topic).length > offer.max) return
     const previous = current().unresolved.find(item =>
-      item.request.action.topic.normalize('NFC') === topic.trim().normalize('NFC'))
+      item.request.action.topic.normalize('NFC') === topic.trim().normalize('NFC') && sameBrief(item.request.action.brief, brief))
     if (previous) {
       restore(previous)
       return
     }
     const request: QuestionRequest = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation,
-      request_id: `question-${randomUuid()}`, action: { kind: 'ask', topic: topic.trim(), confirm: offer.scope },
+      request_id: `question-${randomUuid()}`, action: { kind: 'ask', topic: topic.trim(), confirm: offer.scope, ...(brief && { brief }) },
     }
     put({ request, receipt: { state: 'sending' } })
     const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })

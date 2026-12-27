@@ -178,6 +178,7 @@ type inline_action_kind =
       provider_account_id : string;
       integration_id : string;
     }
+  | Keeper_group_create_form
   | Ma_keeper_create_form
   | Ma_keeper_assign_form of { keeper_id : string }
   | Ma_keeper_turn_form of {
@@ -604,6 +605,7 @@ let inline_action_tag = function
   | Ma_keeper_create_form -> 59
   | Ma_keeper_assign_form _ -> 60
   | Ma_keeper_turn_form _ -> 61
+  | Keeper_group_create_form -> 62
 let equal_inline_action_kind a b =
   if not (Int.equal (inline_action_tag a) (inline_action_tag b)) then false
   else
@@ -618,6 +620,7 @@ let equal_inline_action_kind a b =
     | Wiki_edit_form, Wiki_edit_form
     | Ma_provider_login_form, Ma_provider_login_form
     | Ma_provider_key_add_form, Ma_provider_key_add_form
+    | Keeper_group_create_form, Keeper_group_create_form
     | Ma_keeper_create_form, Ma_keeper_create_form
     | Code_finder_form, Code_finder_form
     | Code_search_form, Code_search_form
@@ -724,6 +727,7 @@ let equal_inline_action_kind a b =
       | Ma_provider_key_replace_form _
       | Ma_provider_key_remove_confirm _
       | Ma_provider_verify_form _
+      | Keeper_group_create_form
       | Ma_keeper_create_form
       | Ma_keeper_assign_form _
       | Ma_keeper_turn_form _

@@ -317,27 +317,22 @@ let clear_auth_gate_overlay = function
   | None -> None
 
 let purge_session_scoped_state (m : Model.t) : Model.t =
-  (* The next person can have the same permissions. Clearing the account
-     lists alone would leave the previous person's draft ready to send. *)
+  (* A draft belongs to the person who opened it, including when both
+     people are admins. Replies from the old epoch can no longer settle
+     a submitted form. A recheck of the same identity skips this purge. *)
   let m =
     match m.inline_modal with
     | None -> m
     | Some modal ->
-        let access = Rbac_policy.route_access_of_inline_action modal.kind in
-        if Rbac.equal_route_access access Rbac.Manage_own_keeper
-           || Rbac.equal_route_access access Rbac.Manage_own_provider
-        then
-          let pending = Some (Nav.Inline_action modal.kind) in
-          let matches = Option.equal Nav.equal_overlay pending in
-          let nav =
-            if matches m.nav.overlay then
-              { m.nav with overlay = None; return_overlay = None; modal_edit_cursor = 0 }
-            else if matches m.nav.return_overlay then
-              { m.nav with return_overlay = None; modal_edit_cursor = 0 }
-            else m.nav
-          in
-          { m with nav; inline_modal = None }
-        else m
+        let matches = Option.equal Nav.equal_overlay (Some (Nav.Inline_action modal.kind)) in
+        let nav =
+          if matches m.nav.overlay then
+            { m.nav with overlay = None; return_overlay = None; modal_edit_cursor = 0 }
+          else if matches m.nav.return_overlay then
+            { m.nav with return_overlay = None; modal_edit_cursor = 0 }
+          else m.nav
+        in
+        { m with nav; inline_modal = None }
   in
   let fleet =
     {
@@ -582,7 +577,7 @@ let apply_auth_session_transition = transition_auth_session ~server_starting:Non
 
 let maybe_recheck_auth ~now (m : Model.t) =
   match m.server_identity.health with
-  | Some health when Rbac.is_authenticated m.auth_session ->
+  | Some _ when Rbac.is_authenticated m.auth_session ->
       let cooldown_ok =
         match m.last_auth_recheck_mono with
         | None -> true

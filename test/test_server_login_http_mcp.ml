@@ -719,6 +719,65 @@ let saved_patch (flag, text) =
   Yojson.Safe.Util.member "patch" (Yojson.Safe.from_string text)
 ;;
 
+(* An operator can inspect panel instructions in the dashboard and over MCP.
+   The same person's PAT can list ordinary patches but cannot read a panel. *)
+let panel_patches_require_an_operator_session () =
+  with_installation (fun t ->
+    make_keepers_folder t;
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int) "the Admin joins" 200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let csrf = csrf_of t admin in
+    let reader = person_pat router admin ~csrf {|["read_state"]|} in
+    let writer = person_pat router admin ~csrf {|["read_state","use_tool"]|} in
+    let (_ : string) = registration_of (register t admin ~csrf {|{"provider":"github","user_id":7}|}) in
+    let other = fresh_browser () in
+    Alcotest.(check int) "another person joins" 200 (sign_in t other ~user_id:7).status;
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+    let store id text =
+      Fs_compat.save_file (Patchbay_toml.patch_file_path ~config_root ~id) text
+    in
+    let module Templates = Masc.Patchbay_templates in
+    let panel =
+      match List.find_opt (fun (row : Templates.template) -> String.equal row.patch.id "fusion-trio")
+              (Templates.shipped ()).templates with
+      | None -> Alcotest.fail "expected the shipped trio template"
+      | Some row -> row.patch
+    in
+    store "panel" (Patchbay_toml.to_toml_string panel);
+    store "ordinary" {|[patch]
+name = "Without model seats"
+operator_authority = true
+enabled = false
+|};
+    let tool = "masc_my_patches" in
+    let listed (flag, text) =
+      let module U = Yojson.Safe.Util in
+      Alcotest.(check string) "list succeeded" "false" flag;
+      let json = Yojson.Safe.from_string text in
+      Alcotest.(check int)
+        "both files parsed" 0 (List.length (U.to_list (U.member "refused_patches" json)));
+      U.to_list (U.member "patches" json)
+      |> List.map (fun patch -> U.to_string (U.member "patch_id" patch))
+      |> List.sort String.compare
+    in
+    let as_session browser =
+      let csrf = csrf_of t browser in
+      let reply = mcp ~headers:(changing ~csrf ()) browser router (call_tool ~id:1 tool) in
+      listed (Yojson.Safe.to_string (at [ "result"; "isError" ] reply), tool_text reply)
+    in
+    let check = Alcotest.(check (list string)) in
+    check "the operator session sees both patches" [ "ordinary"; "panel" ] (as_session admin);
+    check "another person sees only the ordinary patch" [ "ordinary" ] (as_session other);
+    check "read scope alone does not expose a panel" [ "ordinary" ]
+      (listed (tool_answer router reader tool));
+    check "write scope does not expose a panel either" [ "ordinary" ]
+      (listed (tool_answer router writer tool)))
+;;
+
 (* The patch tools of the MCP endpoint (RFC
    a-persons-patch-reaches-their-own-keepers 2.5): a person's new patch is
    theirs, another person reads it and neither changes nor deletes it, and a
@@ -1621,6 +1680,8 @@ let suites =
   [ ( "people over MCP"
     , [ Alcotest.test_case "a person calls MCP" `Quick a_person_calls_mcp
       ; Alcotest.test_case "a person keeps Keepers over MCP" `Quick a_person_keeps_keepers_over_mcp
+      ; Alcotest.test_case "panel patches require an operator session" `Quick
+          panel_patches_require_an_operator_session
       ; Alcotest.test_case "a person keeps patches over MCP" `Quick a_person_keeps_patches_over_mcp
       ; Alcotest.test_case
             "a patch names its cables that deliver nothing"

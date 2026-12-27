@@ -1,0 +1,84 @@
+module Turn_log = Keeper_turn_log
+module Store = Keeper_turn_log_store
+module Scan = Private_jsonl_scan
+
+let page_size = 400
+
+(* A call and the close can share a timestamp. A clock adjustment can
+   put the closing line before the opening line. *)
+let calls_until ~opened_at ~closed_at = Float.succ (Float.max opened_at closed_at)
+
+type t =
+  { keeper_name : string
+  ; opened : int
+  ; opened_at : float
+  ; closed_at : float
+  ; turn_ref : Ids.Turn_ref.t
+  ; task : Keeper_turn_log.task_evidence
+  ; stimuli : Keeper_turn_log.stimulus list
+  ; outcome : Keeper_turn_log.outcome
+  }
+
+let unreadable ~keeper_name record reason =
+  Log.Keeper.warn ~keeper_name "turn log: %s: %s" record reason;
+  record ^ " could not be read"
+;;
+
+(* A [Closed] line read on the way back, until the [Opened] line it names. *)
+type closed =
+  { opened_line : int
+  ; ended_at : float
+  ; how : Turn_log.outcome
+  }
+
+let turn_log = "the turn log"
+
+let log_unread ~keeper_name : Store.read_error -> string = function
+  | Store.Read_failed { path = _; detail } -> unreadable ~keeper_name turn_log detail
+  | (Store.Row_undecodable _ | Store.Log_start_missing | Store.Moved_while_reading) as error ->
+    Store.read_error_to_string error
+;;
+
+(* The finished turns of one log, the last one first, and why the read ended
+   before [f] or the log did. A log holds one open turn at a time, so a
+   [Closed] line and the [Opened] line it names have no other turn between
+   them. A line that does not decode ends the read: a skipped [Closed] would
+   leave its turn out without a word. The turns after that line are kept. *)
+let fold ~path ~keeper_name ~init ~f =
+  let line (closed, acc) (scanned : Store.scanned) =
+    match scanned.line with
+    | Error (Store.Not_json | Store.Malformed _) ->
+      Scan.Stop
+        (acc, Some (Printf.sprintf "%s line at byte %d does not decode" turn_log scanned.at))
+    | Ok (Turn_log.Closed { turn; at; outcome; _ }) ->
+      Scan.Continue (Some { opened_line = turn; ended_at = at; how = outcome }, acc)
+    | Ok (Turn_log.Log_started _ | Turn_log.Reset _) -> Scan.Continue (closed, acc)
+    | Ok (Turn_log.Opened { at; turn_ref; task; stimuli; _ }) ->
+      (match closed with
+       | Some { opened_line; ended_at; how } when Int.equal opened_line scanned.at ->
+         let finished =
+           { keeper_name; opened = scanned.at; opened_at = at; closed_at = ended_at;
+             turn_ref; task; stimuli; outcome = how }
+         in
+         (match f acc finished with
+          | Scan.Continue acc -> Scan.Continue (None, acc)
+          | Scan.Stop acc -> Scan.Stop (acc, None))
+       | Some _ | None -> Scan.Continue (None, acc))
+  in
+  match Store.read_for_scan path with
+  | Error error -> init, Some (log_unread ~keeper_name error)
+  | Ok None -> init, None
+  | Ok (Some log) ->
+    (match Store.scan_back log ~init:(None, init) ~f:line with
+     | Ok (Scan.Reached_end (_, acc)) -> acc, None
+     | Ok (Scan.Stopped ended) -> ended
+     | Error (Scan.Read_failed { path = _; detail }) ->
+       init, Some (unreadable ~keeper_name turn_log detail)
+     | Error Scan.Moved -> init, Some (turn_log ^ ": " ^ Scan.error_to_string Scan.Moved))
+;;
+
+let path ~config ~keeper_name =
+  Store.path_for_keepers_dir
+    ~keepers_dir:(Workspace.keepers_runtime_dir config)
+    ~keeper_id:keeper_name
+;;

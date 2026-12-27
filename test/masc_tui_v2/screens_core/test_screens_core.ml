@@ -156,6 +156,7 @@ let populated_model ~cols ~rows ~lang =
       project = Some "masc";
       version = Some "0.77.1";
       scorecard_24h = scorecard;
+      tasks_done_24h_by_assignee = None;
       groups = [];
     }
   in
@@ -305,6 +306,7 @@ let populated_model ~cols ~rows ~lang =
               notes = None;
             };
         goal_link = Wire_tasks.Unlinked;
+        contract = None;
         created_at = None;
         updated_at = None;
         unanswered_rejection = None;
@@ -360,10 +362,9 @@ let populated_model ~cols ~rows ~lang =
       ledger_state = Wire_candle.Ledger_present;
       total_events = 14;
       balance_error = None;
-      policy_configuration = "active";
+      policy_configuration = Wire_candle.Configuration_enabled;
       pricing_mode = "standard";
-      disabled_reason = None;
-      half_life_sec = Some 604800.0;
+      half_life = Wire_candle.Half_life_hours 168;
       issued_milli = "0";
       burned_milli = "0";
       circulating_milli = "0";
@@ -613,17 +614,6 @@ let populated_model ~cols ~rows ~lang =
             tool_ms = 4200.0;
           };
         ];
-      fleet =
-        {
-          turns_total = 1420;
-          calls_per_turn = 4.2;
-          tool_s_per_turn = 1.8;
-          output_tokens_per_turn = 620.0;
-          input_tokens_per_turn = 14_000.0;
-          cost_usd_per_turn = 0.08;
-          cost_complete = true;
-          fleet_cache_hit_pct = obs 95.7;
-        };
       velocity =
         [
           {
@@ -844,9 +834,21 @@ let populated_model ~cols ~rows ~lang =
       snapshot_id = Some "snap-20261121-01";
       snapshot_path = None;
       reload_scope = Wire_config.Restart_required;
-      unified_diff =
-        "--- runtime.toml\n+++ runtime.toml\n@@ -1,2 +1,2 @@\n-stream_idle_timeout_sec = 120\n+stream_idle_timeout_sec = 180\n";
-      diff_hunks = [];
+      diff_hunks =
+        [
+          {
+            old_start = 1;
+            old_count = 1;
+            new_start = 1;
+            new_count = 1;
+            header = "@@ -1,1 +1,1 @@";
+            lines =
+              [
+                "-stream_idle_timeout_sec = 120";
+                "+stream_idle_timeout_sec = 180";
+              ];
+          };
+        ];
       validation_warnings = [];
     }
   in
@@ -1225,7 +1227,6 @@ let test_all_7_overlays () =
                 snapshot_id = Some "snap-9999";
                 snapshot_path = None;
                 reload_scope = Wire_config.Hot_reload;
-                unified_diff = "";
                 diff_hunks = [];
                 validation_warnings = [];
               }
@@ -2375,7 +2376,7 @@ let test_memory_activity_journal_window () =
     in
     let grid = Cell_grid.create ~cols:80 ~rows in
     Memory_explorer.render_keeper_memory ~grid ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:rows)
-      ~theme:Theme.default ~bp:Layout.Compact ~model:{ model with knowledge } ~keeper
+      ~theme:Theme.default ~model:{ model with knowledge } ~keeper
       ~focused:true ~diff_scroll:0;
     grid_all_text grid
   in

@@ -1,7 +1,7 @@
 /** The patch on the rack: which one is picked, the copy being edited, and whether it differs from the stored one. */
 
 import { useCallback, useRef, useState, type RefObject } from 'react'
-import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
+import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { clonePatch } from './patchbay-rack-helpers'
 
 export interface PatchOnRack {

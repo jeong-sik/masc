@@ -219,6 +219,12 @@ val aggregate_buckets :
     - Decision and cost-store read failures are returned instead of being
       projected as successful partial or empty samples. *)
 
+val fleet_cost_usd : model_stats list -> float option
+(** The cost of all the models together. [None] when no model has a known cost,
+    or when a model with a successful turn has none: the rest would be a part
+    of the total. A model whose turns all failed without a reported cost does
+    not hide the total. *)
+
 val public_runtime_lane_label : string -> string
 (** The label that stands for a model key in every emitted value: a digest of
     the key, so the same key keeps its label across windows and the concrete
@@ -238,8 +244,8 @@ val render_keeper_prompt_feedback : aggregate -> string
 
 (** Token/cost fields and matrix cells preserve unreported values as null.
     Totals require each successful sample to report that field; partial sums
-    are not complete totals. Explicit reported zero remains zero. No samples
-    or an incomplete lane makes global cost null. *)
+    are not complete totals. Explicit reported zero remains zero. Global cost
+    is {!fleet_cost_usd} of the lanes. *)
 val compute_cost_latency_json :
   base_path:string -> window_minutes:int -> (Yojson.Safe.t, read_error) result
 (** [compute_cost_latency_json ~base_path ~window_minutes] reads all

@@ -103,17 +103,6 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
           mk_eff "mid-1" 8.0 40;
           mk_eff "high-1" 10.0 50;
         ];
-      fleet =
-        {
-          turns_total = 50;
-          calls_per_turn = 3.0;
-          tool_s_per_turn = 1.2;
-          output_tokens_per_turn = 50.0;
-          input_tokens_per_turn = 1000.0;
-          cost_usd_per_turn = 0.52;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:t0 80.0;
-        };
       velocity = [];
     }
   in
@@ -355,6 +344,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           turns_24h = Observed.unreported;
           cost_24h_usd = Observed.unreported;
         };
+      tasks_done_24h_by_assignee = None;
       groups = [];
     }
   in
@@ -461,7 +451,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
      AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
   let m1 =
-    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard ~now:t0
+    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard
   in
   let scorecard_turns (m : Model.t) =
     match Observed.to_option m.fleet.shell with
@@ -827,7 +817,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
                 ; _ } ->
                 true
             | _ -> false) [@warning "-4"])
-          (Cmd.flatten cmds)));
+          cmds));
   let m_chosen =
     { m_hot with knowledge = Knowledge_board_store.cycle_board_sort m_hot.knowledge }
   in
@@ -886,7 +876,8 @@ let test_pulse_verdicts_need_both_counts () =
     let fleet =
       Fleet_roster.apply_shell ~observed_at:t0
         { generated_at_unix = None; project = None; version = None;
-          scorecard_24h = scorecard; groups = [] }
+          scorecard_24h = scorecard; tasks_done_24h_by_assignee = None;
+          groups = [] }
         m0.fleet
     in
     let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in

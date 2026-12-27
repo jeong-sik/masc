@@ -762,7 +762,10 @@ let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(ag
          let runtime_blocker =
            Option.map (fun (observation : runtime_blocker_observation) -> observation.surface) blocker
          in
-         let runtime_blocker_fields = runtime_blocker_fields_json_of_surface runtime_blocker in
+         (* [for_caller] leaves these out for a caller who may not read them. *)
+         let runtime_blocker_fields =
+           runtime_blocker_fields_json_of_surface ~words:true runtime_blocker
+         in
          let model_observability =
            Keeper_status_detail_observability.model_observability_json
              ~current_runtime_id:(Result.to_option route)

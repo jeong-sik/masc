@@ -127,6 +127,7 @@ module Code = struct
     | Lsp_process_manager_unavailable
     | Keeper_unknown
     | Playground_missing
+    | Keeper_language_server_not_run
   [@@deriving enumerate]
 
   type attachment =
@@ -460,6 +461,7 @@ module Code = struct
     | Lsp_process_manager_unavailable -> "lsp_process_manager_unavailable"
     | Keeper_unknown -> "keeper_unknown"
     | Playground_missing -> "playground_missing"
+    | Keeper_language_server_not_run -> "keeper_language_server_not_run"
 
   let attachment_to_string = function
     | Attachment_unreadable -> "attachment_unreadable"
@@ -772,6 +774,7 @@ module Code = struct
     | Invalid_ask
     | Keeper_unknown
     | Playground_missing -> `Bad_request
+    | Keeper_language_server_not_run -> `Not_implemented
     | Ask_store_unavailable -> `Internal_server_error
     | Tool_activity_unavailable | Lsp_process_manager_unavailable -> `Service_unavailable
 

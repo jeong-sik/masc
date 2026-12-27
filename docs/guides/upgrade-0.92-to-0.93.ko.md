@@ -7,18 +7,41 @@
 이 안내에는 0.92.0 뒤에 바뀐 것만 있습니다. 백업, 검사, 설치, 되돌리기의 명령은
 [0.89.0에서 0.90.0으로 올리기](upgrade-0.89-to-0.90.ko.md)의 것을 이름만 바꿔 씁니다. 그 안내의
 1단계와 3단계는 하지 않습니다.
+서버를 멈추기 전에 [Keeper와 Add-on의 읽기 권한](#keeper와-add-on의-읽기-권한)을 확인합니다.
 
-1. **0.92.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)를 봅니다.
+1. **0.92.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
+   [늦게 답한 도구 승인](#늦게-답한-도구-승인),
+   [공식 클라이언트가 시작하는 폴더](#공식-클라이언트가-시작하는-폴더),
+   [Keeper 폴더에 등록한 저장소](#keeper-폴더에-등록한-저장소),
+   [Docker 샌드박스의 컨테이너](#docker-샌드박스의-컨테이너)를 봅니다.
+   공식 클라이언트로 답하는 Keeper에 승인을 기다리는 요청이 있으면 멈추기 전에 답합니다. 까닭은 [켠 뒤](#켠-뒤)에
+   있습니다.
 2. **멈추고 백업합니다.** [0.90 안내의 준비](upgrade-0.89-to-0.90.ko.md#준비)에서 [준비-1]과
    [준비-2]를, [2단계](upgrade-0.89-to-0.90.ko.md#2-멈추고-백업하기)를 모두 실행합니다. 두 곳을 바꿉니다.
    - [준비-2]의 `TAG=v0.90.0`은 `TAG=v0.93.0`으로.
    - **[백업-1]의 `masc-0.89.0-backup.tar`는 `masc-0.92.0-backup.tar`로.** 그대로 두면 전에 올릴 때 만든
      백업을 덮어씁니다.
-3. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
-   [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다.
-4. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930)와
+3. **서버를 멈춘 채로** [Codex Keeper의 명령](#codex-keeper의-명령)을 봅니다. `macos_say` 음성의 `command`에 직접
+   만든 프로그램을 적었으면 그 프로그램도 봅니다. 이제 말할 글 앞에 `--`가 하나 더 옵니다.
+4. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
+   [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치기는 받은 파일을
+   설치하는 폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
+5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930)와
    Keeper의 기억 상태 (#62932)를 읽지 못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를
    다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
+7. [켠 뒤](#켠-뒤)를 봅니다.
+
+## 늦게 답한 도구 승인
+
+0.92.0에서 시간이 초과된 질문과 그 답은 업그레이드 뒤에 다시 쓰지 않습니다. 대기 중인 작업은
+멈추기 전에 확인하세요. `.masc/gate/late-approval.log.jsonl`은 그대로 둡니다. 새 질문과 답은
+기한이 있는 v4로 기록합니다. 실행 결과가 불확실하다는 경고와 운영자가 확인한 기록은 같은
+v3 형식을 계속 쓰므로 서버를 바꿔도 남습니다.
+
+되돌리면 0.92.0이 v4 질문과 답을 건너뜁니다. 남아 있는 v3 답의 기한이 아직 지나지 않았다면
+다시 쓸 수 있습니다. [원래 작업 결과와 미확인 실행](DURABLE-STORE-HARD-CUT.md#late-approval-journal)을
+확인한 뒤 필요한 작업만 요청하세요. 기록에 기한을 임의로 넣거나 버전 번호를 바꾸지 마세요.
 
 ## masc 밖의 앱과 감시 도구
 
@@ -33,6 +56,8 @@ grep -rnE \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
+  -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
+  -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -115,6 +140,46 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
 설치별 로그 파일을 모두 읽으면 `0`입니다.
 
+## Keeper와 Add-on의 읽기 권한
+
+### 앱과 토큰
+
+**Keeper 목록을 GraphQL로 읽으려면 토큰에 `read_state`가 필요합니다** (#63520).
+0.92에서 `use_tool`만으로 목록을 읽던 앱도 확인합니다. 목록에는 실패 종류와 횟수가 나옵니다.
+실패한 턴이나 도구, 모델 제공자가 남긴 원문은 해당 Keeper를 읽을 수 있는 사람에게만 보입니다.
+관리자도 토큰으로 운영 Keeper의 원문이나 공유 기억을 읽으려면 `manage_operator_keeper`가 필요합니다.
+
+확인을 기다리는 운영자 작업은 관리자의 브라우저 세션에서 확인합니다.
+토큰으로 `masc_operator_snapshot`이나 `masc_operator_digest`를 부르면 목록과 개수에서 빠집니다.
+`GET /api/v1/keepers/oauth/attached-tools`에 읽을 수 없는 Keeper를 지정하면 403을 받습니다 (#63527).
+
+**검증과 Patchbay의 검사 결과를 읽는 앱은 다음 네 칸에 `null`이 와도 실행 기록을 보여 줘야 합니다** (#63525).
+해당 Keeper를 읽을 수 없으면 도구가 받은 입력과 돌려준 글, 검사에 제출한 경로와 종료 문장이 가려집니다.
+
+| GraphQL 필드 | 값이 없을 때 |
+|---|---|
+| `VerificationToolObservation.inputJson`, `VerificationToolObservation.outputExcerpt` | 입력을 JSON으로 풀지 않고 출력도 생략합니다. 도구 이름과 결과는 남습니다. |
+| `PatchbayCheckRun.artifacts`, `PatchbayCheckRunEnded.sentence` | 경로와 문장을 생략합니다. 검사가 어떻게 끝났는지는 볼 수 있습니다. |
+
+### 공유 기억과 예약
+
+**공유 기억에는 읽을 수 있는 Keeper가 남긴 문장만 보입니다** (#63521).
+`masc://world-memory/log`의 순번과 개수도 읽는 사람에 따라 달라집니다.
+숨긴 변경 수를 나타내던 `withheld_change_count`는 없어집니다.
+계정 기록에 없는 Keeper가 남긴 문장은 관리자도 읽을 수 없습니다.
+계정 도입 전부터 쓰던 운영 Keeper라면 서버를 멈춘 뒤
+`masc auth register-operator-keepers --keeper <이름>`으로 등록합니다.
+
+**선언에 `binding.records`가 있는 Add-on은 운영자만 씁니다** (#63523).
+운영자 퀴즈처럼 이 설정을 쓰는 Add-on의 기존 기록과 질문도 관리자에게만 보입니다.
+이 Add-on의 출력을 `lane_output`으로 받는 선언은 운영자가 `operator_authority = true`를 설정하고
+리비전을 바꿔 다시 적용합니다. 같은 리비전으로 다시 붙이면 기존 공개 범위가 유지됩니다.
+
+예약은 그 Add-on을 읽을 수 있는 사람에게 보입니다. 취소하거나 메모를 남기려면 실행 권한도 필요합니다.
+운영자 전용 Add-on의 예약을 토큰으로 조회하려면 관리자 토큰에 `manage_operator_keeper`가 있어야 합니다.
+Keeper가 만든 운영자 전용 Add-on 예약은 매번 거절됩니다. 만든 Keeper도 그 예약을 보거나 취소할 수 없습니다.
+올린 뒤 관리자가 기존 예약을 취소하고 필요한 예약을 다시 만듭니다.
+
 ## 모델 계정의 `healthcheck`
 
 **`runtime.toml`의 `[providers.<계정>.healthcheck]`를 이제 읽지 않습니다** (#62928). GLM Coding Plan, Ollama,
@@ -123,3 +188,117 @@ Ollama Cloud, OpenCode Go, OpenRouter, DeepSeek API, Tinker 계정을 연결할 
 
 남아 있어도 서버는 켜집니다. 켤 때마다 로그에 `[providers.<계정>.healthcheck] can be deleted`가 나옵니다. 그
 줄과 아래의 `path`나 `url` 줄은 언제 지워도 됩니다.
+
+## 공식 클라이언트가 시작하는 폴더
+
+Docker 샌드박스를 쓰는 Keeper가 Claude Code나 Codex 같은 공식 클라이언트로 답할 때, 0.92.0은 그 클라이언트를
+샌드박스가 쓰는 폴더에서 시작했습니다. 0.93.0은 사용자 설정 폴더 아래 `masc/official-clients/`에 있는 Keeper 자기
+폴더에서 시작합니다. 다른 샌드박스를 쓰는 Keeper는 전부터 그랬습니다.
+
+**설정 폴더가 작업 공간 안에 있으면 다음 Keeper는 더 시작하지 않습니다.** 홈 폴더를 작업 공간으로 쓸 때 그렇습니다.
+
+- Docker 샌드박스에서 Claude Code로 답하는 Keeper
+- Docker 샌드박스에서 Kimi Code, Grok Build, Mistral Vibe로 답하고 `keeper.tools.native`가 `read`나 `full`인 Keeper
+
+0.91 안내의 [Antigravity Keeper의 폴더](upgrade-0.90-to-0.91.ko.md#antigravity-keeper의-폴더)에 있는 Python 확인을
+실행합니다. 그 절의 `driver` 줄은 보지 않습니다. 「괜찮습니다」가 나오면 할 일이 없습니다. 「작업 공간 안입니다」가
+나오면 그 절에 적힌 대로 설정 폴더를 작업 공간 밖으로 옮깁니다. Codex, Muse Code, Antigravity로 답하는 Keeper는
+0.92.0에서도 이 폴더가 작업 공간 밖에 있어야 했습니다.
+
+## Keeper 폴더에 등록한 저장소
+
+0.93.0은 Keeper의 작업 폴더(`.masc/playground`) 안에 있는 폴더를 저장소로 등록하지 않습니다. 이미 등록한 것은 더
+동기화하지 않고, 다음 동기화 때부터 저장소 화면에 이유가 오류로 나옵니다. 아래 명령에 아무것도 나오지 않으면 할 일이
+없습니다. 링크로 그 안을 가리키는 폴더도 거절하지만, 이 명령에는 나오지 않습니다.
+
+```sh
+BASE=/path/to/workspace
+grep -nE '^[[:space:]]*local_path.*\.masc/playground' "$BASE/.masc/config/repositories.toml"
+```
+
+나온 저장소는 「등록 해제」한 뒤 Git 주소로 다시 등록합니다. 서버가 `.masc/repos/` 아래에 새로 받습니다. Keeper가 쓰던
+체크아웃은 지워지지 않습니다.
+
+## Docker 샌드박스의 컨테이너
+
+Docker 샌드박스를 쓰는 Keeper가 없으면 이 절은 건너뜁니다.
+
+**0.93.0은 전 버전이 만든 컨테이너를 쓰지 않고 Keeper마다 새로 만듭니다.** Keeper가 쓰는 이미지가 서버 컴퓨터에 있어야
+합니다. 작업 폴더의 파일은 그대로 있습니다.
+
+옛 컨테이너는 돌던 것이든 멈춘 것이든 그대로 남습니다. 새 컨테이너로 일하는 것을 본 뒤 지웁니다. 운영자로 연결한
+에이전트에서 `masc_keeper_sandbox_stop`을 부르고 `container_kind`에 `all`, `timeout_sec`에 기다릴 초(예: `60`)를
+적습니다. `name`을 적지 않으면 모든 Keeper의 컨테이너를 지웁니다. 새 컨테이너도 함께 지워지고, Keeper가 다음 명령을
+실행할 때 다시 만들어집니다. Keeper를 삭제하면 그 Keeper의 옛 컨테이너도 지워집니다.
+
+이미지를 직접 만들었으면 두 가지를 더 봅니다.
+
+- 이미지에 `python3`와 `git`이 있어야 합니다. 없으면 `masc_keeper_status`에 체크아웃 목록 대신 이유가 나옵니다.
+- **이미지가 `VOLUME`으로 적은 폴더에 남길 파일이 있으면 올리기 전에 Keeper의 작업 폴더로 옮깁니다.** 새 컨테이너에는
+  그 파일이 없습니다. 옮기지 않은 파일은 옛 컨테이너를 지울 때 함께 지워집니다.
+
+## Codex Keeper의 명령
+
+Codex로 답하고 `keeper.tools.native`가 `full`인 Keeper가 없으면 이 절은 건너뜁니다. 0.93.0은 그런 Keeper의 명령이
+masc가 잠시 쓰는 파일에 닿지 못하게 막습니다.
+
+**0.92.0을 멈춘 뒤, 0.93.0을 켜기 전에 그런 명령이 켜 둔 프로그램을 끝냅니다.** 아직 돌고 있는 프로그램은 막히지
+않습니다. 무엇이 남았는지 모르면 컴퓨터를 다시 시작합니다.
+
+켠 뒤에는 두 가지를 지킵니다. 지키지 않으면 그 Keeper의 명령이 아래 프로그램의 파일을 읽거나 바꿀 수 있습니다.
+
+- `masc` 명령과 TUI는 서버와 같은 `TMPDIR`로 켭니다. `TMPDIR` 없이 켜도 됩니다. `nix develop`처럼 `TMPDIR`을 바꾸는
+  셸에서는 켜지 않습니다.
+- 공식 클라이언트를 새로 설치하는 동안에는 그 Keeper를 멈춰 둡니다. 설치 프로그램이 받은 것을 시스템의 임시 폴더에
+  풀기 때문입니다. Linux에서 `masc setup`으로 설치할 때는 그대로 두어도 됩니다.
+
+그 Keeper의 명령에는 그 Keeper의 홈 폴더에 있는 `.zshrc`의 alias와 함수가 더 적용되지 않습니다. 필요한 것은
+`.zshenv`로 옮깁니다. 그 홈 폴더의 `.agents/skills`에 둔 스킬도 목록에 나오지 않습니다.
+
+## SSH와 microVM 샌드박스
+
+SSH나 microVM 샌드박스를 쓰는 Keeper가 없으면 이 절은 건너뜁니다.
+
+**서버를 올린 뒤 SSH 엔드포인트마다 shim을 0.93.0의 것으로 바꿉니다.** 전의 shim으로도 돌지만, 이번에 고친 보안 문제
+가운데 shim에 있던 것은 바꾼 뒤에야 막힙니다. 0.93.0 릴리스의 shim을 받아 `masc-exec-ssh-bootstrap`을 처음과 같은
+인자로 다시 실행합니다. 받을 파일과 명령은 [SSH endpoint 운영서](../operations/ssh-endpoints-runbook.md)의 2절과
+3절에 있습니다. 엔드포인트의 설정과 Keeper의 폴더는 그대로 남습니다. microVM의 shim은 설치기가 서버와 함께 바꿉니다.
+
+Write와 Edit는 이제 엔드포인트와 microVM 안의 `mv -T`, `readlink -f`, `stat -c`, `sha256sum`, `flock`을 씁니다. 앞의 넷은
+GNU coreutils에, `flock`은 util-linux에 있습니다.
+
+**등록한 저장소의 주소에 비밀번호나 토큰을 적었으면 새로 발급해 바꾸고 옛것을 폐기합니다.** 0.92.0은 체크아웃 목록을
+만들 때 그 주소를 샌드박스 안의 프로그램에 그대로 넘겨서, 같은 샌드박스에서 도는 다른 프로그램이 볼 수 있었습니다.
+0.93.0은 그 부분을 빼고 넘깁니다.
+
+```sh
+BASE=/path/to/workspace
+grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/repositories.toml" | cut -d: -f1
+```
+
+나온 숫자는 주소에 계정이 적힌 줄 번호입니다. 토큰은 출력하지 않습니다.
+
+## 켠 뒤
+
+- **공식 클라이언트로 답하는 Keeper는 새 대화를 한 번 엽니다.** 0.92.0은 대화를 그때의 masc 도구에 묶어 저장했고,
+  0.93.0에서 도구의 설명이 바뀌었기 때문입니다. 샌드박스가 무엇이든 같습니다. Claude Code만 다릅니다. 도구가 바뀌어도
+  하던 대화를 잇고, Docker 샌드박스를 쓰는 Keeper만 시작하는 폴더가 바뀌어서 새 대화를 엽니다.
+  새 대화를 여는 Keeper에서는 승인을 기다리던 채팅 요청이 하던 대화에서 이어지지 않습니다. 남은 일은 Keeper의 다음
+  턴이 새 대화에서 맡습니다.
+- **갑자기 꺼진 0.92.0이나 그 전 버전이 임시 폴더에 남긴 것을 지웁니다.** 로그인 사본이나 토큰이 들어 있을 수 있습니다.
+  0.93.0은 이런 파일을 임시 폴더 바로 아래에 만들지 않고, 남은 것을 치우지도 않습니다. 전 버전의 masc가 하나도 돌지
+  않을 때 아래 명령에 나온 것을 지웁니다.
+
+  ```sh
+  find "${TMPDIR:-/tmp}/" -maxdepth 1 -user "$(id -un)" \( -name 'masc-process-*' \
+    -o -name 'masc-antigravity-usage-*' -o -name 'masc-gh-tool-*' -o -name 'masc-claude-system-*' \
+    -o -name 'masc-muse-workspace-*' -o -name 'masc-setup-*' -o -name 'masc-remote-gh-token-*' \)
+  ```
+
+- **라디오 방송국을 서비스 관리자로 따로 켜 두었으면** 라디오를 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.
+- **TUI에서 곡을 열거나 녹음하거나 Keeper가 WAV를 만든다면 0.93.0 소스에서 `scripts/install-alphatex.sh`를 다시
+  실행합니다.** TUI는 서버와 판이 다른 음악 프로그램(`masc-alphatex`)으로는 곡을 열지 않습니다. `masc-alphatex`를 직접
+  켜서 쓸 때도 다시 실행해야 이번에 고친 것이 들어갑니다.
+- `… is not a folder of the current user, and masc keeps there what its programs read`라는 오류가 나오면, 임시 폴더의
+  `masc-<사용자 번호>` 자리에 링크나 다른 사용자의 폴더가 있는 것입니다. 그것을 치우면 됩니다. 0.93.0은 공식
+  클라이언트, 음성, 사진과 영상, 브라우저, Music Studio가 잠시 쓰는 파일을 그 자리의 폴더에 둡니다.

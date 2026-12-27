@@ -57,7 +57,7 @@ name: PR type-check (dune build @check)
 # decision script answers `graphql-schema` true (the schema or the pinned CLI
 # in scripts/ci/hive-cli/ changes), the job sends the merge
 # commit's `schema.graphql` to Hive's `schema:check`, which compares it with
-# the schema the running server published and lists each change. Once the
+# the schema before this pull request and lists each change. Once the
 # server reports usage (the RFC's layer 3), Hive also names the operations and
 # clients a breaking change would break. It is not
 # required: masc deletes old fields on purpose, so a breaking change turns the
@@ -80,7 +80,8 @@ on:
 permissions:
   contents: read
 
-# No `concurrency` group: two runs of one head never cancel each other.
+# No workflow-level concurrency group. Only `changes` queues duplicate
+# stack selections, without replacing a pending run.
 #
 # A cancelled run leaves `changes` and `type-check` check runs with a
 # cancelled conclusion on its head, and when one head has several check
@@ -90,10 +91,8 @@ permissions:
 # (both `synchronize`). The per-pull-request group this file had cancelled
 # one of the two; when the cancelled one was the newer suite, the approved
 # pull request stayed BLOCKED ("2 of 2 required status checks are
-# cancelled", task-4888). A group keyed by the head does not help: the two
-# runs share the head, so the group still cancels one, or with
-# `cancel-in-progress: false` cancels the one left pending when a third run
-# of that head arrives.
+# cancelled", task-4888). With the default queue, even a third run of
+# the same head can replace a pending run.
 #
 # A new head does stop the runs of the heads before it: `stop-older-heads`
 # cancels them by run id. Their check runs sit on commits the pull
@@ -146,18 +145,29 @@ jobs:
           exit "$failed"
 
   changes:
+    # A restack sends two synchronize events. Let one selection finish
+    # before the other looks for real jobs. Either run can get here first.
+    # Keep the required checks of both runs and give reruns their own group.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize'
+            && github.run_attempt == '1' && github.event.pull_request.stack.number
+            && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+            && format('pr-selection-{0}-{1}', github.ref, github.sha)
+            || format('pr-selection-single-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     runs-on: ubuntu-24.04
     # Leave the original five minutes for required checks, plus time for
     # checkout and selection. A stalled optional step ends on its own.
     timeout-minutes: 9
     permissions:
       contents: read
-      # Look up earlier jobs only when this diff selects optional tests.
+      # Look up other jobs only when this diff selects optional tests.
       actions: read
     outputs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
-      dashboard_elsewhere: ${{ steps.select.outcome == 'success' && steps.select.outputs.dashboard_elsewhere == 'true' }}
+      dashboard_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.dashboard_elsewhere == 'true' }}
       rocq: ${{ steps.filter.outputs.rocq }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
@@ -168,7 +178,9 @@ jobs:
       # selection with no suites (including reuse) starts no runner.
       run_targeted: >-
         ${{ steps.filter.outputs.suite_since != '' &&
-            (steps.select.outcome != 'success' || steps.select.outputs.suites != '') }}
+            (steps.select.outcome != 'success' ||
+             (steps.select.outputs.suites != '' &&
+              (steps.share.outcome != 'success' || steps.share.outputs.ocaml_elsewhere != 'true'))) }}
     steps:
       # The filter needs no checkout or REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
@@ -235,13 +247,13 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
-          # The decision script is read from the merge commit, as this
-          # workflow file is; the filtered fetch made origin a promisor
-          # remote, so git fetches this one file's contents here.
+          # Read the selector and its radio inputs from the same merge
+          # commit as the workflow and both test jobs.
           decider="$RUNNER_TEMP/pr-source-changes"
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
           # Fetch and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
           python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
@@ -357,8 +369,8 @@ jobs:
       # serve the station and the receiver over HTTP skip, and those were the
       # only proof of the receiver's page follow (#60904). A skip reads as a
       # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
-      # test skips, except the one named below: it needs ffmpeg, which the
-      # runner image does not carry. A failure fails `changes`, and
+      # test skips, except the one named in run-radio-tests.sh. It needs
+      # ffmpeg, which the runner image does not carry. A failure fails `changes`, and
       # `type-check` is then skipped until a push fixes it.
       - name: Check out the merge tree for suite selection and the radio tests
         id: source
@@ -384,54 +396,57 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python="$RUNNER_TEMP/radio-venv/bin/python"
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_web.py \
-            --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_notes.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_cards.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_show_songs.py
+          bash scripts/ci/run-radio-tests.sh web "$RUNNER_TEMP/radio-venv/bin/python"
 
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure
       # when the radio tests did not need the source tree.
-      - name: Select Dune suites and check for duplicate optional tests
+      - name: Select Dune suites
         id: select
         if: steps.filter.outputs.suite_since != '' && steps.source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          suites="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
+
+      # pr_first_run.py checks this step before relying on an OCaml job.
+      # A failed selection still queues a test job to report the failure.
+      - name: Check for duplicate optional tests
+        id: share
+        if: >-
+          steps.select.outcome == 'success' && github.run_attempt == '1'
+          && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != '')
         continue-on-error: true
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ steps.filter.outputs.suite_since }}
+          HAS_SUITES: ${{ steps.select.outputs.suites != '' }}
           DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
         shell: bash
         run: |
           set -euo pipefail
-          suites="$(env -u GH_TOKEN python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
-          # A restack can start two runs for one head. Reuse only an active
-          # or successful test job for the same merge commit and diff base.
-          # A rerun always selects its own tests.
-          if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && { [ -n "$suites" ] || [ -n "$DASHBOARD_SINCE" ]; }; then
-            runs="$RUNNER_TEMP/runs-of-this-head.json"
-            if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
-              && coverage="$(python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
-                --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" < "$runs")"; then
-              ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
-              dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
-              if [ -n "$ocaml" ] && [ -n "$suites" ]; then
-                printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$ocaml" >> "$GITHUB_STEP_SUMMARY"
-                suites=""
-              fi
-              if [ -n "$dashboard" ] && [ "$DASHBOARD_SINCE" = "$SINCE" ]; then
-                printf 'The dashboard checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$dashboard" >> "$GITHUB_STEP_SUMMARY"
-                echo "dashboard_elsewhere=true" >> "$GITHUB_OUTPUT"
-              fi
-            else
-              echo "::warning::could not tell whether another run tests this merge commit; testing it here"
+          runs="$RUNNER_TEMP/runs-of-this-head.json"
+          if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
+            && coverage="$(python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" < "$runs")"; then
+            ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
+            dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
+            if [ -n "$ocaml" ] && [ "$HAS_SUITES" = true ]; then
+              printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$ocaml" >> "$GITHUB_STEP_SUMMARY"
+              echo "ocaml_elsewhere=true" >> "$GITHUB_OUTPUT"
             fi
+            if [ -n "$dashboard" ] && [ "$DASHBOARD_SINCE" = "$SINCE" ]; then
+              printf 'The dashboard checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$dashboard" >> "$GITHUB_STEP_SUMMARY"
+              echo "dashboard_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::warning::could not tell whether another run tests this merge commit; testing it here"
           fi
-          printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
   binary-free:
     needs: changes
@@ -439,7 +454,7 @@ jobs:
     uses: ./.github/workflows/pr-python-bin-free.yml
 
   targeted-ocaml:
-    # The earlier-run lookup matches this name and the called test suite.
+    # The lookup matches this name and the called test suite.
     name: targeted-ocaml ${{ needs.changes.outputs.suite_since }}
     needs: changes
     if: needs.changes.outputs.run_targeted == 'true'
@@ -539,10 +554,7 @@ jobs:
           python="$RUNNER_TEMP/radio-venv/bin/python"
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          for tests in addons/tests/test_radio_recording_decider.py addons/tests/test_radio_canonical_recordings.py \
-              addons/tests/test_radio_*_in_ocaml.py; do
-            "$python" -I scripts/ci/run_tests_without_skips.py "$tests"
-          done
+          bash scripts/ci/run-radio-tests.sh programs "$python"
 
   rocq-proofs:
     needs: [changes]
@@ -608,6 +620,11 @@ jobs:
             scripts/ci/hive-cli
           sparse-checkout-cone-mode: false
 
+      - name: Fetch the commit the schema change is measured from
+        env:
+          SINCE: ${{ needs.changes.outputs.suite_since }}
+        run: git fetch -q --depth=1 origin "$SINCE"
+
       # The CLI asks for node >=22.23.5 (package.json:18).
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -636,6 +653,13 @@ jobs:
       #   flag names it (:191-197; dist/base-command.js:91-100), so it is in
       #   no argument list;
       # - --target takes the target UUID or its slug (:165-170, :446-450);
+      # - --baseline names the schema before this pull request, at the commit
+      #   the `changes` job measures from (the stack's base for a native stack).
+      #   Without it Hive compares with the schema the running server
+      #   published, so a removal that main had merged and no server had
+      #   installed yet failed every later pull request that touched the
+      #   schema, and a failed check holds the merge sweep. Usage is still the
+      #   running server's;
       # - --contextId groups the checks of one pull request, so an approval
       #   in Hive carries to its next push (:266, :443-445);
       # - --commit and --author are sent only together (:205, :254, :260-264,
@@ -655,8 +679,9 @@ jobs:
       # :80; the key is the bin name plus DISABLE_AUTOUPDATE,
       # @oclif/core lib/config/config.js:538-546).
       # GitHub masks both secret values wherever they appear in the log.
-      - name: Compare schema.graphql with the published schema
+      - name: Check what this pull request changes in schema.graphql
         env:
+          SINCE: ${{ needs.changes.outputs.suite_since }}
           HIVE_TOKEN: ${{ secrets.HIVE_CHECK_TOKEN }}
           HIVE_CHECK_TARGET: ${{ secrets.HIVE_CHECK_TARGET }}
           HIVE_DISABLE_AUTOUPDATE: '1'
@@ -673,6 +698,7 @@ jobs:
           answer="$RUNNER_TEMP/hive-schema-check.json"
           scripts/ci/hive-cli/node_modules/.bin/hive schema:check schema.graphql \
             --target "$HIVE_CHECK_TARGET" \
+            --baseline "$SINCE:schema.graphql" \
             --contextId "pr-$PR_NUMBER" \
             --commit "$HEAD_SHA" \
             --author "$PR_AUTHOR" \

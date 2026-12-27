@@ -240,6 +240,7 @@ let stimulus_text stimulus =
    keeps and that no two kinds share a line type. *)
 let test_every_kind_of_queue_entry () =
   let module Q = Keeper_event_queue in
+  let module Stimulus = Masc.Keeper_turn_log_stimulus_codec in
   let channel =
     ok_or_fail "channel" (Keeper_continuation_channel.dashboard ~thread_id:"thread-1")
   in
@@ -351,6 +352,9 @@ let test_every_kind_of_queue_entry () =
              })
       , {|{"kind":"delegate","operation":"operation-1","keeper":"frank"}|} )
     ; ( queued
+          (Fork_completed { fk_id = "fork-1"; fk_receipt = "result"; fk_channel = channel })
+      , {|{"kind":"fork","fork":"fork-1","receipt":"result"}|} )
+    ; ( queued
           (Check_run_finished
              { cr_run_id = "run-1"; cr_sentence = "a sentence"; cr_channel = channel })
       , {|{"kind":"check_run","run":"run-1"}|} )
@@ -365,28 +369,30 @@ let test_every_kind_of_queue_entry () =
       , {|{"kind":"patchbay_event","event":"event-1"}|} )
     ]
   in
-  List.iter
-    (fun (entry, expected) -> check string expected expected (stimulus_text (Turn.stimulus entry)))
-    entries;
-  (* The queue's own label of a kind and the line type's kind are one to one. *)
+  let converted ((entry : Q.stimulus), expected) =
+    let value = Turn.stimulus entry in
+    let encoded = Stimulus.to_json value in
+    check string "queue entry on the wire" expected (Yojson.Safe.to_string encoded);
+    (match Stimulus.of_json encoded with
+     | Ok decoded -> check bool "reading the line retains the queue data" true (decoded = value)
+     | Error error -> fail (Masc.Keeper_memory_os_types.wire_error_to_string error));
+    Q.payload_kind_label entry.payload, Yojson.Safe.Util.(encoded |> member "kind" |> to_string)
+  in
+  (* Several Board events share a queue kind. Count that mapping once. *)
   let pairs =
     List.sort_uniq
       (fun (queue_kind, line_kind) (other_queue_kind, other_line_kind) ->
          match String.compare queue_kind other_queue_kind with
          | 0 -> String.compare line_kind other_line_kind
          | order -> order)
-      (List.map
-         (fun ((entry : Q.stimulus), (_ : string)) ->
-            ( Q.payload_kind_label entry.payload
-            , match Masc.Keeper_turn_log_stimulus_codec.to_json (Turn.stimulus entry) with
-              | `Assoc (("kind", `String kind) :: _) -> kind
-              | _ -> fail "a stimulus whose first field is not its kind" ))
-         entries)
+      (List.map converted entries)
   in
-  let distinct project = List.length (List.sort_uniq String.compare (List.map project pairs)) in
-  check int "kinds of queue entry here" 17 (distinct fst);
-  check int "line types for them" 17 (distinct snd);
-  check int "one line type for each" 17 (List.length pairs)
+  let labels = List.map fst pairs in
+  check (list string) "each queue kind maps to one line type"
+    (List.sort_uniq String.compare labels) labels;
+  check (list string) "each accepted line type comes from one queue kind"
+    (List.sort String.compare Stimulus.kind_tokens)
+    (List.sort String.compare (List.map snd pairs))
 ;;
 
 let test_a_turn_names_what_woke_it =

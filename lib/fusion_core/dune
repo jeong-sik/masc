@@ -1,9 +1,4 @@
-; Fusion_core — pure, standalone-testable core of the panel+judge deliberation
-; loop. Typed contracts (Fusion_types) + deterministic gate
-; (Fusion_policy) + TOML config (Fusion_config) + judge JSON parse. No
-; AGENT_CORE/keeper/board deps, so the alcotest links in seconds without dragging the
-; main masc library. AGENT_CORE/keeper integration lives in lib/fusion/ (part of masc).
-
+; Seat graph and typed panel evidence. Model calls live in lib/fusion/.
 (include_subdirs no)
 
 (library
@@ -11,6 +6,6 @@
  (public_name masc.fusion_core)
  (wrapped false)
  (libraries unix masc.string_util
-  masc.toml_line_editor masc.runtime_toml_namespace yojson otoml uutf uucp)
+  yojson uutf uucp)
  (preprocess
   (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq)))

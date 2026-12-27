@@ -1,3 +1,30 @@
+type patch = string list
+
+type error =
+  | Not_one_file
+  | Malformed of string
+
+(* [--raw] prints [:<modes, object names and kind>] TAB [path] for each changed
+   file. A path read literally names itself or what lies below it, so the
+   entries as deep as [path] are that file. The spellings are not compared:
+   git quotes an unusual name (its slashes stay as they are), and on macOS it
+   answers a decomposed name composed. *)
+let patch_of_file ~path lines =
+  let depth path =
+    List.length (List.filter (fun part -> part <> "") (String.split_on_char '/' path))
+  in
+  let is_listed line = String.starts_with ~prefix:":" line in
+  let is_the_file line =
+    match String.split_on_char '\t' line with
+    | [ _change; name ] -> Int.equal (depth name) (depth path)
+    | _ -> false
+  in
+  match List.take_while is_listed lines, List.drop_while is_listed lines with
+  | [], [] -> Ok None
+  | [], _ :: _ -> Error (Malformed "git printed a patch without the list of its files")
+  | (_ :: _ as listed), patch ->
+      if List.for_all is_the_file listed then Ok (Some patch) else Error Not_one_file
+
 type hunk = {
   old_start : int;
   old_count : int;

@@ -1,4 +1,5 @@
 module String_set = Set_util.StringSet
+module Digest_set = Set.Make (Agent_core_sha256)
 
 type previous_now_live =
   { rewritten : int
@@ -182,8 +183,8 @@ let schedule ~base_path ~now =
 
 type record =
   { recorded_scan_started_at : float
-  ; recorded_candidates : String_set.t
-  ; recorded_deletable : String_set.t
+  ; recorded_candidates : Digest_set.t
+  ; recorded_deletable : Digest_set.t
   }
 
 let header_json
@@ -284,15 +285,15 @@ let tag_of_line_kind = function
 let digest_line_length = 66
 
 type tally =
-  { candidate_lines : String_set.t
-  ; deletable_lines : String_set.t
+  { candidate_lines : Digest_set.t
+  ; deletable_lines : Digest_set.t
   ; untouched_lines : int
   }
 
 let add_line kind sha256 tally =
   match kind with
-  | Candidate -> { tally with candidate_lines = String_set.add sha256 tally.candidate_lines }
-  | Deletable -> { tally with deletable_lines = String_set.add sha256 tally.deletable_lines }
+  | Candidate -> { tally with candidate_lines = Digest_set.add sha256 tally.candidate_lines }
+  | Deletable -> { tally with deletable_lines = Digest_set.add sha256 tally.deletable_lines }
   | Untouched_live -> { tally with untouched_lines = tally.untouched_lines + 1 }
 ;;
 
@@ -328,22 +329,21 @@ let parse_record payload =
           match line_kind_of_tag payload.[start] with
           | None -> invalid line "unknown line tag"
           | Some kind ->
-            (match Tool_blob_store.validate_sha256 sha256 with
-             | Error invalid_sha256 ->
-               invalid line (Tool_blob_store.invalid_sha256_to_string invalid_sha256)
-             | Ok () -> lines (add_line kind sha256 tally) ~line:(line + 1) ~start:(stop + 1))))
+            (match Agent_core_sha256.of_hex sha256 with
+             | Error error -> invalid line (Agent_core_sha256.hex_error_to_string error)
+             | Ok sha256 -> lines (add_line kind sha256 tally) ~line:(line + 1) ~start:(stop + 1))))
     in
     let empty =
-      { candidate_lines = String_set.empty; deletable_lines = String_set.empty; untouched_lines = 0 }
+      { candidate_lines = Digest_set.empty; deletable_lines = Digest_set.empty; untouched_lines = 0 }
     in
     (match lines empty ~line:2 ~start:(header_end + 1) with
      | Error _ as error -> error
      | Ok tally ->
-       if String_set.cardinal tally.candidate_lines <> header.candidates
-          || String_set.cardinal tally.deletable_lines <> header.deletable
+       if Digest_set.cardinal tally.candidate_lines <> header.candidates
+          || Digest_set.cardinal tally.deletable_lines <> header.deletable
           || tally.untouched_lines <> header.untouched_live
        then invalid 1 "header counts do not match the lines"
-       else if not (String_set.subset tally.deletable_lines tally.candidate_lines)
+       else if not (Digest_set.subset tally.deletable_lines tally.candidate_lines)
        then invalid 1 "a deletable digest is not a candidate"
        else if header.unclassified > 0 && header.deletable > 0
        then invalid 1 "a record with unclassified entries names deletable digests"
@@ -422,7 +422,7 @@ let write_record
   let* () = ensure_maintenance_dir ~base_path ~on_error in
   let buffer =
     Buffer.create
-      ((String_set.cardinal candidates + String_set.cardinal deletable + String_set.cardinal untouched_live + 1)
+      ((Digest_set.cardinal candidates + Digest_set.cardinal deletable + Digest_set.cardinal untouched_live + 1)
        * (digest_line_length + 1))
   in
   Buffer.add_string
@@ -430,19 +430,19 @@ let write_record
     (Yojson.Safe.to_string
        (header_json
           ~scan_started_at
-          ~candidates:(String_set.cardinal candidates)
-          ~deletable:(String_set.cardinal deletable)
-          ~untouched_live:(String_set.cardinal untouched_live)
+          ~candidates:(Digest_set.cardinal candidates)
+          ~deletable:(Digest_set.cardinal deletable)
+          ~untouched_live:(Digest_set.cardinal untouched_live)
           ~unclassified
           ~current_evicted
           ~previous_evicted));
   Buffer.add_char buffer '\n';
   let add kind set =
-    String_set.iter
+    Digest_set.iter
       (fun sha256 ->
          Buffer.add_char buffer (tag_of_line_kind kind);
          Buffer.add_char buffer ' ';
-         Buffer.add_string buffer sha256;
+         Buffer.add_string buffer (Agent_core_sha256.to_hex sha256);
          Buffer.add_char buffer '\n')
       set
   in
@@ -475,7 +475,7 @@ let open_scan ~base_path =
 (* {1 Scan} *)
 
 type deletable_tally =
-  { deletable_set : String_set.t
+  { deletable_set : Digest_set.t
   ; bytes : int
   ; unstatable_count : int
   }
@@ -485,7 +485,7 @@ type deletable_tally =
    minus files newer than [scan_started_at -. min_age_seconds]. *)
 let deletable_now ~store ~touches ~(previous : record) ~scan_started_at ~min_age_seconds ~candidates =
   let age_cutoff = scan_started_at -. min_age_seconds in
-  String_set.fold
+  Digest_set.fold
     (fun sha256 tally ->
        match Tool_blob_store.touch_of touches ~sha256 with
        | Some _ -> tally
@@ -494,13 +494,13 @@ let deletable_now ~store ~touches ~(previous : record) ~scan_started_at ~min_age
           | Tool_blob_store.Present { bytes; modified_at }
             when modified_at < previous.recorded_scan_started_at
                  && (min_age_seconds <= 0.0 || modified_at <= age_cutoff) ->
-            { tally with deletable_set = String_set.add sha256 tally.deletable_set
+            { tally with deletable_set = Digest_set.add sha256 tally.deletable_set
             ; bytes = tally.bytes + bytes }
           | Tool_blob_store.Present _ | Tool_blob_store.Absent -> tally
           | Tool_blob_store.Not_regular _ | Tool_blob_store.Stat_failed _ ->
             { tally with unstatable_count = tally.unstatable_count + 1 }))
-    (String_set.inter previous.recorded_candidates candidates)
-    { deletable_set = String_set.empty; bytes = 0; unstatable_count = 0 }
+    (Digest_set.inter previous.recorded_candidates candidates)
+    { deletable_set = Digest_set.empty; bytes = 0; unstatable_count = 0 }
 ;;
 
 type now_live_class =
@@ -528,18 +528,18 @@ let classify_now_live ~store ~touches ~(previous : record) sha256 =
 
 let compare_previous ~store ~touches ~(previous : record) ~live =
   let now_live, untouched =
-    String_set.fold
+    Digest_set.fold
       (fun sha256 ((counts : previous_now_live), untouched) ->
          match classify_now_live ~store ~touches ~previous sha256 with
          | Rewritten -> { counts with rewritten = counts.rewritten + 1 }, untouched
          | Read_only -> { counts with read_only = counts.read_only + 1 }, untouched
          | Untouched ->
-           { counts with untouched = counts.untouched + 1 }, String_set.add sha256 untouched)
-      (String_set.inter previous.recorded_deletable live)
-      ({ rewritten = 0; read_only = 0; untouched = 0 }, String_set.empty)
+           { counts with untouched = counts.untouched + 1 }, Digest_set.add sha256 untouched)
+      (Digest_set.inter previous.recorded_deletable live)
+      ({ rewritten = 0; read_only = 0; untouched = 0 }, Digest_set.empty)
   in
   let previous_deletable_read =
-    String_set.fold
+    Digest_set.fold
       (fun sha256 count ->
          match Tool_blob_store.touch_of touches ~sha256 with
          | Some (mark : Tool_blob_store.touch) -> if mark.read then count + 1 else count
@@ -547,7 +547,7 @@ let compare_previous ~store ~touches ~(previous : record) ~live =
       previous.recorded_deletable
       0
   in
-  ( { previous_deletable = String_set.cardinal previous.recorded_deletable
+  ( { previous_deletable = Digest_set.cardinal previous.recorded_deletable
     ; previous_deletable_read
     ; now_live
     }
@@ -563,7 +563,7 @@ let has_unpinnable_warning warnings =
 ;;
 
 type reclaim_tally =
-  { removed : String_set.t
+  { removed : Digest_set.t
   ; deleted_count : int
   ; deleted_bytes : int
   ; delete_failures : int
@@ -595,12 +595,12 @@ let reclaim_confirmed_deletable
              (match Tool_blob_store.delete store ~sha256 with
               | Ok true ->
                 { tally with
-                  removed = String_set.add sha256 tally.removed
+                  removed = Digest_set.add sha256 tally.removed
                 ; deleted_count = tally.deleted_count + 1
                 ; deleted_bytes = tally.deleted_bytes + bytes
                 }
               | Ok false ->
-                { tally with removed = String_set.add sha256 tally.removed }
+                { tally with removed = Digest_set.add sha256 tally.removed }
               | Error _ ->
                 { tally with delete_failures = tally.delete_failures + 1 })
            | Tool_blob_store.Present _
@@ -611,8 +611,8 @@ let reclaim_confirmed_deletable
          loop next_tally rest)
   in
   loop
-    { removed = String_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
-    (String_set.elements deletable_set)
+    { removed = Digest_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
+    (Digest_set.elements deletable_set)
 ;;
 
 let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
@@ -640,8 +640,8 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
   let live =
     Tool_blob_maintenance.fold_live_sha256
       live_references
-      ~init:String_set.empty
-      ~f:(fun live sha256 -> String_set.add sha256 live)
+      ~init:Digest_set.empty
+      ~f:(fun live sha256 -> Digest_set.add sha256 live)
   in
   let* blobs =
     Result.map_error (fun error -> Listing_failed error) (Tool_blob_store.list_all store)
@@ -650,13 +650,13 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
     List.fold_left
       (fun (count, candidates) sha256 ->
          ( count + 1
-         , if String_set.mem sha256 live then candidates else String_set.add sha256 candidates ))
-      (0, String_set.empty)
+         , if Digest_set.mem sha256 live then candidates else Digest_set.add sha256 candidates ))
+      (0, Digest_set.empty)
       blobs
   in
   let touches = Tool_blob_store.observe_touches () in
   let touch_counts = Tool_blob_store.touch_counts touches in
-  let nothing_deletable = { deletable_set = String_set.empty; bytes = 0; unstatable_count = 0 } in
+  let nothing_deletable = { deletable_set = Digest_set.empty; bytes = 0; unstatable_count = 0 } in
   let deletion_allowed =
     unclassified = []
     && not (has_unpinnable_warning malformed_warnings)
@@ -665,11 +665,11 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
   in
   let deletable, comparison, untouched_live, loaded_previous =
     match previous with
-    | Record_absent -> nothing_deletable, No_previous_record, String_set.empty, None
+    | Record_absent -> nothing_deletable, No_previous_record, Digest_set.empty, None
     | Record_unparsable { invalid_line; invalid_detail } ->
       ( nothing_deletable
       , Previous_record_invalid { line = invalid_line; detail = invalid_detail }
-      , String_set.empty
+      , Digest_set.empty
       , None )
     | Record_loaded previous ->
       let comparison, untouched = compare_previous ~store ~touches ~previous ~live in
@@ -699,12 +699,12 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
           ~min_age_seconds
           deletable.deletable_set
       | None ->
-        { removed = String_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
+        { removed = Digest_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
     else
-      { removed = String_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
+      { removed = Digest_set.empty; deleted_count = 0; deleted_bytes = 0; delete_failures = 0 }
   in
-  let recorded_candidates = String_set.diff candidates reclaimed.removed in
-  let recorded_deletable = String_set.diff deletable.deletable_set reclaimed.removed in
+  let recorded_candidates = Digest_set.diff candidates reclaimed.removed in
+  let recorded_deletable = Digest_set.diff deletable.deletable_set reclaimed.removed in
   let* () =
     write_record
       ~base_path
@@ -723,10 +723,10 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
   Ok
     { scan_started_at
     ; scan_seconds = Unix.gettimeofday () -. clock_started
-    ; live_digests = String_set.cardinal live
+    ; live_digests = Digest_set.cardinal live
     ; blobs = blob_count
-    ; candidates = String_set.cardinal recorded_candidates
-    ; deletable = String_set.cardinal deletable.deletable_set
+    ; candidates = Digest_set.cardinal recorded_candidates
+    ; deletable = Digest_set.cardinal deletable.deletable_set
     ; deletable_bytes = deletable.bytes
     ; deleted = reclaimed.deleted_count
     ; deleted_bytes = reclaimed.deleted_bytes
@@ -825,11 +825,11 @@ let scan_blob_bodies_for_attachments ~base_path ~roots (live, scanned) =
            Tool_blob_maintenance.live_sha256s_in_tree ~base_path ~root
            |> Result.map_error Tool_blob_maintenance.error_to_string
          in
-         Ok (List.fold_left (fun s h -> String_set.add h s) acc sha256s))
-      (Ok String_set.empty)
+         Ok (List.fold_left (fun s h -> Digest_set.add h s) acc sha256s))
+      (Ok Digest_set.empty)
       roots
   in
-  String_set.fold
+  Digest_set.fold
     (fun sha256 acc_res ->
        let* live, scanned = acc_res in
        match
@@ -845,12 +845,12 @@ let scan_blob_bodies_for_attachments ~base_path ~roots (live, scanned) =
          Error
            (Printf.sprintf
               "attachment reachability missing tool blob body %s referenced by durable records"
-              sha256)
+              (Agent_core_sha256.to_hex sha256))
        | Error err ->
          Error
            (Printf.sprintf
               "attachment reachability failed reading tool blob body %s: %s"
-              sha256
+              (Agent_core_sha256.to_hex sha256)
               (Tool_blob_store.fetch_error_to_string err)))
     referenced_blob_sha256s
     (Ok (live, scanned))

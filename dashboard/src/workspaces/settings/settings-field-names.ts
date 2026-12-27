@@ -1,4 +1,5 @@
 import type { ConfigFieldSpec } from '../../api/config-schema'
+import { JUDGE_READS_MORE } from './judge-reading-name'
 
 /** A setting's Korean name, what its value decides when the name does not already say it, and why it does nothing
  *  when the server says so. */
@@ -77,22 +78,17 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'turn.provider_call_deadline_sec': ['응답 없는 모델 호출 대기 시간', '모델 호출이나 도구 안의 모델 호출이 이 시간 동안 진행되지 않으면 멈춘 것으로 봅니다.'],
   'heartbeat.body_timeout_sec': ['한꺼번에 오는 답을 기다리는 시간', '조금씩 보내지 않는 모델의 답을 다 받을 때까지입니다. 비우면 따로 제한하지 않습니다.'],
   'approval.wait_sec': ['승인을 기다리는 시간', '답이 없으면 그 도구를 실행하지 않고 넘어갑니다. 0이면 답할 때까지 기다립니다.'],
+  'approval.late_window_sec': ['시간 초과 후 승인과 재시도 기한', '대기가 끝난 뒤 답할 시간과 답을 받은 뒤 한 번 재시도할 시간에 각각 적용합니다. 0이면 이후 시간 초과된 질문은 늦은 답을 받지 않습니다.'],
   'approval.judge_max_concurrent': ['동시에 도는 자동 승인 판단의 수', 'Keeper 하나에 적용됩니다.'],
   'approval.judge_thinking_blocks': ['자동 승인 판단에 보내는 Keeper의 생각', '최근 것부터 이만큼 보냅니다. 0이면 보내지 않습니다.'],
   'approval.judge_stderr_bytes': ['자동 승인 판단에 보내는 오류 출력', '미리 돌려 본 명령이 거절됐을 때 오류 출력의 끝부분을 보냅니다.'],
+  'approval.judge_reads_instructions_and_results': [JUDGE_READS_MORE, '켜면 자동 판정과 패치의 심판에게 도구 결과와 함께 스킬 읽기, 도구 찾기, 연결한 서비스 호출의 입력도 보냅니다. 첨부파일을 읽을지 물을 때는 그때까지 끝난 호출도 보냅니다. 자동 판정에는 Keeper와 그룹의 지시문, 효과를 모르는 도구의 설명도 보냅니다. 심판 모델의 제공자는 Keeper의 제공자와 다를 수 있습니다. 저장한 시크릿과 토큰은 가리지만 문장에 적힌 비밀번호는 가리지 못합니다.'],
   'keeper_readers.operator_keepers': ['운영 Keeper 기록을 읽는 사람', '대화와 도구 결과, 그 Keeper만 쓰는 Add-on 기록의 원문이 보이고, 그 안에 섞인 시크릿도 보입니다.'],
   'turn.redact_account_names': ['계정 이름도 가리기', '시크릿 파일에 있는 GitHub 계정 이름 같은 것을 대화와 도구 결과에서 가립니다. 토큰과 비밀번호는 늘 가립니다.'],
   'skills.available-list': ['Keeper에게 보여 주는 스킬 목록'],
   'skills.sources': ['스킬을 찾는 곳', '적은 차례대로 찾습니다.'],
   'patch_walks.max_concurrent': ['동시에 도는 패치 실행 수', '넘으면 앞선 실행이 끝날 때까지 기다립니다.'],
   'patch_walks.answer_retention_days': ['패치 실행의 답을 두는 기간', '아직 건네지 않은 답은 더 오래 둡니다.'],
-  'fusion.enabled': ['패널 심의 사용', '끄면 패널 심의가 모델을 부르지 않고 거절합니다.'],
-  'fusion.presets.*.panel': ['패널이 쓰는 모델 순서', '각자 답을 내는 자리입니다. 한 줄에 순서 이름 하나를 적습니다.'],
-  'fusion.presets.*.judge': ['심판이 쓰는 모델 순서', '패널의 답을 하나로 모으는 자리입니다.'],
-  'fusion.presets.*.judges': ['1차 심판', '심판보다 먼저 관점을 나눠 답을 모읍니다.'],
-  'fusion.presets.*.panel_system_prompt': ['패널에게 주는 지시문'],
-  'fusion.presets.*.judge_system_prompt': ['심판에게 주는 지시문'],
-  'fusion.presets.*.web_tools': ['웹 도구 쓰게 하기', '켜면 패널과 심판이 웹을 찾고 읽습니다.'],
   'heartbeat.snapshot_sec': ['Keeper가 살아 있다고 적는 간격'],
   'heartbeat.work_as_heartbeat': ['일한 것도 살아 있다는 신호로 보기', '턴을 마친 Keeper는 다음 확인을 건너뜁니다.'],
   'heartbeat.sleep_chunk_sec': ['쉬는 Keeper가 새 일을 알아채는 시간'],
@@ -103,7 +99,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 
   // Keeper 기억, TypeSafe AI, 게시판 저장
   'memory_os.recall': ['턴마다 기억 보내기', '켜면 Keeper가 턴마다 자기 기억을 받습니다.'],
-  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 [모델 화면](#/models)의 「기억 정리」에서 정합니다.'],
+  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '서버를 다시 시작하면 적용됩니다. 꺼도 대화와 기존 기억은 남습니다. 다시 켜면 읽지 않은 턴부터 이어갑니다. 모델은 [모델 화면](#/models)의 「기억 정리」에서 고릅니다.'],
   'memory_os.facts_max_bytes': ['바로 쓰는 기억의 최대 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
@@ -254,17 +250,10 @@ export const SIZES_IN_TEXT: ReadonlySet<string> = new Set([
   'sandbox.memory', 'sandbox.tmpfs_size',
 ])
 
-/** Tables whose next part the workspace names itself, such as one Fusion preset. */
-const NAMED_TABLES = ['fusion.presets', 'exec.ssh.endpoints'] as const
-
-function nameOf(field: ConfigFieldSpec): FieldName | undefined {
-  const parent = NAMED_TABLES.find((table) => field.table.startsWith(`${table}.`))
-  return SETTINGS_FIELD_NAMES[parent === undefined ? field.full_key : `${parent}.*.${field.key}`]
-}
-
 /** The field with its Korean name and description, or as the server named it when it has none here. */
 export function namedInKorean(field: ConfigFieldSpec): ConfigFieldSpec {
-  const named = nameOf(field)
+  const key = field.entity?.entity.kind === 'ssh_pool' ? `exec.ssh.endpoints.*.${field.key}` : field.full_key
+  const named = SETTINGS_FIELD_NAMES[key]
   if (named === undefined) return field
   const [label, description = '', problem = field.problem] = named
   return { ...field, label, description, problem: field.problem === undefined ? undefined : problem }

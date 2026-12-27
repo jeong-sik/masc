@@ -1,0 +1,117 @@
+# 악보 파일을 편집하고 다시 연주할 때 남아야 하는 것
+
+2026-12-27에 [Guitar Pro 8 공식 매뉴얼](https://www.guitar-pro.com/docs/gp8/basics/intro/overview)을 읽었다.
+편집과 연습, 파일 교환에서 사용자가 확인할 동작을 골랐다.
+매뉴얼에 적힌 기능만으로 다른 앱에서 만든 파일의 호환성을 판정할 수 없다.
+
+| 작업 | 공식 문서 | Studio에서 확인할 것 |
+|---|---|---|
+| 악보 편집 | [성부](https://www.guitar-pro.com/docs/gp8/score/voices), [반복과 이동](https://www.guitar-pro.com/docs/gp8/score/directions) | 두 번 연주하는 한 마디를 한 번만 적고, 한 성부를 바꿔도 다른 성부를 유지한다. |
+| 주법 | [주법 목록](https://www.guitar-pro.com/docs/gp8/playeffects), [벤드](https://www.guitar-pro.com/docs/gp8/playeffects/touch-effects/bends) | 음표에 붙는 기호와 박 전체 표기를 구분한다. 벤드는 시점별 음높이를 기록한다. |
+| 표시 | [표기 방식](https://www.guitar-pro.com/docs/gp8/display-options/notations), [숫자보](https://www.guitar-pro.com/docs/gp8/score/note/jianpu) | 숫자보의 1은 으뜸음, 0은 쉼표다. 옥타브 점과 음가 밑줄, 연장선을 구분한다. 슬래시로 바꿔도 녹음한 높이는 보존한다. |
+| 조표 | [표준 MIDI 파일 형식 1.0, 12쪽](https://lzzet.com/api/static/pdf/StandardMIDIFiles.pdf#page=12) | 조표 메타 이벤트의 첫 바이트는 올림표·내림표 수, 둘째는 장조·단조를 뜻한다. 연주 순서에 맞춰 변화 시점을 확인한다. |
+| 연습 | [속도 설정](https://www.guitar-pro.com/docs/gp8/audio/playback/speed) | 반복할 때 연주 속도만 바꾼다. 악보의 템포 지도는 바꾸지 않는다. |
+| 연주 입력 | [박별 MIDI 입력](https://www.guitar-pro.com/docs/gp8/tools/midi-capture), [튜너](https://www.guitar-pro.com/docs/gp8/tools/tuner) | 화음을 한 번에 입력한다. 튜닝과 녹음은 별개다. |
+| 조판 | [트랙 표시](https://www.guitar-pro.com/docs/gp8/display-options/track-visibility), [페이지](https://www.guitar-pro.com/docs/gp8/display-options/design-mode), [인쇄](https://www.guitar-pro.com/docs/gp8/import-export/print) | 같은 구간의 다른 트랙에서 마디선을 맞춘다. 빈 마디도 출력한다. |
+| 작곡 | [코드 다이어그램](https://www.guitar-pro.com/docs/gp8/tools/chords-diagrams), [명령 팔레트](https://www.guitar-pro.com/docs/gp8/tools/command-palette) | 현재 튜닝으로 연주할 수 있는 운지를 고르고 선택한 박에 적용한다. |
+| 트랙 | [자동화](https://www.guitar-pro.com/docs/gp8/audio/automations/volume-pan-tempo), [오디오 동기화](https://www.guitar-pro.com/docs/gp8/audio/backing-track) | 재생 위치와 트랙별 음량, 좌우 위치를 시간에 따라 바꾼다. |
+| 파일 교환 | [가져오기](https://www.guitar-pro.com/docs/gp8/import-export/import), [내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export) | 파일 생성 뒤 다시 열어 곡의 구조와 기호를 대조한다. |
+
+## 악보 교환
+
+[MusicXML 4.0](https://www.w3.org/2021/06/musicxml40/tutorial/structure-of-musicxml-files/)은
+파트와 마디를 두 가지 순서로 적는다. [음가](https://www.w3.org/2021/06/musicxml40/tutorial/midi-compatible-part/)는
+4분음표를 몇 조각으로 나눴는지에 따라 읽는다.
+[TAB](https://www.w3.org/2021/06/musicxml40/tutorial/tablature/)에서는 개방현을
+낮은 줄부터, 음표의 줄 번호를 높은 줄부터 센다.
+[주법](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/technical/)은
+음표에 따로 적을 수 있다.
+현재 고정한 alphaTab 1.8.4의 ScoreLoader는 일반 XML과 압축 MusicXML,
+AlphaTex를 읽는다. 압축 MusicXML과 GP7·8은 모두 ZIP이다.
+파일 앞부분만 읽으면 두 형식을 구별할 수 없다.
+
+## 기보 사본 출력
+
+- [Guitar Pro의 MusicXML 내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-musicxml)와
+  [MusicXML 음표](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/note/)를 대조했다.
+  한 화음의 둘째 음부터는 같은 시점을 쓴다. 다른 성부나 보표를 시작할 때
+  [backup](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/backup/)으로
+  직전 성부에서 진행한 길이만 되돌린다.
+  [타악기 MIDI 번호](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/midi-unpitched/)는 1에서 시작한다.
+- [압축 MusicXML](https://www.w3.org/2021/06/musicxml40/tutorial/compressed-mxl-files/)은
+  첫 파일에 압축하지 않은 형식 이름을 두고 컨테이너에 악보 경로를 쓴다.
+- [ScoreRenderer](https://alphatab.net/docs/reference/types/rendering/scorerenderer/)에
+  트랙 번호를 함께 넣으면 한 페이지에 여러 파트를 그릴 수 있다.
+  같은 원본 기보를 화면, 출력과 재생에서 공유한다.
+
+## 현재 경로
+
+[마디 관리](https://www.guitar-pro.com/docs/gp8/score/bars)와
+[붙여넣기](https://www.guitar-pro.com/docs/gp8/score/assistant/copy-paste)는
+한 마디의 박, 여러 성부와 트랙에 걸친 마디 선택을 구분한다.
+[편집 도구](https://www.guitar-pro.com/docs/gp8/score/assistant/note-score-assistants)의
+음가 합계와 부족한 박을 채우는 기능은 마디 길이를 먼저 알아야 한다.
+
+[ASCII 가져오기](https://www.guitar-pro.com/docs/gp8/import-export/import/import-ascii)와
+[내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-ascii)는
+각 줄의 프렛 번호와 열 위치로 음을 표현한다.
+텍스트에 음가나 튜닝 정보가 없으면 정확한 소리를 단정할 수 없다.
+[오디오 내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-audio)와
+[믹서](https://www.guitar-pro.com/docs/gp8/audio/mixtable)는 어떤 트랙과 구간을
+들을지 정한 다음 소리를 파일로 만드는 작업이다.
+[트랙 설정](https://www.guitar-pro.com/docs/gp8/score/track-settings)에서는
+[MIDI 채널과 포트](https://www.guitar-pro.com/docs/gp8/audio/midi)를
+[음색 설정](https://www.guitar-pro.com/docs/gp8/audio/soundsetup/sound-settings)과 함께 다룬다.
+
+기준 커밋은 `4aef2b46c524e71ceb387f9d62dc684a6a828301`이다.
+`tools/alphatex/studio-import.mjs`는 원본에서 연주 순서대로 MIDI를 만든다.
+`studio-gp-copy.mjs`는 그 MIDI에서 프렛과 줄을 되찾는다.
+반복 전후의 두 연주가 같은 마디라는 사실은 MIDI만으로 알 수 없다.
+`studio-gp.mjs`는 이 MIDI를 새 파일에 적으므로 원본 성부나 기호를
+직접 고치려면 별도의 기보 편집 경로가 필요하다.
+
+제조사 음색과 온라인 악보 서비스는 별도 제품 자산이다.
+로컬 악기와 직접 만든 연습용 입력으로 검사한다.
+외부 앱에서 다시 열어 보지 않은 파일은 그 앱에서 검증했다고 쓰지 않는다.
+
+## 악기 입력과 튜닝
+
+- [박별 MIDI 입력](https://www.guitar-pro.com/docs/gp8/tools/midi-capture)에서
+  화음을 묶는 간격과 기타의 채널별 줄 지정을 확인했다.
+  [Web MIDI](https://www.w3.org/TR/webmidi/)의 입력 포트는 명시적으로 열고 닫는다.
+  같은 이름의 다른 기기로 저절로 전환하지 않는다.
+- [마이크 권한 요청](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)은
+  응답을 받기 전에 창이 닫힐 수 있다. 뒤늦게 열린 입력도 중단해야 한다.
+- [튜너](https://www.guitar-pro.com/docs/gp8/tools/tuner)는 트랙의 튜닝을 기준으로
+  한 줄과 여러 줄을 확인한다. 단음에는 [YIN](https://pubmed.ncbi.nlm.nih.gov/12002874/)의
+  주기 추정 방식을 참고한다. 여러 줄은 [Web Audio의 주파수 분석](https://www.w3.org/TR/webaudio/#fft-windowing-and-smoothing-over-time)
+  결과에서 각 개방현 주파수 근처의 봉우리를 찾는다.
+  한 마이크로 같은 음높이의 두 줄이나 서로 겹치는 배음을 구분할 수 없다.
+
+## 코드와 음계 다이어그램
+
+[코드 다이어그램](https://www.guitar-pro.com/docs/gp8/tools/chords-diagrams)에서
+베이스와 생략음을 정하고, 다른 운지를 고르거나 프렛을 직접 고칠 수 있다.
+같은 코드에도 여러 운지가 있다. 줄 번호와 실제 음높이의 순서가
+다른 튜닝에서는 베이스를 줄 번호로 판단할 수 없다.
+
+[음계 다이어그램](https://www.guitar-pro.com/docs/gp8/tools/scales-diagrams)은
+열린 지판에서 직접 위치를 찍거나 고른 음표에서 시작한다.
+같은 음높이라도 사용자가 고른 줄이 다를 수 있으므로 줄과 프렛을 함께 본다.
+기준 음계에 속하는 자리와 실제로 고른 자리를 구분한다.
+
+## 로컬 반주와 연습 속도
+
+[반주 트랙](https://www.guitar-pro.com/docs/gp8/audio/backing-track)의
+시작 위치 조절과 동기화점 관리를 확인했다. 사용자가 직접 고른 녹음에서
+첫 마디에 맞는 시각과 이후 마디의 시각을 지정한다.
+반복으로 같은 마디가 두 번 나오면 연주 순서로 구분한다.
+[연습 속도](https://www.guitar-pro.com/docs/gp8/audio/playback/speed)에서는
+곡의 빠르기 변화를 유지하는 비율 재생과 고정 BPM을 구분한다.
+
+브라우저의 [오디오 해독](https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/decodeAudioData)은
+결과를 해당 컨텍스트의 표본 주파수로 변환한다.
+[오디오 처리](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process)는
+소리 스레드에서 한 블록씩 이뤄진다.
+같은 블록에서 악보의 재생 위치에 맞는 오디오 표본을 읽으면
+화면을 다시 그리는 시점에 반주가 의존하지 않는다.

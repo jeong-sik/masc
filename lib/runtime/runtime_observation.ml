@@ -279,7 +279,7 @@ let record_host_acceptance ?keeper_name ?turn_id
        observation.observation_id outcome);
   { observation with host_acceptance = Some acceptance }
 
-let record_attempt_terminal capture ~model_id:_ ~latency_ms ~error =
+let record_attempt_terminal capture ~latency_ms ~error =
   close_attempt (open_attempt capture)
     (match error with
      | None -> Attempt_succeeded { latency_ms }

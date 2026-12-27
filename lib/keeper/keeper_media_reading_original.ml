@@ -232,7 +232,7 @@ let causal_to_json = function
   | None -> `Null
   | Some (context : Keeper_gate.causal_context) ->
     object_ ["turn_id", Json_encode.option (fun value -> `Int value) context.turn_id;
-             "origin", Keeper_approval_origin.to_yojson context.origin; "snapshot", context.snapshot]
+             "origin", Keeper_approval_origin.to_yojson context.origin; "snapshot", context.snapshot ()]
 
 let causal_of_json = function
   | `Null -> Ok None
@@ -245,7 +245,7 @@ let causal_of_json = function
     let* origin = decode_canonical ~encode:Keeper_approval_origin.to_yojson
       Keeper_approval_origin.of_yojson (List.assoc "origin" values) in
     let* snapshot = canonical (List.assoc "snapshot" values) in
-    Ok (Some { Keeper_gate.turn_id; origin; snapshot })
+    Ok (Some { Keeper_gate.turn_id; origin; snapshot = (fun () -> snapshot) })
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     invalid "causal_context must be null or an object"
 

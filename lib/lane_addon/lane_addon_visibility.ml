@@ -16,6 +16,22 @@ let visibility_of_fields fields =
   | ["kind", `String "operator"] -> Ok Operator_only
   | ["keeper", `String keeper; "kind", `String "keeper"] when String.trim keeper <> "" -> Ok (Keeper_only keeper)
   | _ -> Error "invalid retained read visibility"
+
+(* Record grants read what not everyone may read, and a worker may put what it
+   reads into its rows, its state and its questions. So an installation that
+   holds them is the operator's alone. Only the key is asked for, not what it
+   holds: a record written under an older grammar of grants stays as private. *)
+let narrow_by_records ~binding visibility = match binding with
+  | `Assoc fields -> Ok (if List.mem_assoc "records" fields then Operator_only else visibility)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error "a binding must be an object"
+
+(* Who may read what a saved record kept. A record can say "shared" and hold
+   record grants, so the binding it carries narrows the visibility it states. *)
+let effective_visibility fields =
+  let* visibility = visibility_of_fields fields in
+  match List.assoc_opt "binding" fields with
+  | Some binding -> narrow_by_records ~binding visibility
+  | None -> Error "missing retained binding"
 let can_read access = function
   | Shared -> true
   | Operator_only -> (match access with Lane_addon_sources.Operator_configuration -> true

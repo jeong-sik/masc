@@ -294,6 +294,13 @@ export function fetchKeeperRawTracePageApi(keeper: string, file: string, limit =
   )
 }
 
+/** A superseded checkpoint comes with the two versions, and every other one with a text. */
+function checkpointErrorText(error: Record<string, unknown>): string {
+  const detail = asNonEmptyString(error.detail)
+    ?? (error.kind === 'superseded_version' ? `expected ${asFiniteNumber(error.expected)}, found ${asFiniteNumber(error.found)}` : null)
+  return [asNonEmptyString(error.kind), detail].filter((part) => part !== null).join(': ')
+}
+
 export function fetchKeeperCheckpointsApi(keeper: string): Promise<Result<CheckpointInventoryData, ApiError>> {
   return apiGet<CheckpointInventoryData>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/checkpoints`,
@@ -312,14 +319,17 @@ export function fetchKeeperCheckpointsApi(keeper: string): Promise<Result<Checkp
           }
         }
         const st = rec.current_status
+        if (!Array.isArray(rec.history_errors)) throw new Error('checkpoints: history_errors is not a list')
         return {
           keeper: asNonEmptyString(rec.keeper) ?? keeper,
           trace_id: asNonEmptyString(rec.trace_id) ?? '',
           current_status: st === 'available' || st === 'unavailable' ? st : 'missing',
+          current_error: isRecord(rec.current_error) ? checkpointErrorText(rec.current_error) : null,
           current: mapSnap(rec.current),
           history: Array.isArray(rec.history)
             ? rec.history.map(mapSnap).filter((x): x is NonNullable<typeof x> => x !== null)
             : [],
+          unreadable_history: rec.history_errors.length,
         }
       },
     },

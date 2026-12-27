@@ -7,7 +7,7 @@ let display_width = Grapheme.display_width
 (* Iterate UAX #29 grapheme clusters over UTF-8 text already vetted by
    [unsafe_canvas_text], surfacing any zero-width gap as [width = 0] so
    standalone combining/zero-width clusters are rejected explicitly instead of
-   silently dropping bytes from source-position arrays. *)
+   silently dropping bytes. *)
 let iter_grapheme_pieces text ~piece =
   let len = String.length text in
   let prev = ref 0 in
@@ -141,44 +141,6 @@ type failure = Mermaid_grammar.failure =
       turning_it_fits : direction option;
     }
 
-type label_source_range = Mermaid_grammar.label_source_range = {
-  start_byte : int;
-  end_byte : int;
-}
-
-type mapped_label = Mermaid_grammar.mapped_label = {
-  label_text : string;
-  source_ranges : label_source_range array;
-}
-
-type label_identity = Mermaid_grammar.label_identity =
-  | Node_label of node_id
-  | Edge_label of int
-  | Group_label of int
-  | Participant_label of string
-  | Event_label of int
-  | Event_kind of int
-
-type sourced_label = Mermaid_grammar.sourced_label = {
-  identity : label_identity;
-  text : string;
-  ranges : label_source_range array;
-}
-
-type missing_label = Mermaid_grammar.missing_label = {
-  identity : label_identity;
-  text : string;
-}
-
-type source_mapping = Mermaid_grammar.source_mapping =
-  | Complete of sourced_label list
-  | Incomplete of { mapped : sourced_label list; missing : missing_label list }
-
-type parsed_with_sources = Mermaid_grammar.parsed_with_sources = {
-  diagram : diagram;
-  source_mapping : source_mapping;
-}
-
 include
   (Mermaid_grammar :
     module type of Mermaid_grammar
@@ -197,56 +159,7 @@ include
        and type sequence := sequence
        and type diagram := diagram
        and type failure := failure
-       and type label_source_range := label_source_range
-       and type mapped_label := mapped_label
-       and type label_identity := label_identity
-       and type sourced_label := sourced_label
-       and type missing_label := missing_label
-       and type source_mapping := source_mapping
-       and type parsed_with_sources := parsed_with_sources
 )
-
-
-let parse text = parse_internal text
-
-let parse_with_source_labels_internal text =
-  let known = Hashtbl.create 16 in
-  let undrawn = ref [] in
-  let* diagram = parse_internal
-      ~on_label:(fun identity source -> Hashtbl.replace known identity source)
-      ~on_undrawn:(fun span -> undrawn := span :: !undrawn) text in
-  let labels = ref [] in
-  let add identity text = if text <> "" then labels := (identity, text) :: !labels in
-  (match diagram with
-   | Graph graph ->
-       List.iter (fun node -> match node.id, node.shape with
-         | Named _, (Rect | Round | Diamond | Hexagon | Asymmetric | Subroutine | Database | Stadium | Circle) ->
-             add (Node_label node.id) node.label
-         | Named _, Bar | (Initial _ | Final _), _ -> ()) graph.nodes;
-       List.iteri (fun index edge -> Option.iter (add (Edge_label index)) edge.label) graph.edges;
-       let group_index = ref 0 in
-       let rec collect_group item =
-         add (Group_label !group_index) item.group_label;
-         incr group_index;
-         List.iter collect_group item.group_children in
-       List.iter collect_group graph.groups
-   | Sequence sequence ->
-       List.iter (fun participant -> add (Participant_label participant.pid) participant.alias) sequence.participants;
-       List.iteri (fun index -> function
-         | Message {m_text; _} -> add (Event_label index) m_text
-         | Note {n_text; _} -> add (Event_label index) n_text
-         | Block_open {b_kind; b_label} -> add (Event_kind index) b_kind; add (Event_label index) b_label
-         | Block_else label -> add (Event_kind index) "else"; add (Event_label index) label
-         | Block_close -> ()) sequence.events);
-  let mapped, missing = List.fold_left (fun (mapped, missing) (identity, value) ->
-    match Option.join (Hashtbl.find_opt known identity) with
-    | Some source when String.equal source.label_text value ->
-        ({identity; text=value; ranges=source.source_ranges} :: mapped), missing
-    | Some _ | None -> mapped, ({identity; text=value} :: missing)) ([], []) (List.rev !labels) in
-  let source_mapping = match missing with
-    | [] -> Complete (List.rev mapped)
-    | _ -> Incomplete {mapped=List.rev mapped; missing=List.rev missing} in
-  Ok ({diagram; source_mapping}, List.rev !undrawn)
 
 (* ── Canvas ────────────────────────────────────────────────────────────── *)
 
@@ -279,8 +192,6 @@ type cell =
   | Edge_label_text of string  (* must not hide or be hidden by a line *)
   | Edge_label_skip  (* another occupied cell of the same label glyph *)
 
-type semantic_position = { identity : label_identity; byte : int }
-
 type canvas_issue =
   | Unattached_text
   | Overlapping_text
@@ -293,14 +204,12 @@ type canvas = {
   rows : int;
   cols : int;
   cells : cell array array;
-  source_cells : semantic_position option array option array array option;
   boundary_cache : ((string * string), bool) Hashtbl.t;
   mutable issue : canvas_issue option;
 }
 
-let make_canvas ~trace ~rows ~cols =
+let make_canvas ~rows ~cols =
   {rows; cols; cells=Array.make_matrix rows cols Empty;
-   source_cells=(if trace then Some (Array.make_matrix rows cols None) else None);
    boundary_cache=Hashtbl.create 16;
    issue=None}
 
@@ -423,14 +332,12 @@ let joins_across_boundary canvas left right =
 
 type text_placement = Reading_text | Generated_glyph | Edge_label_placement
 
-let put_text ?(placement = Reading_text) ?(boundaries = []) ?source canvas r c text =
+let put_text ?(placement = Reading_text) ?(boundaries = []) canvas r c text =
   let exception Canvas_unrenderable in
   let reject issue = mark_issue canvas issue; raise Canvas_unrenderable in
   let generated = placement = Generated_glyph in
-  let sources offset length = Array.init length (fun i ->
-    Option.bind source (fun at -> at (offset + i))) in
   (* Canvas geometry is measured in graphemes. Store the same pieces in one
-     text cell, including their original bytes for source mapping. *)
+     text cell. *)
   let col = ref c in
   let rec prior_glyph at =
     if not (inside canvas r at) then None
@@ -441,12 +348,10 @@ let put_text ?(placement = Reading_text) ?(boundaries = []) ?source canvas r c t
       | Line {mask; style; round} -> Some (glyph_of_line ~mask ~style ~round)
   in
   let put offset stop width =
-      let length = stop - offset in
-      let glyph = String.sub text offset length in
+      let glyph = String.sub text offset (stop - offset) in
       if width = 0 then reject Unattached_text
       else (
-        (* Several edges can share the same generated arrowhead. Keeping the
-           existing cell also keeps any source identity already stored there. *)
+        (* Several edges can share the same generated arrowhead. *)
         let duplicate_generated = generated && width = 1 && inside canvas r !col &&
           match canvas.cells.(r).(!col) with
           | Text existing -> String.equal existing glyph
@@ -477,17 +382,13 @@ let put_text ?(placement = Reading_text) ?(boundaries = []) ?source canvas r c t
         else if !overlaps_line then reject Edge_label_collision
         else if joins_left || joins_right then reject Adjacent_graphemes
         else begin
-          if inside canvas r !col then begin
+          if inside canvas r !col then
             canvas.cells.(r).(!col) <-
               (if placement = Edge_label_placement then Edge_label_text glyph else Text glyph);
-            Option.iter (fun cells -> cells.(r).(!col) <- Some (sources offset length)) canvas.source_cells
-          end;
           for extra = 1 to width - 1 do
-            if inside canvas r (!col + extra) then begin
+            if inside canvas r (!col + extra) then
               canvas.cells.(r).(!col + extra) <-
-                (if placement = Edge_label_placement then Edge_label_skip else Skip);
-              Option.iter (fun cells -> cells.(r).(!col + extra) <- None) canvas.source_cells
-            end
+                (if placement = Edge_label_placement then Edge_label_skip else Skip)
           done
         end;
         col := !col + width)
@@ -508,24 +409,15 @@ let put_text ?(placement = Reading_text) ?(boundaries = []) ?source canvas r c t
           put start stop width)
     with Canvas_unrenderable -> ()
 
-(* [byte_offset] is where the placed text starts inside its label, for a
-   label drawn one row per line. *)
-let put_parts ?(placement = Reading_text) ?(byte_offset = 0) canvas row col parts =
-  let text = String.concat "" (List.map snd parts) in
-  let _, boundaries = List.fold_left (fun (offset, boundaries) (_, part) ->
+(* Texts side by side on one row. No glyph may form across the seam between
+   two of them. *)
+let put_parts canvas row col parts =
+  let text = String.concat "" parts in
+  let _, boundaries = List.fold_left (fun (offset, boundaries) part ->
     let stop = offset + String.length part in
     stop, (if stop > 0 && stop < String.length text then stop :: boundaries else boundaries))
       (0, []) parts in
-  let source = match canvas.source_cells with
-    | None -> None
-    | Some _ ->
-        let positions = Array.concat (List.map (fun (identity, text) ->
-          Array.init (String.length text) (fun byte -> Option.map (fun identity -> {identity; byte = byte_offset + byte}) identity)) parts) in
-        Some (fun byte -> positions.(byte)) in
-  put_text ~placement ~boundaries ?source canvas row col text
-
-let put_label ?(placement = Reading_text) canvas row col identity text =
-  put_parts ~placement canvas row col [identity, text]
+  put_text ~boundaries canvas row col text
 
 (* A straight run between two cells on one row or one column. Each cell
    gets the bits toward its neighbours on the run, so the ends carry one
@@ -562,55 +454,6 @@ let rows_of_canvas canvas =
          (* No trailing spaces: the caller pads rows to its own width. *)
          let rec trim i = if i > 0 && text.[i - 1] = ' ' then trim (i - 1) else i in
          String.sub text 0 (trim (String.length text)))
-
-let sources_of_canvas canvas rows =
-  Option.map (fun sources ->
-    Array.of_list (List.mapi (fun row text ->
-      let pieces = Array.to_list (Array.mapi (fun col -> function
-        | Empty -> [|None|]
-        | Line {mask; style; round} -> Array.make (String.length (glyph_of_line ~mask ~style ~round)) None
-        | Text _ | Edge_label_text _ -> (match sources.(row).(col) with
-            | Some positions -> positions
-            | None -> invalid_arg "Masc_tui_ui.Mermaid.sources_of_canvas: untraced text cell")
-        | Skip | Edge_label_skip -> [||]) canvas.cells.(row)) in
-      let positions = Array.concat pieces in
-      Array.sub positions 0 (String.length text)) rows)) canvas.source_cells
-
-module Edge_sources = Hashtbl.Make (struct
-  type t = edge
-  let equal = ( == )
-  let hash = Hashtbl.hash
-end)
-module Group_sources = Hashtbl.Make (struct
-  type t = group
-  let equal = ( == )
-  let hash = Hashtbl.hash
-end)
-
-type graph_trace = {
-  edge_identity : edge -> label_identity;
-  group_identity : group -> label_identity;
-}
-
-(* Partitioning and DAG layering retain the original edge/group records. A
-   segment carries its origin before dummy nodes or reversed routing are added.
-   Strict lookups reject a future copied record instead of losing its source. *)
-let graph_trace graph =
-  let edges = Edge_sources.create (List.length graph.edges) in
-  List.iteri (fun index edge -> Edge_sources.add edges edge (Edge_label index)) graph.edges;
-  let groups = Group_sources.create 8 in
-  let index = ref 0 in
-  let rec collect group =
-    Group_sources.add groups group (Group_label !index);
-    incr index;
-    List.iter collect group.group_children in
-  List.iter collect graph.groups;
-  {edge_identity=Edge_sources.find edges; group_identity=Group_sources.find groups}
-
-type canvas_render = {
-  canvas_rows : string list;
-  canvas_sources : semantic_position option array array option;
-}
 
 (* ── Layout ────────────────────────────────────────────────────────────── *)
 
@@ -655,7 +498,6 @@ let box_height_of node =
 type cluster = {
   c_group : group;
   c_rows : string list;
-  c_sources : semantic_position option array array option;
   c_width : int;
   c_height : int;
 }
@@ -692,7 +534,6 @@ type segment = {
   head_at_to : bool;
   head_at_from : bool;
   seg_label : string option;
-  seg_identity : label_identity option;
 }
 
 let along_flow direction =
@@ -773,15 +614,15 @@ let partition_edges ~nodes ~groups ~edges =
    down, and its drawing then stands in the scope above as a single box.
    Returns the rows and the size they take, which is what the scope above
    needs in order to place that box. *)
-let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
+let rec layout_scope ~cols ~direction ~node_of ~nodes ~groups ~edges =
   let* here, inner_edges = partition_edges ~nodes ~groups ~edges in
   let* clusters =
     map_result
       (fun group ->
         let* members = map_result node_of group.group_nodes in
-        let* rows, source_rows, width, height =
+        let* rows, width, height =
           match
-            layout_scope ~trace
+            layout_scope
               ~cols:(max 1 (cols - cluster_pad))
               ~direction:(Option.value group.group_direction ~default:direction)
               ~node_of ~nodes:members ~groups:group.group_children
@@ -794,7 +635,7 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
               Error (Too_wide { cells = cells + cluster_pad; cols; turning_it_fits })
           | (Ok _ | Error (Unsupported _ | Parse_error _)) as answer -> answer
         in
-        Ok (Cluster { c_group = group; c_rows = rows; c_sources=source_rows; c_width = width; c_height = height }))
+        Ok (Cluster { c_group = group; c_rows = rows; c_width = width; c_height = height }))
       groups
   in
   (* Source order within each kind, nodes before subgraphs. The ordering
@@ -940,7 +781,6 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                 ; head_at_to = head_forward && k = last
                 ; head_at_from = head_backward && k = 0
                 ; seg_label = (if k = 0 then edge.label else None)
-                ; seg_identity = Option.map (fun trace -> trace.edge_identity edge) trace
                 }
                 :: !segments)
             steps)
@@ -1145,7 +985,7 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
       in
       if cols_needed > cols then Error (Too_wide { cells = cols_needed; cols; turning_it_fits = None })
       else
-        let canvas = make_canvas ~trace:(Option.is_some trace) ~rows ~cols:cols_needed in
+        let canvas = make_canvas ~rows ~cols:cols_needed in
         (* (flow, cross) to (row, col), the flow axis reversed for the two
            directions that read against it. *)
         let rc (f, c) =
@@ -1184,20 +1024,14 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                     add_bits canvas r lft ~style:line ~round:false (up lor down);
                     add_bits canvas r rgt ~style:line ~round:false (up lor down)
                   done;
-                  let identity = match node.id with Named _ -> Some (Node_label node.id)
-                    | Initial _ | Final _ -> None in
                   let prefix, suffix = match node.shape with
                     | Diamond -> "⟨", "⟩"
                     | Hexagon -> " ", " "
                     | Rect | Round | Asymmetric | Database | Subroutine | Stadium | Circle | Bar -> "", "" in
-                  (* Each label line takes its own row, starting where it
-                     starts inside the label. *)
-                  let byte_offset = ref 0 in
+                  (* Each label line takes its own row. *)
                   List.iteri
                     (fun k line ->
-                      put_parts ~byte_offset:!byte_offset canvas (top + 1 + k) (lft + 2)
-                        [None,prefix;identity,line;None,suffix];
-                      byte_offset := !byte_offset + String.length line + 1)
+                      put_parts canvas (top + 1 + k) (lft + 2) [prefix; line; suffix])
                     (box_label_lines node)
                 in
                 let glyph r c text = put_text ~placement:Generated_glyph canvas r c text in
@@ -1247,12 +1081,9 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                 done;
                 (* The title rides the top edge, which is what tells a box
                    holding other boxes apart from a node's box. *)
-                let identity = Option.map (fun trace -> trace.group_identity c.c_group) trace in
-                put_parts canvas top (lft + 2) [None," ";identity,c.c_group.group_label;None," "];
+                put_parts canvas top (lft + 2) [" "; c.c_group.group_label; " "];
                 (* The drawing was laid out already; it goes in whole. *)
-                List.iteri (fun i row ->
-                  let source = Option.map (fun rows byte -> rows.(i).(byte)) c.c_sources in
-                  put_text ?source canvas (top + 1 + i) (lft + 1) row) c.c_rows)
+                List.iteri (fun i row -> put_text canvas (top + 1 + i) (lft + 1) row) c.c_rows)
           items;
         (* Dummies: a straight run through their band. *)
         Array.iteri
@@ -1290,10 +1121,10 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                     if is_dest_placed seg then
                       let f_dest_lbl = band_start.(l + 1) - 2 in
                       let r, c = rc (f_dest_lbl, ct + 2) in
-                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                      put_text ~placement:Edge_label_placement canvas r c label
                     else
                       let r, c = rc (fs + 1, cs + 2) in
-                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                      put_text ~placement:Edge_label_placement canvas r c label
                 | `Cols ->
                     let width = display_width label in
                     if is_dest_placed seg then
@@ -1307,7 +1138,7 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                       in
                       let c_lbl = if ct > 0 then ct - 1 else ct + 1 in
                       let r, c = rc (f_start, c_lbl) in
-                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label
+                      put_text ~placement:Edge_label_placement canvas r c label
                     else
                       let f_start =
                         match direction with
@@ -1315,16 +1146,14 @@ let rec layout_scope ~trace ~cols ~direction ~node_of ~nodes ~groups ~edges =
                         | Right_left -> fs + 1 + width
                       in
                       let r, c = rc (f_start, cs - 1) in
-                      put_label ~placement:Edge_label_placement canvas r c seg.seg_identity label))
+                      put_text ~placement:Edge_label_placement canvas r c label))
           segments;
-        let rendered = rows_of_canvas canvas in
         (match canvas.issue with
          | Some issue -> Error (canvas_failure issue)
-         | None -> Ok (rendered, sources_of_canvas canvas rendered, cols_needed, rows))
+         | None -> Ok (rows_of_canvas canvas, cols_needed, rows))
       end
 
-let render_graph_internal ~trace ~cols graph =
-  let trace = if trace then Some (graph_trace graph) else None in
+let render_graph_internal ~cols graph =
   let node_of_table = Hashtbl.create 16 in
   List.iter (fun node -> Hashtbl.replace node_of_table node.id node) graph.nodes;
   let grouped = Hashtbl.create 16 in
@@ -1355,11 +1184,11 @@ let render_graph_internal ~trace ~cols graph =
         | None ->
             Error (Unsupported ("a subgraph member no statement declared: " ^ node_id_text id))
       in
-      let* rows, source_rows, _, _ =
-        layout_scope ~trace ~cols ~direction:graph.direction ~node_of ~nodes:free ~groups:graph.groups
+      let* rows, _, _ =
+        layout_scope ~cols ~direction:graph.direction ~node_of ~nodes:free ~groups:graph.groups
           ~edges:graph.edges
       in
-      Ok {canvas_rows=rows;canvas_sources=source_rows}
+      Ok rows
 
 (* ── Sequence layout ───────────────────────────────────────────────────── *)
 
@@ -1373,12 +1202,12 @@ let event_rows = function
   | Note _ -> 3
   | Block_open _ | Block_else _ | Block_close -> 1
 
-let render_sequence_internal ~trace ~cols (seq : sequence) =
+let render_sequence_internal ~cols (seq : sequence) =
   let participants = Array.of_list seq.participants in
   let n = Array.length participants in
   if n = 0 then
     (match seq.events with
-     | [] -> Ok {canvas_rows=[]; canvas_sources=(if trace then Some [||] else None)}
+     | [] -> Ok []
      | _ :: _ -> Error (Unsupported "a sequence diagram with events but no participants"))
   else
     let index_of =
@@ -1468,7 +1297,7 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
     let rows = header_rows + body_rows + 1 in
     if width > cols then Error (Too_wide { cells = width; cols; turning_it_fits = None })
     else
-      let canvas = make_canvas ~trace ~rows ~cols:width in
+      let canvas = make_canvas ~rows ~cols:width in
       let col i = margin + centre x i in
       (* Participant boxes. *)
       Array.iteri
@@ -1485,7 +1314,7 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
           done;
           add_bits canvas 1 lft ~style:Border_solid ~round:false (up lor down);
           add_bits canvas 1 rgt ~style:Border_solid ~round:false (up lor down);
-          put_label canvas 1 (lft + 2) (Some (Participant_label p.pid)) p.alias)
+          put_text canvas 1 (lft + 2) p.alias)
         participants;
       (* Lifelines, from under each box to the last row. *)
       for i = 0 to n - 1 do
@@ -1501,8 +1330,8 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
         | Head_cross, _ -> "x"
       in
       let row = ref header_rows in
-      List.iteri
-        (fun event_index event ->
+      List.iter
+        (fun event ->
           let r = !row in
           (match event with
            | Message { m_from; m_to; m_text; m_style; m_head } ->
@@ -1510,14 +1339,14 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
                let m_bstyle = border_of_line_style m_style in
                if a = b then (
                  let c = col a in
-                 put_label canvas r (c + self_loop_cells) (Some (Event_label event_index)) m_text;
+                 put_text canvas r (c + self_loop_cells) m_text;
                  draw_line canvas ~style:m_bstyle (r + 1, c) (r + 1, c + 3);
                  draw_line canvas ~style:m_bstyle (r + 1, c + 3) (r + 2, c + 3);
                  draw_line canvas ~style:m_bstyle (r + 2, c + 1) (r + 2, c + 3);
                  put_text ~placement:Generated_glyph canvas (r + 2) (c + 1) (head_glyph m_head ~rightward:false))
                else (
                  let cf = col a and ct = col b in
-                 put_label canvas r (min cf ct + 2) (Some (Event_label event_index)) m_text;
+                 put_text canvas r (min cf ct + 2) m_text;
                  draw_line canvas ~style:m_bstyle (r + 1, cf) (r + 1, ct);
                  if ct > cf then put_text ~placement:Generated_glyph canvas (r + 1) (ct - 1) (head_glyph m_head ~rightward:true)
                  else put_text ~placement:Generated_glyph canvas (r + 1) (ct + 1) (head_glyph m_head ~rightward:false))
@@ -1545,7 +1374,7 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
                border_row ~label_cells:(Some (display_width n_text))
                  (r + 1) "\xe2\x94\x82" " " "\xe2\x94\x82";
                border_row ~label_cells:None (r + 2) "\xe2\x94\x94" "\xe2\x94\x80" "\xe2\x94\x98";
-               put_label canvas (r + 1) (lft + 2) (Some (Event_label event_index)) n_text
+               put_text canvas (r + 1) (lft + 2) n_text
            | Block_open { b_kind; b_label } ->
                if not (String.equal b_kind "box") then (
                  let d = !depth in
@@ -1556,9 +1385,7 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
                  add_bits canvas r l ~style:Border_solid ~round:false down;
                  add_bits canvas r rt ~style:Border_solid ~round:false down;
                  put_parts canvas r (l + 2)
-                   ([None, " "; Some (Event_kind event_index), b_kind]
-                    @ (if b_label = "" then [] else [None, " "; Some (Event_label event_index), b_label])
-                    @ [None, " "]))
+                   ([" "; b_kind] @ (if b_label = "" then [] else [" "; b_label]) @ [" "]))
                else frames := (-1, r) :: !frames
            | Block_else label -> (
                match !frames with
@@ -1566,9 +1393,7 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
                    let l = d and rt = width - 1 - d in
                    draw_line canvas ~style:Border_dotted (r, l) (r, rt);
                    put_parts canvas r (l + 2)
-                     ([None, " "; Some (Event_kind event_index), "else"]
-                      @ (if label = "" then [] else [None, " "; Some (Event_label event_index), label])
-                      @ [None, " "])
+                     ([" "; "else"] @ (if label = "" then [] else [" "; label]) @ [" "])
                | (_, _) :: _ | [] -> ())
            | Block_close -> (
                match !frames with
@@ -1583,143 +1408,46 @@ let render_sequence_internal ~trace ~cols (seq : sequence) =
                | [] -> ()));
           row := r + event_rows event)
         seq.events;
-      let rows = rows_of_canvas canvas in
       (match canvas.issue with
        | Some issue -> Error (canvas_failure issue)
-       | None -> Ok {canvas_rows=rows; canvas_sources=sources_of_canvas canvas rows})
+       | None -> Ok (rows_of_canvas canvas))
 
-let render_diagram_internal ~trace ~cols diagram =
+let render_diagram_internal ~cols diagram =
   match diagram with
   | Graph graph -> (
     (* render_graph reports the width it needed; only here, holding the graph,
        can we also answer whether the other axis would have fit. One extra
        layout, on the refusal path only. *)
-    match render_graph_internal ~trace ~cols graph with
+    match render_graph_internal ~cols graph with
     | Error (Too_wide { cells; cols; turning_it_fits = _ }) ->
       let turning_it_fits =
         match turned graph.direction with
         | None -> None
         | Some direction -> (
-          match render_graph_internal ~trace:false ~cols { graph with direction } with
+          match render_graph_internal ~cols { graph with direction } with
           | Ok _ -> Some direction
           | Error (Too_wide _ | Unsupported _ | Parse_error _) -> None)
       in
       Error (Too_wide { cells; cols; turning_it_fits })
     | (Ok _ | Error (Unsupported _ | Parse_error _)) as answer -> answer)
-  | Sequence sequence -> render_sequence_internal ~trace ~cols sequence
-
-
-type source_placement = Before_diagram | After_diagram
-type undrawn_source = { source_start : int; source_end : int; placement : source_placement }
-
-(* Source beside a drawing has to be wholly before or after its labels.
-   Otherwise search and scroll would give the two sections inconsistent
-   identities or reading order, so the full source is the safe fallback. *)
-let ordered_undrawn_sources text mapping spans =
-  match spans with
-  | [] -> Ok []
-  | _ ->
-      let* spans = List.fold_left (fun result span ->
-        let* accumulated = result in
-        match span with
-        | Source_fragment (start_byte, end_byte) -> Ok ((start_byte, end_byte) :: accumulated)
-        | Requires_source -> Error (Unsupported "some diagram content")) (Ok []) spans in
-      let* labels = match mapping with
-        | Complete labels -> Ok labels
-        | Incomplete _ -> Error (Unsupported "some diagram content") in
-      let first_label, last_label = List.fold_left (fun (first, last) (label : sourced_label) ->
-        Array.fold_left (fun (first, last) (range : label_source_range) ->
-          min first range.start_byte, max last range.end_byte) (first, last) label.ranges)
-          (max_int, 0) labels in
-      if List.exists (fun (start_byte, end_byte) ->
-        start_byte < 0 || end_byte < start_byte || end_byte > String.length text) spans
-      then Error (Unsupported "some diagram content")
-      else
-        let horizontal = function ' ' | '\t' -> true | _ -> false in
-        let extend (start_byte, end_byte) =
-          let rec left at = if at > 0 && horizontal text.[at-1] then left (at-1) else at in
-          let rec right at = if at < String.length text && horizontal text.[at] then right (at+1) else at in
-          let l = left start_byte and r = right end_byte in
-          let source_start = if l = 0 || text.[l-1] = '\n' then l else start_byte in
-          let source_end =
-            if r = String.length text || text.[r] = '\n'
-               || (text.[r] = '\r' && r+1 < String.length text && text.[r+1] = '\n')
-            then r else end_byte in
-          source_start, source_end in
-        let spans = List.map extend spans |> List.sort compare in
-        (match spans with
-         | [] -> Ok []
-         | (source_start, source_end) :: rest ->
-             (* Keep every byte between omissions. Deleting a separator or an
-                empty line would make the visible text and search disagree. *)
-             let source_end = List.fold_left (fun last (_, stop) -> max last stop) source_end rest in
-             let placement =
-               if first_label <> max_int && source_end <= first_label then Some Before_diagram
-               else if source_start >= last_label then Some After_diagram
-               else None in
-             (match placement with
-              | Some placement -> Ok [{source_start; source_end; placement}]
-              | None -> Error (Unsupported "some diagram content")))
-
-type rendered_with_status = {
-  rows : string list;
-  undrawn_sources : undrawn_source list;
-}
-
-let render_with_status ~cols text =
-  let undrawn = ref [] in
-  let* diagram = parse_internal ~on_undrawn:(fun span -> undrawn := span :: !undrawn) text in
-  let* rendered = render_diagram_internal ~trace:false ~cols diagram in
-  let* undrawn_sources = match !undrawn with
-    | [] -> Ok []
-    | spans when List.exists (function Requires_source -> true | Source_fragment _ -> false) spans ->
-        Error (Unsupported "some diagram content")
-    | _ ->
-        let* parsed, traced_undrawn = parse_with_source_labels_internal text in
-        ordered_undrawn_sources text parsed.source_mapping traced_undrawn in
-  Ok {rows=rendered.canvas_rows; undrawn_sources}
+  | Sequence sequence -> render_sequence_internal ~cols sequence
 
 let render ~cols text =
-  let* diagram = parse_internal text in
-  let* rendered = render_diagram_internal ~trace:false ~cols diagram in
-  Ok rendered.canvas_rows
+  let* diagram = parse text in
+  render_diagram_internal ~cols diagram
 
 let render_adaptive ~cols text =
-  let* diagram = parse_internal text in
+  let* diagram = parse text in
   match diagram with
   | Graph ({ direction = Left_right | Right_left; _ } as graph) -> (
-      match render_graph_internal ~trace:false ~cols graph with
-      | Ok rendered -> Ok rendered.canvas_rows
+      match render_graph_internal ~cols graph with
+      | Ok rows -> Ok rows
       | Error (Too_wide _ as orig_err) -> (
-          match
-            render_graph_internal ~trace:false ~cols
-              { graph with direction = Top_down }
-          with
-          | Ok rendered -> Ok rendered.canvas_rows
+          match render_graph_internal ~cols { graph with direction = Top_down } with
+          | Ok rows -> Ok rows
           | Error (Too_wide { cells; cols; _ }) ->
               Error (Too_wide { cells; cols; turning_it_fits = None })
           | Error (Unsupported _ | Parse_error _) -> Error orig_err)
       | Error ((Unsupported _ | Parse_error _) as err) -> Error err)
-  | Graph ({ direction = Top_down | Bottom_up; _ } as graph) ->
-      Result.map (fun r -> r.canvas_rows)
-        (render_diagram_internal ~trace:false ~cols (Graph graph))
-  | Sequence _ as seq ->
-      Result.map (fun r -> r.canvas_rows)
-        (render_diagram_internal ~trace:false ~cols seq)
-
-type rendered_with_sources = {
-  rendered_rows : string list;
-  rendered_positions : semantic_position option array array;
-  labels : source_mapping;
-  undrawn_sources : undrawn_source list;
-}
-
-let render_with_source_labels ~cols text =
-  let* parsed, undrawn = parse_with_source_labels_internal text in
-  let* rendered = render_diagram_internal ~trace:true ~cols parsed.diagram in
-  let* undrawn_sources = ordered_undrawn_sources text parsed.source_mapping undrawn in
-  match rendered.canvas_sources with
-  | None -> invalid_arg "Masc_tui_ui.Mermaid.render_with_source_labels: tracing disabled"
-  | Some rendered_positions ->
-      Ok {rendered_rows=rendered.canvas_rows; rendered_positions; labels=parsed.source_mapping;
-          undrawn_sources}
+  | Graph { direction = Top_down | Bottom_up; _ } | Sequence _ ->
+      render_diagram_internal ~cols diagram

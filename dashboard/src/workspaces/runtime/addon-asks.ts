@@ -1,4 +1,5 @@
 /** The card that answers a question an installed Add-on asks the operator. */
+import type { ReactNode } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-answer'
@@ -6,7 +7,9 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskPlace, LaneAddonAskRow } from './types'
 
 /** [sending] while the answers are on their way: the card takes no other until they are recorded or refused. */
-export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScreen, onAnswer, onSubmit }: {
+export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScreen, onAnswer, onSubmit, preview, anchor }: {
+  preview?: ReactNode
+  anchor?: string
   ask: LaneAddonAskRow
   draft: AskDraft
   isAdmin: boolean
@@ -19,11 +22,12 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScree
 }) {
   const answered = answersOf(ask.questions, draft)
   return html`
-    <div data-testid="lane-addon-ask" data-answering style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+    <div data-testid="lane-addon-ask" data-answering id=${anchor} tabIndex=${anchor ? -1 : undefined} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
-      <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-        declaration=${ask.declaration_id} · ask=${ask.ask_id}
-      </div>
+      <details className="lw-ask-id">
+        <summary>질문 정보</summary>
+        <code>${ask.declaration_id} · ${ask.ask_id}</code>
+      </details>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
       ${ownScreen && html`<a className="btn-primary" style=${{ alignSelf: 'flex-start' }} href=${`#${ownScreen.path}`}>${ownScreen.label}</a>`}
       ${ask.keeper && html`
@@ -33,6 +37,7 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScree
             : `Keeper ${ask.keeper.name} 대신 묻지만, 이 Keeper 가 Add-on 의 도구를 부른 것을 서버가 보지 못했습니다. 답은 Add-on 에만 갑니다.`}
         </div>
       `}
+      ${preview}
       <${AskQuestionEditor}
         questions=${ask.questions}
         draft=${draft}

@@ -2,6 +2,7 @@
 // MIDI performance and keeps the added Studio parts independently editable.
 import { model } from '@coderline/alphatab'
 import { playScore } from './score-midi.mjs'
+import { scoreSource } from './studio-web/score-formats.mjs'
 import { isBarStart, meterSegments } from './meter-bars.mjs'
 import { describePerformance } from './studio-performance.mjs'
 import { checkedSheet, emptySheet, keepStaves, standardFrets } from './studio-sheet.mjs'
@@ -48,7 +49,9 @@ function fromTab(track, staff, attacks) {
 
 export function editableGuitarPro({ info, original, midi, sheet, parts }, projection) {
   const attacks = new Map()
-  const { score } = playScore(original, { onTabAttack(note, position) { attacks.set(attack(note), position) } })
+  const { score } = playScore(scoreSource(info.sourceName, original), {
+    onTabAttack(note, position) { attacks.set(attack(note), position) },
+  })
   // Guitar Pro groups the channels of a staff. The MIDI editor addresses
   // each channel separately, so each keeps the sound of its source track.
   const { tracks } = describePerformance({ kind: 'midi' }, midi)

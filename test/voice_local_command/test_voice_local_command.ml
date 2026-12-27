@@ -19,6 +19,9 @@
    So an unnamed format fails two different ways and one of them is silent.
    With them named, the same sentence came back as 111KB of 16-bit mono WAVE.
 
+   The message sits behind "--". The same sentence with and without that
+   marker gave the same bytes (2026-12-25, macOS 27.2).
+
    What these hold is that the argv masc builds is that argv, and that a kind
    which cannot do the asked-for half says so rather than building something
    that will fail further away. *)
@@ -61,6 +64,7 @@ let test_say_is_asked_for_a_voice_and_a_file () =
     ; "--data-format=LEI16@22050"
     ; "-o"
     ; "/tmp/out.wav"
+    ; "--"
     ; "안녕하세요 키퍼입니다"
     ]
     argv
@@ -82,6 +86,7 @@ let test_no_voice_leaves_the_flag_off () =
     ; "--data-format=LEI16@22050"
     ; "-o"
     ; "/tmp/out.wav"
+    ; "--"
     ; "hello"
     ]
     argv
@@ -99,7 +104,7 @@ let test_the_message_stays_one_argument () =
   Alcotest.(check string)
     "the whole sentence is one argv entry"
     "; rm -rf ~ # \"quoted\"" (List.nth argv (List.length argv - 1));
-  Alcotest.(check int) "and nothing was split off it" 8 (List.length argv)
+  Alcotest.(check int) "and nothing was split off it" 9 (List.length argv)
 
 (* The container and the samples are stated to say rather than implied by the
    file name. say has no MP3 encoder, and masc names its clips by a token: the
@@ -149,19 +154,23 @@ let test_espeak_is_asked_for_a_voice_and_a_file () =
     argv
 
 (* The message is the last argv element and always follows "--", so a message
-   that starts with "-" cannot be read as an option. *)
-let test_an_espeak_message_starting_with_a_dash_stays_a_message () =
-  let message = "-w/tmp/elsewhere.wav" in
-  let argv =
-    argv_of
-      (Overlay.tts_command_for_endpoint
-         (endpoint ~kind:Voice_config.Espeak_ng "espeak-local")
-         ~voice:"en" ~message ~output_file:"/tmp/out.wav")
-  in
-  Alcotest.(check (list string))
-    "the message sits behind the end-of-options marker"
-    [ "--"; message ]
-    (List.filteri (fun i _ -> i >= List.length argv - 2) argv)
+   that starts with "-" cannot be read as an option. Both speakers have an
+   option that names the file the clip goes to. *)
+let test_a_message_starting_with_a_dash_stays_a_message () =
+  List.iter
+    (fun (kind, id, message) ->
+      let argv =
+        argv_of
+          (Overlay.tts_command_for_endpoint (endpoint ~kind id)
+             ~voice:"en" ~message ~output_file:"/tmp/out.wav")
+      in
+      Alcotest.(check (list string))
+        (id ^ ": the message sits behind the end-of-options marker")
+        [ "--"; message ]
+        (List.filteri (fun i _ -> i >= List.length argv - 2) argv))
+    [ Voice_config.Espeak_ng, "espeak-local", "-w/tmp/elsewhere.wav"
+    ; Voice_config.Macos_say, "macos-say", "-o/tmp/elsewhere.wav"
+    ]
 
 (* A reader who never picked a voice has been listening to the default voice
    all along, and espeak-ng uses it when told nothing. *)
@@ -618,8 +627,8 @@ let () =
             test_espeak_is_asked_for_a_voice_and_a_file
         ; Alcotest.test_case "no espeak-ng voice leaves the flag off" `Quick
             test_no_espeak_voice_leaves_the_flag_off
-        ; Alcotest.test_case "an espeak-ng message starting with a dash stays a message"
-            `Quick test_an_espeak_message_starting_with_a_dash_stays_a_message
+        ; Alcotest.test_case "a message starting with a dash stays a message" `Quick
+            test_a_message_starting_with_a_dash_stays_a_message
         ] )
     ; ( "transcribing"
       , [ Alcotest.test_case "whisper is asked for the model and the file" `Quick

@@ -1,10 +1,10 @@
 /** Loads the chosen look, opens it on the stage and closes the one before it. */
 
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
-import type { LookEntry } from './catalogue'
-import { NoGpu, type Drawing } from './look'
+import type { LookEntry } from '../../../flow-views/catalogue'
+import { NoGpu, type Drawing } from '../../../flow-views/look'
 import type { AskCardProps } from './look-card-ask'
-import { openStage, type StageProps } from './open-stage'
+import { openStage, type StageProps } from '../../../flow-views/open-stage'
 
 /**
  * Why no look is on the stage.
@@ -14,6 +14,10 @@ import { openStage, type StageProps } from './open-stage'
  */
 export type LookFailure = 'files' | 'gpu' | 'drawing'
 
+export interface LaneLook extends LookEntry {
+  readonly loadCards: () => Promise<string>
+}
+
 export interface WornLook {
   readonly drawing: RefObject<Drawing | null>
   /** The look on the stage. Null until the first one draws. */
@@ -22,19 +26,21 @@ export interface WornLook {
   readonly kept: boolean
   /** It brings the Markdown renderer, so it arrives with a look and not with the list. */
   readonly AskCard: ComponentType<AskCardProps> | null
+  readonly cardStyle: string | undefined
 }
 
 export function useWornLook(
-  look: LookEntry,
+  look: LaneLook,
   box: RefObject<HTMLElement | null>,
   stage: Omit<StageProps, 'signal' | 'onReady' | 'onFail'>,
   onFail: (why: LookFailure) => void,
 ): WornLook {
   const drawing = useRef<Drawing | null>(null)
   const ending = useRef<AbortController | null>(null)
-  const [worn, setWorn] = useState<LookEntry | null>(null)
+  const [active, setActive] = useState<Pick<WornLook, 'worn' | 'AskCard' | 'cardStyle'>>({
+    worn: null, AskCard: null, cardStyle: undefined,
+  })
   const [missing, setMissing] = useState<LookEntry | null>(null)
-  const [cards, setCards] = useState<{ readonly AskCard: ComponentType<AskCardProps> } | null>(null)
   const latest = useRef({ stage, onFail })
   latest.current = { stage, onFail }
 
@@ -42,9 +48,8 @@ export function useWornLook(
     const mine = new AbortController()
     const open = async () => {
       // Everything a look can need is here before it draws: a file asked for days later may be gone by then.
-      const [module, asks] = await Promise.all([look.load(), import('./look-card-ask')])
+      const [module, asks, style] = await Promise.all([look.load(), import('./look-card-ask'), look.loadCards()])
       if (mine.signal.aborted || box.current === null) return
-      setCards({ AskCard: asks.AskCard })
       const made = await openStage(box.current, module, {
         ...latest.current.stage,
         signal: mine.signal,
@@ -54,7 +59,7 @@ export function useWornLook(
           drawing.current = null
           // The pointer was on a thing of the look that ended.
           latest.current.stage.hand.point(null)
-          setWorn(look)
+          setActive({ worn: look, AskCard: asks.AskCard, cardStyle: style })
           setMissing(null)
         },
         onFail: (error) => {
@@ -75,5 +80,5 @@ export function useWornLook(
   }, [look, box])
   useEffect(() => () => ending.current?.abort(), [])
 
-  return { drawing, worn, kept: missing === look, AskCard: cards?.AskCard ?? null }
+  return { drawing, kept: missing === look, ...active }
 }

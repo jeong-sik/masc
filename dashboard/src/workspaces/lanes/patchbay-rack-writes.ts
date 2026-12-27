@@ -4,10 +4,11 @@ import { useRef, useState, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { modelSeatProblem, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storageFailureMessage } from './patchbay-rack-helpers'
-import type { PatchbayTransport, SavePatchOutcome } from './patchbay-relay'
-import { walkRefusalsMessage } from './patchbay-walk-law'
+import type { PatchbayTransport, SavePatchOutcome } from '../../patchbay/patchbay-relay'
+import { walkRefusalsMessage } from '../../patchbay/patchbay-walk-law'
+import { patchWriteBase } from './patchbay-edit-rights'
 
 export interface RackWrites {
   /** The controls that write are off. */
@@ -34,19 +35,23 @@ export async function savePatchDocument(
   patch: PatchbayPatch,
   isNew: boolean,
 ): Promise<Result<SavePatchOutcome, ApiError>> {
-  const source = patch.editBase
-  const base = source?.current
-  const revision = base?.id === patch.id ? base.revision : undefined
-  const creating = isNew && base == null
-  if (!creating && !revision) {
+  const start = patchWriteBase(patch, isNew)
+  if (start === null) {
     return ok({ kind: 'validation_failure' as const, reason: '편집을 시작한 버전을 읽지 못했습니다. 초안을 복사하고 변경을 버린 뒤 다시 읽어 주세요.' })
   }
+  for (const seat of patch.utilities) {
+    if (!('modelSeat' in seat)) continue
+    const problem = modelSeatProblem(seat, patch.utilities)
+    if (problem !== null) {
+      return ok({ kind: 'validation_failure' as const, reason: `패널과 심판 · ${seat.id} — ${problem.reason}` })
+    }
+  }
   const startEpoch = currentSessionEpoch()
-  const res = await transport.savePatch(patch.id, renderPatchToml(patch), creating, revision)
-  if (source && source.current === base && isEpochCurrent(startEpoch)
+  const res = await transport.savePatch(patch.id, renderPatchToml(patch), start.creating, start.revision)
+  if (start.source && start.source.current === start.base && isEpochCurrent(startEpoch)
     && res.ok && res.value.kind === 'saved' && res.value.patch.id === patch.id
-    && res.value.patch.revision !== revision) {
-    source.current = res.value.patch
+    && res.value.patch.revision !== start.revision) {
+    start.source.current = res.value.patch
   }
   return res
 }

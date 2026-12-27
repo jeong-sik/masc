@@ -38,7 +38,7 @@ let test_skill_mutation_reference () =
     | Some form ->
         let typed = Modal_form.modal_update_active_field (fun _ -> text) form in
         let _, cmds = Update_nav_submit.submit_inline_modal ~now { opened with inline_modal = Some typed } in
-        Cmd.flatten cmds
+        cmds
   in
   let mutations m reference =
     submit m (Nav.Skill_edit_form { reference }) "after",
@@ -80,7 +80,7 @@ let test_preset_denial_refresh () =
     (denied.runtime.presets_auth_denied && not (List.mem get (View_fetches.fetches_for_current_view denied)));
   let refreshed, cmds = Update_actions.execute_action ~now denied Keymap.Refresh in
   Alcotest.(check bool) "refresh clears the denial and requests the current presets" true
-    (not refreshed.runtime.presets_auth_denied && List.mem get (Cmd.flatten cmds));
+    (not refreshed.runtime.presets_auth_denied && List.mem get cmds);
   let denied_again = deny refreshed in
   Alcotest.(check bool) "a new denial suppresses subsequent passive reads" true
     (denied_again.runtime.presets_auth_denied &&
@@ -318,13 +318,13 @@ let suites =
                   (Msg.Key_event (key ~shift:true Keymap.Input.Enter))
               in
               Alcotest.(check bool) "Shift+Enter only edits the prompt" true
-                (List.is_empty (Cmd.flatten newline_cmds));
+                (List.is_empty newline_cmds);
               let m_prompt, fallback_cmds =
                 Update.step ~now:t0 m_prompt
                   (Msg.Key_event (key ~ctrl:true (Keymap.Input.Char "j")))
               in
               Alcotest.(check bool) "Ctrl+J also edits without submitting" true
-                (List.is_empty (Cmd.flatten fallback_cmds));
+                (List.is_empty fallback_cmds);
               let m_prompt, _ =
                 Update.step ~now:t0 m_prompt (Msg.Paste_text tail)
               in
@@ -339,11 +339,11 @@ let suites =
                          { req = Cmd.Post_prompt_override { key = "keeper"; value; modal_submission_id = Some _ }; _ } ->
                          value
                      | _ -> None)
-                   (Cmd.flatten cmds_prompt));
+                   cmds_prompt);
               (* P1-1 & P1-2: Real Msg.Key_event tests for [n]/[a]/[x]/[R] hotkeys *)
               let press ch m_in =
                 let m_next, cmds = Update.step ~now:t0 m_in (Msg.Key_event (char_key ch)) in
-                (m_next, Cmd.flatten cmds)
+                (m_next, cmds)
               in
               let m_skills_view =
                 let nav =
@@ -751,7 +751,7 @@ let suites =
               in
               let press ch m =
                 let m', cmds = Update.step ~now:t0 m (Msg.Key_event (char_key ch)) in
-                (m', Cmd.flatten cmds)
+                (m', cmds)
               in
               let type_text text m =
                 String.fold_left (fun next c -> fst (press (String.make 1 c) next)) m text
@@ -759,7 +759,7 @@ let suites =
               let enter m = Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) in
               let posts cmds =
                 List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
-                  (Cmd.flatten cmds)
+                  cmds
               in
               let assert_removal matches_target target_id ~refresh expected m =
                 let opened, initial = press "x" m in
@@ -783,7 +783,6 @@ let suites =
                 | _ -> Alcotest.fail "expected one confirmed POST"
               in
               let m_d, cmds_d = enter m1 in
-              let cmds_d = Cmd.flatten cmds_d in
               Alcotest.(check bool) "Enter opens the detail of run-42" true
                 (Model.active_inspector m_d = Some (Nav.Exact_run_inspector "run-42"));
               Alcotest.(check bool) "Exact_run_dive fetches Get_exact_lane_run_detail" true

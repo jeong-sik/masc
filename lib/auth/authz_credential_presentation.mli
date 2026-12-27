@@ -56,7 +56,11 @@ type t =
 
 val unreadable_to_string : unreadable -> string
 
-(** A label for logs and answers. It names the kind, never the token. *)
+(** What the server log calls it. A session, a PAT, a Service credential and a
+    Player credential are named by id, as {!Authz_records.Subject.to_string}
+    writes them, so a line can be matched with the access changes. The id is
+    the one the request claims: nothing here says that the secret was right.
+    Of any other credential only the kind is said, and of none the secret. *)
 val to_string : t -> string
 
 (** Counts the credentials first, then reads the one that is there. A bearer

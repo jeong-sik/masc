@@ -292,7 +292,7 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
 
 let cache_dir ~base_path =
   match base_path with
-  | None -> Filename.get_temp_dir_name ()
+  | None -> Runtime_process_folder.temp_dir ()
   | Some base_path -> (
       let dir =
         Filename.concat
@@ -302,7 +302,7 @@ let cache_dir ~base_path =
       try
         Fs_compat.mkdir_p dir;
         dir
-      with Sys_error _ | Unix.Unix_error _ -> Filename.get_temp_dir_name ())
+      with Sys_error _ | Unix.Unix_error _ -> Runtime_process_folder.temp_dir ())
 
 let render ~cache_dir ?timeout_s ?clock ?(cancelled = fun () -> false) ?on_progress ?raster
     ?runner { format; source; max_width; font_size; now_ms; colors } =

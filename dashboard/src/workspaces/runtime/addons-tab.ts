@@ -93,11 +93,10 @@ import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEdit
 import {
   hasOpenModalDialog,
   KBD_NAV_CONTAINER_SELECTOR,
-  lanesListNavAction,
-  matchesSearchQuery,
+  listStepOrOpen,
   nextNavIndex,
-  useLanesSlashSearchFocus,
-} from '../lanes/lanes-keyboard'
+} from '../../lib/list-keyboard-shortcuts'
+import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   decodeSubscriptionConfig,
   saveRequest,
@@ -114,13 +113,16 @@ import {
 import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
-import { AddonWorkshop } from './addon-workshop'
+import { catalogOf } from './addon-workshop-contract'
+import { followUpPending } from './addon-workshop-followup'
+import { libraryOf } from './addon-library'
+import { AddonWorkshop, DecisionPreview, observedWorkshop, workshopDecisions } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
+import { carriesReviewConsent, costNote, isReviewScope, isWorkshopCommand, submissionNote, workshopOffer, workshopRuns } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { impactTarget } from './addon-impact'
 import { ImpactChanges, InstalledChanges } from './addon-impact-view'
@@ -138,7 +140,7 @@ import type {
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -598,7 +600,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A settings link names the declaration. Its last worker can be in history,
   // and a deleted installation must never fall through to another file.
   const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
-  useLanesSlashSearchFocus(rootRef, canUseAddons && !showPast)
+  useShortcutSearchTarget(rootRef, canUseAddons && !showPast)
   const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
   const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
   const selectedModule = showPast
@@ -628,7 +630,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const currentIdx = showPast
         ? (selectedPastInstanceId === null ? -1 : past.findIndex((inst) => inst.instance_id === selectedPastInstanceId))
         : (activeSelectedModuleId === null ? -1 : visibleModules.findIndex((module) => module.id === activeSelectedModuleId))
-      const action = lanesListNavAction(event)
+      const action = listStepOrOpen(event)
       let nextIdx = -1
       if (action === -1 || action === 1) {
         nextIdx = nextNavIndex(currentIdx, items.length, action)
@@ -948,7 +950,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (unsupportedConsent || isReviewScope(action.confirm)) {
       return { kind: 'refused', reason: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' }
     }
-    const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
+    const workshop = workshopOffer(actionSchemaOf(inst.action_schema))
+    if (workshop?.controls && workshop.planning && isWorkshopCommand(action.kind)) {
+      return { kind: 'refused', reason: '이 작업은 작업실에서 진행 상황과 비용을 확인한 뒤 요청하세요.' }
+    }
+    const scope = workshop?.scope
     if (scope && action.kind === 'abandon'
       && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록하시겠습니까?`)) return { kind: 'dropped' }
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
@@ -1215,6 +1221,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
+  const workshopCatalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
+  const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
+    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
+    : undefined
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1534,7 +1544,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const guide = !rackError && selectionMatches && selectedModule && html`
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
-      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
+      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost}
+      outlets=${!routesThroughHost ? workshopCatalog?.outlets : undefined} />
   `
   const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
@@ -1560,13 +1571,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
         onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>
   `
+  // Keep the question and open decisions first. Without a working settings panel,
+  // the installation information must still be available where it normally is.
+  const inWorkshopSettings = workshopVisible && !!guide
+  const installationInfo = html`
+    ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
+      <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
+        installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
+    `}
+    ${detailVisible && target && html`
+      <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
+    `}
+    ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+  `
   const preferences = html`
     ${(guide || declarationCard || settingsFirst) && html`
       <${AddonSection} panel=${workshopPanel} key=${JSON.stringify(['settings', epoch, selectedModule?.id, settingsFirst])}
         title="연결과 설정" hint=${canAdminAddons && declarationCard
-          ? '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.' : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
+          ? inWorkshopSettings ? '담당자 연결, 설치 상태와 로그를 확인하고 사용 여부를 바꿉니다.'
+            : '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.'
+          : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
         opened=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
         ${guide}
+        ${inWorkshopSettings && installationInfo}
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
@@ -1578,13 +1605,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </div>
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
+        const decision = decisions?.get(ask.ask_id)
+        const changed = !!(decision?.run.progress.controls && selectedInstance && offer &&
+          followUpPending({ instance: selectedInstance, epoch, offer },
+            decision.run.id, decision.run.progress.controls.sequence))
+        const preview = decision && selectedInstance && offer && html`
+          <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
+            target=${{ epoch, instance: selectedInstance, offer, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
+              enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
+              refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
-            key=${key}
+            key=${key} anchor=${decision?.anchor} preview=${preview}
             ask=${ask}
             draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
             isAdmin=${isAdmin}
-            canAnswer=${canAdminAddons}
+            canAnswer=${canAdminAddons && !changed}
             sending=${sendingAsks.has(key)}
             ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
             onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
@@ -2014,14 +2050,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
-      ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
-        <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
-          installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
-      `}
-      ${detailVisible && target && html`
-        <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
-      `}
-      ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+      ${!inWorkshopSettings && installationInfo}
       ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
         <p className="la-instructions">${manual
           ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'
@@ -2054,7 +2083,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${workshopVisible && selectedInstance && offer && html`
         <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
-          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
+          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} decisions=${decisions} coverage=${payload?.coverage}
+          wiring=${selectedModule?.installationId && selectedModule.runId
+            ? { installationId: selectedModule.installationId, runId: selectedModule.runId } : undefined}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}
@@ -2111,7 +2142,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${!rackError && selectedInstance && routesThroughHost && html`
         <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
-          발신 Webhook은 <a href="#/lanes?view=patchbay">Patchbay</a>에서 연결합니다.
+          발신 Webhook은 <a href=${'#' + patchbayPath()}>Patchbay</a>에서 연결합니다.
           보낼 이벤트를 <span className="mono">in.act:${selectedInstance.package?.action_tool ?? 'send'}</span>에 연결하세요.
           서명은 서버가 맡습니다. 여기서는 직접 발신할 수 없습니다.
         </div>

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import type { KeeperEquipment } from '../../../lib/keeper-portrait'
 import type { KeeperRosterItem } from '../../keepers/types'
-import type { Candle } from './candle'
+import type { Candle } from '../../../flow-views/candle'
 
 const read = vi.hoisted(() => vi.fn())
 vi.mock('../../../core/relay-environment', async (original) => ({
@@ -59,6 +59,24 @@ describe('the candles of the looks', () => {
     read.mockResolvedValueOnce(page([member('ada'), member('bo'), member('cy', { wax: 'MINT' })]))
     await room.show([keeper('ada'), keeper('bo'), keeper('cy')])
     expect(room.candle('cy')?.wax).toBe('mint')
+  })
+
+  it('keeps one read across a reorder and cancels it if the roster becomes empty', async () => {
+    let finish = () => {}
+    read.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(page([member('ada'), member('bo')]))
+    }))
+    const room = await open([keeper('ada'), keeper('bo')])
+    const pending = read.mock.calls[0]?.[2]?.signal as AbortSignal
+    await room.show([keeper('bo'), keeper('ada', CROWN)])
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(pending.aborted).toBe(false)
+    await room.show([])
+    expect(pending.aborted).toBe(true)
+    finish()
+    await room.wait(60_000)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(room.candle('ada')).toBeUndefined()
   })
 
   it('keeps the candle itself while nothing about it changes', async () => {

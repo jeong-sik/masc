@@ -169,6 +169,8 @@ function cliFailure(value: unknown): SlotOutcome {
       const detail = object(payload); count(detail.actual_chars); count(detail.max_chars)
       return { kind: 'cli_failed', cause: tag }
     }
+    // Not called: its provider stated a time before which it is not to be called.
+    case 'Held': if (number(object(payload).until) === 0) invalid(); return { kind: 'cli_failed', cause: tag }
     default: return { kind: 'cli_failed', cause: nullary(raw.cause,
       ['Unknown_runtime', 'Not_official', 'Invalid_json_answer', 'Invalid_domain_answer']) }
   }

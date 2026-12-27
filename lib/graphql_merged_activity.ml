@@ -176,7 +176,7 @@ let severity_of_settlement outcome =
   match approval_settlement_of_string outcome with
   | Some (Answered_approve | Remembered_approve) -> Mal_info
   | Some
-      ( Answered_deny | Remembered_deny | Remembered_withheld | Timed_out
+      ( Answered_deny | Remembered_deny | Remembered_withheld | Stopped_after_approval _ | Timed_out
       | Displaced | Cancelled | Failed )
   | None -> Mal_warn
 

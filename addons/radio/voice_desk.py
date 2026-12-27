@@ -127,7 +127,9 @@ class VoiceDesk:
     def _render(self, route, speaker, text, language, timing, revision, aliases, timeouts):
         # The temp directory belongs to this thread even if the worker is cancelled.
         # Preview never uses the on-air store, shared cache, or a fallback provider.
-        with tempfile.TemporaryDirectory(prefix="radio-audition-") as tmp:
+        # It lies in the station's own folder: in the system's temporary one the
+        # commands of a Codex Keeper may write.
+        with tempfile.TemporaryDirectory(prefix="radio-audition-", dir=self.voices.options["audio_dir"]) as tmp:
             options = {**self.voices.options, "audio_dir": Path(tmp)}
             client = VoiceSynthesizer(dialogue_model=route, local_data_dir=self.config.data_dir,
                                       voice_snapshot=aliases, timeouts=timeouts, **options)

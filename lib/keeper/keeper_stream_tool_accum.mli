@@ -66,8 +66,9 @@ val seal_turn :
   (Keeper_chat_events.keeper_chat_event list, string) result
 (** Bind the current server stream scope to one Agent Core turn and its exact
     admission mapping. [source_tool_use_ordinal] enumerates the trusted streamed
-    tool blocks in raw block-index order, including calls admission later
-    rejected; [source_tool_use_count] proves the complete trusted stream
+    tool blocks in Responses output-item order when supplied, otherwise in
+    block-index order. This includes calls admission later rejected.
+    [source_tool_use_count] proves the complete trusted stream
     inventory, including the all-rejected case. Neither fact is reconstructed
     from provider ids. Planned indices must be unique and contiguous. The
     resulting mapping is the authority later used by {!record_execution_id}.
@@ -101,6 +102,12 @@ val close_turn_without_sources : t -> turn:int -> (unit, string) result
     a whole-response pre-execution sidecar. Calls without a producer-bound
     receipt remain delivery-only; Agent Core execution callbacks still fail
     explicitly rather than selecting by provider id or inferred ordinal. *)
+
+val planned_occurrence :
+  t -> tool_call_id:string -> turn:int -> planned_index:int ->
+  (Keeper_chat_events.tool_stream_occurrence, string) result
+(** Read the exact source of an admitted call without committing an execution.
+    Uses the same turn, plan, quarantine and correlation checks as the result. *)
 
 val record_execution_id :
   t ->

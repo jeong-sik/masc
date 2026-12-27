@@ -244,54 +244,6 @@ let world_graph_of_world_memory (wm : Wire_world_memory.world_memory) =
     in
     Some (Memory_lineage.build_world_graph ~claims ~edges)
 
-let category_buckets_of_facts ~keeper
-    ~(facts : Wire_keeper_memory.keeper_memory_facts) ?internals () =
-  if not (String.equal facts.keeper keeper) then []
-  else
-    match facts.ordinary with
-    | Wire_keeper_memory.Memory_store_present ord ->
-        let norm s = String.lowercase_ascii (String.trim s) in
-        let pending_norm =
-          List.map norm (pending_molt_for ~keeper internals)
-        in
-        let tbl : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
-        List.iter
-          (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
-            let raw = Wire_keeper_memory.memory_fact_category_to_string f.category in
-            let cat =
-              if String.equal (String.trim raw) "" then "fact" else raw
-            in
-            let obs, drv =
-              match Hashtbl.find_opt tbl cat with
-              | Some counts -> counts
-              | None -> (0, 0)
-            in
-            let next =
-              match f.basis with
-              | Wire_keeper_memory.Basis_derived _ -> (obs, drv + 1)
-              | Wire_keeper_memory.Basis_observed
-              | Wire_keeper_memory.Basis_observed_board _ ->
-                  (obs + 1, drv)
-            in
-            Hashtbl.replace tbl cat next)
-          ord.facts;
-        Hashtbl.fold
-          (fun category (observed, derived) acc ->
-            let pending_molt = List.mem (norm category) pending_norm in
-            { Memory_charts.category; observed; derived; pending_molt } :: acc)
-          tbl []
-        |> List.sort
-             (fun (a : Memory_charts.category_bucket)
-                  (b : Memory_charts.category_bucket) ->
-               let tot_cmp =
-                 Int.compare (b.observed + b.derived) (a.observed + a.derived)
-               in
-               if tot_cmp <> 0 then tot_cmp
-               else String.compare a.category b.category)
-    | Wire_keeper_memory.Memory_store_absent
-    | Wire_keeper_memory.Memory_store_read_error _ ->
-        []
-
 let merge_counts_of_activity (activity : Wire_keeper_memory.keeper_memory_activity)
     : Memory_charts.merge_activity_counts =
   List.fold_left
@@ -505,12 +457,6 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
 
 (* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
 
-let model_bp_of_layout = function
-  | Layout.Wide -> Model.Wide
-  | Layout.Standard -> Model.Standard
-  | Layout.Compact -> Model.Compact
-  | Layout.Micro -> Model.Micro
-
 let voice_state_of_drafts (drafts : Drafts.t) =
   match drafts.voice with
   | Drafts.Voice_off | Drafts.Voice_error _ ->
@@ -531,7 +477,7 @@ let chrome_body_rect (m : Model.t) =
     let top_h = (if rows >= 1 then 1 else 0) + (if rows >= 5 then 1 else 0) in
     let footer_h = if rows >= 2 then 1 else 0 in
     let sized_model =
-      { m with viewport = { cols; rows }; breakpoint = model_bp_of_layout bp }
+      { m with viewport = { cols; rows }; breakpoint = bp }
     in
     let comp_mode = Model.composer_mode sized_model in
     let comp_h_raw =

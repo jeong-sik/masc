@@ -631,7 +631,7 @@ def model_name(step):
 
 
 def ask_key(label):
-    """A key, typed or pasted where it is not shown. It leaves here on a pipe to `masc models connect`."""
+    """A key, typed or pasted where it is not shown. It leaves here only on a pipe to `masc`."""
     if not sys.stdin.isatty():
         raise SetupError('A key is typed at a terminal, where it is not shown. Run masc setup in one.')
     try:
@@ -668,16 +668,11 @@ def client_program(binary, client):
 def serving_context(binary, kind, address, model, key=None):
     """How much text a model on a server of the person's own takes in one
     request, and whether it takes tools. None is what the server does not say."""
-    with tempfile.TemporaryDirectory(prefix='masc-setup-') as private:
-        spec = dict(choice=kind, endpoint=address)
-        if key:
-            spec['credential_file'] = str(Path(private) / 'key')
-            Path(spec['credential_file']).touch(mode=0o600)
-            Path(spec['credential_file']).write_text(key)
-        request = Path(private) / 'request.json'
-        request.write_text(json.dumps(spec))
-        code, lines, said = run_masc([str(binary), 'runtime-serving-context', '--spec', str(request),
-                                      '--model', model, '--load'], waiting=lambda: 'Loading ' + model)
+    connection = dict(choice=kind, endpoint=address)
+    if key:
+        connection['key'] = key
+    code, lines, said = run_masc([str(binary), 'runtime-serving-context', '--model', model, '--load'],
+                                 request=json.dumps(connection), waiting=lambda: 'Loading ' + model)
     if code:
         raise Refused(model + ' could not be loaded. ' + said)
     try:

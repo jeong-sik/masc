@@ -65,7 +65,7 @@ let refusal_class_and_effect = function
   | Write_outcome_unknown -> Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
 ;;
 
-let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
+let handle ~capability_surface ~config ~keeper_name ~args =
   match request ~config ~capability_surface ~keeper_name args with
   | Error error ->
     Keeper_skill_tool.failure
@@ -84,7 +84,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
       ]
     in
     let publication =
-      match Keeper_skill_catalog.validate_authored_source ~descriptors
+      match Keeper_skill_catalog.validate_authored_source
           ~directory:(Skill_reference.package_id_to_string request.package_id)
           request.source_text with
       | Ok _ -> (Atomic.get Workspace_hooks.keeper_skill_publish_fn) config request

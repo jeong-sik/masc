@@ -191,7 +191,7 @@ let test_approval_masks_a_value_that_holds_the_scheme () =
       ~base_path ~keeper_name:"public" in
   let command = "run with " ^ secret ^ "; make deploy" in
   let request = E.Tool_approval_requested
-      { tool_call_id = "call"; approval_id = "approval"; tool_call_name = "Execute"
+      { occurrence = None; tool_call_id = "call"; approval_id = "approval"; tool_call_name = "Execute"
       ; args = Yojson.Safe.to_string (`Assoc [ "command", `String command ])
       ; question = command; because = command } in
   match E.mask_approval_values redaction request
@@ -289,6 +289,11 @@ let test_public_protocol_error_uses_kind_specific_safe_messages () =
   in
   check_kind E.Sse_timeout ~expected_distinct_from_default:true;
   check_kind E.Sse_stream_incomplete ~expected_distinct_from_default:true;
+  check_kind E.Tool_call_incomplete ~expected_distinct_from_default:true;
+  check bool "a partial call and a partial response have different messages" false
+    (String.equal
+       (E.public_protocol_error_message_of_kind E.Tool_call_incomplete)
+       (E.public_protocol_error_message_of_kind E.Sse_stream_incomplete));
   check_kind E.Sse_undeclared_reasoning_member ~expected_distinct_from_default:true;
   List.iter
     (fun kind ->

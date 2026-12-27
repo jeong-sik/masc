@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject, type SetStateAction } from 'react'
 import { currentSessionEpoch } from '../../core/auth'
-import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { epochSecNow } from './patchbay-rack-helpers'
 
 const CLOCK_TICK_MS = 10_000

@@ -231,13 +231,11 @@ type dispatched_effect =
       (** A cable woke [fusion:<preset>.in.deliberate]. The host derives the
           request id from these fields and the envelope's event id with
           [Patchbay_fusion_receipt]; the engine names none, so there is one
-          derivation. [graph] is the preset's seats as the patch wires them
-          ({!Patchbay_fusion_wiring.of_patch}); [None] when the patch declares
-          no seat of the preset, and the preset then runs as configured. *)
+          derivation. [wiring] holds the seats and cables of the patch
+          that heard this event. *)
       patch_id : string;
       authority : act_authority;
-      preset : Patchbay_first_class.slug;
-      graph : Fusion_seat_graph.t option;
+      wiring : Patchbay_fusion_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
@@ -274,7 +272,7 @@ val heard_at :
   Patchbay_first_class.module_addr list
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard. *)
 
-val step_trigger :
+type step =
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
@@ -291,6 +289,8 @@ val step_trigger :
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   dispatched_effect list
+
+val step_trigger : step
 (** Deterministically route an incoming [trigger_envelope] across all enabled
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC or a cycle of utilities
@@ -413,16 +413,15 @@ val step_trigger :
     closes no such loop ({!Patchbay_toml.save_atomic}); a roster that changes
     afterwards, or a file edited by hand, can close one.
 
-    An event a walk made ([walk:<id>] is its source) reaches no cable here:
-    another patch may declare a walk of the same name. {!step_walk_end}
-    routes it. *)
+    The end of a walk or panel reaches no cable here. Its host supplies the
+    patch id to {!step_walk_end} or {!step_panel_end}. *)
 
 val some_port_hears :
   patches:Patchbay_toml.patch_doc list ->
   Patchbay_signal.trigger_envelope ->
   bool
 (** Whether a cable of an enabled patch leaves a port that rings for the
-    envelope's fact. [false] means {!step_trigger} and {!step_walk_end} have
+    envelope's fact. [false] means all three routing steps have
     no effect for these patches, whatever the rosters: a caller need not read
     them. [true] promises nothing: the jack may be another module's. *)
 
@@ -446,27 +445,14 @@ val effect_cables : dispatched_effect -> string list
     that is the last cable, and a walk's host finds the cable it sent the
     event through with {!onward_cables}. *)
 
-val step_walk_end :
-  patch_id:string ->
-  cable_ids:string list ->
-  patches:Patchbay_toml.patch_doc list ->
-  rosters:group_roster list ->
-  owner_of_subject:(subject_key:string -> string option) ->
-  eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
-             Patchbay_signal.gate_condition -> gate_reading) ->
-  ?receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
-  ?owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
-  ?prior_delivery:(string -> prior_delivery) ->
-  ?unread_members:string list ->
-  ?unread_aliases:string list ->
-  ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
-  ?keeper_absent:(string -> bool) ->
-  ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
-  ?goal_links:Patchbay_signal.goal_links ->
-  Patchbay_signal.trigger_envelope ->
-  dispatched_effect list
+val step_panel_end : patch_id:string -> step
+(** A result from [fusion:<preset>] reaches only cables in the patch named
+    by the receipt, even when another patch uses the same preset name.
+    A non-panel event or an absent or disabled patch sends nothing. *)
+
+val step_walk_end : patch_id:string -> cable_ids:string list -> step
 (** Routes an event a walk made through the cables [cable_ids] of the patch
-    [patch_id], as {!step_trigger} routes any other event through every
+    [patch_id], as {!step_trigger} routes a workspace event through every
     cable: each cable's filter, its gate, its delivery, and on through the
     Gates and Switches it reaches in that patch. It is one step, so wakes of
     one Keeper by several of the cables merge as {!step_trigger} merges them;

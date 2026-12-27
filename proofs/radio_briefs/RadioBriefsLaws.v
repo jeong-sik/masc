@@ -572,3 +572,105 @@ Proof.
   destruct (edition_found _ _ _ J) as (f & F & K). rewrite F.
   rewrite (remembered_editions unused editions desks _ e f H K). reflexivity.
 Qed.
+
+(** ---- Who edits the programme and its ordered song list ---- *)
+
+Definition occurrence (current_settings hosted : bool) (start actual : nat) : bool :=
+  current_settings && hosted && (start =? actual).
+
+Theorem a_team_needs_the_exact_start :
+  forall ok hosted start actual,
+    occurrence ok hosted start actual = true <->
+    ok = true /\ hosted = true /\ start = actual.
+Proof.
+  intros. unfold occurrence. rewrite !andb_true_iff, Nat.eqb_eq. tauto.
+Qed.
+
+(** Confirmation by the scheduled presenter leaves their team's copy
+    intact. A substitute gets the copy of this particular booking. *)
+Definition assignment (scheduled : option string) (host : string)
+  (booking : option string) : option string :=
+  if is_asked scheduled (Some host) then None else booking.
+
+Theorem only_a_substitute_uses_the_booking :
+  forall scheduled host booking,
+    assignment scheduled host (Some booking) = Some booking <->
+    scheduled <> Some host.
+Proof.
+  intros [name|] host booking; unfold assignment, is_asked.
+  - destruct (String.eqb name host) eqn:E.
+    + apply String.eqb_eq in E. subst name. intuition discriminate.
+    + apply String.eqb_neq in E. intuition congruence.
+  - intuition discriminate.
+Qed.
+
+Definition editor_line (member wired : bool) : bool :=
+  member && wired.
+
+Theorem an_unwired_or_removed_editor_has_no_line :
+  forall member wired, editor_line member wired = true <->
+    member = true /\ wired = true.
+Proof. intros. apply andb_true_iff. Qed.
+
+Definition active_desk (live : bool) (first start : nat) : bool :=
+  live && (first =? start).
+
+Theorem only_the_next_desk_is_active :
+  forall live first start,
+    active_desk live first start = true <-> live = true /\ first = start.
+Proof.
+  intros. unfold active_desk. rewrite andb_true_iff, Nat.eqb_eq. reflexivity.
+Qed.
+
+Inductive access := Ended | Outside_team | May_edit.
+
+Definition open_to_edit (now past : nat) (newsroom : bool)
+  (actor : option string) (host : string) : access :=
+  if now <? past
+  then match actor with
+       | None => May_edit
+       | Some name =>
+           if newsroom || String.eqb name host then May_edit else Outside_team
+       end
+  else Ended.
+
+Theorem only_the_team_edits_a_show_that_has_not_ended :
+  forall now past newsroom actor host,
+    open_to_edit now past newsroom actor host = May_edit <->
+    now < past /\ (actor = None \/ newsroom = true \/ actor = Some host).
+Proof.
+  intros now past newsroom actor host. unfold open_to_edit.
+  destruct (now <? past) eqn:E.
+  - apply Nat.ltb_lt in E. destruct actor as [name|]; [|intuition].
+    destruct (newsroom || String.eqb name host) eqn:A.
+    + rewrite orb_true_iff, String.eqb_eq in A. intuition congruence.
+    + rewrite orb_false_iff, String.eqb_neq in A. intuition congruence.
+  - apply Nat.ltb_ge in E. split; [discriminate|intros [H _]; lia].
+Qed.
+
+(** Report every unavailable song in the proposed order. Even the last
+    failure rules out writing a prefix over the old list. *)
+Definition unavailable (known : string -> bool) (songs : list string) : list string :=
+  filter (fun id => negb (known id)) songs.
+
+Theorem unavailable_names_exactly_the_missing_songs :
+  forall known songs id,
+    In id (unavailable known songs) <-> In id songs /\ known id = false.
+Proof.
+  intros. unfold unavailable. rewrite filter_In, negb_true_iff. reflexivity.
+Qed.
+
+Theorem a_list_is_ready_only_as_a_whole :
+  forall known songs,
+    unavailable known songs = [] <-> forall id, In id songs -> known id = true.
+Proof.
+  intros known songs. split.
+  - intros E id I. destruct (known id) eqn:K; [reflexivity|].
+    assert (H : In id (unavailable known songs)).
+    { apply unavailable_names_exactly_the_missing_songs. auto. }
+    rewrite E in H. contradiction.
+  - intros H. destruct (unavailable known songs) as [|id rest] eqn:E; [reflexivity|].
+    assert (I : In id (unavailable known songs)) by (rewrite E; left; reflexivity).
+    apply unavailable_names_exactly_the_missing_songs in I as [I K].
+    rewrite H in K by exact I. discriminate K.
+Qed.

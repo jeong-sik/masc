@@ -30,7 +30,7 @@ let producer ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_j
   (`Assoc ["visibility",visibility;
     "source_access",Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration;
     "instance_id",`String id;"run_id",`String "study";"configuration",`Assoc ["id",`String "documents"];
-    "phase",phase;"observation_seq",`Int seq;
+    "binding",`Assoc ["sources",`List []];"phase",phase;"observation_seq",`Int seq;
     "package",`Assoc ["outputs",`Assoc ["changes",`Assoc ["lanes",`List [`String "changes"]]];
       "resources",`Assoc ["max_reply_bytes",`Int 8192]]]) |> ok_str
 let append_rows ?(coverage=[]) store id seq rows =

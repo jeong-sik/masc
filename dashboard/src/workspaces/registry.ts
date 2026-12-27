@@ -1,16 +1,10 @@
-/**
- * Lazy Workspace Registry for Proposal A+ (All 8 Workspaces).
- *
- * - Re-exports the shared `WorkspaceViewProps` / `WorkspaceInspectPayload` contract.
- * - Lazily loads all 8 workspaces (`pulse`, `work`, `knowledge`, `keepers`,
- *   `runtime`, `infra`, `settings`, `account`) so first-load JS/CSS stays strictly
- *   bounded to the shell + vendor runtime.
- */
+/** The shell resolves a route to its lazy screen and the reads that screen can preload. */
 
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
-import { addonView } from './lanes/addon-route'
+import { preloadRegisteredSubroute } from './subroute-preloaders'
+import { AddonRoute, addonView } from './runtime/addon-route'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadObservabilitySubroute } from './observability/subroutes'
 import { preloadWorkSubroute } from './work/subroutes'
@@ -55,13 +49,13 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   lanes: {
     id: 'lanes',
     title: '1 Lanes',
-    preloadSubroute: async (subroute: string) => {
-      const mod = await import('./lanes/index')
-      await mod.preloadLanesSubroute(subroute)
+    preloadSubroute: async () => {
+      const mod = await import('./lanes/workflows-tab-reads')
+      mod.preloadWorkflowsTabReads()
     },
     load: async () => {
-      const mod = await import('./lanes/index')
-      return { default: mod.LanesWorkspace }
+      const mod = await import('./lanes/workflows-tab')
+      return { default: mod.WorkflowsTab }
     },
   },
   work: {
@@ -135,32 +129,35 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
 })
 
 const workspaceViews = new Map<WorkspaceId, PreloadableLazy<WorkspaceViewProps>>()
-const subroutePreloaders = new Map<WorkspaceId, (subroute: string) => void>()
-
-export function registerSubroutePreloader(
-  id: WorkspaceId,
-  preloader: (subroute: string) => void,
-): void {
-  subroutePreloaders.set(id, preloader)
-}
 
 type Entry = Pick<ResolvedRoute, 'workspace' | 'subroute' | 'entityId' | 'entityTab'>
 
-/** Resolve the actual chunk before importing the workspace. Studio and
- * the rack share a subroute, but only one is about to render. */
-export function entryPreloader(target: Entry): WorkspaceLoaderEntry['preloadSubroute'] {
-  if (target.workspace === 'lanes' && target.subroute === 'addons') return addonView(target).preload
-  return WORKSPACE_LOADERS[target.workspace].preloadSubroute
+/** Choose the screen and its imports together. An Add-on address keeps its
+ * navigation group, even though neither the rack nor Studio needs Workflows. */
+export function workspaceEntry(target: Entry): {
+  readonly Component: WorkspaceComponent
+  readonly preloadWorkspace?: () => Promise<void>
+  readonly preloadSubroute: WorkspaceLoaderEntry['preloadSubroute']
+} {
+  if (target.workspace === 'lanes' && target.subroute === 'addons') {
+    return { Component: AddonRoute, preloadSubroute: addonView(target).preload }
+  }
+  const view = workspaceView(target.workspace)
+  return {
+    Component: view.Component,
+    preloadWorkspace: view.preload,
+    preloadSubroute: WORKSPACE_LOADERS[target.workspace].preloadSubroute,
+  }
 }
 
 export function preloadEntrySubroute(id: WorkspaceId, subroute: string, cause: SubroutePreloadCause): void {
-  void entryPreloader({ workspace: id, subroute })?.(subroute, cause).catch(() => {})
+  void workspaceEntry({ workspace: id, subroute }).preloadSubroute?.(subroute, cause).catch(() => {})
 }
 
 /** A pointer or the keyboard focus reached a link to the subroute. */
 export function preloadWorkspaceSubroute(id: WorkspaceId, subroute: string): void {
   preloadEntrySubroute(id, subroute, 'link_reached')
-  subroutePreloaders.get(id)?.(subroute)
+  preloadRegisteredSubroute(id, subroute)
 }
 
 // One loader per workspace for its whole life. A view whose code has arrived
@@ -181,10 +178,6 @@ function workspaceView(id: WorkspaceId): PreloadableLazy<WorkspaceViewProps> {
 /** Starts loading a workspace's code without mounting it, for example while the session is probed. */
 export function preloadWorkspace(id: WorkspaceId): void {
   void workspaceView(id).preload().catch(() => {})
-}
-
-export function getWorkspaceComponent(id: WorkspaceId): WorkspaceComponent {
-  return workspaceView(id).Component
 }
 
 export function resetWorkspaceRegistryForTests(): void {

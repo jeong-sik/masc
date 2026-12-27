@@ -45,6 +45,8 @@ let dive_sandbox (m : Model.t) keeper =
 
 let choose ~now ~press (m : Model.t) : Palette_search.palette_action -> _ = function
   | Pal_keymap_action action -> press m action
+  | Pal_create_keeper_group ->
+      Nav_forms.open_inline_modal m Nav.Keeper_group_create_form
   | Pal_slash_spec spec -> slash_command ~now m spec
   | Pal_keeper_lifecycle { keeper; op } -> (
       match op with

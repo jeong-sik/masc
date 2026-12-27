@@ -306,12 +306,16 @@ let test_captured_context_window_survives_catalog_reload () =
   check bool "existing thread resumed" true (List.mem "thread/resume" methods)
 
 (* #39444: Codex reads AGENTS.md and repo skills from its cwd, and the base
-   path is the operator's checkout. A Keeper without a host-tree sandbox runs
-   its client in a private directory, as the process and as the thread. The
-   directory is in the user config directory, outside the base path, so
-   walking up from it never enters [<base_path>/.masc/auth] (#39314). *)
-let test_codex_runs_in_the_keepers_private_directory () =
+   path is the operator's checkout. Codex also runs git in its cwd by itself, on
+   this host, and a Docker Keeper's container writes that Keeper's tree under
+   the base path. Whatever its sandbox, a Keeper's client runs in a private
+   directory, as the process and as the thread. The directory is in the user
+   config directory, outside the base path, so walking up from it never enters
+   [<base_path>/.masc/auth] (#39314). *)
+let test_codex_runs_in_the_keepers_private_directory ~sandbox_profile () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
+  Masc_test_deps.declare_fixture_keeper ~base_path:(Filename.dirname capture)
+    ~sandbox_profile "context-fixture";
   successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
   let root = Unix.realpath (Filename.dirname capture) in
   let config_dir = match Env_config_core.masc_config_dir_opt () with
@@ -334,6 +338,24 @@ let test_codex_runs_in_the_keepers_private_directory () =
   check bool "the AGENTS.md walk stops at that directory" true
     (List.mem "project_root_markers=[]" argv)
 
+let user_config_dir () =
+  match Env_config_core.masc_config_dir_opt () with
+  | Some dir -> dir
+  | None -> fail "the fixture names no user config directory"
+
+(* The folder of the fixture's Keeper under [folder] in the user config
+   directory. *)
+let keeper_folder ~capture folder =
+  let base_path = Unix.realpath (Filename.dirname capture) in
+  List.fold_left Filename.concat (user_config_dir ())
+    [ "official-clients"; Agent_core_sha256.hex base_path; folder
+    ; Agent_core_sha256.hex "context-fixture" ]
+
+(* The HOME, CODEX_HOME and skills each started client reports. *)
+let client_starts capture =
+  In_channel.with_open_bin (capture ^ ".home") In_channel.input_lines
+  |> List.map Yojson.Safe.from_string
+
 (* #55195: Codex reads [$HOME/.agents/skills] as a user skill root, so with
    the server's HOME every Keeper session listed a skill the operator
    installed for their own use. The app-server starts with a HOME of the
@@ -352,21 +374,12 @@ let test_codex_starts_with_the_keepers_own_home () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
   let root = Unix.realpath (Filename.dirname capture) in
-  let config_dir = match Env_config_core.masc_config_dir_opt () with
-    | Some dir -> dir
-    | None -> fail "the fixture names no user config directory" in
-  let sha256 text = Agent_core_sha256.hex text in
-  let keeper_folder folder =
-    List.fold_left Filename.concat config_dir
-      [ "official-clients"; sha256 root; folder; sha256 "context-fixture" ] in
-  let expected = keeper_folder "codex-homes" in
+  let expected = keeper_folder ~capture "codex-client-homes" in
   check bool "the Keeper's HOME lies outside the base path" false
     (String.starts_with ~prefix:(root ^ "/") expected);
   check bool "the Keeper's HOME is not its workspace folder" false
-    (String.equal expected (keeper_folder "codex-workspaces"));
-  let starts =
-    In_channel.with_open_bin (capture ^ ".home") In_channel.input_lines
-    |> List.map Yojson.Safe.from_string in
+    (String.equal expected (keeper_folder ~capture "codex-workspaces"));
+  let starts = client_starts capture in
   check bool "the client was started" true (starts <> []);
   List.iter (fun start ->
     check string "the client starts with the Keeper's own HOME" expected
@@ -377,6 +390,54 @@ let test_codex_starts_with_the_keepers_own_home () =
       (start |> member "agents_skills" |> Yojson.Safe.Util.to_bool)) starts;
   check (list string) "MASC writes nothing in the Keeper's HOME" []
     (Sys.readdir expected |> Array.to_list)
+
+(* Codex runs the user's shell and git by itself, outside the sandbox that
+   holds the commands of a turn, and both start programs that files in HOME
+   name. So the commands of a full posture have a HOME of their own, and the
+   client's is not among the folders they may write. *)
+let test_a_full_postures_commands_have_another_home () =
+  with_fixture @@ fun ~run ~capture ~reports:_ ->
+  let base_path = Filename.dirname capture in
+  let keeper_name = "context-fixture" in
+  write (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name)
+    "[keeper]\ninstructions = \"fixture\"\n[keeper.tools]\nnative = \"full\"\n";
+  let modes = Keeper_tool_approval_mode.shared () in
+  let set mode =
+    match Keeper_tool_approval_mode.set modes ~base_path ~actor:"fixture" ~keeper_name mode with
+    | Ok (_ : Keeper_tool_approval_mode.set_outcome) -> ()
+    | Error detail -> fail detail in
+  let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set previous) @@ fun () ->
+  set Keeper_tool_approval_mode.Yolo;
+  successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
+  let client_home = keeper_folder ~capture "codex-client-homes" in
+  let shell_home = keeper_folder ~capture "codex-homes" in
+  check (list string) "the client's own HOME" [ client_home ]
+    (client_starts capture |> List.map (fun start -> start |> member "home" |> text));
+  let argv = In_channel.with_open_bin (capture ^ ".argv") In_channel.input_lines
+    |> List.concat_map (fun line -> Yojson.Safe.from_string line |> items |> List.map text) in
+  check bool "the commands have the other one" true
+    (List.mem (Printf.sprintf "shell_environment_policy.set.HOME=%S" shell_home) argv);
+  let folders =
+    match List.find_opt
+            (String.starts_with ~prefix:"permissions.masc-keeper-full.filesystem=") argv with
+    | Some folders -> folders
+    | None -> fail "the full posture names no folders" in
+  let states access folder =
+    String_util.contains_substring folders (Printf.sprintf "%S=%S" folder access) in
+  check bool "and may write it" true (states "write" shell_home);
+  check bool "the folder that holds both is refused" true (states "deny" (user_config_dir ()));
+  check bool "the client's stays refused" false
+    (String_util.contains_substring folders client_home);
+  (* The commands may write in the temporary folder, and clients read the
+     folders that masc makes for them there before they do anything. *)
+  (match Runtime_process_folder.private_dir () with
+   | Ok dir ->
+     check bool "so is the temporary folder of masc's own programs" true (states "deny" dir)
+   | Error detail -> fail detail);
+  (* The server may have a TMPDIR where a masc that cron starts has none. *)
+  check bool "and that of a masc program without TMPDIR" true
+    (states "deny" (Runtime_process_folder.private_dir_in (Unix.realpath "/tmp")))
 
 let test_selected_reasoning_survives_catalog_reload
     ?(remove_runtime = false) ?hook_reasoning_effort
@@ -456,7 +517,7 @@ let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
-      ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
+      ~runtime_id:"main" ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keep the selected Codex intent."
       ~tools:[] ~agent_core_tools:[]
@@ -1266,7 +1327,7 @@ let test_an_overflow_after_shown_text_is_not_sent_again () =
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
-      ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
+      ~runtime_id:"main" ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keeper instructions"
       ~tools:[] ~agent_core_tools:[]
@@ -1440,7 +1501,7 @@ let test_completed_arguments_cross_start_resume_and_reseed ~overflow_resume () =
   let recovered = Buffer.create reference.bytes in
   let rec read offset =
     let output = match Agent_core.Tool.execute reader
-      (`Assoc ["sha256",`String reference.sha256;"offset",`Int offset]) with
+      (`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256);"offset",`Int offset]) with
       | Ok output -> output | Error error -> fail error.message in
     let page = Yojson.Safe.from_string output.content in
     let contents = page |> member "content" |> text in
@@ -1632,7 +1693,7 @@ let test_retained_receipts_go_by_address_after_a_codex_overflow () =
   let base_path = Filename.dirname capture and keeper_name = "context-fixture" in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the refused Start and its retry each start a thread" 2
@@ -1645,7 +1706,7 @@ let test_retained_receipts_go_by_address_after_a_codex_overflow () =
     check bool "the retry's injected items are strictly smaller" true
       (String.length retried < String.length refused);
     check bool "the retry names the blob of the inline text" true
-      (String_util.contains_substring retried sha256);
+      (String_util.contains_substring retried (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check bool "a run offered no reader says it cannot read the receipts" true
@@ -1666,7 +1727,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   let before = List.length (read_requests capture) in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture |> List.filteri (fun index _ -> index >= before) in
@@ -1682,7 +1743,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
     check bool "the fresh Start carries no receipt inline" true
       (carries_no_receipt restarted);
     check bool "the fresh Start names the blob of the inline text" true
-      (String_util.contains_substring restarted sha256);
+      (String_util.contains_substring restarted (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
@@ -1716,7 +1777,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
     |> require in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the superseding Start is not refused" 1
@@ -1726,7 +1787,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
     check bool "the superseding Start carries no receipt inline" true
       (carries_no_receipt started);
     check bool "the superseding Start names the blob of the inline text" true
-      (String_util.contains_substring started sha256);
+      (String_util.contains_substring started (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
@@ -1856,7 +1917,7 @@ let test_p0_7_codex_post_claim_exception_settles_session () =
   successful (run ~instructions:"Keeper instructions" ~world:"world" ())
 ;;
 
-let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
+let test_p1_7_private_directory_rejects_symlinks_without_chmod () =
   let make_temp_dir prefix =
     let dir = Filename.temp_file prefix "" in
     Sys.remove dir;
@@ -1901,7 +1962,7 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
        Unix.symlink outside (Filename.concat workspaces_leaf identity);
        (match
           Keeper_native_cwd.resolve
-            ~config_dir:(Some config_dir) ~base_path:base_leaf ~keeper_name ~sandbox_profile:None
+            ~config_dir:(Some config_dir) ~base_path:base_leaf ~keeper_name
             Keeper_native_cwd.Codex_app_server
         with
         | Ok path -> fail ("leaf symlink was accepted as Codex cwd: " ^ path)
@@ -1917,7 +1978,6 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
             ~config_dir:(Some config_dir)
             ~base_path:base_parent
             ~keeper_name
-            ~sandbox_profile:(Some Keeper_types_profile_sandbox.Micro_vm)
             Keeper_native_cwd.Codex_app_server
         with
         | Ok path -> fail ("intermediate symlink was accepted as Codex cwd: " ^ path)
@@ -1926,16 +1986,15 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
          (Sys.file_exists (Filename.concat outside identity));
        check int "intermediate symlink refusal preserves outside permissions" 0o755
          ((Unix.stat outside).Unix.st_perm land 0o777);
-       (* 3. Clean Endpoint_owned directory succeeds with 0o700 permissions. *)
+       (* 3. A clean directory succeeds with 0o700 permissions. *)
        match
          Keeper_native_cwd.resolve
            ~config_dir:(Some config_dir)
            ~base_path:base_clean
            ~keeper_name
-           ~sandbox_profile:(Some Keeper_types_profile_sandbox.Micro_vm)
            Keeper_native_cwd.Codex_app_server
        with
-       | Error detail -> fail ("clean Endpoint_owned workspace failed: " ^ detail)
+       | Error detail -> fail ("clean workspace failed: " ^ detail)
        | Ok cwd ->
          let expected = Filename.concat (workspaces_of base_clean) identity in
          check string "clean workspace returns canonical private dir" expected cwd;
@@ -1953,7 +2012,7 @@ let test_private_workspace_needs_a_config_dir_outside_the_base_path () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let resolve config_dir =
       Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name:"codex-outside-keeper"
-        ~sandbox_profile:None Keeper_native_cwd.Codex_app_server
+        Keeper_native_cwd.Codex_app_server
     in
     let refused label config_dir =
       match resolve config_dir with
@@ -2019,18 +2078,23 @@ let test_the_completion_hook_keeps_an_unreported_cache_write_unreported () =
 
 let () =
   run "Keeper current Codex context" ["native requests",[
-  test_case "P1-7 Endpoint_owned rejects symlinks before chmod and secures clean dir" `Quick
-    test_p1_7_endpoint_owned_rejects_symlinks_without_chmod;
+  test_case "P1-7 the private directory rejects symlinks before chmod and secures clean dir" `Quick
+    test_p1_7_private_directory_rejects_symlinks_without_chmod;
   test_case "#39314 private Codex directory needs a config directory outside the base path" `Quick
     test_private_workspace_needs_a_config_dir_outside_the_base_path;
   test_case "#55195 Codex starts with the Keeper's own HOME" `Quick
     test_codex_starts_with_the_keepers_own_home;
+  test_case "the commands of a full posture have another HOME" `Quick
+    test_a_full_postures_commands_have_another_home;
   test_case "overflow compaction anchor commits strictly on actual eviction" `Quick
     test_codex_overflow_anchor_commits_only_on_actual_eviction;
   test_case "P0-7 post-claim exception settles session instead of bricking" `Quick
     test_p0_7_codex_post_claim_exception_settles_session;
   test_case "a Keeper's Codex client runs in its private directory" `Quick
-    test_codex_runs_in_the_keepers_private_directory;
+    (test_codex_runs_in_the_keepers_private_directory ~sandbox_profile:None);
+  test_case "a Docker Keeper's Codex client runs there too, not in its tree" `Quick
+    (test_codex_runs_in_the_keepers_private_directory
+       ~sandbox_profile:(Some Keeper_types_profile.Docker));
   test_case "selected high survives a replacement low on start and resume" `Quick
     (test_selected_reasoning_survives_catalog_reload
        ~selected:(Some High) ~replacement:(Some Low) ~expected:(Some "high"));

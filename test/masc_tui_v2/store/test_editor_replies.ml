@@ -38,7 +38,7 @@ let submit m kind =
   let pending, cmds =
     Update_nav_submit.submit_inline_modal ~now { opened with inline_modal = Some modal }
   in
-  match pending.inline_modal, Cmd.flatten cmds with
+  match pending.inline_modal, cmds with
   | Some modal, [Cmd.Http_post { req; _ }] when modal.submitting ->
       (match req with
        | Cmd.Post_prompt_override { modal_submission_id = Some id; _ } ->
@@ -130,7 +130,7 @@ let test_unrelated_skill_write () =
   check bool "a completed write still refreshes the catalog" true
     (List.exists (function
        | Cmd.Http_get { epoch; req = Cmd.Get_skills } -> Epoch.equal epoch m.epoch
-       | _ -> false) (Cmd.flatten cmds))
+       | _ -> false) cmds)
 
 let test_saved_after_escape () =
   List.iter (fun reference ->
@@ -175,7 +175,7 @@ let test_failed_other_source () =
       (refreshed.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded
        && not (List.exists (function
           | Cmd.Http_post { req = Cmd.Post_skill_editor_read _; _ } -> true
-          | _ -> false) (Cmd.flatten cmds))))
+          | _ -> false) cmds)))
     [`Save; `Delete; `Create]
 
 let test_created_source_takes_precedence () =
@@ -209,7 +209,7 @@ let test_created_source_takes_precedence () =
       receive next (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r3";
            surfaces = [surface first; surface second]; shadows = []; rejections = [] }))
     in
-    let reads = Cmd.flatten cmds |> List.filter_map (function
+    let reads = cmds |> List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_skill_editor_read read; _ } ->
           Some (read.reference, read.reference_json)
       | _ -> None)
@@ -256,7 +256,7 @@ let draft m kind text =
 let expect_no_write (m : Model.t) =
   let next, cmds = Update_nav_submit.submit_inline_modal ~now m in
   check bool "a changed or unresolved target cannot authorize a write" true
-    (Cmd.flatten cmds = [] &&
+    (cmds = [] &&
      Option.exists (fun (modal : Model.inline_modal_state) -> Option.is_some modal.error)
        next.inline_modal)
 
@@ -278,7 +278,7 @@ let test_reopened_delete_keeps_source () =
   let m = loaded_skill ~requested:reference ~reference in
   let confirm m = draft m (Nav.Skill_delete_confirm { reference }) "DELETE" in
   let first, cmds = Update_nav_submit.submit_inline_modal ~now (confirm m) in
-  let id = match Cmd.flatten cmds with
+  let id = match cmds with
     | [ Cmd.Http_delete { req = Cmd.Delete_skill_editor { modal_submission_id; _ }; _ } ] ->
         modal_submission_id
     | _ -> fail "first delete was not sent"
@@ -311,7 +311,7 @@ let preview : Wire_skills.skill_editor_preview =
 let check_ignored m reply =
   let next, cmds = receive m reply in
   check bool "superseded reply cannot mutate this view or emit commands" true
-    (m = next && Cmd.flatten cmds = [])
+    (m = next && cmds = [])
 
 let test_superseded_read () =
   let m = inspecting reference |> update_catalog |> read_later_revision in
@@ -363,7 +363,7 @@ let press ~ctrl text m =
 
 let request_preview m =
   let next, cmds = press ~ctrl:true "p" m in
-  match Cmd.flatten cmds with
+  match cmds with
   | [ Cmd.Http_post { req = Cmd.Post_skill_editor_preview_new { preview_id; _ }; _ } ] ->
       next, preview_id
   | _ -> fail "missing preview command"
@@ -395,7 +395,7 @@ let test_create_preview () =
 let test_current_preview_request () =
   let next = inspecting reference |> update_catalog |> read_later_revision in
   let _, cmds = press ~ctrl:false "p" next in
-  let previews cmds = Cmd.flatten cmds |> List.filter_map (function
+  let previews cmds = cmds |> List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_skill_editor_preview { reference_json; _ }; _ } ->
           Some reference_json
       | _ -> None)
@@ -422,7 +422,7 @@ let test_superseded_preview_auth () =
   in
   let error status = Msg.Http_error { status; body = ""; api_error = None } in
   let rechecks cmds =
-    Cmd.flatten cmds |> List.filter (function
+    cmds |> List.filter (function
       | Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true
       | _ -> false)
   in
@@ -441,7 +441,7 @@ let test_superseded_preview_auth () =
        && Option.equal Nav.equal_overlay expired.nav.overlay (Some (Nav.System_gate Nav.Auth_gate))
        && List.exists (function
             | Cmd.Sync_streams { epoch; streams = [] } -> Epoch.equal epoch expired.epoch
-            | _ -> false) (Cmd.flatten cmds))) replies
+            | _ -> false) cmds)) replies
 
 let () =
   run "editor replies" [ "submission", [

@@ -65,7 +65,7 @@ let staging_root = ref None
 let staging_anchor =
   {Resource_requirement.kind=Unix.S_DIR;owner=Real_user;mode=Exact 0o700;links=Any_count}
 let create_staging_root () =
-  let path=Unix.realpath (Filename.temp_dir ~perms:0o700 "masc-browser-uploads-" "") in
+  let path=Runtime_process_folder.create ~purpose:"browser-uploads" in
   let info=Unix.lstat path in
   let root={path;device=info.st_dev;inode=info.st_ino} in
   staging_root:=Some root;

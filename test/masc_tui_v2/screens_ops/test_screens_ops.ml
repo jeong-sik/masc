@@ -255,6 +255,7 @@ let sample_tasks : Wire_tasks.task list =
             verification_id = "verif-901";
           };
       goal_link = Wire_tasks.Linked "goal-overhaul";
+      contract = None;
       created_at = Some "2026-11-20T09:00:00Z";
       updated_at = Some "2026-11-21T18:45:00Z";
       unanswered_rejection = None;
@@ -272,6 +273,7 @@ let sample_tasks : Wire_tasks.task list =
             notes = Some "All Alcotests green";
           };
       goal_link = Wire_tasks.Linked "goal-overhaul";
+      contract = None;
       created_at = Some "2026-11-19T08:00:00Z";
       updated_at = Some "2026-11-21T12:00:00Z";
       unanswered_rejection = None;
@@ -285,6 +287,7 @@ let sample_tasks : Wire_tasks.task list =
         Wire_tasks.InProgress
           { assignee = "wkbl-growth"; started_at = "2026-11-21T11:30:00Z" };
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = Some "2026-11-21T11:00:00Z";
       updated_at = Some "2026-11-21T18:00:00Z";
       unanswered_rejection = None;
@@ -296,6 +299,7 @@ let sample_tasks : Wire_tasks.task list =
       priority = 3;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -414,10 +418,9 @@ let sample_candle_ledger : Wire_candle.candle_ledger =
     ledger_state = Wire_candle.Ledger_present;
     total_events = 3;
     balance_error = None;
-    policy_configuration = "decay_enabled";
+    policy_configuration = Wire_candle.Configuration_enabled;
     pricing_mode = "fixed";
-    disabled_reason = None;
-    half_life_sec = Some 604800.0;
+    half_life = Wire_candle.Half_life_hours 168;
     issued_milli = "15000";
     burned_milli = "2600";
     circulating_milli = "12400";
@@ -466,7 +469,11 @@ let sample_candle_ledger : Wire_candle.candle_ledger =
           at_unix = now_unix -. 5400.0;
           kind =
             Wire_candle.Candle_equipped
-              { keeper = "e-masc-the-leader"; slot = "head"; choice = "golden-crown" };
+              {
+                keeper = "e-masc-the-leader";
+                slot = Keeper_portrait_item.Head;
+                choice = "golden-crown";
+              };
         };
         {
           seq = 3;
@@ -896,6 +903,7 @@ let make_populated_model ~cols ~rows ~lang =
             turns_24h = Observed.known ~observed_at:now_mono 412;
             cost_24h_usd = Observed.known ~observed_at:now_mono 108.78;
           };
+        tasks_done_24h_by_assignee = Some [ ("e-masc-the-leader", 34) ];
         groups = [];
       }
       fleet
@@ -1024,8 +1032,18 @@ let make_populated_model ~cols ~rows ~lang =
            snapshot_id = None;
            snapshot_path = None;
            reload_scope = Wire_config.Hot_reload;
-           unified_diff = "-group = \"MASC Core Eng\"\n+group = \"MASC Platform\"";
-           diff_hunks = [];
+           diff_hunks =
+             [
+               {
+                 old_start = 1;
+                 old_count = 1;
+                 new_start = 1;
+                 new_count = 1;
+                 header = "@@ -1,1 +1,1 @@";
+                 lines =
+                   [ "-group = \"MASC Core Eng\""; "+group = \"MASC Platform\"" ];
+               };
+             ];
            validation_warnings = [];
          }
   in
@@ -1680,7 +1698,7 @@ let test_p2_zero_candle_filter_isolation () =
   let zero_ledger : Wire_candle.candle_ledger =
     {
       sample_candle_ledger with
-      half_life_sec = Some 43200.0;
+      half_life = Wire_candle.Half_life_hours 12;
       circulating_milli = "0";
       balances =
         [

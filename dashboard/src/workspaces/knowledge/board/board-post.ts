@@ -9,6 +9,7 @@ import type { BoardComments_focus$key } from '../../../__generated__/BoardCommen
 import { AttachmentNodes } from '../../../components/attachments/attachment-nodes'
 import { BoardTypedMediaList } from '../../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
+import { ShortId } from '../../../components/common/short-id'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
@@ -44,6 +45,7 @@ export const boardPostQuery = graphql`
 const postFragment = graphql`
   fragment BoardPost_post on BoardPost @argumentDefinitions(count: { type: "Int!" }) {
     id
+    postId
     body
     attachments {
       ...AttachmentNodes_attachments
@@ -112,6 +114,10 @@ function BoardPost(props: BoardPostProps & {
         `}
       </div>
     <//>
+    <div className="kn-row-meta kn-board-reference">
+      <span>글 번호</span>
+      <${ShortId} key=${post.postId} value=${post.postId} what="글 번호" />
+    </div>
     ${canManage && asking && html`
       <${BoardPostDeletion}
         post=${post}

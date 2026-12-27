@@ -14,11 +14,11 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readLaneAddons } from '../runtime/addon-address'
 import { isServingWorker, LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
-import { moduleAddrKey, splitInJack, splitOutJack } from './patchbay-address'
+import { moduleAddrKey, splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import {
   nextUniqueSlug, parseOutJack, shortJackLabel,
   type PatchbayAddonPort, type PatchbayPatch,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { namedGroupIds } from './patchbay-rack-scope'
 import './patchbay-preset-outputs.css'

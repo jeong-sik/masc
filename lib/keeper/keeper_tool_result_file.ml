@@ -1,7 +1,7 @@
 type reading = {
   body : Keeper_tool_result_source.body;
-  source_id : string;
-  sha256 : string;
+  source_id : Agent_core_sha256.t;
+  sha256 : Agent_core_sha256.t;
 }
 open Result.Syntax
 (* Same transfer buffer as Fs_compat's streaming owned SHA reader. This is
@@ -59,16 +59,16 @@ let read_with_range ~read_range ~config ~keeper target =
         else
           let* body = Keeper_tool_result_source.finish scan
             |> Result.map_error Keeper_tool_result_source.error_to_string in
-          let sha256 = Agent_core_sha256.hex body.content in
+          let sha256 = Agent_core_sha256.digest_string body.content in
           let file_sha256 = Agent_core_sha256.(to_hex (get context)) in
-          let source_id = Agent_core_sha256.hex (Yojson.Safe.to_string (`Assoc [
+          let source_id = Agent_core_sha256.digest_string (Yojson.Safe.to_string (`Assoc [
             "keeper", `String keeper;
             "execution_id", Ids.Execution_id.to_yojson body.execution_id;
             "turn_ref", Ids.Turn_ref.to_yojson body.turn_ref;
             "worker_run_id", `String run.worker_run_id;
             "start_seq", `Int run.start_seq; "end_seq", `Int run.end_seq;
             "file", `String file;"file_sha256", `String file_sha256;
-            "body_sha256", `String sha256;"snapshot", `Assoc [
+            "body_sha256", `String (Agent_core_sha256.to_hex sha256);"snapshot", `Assoc [
               "device",`Int snapshot.device;"inode",`Int snapshot.inode;
               "owner_uid",`Int snapshot.owner_uid;"permissions",`Int snapshot.permissions;
               "file_size",`Int snapshot.file_size;"mtime",`Float snapshot.modified_at;

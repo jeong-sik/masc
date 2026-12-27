@@ -298,6 +298,10 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
+  | Post_keeper_group_create of {
+      modal_submission_id : int;
+      group : Wire_keeper_group.creation;
+    }
   | Post_auth_keeper_create of {
       modal_submission_id : int;
       keeper_id : string;
@@ -401,10 +405,13 @@ type post_request =
       hostname : string option;
     }
   | Post_task_create of {
+      modal_submission_id : int;
       title : string;
       priority : int;
       description : string option;
       goal_id : string option;
+      completion_contract : string list;
+      required_evidence : string list;
       expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_transition of {
@@ -421,7 +428,7 @@ type post_request =
   | Post_goal_upsert of {
       id : string option;
       title : string;
-      measure : Wire_goals.goal_measure option;
+      measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
       due_date : string option;
@@ -656,7 +663,6 @@ type attachment_upload_target =
       (* The file of the Discord reply form that waits for this upload. *)
 
 type t =
-  | Batch of t list
   | Http_get of { epoch : Epoch.t; req : get_request }
   | Http_post of { epoch : Epoch.t; req : post_request }
   | Http_put of { epoch : Epoch.t; req : put_request }
@@ -980,6 +986,7 @@ let post_request_path = function
       Wire_setup_login.setup_login_input_path ~login_id
   | Post_setup_login_cancel { login_id } ->
       Wire_setup_login.setup_login_cancel_path ~login_id
+  | Post_keeper_group_create _ -> Wire_keeper_group.path
   | Post_auth_keeper_create _ -> Wire_personal_keepers.keepers_path
   | Post_auth_keeper_assign _ -> Wire_personal_keepers.assign_path
   | Post_auth_keeper_conversation_start _ ->
@@ -1122,6 +1129,7 @@ let mcp_tool_name_of_post_request = function
   | Post_setup_login_start _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _
@@ -1214,6 +1222,7 @@ let post_request_body = function
   | Post_setup_login_input { login_id = _; input } ->
       Wire_setup_login.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
+  | Post_keeper_group_create { group; _ } -> Wire_keeper_group.encode group
   | Post_auth_keeper_create { keeper_id; instructions; _ } ->
       Wire_personal_keepers.encode_make_keeper ~keeper_id ~instructions
   | Post_auth_keeper_assign { keeper_id; runtime_id } ->
@@ -1308,10 +1317,12 @@ let post_request_body = function
       Wire_personal_memory.retraction_body request
   | Post_github_token { token; hostname; _ } ->
       Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
-  | Post_task_create { title; priority; description; goal_id; expected_workspace } ->
+  | Post_task_create
+      { modal_submission_id = _; title; priority; description; goal_id; completion_contract; required_evidence;
+        expected_workspace } ->
       let arguments =
         Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id
-          ?expected_workspace ()
+          ~completion_contract ~required_evidence ?expected_workspace ()
       in
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
         ~tool_name:"masc_add_task" ~arguments
@@ -1467,49 +1478,13 @@ let delete_request_body = function
       Wire_skills.encode_skill_delete_body ~reference_json ~confirmed
   | Delete_ma_setup_account_key _ | Delete_auth_keeper_conversation _ -> `Null
 
-let rec flatten_one acc = function
-  | Batch xs -> List.fold_left flatten_one acc xs
-  | ( Http_get _
-    | Http_post _
-    | Http_put _
-    | Http_delete _
-    | Http_post_stream _
-    | Sync_streams _
-    | Open_keeper_gift_windows _
-    | Set_bearer_token _
-    | Reset_bearer_token_to_default
-    | Update_workspace_guard _
-    | Voice_cmd _
-    | Copy_clipboard _
-    | Render_memory_diagram _
-    | Cancel_memory_diagram
-    | Hang_up_models
-    | Fetch_artifact_and_copy _
-    | Export_artifact _
-    | Upload_attachment_file _
-    | Paste_clipboard_image _
-    | Fetch_inspector_image _
-    | Export_attachment _
-    | Play_media _
-    | Stop_media_playback
-    | Open_memory_postcard _
-    | Open_external_url _
-    | Open_editor_escape_hatch _
-    | Open_terminal_program _
-    | Start_local_server
-    | Restart_tui
-    | Quit _ ) as cmd ->
-      cmd :: acc
-
-let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
-
 let reads req cmds =
   let path = get_request_path req in
   let reads_it = function
     | Http_get { req; _ } -> String.equal (get_request_path req) path
     | _ -> false
   in
-  List.exists reads_it (flatten cmds)
+  List.exists reads_it cmds
 [@@warning "-4"] (* only a GET reads *)
 
 let standard_timeout_sec = 12.0
@@ -1697,6 +1672,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_ma_setup_account_key _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _
@@ -1808,6 +1784,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_setup_login_start _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _
@@ -1890,7 +1867,7 @@ let answered_requests cmds =
     | Http_post { req; _ } -> request_answered_by req
     | _ -> None
   in
-  List.filter_map answered (flatten cmds)
+  List.filter_map answered cmds
 [@@warning "-4"] (* only a POST answers *)
 
 let inspector_image_timeout_sec = 20.0

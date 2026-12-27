@@ -76,11 +76,11 @@ let document run =
 let run_record_to_json run =
   `Assoc (("revision", `Int (revision run)) :: record_fields run)
 
-(** What {!list} found: every run there is, and the most recently updated
-    ones. *)
 type run_listing = {
   total: int;
   shown: run_record list;
+  unreadable_count: int;
+  unreadable_task_ids: string list;
 }
 
 (* A plan can run to kilobytes and [get] reads it for one run, so a row of the
@@ -100,6 +100,8 @@ let run_listing_to_json (l : run_listing) : Yojson.Safe.t =
     ("count", `Int l.total);
     ("shown", `Int (List.length l.shown));
     ("runs", `List (List.map run_row_to_json l.shown));
+    ("unreadable_count", `Int l.unreadable_count);
+    ("unreadable_task_ids", `List (List.map (fun id -> `String id) l.unreadable_task_ids));
   ]
 
 let run_record_of_json (json : Yojson.Safe.t) : run_record option =
@@ -148,8 +150,10 @@ let run_json_path config task_id =
 let plan_path config task_id =
   Filename.concat (run_dir config task_id) "plan.md"
 
+let revisions_dir config task_id = Filename.concat (run_dir config task_id) "revisions"
+
 let revision_path config task_id n =
-  Filename.concat (Filename.concat (run_dir config task_id) "revisions") (string_of_int n ^ ".json")
+  Filename.concat (revisions_dir config task_id) (string_of_int n ^ ".json")
 
 let save config path run =
   match write_json_commit_result config path (document run) with
@@ -169,7 +173,20 @@ let read_record config ~task_id path =
     | Some run when String.equal run.task_id task_id -> Ok (Some run)
     | Some _ | None -> Error invalid
 
-let current config task_id = read_record config ~task_id (run_json_path config task_id)
+let current config task_id =
+  let* head = read_record config ~task_id (run_json_path config task_id) in
+  match head with
+  | Some _ -> Ok head
+  | None ->
+      (* An interrupted first publication can leave plan.md alone. Only a
+         committed run can have an archive. Starting again at zero would
+         let the next save overwrite that history. *)
+      match list_dir_result config (revisions_dir config task_id) with
+      | Ok [] -> Ok None
+      | Error detail -> Error (Unreadable_run detail)
+      | Ok (_ :: _) ->
+          Error (Unreadable_run
+            (Printf.sprintf "Task %s has archived revisions but no current run.json" task_id))
 
 let read_run config task_id =
   let* task_id = validate_task_id task_id in
@@ -231,7 +248,8 @@ let update_plan config ~task_id ~revise =
 
 (* Selecting an explicit revision never creates a run. Capture the head
    once: older records cannot be replaced once that head is committed. *)
-let select config ~task_id ~number =
+let read_revision config ~task_id ~revision:number =
+  let* task_id = validate_task_id task_id in
   let* head = current config task_id in
   match head with
   | None -> Error (Missing_revision { task_id; revision = number })
@@ -246,10 +264,10 @@ let select config ~task_id ~number =
     | Some _ | None -> Error (Invalid_run { task_id; path })
 
 let get ?agent_name ?revision config ~task_id =
-  let* task_id = validate_task_id task_id in
   let+ run = match revision with
-    | Some number -> select config ~task_id ~number
+    | Some number -> read_revision config ~task_id ~revision:number
     | None ->
+      let* task_id = validate_task_id task_id in
       with_run_lock config ~task_id (fun () ->
         let* found = current config task_id in
         match found with
@@ -269,27 +287,46 @@ let newest_first (a, a_at) (b, b_at) =
   | None, Some _ -> 1
   | None, None -> by_id ()
 
-(** List runs: how many there are, and the [limit] most recently updated.
-    One job off the main domain: every run a workspace ever had is read and
-    decoded. *)
-let list config ~limit : run_listing =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+(* Memory has no directory keys. Enumerate task components from its own
+   records, including archives, even if the local mirror was never written. *)
+let run_names config =
   let dir = runs_dir config in
-  if not (Sys.file_exists dir) then
-    { total = 0; shown = [] }
-  else
-    let entries = Sys.readdir dir |> Array.to_list |> List.filter_map task_of_component in
-    let runs = List.filter_map (fun task_id ->
+  match config.backend with
+  | FileSystem _ -> list_dir_result config dir
+  | Memory _ ->
+      let* root =
+        Option.to_result ~none:"Run directory outside the workspace" (key_of_path config dir)
+      in
+      let prefix = root ^ ":" in
+      let+ keys = backend_list_keys config ~prefix |> Result.map_error Backend_types.show_error in
+      keys
+      |> List.filter_map (fun key ->
+          let relative = strip_prefix prefix key in
+          Option.map (String.sub relative 0) (String.index_opt relative ':'))
+      |> List.sort_uniq String.compare
+
+(** One job off the main domain. An unreadable record has no trustworthy
+    timestamp, so it cannot take a place in the newest-first list. *)
+let list config ~limit : (run_listing, error) result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+  let* names = run_names config |> Result.map_error (fun detail -> Unreadable_run detail) in
+  let runs, unreadable =
+    List.filter_map task_of_component names
+    |> List.fold_left (fun (runs, unreadable) task_id ->
       match current config task_id with
-      | Ok run -> run
+      | Ok (Some run) -> run :: runs, unreadable
+      | Ok None -> runs, unreadable
       | Error error ->
-        Log.Misc.warn "cannot list task run: %s" (error_to_string error);
-        None
-    ) entries in
-    let newest =
-      runs
-      |> List.map (fun run -> run, Masc_domain.parse_iso8601_opt run.updated_at)
-      |> List.sort newest_first
-      |> List.map fst
-    in
-    { total = List.length runs; shown = List.take limit newest }
+          Log.Misc.warn "cannot list task run %s: %s" task_id (error_to_string error);
+          runs, task_id :: unreadable) ([], [])
+  in
+  let shown =
+    runs
+    |> List.map (fun run -> run, Masc_domain.parse_iso8601_opt run.updated_at)
+    |> List.sort newest_first
+    |> List.take limit
+    |> List.map fst
+  in
+  Ok { total = List.length runs; shown;
+       unreadable_count = List.length unreadable;
+       unreadable_task_ids = List.sort String.compare unreadable |> List.take limit }

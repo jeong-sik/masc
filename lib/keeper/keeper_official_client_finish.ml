@@ -56,11 +56,11 @@ let response ~latency_ms answer : Agent_core.Types.api_response =
   }
 ;;
 
-let recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~model ~latency_ms error =
+let recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~latency_ms error =
   let capture =
     Runtime_observation.create_attempt_capture ~keeper_name ?turn_id:keeper_turn_id ~runtime_id ()
   in
-  Runtime_observation.record_attempt_terminal capture ~model_id:model ~latency_ms ~error;
+  Runtime_observation.record_attempt_terminal capture ~latency_ms ~error;
   capture
 ;;
 
@@ -95,7 +95,7 @@ let host_stop_result
   =
   let stopped stop_reason =
     let capture =
-      recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~model ~latency_ms None
+      recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~latency_ms None
     in
     let runtime_observation =
       Runtime_observation.runtime_observation_of_capture
@@ -150,7 +150,7 @@ let completed turn ~source ~settle answer =
   let+ () = settle () in
   let { keeper_name; keeper_turn_id; runtime_id; ordinal; turns_used; _ } = turn in
   let capture =
-    recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~model:answer.model
+    recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id
       ~latency_ms:(Some latency_ms) None
   in
   let runtime_observation =
@@ -185,11 +185,11 @@ let stopped turn ~model ~session_id ~turn_id ~request_context ~settle stop =
   result
 ;;
 
-let refused_over_http turn ~source ~model ~status ~sent ~received =
+let refused_over_http turn ~source ~status ~sent ~received =
   let { runtime_label; keeper_name; keeper_turn_id; runtime_id; _ } = turn in
   let latency_ms = Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6) in
   let capture =
-    recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id ~model
+    recorded_attempt ~keeper_name ~keeper_turn_id ~runtime_id
       ~latency_ms:(Some latency_ms)
       (Some (Printf.sprintf "%s reported HTTP %d" runtime_label status))
   in

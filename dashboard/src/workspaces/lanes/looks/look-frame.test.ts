@@ -4,30 +4,29 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
-import type { Candle } from './candle'
-import type { LookEntry } from './catalogue'
+import type { Candle } from '../../../flow-views/candle'
 import type { MoveQuestion, MoveWords } from './lane-moves'
-import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from './look'
+import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from '../../../flow-views/look'
 // The frame loads this one late. Loaded here, its time is not taken from a test.
 import './look-card-ask'
 import { LookFrame } from './look-frame'
-import type { LookFailure } from './look-stage'
-import type { LanesScene, SceneFlow, SceneKeeper } from './scene'
+import type { LaneLook, LookFailure } from './look-stage'
+import type { FlowScene, SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 
 const NOW = 1_800_000_000
 const day = Array.from({ length: 48 }, () => 0)
 
 const keeper = (name: string, more: Partial<SceneKeeper> = {}): SceneKeeper => ({
-  name, group: null, activity: 'idle', turnStartedAt: null, doing: null, tool: null, task: null, tail: null,
+  name, group: null, activity: 'idle', turnStartedAt: null, turnUntil: null, doing: null, tool: null, task: null, tail: null,
   backlog: 0, queued: [], scheduled: 0, contextPct: null, turns: day, ...more,
 })
 const flow = (id: string): SceneFlow => {
   const passage = { day, delivered: 3, lastAt: NOW - 60, waiting: { count: 0, oldestAt: null, takenBy: [] }, lost: null }
-  const from = { key: 'domain:board', kind: 'domain' as const, title: '게시판', keepers: [] }
+  const from = { key: 'domain:board', kind: 'other' as const, title: '게시판', keepers: [] }
   const to = { key: 'keeper:ada', kind: 'keeper' as const, title: 'ada', keepers: ['ada'] }
   return {
     id, name: `${id} 흐름`, description: '', on: true, owner: 'shared', canChange: true, holdsRules: false, tint: 0, ...passage,
-    lines: [{ id: `${id}|1`, from, to, carries: ['새 글'], silent: [], wakes: ['NOW'], ...passage }],
+    lines: [{ id: `${id}|1`, from, to, events: [{ key: 'post', title: '새 글', produced: true }], ...passage }],
     receivers: [{ end: to, ...passage }],
   }
 }
@@ -39,7 +38,7 @@ const ask = (askId: string): PendingAskItem => ({
   }],
   revision: '1', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: true, workspaceId: 'w',
 })
-const sceneOf = (more: Partial<LanesScene> = {}): LanesScene => ({
+const sceneOf = (more: Partial<FlowScene> = {}): FlowScene => ({
   dayStartsAt: NOW - 86_400, keepers: [keeper('ada', { activity: 'turning', turnStartedAt: NOW - 125 }), keeper('bo')],
   groups: [], flows: [flow('news')], diskPct: null, laying: [],
   asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
@@ -57,7 +56,7 @@ const BO: Thing = { kind: 'keeper', id: 'bo' }
 const NEWS: Thing = { kind: 'flow', id: 'news' }
 
 /** A look that draws nothing and tells the test what it was given. */
-function fakeLook(name: string, over: Partial<Drawing> = {}) {
+function fakeLook(name: string, over: Partial<Drawing> = {}, cards?: string) {
   const stages: LookStage[] = []
   const module: LookModule = {
     css: '', fonts: [],
@@ -66,27 +65,27 @@ function fakeLook(name: string, over: Partial<Drawing> = {}) {
       return { draw: () => false, box: () => ({ x: 10, y: 10, width: 20, height: 20 }), ...over }
     },
   }
-  const entry: LookEntry = { name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module }
+  const entry: LaneLook = { name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module, loadCards: async () => cards ?? '' }
   return { entry, stages, stage: () => { const last = stages.at(-1); if (last === undefined) throw new Error('not mounted'); return last } }
 }
 
-function setUp(first: LookEntry) {
+function setUp(first: LaneLook) {
   const scene = signal(sceneOf())
   const clock = signal(NOW)
   const candles = signal<ReadonlyMap<string, Candle>>(new Map())
   const question = signal<MoveQuestion | null>(null)
   const words = signal<readonly MoveWords[]>([])
   const moves = {
-    laying: signal<LanesScene['laying']>([]), question, words,
+    laying: signal<FlowScene['laying']>([]), question, words,
     dismissWords: (id: number) => { words.value = words.value.filter((one) => one.id !== id) },
     switching: signal<ReadonlyMap<string, boolean>>(new Map()),
     refusal: vi.fn((_from: unknown, name: string) => (name === 'ada' ? '이미 연결됨' : null)),
     connect: vi.fn(), move: vi.fn(), unplug: vi.fn(), switchFlow: vi.fn(),
   }
   const onFail = vi.fn<(why: LookFailure) => void>()
-  const element = (look: LookEntry) => h(LookFrame, { look, scene, clock, candles, moves, canWrite: true, until: { keepers: null, flows: null }, onFail })
+  const element = (look: LaneLook, canWrite = true) => h(LookFrame, { look, scene, clock, candles, moves, canWrite, until: { keepers: null, flows: null }, onFail })
   const view = render(element(first))
-  return { scene, clock, question, words, moves, onFail, wear: (look: LookEntry) => view.rerender(element(look)) }
+  return { scene, clock, question, words, moves, onFail, unmount: view.unmount, wear: (look: LaneLook, canWrite = true) => view.rerender(element(look, canWrite)) }
 }
 
 async function opened(over: Partial<Drawing> = {}) {
@@ -105,6 +104,26 @@ describe('LookFrame', () => {
     hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('adopts scoped card styles and removes only the sheet belonging to the frame', async () => {
+    const prior = document.adoptedStyleSheets
+    const other = new CSSStyleSheet()
+    document.adoptedStyleSheets = [...prior, other]
+    const replace = vi.spyOn(CSSStyleSheet.prototype, 'replaceSync')
+    const cards = '.lk-card { background: gold; }'
+    const { unmount } = setUp(fakeLook('시험', {}, cards).entry)
+    try {
+      const frame = screen.getByTestId('lanes-look')
+      await waitFor(() => expect(document.adoptedStyleSheets).toHaveLength(prior.length + 2))
+      expect(replace).toHaveBeenCalledWith(`.lk-frame:where([id="${frame.id}"]){${cards}}`)
+      expect(frame.querySelector('style')).toBeNull()
+      unmount()
+      expect(document.adoptedStyleSheets).toEqual([...prior, other])
+    } finally {
+      unmount()
+      document.adoptedStyleSheets = prior
+    }
+  })
 
   it('lights the open card first, then what the keyboard reached, then what the pointer is on', async () => {
     const { stage, press } = await opened()
@@ -222,9 +241,31 @@ describe('LookFrame', () => {
     expect(document.activeElement).toBe(list())
   })
 
+  it('withdraws connection edits from the mounted drawing and its open card together', async () => {
+    const { entry, stage, stages, wear, press, scene, moves } = await opened()
+    press(NEWS)
+    expect(screen.getByRole('switch')).toBeTruthy()
+    wear(entry, false)
+    expect(stage().hand.edits).toBeUndefined()
+    expect(stage().scene.peek().flows?.[0]?.canChange).toBe(false)
+    expect(stage().scene.peek().asks?.[0]?.canAnswer).toBe(true)
+    expect(scene.peek().flows?.[0]?.canChange).toBe(true)
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('button', { name: '받는 곳 옮기기' })).toBeNull()
+    wear(entry)
+    expect(stages).toHaveLength(1)
+    expect(stage().scene.peek().flows?.[0]?.canChange).toBe(true)
+    expect(stage().hand.edits).toBeDefined()
+    fireEvent.click(screen.getByRole('switch'))
+    expect(moves.switchFlow).toHaveBeenCalledExactlyOnceWith('news', false)
+  })
+
   it('leaves the questions to the look only while it stands there and shows them', async () => {
-    const { scene } = await opened()
+    const { scene, stage } = await opened()
     await waitFor(() => expect(asksOnStage.value).not.toBeNull())
+    expect(stage().scene.peek().asks?.[0]?.canAnswer).toBe(true)
+    act(() => { scene.value = { ...scene.value, asks: scene.value.asks?.map(ask => ({ ...ask, canAnswer: false })) ?? null } })
+    expect(stage().scene.peek().asks?.[0]?.canAnswer).toBe(false)
     act(() => { scene.value = sceneOf({ asks: null }) })
     expect(asksOnStage.value).toBeNull()
     act(() => { scene.value = sceneOf() })
@@ -254,6 +295,36 @@ describe('LookFrame', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('returns to the move button on Escape and closes the card on the next Escape', async () => {
+    const { press, moves } = await opened()
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: '받는 곳 옮기기' }))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Keeper 이름' }))
+    key('Escape')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '받는 곳 옮기기' }))
+    key('Escape')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(moves.move).not.toHaveBeenCalled()
+  })
+
+  it('never sends a broad search or a disabled exact match to the first available Keeper', async () => {
+    const { press, moves, scene } = await opened()
+    act(() => { scene.value = sceneOf({ keepers: [keeper('ada'), keeper('ada-review'), keeper('ada-edit')] }) })
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 잇기' }))
+    const field = screen.getByRole('textbox')
+    for (const value of ['a', 'ada', 'ada-']) {
+      fireEvent.input(field, { target: { value } })
+      key('Enter')
+    }
+    fireEvent.input(field, { target: { value: 'ada-edit' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true, keyCode: 229 })
+    fireEvent.keyDown(field, { key: 'Enter', repeat: true })
+    expect(moves.connect).not.toHaveBeenCalled()
+    key('Enter')
+    expect(moves.connect).toHaveBeenCalledExactlyOnceWith(NEWS, 'ada-edit')
+  })
+
   it('leaves a switch where the hand put it until the server has answered', async () => {
     const { press, moves } = await opened()
     press(NEWS)
@@ -268,9 +339,9 @@ describe('LookFrame', () => {
 
   it('takes a second press on the switch of a look for the other way', async () => {
     const { stage, moves } = await opened()
-    act(() => { stage().hand.switchFlow('news', false) })
+    act(() => { stage().hand.edits!.switchFlow('news', false) })
     moves.switching.value = new Map([['news', false]])
-    act(() => { stage().hand.switchFlow('news', false) })
+    act(() => { stage().hand.edits!.switchFlow('news', false) })
     expect(moves.switchFlow.mock.calls).toEqual([['news', false], ['news', true]])
   })
 
@@ -307,7 +378,7 @@ describe('LookFrame', () => {
       question.value = { at: BO, text: '무엇을 받을까요?', confirm: null, answer: vi.fn(), cancel: () => { question.value = null }, options: [{ id: 'a', label: '새 글', detail: null }] }
     })
     fireEvent.pointerDown(document.body)
-    act(() => { stage().hand.connect(NEWS, 'bo') })
+    act(() => { stage().hand.edits!.connect(NEWS, 'bo') })
     fireEvent.click(document.body)
     expect(screen.getByRole('dialog', { name: '무엇을 받을까요?' })).toBeTruthy()
     fireEvent.pointerDown(document.body)
@@ -397,6 +468,31 @@ describe('LookFrame', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       name: 'ada', ask_id: 'ask-1', answers: [{ question_id: 'q', response: { kind: 'chose', choice_ids: ['r'] } }],
     })
+  })
+
+  it('keeps the drawing, open card and its stylesheet together until the replacement theme is ready', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const one = fakeLook('하나', {}, '.lk-card { color: teal }')
+    const two = fakeLook('둘', {}, '.lk-card { color: coral }')
+    const { wear, onFail } = setUp(one.entry)
+    await waitFor(() => expect(one.stages).toHaveLength(1))
+    act(() => { one.stage().hand.open(NEWS) })
+    const card = screen.getByRole('dialog')
+    const firstSheet = document.adoptedStyleSheets.at(-1)!
+    wear({ ...two.entry, loadCards: () => Promise.reject(new Error('theme unavailable')) })
+    await screen.findByRole('button', { name: '새로고침' })
+    expect(screen.getByRole('dialog')).toBe(card)
+    expect(screen.getByTestId('lanes-look').getAttribute('aria-label')).toBe(one.entry.name)
+    expect(document.adoptedStyleSheets).toContain(firstSheet)
+    expect(one.stage().signal.aborted).toBe(false)
+    expect(two.stages).toHaveLength(0)
+    expect(onFail).not.toHaveBeenCalled()
+    wear(two.entry)
+    await waitFor(() => expect(two.stages).toHaveLength(1))
+    expect(screen.getByRole('dialog')).toBe(card)
+    expect(screen.getByTestId('lanes-look').getAttribute('aria-label')).toBe(two.entry.name)
+    expect(one.stage().signal.aborted).toBe(true)
+    expect(document.adoptedStyleSheets).not.toContain(firstSheet)
   })
 
   it('ends the look before the next one draws, and keeps it when the next one cannot be read', async () => {

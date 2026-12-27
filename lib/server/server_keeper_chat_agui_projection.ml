@@ -176,13 +176,14 @@ let continuation_checkpoint_to_json
      @ json_opt "request_id"
          (Option.map (fun value -> `String value) event.request_id))
 
+let occurrence_fields (occurrence : Keeper_chat_events.tool_stream_occurrence) =
+  [ "toolStreamScope", `Int occurrence.stream_scope
+  ; "toolCallBlockIndex", `Int occurrence.block_index ]
+  @ json_opt "providerMessageId" (Option.map (fun value -> `String value) occurrence.provider_message_id)
+
 let native_tool_to_json ?progress ?completion (tool : Keeper_chat_events.native_tool) =
   `Assoc
-    ([ "toolStreamScope", `Int tool.occurrence.stream_scope
-     ; "toolCallBlockIndex", `Int tool.occurrence.block_index
-     ]
-     @ json_opt "providerMessageId"
-         (Option.map (fun value -> `String value) tool.occurrence.provider_message_id)
+    (occurrence_fields tool.occurrence
      @ json_opt "toolCallId"
          (Option.map (fun value -> `String value) tool.tool_call_id)
      @ json_opt "toolCallName"
@@ -202,6 +203,7 @@ let attachment_event_json
     ?base_path
     ?(origin = "model_generated")
     ?(role = "assistant")
+    ?occurrence
     ?mime_type
     ?block_index
     ?tool_call_id
@@ -248,6 +250,7 @@ let attachment_event_json
     [ "role", `String role
     ; "tool_call_id", (match tool_call_id with Some id -> `String id | None -> `Null)
     ]
+    @ Option.fold ~none:[] ~some:occurrence_fields occurrence
     @ json_opt "block_index" (Option.map (fun i -> `Int i) block_index)
     @ json_opt "response" (Option.map Keeper_chat_events.response_identity_to_json response)
     @ json_opt "caption" (Option.map (fun c -> `String c) caption)
@@ -509,17 +512,17 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                  state.open_tool_calls }
          , [ Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
                 tool_call ] ))
-  | Tool_approval_requested { tool_call_id; approval_id; tool_call_name; args; question; because } ->
+  | Tool_approval_requested { occurrence; tool_call_id; approval_id; tool_call_name; args; question; because } ->
       ( state
       , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_requested
              (`Assoc
-                [ ("tool_call_id", `String tool_call_id)
+                ([ ("tool_call_id", `String tool_call_id)
                 ; ("approval_id", `String approval_id)
                 ; ("tool_call_name", `String tool_call_name)
                 ; ("args", `String args)
                 ; ("question", `String question)
                 ; ("because", `String because)
-                ]) ] )
+                ] @ Option.fold ~none:[] ~some:occurrence_fields occurrence)) ] )
   | Tool_approval_settled { tool_call_id; approval_id; outcome } ->
       ( state
       , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_settled
@@ -552,7 +555,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       let origin =
         match role with
         | Attachment_user -> "user_upload"
-        | Attachment_tool -> "tool_capture"
+        | Attachment_tool _ -> "tool_capture"
         | Attachment_assistant -> "model_generated"
       in
       let value =
@@ -560,6 +563,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ?base_path
           ~origin
           ~role:(attachment_role_to_string role)
+          ?occurrence:(attachment_occurrence role)
           ?tool_call_id
           ?caption
           ~url:(Attachment_store.url_of_id attachment_id)

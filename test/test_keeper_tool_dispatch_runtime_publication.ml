@@ -1671,7 +1671,8 @@ let test_peer_artifact_materializes_exact_binary () =
     let reference = match Masc.Keeper_invocation_contract.artifacts request with
       | [reference] -> reference | _ -> fail "delegation lost reference" in
     check string "model-visible export names the complete binary"
-      (Agent_core_sha256.hex bytes) (reference :> string);
+      (Agent_core_sha256.hex bytes)
+      (Agent_core_sha256.to_hex (reference :> Agent_core_sha256.t));
     let write args = Masc.Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
         ~turn_sandbox_factory:None ~config ~meta:peer ~publication_recovery:recovery ~args () in
     let invoke path = Masc.Keeper_peer_artifact.handle ~config ~meta:peer
@@ -1727,7 +1728,7 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "other Keeper's outgoing directory is independent" false
       (Sys.file_exists (Filename.concat (Filename.concat (room sender.name) "from-keeper") "answer.bin"));
     check bool "private file absent from peer blob store" true
-      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.digest_string secret) = Ok None);
     (* The same transfer tool reaches an operator-selected folder on the
        host. The Docker fixture above knows only the two sandbox trees. *)
     let shared = Filename.concat config.base_path "Shared" in
@@ -1766,8 +1767,8 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "reader cannot publish" true
       (Result.is_error (by_reader ["action", `String "to_storage"; "path", `String "shared.bin"]));
     check bool "no peer blob from shared folder" true
-      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
-    let sha256 = (reference :> string) in
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.digest_string secret) = Ok None);
+    let sha256 = Agent_core_sha256.to_hex (reference :> Agent_core_sha256.t) in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in
     Fs_compat.save_file blob "corrupted";
     check bool "corrupt reference refused" true ((invoke "corrupt.png").disposition <> Tool_result.Completed ())))
@@ -1887,8 +1888,9 @@ let test_binary_write_reference_survives_replay () =
      | Masc.Keeper_gate_replay.Applied _ -> ()
      | outcome -> fail (Masc.Keeper_gate_replay.outcome_to_string outcome));
     check string "recipient PNG bytes exact" bytes (Fs_compat.load_file target);
+    let sha256 = Agent_core_sha256.to_hex reference.sha256 in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store)
-       (String.sub reference.sha256 0 2)) reference.sha256 in
+       (String.sub sha256 0 2)) sha256 in
     Fs_compat.save_file blob "corrupt";
     check bool "replay fails on corrupt content" true ((invoke ()).disposition <> Tool_result.Completed ());
     check string "corrupt replay leaves recipient intact" bytes (Fs_compat.load_file target))
@@ -1907,7 +1909,8 @@ let test_binary_write_reference_survives_replay () =
    itself. On origin/main the first check gets an Error and the rejection
    texts differ, so this test fails there. *)
 let test_write_content_artifact_mode_uses_typed_parser () =
-  let reference = match Tool_output.make_artifact_ref ~sha256:(String.make 64 'b')
+  let reference = match Tool_output.make_artifact_ref
+      ~sha256:(Result.get_ok (Agent_core_sha256.of_hex (String.make 64 'b')))
       ~bytes:4 ~preview:"" ~mime:"image/png" with
     | Ok reference -> reference
     | Error error -> fail (Tool_output.make_error_to_string error) in

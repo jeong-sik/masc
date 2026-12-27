@@ -310,6 +310,7 @@ let test_lane_schedules_follow_installation_visibility () =
         [ "instance_id", `String instance_id
         ; "run_id", `String (installation_id ^ "-run")
         ; "package", `Assoc [ "resources", resources ]
+        ; "binding", `Assoc []
         ; "observation_seq", `Int 0
         ; ( "configuration"
           , Lane_addon_retained_binding.configuration_owner_json

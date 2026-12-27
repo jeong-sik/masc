@@ -20,12 +20,14 @@ let default_timeout_seconds = 5.0
 
 let playback_dedup_window_sec = 30.0
 
-(** Distributed playback lock. Uses an OS-level flock on a file in the host
-    runtime directory so multiple MASC processes on the same host serialize
-    audible output, not just fibers inside one process. *)
+(** Distributed playback lock. Uses an OS-level flock on a file in the folder
+    that this user's MASC processes share, so multiple MASC processes on the
+    same host serialize audible output, not just fibers inside one process.
+    Raises [Sys_error] when that folder is not this user's own. *)
 let playback_lock_path () =
-  let host = Host_config.host () in
-  Filename.concat host.run_dir "masc_voice_playback.lock"
+  match Runtime_process_folder.private_dir () with
+  | Ok dir -> Filename.concat dir "voice-playback.lock"
+  | Error detail -> raise (Sys_error detail)
 
 (* [dedup_until] rather than the instant playback finished: the window was
    measured by subtracting the wall clock from the stored instant, so an NTP
@@ -134,7 +136,7 @@ let log_error msg =
 let log_debug msg =
   Log.Voice.debug "%s %s" log_prefix msg
 
-let with_voice_output_turn ~agent_id:_ f =
+let with_voice_output_turn f =
   File_lock_eio.with_lock (playback_lock_path ()) f
 
 let split_path_env value =
@@ -263,7 +265,7 @@ let audio_duration_seconds ~audio_file =
     - [`Failed reason] if playback was requested but unavailable or failed.
     - [`Opened dur] if playback was handed off to macOS [open(1)].
     - [`Played dur] if playback succeeded with the given duration. *)
-let run_local_playback ?(on_opened = Fun.id) ~sw:_ ~agent_id ~message ~audio_file () =
+let run_local_playback ?(on_opened = Fun.id) ~agent_id ~message ~audio_file () =
   match Voice_config.load_detailed () with
   | Error e ->
     let message = Voice_config.load_error_to_string e in

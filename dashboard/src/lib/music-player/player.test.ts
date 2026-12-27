@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FontFile, Listener } from './player'
 import type { Instrument, Wish } from './song'
 import type { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, type Said } from './test-support/files'
+import { midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
 import { Speakers } from './test-support/speakers'
 
 const thread = vi.hoisted(() => ({ ears: [] as Ear[], broken: false }))
@@ -31,6 +31,7 @@ const scale = song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 64), not
 
 class Heard implements Listener {
   readonly ticks: number[] = []
+  readonly passes: Array<readonly [speed: number, pass: number]> = []
   readonly loads: number[] = []
   readonly failures: Array<readonly [why: string, playing: boolean]> = []
   begins = 0
@@ -40,6 +41,9 @@ class Heard implements Listener {
   }
   place(tick: number) {
     this.ticks.push(tick)
+  }
+  practice({ speed, pass }: { speed: number; pass: number }) {
+    this.passes.push([speed, pass])
   }
   ended() {
     this.ends += 1
@@ -81,6 +85,168 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('transfers a copy of local audio, scales it separately and follows the audible score position', async () => {
+    const { heard, player: one } = player()
+    const channels = [new Float32Array(64).fill(0.5), new Float32Array(64).fill(-0.5)]
+    const clip = { sampleRate: 16, channels }
+    const points = [{ tick: 0, seconds: 0.25 }]
+    const clock: Array<readonly [number, number | null]> = []
+    vi.spyOn(heard, 'place').mockImplementation(tick => { clock.push([tick, one.backingTime]) })
+    let samples: number[] = []
+    speakers.latency = 60 * FRAMES_IN_TICK
+    speakers.hear = (output, level) => { samples = output.map(channel => channel[0]! * level) }
+    one.setBacking({ clip, points })
+    one.setBackingVolume(0.5)
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(channels.map(channel => channel.length)).toEqual([64, 64])
+    expect(samples).toEqual([0.25, -0.25])
+    expect(clock.length).toBeGreaterThan(0)
+    for (const [tick, seconds] of clock) expect(seconds).toBeCloseTo(0.25 + tick * FRAMES_IN_TICK / SECOND, 2)
+    expect(() => one.setBackingVolume(1.01)).toThrow()
+    expect(() => one.setBacking({ clip, points: [{ tick: 0, seconds: 4 }] })).toThrow()
+    one.setBackingVolume(0)
+    await speakers.pass(6000)
+    expect(samples).toEqual([0, 0])
+    expect(one.backingTime).toBeGreaterThan(0.5)
+    one.setBackingVolume(1)
+    one.move(as(scale), plain, TICKS)
+    expect(one.backingTime).toBeNull()
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    expect(samples).toEqual([0.5, -0.5])
+    expect(one.backingTime).toBeGreaterThan(0.75)
+    one.setBacking(null)
+    expect(one.backingTime).toBeNull()
+    await speakers.pass(6000)
+    expect(samples).toEqual([0, 0])
+    expect(heard.failures).toEqual([])
+  })
+
+  it('ignores reports sent before stop and restarts the recording at its revised offset', async () => {
+    const { heard, player: one } = player()
+    const clip = { sampleRate: 16, channels: [new Float32Array(64)] }
+    one.setBacking({ clip, points: [{ tick: 0, seconds: 0 }] })
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(6000)
+    expect(one.backingTime).toBeGreaterThan(0)
+    speakers.hold()
+    await speakers.pass(6000)
+    one.stop()
+    speakers.arrive()
+    expect(one.backingTime).toBeNull()
+    await speakers.pass(6000)
+    one.setBacking({ clip, points: [{ tick: 0, seconds: 1 }] })
+    one.play(as(scale), plain, 0)
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    expect(one.backingTime).toBeGreaterThan(1)
+    expect(one.backingTime).toBeLessThan(1.2)
+  })
+
+  it.each([
+    { setting: { speed: 250 }, beat: 9600, next: 19_200 },
+    { setting: { fixedBpm: 160 }, beat: 18_000, next: 18_000 },
+  ])('uses the practice clock for the count-in, meter clicks and notes at $setting', async ({ setting, beat, next }) => {
+    const { heard, player: one } = player()
+    const changed = song([tempo(0, 500_000), tempo(TICKS, 1_000_000)],
+      ...[0, 1, 2, 3].map(i => note(i * TICKS, 30, 60)))
+    const original = changed.slice()
+    one.play(as(changed), { ...plain, ...setting, countIn: true, metronome: true }, 0)
+    await begun(heard)
+    await speakers.pass(3 * SECOND)
+    const struck = thread.ears[0]!.struck
+    const onsets = (key: number) => struck.filter(hit => hit.key === key).map(hit => hit.at - struck[0]!.at)
+    const notes = [4 * beat, 5 * beat, 5 * beat + next, 5 * beat + 2 * next]
+    expect(onsets(60)).toEqual(notes)
+    expect(onsets(33)).toEqual([0, beat, 2 * beat, 3 * beat, ...notes])
+    expect(changed).toEqual(original)
+  })
+
+  it('repositions at the audible tick on a clock switch and does not count in again', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(12_000)
+    const first = heard.ticks.at(-1)!
+    one.change(as(scale), { ...plain, speed: 200, countIn: true })
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    // At 200% one tick takes 25 frames. It continues from the heard tick
+    // even though the same frame in the new clock would be twice as far.
+    const fast = heard.ticks.at(-1)!
+    expect(fast - first).toBeGreaterThan(100)
+    expect(fast - first).toBeLessThanOrEqual(245)
+    one.change(as(scale), { ...plain, fixedBpm: 60 })
+    await begun(heard, 3)
+    await speakers.pass(6000)
+    const slow = heard.ticks.at(-1)!
+    expect(slow - fast).toBeGreaterThan(20)
+    expect(slow - fast).toBeLessThanOrEqual(62)
+    one.change(as(scale), plain)
+    await begun(heard, 4)
+    await speakers.pass(6000)
+    expect(heard.ticks.at(-1)!).toBeGreaterThan(slow)
+    expect(keys()).not.toContain(33)
+  })
+
+  it.each([
+    { speed: 301 }, { fixedBpm: 9 }, { fixedBpm: 301 }, { fixedBpm: 90, speed: 90 },
+    { speed: 110, practice: { target: 100, step: 5, repetitions: 2 } },
+  ])('rejects invalid or conflicting playback clocks $0', async setting => {
+    const { heard, player: one } = player()
+    one.play(as(scale), { ...plain, ...setting, repeat: { startTick: 0, endTick: TICKS } }, 0)
+    await failed(heard)
+    expect(heard.begins).toBe(0)
+  })
+
+  it('advances practice with no page reports and starts over when the listener seeks', async () => {
+    const { heard, player: one } = player()
+    const make = as(song(note(0, 10, 60)))
+    const wish = { ...plain, repeat: { startTick: 0, endTick: 80 }, speed: 50,
+      practice: { target: 100, step: 50, repetitions: 2 } }
+    one.play(make, wish, 0)
+    await begun(heard)
+    await speakers.pass(4000)
+    expect(heard.passes).toEqual([[50, 1]])
+    speakers.hold()
+    await speakers.pass(18_000)
+    const at = thread.ears[0]!.struck.map(hit => hit.at)
+    expect(at.map(frame => frame - at[0]!)).toEqual([0, 8000, 16_000, 20_000])
+    expect(heard.passes).toEqual([[50, 1]])
+    one.move(make, wish, 0)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(12_000)
+    expect(heard.passes).toEqual([[50, 1], [50, 1], [50, 2]])
+    await speakers.pass(8000)
+    expect(heard.passes.at(-1)).toEqual([100, 1])
+    one.stop()
+    const count = keys().length
+    // The page queues its stop on the open line and the port delivers it
+    // asynchronously. Let that message reach the worklet before producing
+    // the next block, which starts precisely on a loop boundary.
+    await new Promise<void>(resolve => queueMicrotask(resolve))
+    await speakers.pass(8000)
+    expect(keys()).toHaveLength(count)
+    expect(thread.ears[0]!.held.size).toBe(0)
+    expect(speakers.awake).toBe(false)
+  })
+
+  it.each([
+    { target: 101, step: 5, repetitions: 1 },
+    { target: 90, step: 0, repetitions: 1 },
+    { target: 90, step: 5, repetitions: 0.5 },
+  ])('refuses an invalid practice request before playback begins', async practice => {
+    const { heard, player: one } = player()
+    one.play(as(scale), { ...plain, repeat: { startTick: 0, endTick: 480 }, practice }, 0)
+    await failed(heard)
+    expect(heard.failures[0]![1]).toBe(false)
+    expect(heard.begins).toBe(0)
+  })
+
   it('plays from a tick to the end, says where it is, and lets the device rest', async () => {
     const { heard, player: one } = player()
     one.play(as(scale), plain, 480)

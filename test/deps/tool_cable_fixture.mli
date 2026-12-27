@@ -29,6 +29,8 @@ type heard =
             first. *)
   ; mutable tells_place : bool list
         (** Whether each of these calls was said to tell its place. *)
+  ; mutable tells_results : bool list
+        (** Whether each of these turns was said to hold what its calls gave back. *)
   ; mutable ends : string list
         (** What the passage record was told of each taken call, newest first:
             [ran], [asked a person], [waited already], [queue unread] or

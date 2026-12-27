@@ -8,8 +8,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchSlackAppChannelsGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import type { ChannelNames } from './patchbay-channel-filter'
-import { parseOutJack, type PatchbayCable } from './patchbay-model'
+import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
+import { parseOutJack, type PatchbayCable } from '../../patchbay/patchbay-model'
 
 export type SlackAppChannels =
   | { readonly kind: 'ready'; readonly channels: readonly GateConnectorNameMapping[] }

@@ -59,7 +59,7 @@ import { parseKeeperTurnPreviewEvent } from '../keepers/keeper-observer-events'
 import { loadKeeperRoster, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { KeeperRosterItem } from '../keepers/types'
 import { isWaitingUnavailable } from '../keepers/turn-context'
-import { keeperTurnsObservation } from '../keepers/turn-elapsed'
+import { useKeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf } from '../runtime/addon-rack'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
@@ -69,19 +69,20 @@ import type { GoalItem, TaskItem } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
 import { buildFlowList, type FlowList, type FlowRow } from './lanes-flows'
 import { FlowSection, type FlowRead } from './lanes-flows-view'
-import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from './lanes-keyboard'
+import { listStepOrOpen, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
+import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
 import { buildLanesList, turnViewOf, type SpotlightActor } from './lanes-model'
-import { LOOKS, type LookId } from './looks/catalogue'
+import { LOOKS, type LookId } from '../../flow-views/catalogue'
 import { LookPicker } from './looks/look-picker'
 import { LookRoom } from './looks/look-room'
 import type { LookFailure } from './looks/look-stage'
 import { useTooSmall } from './looks/look-size'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
-import type { PatchbaySnapshot } from './patchbay-model'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
   WORKFLOWS_GRAPHQL_KEY,
   prepareWorkflowsQuery,
@@ -465,7 +466,7 @@ function WorkflowsTabPatchbayHost(props: {
         : null,
     [readWhole, listData.turnsObs, listData.listingObs, listData.snapshot.keepers],
   )
-  const turnsObservation = useMemo(() => keeperTurnsObservation(listData.turnsObs), [listData.turnsObs])
+  const turnsObservation = useKeeperTurnsObservation(listData.turnsObs)
   const owners = useKeeperOwners(listData.listingObs)
   const personalKeepers = useMemo(() => new Set(owners.keys()), [owners])
 
@@ -507,7 +508,7 @@ function WorkflowsTabLookHost(props: {
   const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(props.turnPreviews)
   return html`
     <${LookRoom}
-      look=${LOOKS[props.look]}
+      look=${props.look}
       keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
       turns=${turnView}
       tasks=${tasks}
@@ -681,7 +682,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [filterQuery, setFilterQuery] = useState('')
   const [activeNavKey, setActiveNavKey] = useState<string | null>(null)
   const toggleShowAllKeepers = useCallback(() => setShowAllKeepers((shown) => !shown), [])
-  useLanesSlashSearchFocus(rootRef, viewMode === 'flows')
+  useShortcutSearchTarget(rootRef, viewMode === 'flows')
   // The session in which the first read of the sources behind the Keeper cards ended, held here for the same
   // reason. Only that read says the Keepers are being read: a source that failed shows `loading` again while a
   // later read retries it, and a read that replaces another ends the one it replaced before either answered.
@@ -1101,7 +1102,7 @@ function WorkflowsTabBoard(props: {
     graphql,
   )
 
-  const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
+  const turnsObservation = useKeeperTurnsObservation(turnsObs)
   const trimmedFilter = filterQuery.trim()
   const filterActive = trimmedFilter !== ''
 
@@ -1158,7 +1159,7 @@ function WorkflowsTabBoard(props: {
   useEffect(() => {
     if (props.viewMode !== 'flows') return undefined
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = lanesListNavAction(event)
+      const action = listStepOrOpen(event)
       if (action === null || navItems.length === 0) return
       const currentIdx = effectiveNavKey === null ? -1 : navItems.findIndex((item) => item.key === effectiveNavKey)
       if (action === 'enter') {

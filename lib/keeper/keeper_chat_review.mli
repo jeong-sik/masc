@@ -37,6 +37,12 @@ type part =
       }
   | Unavailable
 
+type restart = New_run | New_attempt
+
+val retained_refs : restart -> string list -> string list
+(** A run owns its private file references. A new attempt in that run can
+    mention a previous file even though it cannot send the previous payload. *)
+
 val hide_refs : string list -> string -> string
 (** Hide the references observed in this delivery, including a playback
     token repeated outside its URL. *)

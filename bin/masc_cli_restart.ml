@@ -72,7 +72,7 @@ let stop_error_message = function
   | Admin_required ->
     "the running server refused (401 or 403) the operator credential that this MASC had just \
      checked or written for the workspace; this MASC accepts that credential and the server \
-     does not, and signing in again only writes another one this MASC accepts"
+     does not, and signing in again does not change this"
   | Server_starting ->
     "the running server is still starting; run restart again once it is ready"
   | Admin_check_unanswered ->

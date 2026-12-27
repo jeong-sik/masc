@@ -1,12 +1,12 @@
 /** Every model a person can choose, by the service it is called through, narrowed by what they type. */
 
-import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { connectRefusalWords } from './connect/connect-refusals'
 import { useListings } from './listings'
-import { groupsFor, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import { groupsFor, indexModels, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
 import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
 import type { ModelRef } from './step-draft'
@@ -72,9 +72,10 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { listings, askForModels } = useListings()
-  const groups = groupsFor(stored, now, listings, query, uses, calls)
+  const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
+  const groups = groupsFor(stored, now, services, query, uses, calls)
   const rows = groups.flatMap((group) => group.rows)
-  const unfit = unfitServices(stored.services, listings, query.trim(), uses)
+  const unfit = unfitServices(services, query.trim(), uses)
   // The row that asks an account gives way to what was found there.
   const current = active === null
     ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
@@ -138,7 +139,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, now, listings, next, uses, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            setActive(groupsFor(stored, now, services, next, uses, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />

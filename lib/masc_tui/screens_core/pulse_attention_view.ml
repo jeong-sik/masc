@@ -19,10 +19,6 @@ let attention_strip_reads (m : Model.t) =
          Attention_reads.source ~epoch ~now m.fleet.fleet_reading;
        ])
 
-let attention_panel_height (m : Model.t) ~max_rows =
-  let n = Attention.count m.attention in
-  if n = 0 then 1 else Int.min max_rows (Int.max 4 (n + 2))
-
 let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~bp =
   if Rect.is_empty rect then ()

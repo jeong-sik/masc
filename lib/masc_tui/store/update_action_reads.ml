@@ -358,13 +358,7 @@ let active_artifact_target (m : Model.t) =
 
 let active_keeper_for_context (m : Model.t) =
   match m.nav.overlay with
-  | Some (Nav.Queue_context Nav.Drawer_context) -> (
-      match Drafts.target_keeper_key m.drafts with
-      | k
-        when (not (String.equal (String.trim k) ""))
-             && not (String.equal k "fleet") ->
-          Some k
-      | _ -> Model.selected_keeper_name m)
+  | Some (Nav.Queue_context Nav.Drawer_context) -> Model.target_keeper m
   | Some
       ( Nav.Palette
       | Nav.Settings _

@@ -69,10 +69,13 @@ let carried kit (release : Releases.t) =
 let how_to_use_it = "DESIGN.md"
 let what_is_in_it = "release.json"
 
-let told (release : Releases.t) { Carried.story; lost; files } =
+let told (release : Releases.t) { Carried.story; print; lost; files } =
   let read file = Tools.to_read (Releases.address release) ~file in
   let long title lines =
     Reply.Long { title = Some title; text = String.concat "\n" lines; from = 0; call = Fun.const (read what_is_in_it) } in
+  let print = match print with
+    | [] -> []
+    | lines -> [ Reply.Lines ("For print:" :: List.map (fun line -> "  " ^ line) lines) ] in
   let lost = match Loss.lines lost with
     | [] -> []
     | lines -> [ long "What did not come along:" lines ] in
@@ -81,7 +84,7 @@ let told (release : Releases.t) { Carried.story; lost; files } =
     @ story
     @ [ "How to build with it: " ^ read how_to_use_it;
         Printf.sprintf "All of it as one file, %d bytes: %s" release.bytes (read (whole_file release)) ])
-  :: lost
+  :: print @ lost
   @ [ long "Its files, with their bytes:"
         (List.map (fun (path, bytes) -> Printf.sprintf "  %s %d" path (String.length bytes)) files) ]
 

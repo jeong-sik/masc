@@ -337,103 +337,6 @@ let settings_form_of_model (m : Model.t) : Form.state =
   in
   { st0 with focused; editing }
 
-let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
-  if resp.diff_hunks <> [] then
-    List.concat_map
-      (fun (h : Wire_config.diff_hunk) ->
-        let old_l = ref h.old_start in
-        let new_l = ref h.new_start in
-        List.map
-          (fun line ->
-            let len = String.length line in
-            if len > 0 && Char.equal line.[0] '-' then begin
-              let cur = !old_l in
-              incr old_l;
-              {
-                Diff.nrow = Diff.Removed (String.sub line 1 (len - 1));
-                old_line = Some cur;
-                new_line = None;
-              }
-            end
-            else if len > 0 && Char.equal line.[0] '+' then begin
-              let cur = !new_l in
-              incr new_l;
-              {
-                Diff.nrow = Diff.Added (String.sub line 1 (len - 1));
-                old_line = None;
-                new_line = Some cur;
-              }
-            end
-            else begin
-              let o = !old_l in
-              let n = !new_l in
-              incr old_l;
-              incr new_l;
-              let body =
-                if len > 0 && Char.equal line.[0] ' ' then
-                  String.sub line 1 (len - 1)
-                else line
-              in
-              {
-                Diff.nrow = Diff.Context body;
-                old_line = Some o;
-                new_line = Some n;
-              }
-            end)
-          h.lines)
-      resp.diff_hunks
-  else if not (String.equal (String.trim resp.unified_diff) "") then
-    let lines = String.split_on_char '\n' resp.unified_diff in
-    let old_l = ref 1 in
-    let new_l = ref 1 in
-    List.filter_map
-      (fun line ->
-        let len = String.length line in
-        if
-          String.starts_with ~prefix:"--- " line
-          || String.starts_with ~prefix:"+++ " line
-          || String.starts_with ~prefix:"@@ " line
-        then None
-        else if len > 0 && Char.equal line.[0] '-' then begin
-          let o = !old_l in
-          incr old_l;
-          Some
-            {
-              Diff.nrow = Diff.Removed (String.sub line 1 (len - 1));
-              old_line = Some o;
-              new_line = None;
-            }
-        end
-        else if len > 0 && Char.equal line.[0] '+' then begin
-          let n = !new_l in
-          incr new_l;
-          Some
-            {
-              Diff.nrow = Diff.Added (String.sub line 1 (len - 1));
-              old_line = None;
-              new_line = Some n;
-            }
-        end
-        else begin
-          let o = !old_l in
-          let n = !new_l in
-          incr old_l;
-          incr new_l;
-          let body =
-            if len > 0 && Char.equal line.[0] ' ' then
-              String.sub line 1 (len - 1)
-            else line
-          in
-          Some
-            {
-              Diff.nrow = Diff.Context body;
-              old_line = Some o;
-              new_line = Some n;
-            }
-        end)
-      lines
-  else []
-
 let theme_preview_for_field (field : Form.field) =
   match field.value with
   | Form.Enum_val { options; selected } ->
@@ -588,7 +491,7 @@ let draw_tree_row grid ~(row : Rect.t) ~(theme : Theme.t) ~lang ~selected ~focus
           else [] )
     | Config_store.Tree_section section ->
         ( 3,
-          Say.resolve lang (Config_store.section_title_say section),
+          section.title,
           Typography.primary ~bg theme,
           if section.dirty_count > 0 then [ dot, unsaved ]
           else if section.changed_count > 0 then
@@ -710,7 +613,7 @@ let render_dry_run_pane ?(scroll = 0) grid ~(rect : Rect.t) ~(theme : Theme.t)
             put (Typography.status ~bg ~bold:true theme Theme.Status_attention)
               (Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Warning_triangle) w))
           resp.validation_warnings;
-        let diff_rows = numbered_diff_of_patch_response resp in
+        let diff_rows = Config_store.patch_diff_rows resp in
         if diff_rows <> [] && !y < bottom && content.w > 0 then
           let diff_r =
             Rect.make ~x:content.x ~y:!y ~w:content.w ~h:(Int.max 0 (bottom - !y))
@@ -802,12 +705,12 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ~ko:"△ 새 Keeper 이름 미지정 — [n] 키로 이름을 입력하세요"
                      ~en:"△ New Keeper name unset — press [n] to enter name") )
             else
-              ( Typography.status ~bg:kbg ~bold:true theme Theme.Status_ok
+              ( Typography.anchor ~bg:kbg theme
               , Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "✓ 새 Keeper: %s  ([n] 변경 · [d] 검증 · [Ctrl+S] 생성)"
+                     ~ko:(Printf.sprintf "%s [n] 이름 · [2] 지시문 · [3] 실행 환경 · [d] 검토 · [Ctrl+S] 생성"
                             model.config.new_keeper_name)
-                     ~en:(Printf.sprintf "✓ New Keeper: %s  ([n] Rename · [d] Diff · [Ctrl+S] Create)"
+                     ~en:(Printf.sprintf "%s [n] Rename · [2] Instructions · [3] Sandbox · [d] Review · [Ctrl+S] Create"
                             model.config.new_keeper_name)) )
           in
           ignore
@@ -849,10 +752,10 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)
                    ~en:(Printf.sprintf "%s Saved · snapshot:%s · %s"
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)) )
-      | Config_store.Save_failed err ->
+      | Config_store.Save_failed { reason; _ } ->
           Some
             ( Typography.status ~bg ~bold:true theme Theme.Status_critical,
-              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) err )
+              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) reason )
       | Config_store.Save_idle -> (
           match model.config.last_snapshot_id with
           | Some sid ->
@@ -896,7 +799,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         let desired_dry =
           match model.config.dry_run_preview with
           | Config_store.Dry_run_ready resp ->
-              let n_rows = List.length (numbered_diff_of_patch_response resp) in
+              let n_rows = List.length (Config_store.patch_diff_rows resp) in
               Int.min (work_r.h / 2) (Int.max 5 (n_rows + 3))
           | Config_store.Dry_run_loading | Config_store.Dry_run_failed _ -> 3
           | Config_store.Dry_run_idle -> 0
@@ -911,7 +814,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
       match Config_store.selected_section model.config with
       | Some sec ->
           {
-            title = Config_store.section_title_say sec;
+            title = Say.literal sec.title;
             canonical_prefix = Some sec.subtitle;
             provenance =
               section_base_provenance ~target:model.config.target sec;
@@ -1249,7 +1152,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Settings_layout.Fields_alone { crumb; fields } ->
           let section =
             match Config_store.selected_section model.config with
-            | Some s -> Config_store.section_title_say s
+            | Some s -> Say.literal s.title
             | None -> Nav.settings_tab_label model.config.active_tab
           in
           let where =

@@ -497,6 +497,10 @@
   min-width: 0;
 }
 
+.kn-board-reference code {
+  overflow-wrap: anywhere;
+}
+
 .kn-sha256 {
   word-break: break-all;
 }

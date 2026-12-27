@@ -11,6 +11,7 @@
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
+import { FLOW_VIEW_IDS } from './flow-view-ids'
 import { applyLocalPalette, paletteKey, parseChoice, parsePalette, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
 import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary } from './palette-storage'
 import { readPersistedValue } from './persisted-ui-signal'
@@ -33,7 +34,7 @@ export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
 /** Each scene has its own renderer. Adding a dashboard theme does not register a scene. */
-export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export const LANES_LOOK_PREFS = ['list', ...FLOW_VIEW_IDS] as const
 export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
 /** What the picture button offers until this tab has shown a picture. */
 export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'list'>
@@ -260,6 +261,10 @@ function receivePreferences(event: StorageEvent): void {
 const systemLight = signal(false)
 const systemHighContrast = signal(false)
 const forcedColors = signal(false)
+const systemReducedMotion = signal(false)
+
+/** The OS can request less motion independently of the saved dashboard choice. */
+export const reducedMotion = computed(() => systemReducedMotion.value || userPrefs.value.reduceMotion === 'on')
 
 export const concreteTheme = computed<ConcreteThemePreset>(() => {
   const preset = selectedChoice(userPrefs.value).base
@@ -303,7 +308,7 @@ function applyDocumentPrefs(): void {
   root.dataset.density = prefs.density
   root.dataset.chatLayout = prefs.chatLayout
   root.dataset.chatMeasure = prefs.chatMeasure
-  root.dataset.reduceMotion = prefs.reduceMotion
+  root.dataset.reduceMotion = reducedMotion.value ? 'on' : prefs.reduceMotion
   root.dataset.uiFont = prefs.uiFont
   root.dataset.codeFont = prefs.codeFont
 
@@ -430,10 +435,12 @@ export function initUserPrefs(): () => void {
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
   const high = window.matchMedia?.('(prefers-contrast: more)')
   const forced = window.matchMedia?.('(forced-colors: active)')
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   const syncDisplay = () => batch(() => {
     systemLight.value = scheme?.matches ?? false
     systemHighContrast.value = high?.matches ?? false
     forcedColors.value = forced?.matches ?? false
+    systemReducedMotion.value = reduce?.matches ?? false
   })
 
   batch(() => {
@@ -443,7 +450,7 @@ export function initUserPrefs(): () => void {
     }
   })
 
-  const queries = [scheme, high, forced]
+  const queries = [scheme, high, forced, reduce]
   for (const query of queries) query?.addEventListener('change', syncDisplay)
   const disposeEffect = effect(applyDocumentPrefs)
   return () => {

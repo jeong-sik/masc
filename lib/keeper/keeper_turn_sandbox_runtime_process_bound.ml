@@ -181,8 +181,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                      ~config:t.config
                      ~keeper_name:t.meta.name
                      ~container_masc_dir:
-                       (Keeper_sandbox_runtime_setup.container_masc_dir
-                          ~container_root:t.container_root)
+                       Keeper_sandbox_runtime_setup.container_masc_dir
                  with
                  | Error _ as error -> error
                  | Ok projection ->
@@ -284,7 +283,6 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
              ~mount_args:
                (Keeper_sandbox_runtime.docker_config_mount_args
                   ~base_path:t.config.base_path
-                  ~container_root:t.container_root
                 @ github_identity.args
                 (* The working tree: the keeper's checkouts live
                    on the work volume, a block device rather than the

@@ -11,13 +11,13 @@ type viewport = {
   rows : int;
 }
 
-type breakpoint =
+type breakpoint = Masc_tui_ui.Layout.breakpoint =
   | Wide
   | Standard
   | Compact
   | Micro
 
-type composer_mode =
+type composer_mode = Masc_tui_ui.Composer.mode =
   | Auto_folded_pill
   | Collapsed_bar
   | Expanded_multiline

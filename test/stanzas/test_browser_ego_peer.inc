@@ -8,7 +8,7 @@
    test_browser_ego_peer_reads
    test_browser_ego_peer_spaces
    test_browser_ego_peer_transfers)
- (libraries masc masc.browser_lane masc.browser_configuration masc.browser_outcome_laws masc.string_util alcotest yojson base64 unix masc.fs_compat)
+ (libraries masc masc.agent_core.digest masc.browser_lane masc.browser_configuration masc.browser_outcome_laws masc.string_util alcotest yojson base64 unix masc.fs_compat)
  (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs
        ../assets/browser/ego-page-events.js ../assets/browser/ego-type-window.js
        ../assets/browser/ego-native-error.js ../assets/browser/interact.js

@@ -40,13 +40,13 @@ let visibility_from_retained_bindings ~installation_id records =
          then scan has_active active detached detached_err rest
          else if Lane_addon_retained_binding.record_is_detached fields
          then
-           (match Lane_addon_visibility.visibility_of_fields fields with
+           (match Lane_addon_visibility.effective_visibility fields with
             | Error detail ->
               let next_err = match detached_err with Some _ -> detached_err | None -> Some detail in
               scan has_active active detached next_err rest
             | Ok visibility -> scan has_active active (visibility :: detached) detached_err rest)
          else
-           (match Lane_addon_visibility.visibility_of_fields fields with
+           (match Lane_addon_visibility.effective_visibility fields with
             | Error detail -> Error detail
             | Ok visibility -> scan true (visibility :: active) detached detached_err rest))
     | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) :: _ ->

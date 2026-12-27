@@ -390,12 +390,11 @@ let fixture_account ?account_home () =
   | Error detail -> failwith detail
 ;;
 
-(* The folders a full posture's shell may not read, for a fixture turn. The
-   client never runs a shell here; the argv carries them. *)
+(* The folders a full posture's shell may not read and the HOME its commands
+   have, for a fixture turn. The client never runs a shell here; the argv
+   carries them. *)
 let fixture_full_shell_boundary =
-  { Runtime_codex_config.refused = [ "/fixture/refused" ]
-  ; reopened = [ "/fixture/reopened" ]
-  }
+  { Runtime_codex_config.refused = [ "/fixture/refused" ]; home = "/fixture/home" }
 ;;
 
 let full_shell_boundary_of_posture = function
@@ -744,7 +743,7 @@ let fixture_tool ?descriptor ?(parameters = []) ~name ~description () =
     (fun _ -> Ok { Agent_core.Types.content = "fixture"; content_blocks = None; _meta = None })
 ;;
 
-let production_keeper_meta ~base_path ~trace_id =
+let production_keeper_meta ~trace_id =
   let name = "codex-production-fixture" in
   match
     Masc_test_deps.meta_of_json_fixture
@@ -862,7 +861,7 @@ steps = [%s]
                             bootstrap, which this fixture does not run; initialize it to
                             capture the fixture's actual tool receipts. *)
                          Keeper_tool_call_log.init ~base_path ();
-                         let meta = production_keeper_meta ~base_path ~trace_id in
+                         let meta = production_keeper_meta ~trace_id in
                          (match Keeper_meta_store.replace_snapshot config meta with
                           | Ok () -> ()
                           | Error detail -> fail detail);

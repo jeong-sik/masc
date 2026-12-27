@@ -47,8 +47,13 @@ class RocqInputs(unittest.TestCase):
             "proofs/suites.tsv",
             "proofs/turn_reader/TurnReaderLaws.v",
             "proofs/ci-report.jq",
+            "proofs/proof_inventory.py",
+            "proofs/verification_report.py",
+            "proofs/composition_report.py",
+            "proofs/new-control",
             "lib/turn_reader/turn_reader_laws.ml",
             "lib/masc_tui/store/tool_batch_laws.mli",
+            "lib/unregistered_laws.ml",
             "scripts/ci/tests/test_rocq_report.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
@@ -71,7 +76,7 @@ class RocqInputs(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_rocq_check([path]))
 
-    def test_one_matching_path_is_enough(self) -> None:
+    def test_release_paths_alone_cannot_establish_a_regular_document_edit(self) -> None:
         self.assertTrue(SOURCES.needs_rocq_check(["docs/a.md", "proofs/README.md"]))
         self.assertFalse(SOURCES.needs_rocq_check([]))
 
@@ -101,6 +106,8 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_replay.test.cjs",
             "addons/tests/radio_notes.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
+            "scripts/ci/radio-pr.json",
+            "scripts/ci/run-radio-tests.sh",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
             "scripts/lib/stable_executable.py",
@@ -137,7 +144,7 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
         discovered: set[str] = set()
-        queue = list(SOURCES.RADIO_TESTS)
+        queue = list(SOURCES.radio_inputs().tests)
         visited: set[str] = set()
         while queue:
             test_rel = queue.pop(0)
@@ -215,6 +222,8 @@ class PullRequestChecks(unittest.TestCase):
                     if not key.startswith("GIT_") and key != "STACK_JSON"}
         self.env["GIT_CONFIG_GLOBAL"] = os.devnull
         self.env["GIT_CONFIG_NOSYSTEM"] = "1"
+        self.env["GITHUB_HEAD_REF"] = "topic"
+        self.env["GITHUB_BASE_REF"] = "main"
         self.run_git("init", "-q")
         self.paths = Path(self.git) / ".git" / "pr-paths"
         self.run_git("config", "user.email", "test@example.invalid")
@@ -238,10 +247,10 @@ class PullRequestChecks(unittest.TestCase):
         self.run_git("commit", "-q", "-m", path)
         return self.run_git("rev-parse", "HEAD")
 
-    def decision(self, merge: str, stack: str = "") -> dict[str, bool | str | None]:
+    def decision(self, merge: str, stack: str = "", *, script: Path = SCRIPT) -> dict[str, bool | str | None]:
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), "--git-dir", self.git, "--remote", "origin",
+            [sys.executable, "-I", str(script), "--git-dir", self.git, "--remote", "origin",
              "--merge", merge, "--paths-out", str(self.paths)],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
@@ -354,6 +363,72 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
         self.assertIs(self.decision(merge)["rocq"], True)
 
+    def test_a_regular_proof_doc_edit_skips_only_the_prover(self) -> None:
+        path = "proofs/x/README.md"
+        created = self.commit(path, "original\n")
+        self.assertIs(self.decision(created)["rocq"], True)
+        edited = self.commit(path, "revised\n")
+        plan = self.decision(edited)
+        self.assertIs(plan["rocq"], False)
+        self.assertIs(plan["binary_free"], True)
+        self.assertEqual(plan["suite_since"], created)
+        self.assertEqual(self.paths.read_bytes(), b"proofs/x/README.md\0")
+        self.run_git("rm", "-q", path)
+        self.run_git("commit", "-q", "-m", "remove guide")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["rocq"], True)
+
+    def test_a_link_in_place_of_a_proof_document_still_needs_the_inventory(self) -> None:
+        path = "proofs/README.md"
+        self.commit(path, "original\n")
+        document = Path(self.git) / path
+        document.unlink()
+        document.symlink_to("../README.md")
+        self.run_git("add", path)
+        self.run_git("commit", "-q", "-m", "link guide")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["rocq"], True)
+
+    def test_a_document_edit_cannot_hide_a_deleted_extraction(self) -> None:
+        self.commit("proofs/README.md", "original\n")
+        path = "lib/demo/demo_laws.mli"
+        self.commit(path, "val agree : bool\n")
+        self.run_git("rm", "-q", path)
+        edited = self.commit("proofs/README.md", "revised\n")
+        self.assertIs(self.decision(edited)["rocq"], True)
+
+    def test_a_doc_at_the_stack_top_keeps_a_renamed_proof_in_scope(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        self.commit("proofs/README.md", "original\n")
+        base = self.commit("proofs/x/Laws.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        self.run_git("mv", "proofs/x/Laws.v", "proofs/x/Laws.md")
+        self.run_git("commit", "-q", "-m", "move proof")
+        top = self.commit("proofs/README.md", "revised\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
+        self.assertIs(self.decision(top)["rocq"], False)
+        self.assertIs(self.decision(top, stack)["rocq"], True)
+
+    def test_release_and_unknown_refs_keep_the_document_check(self) -> None:
+        self.commit("proofs/COMPOSITION.md", "original\n")
+        edited = self.commit("proofs/COMPOSITION.md", "revised\n")
+        for head, base in (("release/v1.2.3", "main"), ("topic", "release/v1.2.3"), ("", "main")):
+            with self.subTest(head=head, base=base):
+                self.env["GITHUB_HEAD_REF"] = head
+                self.env["GITHUB_BASE_REF"] = base
+                self.assertIs(self.decision(edited)["rocq"], True)
+
+    def test_a_doc_edit_at_the_top_uses_the_target_of_the_whole_stack(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.commit("proofs/README.md", "original\n")
+        self.commit("docs/summary.md", "lower layer\n")
+        top = self.commit("proofs/README.md", "revised\n")
+        self.env["GITHUB_BASE_REF"] = "feature/lower"
+        for ref, expected in (("main", False), ("release/v1.2.3", True), ("", True), (None, True)):
+            with self.subTest(ref=ref):
+                target = {"sha": base}
+                if ref is not None:
+                    target["ref"] = ref
+                stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": target})
+                self.assertIs(self.decision(top, stack)["rocq"], expected)
+
     def test_an_ordinary_source_change_answers_false(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
         self.assertIs(self.decision(merge)["rocq"], False)
@@ -367,6 +442,73 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         self.assertIs(self.decision(merge)["radio_web"], True)
         self.assertIs(self.decision(merge)["rocq"], False)
+
+    def test_registering_radio_tests_selects_and_runs_them_without_the_prover(self) -> None:
+        root = Path(self.git)
+        script = root / "scripts/ci/pr_source_changes.py"
+        script.parent.mkdir(parents=True)
+        script.write_bytes(SCRIPT.read_bytes())
+        manifest = "scripts/ci/radio-pr.json"
+        web = "addons/tests/test_radio_new_page.py"
+        program = "addons/tests/test_radio_new_driver.py"
+        automatic = "addons/tests/test_radio_new_in_ocaml.py"
+        helper = "addons/tests/new_page.py"
+        base = self.run_git("rev-parse", "HEAD")
+        registration = self.commit(manifest, json.dumps({
+            "web": ["addons/tests/test_radio_web.py", web], "programs": [program], "inputs": [helper],
+        }))
+        for change in (registration, self.commit(web, ""), self.commit(program, ""), self.commit(helper, "")):
+            plan = self.decision(change, script=script)
+            for check in ("radio_web", "src", "binary_free"):
+                self.assertIs(plan[check], True)
+            self.assertIs(plan["rocq"], False)
+
+        # Exercise the very same commands as the two jobs, including discovery
+        # and the single ffmpeg exception. Record which test bodies actually run.
+        runner = SCRIPT.with_name("run-radio-tests.sh")
+        assertion = SCRIPT.with_name("run_tests_without_skips.py")
+        (script.parent / assertion.name).write_bytes(assertion.read_bytes())
+        (root / "addons/tests/test_radio_web.py").write_text(
+            "import unittest\nclass MultiChannelWebReceiverTests(unittest.TestCase):\n"
+            "    def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):\n"
+            "        self.skipTest('ffmpeg')\n", encoding="utf-8",
+        )
+        for path in (web, program, automatic):
+            (root / path).write_text(
+                "import unittest\nclass Example(unittest.TestCase):\n"
+                "    def test_runs(self):\n"
+                "        with open('ran', 'a') as log:\n"
+                f"            print({path!r}, file=log)\n", encoding="utf-8",
+            )
+        for group, expected in (("web", [web]), ("programs", [web, program, automatic])):
+            subprocess.run(["bash", str(runner), group, sys.executable], check=True, cwd=root, env=self.env)
+            self.assertEqual((root / "ran").read_text().splitlines(), expected)
+
+        (root / web).write_text((root / "addons/tests/test_radio_web.py").read_text())
+        rejected = subprocess.run(["bash", str(runner), "web", sys.executable], cwd=root, env=self.env,
+                                  check=False, capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("skipped without --allow-skip", rejected.stderr)
+
+        self.run_git("remote", "add", "origin", self.git)
+        proof = self.commit("lib/demo_laws.ml", "let x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base, "ref": "main"}})
+        combined = self.decision(proof, stack, script=script)
+        self.assertIs(combined["radio_web"], True)
+        self.assertIs(combined["rocq"], True)
+
+    def test_an_incomplete_radio_manifest_fails_the_required_check(self) -> None:
+        script = Path(self.git) / SCRIPT.name
+        script.write_bytes(SCRIPT.read_bytes())
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, script=script)
+        for bad in ([], [None], ["../outside.py"], ["addons/tests/test_radio_x_in_ocaml.py"]):
+            with self.subTest(web=bad), self.assertRaises(subprocess.CalledProcessError):
+                script.with_name("radio-pr.json").write_text(json.dumps({
+                    "web": bad, "programs": ["addons/tests/test_radio_driver.py"], "inputs": ["driver.ml"],
+                }))
+                self.decision(merge, script=script)
 
     def test_an_ordinary_source_change_answers_false_for_radio_web(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")

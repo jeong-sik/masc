@@ -32,7 +32,7 @@
     - One use consumes the memory. The operator approved this call once, not
       every call that looks like it.
     - The memory is bounded in time: a remembered answer counts for
-      {!ttl_sec}, and an entry older than that is reaped on the next
+      the window recorded at timeout, and an older entry is reaped on the next
       operation and treated as no memory — the call is asked about again.
     - The age bound is also what makes the yolo stance safe to flip. While a
       keeper stands in [Yolo] the gate never asks and never consumes, so
@@ -42,7 +42,9 @@
 
 type t
 
-val create : unit -> t
+val create : ?read_window_sec:(unit -> float) -> unit -> t
+(** Read the policy when the wait times out. The shared store uses
+    {!configured_window_sec}, including changes since the store was created. *)
 
 val bind_to_journal :
   ?now:float -> base_path:string -> t -> unit
@@ -53,8 +55,11 @@ val bind_to_journal :
     retry after a restart arrives, and a lazy restore could answer an ask
     the operator already settled.
 
-    Restore validates every complete v3 row before replay. Rows carrying
-    this schema's tag that violate its contract, or unavailable storage,
+    Questions and answers use v4. Each question must carry its own positive,
+    finite [window_sec]. Execution receipts (consume, deliver and acknowledge)
+    keep their independent v3 format. A receipt can close an answer or
+    identify an uncertain execution but can never grant a retry.
+    Records that violate their current contract, or unavailable storage,
     fence mutations until a successful explicit restore. A complete row the
     schema cannot read at all — a foreign or future schema's line, or text
     that is not a JSON object — is replayed as nothing instead: it is
@@ -90,13 +95,13 @@ val journal_error : t -> journal_error option
 (** A restore error fences all journal mutations; no uncertain count establishes health. *)
 val journal_skipped : t -> int
 (** Complete journal rows the last [bind_to_journal] restore could not read
-    under this schema — a foreign or future schema's line, text that is not
+    for their operation — an unrecognized schema, text that is not
     JSON, or JSON that is not an object. They replay as nothing and are
     counted here so the skip stays observable; the journal file itself is
     never cleaned, so the skipped rows keep their durable evidence, and
     each skip is logged without the row contents. The count is per restore
-    and resets to 0 on every [bind_to_journal]. Rows that carry this schema's tag but
-    violate its contract do not count here — they fail the restore
+    and resets to 0 on every [bind_to_journal]. Rows that carry the
+    operation's current tag but violate its contract fail the restore
     ({!journal_error}) instead. A late answer must close the exact open
     timeout for the same retry identity. Slack answers also carry the
     reviewer's identity for the live authority check at the retry. *)
@@ -151,8 +156,10 @@ val shared : unit -> t
     next turn's gate that consumes it must all reach the same store.
     [create] stays for tests, which want an empty one per case. *)
 
-val ttl_sec : float
-(** Maximum age in seconds, inclusive. The question's lifetime starts at
+val configured_window_sec : unit -> float
+(** Current [approval.late_window_sec] for new timeouts. Zero disables
+    late answers for those questions. The positive maximum age is
+    inclusive and fixed at timeout. The question's lifetime starts at
     timeout. The decision's starts at the answer. A call dated before
     either record cannot use or retire it. Restore checks the answer's
     timestamp against its question before remembering the decision.
@@ -160,6 +167,17 @@ val ttl_sec : float
     any older decision for that retry key without granting a retry.
     Other questions and unresolved attempts remain available.
     The original wait is configured by [approval.wait_sec]. *)
+
+val pending_deadline :
+  t ->
+  base_path:string ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  float option
+(** The exact unanswered question's deadline, for retiring a prompt.
+    No deadline is returned if the journal cannot confirm the question.
+    Reading this neither reserves nor grants an answer. *)
 
 val note_timed_out :
   t ->
@@ -206,7 +224,7 @@ type remember_outcome =
           stands for the next identical call. *)
   | No_matching_ask
       (** The call id was never held, was already answered, or timed out
-          longer ago than {!ttl_sec}. Nothing is remembered: an answer that
+          longer ago than its recorded window. Nothing is remembered: an answer that
           cannot be attributed to an ask this process made — recently — is
           discarded. *)
 
@@ -228,7 +246,7 @@ val remember_late :
     retire a button. A refused actor or unavailable authority leaves the
     question available. Reads and claims happen outside the store mutex. Only an ask that actually timed
     out here (recorded by {!note_timed_out}) under the same [base_path], and
-    is no older than {!ttl_sec}
+    is still within its recorded window
     matches, so the remembered decision always descends from a question the
     operator was really shown. Timed-out asks
     additionally require the immutable [approval_id] of the question shown
@@ -279,7 +297,7 @@ val take :
     re-asking". Before returning the decision, an [op=deliver] row is attempted;
     a failure still returns the decision and leaves the consume in
     {!journal_uncertain}'s outcome-unknown window. Entries older than
-    {!ttl_sec} are reaped before the lookup, so a stale memory reads as
+    their recorded window are reaped before the lookup, so a stale memory reads as
     [None] — no memory — and the call is asked about again. *)
 
 (** {1 Decision attribution}

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6aa93da5d7c802e5b0e58a9c74d9957a>>
+ * @generated SignedSource<<23495ba712df912e4a2e87939aa99d9a>>
  * @lightSyntaxTransform
  */
 
@@ -18,6 +18,7 @@ export type BoardPost_post$data = {
   readonly media: ReadonlyArray<{
     readonly " $fragmentSpreads": FragmentRefs<"BoardTypedMedia_media">;
   }>;
+  readonly postId: string;
   readonly " $fragmentSpreads": FragmentRefs<"BoardComments_post" | "BoardPostChain_post" | "BoardPostHead_post" | "BoardPostModeration_post" | "BoardReactions_entry" | "BoardVotes_entry">;
   readonly " $fragmentType": "BoardPost_post";
 };
@@ -43,6 +44,13 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "id",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "postId",
       "storageKey": null
     },
     {
@@ -125,6 +133,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "4843b29734a470c1e828a942394b2061";
+(node as any).hash = "4c87d5ac0a8310bbd3fd401e093d7197";
 
 export default node;

@@ -102,6 +102,7 @@ let execution ~retained ~read_error (projection : Tools.call_projection) =
       Keeper_tool_execution.failure ~class_
         ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
   in
+  let execution = Keeper_tool_execution.with_whole_text projection.Tools.whole_text execution in
   let execution =
     match projection.Tools.model_artifact with
     | None -> execution

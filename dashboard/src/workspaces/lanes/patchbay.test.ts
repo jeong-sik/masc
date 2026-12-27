@@ -44,7 +44,7 @@ import {
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
-import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
+import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -58,7 +58,9 @@ import {
   formatRelativeTimeKo,
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
+  isFusionSeat,
   LIVE_SIGNAL_WINDOW_SEC,
+  panelAnswerCapacity,
   parseFilterExpr,
   parseGateExpr,
   parseInJack,
@@ -79,7 +81,7 @@ import {
   type PatchbayUtility,
   nextFreePatchId,
   patchFromTemplate,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
@@ -88,7 +90,7 @@ import {
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
-import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import { hiddenModulesByPatch } from './patchbay-hidden-modules'
 import { PatchbayRack } from './patchbay-rack'
 import { storageFailureMessage } from './patchbay-rack-helpers'
@@ -97,17 +99,18 @@ import {
   resolvePatchbayPresets,
   buildPresetPreviewGroups,
 } from './patchbay-presets'
-import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPatchTemplates, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
-import { refusedReasonLabel } from './patchbay-refused-reason'
-import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
+import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
+import { WALK_REFUSED_LEAD, walkLawText } from '../../patchbay/patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
   readKeeperIdentityConnections,
@@ -393,8 +396,9 @@ describe('patchbay-model', () => {
         expect(canConnectJacks(source, target, utils)).toEqual({ ok: false, reason: 'incompatible_module_port' })
       }
     }
+    const panel: PatchbayUtility = { id: 'show-input', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
     for (const target of otherInputs) {
-      expect(canConnectJacks('domain:tasks.out.all', target, utils)).toEqual({ ok: true })
+      expect(canConnectJacks('domain:tasks.out.all', target, [...utils, panel])).toEqual({ ok: true })
     }
     expect(canConnectJacks('schedule:radio-clock.out.tick', 'schedule:another-clock.in.inbox'))
       .toEqual({ ok: false, reason: 'output_only_target' })
@@ -607,6 +611,22 @@ describe('patchbay-model', () => {
     expect(
       canConnectJacks('domain:tasks.out.verdict_approved', 'keeper:k1.in.inbox', utils),
     ).toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
+  it('scopes panel jacks and the loops through them to the patch that declares the seats', () => {
+    const input: PatchbayUtility = { id: 'ask', kind: 'FUSION_INPUT', fusionPreset: 'show', branches: [], gate: null }
+    const output: PatchbayUtility = { id: 'answer', kind: 'FUSION_OUTPUT', fusionPreset: 'show', branches: [], gate: null }
+    const seats = [input, output]
+    const patch = makeFixtureSnapshot({ operatorAuthority: true }).patches[0]!
+    const back = { ...patch.cables[0]!, whenFilter: 'any', fromJack: 'fusion:show.out.settled', toJack: 'addon:run1/a.in.refresh' }
+    const copy = { ...patch, utilities: seats, mounted: ['fusion:show'], cables: [back] }
+    const source = 'addon:run1/a.out.summary'
+    const target = 'fusion:show.in.deliberate'
+    expect(canConnectJacks(source, target, seats, [], { peerEnabledPatches: [copy] })).toEqual({ ok: true })
+    expect(canConnectJacks(source, target, seats, [back])).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    expect(canConnectJacks(source, target, [], [], { peerEnabledPatches: [copy] })).toEqual({ ok: false, reason: 'undeclared_panel' })
+    expect(removeUtilityFromPatch(copy, 'ask')).toBe(copy)
+    expect(removeUtilityFromPatch(copy, 'answer')).toBe(copy)
   })
 
   it('accepts task_created from the owners that accept task_submitted', () => {
@@ -1505,9 +1525,12 @@ describe('PatchbayRack DOM integration', () => {
     await pick('guest-out')
     expect(review().value).toBe('guest-answer-check')
     expect(review().disabled).toBe(true)
+    const scopeId = review().getAttribute('aria-describedby')!
+    expect(within(rack.getByTestId('patchbay-cable-strip')).getByRole('note').id).toBe(scopeId)
     // Only the channel answer names a reviewer.
     await pick('guest-in')
     expect(rack.queryByTestId('pb-cable-review')).toBeNull()
+    expect(document.getElementById(scopeId)).toBeNull()
 
     // The reviewer is in use though no cable touches it, and it takes no cable, so its strip offers no jack.
     await startEditing(container)
@@ -1522,11 +1545,12 @@ describe('PatchbayRack DOM integration', () => {
     expect(review().value).toBe('guest-answer-check')
     expect(within(review()).getByText('guest-answer-check (패치에 없음)')).toBeTruthy()
     await act(async () => { fireEvent.change(review(), { target: { value: '' } }) })
+    expect(review().hasAttribute('aria-describedby')).toBe(false)
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
-    expect(saved[0]!.toml).toContain('review = ""')
-    expect(saved[0]!.toml).not.toContain('review = "guest-answer-check"')
-    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.connector_answer"')
+    const { cables } = parseToml(saved[0]!.toml)
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'keeper:imp.out.connector_answer', review: '' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ review: 'guest-answer-check' }))
   })
 
   it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {
@@ -3878,17 +3902,21 @@ describe('PatchbayRack DOM integration', () => {
     expect(on.toml).toContain('enabled = false')
   })
 
-  it('edits the direction of configured Fusion seat wires and saves the actual panel, judges and external result', async () => {
+  it('edits the seat wiring of a template and saves its panel, judges and external result together', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
     const ordinary = makeAndReview().patch
     const fields = { branches: [], gate: null, fusionPreset: 'workshop' }
+    const modelSeat = { order: null, instructions: 'Review the request.', webTools: false, maxOutputTokens: null, timeoutS: null }
     const utilities: PatchbayUtility[] = [
       { ...fields, kind: 'FUSION_INPUT', id: 'input' },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one' },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two' },
-      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left (review-judge)' },
-      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge' },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one', modelSeat },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two',
+        modelSeat: { ...modelSeat, order: 'second', maxOutputTokens: 512, timeoutS: 2.5 } },
+      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left',
+        modelSeat: { ...modelSeat, order: 'careful', webTools: true, instructions: 'Check the sources.' } },
+      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge',
+        modelSeat: { ...modelSeat, instructions: 'Report disagreements.', minAnswered: 2 } },
       { ...fields, kind: 'FUSION_OUTPUT', id: 'output' },
     ]
     const edge = (id: string, fromJack: string, toJack: string): PatchbayCable =>
@@ -3904,9 +3932,16 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
-    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }],
-      outJacks: [{ jack: 'fusion:workshop.out.settled', produced: true }, { jack: 'fusion:workshop.out.degraded', produced: true }],
-    }, { savedCalls })
+    const connectedWithout = (removed: string) => panelAnswerCapacity(
+      'workshop', utilities, patch.cables.filter(({ id }) => id !== removed),
+    )
+    expect(connectedWithout('input-b')).toEqual({ total: 2, connected: 1 })
+    expect(connectedWithout('first-final')).toEqual({ total: 2, connected: 0 })
+    expect(connectedWithout('final-output')).toEqual({ total: 2, connected: 0 })
+    expect(panelAnswerCapacity('workshop', utilities, [
+      ...patch.cables, wire('a-direct', 'panel-1', 'final-judge'),
+    ])).toEqual({ total: 2, connected: 2 })
+    await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }] }, { savedCalls })
     const click = async (selector: string) => {
       const el = container.querySelector(selector)
       expect(el).not.toBeNull()
@@ -3915,8 +3950,8 @@ describe('PatchbayRack DOM integration', () => {
     const jack = (address: string) => click(`[data-testid="pb-jack-${address}"]`)
     await openPresetMenu()
     await click('[data-testid="pb-template-fusion-workshop"]')
-    expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
-    expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
+    const minimum = () => within(container).getByLabelText('심의에 필요한 답')
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
     const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
     expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
@@ -3925,17 +3960,222 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
     expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
     await click('[data-testid="pb-cable-unplug"]')
+    expect(minimum()).toHaveProperty('value', '2')
+    expect(minimum().getAttribute('aria-invalid')).toBe('true')
+    const warningId = minimum().getAttribute('aria-describedby')
+    if (!warningId) throw new Error('The required count needs an explanation')
+    expect(document.getElementById(warningId)?.getAttribute('role')).toBe('status')
+    await act(async () => { fireEvent.change(minimum(), { target: { value: '1' } }) })
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
+    await act(async () => { fireEvent.change(minimum(), { target: { value: '2' } }) })
+    expect(minimum().getAttribute('aria-invalid')).toBe('true')
     await jack('utility:panel-2.out.fire')
     await jack('utility:final-judge.in.trigger')
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
+    expect(minimum().hasAttribute('aria-describedby')).toBe(false)
+    expect(document.getElementById(warningId)).toBeNull()
     await jack('fusion:workshop.out.settled')
     await jack('addon:run1/wkbl.in.act:publish_card')
     await click('[data-testid="patchbay-save-btn"]')
     await waitFor(() => expect(savedCalls).toHaveLength(1))
-    const toml = savedCalls[0]!.toml
-    expect(toml).toContain('kind = "fusion_judge"\npreset = "workshop"\nseat = "left (review-judge)"')
-    expect(toml).toContain('from = "utility:panel-2.out.fire"\nto = "utility:final-judge.in.trigger"')
-    expect(toml).not.toContain('from = "utility:panel-2.out.fire"\nto = "utility:judge-1.in.trigger"')
-    expect(toml).toContain('from = "fusion:workshop.out.settled"\nto = "addon:run1/wkbl.in.act:publish_card"')
+    const { utilities: seats, cables } = parseToml(savedCalls[0]!.toml)
+    expect(seats).toContainEqual({ id: 'panel-1', kind: 'fusion_panel', preset: 'workshop', seat: 'review-one',
+      instructions: 'Review the request.', web_tools: false })
+    expect(seats).toContainEqual({ id: 'panel-2', kind: 'fusion_panel', preset: 'workshop', seat: 'review-two',
+      order: 'second', instructions: 'Review the request.', web_tools: false, max_output_tokens: 512, timeout_s: 2.5 })
+    expect(seats).toContainEqual({ id: 'judge-1', kind: 'fusion_judge', preset: 'workshop', seat: 'left',
+      order: 'careful', instructions: 'Check the sources.', web_tools: true })
+    expect(seats).toContainEqual({ id: 'final-judge', kind: 'fusion_final', preset: 'workshop',
+      instructions: 'Report disagreements.', web_tools: false, min_answered: 2 })
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:final-judge.in.trigger' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:judge-1.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'fusion:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
+  })
+
+  const trioTemplate = () => {
+    const trio = shippedPatchTemplates.find((template) => template.templateId === 'fusion-trio')
+    if (!trio) throw new Error('No panel template to open')
+    return trio
+  }
+
+  it('keeps a panel’s input, final judge and output when asked to remove one on its own', () => {
+    const trio = trioTemplate().patch
+    for (const id of ['input', 'final-judge', 'output']) {
+      expect(trio.utilities.some((u) => u.id === id)).toBe(true)
+      expect(removeUtilityFromPatch(trio, id)).toBe(trio)
+    }
+  })
+
+  it.each([false, true])('removes the shipped trio only after confirmation, with a second panel = %s', async (paired) => {
+    const trio = trioTemplate().patch
+    // The second panel shares the seat names and the board. Give it distinct module and cable IDs.
+    const peerJack = (jack: string) => jack.replace('fusion:trio.', 'fusion:trio-b.').replace('utility:', 'utility:b-')
+    const peerSeats = paired ? trio.utilities.filter(isFusionSeat).map((seat) => ({
+      ...seat, fusionPreset: 'trio-b', id: `b-${seat.id}`,
+    })) : []
+    const peerCables = paired ? trio.cables.map((cable) => ({
+      ...cable, id: `b-${cable.id}`, fromJack: peerJack(cable.fromJack), toJack: peerJack(cable.toJack),
+    })) : []
+    const snapshot = makeFixtureSnapshot({ operatorAuthority: true })
+    const ordinary = snapshot.patches[0]!
+    const mixed = { bayId: 'mixed', title: 'Review', modules: ['utility:review-gate', 'walk:trio'] }
+    const kept = { bayId: 'kept', title: 'Release', modules: ['utility:release-gate'] }
+    const remaining: PatchbayPatch = {
+      ...ordinary, enabled: false,
+      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['fusion:trio-b', 'utility:b-input'] : [])],
+      bays: [mixed, kept],
+      utilities: [...ordinary.utilities, ...peerSeats],
+      cables: [...ordinary.cables, ...peerCables],
+      walks: [{ id: 'trio', keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
+      judges: [{ id: 'post-check', order: null, instructions: 'Check the post.' }],
+      outsideText: [{ keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }],
+    }
+    const expected = parseToml(renderPatchToml(remaining))
+    const combined: PatchbayPatch = {
+      ...remaining,
+      mounted: [...trio.mounted!, 'utility:panel-1', ...remaining.mounted!],
+      bays: [
+        { ...mixed, modules: ['fusion:trio', ...mixed.modules, 'utility:input'] },
+        { bayId: 'panel', title: 'Panel', modules: ['utility:final-judge', 'utility:output'] },
+        kept,
+      ],
+      utilities: [...trio.utilities, ...remaining.utilities],
+      cables: [...trio.cables, ...remaining.cables],
+    }
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...snapshot, patches: [{ ...combined, toml: renderPatchToml(combined) }] }, { savedCalls: saved })
+    const rack = within(container)
+    const click = (el: Element) => act(async () => { fireEvent.click(el) })
+    const seats = () => within(rack.getByTestId('pb-model-seats'))
+    const name = 'trio 패널 전체 삭제'
+    const confirm = () => within(seats().getByRole('dialog', { name }))
+    expect(seats().queryByRole('button', { name, hidden: true })).toBeNull()
+    await startEditing(container)
+    await click(rack.getByTestId('pb-model-seats').querySelector('summary')!)
+    await click(rack.getByTestId('pb-add-judge-trio'))
+    await click(seats().getByRole('button', { name }))
+    await click(confirm().getByRole('button', { name: '취소' }))
+    expect(rack.getByTestId('pb-model-seat-judge-1')).toBeTruthy()
+    expect(rack.getByTestId('pb-jack-fusion:trio.in.deliberate')).toBeTruthy()
+    await click(rack.getByTestId('pb-jack-utility:panel-1.out.fire'))
+    expect(armedStrip()).not.toBeNull()
+    await click(seats().getByRole('button', { name }))
+    await click(confirm().getByRole('button', { name: '패널 전체 삭제' }))
+    expect(armedStrip()).toBeNull()
+    expect(rack.queryByTestId('pb-model-seat-judge-1')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-fusion:trio.in.deliberate')).toBeNull()
+    if (paired) {
+      expect(seats().getByRole('button', { name: 'trio-b 패널 전체 삭제' })).toBeTruthy()
+      expect(rack.getByTestId('pb-jack-fusion:trio-b.in.deliberate')).toBeTruthy()
+    } else {
+      expect(rack.queryByTestId('pb-model-seats')).toBeNull()
+    }
+    expect(saved).toEqual([])
+    await click(rack.getByTestId('patchbay-save-btn'))
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.id).toBe(ordinary.id)
+    expect(parseToml(saved[0]!.toml)).toEqual(expected)
+  })
+
+  it('adds and wires another panel member and a first judge on the shipped trio', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...blankRackSnapshot(), templates: [trioTemplate()] }, { savedCalls: saved })
+    const rack = within(container)
+    const press = (id: string) => act(async () => { fireEvent.click(rack.getByTestId(id)) })
+    const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
+    const wire = async (from: string, to: string) => {
+      await press(`pb-jack-utility:${from}.out.fire`)
+      await press(`pb-jack-utility:${to}.in.trigger`)
+    }
+    await openPresetMenu()
+    await press('pb-template-fusion-trio')
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
+    await press('pb-add-panel-trio')
+    await press('pb-add-judge-trio')
+    const seat = (id: string) => within(rack.getByTestId(`pb-model-seat-${id}`))
+    const panel = seat('panel-4')
+    const judge = seat('judge-1')
+    await write(panel.getByTestId('pb-judge-instructions'), 'Assess cost.')
+    await write(judge.getByTestId('pb-judge-instructions'), 'Check the calculation.')
+    await write(panel.getByLabelText('자리 이름'), seat('panel-1').getByLabelText<HTMLInputElement>('자리 이름').value)
+    await press('patchbay-save-btn')
+    expect(saved).toEqual([])
+    await write(panel.getByLabelText('자리 이름'), 'cost')
+    await write(judge.getByLabelText('자리 이름'), 'cost')
+    await wire('input', 'panel-4')
+    await wire('panel-4', 'judge-1')
+    await wire('judge-1', 'final-judge')
+    await act(async () => { fireEvent.click(seat('panel-2').getByRole('button', { name: '자리와 연결 삭제' })) })
+    await press('patchbay-save-btn')
+    const { utilities, cables } = parseToml(saved[0]!.toml)
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'panel-4', kind: 'fusion_panel', preset: 'trio',
+      seat: 'cost', instructions: 'Assess cost.' }))
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'judge-1', kind: 'fusion_judge', preset: 'trio',
+      seat: 'cost', instructions: 'Check the calculation.' }))
+    expect(utilities).not.toContainEqual(expect.objectContaining({ id: 'panel-2' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ to: 'utility:panel-2.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:input.out.fire', to: 'utility:panel-4.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-4.out.fire', to: 'utility:judge-1.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:judge-1.out.fire', to: 'utility:final-judge.in.trigger' }))
+  })
+
+  it('edits the shipped trio in a separate draft and keeps its current values after a refused save', async () => {
+    const trio = trioTemplate()
+    const originalSeats = structuredClone(trio.patch.utilities)
+    const saved: Array<{ id: string; toml: string }> = []
+    resetRelayEnvironmentForTest()
+    onTestFinished(() => {
+      resourceCache.clearAll()
+      resetAuthStateForTests()
+      resetRelayEnvironmentForTest()
+    })
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const chosen = ' research '
+    const orders = ['main', 'research', chosen].map((name) => makeOrder(name, [makeStep('example', 'review')]))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (parseGraphqlRequest(input, init)?.op !== 'modelsScreenQuery') return new Response('{}', { status: 503 })
+      return new Response(JSON.stringify({ data: { modelSettings: makeSettings({ orders }) } }),
+        { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    await mountRack({ ...blankRackSnapshot(), templates: [trio], patches: [{ ...trio.patch, revision: 'first-copy' }] }, { savedCalls: saved })
+    const rack = within(container)
+    expect(rack.getByTestId('pb-model-seats').querySelector('textarea')).toBeNull()
+    await openPresetMenu()
+    await act(async () => { fireEvent.click(templateItem(trio.templateId)!) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-model-seats').querySelector('summary')!) })
+    const panel = within(rack.getByTestId('pb-model-seat-panel-1'))
+    const final = within(rack.getByTestId('pb-model-seat-final-judge'))
+    const order = panel.getByTestId('pb-judge-order')
+    await waitFor(() => expect(order.querySelector(`option[value="${chosen}"]`)).not.toBeNull())
+    const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
+    await act(async () => { fireEvent.change(order, { target: { value: chosen } }) })
+    const prompt = panel.getByTestId('pb-judge-instructions')
+    await write(prompt, '  ')
+    await save()
+    expect(saved).toEqual([])
+    await write(prompt, 'Check the cited evidence.')
+    const timeout = panel.getByLabelText('답을 기다리는 시간(초)')
+    await write(timeout, '0')
+    await save()
+    expect(saved).toEqual([])
+    await write(timeout, '12.5')
+    await write(panel.getByLabelText('최대 출력 토큰 수'), '400')
+    await act(async () => { fireEvent.click(panel.getByLabelText('웹 검색과 읽기')) })
+    await act(async () => { fireEvent.change(final.getByLabelText('심의에 필요한 답'), { target: { value: '2' } }) })
+    await write(final.getByTestId('pb-judge-instructions'), 'Keep the dissenting answer.')
+    await save()
+    expect(saved[0]?.id).toBe('fusion-trio-1')
+    const { utilities, patch } = parseToml(saved[0]!.toml)
+    expect(patch).toMatchObject({ enabled: false, operator_authority: true })
+    expect(utilities).toContainEqual(expect.objectContaining({
+      id: 'panel-1', order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
+    }))
+    expect(utilities).toContainEqual(expect.objectContaining({
+      id: 'final-judge', min_answered: 2, instructions: 'Keep the dissenting answer.',
+    }))
+    expect(trio.patch.utilities).toEqual(originalSeats)
   })
 
   it('lists the server\'s templates in the preset menu and opens one as an unsaved patch that is off', async () => {
@@ -4089,7 +4329,7 @@ describe('PatchbayRack DOM integration', () => {
   // reads outputs, never a package's tools or names. `studio-broken` is never rung.
   type BindingSetup = { readonly target?: PatchbayPatch; readonly presetId: string; readonly templates: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
   const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
-  // No shipped template binds its outputs to an installation the operator picks, so the tests bring one.
+  // The tests bring their own template, so that a shipped one can change without them.
   const shipped = findPatchbayPreset('preset-it-studio')!
   const studio: PatchbayTemplate = {
     templateId: 'preset-bound-studio',
@@ -4915,7 +5155,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     const next = { current: withOwner({ id: 'user-1', mine: true }) }
     const { send } = await mountListening(withOwner(null), next)
-    const add = () => container.querySelector<HTMLButtonElement>('.pb-approval button')
+    const add = () => within(container).queryByRole<HTMLButtonElement>('button', { name: '승인 규칙 추가' })
     await act(async () => { fireEvent.click(powerButton()) })
     expect(add()?.disabled).toBe(false)
     await send(patchbayChanged())
@@ -5785,6 +6025,25 @@ describe('PatchbayRack DOM integration', () => {
       if (q('pb-mode-toggle')?.dataset.mode === 'view') await startEditing(container)
       await click(container.querySelector('.pb-approval summary')!)
     }
+
+    it('inspects the saved choices without turning an unsaved removal into a server change', async () => {
+      const first = withRules([rule])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await remove()
+      await click(control('저장된 승인 범위 보기'))
+      const scope = within(container).getByRole('group', { name: '저장된 승인 범위' })
+      const choose = async (name: string, value: string) => {
+        await act(async () => { fireEvent.change(within(scope).getByRole('combobox', { name }), { target: { value } }) })
+      }
+      await choose('승인 범위를 볼 Keeper', rule.keeper)
+      await choose('승인 범위를 볼 글의 출처', rule.writers[0]!)
+      expect(within(scope).getByText('코드 실행').parentElement?.textContent).toContain(first.patches[0]!.id)
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      await save()
+      expect(parseToml(wrote(transport)).outside_text).toEqual([])
+    })
 
     it('saves the replacement rule and cable together, never just the removal', async () => {
       const first = withRules([rule])
@@ -9440,6 +9699,25 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                           sentence: 'The check page failed at render.',
                         },
                       },
+                      // The reader may not read the Keeper that started this one.
+                      {
+                        id: 'run-withheld',
+                        check: 'page',
+                        keeper: 'b-2',
+                        task: 'task-8',
+                        runner: 'web-checker',
+                        artifacts: null,
+                        startedAt: 1700000050,
+                        timeoutSec: 600,
+                        status: {
+                          __typename: 'PatchbayCheckRunEnded',
+                          endedAt: 1700000080,
+                          ending: 'PASSED',
+                          failedSteps: [],
+                          progress: null,
+                          sentence: null,
+                        },
+                      },
                     ],
                   },
                 },
@@ -9758,6 +10036,14 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           progress: 'SHRUNK',
           sentence: 'The check page failed at render.',
         }],
+        ['run-withheld', {
+          kind: 'ended',
+          endedAt: 1700000080,
+          ending: 'PASSED',
+          failedSteps: [],
+          progress: null,
+          sentence: null,
+        }],
       ]])
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
     expect(res.value.patches[0]?.archetype).toBe('pipeline')
@@ -9975,6 +10261,33 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (missRes.ok) {
       expect(missRes.value.kind).toBe('keeper_not_found')
     }
+  })
+
+  it('round trips model seats through a draft read and refuses a reply that would lose their instructions', async () => {
+    const modelSeat = { order: 'research', instructions: 'Cite the source.\nExplain "why".', webTools: true,
+      maxOutputTokens: 1024, timeoutS: 4.5, minAnswered: null }
+    const member = { id: 'panelist', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'team', fusionMember: 'fact-check' }
+    const final = { ...member, id: 'combine', kind: 'FUSION_FINAL', fusionMember: null,
+      modelSeat: { ...modelSeat, order: null, minAnswered: 1 } }
+    const reply = (seat: typeof modelSeat | null) => new Response(JSON.stringify({ data: { patchbayDraft: {
+      __typename: 'PatchbayDraftView',
+      patch: {
+        id: 'local', name: 'Local', description: '', enabled: false,
+        authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
+        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
+        utilities: [{ ...member, modelSeat: seat }, final], outsideText: [], judges: [], walks: [], cables: [],
+      },
+    } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => reply(modelSeat)).mockImplementationOnce(async () => reply(null))
+    const view = (name: string) => defaultPatchbayTransport.viewDraft!('local', `[patch]\nname = "${name}"\n`, new AbortController().signal)
+    const result = await view('Local')
+    if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a draft with its model seats')
+    const { utilities } = parseToml(renderPatchToml(result.value.patch))
+    expect(utilities).toContainEqual({ id: 'panelist', kind: 'fusion_panel', preset: 'team', seat: 'fact-check',
+      order: 'research', instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
+    expect(utilities).toContainEqual({ id: 'combine', kind: 'fusion_final', preset: 'team', min_answered: 1,
+      instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
+    expect((await view('Incomplete')).ok).toBe(false)
   })
 
   it('fetches Query.patchbayDraft and decodes PatchbayDraftView, PatchValidationFailure, and unknown union fail-closed', async () => {

@@ -15,21 +15,15 @@ module Keeper_sandbox = Masc.Keeper_sandbox
 module Keeper_tool_filesystem_runtime = Masc.Keeper_tool_filesystem_runtime
 module Keeper_tool_descriptor = Masc.Keeper_tool_descriptor
 
-(* [Keeper_tool_filesystem_runtime.handle_read_file] (the bare
-   string-returning wrapper) was retired: it had zero production callers
-   ([keeper_tool_runtime.ml] calls [handle_read_file_with_outcome]
-   directly). This test-local shim reproduces its [.raw_output] projection
-   so the assertions below keep exercising the real production entry
-   point. The tests below exercise the byte budget and line windows, so the
-   handler gets a ceiling check that accepts every page; the fit to a ceiling
-   is tested on the pure window search at the end of this file. *)
+(* Only the window search tests below vary the output ceiling. Keep the
+   typed outcome for cases that check what the caller learns from a read. *)
+let read_execution ~turn_sandbox_factory ~config ~meta ~args =
+  Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+    ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory ~config ~meta ~args
+;;
+
 let handle_read_file ~turn_sandbox_factory ~config ~meta ~args =
-  (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
-     ~turn_sandbox_factory
-     ~config
-     ~meta
-     ~args)
-    .raw_output
+  (read_execution ~turn_sandbox_factory ~config ~meta ~args).raw_output
 ;;
 
 let temp_dir () =
@@ -183,8 +177,7 @@ let read ~config ~meta args =
 
 (* Six Read calls from one model response used to race to create the
    Keeper's container. A new turn gets a new factory, but the same guest. *)
-let test_parallel_read_across_turns () =
-  if not (Env_config_core.real_docker_allowed_under_test ()) then Alcotest.skip ();
+let parallel_read_across_turns () =
   setup @@ fun ~config ~meta ~playground ->
   let module Docker = Masc.Keeper_sandbox_runtime in
   let module Factory = Masc.Keeper_sandbox_factory in
@@ -196,6 +189,7 @@ let test_parallel_read_across_turns () =
     | Error detail -> Alcotest.fail detail
   in
   let batch_width = 6 in
+  let mounted path = Filename.concat (Keeper_sandbox.container_root meta.name) path in
   let turn version =
     Eio.Switch.run @@ fun sw ->
     let factory = Factory.create ~config ~meta () in
@@ -203,7 +197,7 @@ let test_parallel_read_across_turns () =
     let read path =
       let args = Keeper_tool_descriptor.translate_input ~public:"Read"
         (`Assoc ["file_path", `String path]) in
-      handle_read_file ~turn_sandbox_factory:(Some factory) ~config ~meta ~args
+      read_execution ~turn_sandbox_factory:(Some factory) ~config ~meta ~args
     in
     let start, release = Eio.Promise.create () in
     let pending = List.init batch_width (fun i ->
@@ -217,14 +211,30 @@ let test_parallel_read_across_turns () =
     in
     Eio.Promise.resolve release ();
     List.iter (fun (path, expected, job) ->
-      let raw = Eio.Promise.await_exn job in
+      let execution = Eio.Promise.await_exn job in
+      let raw = execution.Masc.Keeper_tool_execution.raw_output in
+      (match execution.disposition with
+       | Tool_result.Completed () -> ()
+       | Tool_result.Failed _ | Tool_result.Deferred () ->
+           Alcotest.failf "%s read did not complete for %s: %s" version path raw);
       if not (parse_ok raw) then Alcotest.failf "%s %s: %s" version path raw;
       Alcotest.(check (option string)) path (Some expected) (parse_string "content" raw);
-      let visible = Filename.concat (Keeper_sandbox.container_root meta.name) path in
-      Alcotest.(check (option string)) "mounted path" (Some visible) (parse_string "path" raw))
+      Alcotest.(check (option string)) "mounted path" (Some (mounted path)) (parse_string "path" raw))
       pending;
-    Alcotest.(check bool) "a missing file cannot reuse another answer" false
-      (parse_ok (read "repos/masc/absent.txt"));
+    let absent = "repos/masc/absent.txt" in
+    let refused = read absent in
+    (match refused.disposition with
+     | Tool_result.Failed Tool_result.Policy_rejection -> ()
+     | Tool_result.Failed _ | Tool_result.Completed () | Tool_result.Deferred () ->
+         Alcotest.failf "%s expected a missing-file refusal: %s" version refused.raw_output);
+    let failure = parse refused.raw_output in
+    Alcotest.(check bool) "explicit refusal" false (failure |> Json.member "ok" |> Json.to_bool);
+    Alcotest.(check string) "missing input" absent
+      (failure |> Json.member "input_file_path" |> Json.to_string);
+    Alcotest.(check string) "missing mounted path" (mounted absent)
+      (failure |> Json.member "path" |> Json.to_string);
+    Alcotest.(check bool) "no other file's content" false
+      (List.mem_assoc "content" (Json.to_assoc failure));
     match inventory () with
     | [ { id; running = Some true; _ } ] when id <> "" -> id
     | rows -> Alcotest.failf "%s expected one running container, found %d" version (List.length rows)
@@ -235,6 +245,26 @@ let test_parallel_read_across_turns () =
     let next = turn "warm" in
     Alcotest.(check string) "next turn adopted the same Docker ID" first next);
   Alcotest.(check bool) "fixture left no guest" true (inventory () = [])
+;;
+
+let test_parallel_read_across_turns () =
+  if not (Env_config_core.real_docker_allowed_under_test ()) then Alcotest.skip ();
+  parallel_read_across_turns ()
+;;
+
+(* Repeat the reported workload. Each trial gets its own workspace and a
+   separate verdict so a failing start cannot hide the later ones. *)
+let run_docker_read_series program =
+  if not (Env_config_core.real_docker_allowed_under_test ())
+     || Option.is_some (Env_config_core.fake_docker_path_opt ()) then
+    failwith "The cold read series requires the live Docker test fixture";
+  let starts = 20 in
+  let trials =
+    List.init starts (fun i ->
+      let name = Printf.sprintf "fresh guest %d, six cold and six next-turn Reads" (i + 1) in
+      Alcotest.test_case name `Slow parallel_read_across_turns)
+  in
+  Alcotest.run ~argv:[| program |] "keeper_docker_read_series" [ "cold-start", trials ]
 ;;
 
 (* The live regression, end to end through the descriptor wire contract: a
@@ -996,8 +1026,8 @@ let test_read_result_fits_the_ceiling_it_is_given () =
   Alcotest.(check bool) "next_offset is set" true (Option.is_some (parse_int "next_offset" raw))
 ;;
 
-let () =
-  Alcotest.run
+let run_window_tests argv =
+  Alcotest.run ~argv
     "keeper_tool_read_window"
     [ ( "read-line-window"
       , [ Alcotest.test_case "schema integer coordinates survive lowering" `Quick
@@ -1088,4 +1118,10 @@ let () =
             test_read_result_fits_the_ceiling_it_is_given
         ] )
     ]
+;;
+
+let () =
+  match Sys.argv with
+  | [| program; "--docker-read-series" |] -> run_docker_read_series program
+  | argv -> run_window_tests argv
 ;;

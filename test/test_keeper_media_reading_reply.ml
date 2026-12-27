@@ -60,6 +60,11 @@ type fixture = {
   captured : Original.t; prepared : Request.t;
 }
 
+let blob_path fixture (reference : Output.artifact_ref) =
+  let hex = Agent_core_sha256.to_hex reference.sha256 in
+  Filename.concat (Blob.root_dir fixture.blob)
+    (Filename.concat (String.sub hex 0 2) hex)
+
 let with_fixture f =
   let dir = Unix.realpath (Filename.temp_dir "media-reply-" "") in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
@@ -211,8 +216,7 @@ let test_missing_corrupt_and_wrong_length () =
     let pending = dispatched fixture and value = reply (sdk ()) in
     let stored = owned (Owner.retain_reply ~store:fixture.store ~expected:pending ~reply:value) |> published in
     let artifact = reply_ref stored in
-    let path = Filename.concat (Blob.root_dir fixture.blob)
-        (Filename.concat (String.sub artifact.sha256 0 2) artifact.sha256) in
+    let path = blob_path fixture artifact in
     if corrupt then save path "changed response" else Unix.unlink path;
     rejects "linked response integrity failure is not absence" (Owner.load_reply ~store:fixture.store stored);
     let no_write _ ~bytes:_ ~mime:_ = fail "linked damaged response was silently rewritten" in
@@ -283,9 +287,9 @@ let test_opaque_reply_gc () =
   let fetch sha256 = get Blob.fetch_error_to_string (Blob.fetch fixture.blob ~sha256) in
   check (option string) "untrusted nested artifact does not pin another blob" None (fetch dead.sha256);
   check (option string) "untrusted Stored-shaped JSON does not pin other media" None
-    (fetch (Agent_core_sha256.to_hex dead_media.sha256));
+    (fetch dead_media.sha256);
   check bool "original official source remains live" true
-    (Option.is_some (fetch (Agent_core_sha256.to_hex fixture.input.sha256)));
+    (Option.is_some (fetch fixture.input.sha256));
   check string "real GC leaves complete opaque response readable" (Reply.reply_bytes value)
     (Reply.reply_bytes (retained_reply fixture stored));
   check bool "real GC retains complete transport evidence without traversing its text" true
@@ -412,8 +416,8 @@ let test_transport_after_reply_and_no_send () =
         ~observation:(Remote.Execution_unavailable Request_not_sent));
     let bytes=Transport.bytes (strings (Transport.capture observation)) in
     check string "ordinary opaque JSON" "application/json" (Option.get (Owner.transport_artifact recorded)).mime;
-    check string "stored complete bytes" bytes (read (Filename.concat (Blob.root_dir fixture.blob)
-      (let a=Option.get (Owner.transport_artifact recorded) in Filename.concat (String.sub a.sha256 0 2) a.sha256))));
+    check string "stored complete bytes" bytes
+      (read (blob_path fixture (Option.get (Owner.transport_artifact recorded)))));
   with_fixture (fun fixture ->
     let initial=captured fixture in
     let no_write _ ~bytes:_ ~mime:_=fail "precondition reached blob writer" in
@@ -462,7 +466,7 @@ let test_transport_publication_and_integrity () =
     let observation=Remote.Execution_unavailable (Remote.Transport_unavailable Acceptance_not_read) in
     let recorded=owned (Owner.retain_transport ~store:fixture.store ~expected:pending ~observation) |> published in
     let artifact=Option.get (Owner.transport_artifact recorded) in
-    let path=Filename.concat (Blob.root_dir fixture.blob) (Filename.concat (String.sub artifact.sha256 0 2) artifact.sha256) in
+    let path=blob_path fixture artifact in
     if corrupt then save path "changed" else Unix.unlink path;
     rejects "linked missing or corrupt receipt is an error" (Owner.load_transport ~store:fixture.store recorded);
     let no_blob _ ~bytes:_ ~mime:_=fail "damaged receipt repaired without evidence" in

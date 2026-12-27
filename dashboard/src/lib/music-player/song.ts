@@ -1,6 +1,18 @@
 // A MIDI file as the audio thread plays it: messages at frames.
 import { musicRules } from '../../../../tools/music-rules/music-rules.mjs'
+import type { BackingPath } from './backing'
 import type { Clock, Message, Meter, Smf, Tempo } from './smf'
+
+/** The timeline advances by at most one source frame per output frame. */
+export const FULL_SPEED = 100
+
+export interface Practice {
+  /** In percent. The sign of the change follows the target. */
+  readonly target: number
+  readonly step: number
+  /** Complete passes before each change of speed. */
+  readonly repetitions: number
+}
 
 /** Channel messages in the order of their frames. */
 export interface Line {
@@ -20,6 +32,8 @@ export interface Song {
   readonly repeat: { readonly from: number; readonly upto: number } | null
   /** In percent. */
   readonly speed: number
+  readonly practice?: Practice
+  readonly backing?: BackingPath
 }
 
 export interface TickRange {
@@ -32,6 +46,9 @@ export interface Wish {
   readonly repeat: TickRange | null
   /** In percent of what the file says. */
   readonly speed: number
+  readonly practice?: Practice
+  /** Ignore tempo changes and play every quarter at this BPM. */
+  readonly fixedBpm?: number
   readonly metronome: boolean
   /** A bar of clicks before the song begins. */
   readonly countIn: boolean
@@ -45,6 +62,9 @@ export interface Instrument {
 export const MESSAGE = 4
 const HALF_A_MILLION = 500_000
 const MICROSECONDS = 1_000_000
+const MIN_BPM = 10
+const MAX_BPM = 300
+const MAX_PERCENT = 300
 const COMMON_TIME: Meter = { tick: 0, numerator: 4, denominator: 4 }
 
 /** A stretch of the song in which ticks are equally long. */
@@ -102,6 +122,34 @@ export class TempoMap {
   }
 }
 
+/** A change of basis requires converting the position back to a tick. */
+export interface FrameBasis {
+  readonly rate: number
+  readonly fixedBpm?: number
+}
+
+/**
+ * For faster playback, place the MIDI messages closer together on the frame
+ * line. The synthesizer still runs at the device rate and the proved timeline
+ * still advances by at most one frame. Fixed BPM replaces only this map.
+ */
+export function playbackTiming(smf: Smf, rate: number, wish: Wish) {
+  const { fixedBpm, speed, practice } = wish
+  if (fixedBpm !== undefined) {
+    if (smf.clock.kind !== 'quarter') throw new Error('초 단위 MIDI에서는 BPM을 고정할 수 없습니다.')
+    if (!Number.isInteger(fixedBpm) || fixedBpm < MIN_BPM || fixedBpm > MAX_BPM || speed !== FULL_SPEED || practice) {
+      throw new Error('고정 BPM은 10~300의 정수로 입력하고 다른 속도 설정과 따로 쓰세요.')
+    }
+    const tempos = [{ tick: 0, quarter: 60 * MICROSECONDS / fixedBpm }]
+    return { basis: { rate, fixedBpm }, map: new TempoMap(smf.clock, tempos, rate), speed: FULL_SPEED }
+  }
+  if (!Number.isInteger(speed) || speed < 1 || speed > MAX_PERCENT || (practice && speed > FULL_SPEED)) {
+    throw new Error('재생 빠르기는 1~300%, 단계별 연습은 1~100%의 정수로 입력하세요.')
+  }
+  const basis = { rate: speed > FULL_SPEED ? rate * FULL_SPEED / speed : rate }
+  return { basis, map: new TempoMap(smf.clock, smf.tempos, basis.rate), speed: Math.min(FULL_SPEED, speed) }
+}
+
 interface Event {
   readonly at: number
   readonly port: number
@@ -132,6 +180,17 @@ const DRUMS = 9
 /** General MIDI Level 2 has the click of a metronome on this key of a drum kit. */
 const CLICK = 33
 const LOUDEST = 127
+
+// Both the SMF port event and a Line carry a single byte. After the last
+// port, use a gap in the file instead of wrapping onto somebody's drums.
+function clickPort(messages: readonly Message[]): number {
+  const ports = new Set(messages.map(message => message.port))
+  const last = 0xff
+  const next = Math.max(0, ...ports) + 1
+  if (next <= last) return next
+  for (let port = 0; port <= last; port++) if (!ports.has(port)) return port
+  throw new Error('메트로놈과 준비 박을 위한 빈 MIDI 포트가 없습니다.')
+}
 
 /** Clicks have a port of their own, so that they do not change what the song has set. */
 function click(port: number, at: number, length: number): Event[] {
@@ -175,16 +234,34 @@ function countIn(smf: Smf, map: TempoMap, port: number, tick: number): Line {
   const length = beat * map.lengthOfTick(tick)
   const since = ((tick - meter.tick) % beat) / beat
   const beats = since > 0 ? meter.numerator - 1 + since : meter.numerator
-  const clicks = Array.from({ length: meter.numerator }, (_, count) => click(port, Math.round(count * length), length)).flat()
-  return { ...lineOf(clicks, 0), end: Math.round(beats * length) }
+  const end = Math.round(beats * length)
+  if (end === 0) return NOTHING
+  const clicks = Array.from({ length: meter.numerator }, (_, count) => {
+    const at = Math.round(count * length)
+    const until = Math.min(end, Math.round((count + 1) * length))
+    // The last beat can be partial. Both click events must precede the
+    // song, so omit a click when there is no separate frame for release.
+    return until - at < 2 ? [] : click(port, at, until - at)
+  }).flat()
+  return lineOf(clicks, end)
 }
 
 const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
 
 /** `tick` is where the song begins, which matters to the bar that is counted before. */
 export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: number): Song {
+  const { practice, speed } = wish
+  const percent = (n: number) => Number.isInteger(n) && n > 0 && n <= FULL_SPEED
+  if (!percent(speed)) throw new Error('재생 빠르기는 1~100% 사이의 정수로 입력하세요.')
+  if (practice) {
+    if (!wish.repeat || wish.repeat.startTick >= wish.repeat.endTick) throw new Error('연습할 구간을 고르세요.')
+    if (!percent(practice.target) || !percent(practice.step) || practice.target === speed
+      || !Number.isSafeInteger(practice.repetitions) || practice.repetitions < 1) {
+      throw new Error('연습 시작과 목표 빠르기, 변화 폭, 반복 횟수를 확인하세요.')
+    }
+  }
   const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
-  const port = smf.messages.reduce((most, message) => Math.max(most, message.port), 0) + 1
+  const port = wish.metronome || wish.countIn ? clickPort(smf.messages) : 0
   const clicks = wish.metronome ? metronome(smf, map, port) : []
   const line = lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end))
   const from = wish.repeat && map.frameAt(wish.repeat.startTick)
@@ -194,7 +271,8 @@ export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: nu
     countIn: wish.countIn ? countIn(smf, map, port, tick) : NOTHING,
     // A tick can be shorter than a frame.
     repeat: wish.repeat && from !== null ? { from, upto: Math.max(from + 1, map.frameAt(wish.repeat.endTick)) } : null,
-    speed: wish.speed,
+    speed,
+    ...(practice && { practice }),
   }
 }
 

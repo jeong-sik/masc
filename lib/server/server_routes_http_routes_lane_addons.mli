@@ -89,12 +89,13 @@ val query_fields : Httpun.Request.t -> (string * string) list
 
 val package_catalog_payload : Mcp_server.server_state -> (string * string) list ->
   (Yojson.Safe.t, string) result
-val package_preview_payload : Mcp_server.server_state -> (string * string) list ->
-  (Yojson.Safe.t, string) result
+val package_preview_payload : access:Lane_addon_sources.access ->
+  Mcp_server.server_state -> (string * string) list -> (Yojson.Safe.t, string) result
 (** Shared H1/H2 payloads. The transport applies its read-auth gate before
     calling these filesystem readers. The catalog asks the engine about each
     container package's pinned image only for [images=check]; with no
-    parameter its rows carry no [image] field. *)
+    parameter its rows carry no [image] field. The preview opens only what
+    [access] may name ({!Lane_addon_manifest.resolve_for_preview}). *)
 
 val live_workspace_precondition :
   config:Workspace.config -> (string * string) list ->
@@ -106,13 +107,14 @@ val live_workspace_precondition :
     case. *)
 
 val asks_payload :
-  config:Workspace.config -> include_resolved:bool -> (Yojson.Safe.t, string) result
-(** [GET /api/v1/lane-addons/asks]: every installation's questions, by
-    declaration id and then in the order asked, with the Keeper question and
-    resolution wire form. Only open questions unless [include_resolved].
-    [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],
-    with the [detail] why the answer goes to the package alone when [called] is
-    false. *)
+  config:Workspace.config -> reader:Lane_addon_visibility.reader -> include_resolved:bool ->
+  (Yojson.Safe.t, string) result
+(** [GET /api/v1/lane-addons/asks]: the questions of the installations that
+    [reader] reads, by declaration id and then in the order asked, with the
+    Keeper question and resolution wire form. Only open questions unless
+    [include_resolved]. [keeper] is null, or the Keeper the package asks for:
+    [{"name", "called"}], with the [detail] why the answer goes to the package
+    alone when [called] is false. *)
 
 val handle_asks : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** The list route after its read gate. It takes [include_resolved] and the

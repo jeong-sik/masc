@@ -163,16 +163,10 @@ let reverse_link uri (line : rendered_line) =
         line.spans;
   }
 
-let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true) ?(scroll = 0)
-    ?selected_link ?embeds raw =
+let draw_lines grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true)
+    ?(scroll = 0) lines =
   if Rect.is_empty rect then 0
   else
-    let lines = render_lines ~theme ~width:rect.w ~osc8 ?embeds raw in
-    let lines =
-      match selected_link with
-      | Some uri -> List.map (reverse_link uri) lines
-      | None -> lines
-    in
     let total = List.length lines in
     let max_start = Int.max 0 (total - rect.h) in
     let start = Int.max 0 (Int.min max_start scroll) in
@@ -194,3 +188,15 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true) ?(scroll = 0)
       paint 0 (List.drop start lines)
     end;
     total
+
+let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(osc8 = true) ?(scroll = 0)
+    ?selected_link ?embeds raw =
+  if Rect.is_empty rect then 0
+  else
+    let lines = render_lines ~theme ~width:rect.w ~osc8 ?embeds raw in
+    let lines =
+      match selected_link with
+      | Some uri -> List.map (reverse_link uri) lines
+      | None -> lines
+    in
+    draw_lines grid ~rect ~theme ~osc8 ~scroll lines

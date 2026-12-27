@@ -242,6 +242,17 @@ let test_a_second_run_changes_nothing () =
     check string "and leaves the bytes as the first wrote them" first (read path))
 ;;
 
+let test_inline_table_spelling_stays_prompt_text () =
+  with_config runtime_base (fun path ->
+    let key = "autonomous.wake_prompt" in
+    let value = {|{ "/amount" = { gte = 50000 } }|} in
+    let change = parsed ~key ~value in
+    check bool "saved the prompt" true (applied path [change]);
+    check (option string) "a prompt that looks like TOML is still text" (Some value)
+      (Keeper_toml_loader.toml_string_opt (doc_of path) key);
+    check bool "the same prompt needs no further edit" false (applied path [change]))
+;;
+
 let test_existing_values_keep_their_trailing_comments () =
   let contents =
     runtime_base
@@ -502,6 +513,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "shutdown.force_timeout_sec", "10.1234567"
         ; "turn.checkpoint_save_min_interval_sec", "30.1234567"
         ; "approval.wait_sec", "60.1234567"
+        ; "approval.late_window_sec", "8.24681012"
         ; "workspace_cleanup.interval_sec", "3600.1234567"
         ; "workspace_cleanup.builds_retention_sec", "1800.1234567"
         ; "workspace_cleanup.remote_retention_sec", "2400.1234567"
@@ -625,6 +637,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "checkpoint save interval" 30.1234567
         File_setting.(read checkpoint_save_min_interval_sec);
       exact "approval wait" 60.1234567 File_setting.(read approval_wait_sec);
+      exact "late approval window" 8.24681012 File_setting.(read approval_late_window_sec);
       exact "cleanup interval" 3600.1234567 File_setting.(read cleanup_interval_sec);
       exact "build folder age" 1800.1234567
         File_setting.(read cleanup_builds_retention_sec);
@@ -681,6 +694,8 @@ let () =
         ; test_case "an existing key is replaced and comments stay" `Quick
             test_an_existing_key_is_replaced_and_comments_stay
         ; test_case "a second run changes nothing" `Quick test_a_second_run_changes_nothing
+        ; test_case "inline table spelling stays prompt text" `Quick
+            test_inline_table_spelling_stays_prompt_text
         ; test_case "existing values keep their trailing comments" `Quick
             test_existing_values_keep_their_trailing_comments
         ; test_case "modified non-bool values keep their trailing comments" `Quick

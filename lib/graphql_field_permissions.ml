@@ -87,6 +87,10 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
+  (* A plan can only be reached through taskInspection. Its body also
+     requires the permission that reads it through masc_run_get. *)
+  ; ("TaskInspectionBacklog", "runPlan", Holds Masc_domain.CanBroadcast)
+  ; ("TaskInspectionArchive", "runPlan", Holds Masc_domain.CanBroadcast)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
   ; ("Query", "hostDisk", Holds Masc_domain.CanReadState)
@@ -137,7 +141,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "sandboxes", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperCleanup", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperSandbox", Holds Masc_domain.CanReadState)
-  ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
+  (* Whoever may read state may list the Keepers. What a row says of a Keeper
+     its reader may not read is cut in [Keeper_roster_row.row_for_reader]. *)
+  ; ("Query", "keepers", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
   ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)

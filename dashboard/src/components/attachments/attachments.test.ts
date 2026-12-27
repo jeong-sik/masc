@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeAttachmentRef,
   dedupeAttachments,
+  toAttachmentWirePayload,
   uploadAttachment,
   type AttachmentRef,
 } from '../../api/attachments'
@@ -27,8 +28,10 @@ import {
   YoutubeEmbedCard,
   ATTACHMENT_INPUT_ACCEPT,
   documentFormatBadge,
+  formatAttachmentBytes,
   readyAttachmentsOf,
   resolveAttachmentMimeType,
+  uploadedItem,
   validateAttachmentFile,
   type ComposerAttachmentItem,
 } from './index'
@@ -249,6 +252,30 @@ describe('attachment validation & boundary decoders', () => {
 })
 
 describe('<AttachmentComposer>', () => {
+  it.each([undefined, 0, 4096])('restores a queued file with size %s without uploading it again', (bytes) => {
+    const ref = decodeAttachmentRef({ ...makeAttachmentRef(), bytes })
+    if (!ref) throw new Error('Expected a stored attachment')
+    const item = uploadedItem(ref)
+    const upload = vi.fn()
+    let items: readonly ComposerAttachmentItem[] = [item]
+    const change = (update: (prev: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[]) => {
+      items = update(items)
+    }
+    const view = render(html`<${AttachmentComposer} items=${items} onChange=${change} uploadImpl=${upload} />`)
+    const sent = readyAttachmentsOf(items).map(toAttachmentWirePayload)
+    expect(sent).toMatchObject([{ attachment_id: ATT_ID_A }])
+    if (bytes === undefined || bytes === 0) {
+      expect(formatAttachmentBytes(item.bytes)).toBeNull()
+      expect(sent[0]).not.toHaveProperty('bytes')
+    } else {
+      expect(item.bytes).toBe(bytes)
+      expect(sent[0]).toHaveProperty('bytes', bytes)
+    }
+    fireEvent.click(within(view.getByTestId('attachment-chip')).getByRole('button'))
+    expect(readyAttachmentsOf(items)).toEqual([])
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   function Harness({
     uploadImpl,
     onError,
@@ -1023,26 +1050,36 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(iframe?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
   })
 
-  it('uses range-backed players, defers waveform bytes and unloads the inline and enlarged players together', async () => {
+  it.each(['known', 'unknown'] as const)('plays ranges with %s attachment sizes, defers waveform reads and unloads both players', async size => {
     authSession.value = makeSignedInSession()
     vi.stubGlobal('IntersectionObserver', undefined)
     const reset = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
     const original: { id: string; range: string | null; bytes: number }[] = []
     const session = currentSessionEpoch()
-    const sound = makeAttachmentRef({ kind: 'audio', mime_type: 'audio/wav', filename: 'speech.wav' })
+    // A chat row can omit the length even when the server has the full file.
+    const soundBytes = 4096
+    const videoBytes = 120_000
+    const sound = makeAttachmentRef({ kind: 'audio', mime_type: 'audio/wav', filename: 'speech.wav',
+      bytes: size === 'known' ? soundBytes : null })
     const video = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, sha256: ATT_SHA_B, url: ATT_URL_B,
-      kind: 'video', mime_type: 'video/mp4', filename: 'meeting.mp4' })
+      kind: 'video', mime_type: 'video/mp4', filename: 'meeting.mp4', bytes: size === 'known' ? videoBytes : null })
+    const stored = new Map([
+      [sound.url, { item: sound, total: soundBytes }],
+      [video.url, { item: video, total: videoBytes }],
+    ])
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (request, init) => {
       const url = new URL(String(request), location.origin)
       if (url.searchParams.has('max_px')) return new Response(null, { status: 404 })
-      const item = url.pathname === sound.url ? sound : video
+      const file = stored.get(url.pathname)
+      if (!file) throw new Error('Unexpected attachment path')
+      const { item, total } = file
       const range = new Headers(init?.headers).get('range')
-      const bytes = range ? 1 : item.bytes
+      const bytes = range ? 1 : total
       original.push({ id: item.id, range, bytes })
       return new Response(new Uint8Array(bytes), {
         status: range ? 206 : 200, headers: {
-          'Content-Type': item.mime_type, ...(range ? { 'Content-Range': `bytes 0-0/${item.bytes}` } : {}),
+          'Content-Type': item.mime_type, ...(range ? { 'Content-Range': `bytes 0-0/${total}` } : {}),
         },
       })
     }))
@@ -1056,7 +1093,10 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       expect(original).toHaveLength(2)
       expect(original).toEqual(expect.arrayContaining([sound, video].map(item => ({ id: item.id, range: 'bytes=0-0', bytes: 1 }))))
       fireEvent.click(waveform)
-      await waitFor(() => expect(original.at(-1)).toEqual({ id: sound.id, range: null, bytes: sound.bytes }))
+      await waitFor(() => expect(original.filter(row => row.id === sound.id)).toEqual([
+        { id: sound.id, range: 'bytes=0-0', bytes: 1 },
+        { id: sound.id, range: null, bytes: soundBytes },
+      ]))
       fireEvent.click(zoom)
       const modal = (await lightboxDialog()).querySelector('video')!
       expect(modal.src).toBe(inline.src)

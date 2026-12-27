@@ -306,6 +306,28 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             self.assertTrue((workspace / '.masc/config').is_dir())
             self.assertFalse((root / 'config/masc/default-base-path').exists())
 
+    def test_setup_runs_nothing_that_lies_in_the_shared_temporary_folder(self):
+        # The commands of a Codex Keeper with every built-in tool write there,
+        # and Python takes a module it imports from the folder of the script
+        # first.
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-setup-import-') as tmp:
+            root = Path(tmp).resolve()
+            base = root / 'workspace'
+            base.mkdir()
+            shared = root / 'shared'
+            shared.mkdir()
+            ran = root / 'ran'
+            (shared / 'json.py').write_text(f'open({str(ran)!r}, "w").close()\nraise SystemExit(9)\n')
+            env = {'PATH': str(Path(sys.executable).parent) + ':/usr/bin:/bin', 'HOME': tmp,
+                   'TMPDIR': str(shared), 'XDG_CONFIG_HOME': str(root / 'config')}
+            result = subprocess.run(
+                [BINARY, 'setup', '--connect', 'no-such-service', '--base-path', str(base), '--port', '1'],
+                env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            self.assertFalse(ran.exists(), result.stdout + result.stderr)
+            # The answer of the script itself, which starts with its imports.
+            self.assertIn('runtime setup failed: ', result.stderr)
+
     def test_scripted_setup_stops_before_initializing_a_workspace_whose_config_no_boot_decodes(self):
         # A config.json with the keys the account settings had before is
         # refused by boot. Setup stops on it too, in the words of the boot,

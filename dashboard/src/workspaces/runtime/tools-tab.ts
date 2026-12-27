@@ -351,8 +351,7 @@ interface SkillSummaryItem {
 }
 
 interface SkillsApiPayload {
-  readonly state: string
-  readonly snapshot?: {
+  readonly snapshot: {
     readonly snapshot_revision: string
     readonly skills: readonly SkillSummaryItem[]
     readonly rejections: readonly SkillRejectionRow[]
@@ -449,7 +448,6 @@ function mapSkillsCatalogData(
         }
       }
       return ok({
-        state: 'ready',
         snapshot: {
           snapshot_revision: data.snapshotRevision,
           skills,
@@ -458,23 +456,29 @@ function mapSkillsCatalogData(
       })
     }
     case 'SkillCatalogUnready': {
-      let state: string
       switch (data.state) {
         case 'INVALID_WORKSPACE':
-          state = 'invalid_workspace'
-          break
+          return err({
+            kind: 'server',
+            status: 200,
+            code: 'skill_catalog_unready',
+            message: '서버의 작업 폴더가 올바르지 않아 스킬을 읽을 수 없습니다.',
+            retryable: false,
+          })
         case 'NOT_REGISTERED':
-          state = 'not_registered'
-          break
         case 'UNINITIALIZED':
-          state = 'uninitialized'
-          break
+          return err({
+            kind: 'server',
+            status: 200,
+            code: 'skill_catalog_unready',
+            message: '서버가 스킬 목록을 아직 만들지 않았습니다. runtime.toml을 읽은 뒤에 만듭니다.',
+            retryable: true,
+          })
         default: {
           const _: '%future added value' = data.state
           return err(decodeFailed(`알 수 없는 SkillCatalogUnreadyState 값: ${String(_)}`, 'invalid_skills_catalog'))
         }
       }
-      return ok({ state })
     }
     default: {
       const _: '%other' = data.__typename
@@ -942,14 +946,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     // The list then names another text of this Skill. A save on top of that one would replace it unread.
     if (save.status === 'saved_but_unpublished') return
     if (refreshed.kind === 'value') {
-      const updated = refreshed.data.snapshot?.skills?.find((item) => skillKey(item) === savedKey)
+      const updated = refreshed.data.snapshot.skills.find((item) => skillKey(item) === savedKey)
       if (updated) {
         setSelectedSkill((cur) => (skillKey(cur) === savedKey ? updated : cur))
       }
     }
   }
 
-  const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
+  const skillsList = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : []
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
 
@@ -1226,11 +1230,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         >
           <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
             <div className="wka-h">
-              <h3>스킬 목록 (${skillsList.length})</h3>
+              <h3>스킬 목록${skillsObs.kind === 'value' ? ` (${skillsList.length})` : ''}</h3>
               <${RefreshButton} onRefresh=${refreshSkills} />
             </div>
             ${skillsObs.kind === 'value' && html`
-              <${SkillRejections} rows=${skillsObs.data.snapshot?.rejections ?? []} />
+              <${SkillRejections} rows=${skillsObs.data.snapshot.rejections} />
             `}
             ${skillsObs.kind === 'failed'
               ? html`<div className="ap-error" role="alert">스킬 목록 조회 실패: ${skillsObs.error.message}</div>`

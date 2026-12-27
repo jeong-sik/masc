@@ -124,7 +124,7 @@ let read_authority fields =
   match List.mem_assoc "visibility" fields, List.mem_assoc "source_access" fields with
   | false, false -> Error Read_authority_absent
   | true, true | true, false | false, true ->
-      (match Lane_addon_visibility.visibility_of_fields fields with
+      (match Lane_addon_visibility.effective_visibility fields with
        | Error _ -> Error Visibility_invalid
        | Ok visibility ->
            (match List.assoc_opt "source_access" fields with

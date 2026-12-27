@@ -21,7 +21,7 @@ import type {
   KeeperExactAttemptState,
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
-import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import { goalPhaseSemanticTone, type CanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { GOAL_PHASE_COPY } from '../../lib/copy'
 import type { LaneAddonAskRow } from '../runtime/types'
 import type { AwaitingGoal } from './inbox-goals'
@@ -228,24 +228,7 @@ export async function callMcpToolViaCore(
 
 export type GoalResumablePhase = 'Executing' | 'Verifying' | 'Awaiting_confirmation'
 
-export type GoalPhase =
-  | 'Executing'
-  | 'Verifying'
-  | 'Awaiting_confirmation'
-  | 'Blocked'
-  | 'Paused'
-  | 'Completed'
-  | 'Dropped'
-
-export const GOAL_PHASES: readonly GoalPhase[] = [
-  'Executing',
-  'Verifying',
-  'Awaiting_confirmation',
-  'Blocked',
-  'Paused',
-  'Completed',
-  'Dropped',
-] as const
+export type GoalPhase = CanonicalGoalPhase
 
 export type GoalAction =
   | 'request_complete'
@@ -576,6 +559,12 @@ export interface TaskItem {
   readonly id: string
   readonly title: string
   readonly description: string | null
+  /** What the author requested when creating this task. A submission's
+   * evidence and the reviewer's verdict are separate records. */
+  readonly criteria:
+    | { readonly kind: 'read'; readonly completion: readonly string[]; readonly evidence: readonly string[] }
+    | { readonly kind: 'unreadable' }
+    | null
   readonly priority: number
   readonly status: TaskStatus
   readonly assignee: string | null

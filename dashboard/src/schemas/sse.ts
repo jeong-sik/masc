@@ -93,6 +93,10 @@ function occurrenceOf(
   return { streamKey: streamKeyOf(fields, kind), toolCallId: optionalText(fields, providerId, kind) }
 }
 
+function optionalStreamKey(fields: Fields, kind: string): { readonly streamKey?: string } {
+  return 'toolStreamScope' in fields || 'toolCallBlockIndex' in fields ? { streamKey: streamKeyOf(fields, kind) } : {}
+}
+
 function nativeOccurrenceOf(value: Fields, kind: string) {
   return { ...occurrenceOf(value, 'toolCallId', kind), toolCallName: optionalText(value, 'toolCallName', kind) }
 }
@@ -218,6 +222,7 @@ function decodeCustomEvent(name: string, value: Fields): KeeperChatStreamEvent |
       return {
         type: name,
         approvalId: text(value, 'approval_id', name),
+        ...optionalStreamKey(value, name),
         toolCallId: optionalText(value, 'tool_call_id', name),
         toolName: text(value, 'tool_call_name', name),
         args: optionalText(value, 'args', name),
@@ -234,10 +239,16 @@ function decodeCustomEvent(name: string, value: Fields): KeeperChatStreamEvent |
     case 'masc.KEEPER_ATTACHMENT': {
       const attachment = decodeAttachmentRef(value)
       if (attachment === null) throw new Error(`${name}: 이 작업공간에 있는 첨부가 아닙니다.`)
+      const role = word(value, 'role', ['user', 'assistant', 'tool'], name)
+      const position = optionalStreamKey(value, name)
+      if (role !== 'tool' && position.streamKey !== undefined) {
+        throw new Error(`${name}: 도구가 만든 첨부에만 실행 위치를 지정할 수 있습니다.`)
+      }
       return {
         type: name,
         attachment,
-        role: word(value, 'role', ['user', 'assistant', 'tool'], name),
+        role,
+        ...position,
         toolCallId: optionalText(value, 'tool_call_id', name),
         response: value.response === undefined ? undefined : responseOf(value.response, name),
       }

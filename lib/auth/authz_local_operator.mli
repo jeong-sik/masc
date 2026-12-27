@@ -136,8 +136,8 @@ type mcp_client =
 
 val mcp_client_of_string : string -> mcp_client option
 
-(** The name of a PAT that [masc mcp-config] issues for a client:
-    [mcp-config <client>]. The lists of tokens show it. *)
+(** The name of a PAT that [masc mcp-config] issues for a client when no
+    [--name] was given: [mcp-config <client>]. The lists of tokens show it. *)
 val mcp_pat_name : mcp_client -> Authz_name.t
 
 (** Canonical JSON request body for [POST /api/v1/auth/pats] carrying [name],

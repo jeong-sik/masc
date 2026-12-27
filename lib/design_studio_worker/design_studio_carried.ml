@@ -3,7 +3,7 @@ module Shape = Argument_shape
 
 open Result.Syntax
 
-type t = { story : string list; lost : Loss.t list; files : (string * string) list }
+type t = { story : string list; print : string list; lost : Loss.t list; files : (string * string) list }
 
 (* -- The tar: https://pubs.opengroup.org/onlinepubs/9799919799/utilities/pax.html#tag_20_94_13_06. -- *)
 
@@ -45,15 +45,15 @@ let list = "release.json"
 
 let about = Shape.(closed (
     let+ (_ : string) = need "name" text and+ (_ : string) = need "version" text
-    and+ story = need "story" (many any_text) and+ (_ : Yojson.Safe.t) = need "files" anything
-    and+ lost = need "lost" (many Loss.shape) in
-    story, lost))
+    and+ story = need "story" (many any_text) and+ print = may "print" (many any_text)
+    and+ (_ : Yojson.Safe.t) = need "files" anything and+ lost = need "lost" (many Loss.shape) in
+    story, Option.value print ~default:[], lost))
 
 let read ~design tar =
   let* files = entries tar ~at:0 [] in
   let* files = Masc_result_list.map (within design) files in
   let* text = Option.to_result (List.assoc_opt list files) ~none:("it has no " ^ list) in
-  let+ story, lost = match Yojson.Safe.from_string text with
+  let+ story, print, lost = match Yojson.Safe.from_string text with
     | json -> Shape.read about list json
     | exception Yojson.Json_error why -> Error (Printf.sprintf "%s is not JSON: %s" list why) in
-  { story; lost; files }
+  { story; print; lost; files }

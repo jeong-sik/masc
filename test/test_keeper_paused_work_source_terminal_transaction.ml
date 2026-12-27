@@ -59,8 +59,8 @@ let receipt_path config ~keeper_name ~operator_operation_id =
 ;;
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -131,7 +131,6 @@ let with_source_terminal_lane f =
          Persistence.load_state_result ~base_path ~keeper_name
          |> require_ok "load source-terminal incarnation"
          |> select_ready
-              ~now:(Unix.gettimeofday ())
               ~ready:(Queue.stimulus_identity_equal source)
          |> require_some "select source-terminal event"
          |> fun selection -> selection.admitted_revision
@@ -297,7 +296,6 @@ let test_source_ack_identity_survives_checkpoint_reload () =
     let second_state = State.with_pending (Queue.enqueue Queue.empty second_source) reloaded in
     let second_selection =
       select_ready
-        ~now:(Unix.gettimeofday ())
         ~ready:(Queue.stimulus_identity_equal second_source)
         second_state
       |> require_some "select second source-terminal event"
@@ -826,7 +824,6 @@ let test_projected_wal_recovery_allows_next_source_ack () =
       { source = second_source
       ; source_incarnation =
           (select_ready
-             ~now:(Unix.gettimeofday ())
              ~ready:(Queue.stimulus_identity_equal second_source)
              recovered
            |> require_some "select second recovered source")

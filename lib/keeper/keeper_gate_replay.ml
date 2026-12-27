@@ -113,28 +113,28 @@ let outcome_to_string = function
       operation
       (replay_journal_to_string journal)
       output_ref.Tool_output.bytes
-      output_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex output_ref.Tool_output.sha256)
   | Applied_with_warning { operation; detail_ref; journal } ->
     Printf.sprintf
       "applied_with_warning operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Failed { operation; detail_ref; journal } ->
     Printf.sprintf
       "failed operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Indeterminate { operation; detail_ref; journal } ->
     Printf.sprintf
       "indeterminate operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Repair_required { operation; stage; detail } ->
     Printf.sprintf
       "repair_required operation=%s stage=%s detail_sha256=%s"
@@ -716,7 +716,7 @@ let append_model_evidence_block evidence blocks =
     ; replay_artifact_block evidence ]
 ;;
 
-let project_model_inputs ~base_path:_ evidence messages =
+let project_model_inputs evidence messages =
   let module Approval_ids = Set.Make (String) in
   let invalid detail = Error (Agent_core.Error.Internal detail) in
   let rec prepare seen reversed = function
@@ -757,8 +757,8 @@ let project_model_inputs ~base_path:_ evidence messages =
     restore inputs [] messages
 ;;
 
-let project_model_input ~base_path evidence messages =
-  project_model_inputs ~base_path [ evidence ] messages
+let project_model_input evidence messages =
+  project_model_inputs [ evidence ] messages
 ;;
 
 let approved_resolution_fragment ~approval_id ~tool_name ~input =

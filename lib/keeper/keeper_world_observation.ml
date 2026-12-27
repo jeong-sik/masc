@@ -387,6 +387,7 @@ type skip_reason = Keeper_world_observation_turn_types.skip_reason =
   | Scheduled_autonomous_disabled
   | No_periodic_or_scheduled_stimulus
   | Reactive_disabled
+  | No_runtime_assigned
 
 type turn_verdict = Keeper_world_observation_turn_types.turn_verdict =
   | Run of { reasons : turn_reason * turn_reason list }
@@ -775,7 +776,6 @@ let pending_board_event_of_delegate_completion
 let scheduled_automation_actor = "scheduled_automation"
 
 let pending_board_event_of_scheduled_wake
-      ~meta:(_ : keeper_meta)
       ~post_id
       ~(arrived_at : float)
       (sw : Keeper_event_queue.scheduled_wake)
@@ -1219,7 +1219,6 @@ let pending_board_event_of_stimulus
     Ok
       (Some
          (pending_board_event_of_scheduled_wake
-            ~meta
             ~post_id:stimulus.post_id
             ~arrived_at:stimulus.arrived_at
             sw))
@@ -1871,9 +1870,14 @@ let keeper_cycle_decision
     { should_run = false; channel; verdict = Skip { reasons = reason, [] }
     ; since_last_scheduled_autonomous }
   in
+  (* Whatever would open the turn, there is no model to ask yet. The input
+     stays queued for the first wake after one is assigned. *)
   let run channel since_last_scheduled_autonomous first rest =
-    { should_run = true; channel; verdict = Run { reasons = first, rest }
-    ; since_last_scheduled_autonomous }
+    if Keeper_person_wake.waits_for_a_runtime ~keeper_name:meta.name
+    then skip channel since_last_scheduled_autonomous No_runtime_assigned
+    else
+      { should_run = true; channel; verdict = Run { reasons = first, rest }
+      ; since_last_scheduled_autonomous }
   in
   match Cycle.decide inputs reactive_triggers with
   | Paused pending ->

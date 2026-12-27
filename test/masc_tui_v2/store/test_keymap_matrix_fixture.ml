@@ -54,7 +54,7 @@ let type_str m s =
   let keys = List.init n (fun i -> char_key (String.make 1 s.[i])) in
   step_keys m keys
 
-let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds)
+let has_cmd pred cmds = List.exists pred cmds
 
 let render_full ~(model : Model.t) =
   let cols = model.viewport.cols in
@@ -142,6 +142,7 @@ let mk_task ~id ~title ~goal_id : Wire_tasks.task =
       (match goal_id with
        | Some g -> Wire_tasks.Linked g
        | None -> Wire_tasks.Unlinked);
+    contract = None;
     created_at = Some "2026-11-22T00:00:00Z";
     updated_at = Some "2026-11-22T01:00:00Z";
     unanswered_rejection = None;
@@ -444,10 +445,9 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       ledger_state = Wire_candle.Ledger_present;
       total_events = 2;
       balance_error = None;
-      policy_configuration = "default";
+      policy_configuration = Wire_candle.Configuration_enabled;
       pricing_mode = "standard";
-      disabled_reason = None;
-      half_life_sec = Some 86400.0;
+      half_life = Wire_candle.Half_life_hours 24;
       issued_milli = "200000";
       burned_milli = "12500";
       circulating_milli = "187500";

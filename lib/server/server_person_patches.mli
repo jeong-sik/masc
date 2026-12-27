@@ -8,12 +8,14 @@
     [savePatch] and [deletePatch] do, with the writer {!Patchbay_caller}
     reads from the caller. *)
 
-(** The stored patches that parse, each with whose it is, whether the caller
+(** The stored patches that parse and pass {!Patchbay_caller.can_read}.
+    Only an operator session sees patches with model seats.
+    Each visible patch names whose it is, whether the caller
     may save it back unchanged, the cables that would deliver nothing to
     their Keeper with the patch enabled and why
     ({!Patchbay_keeper_delivery.undelivered_cables}, over the records in [trusted]),
-    its revision ({!Patchbay_patch_store.revision}) and its document; then
-    the stored files that were refused, by id or file name and reason.
+    its revision ({!Patchbay_patch_store.revision}) and its document.
+    Refused files are reported separately by id or file name and reason.
     [trusted] is the snapshot that judged the caller. *)
 val list :
   base_path:string ->
@@ -72,3 +74,19 @@ val delete :
     address the grammar refuses and 404 for a module the reading does not
     offer. *)
 val jacks : base_path:string -> Auth_gate.authenticated -> module_:string option -> Login_routes.answer
+
+(** Load the same per-request visibility used by GraphQL. Called inside the IO job. *)
+val offered :
+  config:Workspace_utils.config ->
+  Auth_gate.authenticated ->
+  Lane_addon_sources.access * Patchbay_offered_jacks.t
+
+(** Same catalogue projection for a person's MCP client and the two tools of
+    a planning turn. The caller supplies the reading taken for that person. *)
+val catalog_fields :
+  config:Workspace_utils.config ->
+  access:Lane_addon_sources.access ->
+  Patchbay_offered_jacks.t ->
+  (string * Yojson.Safe.t) list
+
+val jacks_fields : Patchbay_offered_in_jacks.jacks -> (string * Yojson.Safe.t) list

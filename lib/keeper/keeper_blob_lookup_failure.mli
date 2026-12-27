@@ -11,8 +11,3 @@ type t =
   | Unreadable
 
 val failure_class : t -> Tool_result.tool_failure_class
-
-val of_blob_store_error : Tool_blob_store.fetch_error -> t
-
-val failure_class_of_blob_store_error :
-  Tool_blob_store.fetch_error -> Tool_result.tool_failure_class

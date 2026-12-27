@@ -30,6 +30,10 @@ let redact_account_names =
 
 let approval_wait_sec = float "MASC_APPROVAL_WAIT_SEC" Approval "wait_sec"
 
+let approval_late_window_sec =
+  float "MASC_APPROVAL_LATE_WINDOW_SEC" Approval "late_window_sec"
+;;
+
 let judge_max_concurrent =
   int "MASC_APPROVAL_JUDGE_MAX_CONCURRENT" Approval "judge_max_concurrent"
 ;;
@@ -39,6 +43,14 @@ let judge_thinking_blocks =
 ;;
 
 let judge_stderr_bytes = int "MASC_APPROVAL_JUDGE_STDERR_BYTES" Approval "judge_stderr_bytes"
+
+let judge_reads_instructions_and_results =
+  bool
+    "MASC_APPROVAL_JUDGE_READS_INSTRUCTIONS_AND_RESULTS"
+    Approval
+    "judge_reads_instructions_and_results"
+;;
+
 let keeper_retry_sec = int "MASC_KEEPER_RETRY_SEC" Bootstrap "keeper_retry_sec"
 
 let task_archive_retention_days =

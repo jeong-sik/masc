@@ -236,7 +236,9 @@ let read_image ?(timeout_s = default_timeout_s) ?(cancelled = fun () -> false) (
   match installed with
   | [] -> Error (No_reader { tried = List.map reader_name readers })
   | _ :: _ ->
-      (match Filename.temp_file "masc-tui-clipboard" ".img" with
+      (match
+         Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "clipboard-" ".img"
+       with
        | exception Sys_error detail ->
            Error (Unreadable { reader = "clipboard"; detail })
        | dest ->
@@ -382,7 +384,9 @@ let osc52_sequence ?(in_tmux = false) text =
   else Printf.sprintf "\x1b]52;c;%s\x1b\\" encoded
 
 let stage text =
-  match Filename.temp_file "masc-tui-copy" ".txt" with
+  match
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "copy-" ".txt"
+  with
   | exception Sys_error detail -> Error detail
   | source -> (
       match

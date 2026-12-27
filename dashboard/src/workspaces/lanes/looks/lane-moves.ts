@@ -6,8 +6,8 @@
  */
 
 import type { ReadonlySignal } from '@preact/signals-react'
-import type { LineGrip, LineStart, Thing } from './look'
-import type { LanesScene } from './scene'
+import type { LineGrip, LineStart, Thing } from '../../../flow-views/look'
+import type { FlowScene } from '../../../flow-views/scene'
 
 /** One question before a save. The frame hangs it beside `at`. */
 export interface MoveQuestion {
@@ -15,15 +15,29 @@ export interface MoveQuestion {
   readonly text: string
   /** The button that ends a question with several answers. None is ticked at first. Null when one option is the answer. */
   readonly confirm: string | null
-  /** The likeliest first. Those with the same `group`, the sender of an event, stand together under its name. */
+  /** Sender addresses group the options. Two installations may have the same title. */
   readonly options: readonly {
     readonly id: string
     readonly label: string
     readonly detail: string | null
-    readonly group?: string
+    readonly group?: { readonly key: string; readonly title: string }
   }[]
   readonly answer: (ids: readonly string[]) => void
   readonly cancel: () => void
+}
+
+type Option = MoveQuestion['options'][number]
+
+/** Sort and render from the same address grouping. Titles are display text only. */
+export function groupOptions(options: readonly Option[]) {
+  const groups = new Map<string | null, { sender: Option['group']; options: Option[] }>()
+  for (const option of options) {
+    const address = option.group?.key ?? null
+    const group = groups.get(address)
+    if (group) group.options.push(option)
+    else groups.set(address, { sender: option.group, options: [option] })
+  }
+  return [...groups.values()]
 }
 
 /** What came of a move, in the screen's words. */
@@ -42,7 +56,7 @@ export interface MoveWords {
 }
 
 export interface LaneMoves {
-  readonly laying: ReadonlySignal<LanesScene['laying']>
+  readonly laying: ReadonlySignal<FlowScene['laying']>
   readonly question: ReadonlySignal<MoveQuestion | null>
   /** The oldest first, and of each flow the last. */
   readonly words: ReadonlySignal<readonly MoveWords[]>

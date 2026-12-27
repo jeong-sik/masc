@@ -11,7 +11,7 @@
 
 import { html } from '../../lib/html'
 import { useLayoutEffect, useState } from 'react'
-import type { ParsedModuleAddr } from './patchbay-address'
+import type { ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
   cableDelivery,
   cableFlowStateLabel,
@@ -25,7 +25,7 @@ import {
   type PatchbayCable,
   type PatchbaySignalKind,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'

@@ -11,9 +11,9 @@ import {
   type PatchbayPatch,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
-import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutcome } from './patchbay-dock'
-import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutcome } from '../../patchbay/patchbay-dock'
+import type { DraftViewOutcome, PatchbayDraftDocument } from '../../patchbay/patchbay-relay'
 import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-stage-docking'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'

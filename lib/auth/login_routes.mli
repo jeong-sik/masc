@@ -39,6 +39,12 @@ type answer =
         (** Lowercase names. Every answer has [cache-control: no-store].
             [set-cookie] may come more than once. *)
   ; body : string
+  ; refusal : string option
+        (** Why a 401 or a 403 refuses the request, for the line that
+            [Server_auth_context.respond] leaves in the server log. [None] for
+            every other status, for {!unsigned}, and for a page. {!callback}
+            logs by itself why a sign-in did not finish, once the request
+            brought the cookie of its start. *)
   }
 
 type provider =
@@ -152,8 +158,8 @@ val local_operator_available : t -> base_path:string -> bool
       ({!Authz_local_operator.verify_key});
     - [{"link": "<code>"}]: a code of {!local_login_link}, taken out of
       [links] ({!Local_login_link.redeem}). An unknown, used or expired code
-      is a 401; without [local-operator.key] the answer is the 404 of a key
-      that is absent.
+      is a 401, and so is one asked with a key that was replaced since; without
+      [local-operator.key] the answer is the 404 of a key that is absent.
 
     Either way the [Local_operator] principal must be an active Admin with no
     pending revocation in {!Authz_zone.read}, and the request carries at most
@@ -229,8 +235,13 @@ val admin_reading_snapshot
   -> Authz_browser_request.request
   -> (Authz_zone.snapshot, answer) result
 
-(** A JSON object answer with [cache-control: no-store]. *)
+(** A JSON object answer with [cache-control: no-store]. The [error] of a 401
+    or a 403 is its [refusal]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
+
+(** The 401 of a request that came with no credential, with [text] as its
+    [error]. It is no [refusal]: a visitor who is not signed in is no news. *)
+val unsigned : string -> answer
 
 (** A 204 with [cache-control: no-store]. *)
 val no_content : answer

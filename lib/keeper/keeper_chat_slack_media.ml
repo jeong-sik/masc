@@ -108,9 +108,14 @@ let drop_files t ~because =
   t.missing <- None
 ;;
 
-let restart t ~because =
+let restart t (boundary : Keeper_chat_review.restart) =
+  let because =
+    match boundary with
+    | New_run -> "a new run started before this one finished"
+    | New_attempt -> "the runtime attempt restarted"
+  in
   t.blocks <- [];
-  t.private_refs <- [];
+  t.private_refs <- Keeper_chat_review.retained_refs boundary t.private_refs;
   drop_files t ~because
 ;;
 

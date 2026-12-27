@@ -501,7 +501,7 @@ let block_text_in_capture (capture : Wire_prompt_capture.prompt_capture)
   match
     List.find_opt
       (fun (c : Wire_prompt_capture.prompt_captured_block) ->
-        String.equal c.pcb_sha256 block.digest)
+        String.equal (Agent_core_sha256.to_hex c.pcb_sha256) block.digest)
       same_id
   with
   | Some c -> Block_text c.pcb_text

@@ -8,6 +8,7 @@ open Masc_tui_protocol
 
 type verification = {
   request : Wire_verification.verification_request;
+      (** Display only. Requirements already shown on the task are omitted. *)
   area : Rect.t;  (** All of the rows below. *)
   notices : Rect.t;  (** What is wrong with the verification read. *)
   heading : Rect.t;
@@ -28,6 +29,7 @@ type t = {
 }
 
 val of_task :
+  lang:Say.lang ->
   bp:Masc_tui_ui.Layout.breakpoint ->
   Rect.t ->
   Work_store.t ->

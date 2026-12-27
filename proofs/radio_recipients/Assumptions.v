@@ -1,0 +1,11 @@
+From MascRadioRecipients Require Import RadioRecipientsLaws.
+
+Print Assumptions a_preparation_reaches_only_a_free_successor.
+Print Assumptions missing_equipment_never_reassigns_a_preparation.
+Print Assumptions a_return_does_not_change_person.
+Print Assumptions an_unheard_question_never_uses_the_shared_line.
+Print Assumptions a_preparation_is_never_shared.
+Print Assumptions a_private_question_requires_its_own_line.
+Print Assumptions delivery_requires_both_assignment_and_line.
+Print Assumptions a_past_shift_cannot_reach_a_new_presenter.
+Print Assumptions continuous_calls_belong_to_one_programme.

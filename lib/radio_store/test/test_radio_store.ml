@@ -130,6 +130,103 @@ let test_added_on_the_air ~state ~file:_ =
     Alcotest.(check int) "two programmes" 2 (write (fun writing -> Channels.clear_timetable writing "main"));
     Alcotest.check on_air "as in the file again" [ "main", Some "sangsu" ] (hosts db 6))
 
+let test_late_handover ~state ~file:_ =
+  let module Presenters = Radio_store.Presenters in
+  let module Signal = Radio_store.Signal in
+  let module Signals = Radio_store.Signals in
+  let station = ok (Config.of_toml {|
+station = { timezone = "UTC", handover_seconds = 60 }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [
+  { start_hour = 0, end_hour = 1, title = "First", host = "rin" },
+  { start_hour = 1, end_hour = 2, title = "Second", host = "sangsu" },
+]
+|}) in
+  let channel = match station.channels with
+    | [ one ] -> one
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected one channel" in
+  let write db act = ok (Database.transaction db act) in
+  let publish db ~outputs ~at =
+    write db (fun writing ->
+      let open Result.Syntax in
+      let* place, _ = Presenters.enter writing station channel ~now:at in
+      let* programme = Presenters.key place in
+      let context : Radio_store.Clock.context = { station; place; programme; playing = None; at } in
+      Radio_store.Cues.publish writing context ~current:true ~outputs ~returns:(fun _ -> None)) in
+  let due db now = ok (Signals.due db ~busy:[] ~early:false ~most:3 ~now) in
+  let deliver db (notice : Signal.kept) receipt at =
+    let claim () = write db (fun writing -> Signals.claim writing notice) in
+    let acknowledge receipt = write db (fun writing -> Signals.delivered writing notice.id ~receipt ~at) in
+    Alcotest.(check bool) "sender claims the waiting cue" true (claim ());
+    Alcotest.(check bool) "first receipt counts" true (acknowledge receipt);
+    Alcotest.(check bool) "a stale sender cannot claim it again" false (claim ());
+    Alcotest.(check bool) "a second receipt cannot replace the first" false (acknowledge "duplicate") in
+  let words = "Back to the studio" in
+  let closing_time = 2. *. 3600. in
+  let late = closing_time -. 10. in
+  using state (fun db ->
+    ignore (write db (fun writing ->
+      Database.change writing
+        "INSERT INTO segments(id, channel, kind, status, speaker, text, audio_file, duration, created_at, started_at, ends_at) \
+         VALUES ('prior', 'main', 'voice', 'finished', 'rin', ?, 'prior', 2, 3595, 3597, 3599)"
+        [ Db.text words ]) : int);
+    Alcotest.(check bool) "a late first tick wakes the sender" true
+      (publish db ~outputs:[ Signal.cue ] ~at:late));
+  (* Restart before sending. A newly connected microphone must not
+     create a second copy of either request on another line. *)
+  let outputs = [ ok (Radio_station.Text.port "mic" "sangsu") ] in
+  let opening, closing = using state (fun db ->
+    let at = late +. 1. in
+    match due db at with
+    | [ opening; closing ] ->
+      Alcotest.(check bool) "handover goes first" true (opening.signal.sg_call.cl_kind = Signal.Laws.Shift_start);
+      Alcotest.(check bool) "closing also waits" true (closing.signal.sg_call.cl_kind = Signal.Laws.Shift_closing);
+      (match List.assoc_opt "previous_show_handover" opening.payload with
+       | Some (`Assoc history) ->
+         Alcotest.(check (option string)) "the previous host" (Some "rin") (Signal.text_in history "previous_host");
+         Alcotest.(check (option string)) "the previous message" (Some words) (Signal.text_in history "closing_words")
+       | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
+         Alcotest.fail "the first request lost the handover");
+      Alcotest.(check bool) "the closing does not repeat it" false
+        (List.mem_assoc "previous_show_handover" closing.payload);
+      Alcotest.(check bool) "replaying the tick leaves the pending requests alone" false
+        (publish db ~outputs ~at);
+      Alcotest.(check (list string)) "the waiting requests keep their identities"
+        [ opening.id; closing.id ] (List.map (fun (row : Signal.kept) -> row.id) (due db at));
+      deliver db opening "opened" at;
+      opening, closing
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "opening and closing must both survive commit") in
+  using state (fun db ->
+    let at = late +. 2. in
+    Alcotest.(check bool) "restarting after the first receipt adds nothing" false (publish db ~outputs ~at);
+    match due db at with
+    | [ waiting ] ->
+      Alcotest.(check string) "only the original closing remains" closing.id waiting.id;
+      deliver db waiting "closed" at
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected the closing alone");
+  using state (fun db ->
+    let at = late +. 3. in
+    Alcotest.(check bool) "both receipts survive another tick" false (publish db ~outputs ~at);
+    Alcotest.(check bool) "nothing remains to send" true (List.is_empty (due db at));
+    let receipt id = Option.bind (ok (Signal.find db id)) (fun row -> row.receipt) in
+    Alcotest.(check (option string)) "opening receipt" (Some "opened") (receipt opening.id);
+    Alcotest.(check (option string)) "closing receipt" (Some "closed") (receipt closing.id))
+
+let test_interrupted_fill ~state ~file:_ =
+  let posted = using state Radio_break_cases.interrupted_fill in
+  using state (Radio_break_cases.check_reopened posted)
+
+let test_reopened_song_gap ~state ~file:_ =
+  using state Radio_break_cases.song_covers_fill;
+  let posted = using state Radio_break_cases.first_gap in
+  using state (Radio_break_cases.check_gap posted)
+
+let test_standby_after_restart ~state ~file:_ =
+  let ids = using state Radio_relief_cases.reserve in
+  using state (Radio_relief_cases.after_restart ids)
+
 let test_listener_reply ~state ~file:_ =
   let module Requests = Radio_store.Requests in
   let module Command = Radio_store.Command in
@@ -276,6 +373,7 @@ let test_stop_recovery close_after ~state ~file =
 
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
+  let station name test = case name (fun ~state ~file:_ -> using state test) in
   Alcotest.run "radio store"
     [ "file", [ case "a first start" test_a_first_start; case "files of other stations" test_files_of_other_stations;
                 case "a refused file" test_a_refused_file_stays_as_it_was;
@@ -285,4 +383,11 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
+      "handover", [ case "open and close once after a late first tick" test_late_handover ];
+      "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
+                  station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
+                  station "a failed review invitation releases the presenter" Radio_break_cases.review;
+                  case "recover a fill interrupted by a bulletin" test_interrupted_fill;
+                  case "one new call after a song covers a fill" test_reopened_song_gap ];
+      "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]

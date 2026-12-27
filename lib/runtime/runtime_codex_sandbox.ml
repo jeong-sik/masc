@@ -37,12 +37,12 @@ type boundary_entry =
   | Refused_entry
   | Reopened_entry
 
-(* Resolved filesystem lists for the [masc-keeper-full] profile, computed once
-   before spawning so validation and argv generation share a single source of
-   truth. *)
+(* What the [masc-keeper-full] profile refuses and the HOME its commands have,
+   computed once before spawning so validation and argv generation share a
+   single source of truth. *)
 type resolved_full_boundary =
   { denied : string list
-  ; reopened : string list
+  ; home : string
   }
 
 (* Codex runtime state entries under a Codex home. When a refused Codex home
@@ -81,7 +81,7 @@ let rec drop_segment_prefix prefix full =
   | _ :: _, _ -> None
 ;;
 
-let spine_siblings_of_refused ~cli_path ~exec_folder ~reopened ~codex_homes root =
+let spine_siblings_of_refused ~cli_path ~exec_folder ~home ~codex_homes root =
   let cannot_inspect ~what path detail =
     Error
       (Runtime_codex_error.Invalid_config
@@ -95,7 +95,7 @@ let spine_siblings_of_refused ~cli_path ~exec_folder ~reopened ~codex_homes root
   let sibling_is_denied path =
     (not (Runtime_antigravity_policy.path_is_within ~root:exec_folder path))
     && (not (Runtime_antigravity_policy.path_is_within ~root:path exec_folder))
-    && not (List.exists (same_path path) reopened)
+    && not (same_path path home)
   in
   let state_entries =
     if List.exists (same_path root) codex_homes
@@ -124,7 +124,7 @@ let spine_siblings_of_refused ~cli_path ~exec_folder ~reopened ~codex_homes root
                then Ok acc
                else (
                  let child = Filename.concat dir name in
-                 if List.exists (same_path child) reopened
+                 if same_path child home
                  then Ok acc
                  else (
                    match Unix.lstat child with
@@ -171,15 +171,14 @@ let spine_siblings_of_refused ~cli_path ~exec_folder ~reopened ~codex_homes root
    - if [exec_folder] equals [R], fail closed with [Invalid_config] instead of
      reopening [R] and exposing siblings such as [auth.json] or [config.toml];
    - if [exec_folder] lies strictly inside [R], replace every blocking refused
-     ancestor (outside any nearer reopened ancestor) with deny entries for its
+     ancestor (outside a nearer HOME) with deny entries for its
      siblings along the directory spine down to [exec_folder], plus Codex
      runtime state entries when that ancestor is a Codex home. [exec_folder]
      stays read-only under [:workspace] and is never marked ["write"]. *)
-let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_config.refused; reopened } =
-  let reopened = List.sort_uniq String.compare reopened in
+let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_config.refused; home } =
   let refused =
     List.sort_uniq String.compare refused
-    |> List.filter (fun path -> not (List.exists (same_path path) reopened))
+    |> List.filter (fun path -> not (same_path path home))
   in
   let nearest_entry entries =
     List.fold_left
@@ -197,11 +196,10 @@ let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_co
   in
   let nearest =
     nearest_entry
-      (List.map (fun path -> path, Refused_entry) refused
-       @ List.map (fun path -> path, Reopened_entry) reopened)
+      (List.map (fun path -> path, Refused_entry) refused @ [ home, Reopened_entry ])
   in
   match nearest with
-  | None | Some (_, Reopened_entry) -> Ok { denied = refused; reopened }
+  | None | Some (_, Reopened_entry) -> Ok { denied = refused; home }
   | Some (r, Refused_entry) when same_path r exec_folder ->
     Error
       (Runtime_codex_error.Invalid_config
@@ -211,16 +209,12 @@ let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_co
             cli_path
             r))
   | Some (_, Refused_entry) ->
-    let deepest_reopened =
-      nearest_entry (List.map (fun path -> path, Reopened_entry) reopened)
-      |> Option.map fst
+    let home_holds_client =
+      Runtime_antigravity_policy.path_is_within ~root:home exec_folder
     in
     let should_carve path =
       Runtime_antigravity_policy.path_is_within ~root:path exec_folder
-      &&
-      match deepest_reopened with
-      | None -> true
-      | Some w -> strictly_within ~root:w path
+      && ((not home_holds_client) || strictly_within ~root:home path)
     in
     let to_carve, kept_refused = List.partition should_carve refused in
     let* carved =
@@ -228,25 +222,29 @@ let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_co
         (fun acc_res root ->
           let* acc = acc_res in
           let* siblings =
-            spine_siblings_of_refused ~cli_path ~exec_folder ~reopened ~codex_homes root
+            spine_siblings_of_refused ~cli_path ~exec_folder ~home ~codex_homes root
           in
           Ok (siblings @ acc))
         (Ok [])
         to_carve
     in
-    Ok { denied = List.sort_uniq String.compare (kept_refused @ carved); reopened }
+    Ok { denied = List.sort_uniq String.compare (kept_refused @ carved); home }
 ;;
 
 (* MASC's two permissions profiles (RFC-a-keeper-built-in-tool-reads-only-its-own-folder
    §3.2). The read profile reads the turn's workspace roots and the minimal
    system set and nothing else. The full profile is the vendor's [:workspace]
-   with the resolved denied paths masked and the workspace roots and reopened
-   folders writable again; the more specific entry wins. A config that
+   with the resolved denied paths masked and the workspace roots and the
+   commands' HOME writable again; the more specific entry wins. A config that
    defines profiles must name a default, or the app-server does not start.
    Each [-c] key is a dotted path whose names hold no dot; a path with dots
    is a quoted key inside the inline table. A key given twice is not TOML and
-   the app-server does not start, so each path is given once, and a path both
-   refused and reopened is reopened. *)
+   the app-server does not start, so each path is given once, and a refused
+   path that is the HOME is reopened.
+
+   [shell_environment_policy.set] reaches the commands Codex runs in its
+   sandbox and nothing it runs by itself, and joins what the account's own
+   config.toml sets there (codex-cli 0.180.0, 2026-12-26). *)
 let permission_profile_overrides full_boundary =
   let entry access path = toml_basic_string path ^ "=" ^ toml_basic_string access in
   [ "-c"
@@ -258,14 +256,15 @@ let permission_profile_overrides full_boundary =
   @
   match full_boundary with
   | None -> []
-  | Some { denied; reopened } ->
+  | Some { denied; home } ->
     [ "-c"
     ; Printf.sprintf "permissions.%s.extends=%s" full_profile_id (toml_basic_string ":workspace")
     ; "-c"
     ; Printf.sprintf "permissions.%s.filesystem={%s}" full_profile_id
         (String.concat ","
            (List.map (entry "deny") denied
-            @ [ entry "write" ":workspace_roots" ]
-            @ List.map (entry "write") reopened))
+            @ [ entry "write" ":workspace_roots"; entry "write" home ]))
+    ; "-c"
+    ; "shell_environment_policy.set.HOME=" ^ toml_basic_string home
     ]
 ;;

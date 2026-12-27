@@ -70,6 +70,14 @@ type schedule_reaction = {
 
 type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
 
+type schedule_hold_reason =
+  | Hold_waiting_until
+  | Hold_previous_occurrence_unconsumed
+  | Hold_target_intake_fenced
+  | Hold_target_unread
+  | Hold_no_worker
+  | Hold_in_queue
+
 type schedule_run = {
   planned_at : float option;
   dispatch_started_at : float option;
@@ -86,7 +94,7 @@ type schedule_observation = {
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
   queue : schedule_queue_status option;
-  hold_reason : string option;
+  hold_reason : schedule_hold_reason option;
 }
 
 type schedule_row = {
@@ -386,18 +394,18 @@ let page_payload_text = function
 
 let page_hold_reason = function
   | Scheduled_automation_page_graphql_t.ScheduleHoldWaitingUntil _ ->
-      "waiting_until"
+      Hold_waiting_until
   | Scheduled_automation_page_graphql_t.ScheduleHoldPreviousOccurrenceUnconsumed
       _ ->
-      "previous_occurrence_unconsumed"
+      Hold_previous_occurrence_unconsumed
   | Scheduled_automation_page_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
-      "target_intake_fenced"
+      Hold_target_intake_fenced
   | Scheduled_automation_page_graphql_t.ScheduleHoldTargetNotStarted { wait } ->
       (match wait with
        | Scheduled_automation_page_graphql_t.Wait_target_unread ->
-           "target_unread"
-       | Scheduled_automation_page_graphql_t.Wait_no_worker -> "no_worker"
-       | Scheduled_automation_page_graphql_t.Wait_in_queue -> "in_queue")
+           Hold_target_unread
+       | Scheduled_automation_page_graphql_t.Wait_no_worker -> Hold_no_worker
+       | Scheduled_automation_page_graphql_t.Wait_in_queue -> Hold_in_queue)
 
 let decode_page_schedule_wake
     (w : Scheduled_automation_page_graphql_t.schedule_wake) =
@@ -615,19 +623,19 @@ let detail_payload_text = function
 
 let detail_hold_reason = function
   | Scheduled_automation_detail_graphql_t.ScheduleHoldWaitingUntil _ ->
-      "waiting_until"
+      Hold_waiting_until
   | Scheduled_automation_detail_graphql_t
     .ScheduleHoldPreviousOccurrenceUnconsumed _ ->
-      "previous_occurrence_unconsumed"
+      Hold_previous_occurrence_unconsumed
   | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
-      "target_intake_fenced"
+      Hold_target_intake_fenced
   | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetNotStarted { wait }
     ->
       (match wait with
        | Scheduled_automation_detail_graphql_t.Wait_target_unread ->
-           "target_unread"
-       | Scheduled_automation_detail_graphql_t.Wait_no_worker -> "no_worker"
-       | Scheduled_automation_detail_graphql_t.Wait_in_queue -> "in_queue")
+           Hold_target_unread
+       | Scheduled_automation_detail_graphql_t.Wait_no_worker -> Hold_no_worker
+       | Scheduled_automation_detail_graphql_t.Wait_in_queue -> Hold_in_queue)
 
 let decode_detail_schedule_wake ~prefix
     (w : Scheduled_automation_detail_graphql_t.schedule_wake) =
@@ -773,10 +781,20 @@ type schedule_repeat = Schedule_recurrence.recurrence =
   | Daily of { hour : int; minute : int; second : int; timezone : string }
   | Cron of { expression : string; timezone : string }
 
+type local_date = string
+
+let local_date text =
+  Option.map (fun _ -> text) (Schedule_recurrence.start_date text)
+
+type schedule_start =
+  | Next_occurrence
+  | After_seconds of int
+  | From_date of local_date
+
 type schedule_create_request = {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int option;
+  first_run : schedule_start;
   repeat : schedule_repeat;
 }
 
@@ -793,8 +811,8 @@ let recurrence_error_say =
   | Schedule_recurrence.Second_out_of_range ->
       say ~ko:"초는 00부터 59까지 입력하세요." ~en:"Use seconds from 00 to 59."
   | Schedule_recurrence.Unsupported_timezone ->
-      say ~ko:"시간대는 UTC, KST, Asia/Seoul, +09:00처럼 적으세요."
-        ~en:"Use a fixed time zone like UTC, KST, Asia/Seoul or +09:00."
+      say ~ko:"시간대는 America/New_York처럼 지역 이름이나 UTC, KST, +09:00처럼 시차로 적으세요."
+        ~en:"Use an IANA region like America/New_York or a fixed clock like UTC, KST or +09:00."
   | Schedule_recurrence.Invalid_cron _ ->
       say ~ko:"숫자와 간격을 확인하세요. 예) cron */15 9-17 * * 1-5 KST"
         ~en:"Check values and steps. Try cron */15 9-17 * * 1-5 KST."
@@ -802,19 +820,19 @@ let recurrence_error_say =
       say ~ko:"해당하는 날짜가 없습니다. 월과 일을 확인하세요."
         ~en:"No date matches. Check the month and day."
 
-let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
+let make_schedule_create ~keeper_name ~message ~first_run ~repeat =
   let* repeat =
-    Schedule_recurrence.check_recurrence repeat |> Result.map_error recurrence_error_say
+    Schedule_recurrence.check_recurrence_shape repeat |> Result.map_error recurrence_error_say
   in
   let* () =
-    match first_due_in_sec with
-    | Some delay ->
+    match first_run with
+    | After_seconds delay ->
         if delay > 0 then Ok ()
         else
           Error
             (Masc_tui_core.Say.make ~ko:"첫 실행까지의 시간은 1초 이상이어야 합니다."
                ~en:"The first delay must be at least one second.")
-    | None -> (
+    | Next_occurrence | From_date _ -> (
         match repeat with
         | Daily _ | Cron _ -> Ok ()
         | One_shot | Interval _ ->
@@ -823,13 +841,14 @@ let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
                  ~ko:"once와 every는 첫 실행까지의 시간을 10m처럼 적으세요."
                  ~en:"Enter a first delay such as 10m for once or every."))
   in
-  Ok { keeper_name; message; first_due_in_sec; repeat }
+  Ok { keeper_name; message; first_run; repeat }
 
 let encode_schedule_create (req : schedule_create_request) =
   let due =
-    match req.first_due_in_sec with
-    | None -> []
-    | Some seconds -> [ ("due_in_sec", `Int seconds) ]
+    match req.first_run with
+    | Next_occurrence -> []
+    | After_seconds seconds -> [ ("due_in_sec", `Int seconds) ]
+    | From_date date -> [ ("recurrence_start_date", `String date) ]
   in
   let settings =
     match req.repeat with

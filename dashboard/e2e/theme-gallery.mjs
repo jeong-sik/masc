@@ -12,8 +12,10 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
-import { checkRoutes } from './theme-routes.mjs'
+import { checkWorkshop } from './theme-workshop.mjs'
+import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
+import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
@@ -97,6 +99,24 @@ async function checkNarrowBar(page) {
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
+// The phone hides the whole list when its detail opens. The actual row must
+// be focusable as soon as the list returns, even with reduced motion.
+async function checkScheduleReturn(page) {
+  const list = page.getByRole('region', { name: '예약 목록', exact: true })
+  const detail = page.getByRole('region', { name: '예약 상세', exact: true })
+  const first = list.locator('.wk-schedule-row').first()
+  await first.focus()
+  const opener = await first.elementHandle()
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press(key)
+    await detail.and(page.locator(':focus')).waitFor()
+    await page.keyboard.press('Escape')
+    await list.and(page.locator(':focus-within')).waitFor()
+    assert(await opener.evaluate(button => document.activeElement === button),
+      `Escape must restore the schedule button opened with ${key}`)
+  }
+}
+
 async function scenario(origin, mobile) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -171,13 +191,16 @@ async function scenario(origin, mobile) {
     }
 
     await checkExtension(page, choose, PICTURE_THEMES)
-    if (!mobile) await checkLanesPicture(page, choose)
+    // On the phone, finish editing before the schedule success toast appears.
+    if (mobile) await checkWorkshop({ page, size, capture })
+    else await checkLanesPicture(page, choose)
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await page.reload()
     await page.locator('.wk-schedule-row').first().waitFor()
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await capture(page, size + '-schedules')
+    await checkScheduleReturn(page)
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ contrast: 'no-preference' })
@@ -186,11 +209,12 @@ async function scenario(origin, mobile) {
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ forcedColors: 'none' })
     await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {
       for (const [path, selector, id] of [
         [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
-        [ROUTE.knowledgeBoard, '.kn-detail-pad .dtable-absent', 'glass'],
+        [ROUTE.knowledgeBoard, boardArticleSelector, 'glass'],
         [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
@@ -213,6 +237,7 @@ async function scenario(origin, mobile) {
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
+      await checkWorkshop({ page, size, capture })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
     await checkCustomPalettes(page, choose, size, capture)

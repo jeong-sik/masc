@@ -1,0 +1,226 @@
+import { printPapers } from './score-print-layout.mjs'
+import { paperPage, scorePrintFont } from './score-print-page.mjs'
+
+const ns = 'http://www.w3.org/2000/svg'
+const footer = 26, edge = 6
+const textSize = 12
+
+// The editor retains the score, its staff flags and its beat identities.
+// Use the same model copy as alphaTab's worker, without a GP or MIDI rewrite.
+function printCopy(engine, score, settings, { profile, tracks, title }) {
+  const converter = engine.model.JsonConverter
+  const copy = converter.jsObjectToScore(converter.scoreToJsObject(score), settings)
+  copy.title = title
+  if (!['source', 'score-tab', 'score', 'tab'].includes(profile)) throw new Error('보표를 선택하세요.')
+  for (const index of tracks) {
+    const track = copy.tracks[index]
+    if (!track?.staves.length) throw new Error('출력할 트랙의 보표를 확인하세요.')
+    for (const staff of track.staves) {
+      const fretted = staff.isStringed && !staff.isPercussion
+      if (profile === 'source') {
+        if (!staff.showStandardNotation && !staff.showSlash && !staff.showNumbered && !(fretted && staff.showTablature))
+          throw new Error(track.name + ' 트랙에 표시할 보표가 없습니다. 오선보를 선택하세요.')
+        continue
+      }
+      // A global Tab profile would drop a percussion or piano staff from
+      // a mixed score. Select the printable staves on each part instead.
+      staff.showTablature = fretted && profile !== 'score'
+      staff.showStandardNotation = !fretted || profile !== 'tab'
+      staff.showNumbered = staff.showSlash = false
+    }
+  }
+  return copy
+}
+
+// alphaTab starts counting systems at zero for every excerpt. Preserve
+// the break after a partly selected system and continue with the next one.
+function beginAt(part, first) {
+  let skip = first - 1
+  for (const [i, count] of part.systemsLayout.entries()) {
+    if (!Number.isInteger(count) || count <= 0)
+      throw new Error('악보에 저장된 단 구성을 읽을 수 없습니다. 용지에 맞춤을 선택하세요.')
+    if (skip < count) {
+      part.systemsLayout = [count - skip, ...part.systemsLayout.slice(i + 1)]
+      return
+    }
+    skip -= count
+  }
+  const size = part.defaultSystemsLayout
+  const offset = size > 0 ? skip % size : 0
+  part.systemsLayout = offset ? [size - offset] : []
+}
+
+function renderSystems(engine, score, options, settings, lineWidth) {
+  const { tracks, first, last, layout, barNumbers } = options
+  settings.core.engine = 'svg'
+  settings.core.useWorkers = false
+  settings.core.enableLazyLoading = false
+  const display = settings.display
+  display.layoutMode = engine.LayoutMode.Page
+  display.staveProfile = engine.StaveProfile.Default
+  display.padding = [edge, 0]
+  display.startBar = first
+  display.barCount = last - first + 1
+  if (layout === 'source') display.systemsLayoutMode = engine.SystemsLayoutMode.UseModelLayout
+  else if (layout !== 'auto') {
+    const count = Number(layout)
+    if (!Number.isSafeInteger(count) || count < 1) throw new Error('한 단의 마디 수를 확인하세요.')
+    display.barsPerRow = count
+  }
+  settings.notation.elements.set(engine.NotationElement.BarNumber, barNumbers)
+  const copy = printCopy(engine, score, settings, options)
+  if (layout === 'source' && first > 1) beginAt(tracks.length === 1 ? copy.tracks[tracks[0]] : copy, first)
+  const renderer = new engine.rendering.ScoreRenderer(settings)
+  renderer.width = lineWidth
+  const rows = []
+  let failure, complete = false
+  renderer.error.on(error => { failure = error })
+  renderer.partialRenderFinished.on(row => rows.push(row))
+  renderer.renderFinished.on(() => { complete = true })
+  try {
+    renderer.renderScore(copy, tracks)
+    if (failure) throw failure
+    if (!complete) throw new Error('악보 조판이 끝나지 않았습니다.')
+    // A forced bar count can make the fixed parts of a line wider than
+    // the requested viewport. Include the final bar line when fitting it.
+    let system = 0
+    return rows.map(row => {
+      if (row.firstMasterBarIndex === -1) return row
+      const end = renderer.boundsLookup.staffSystems[system++]?.bars.at(-1)?.realBounds
+      if (!end) throw new Error((row.firstMasterBarIndex + 1) + '마디의 보표 위치를 확인할 수 없습니다.')
+      return { ...row, width: Math.max(row.width, Math.round(end.x + end.w + edge)) }
+    })
+  } finally {
+    renderer.destroy()
+  }
+}
+
+// alphaTab's page layout emits one vector drawing per complete system,
+// plus drawings for the title, tuning, chord diagrams, credits and imprint.
+// Keep front and back matter next to their music, even at a page break.
+function systemsOf(rows, first, last) {
+  const systems = [], heading = []
+  let next = first - 1
+  for (const row of rows) {
+    if (typeof row.renderResult !== 'string' || !row.renderResult || !(row.height > 0) ||
+        !Number.isFinite(row.width) || !Number.isFinite(row.height))
+      throw new Error('악보에 그릴 수 없는 단이 있습니다.')
+    if (row.firstMasterBarIndex === -1) {
+      if (systems.length) systems.at(-1).rows.push(row)
+      else heading.push(row)
+      continue
+    }
+    if (row.firstMasterBarIndex !== next || row.lastMasterBarIndex < next || row.lastMasterBarIndex >= last)
+      throw new Error((next + 1) + '마디부터 인쇄할 순서를 확인할 수 없습니다.')
+    systems.push({ rows: [...heading, row], first: next + 1, last: row.lastMasterBarIndex + 1 })
+    heading.length = 0
+    next = row.lastMasterBarIndex + 1
+  }
+  if (next !== last) throw new Error((next + 1) + '마디부터 악보가 그려지지 않았습니다.')
+  return systems
+}
+
+export function gpPrintLayout(engine, score, options) {
+  const { paper, orientation, staff, margin, first, last, tracks } = options
+  const size = printPapers.get(paper)
+  if (!size || !['landscape', 'portrait'].includes(orientation)) throw new Error('용지와 방향을 선택하세요.')
+  if (!tracks.length) throw new Error('트랙을 하나 이상 고르세요.')
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > score.masterBars.length || first > last)
+    throw new Error('1~' + score.masterBars.length + '마디 사이에서 시작과 끝을 선택하세요.')
+  if (!Number.isFinite(staff) || staff <= 0) throw new Error('오선 높이를 선택하세요.')
+  const settings = new engine.Settings()
+  const fontSize = settings.display.resources.engravingSettings.musicFontSize
+  const units = fontSize / staff
+  const [widthMm, heightMm] = orientation === 'landscape' ? [size[1], size[0]] : size
+  const width = units * widthMm, height = units * heightMm, inset = units * margin
+  const lineWidth = Math.floor(width - 2 * inset), available = height - 2 * inset - footer
+  if (!Number.isFinite(margin) || margin < 0 || lineWidth <= 2 * edge + fontSize || available < fontSize)
+    throw new Error('여백을 줄이거나 더 큰 용지를 선택하세요.')
+  const rows = renderSystems(engine, score, options, settings, lineWidth)
+  const pages = [[]]
+  let y = 0, reduced = false
+  for (const system of systemsOf(rows, first, last)) {
+    const h = system.rows.reduce((sum, row) => sum + row.height, 0)
+    const w = system.rows.reduce((max, row) => Math.max(max, row.width), lineWidth)
+    const scale = Math.min(1, available / h, lineWidth / w)
+    if (scale < 1) reduced = true
+    if (y && y + h * scale > available) {
+      pages.push([])
+      y = 0
+    }
+    pages.at(-1).push({ ...system, x: (width - w * scale) / 2, y: inset + y, scale })
+    y += h * scale
+  }
+  return { pages, paper, orientation, width, height, widthMm, heightMm, inset, fontSize, reduced }
+}
+
+function add(parent, tag, attributes) {
+  const node = document.createElementNS(ns, tag)
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value))
+  parent.append(node)
+  return node
+}
+
+const shapes = new Set(['g', 'text', 'rect', 'path'])
+const geometry = new Set(['x', 'y', 'width', 'height', 'd', 'transform', 'text-anchor', 'stroke-width'])
+const ink = /^(?:#[a-f\d]{6}|rgba\([\d.,\s]+\)|transparent|none)$/iu
+
+// Copy only the vector primitives emitted by alphaTab's CssFontSvgCanvas.
+// A standalone download cannot rely on the Dashboard stylesheet. In
+// particular, a small note's percentage size is relative to the music font.
+function drawing(parent, raw, fontSize) {
+  const svg = new DOMParser().parseFromString(raw, 'image/svg+xml').documentElement
+  if (svg?.localName !== 'svg' || svg.querySelector('parsererror')) throw new Error('악보 그림을 읽지 못했습니다.')
+  function append(source, target) {
+    if (source.namespaceURI !== ns || !shapes.has(source.localName)) throw new Error('지원하지 않는 악보 그림입니다.')
+    const el = add(target, source.localName, {})
+    for (const { name, value } of source.attributes) {
+      if (geometry.has(name) || (name === 'fill' || name === 'stroke') && ink.test(value)) el.setAttribute(name, value)
+    }
+    if (source.getAttribute('class') === 'at') {
+      el.setAttribute('font-family', scorePrintFont)
+      el.setAttribute('font-size', String(fontSize))
+    }
+    if (source.hasAttribute('style')) {
+      const css = source.style
+      if (css.stroke === 'none') el.setAttribute('stroke', 'none')
+      if (css.fill === 'none') el.setAttribute('fill', 'none')
+      if (css.font) el.style.font = css.font
+      if (css.fontSize) el.style.fontSize = css.fontSize
+      const baseline = css.getPropertyValue('dominant-baseline')
+      if (baseline) el.setAttribute('dominant-baseline', baseline)
+    }
+    if (source.localName === 'text') el.textContent = source.textContent
+    else for (const child of source.children) append(child, el)
+  }
+  for (const child of svg.children) append(child, parent)
+}
+
+export function gpPrintPage(book, { tracks, title, pageNumbers, names }, index) {
+  const sheet = paperPage(book, title, index)
+  sheet.dataset.tracks = tracks.join(' ')
+  for (const system of book.pages[index]) {
+    const block = add(sheet, 'g', {
+      transform: 'translate(' + system.x + ' ' + system.y + ') scale(' + system.scale + ')',
+      'data-first-bar': system.first, 'data-last-bar': system.last,
+    })
+    let offset = 0
+    for (const row of system.rows) {
+      const group = add(block, 'g', { transform: 'translate(0 ' + offset + ')' })
+      drawing(group, row.renderResult, book.fontSize)
+      offset += row.height
+    }
+  }
+  const y = book.height - book.inset - edge
+  const room = book.width - 2 * book.inset
+  const part = add(sheet, 'text', { x: book.inset, y, 'font-size': textSize })
+  part.textContent = names.join(' · ')
+  const max = room - (pageNumbers ? textSize * 7 : 0)
+  if (part.textContent.length * textSize > max && max > 0) {
+    part.setAttribute('textLength', String(max))
+    part.setAttribute('lengthAdjust', 'spacingAndGlyphs')
+  }
+  if (pageNumbers) add(sheet, 'text', { x: book.width - book.inset, y, 'text-anchor': 'end', 'font-size': textSize })
+    .textContent = (index + 1) + ' / ' + book.pages.length
+  return sheet
+}

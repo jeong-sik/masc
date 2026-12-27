@@ -585,3 +585,209 @@ Theorem a_request_without_a_microphone :
   presenter_line there From_listener None requests cue =
   if there requests then requests else cue.
 Proof. reflexivity. Qed.
+
+(** ---- One absence over several station recordings ---- *)
+
+(** Walk backwards from the last actual start. Only the immediately
+    following bulletin can account for a reclaimed standby recording. *)
+Record interruption := {
+  was_standby : bool;
+  was_skipped : bool;
+  bulletin_at_cut : bool
+}.
+
+Definition reclaimed (edge : interruption) : bool :=
+  was_standby edge && was_skipped edge && bulletin_at_cut edge.
+
+Inductive history_step := Stop_here | Look_earlier | Before_bulletin | Find_call.
+
+Definition trace (same aired fill automatic colleague : bool)
+  (edge : interruption) : history_step :=
+  if same && (aired || (fill && reclaimed edge)) then
+    if fill then Find_call
+    else if automatic then Look_earlier
+    else if colleague then Before_bulletin else Stop_here
+  else Stop_here.
+
+Theorem an_interrupted_wait_only_crosses_a_bulletin_cut :
+  forall same fill automatic colleague edge,
+    trace same false fill automatic colleague edge <> Stop_here ->
+    same = true /\ fill = true /\ was_standby edge = true /\ was_skipped edge = true /\
+    bulletin_at_cut edge = true.
+Proof.
+  intros same fill automatic colleague edge. unfold trace.
+  destruct (same && (false || (fill && reclaimed edge))) eqn:E.
+  - unfold reclaimed in E. cbn [orb] in E. rewrite !andb_true_iff in E. tauto.
+  - intro H. exfalso. apply H. reflexivity.
+Qed.
+
+Theorem only_a_covering_clip_can_have_the_call :
+  forall same aired fill automatic colleague edge,
+    trace same aired fill automatic colleague edge = Find_call <->
+    same = true /\ (aired = true \/ reclaimed edge = true) /\ fill = true.
+Proof.
+  intros. unfold trace.
+  destruct (same && (aired || (fill && reclaimed edge))) eqn:E.
+  - rewrite andb_true_iff, orb_true_iff, andb_true_iff in E.
+    destruct fill, automatic, colleague; intuition discriminate.
+  - split; [discriminate|]. intros [S [A F]].
+    assert (T : aired || reclaimed edge = true) by (apply orb_true_iff; exact A).
+    rewrite S, F in E. cbn [andb] in E. rewrite T in E. discriminate E.
+Qed.
+
+Theorem only_a_colleagues_bulletin_carries_its_start :
+  forall same aired fill automatic colleague edge,
+    trace same aired fill automatic colleague edge = Before_bulletin ->
+    same = true /\ aired = true /\ fill = false /\ automatic = false /\ colleague = true.
+Proof.
+  intros same aired fill automatic colleague edge H. unfold trace in H.
+  destruct (same && (aired || (fill && reclaimed edge))) eqn:E; [|discriminate H].
+  destruct fill, automatic, colleague; try discriminate H.
+  apply andb_true_iff in E as [S A].
+  cbn [andb] in A. rewrite orb_false_r in A.
+  repeat split; assumption.
+Qed.
+
+(** A payload cannot move the start of the wait outside its own show
+    or into the future. All three times have the same unit. *)
+Definition waiting_since (first sent claimed : nat) : nat :=
+  if (first <=? claimed) && (claimed <=? sent) then claimed else sent.
+
+Theorem the_wait_cannot_start_after_the_call :
+  forall first sent claimed, waiting_since first sent claimed <= sent.
+Proof.
+  intros. unfold waiting_since.
+  destruct ((first <=? claimed) && (claimed <=? sent)) eqn:E; [|lia].
+  apply andb_true_iff in E as [_ E]. apply Nat.leb_le. exact E.
+Qed.
+
+(** Keep the newest delivery id. Only a superseded predecessor can
+    extend that same absence further into the past. *)
+Definition earlier_wait (newest older : nat) (previous : state) : option nat :=
+  match previous with
+  | Stopped Superseded => Some (if older <=? newest then older else newest)
+  | _ => None
+  end.
+
+Theorem only_a_superseded_call_extends_the_same_wait :
+  forall newest older previous since,
+    earlier_wait newest older previous = Some since ->
+    previous = Stopped Superseded /\ since = Nat.min newest older.
+Proof.
+  intros newest older [|why|] since H; try discriminate H.
+  destruct why; try discriminate H. split; [reflexivity|].
+  unfold earlier_wait in H. destruct (older <=? newest) eqn:E; inversion H; subst.
+  - apply Nat.leb_le in E. symmetry. apply Nat.min_r. exact E.
+  - apply Nat.leb_gt in E. symmetry. apply Nat.min_l. lia.
+Qed.
+
+Definition absence (c : call) : bool :=
+  match cl_kind c, cl_reason c with
+  | Break_due, Idle | Break_due, Station_fill => true
+  | _, _ => false
+  end.
+
+Inductive follow_up := Ignore_call | Keep_call | Resume_call.
+
+Definition reconcile (covered : bool) (s : signal) : follow_up :=
+  if absence (sg_call s) && negb covered
+  then match requested false (Some s) with
+       | Restores _ => Resume_call
+       | Adds | Leaves => Keep_call
+       end
+  else Ignore_call.
+
+Theorem a_later_song_cue_settles_the_absence :
+  forall s, reconcile true s = Ignore_call.
+Proof.
+  intro s. unfold reconcile. cbn [negb]. rewrite andb_false_r. reflexivity.
+Qed.
+
+Theorem only_a_suspended_absence_is_resumed :
+  forall covered s,
+    reconcile covered s = Resume_call <->
+    absence (sg_call s) = true /\ covered = false /\
+    sg_state s = Stopped Primary_returned.
+Proof.
+  intros covered s. unfold reconcile.
+  destruct (absence (sg_call s) && negb covered) eqn:E.
+  - apply andb_true_iff in E as [A C]. apply negb_true_iff in C.
+    assert (K : cl_kind (sg_call s) = Break_due).
+    { unfold absence in A. destruct (cl_kind (sg_call s)); try discriminate A. reflexivity. }
+    unfold requested. destruct (sg_state s) as [|why|].
+    + intuition discriminate.
+    + unfold restorable. rewrite K. destruct why; intuition discriminate.
+    + intuition discriminate.
+  - split; [discriminate|]. intros [A [C _]]. rewrite A, C in E. discriminate E.
+Qed.
+
+Definition reminder (delay now : nat) (received : option nat) : bool :=
+  match received with
+  | None => false
+  | Some sent => (0 <? delay) && (delay <=? now - sent)
+  end.
+
+Theorem a_reminder_waits_for_the_receipt :
+  forall delay now received, reminder delay now received = true <->
+    exists sent, received = Some sent /\ 0 < delay /\ sent + delay <= now.
+Proof.
+  intros delay now [sent|].
+  - unfold reminder. rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le.
+    split.
+    + intros [D E]. exists sent. split; [reflexivity|]. lia.
+    + intros [other [Same [D E]]]. inversion Same; subst. lia.
+  - split; [discriminate|intros [sent [H _]]; discriminate H].
+Qed.
+
+(** Once the call has its own delivery record, only a superseded call
+    may be replaced. A reminder always names the actual receipt. A
+    pre-break wait still needs its first post-song call. *)
+Inductive pursuit := Call_once | Leave_alone | Check_receipt.
+
+Definition pursue (waiting after_song same : bool) (known : option state) : pursuit :=
+  match known with
+  | None => if waiting && negb after_song then Leave_alone else Call_once
+  | Some Delivered => Check_receipt
+  | Some (Stopped Superseded) => if same then Leave_alone else Call_once
+  | Some _ => Leave_alone
+  end.
+
+Theorem only_a_superseded_call_can_be_replaced :
+  forall waiting after_song same known,
+    pursue waiting after_song same (Some known) = Call_once ->
+    known = Stopped Superseded /\ same = false.
+Proof.
+  intros waiting after_song same [|why|] H; try discriminate H.
+  destruct why; try discriminate H.
+  destruct same; [discriminate H|]. split; reflexivity.
+Qed.
+
+Theorem checking_a_receipt_requires_delivery :
+  forall waiting after_song same known,
+    pursue waiting after_song same known = Check_receipt ->
+    known = Some Delivered.
+Proof.
+  intros waiting after_song same [[|why|]|] H.
+  - discriminate H.
+  - destruct why; try discriminate H. destruct same; discriminate H.
+  - reflexivity.
+  - unfold pursue in H. destruct (waiting && negb after_song); discriminate H.
+Qed.
+
+Theorem the_first_gap_after_a_song_needs_a_call :
+  forall waiting same, pursue waiting true same None = Call_once.
+Proof. intros [] same; reflexivity. Qed.
+
+(** An intervening delivered song cue has settled an earlier absence.
+    A new break needs its own call, never another request for the
+    already settled anchor. *)
+Definition fresh_break (after_song same_anchor : bool) : bool :=
+  after_song && negb same_anchor.
+
+Theorem a_song_reopens_only_a_new_break :
+  forall after_song same_anchor,
+    fresh_break after_song same_anchor = true <->
+    after_song = true /\ same_anchor = false.
+Proof.
+  intros. unfold fresh_break. rewrite andb_true_iff, negb_true_iff. reflexivity.
+Qed.

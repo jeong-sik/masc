@@ -10,8 +10,8 @@
  (name masc_schedule_contract)
  (public_name masc.masc_schedule_contract)
  (wrapped false)
- (modules schedule_contract_values schedule_recurrence)
- (libraries unix)
+ (modules schedule_contract_values schedule_calendar schedule_recurrence)
+ (libraries unix masc.iana_zone masc.time_codec)
  (flags
   (:standard -w +4 -w +33))
  (preprocess

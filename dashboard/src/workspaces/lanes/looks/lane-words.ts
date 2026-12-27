@@ -2,7 +2,7 @@
 
 import { computed, signal } from '@preact/signals-react'
 import { pushShellToast } from '../../../shell/shell-state'
-import type { PatchbaySnapshot } from '../patchbay-model'
+import type { PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import type { MoveWords } from './lane-moves'
 
 /** Reverting a creation deletes the saved patch. Reverting an edit rewrites it. */

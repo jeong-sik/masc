@@ -3,6 +3,7 @@
 import { constants } from 'node:buffer'
 import { barAt, barSpan, meterSegments } from './meter-bars.mjs'
 import { PPQ } from './sequencer-project.mjs'
+import { writtenKeyChanges } from './studio-web/score-numbered.mjs'
 
 const endOf = n => n.tick + n.duration
 const whole = PPQ * 4
@@ -38,6 +39,9 @@ export function gpTimeline(song) {
   if (!Number.isSafeInteger(through) || count * tracks.length * minimumBar.length > constants.MAX_STRING_LENGTH)
     throw new Error('빈 마디를 포함한 악보가 한 GP 문서에 들어가지 않습니다. 곡을 나눠 주세요.')
 
+  const keys = writtenKeyChanges(song, through * song.ppq / PPQ)
+    .map(change => ({ ...change, tick: at(change.tick, '조표') }))
+  let keyIndex = 0
   const bars = []
   for (let tick = 0; tick < through;) {
     const { end } = barSpan(tick, meters, PPQ)
@@ -46,7 +50,12 @@ export function gpTimeline(song) {
     if (pickup && tick !== 0)
       throw new Error((bars.length + 1) + '마디 중간에 박자가 바뀝니다. 박자표를 마디선에 맞추세요.',
         { cause: { kind: 'meter', bar: bars.length + 1, tick: end } })
-    bars.push({ tick, end, numerator, denominator, pickup, section: sections.get(tick), tempos: [] })
+    if (keys[keyIndex + 1]?.tick === tick) keyIndex++
+    const next = keys[keyIndex + 1]
+    if (next && next.tick < end)
+      throw new Error((bars.length + 1) + '마디 중간에 조표가 바뀝니다. 조표를 마디선에 맞추거나 MIDI로 내보내세요.',
+        { cause: { kind: 'signature', bar: bars.length + 1, tick: next.tick } })
+    bars.push({ tick, end, numerator, denominator, pickup, key: keys[keyIndex], section: sections.get(tick), tempos: [] })
     tick = end
   }
   let index = 0

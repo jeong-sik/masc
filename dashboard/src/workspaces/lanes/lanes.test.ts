@@ -11,7 +11,7 @@ import {
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
-import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../patchbay/patchbay-drafts'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -22,13 +22,13 @@ import { routed } from '../../test-support/routed-screen'
 import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
-import type { KeeperRosterItem, TurnActivity } from '../keepers/types'
+import type { KeeperRosterItem, KeeperTurnPreparation, TurnActivity } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import type { GoalItem, TaskItem } from '../work/types'
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import { buildLanesList, keeperActivity, turnViewOf } from './lanes-model'
-import { preloadLanesSubroute } from './index'
+import { workspaceEntry } from '../registry'
 import { addonAct } from './module-lamps'
 import { keeperNowIndex } from './patchbay-keeper-card'
 import type {
@@ -38,7 +38,7 @@ import type {
   PatchbayPatch,
   PatchbayRackLayout,
   PatchbaySnapshot,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -47,6 +47,11 @@ import {
 } from './workflows-tab-reads'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
+
+function preloadWorkflows() {
+  const entry = workspaceEntry({ workspace: 'lanes', subroute: 'workflows' })
+  return entry.preloadSubroute?.('workflows', 'navigation')
+}
 
 /** A moment the fixtures read time against, in epoch seconds. */
 const NOW_SEC = 1_797_000_000
@@ -147,6 +152,7 @@ function makeTask(id: string, title: string, status: TaskItem['status'], assigne
     cancelledBy: null,
     cancelReason: null,
     unansweredRejection: null,
+    criteria: null,
     flawRejections: { kind: 'read', rows: [] },
     handoff: { kind: 'absent' },
   }
@@ -204,6 +210,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function runningTurn(over: {
   readonly taskId?: string | null
   readonly tail?: string
+  readonly preparation?: KeeperTurnPreparation
   readonly activity?: TurnActivity
   /** Why an earlier attempt of this turn failed, or the attempt in view when `activity` is 'failed'. */
   readonly lastFailure?: string
@@ -215,7 +222,7 @@ function runningTurn(over: {
       status_text: 'running',
       activity: over.activity ?? 'streaming',
       updated_at_unix: 101,
-      preparation: null,
+      preparation: over.preparation ?? null,
       open_activities: [],
       work_context: over.taskId === undefined || over.taskId === null ? null : { task_id: over.taskId, start_reasons: [] },
       text_tail: over.tail ?? '',
@@ -345,6 +352,26 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(where('shared')).not.toContain('main')
     expect(where('mine')).toBeDefined()
     expect(where('mine')).not.toContain('person_5f2c')
+  })
+
+  it('keeps counts, lamps and the active card in sync when a turn stops being observable', () => {
+    const row = makeKeeper('idle', { active_turn: runningTurn({ taskId: null, tail: '작업 끝' }) })
+    const facts = { tasks: [], goals: [], rack: null }
+    const current = buildLanesList({ ...facts, keepers: [row] })
+    expect(current.activityByKeeper.get(row.name)).toBe('turning')
+    expect(current.keepers[0]?.statusKind).toBe('running')
+    for (const unseen of [
+      buildLanesList({ ...facts, keepers: [row], turns: 'unseen' }),
+      buildLanesList({ ...facts, keepers: [{ ...row, turn_unread: true }] }),
+    ]) {
+      expect(unseen.activityByKeeper.get(row.name)).toBe('unobserved')
+      expect(unseen.keepers).toEqual([])
+      expect(unseen.summary).toMatchObject({ runningKeeperCount: 0, unreadTurnCount: 1 })
+    }
+    const mixed = buildLanesList({ ...facts, keepers: [row, makeKeeper('running', { turn_unread: true }),
+      makeKeeper('paused', { turn_unread: true, paused: true })] })
+    expect(mixed.summary).toMatchObject({ runningKeeperCount: 1, unreadTurnCount: 1, keeperCount: 3 })
+    expect(mixed.activityByKeeper.get('paused')).toBe('down')
   })
 
   it('gives a card to a Keeper that runs a turn or holds work, and none to one that only waits', () => {
@@ -560,6 +587,21 @@ describe('turnViewOf: when the turns behind the Keepers count as read', () => {
     // `stale` alone is routine: an event invalidated the read and nobody refetched it yet.
     expect(turnViewOf(observedValue(turns, 1_000, true))).toBe('live')
     expect(turnViewOf(observedValue(turns, 1_000, false))).toBe('live')
+  })
+
+  it('reports preparation stops without attributing the previous attempt failure to the retry', () => {
+    const stage = (state: KeeperTurnPreparation['state']) => {
+      const active_turn = runningTurn({
+        activity: 'preparing', preparation: { state, phase: 'failed', started_at_unix: 102 },
+        lastFailure: 'previous provider failed',
+      })
+      return buildLanesList({
+        keepers: [makeKeeper('failed', { active_turn })], tasks: [], goals: [], rack: null,
+      }).keepers[0]
+    }
+    expect(stage('active')).toMatchObject({ faultState: 'none', faultText: null })
+    expect(stage('cancelled')).toMatchObject({ faultState: 'active_fault', faultText: null })
+    expect(stage('prepared')).toMatchObject({ faultState: 'none', faultText: null })
   })
 
   it('calls the turns unseen when nothing was read, the read failed, or a refresh failed after it', () => {
@@ -928,6 +970,7 @@ function graphqlTaskRow(row: unknown) {
     goalId: typeof rec.goal_id === 'string' ? rec.goal_id : null,
     lifecycle,
     unansweredRejection: null,
+    contract: null,
     flawRejections: [],
     handoff: null,
   }
@@ -1739,19 +1782,19 @@ describe('WorkflowsTab DOM integration', () => {
     await refreshSettled()
   })
 
-  it('gates preloadLanesSubroute(workflows) on member access and suppresses preload while WorkflowsTab is open', async () => {
+  it('gates Workflows preload on member access and suppresses preload while WorkflowsTab is open', async () => {
     stubServer()
     const workflowsReads = () => graphqlReads('WorkflowsTabQuery')
 
     // Non-member session does not preload `WorkflowsTabQuery`.
     authSession.value = { kind: 'signed_out', authMethods: AUTH_METHODS }
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     expect(workflowsReads()).toBe(0)
     expect(workflowsQueryPreparation.peek().kind).toBe('unprepared')
 
     // Signed-in member preloads `WorkflowsTabQuery` before mount.
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-preload' })
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     await waitFor(() => {
       expect(workflowsQueryPreparation.peek().kind).toBe('answered')
     })
@@ -1760,7 +1803,7 @@ describe('WorkflowsTab DOM integration', () => {
     // Mounting an open tab suppresses subsequent route preload even after cache invalidation.
     await mount()
     resourceCache.invalidateKey(WORKFLOWS_GRAPHQL_KEY)
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     expect(workflowsReads()).toBe(1)
 
     // Advancing `sessionEpoch` disposes preparation cleanly.
@@ -1789,7 +1832,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
 
     // Preload completes with an incomplete HTTP 200, leaving `isAnswered === true` and `isMissing === true`.
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     await waitFor(() => {
       expect(workflowsQueryPreparation.peek().kind).toBe('answered')
       expect(workflowsQueryCalls).toBe(1)

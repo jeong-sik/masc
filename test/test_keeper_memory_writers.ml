@@ -962,7 +962,7 @@ let test_replacement_during_verification () =
     | None ->
       let execution =
         Masc.Keeper_tool_in_process_runtime.handle_context_status_with_outcome
-          ~config ~meta ~ctx_work ~args:(`Assoc [])
+          ~config ~meta ~ctx_work
       in
       let output = Yojson.Safe.from_string execution.raw_output in
       check string "store changed after status verification" "memory_store_changed"
@@ -1007,8 +1007,10 @@ let test_replacement_during_verification () =
       let ref_json = member "invalidated_sources_artifact" receipt in
       match Tool_output.normalized_artifact_ref_of_json ref_json with
       | Tool_output.Decoded_normalized_artifact_ref reference ->
-        check (list string) "same removal receipt retained" [reference.sha256]
-          (List.map (fun (r : Tool_output.artifact_ref) -> r.sha256) execution.retained_artifacts)
+        check (list string) "same removal receipt retained"
+          [Agent_core_sha256.to_hex reference.sha256]
+          (List.map (fun (r : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex r.sha256)
+             execution.retained_artifacts)
       | _ -> fail "missing removal receipt"
   in
   List.iter exercise [ Some ("current", false); Some ("current", true); Some ("all", false); None ]
@@ -1537,8 +1539,10 @@ let test_context_status_writer_change_outcomes () =
       check int "five removals inline" 5 (member "invalidated_sources" receipt |> to_list |> List.length);
       match Tool_output.normalized_artifact_ref_of_json (member "invalidated_sources_artifact" receipt) with
       | Tool_output.Decoded_normalized_artifact_ref reference ->
-        check (list string) "overflow removal receipt retained" [ reference.sha256 ]
-          (List.map (fun (r : Tool_output.artifact_ref) -> r.sha256) execution.retained_artifacts)
+        check (list string) "overflow removal receipt retained"
+          [ Agent_core_sha256.to_hex reference.sha256 ]
+          (List.map (fun (r : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex r.sha256)
+             execution.retained_artifacts)
       | Tool_output.Not_normalized_artifact_ref
       | Tool_output.Invalid_normalized_artifact_ref _ ->
         fail "missing overflow removal receipt artifact")

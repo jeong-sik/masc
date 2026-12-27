@@ -170,8 +170,9 @@ composer dispatches navigation or overlay shortcuts (`1`–`6`, `,`, `I`, `?`,
 ### Inline Forms
 
 Use `Tab` to move between fields and `Enter` to submit. In text bodies such as
-Board posts, Wiki pages and operator notes, press `Shift+Enter` or `Ctrl+J` to
-insert a line break. Pasting multiple lines preserves their line breaks.
+Board posts, Wiki pages and words for a Keeper's next turn, press `Shift+Enter`
+or `Ctrl+J` to insert a line break. Pasting multiple lines preserves their line
+breaks.
 
 ### Mouse & Copy
 
@@ -313,17 +314,20 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    reachable even when tasks or schedules are empty; `n` opens new Schedule
    form).
    - Choose the Keeper and write the prompt it should receive.
-   - For `once` or `every 30m`, set **First run in** to a positive delay
+   - For `once` or `every 30m`, set **First run** to a positive delay
      such as `90s`, `10m`, `2h` or `1d`. The delay starts when the server
      receives the request.
    - For a daily wake, enter `daily 09:00 Asia/Seoul`. Seconds are optional,
      as in `daily 09:00:30 +09:00`. For weekdays at 9 a.m. in Seoul, enter
      `cron 0 9 * * 1-5 KST`. The five fields are minute, hour, day of month,
-     month and day of week. End either rule with a fixed time zone such as
-     `UTC`, `KST`, `Asia/Seoul` or `+09:00`.
-   - Leave **First run in** blank for the next matching daily or cron time.
-     Enter a delay to override the first wake only. Invalid input leaves the
-     form open for correction.
+     month and day of week. End either rule with a region the server knows,
+     such as `America/New_York`, or a fixed zone like `UTC`, `KST` or `+09:00`.
+   - For daily or cron, leave **First run** blank for the next matching time.
+     Enter a date (`YYYY-MM-DD`) to start on or after that day in the rule's
+     time zone. For example, a weekday rule starting Saturday `2027-01-02`
+     first runs on Monday `2027-01-04` if you submit it before the weekend.
+     A delay like `10m` overrides the first wake only. Invalid input leaves
+     the form open for correction.
 4. **Inbox** (Action Inbox): unified operator triage queue (see
    [Approvals](#approvals) below).
 5. **Candle & Scorecard**: fleet Candle ledger (`Query.candleLedger`),
@@ -766,7 +770,9 @@ categorized TOML editor backed by `GET /api/v1/config/schema` and
 - **`Ctrl+E` or `o`**: escape hatch to edit local `runtime.toml` or an
   existing `<keeper>.toml` in `$EDITOR` (pauses and restores the terminal
   cleanly; unavailable for new-keeper creation, which must be submitted in
-  Settings).
+  Settings). If something else changed the file while the editor was open,
+  nothing is written; press the key again to open the current file with your
+  draft beside it.
 - **`n`** (on `2 Keepers & Companies` tab): begins creating a new Keeper TOML.
 
 ## Operator Tips & Practical Recipes
@@ -1008,9 +1014,10 @@ first of these that is set:
 4. `<base-path>/.masc/auth/local-operator.pat`
 
 It reads the two files only for a loopback host, and not for an explicit
-`--url` without `--base-path`. When the server refuses the saved session and
-offers local operator sign-in, the TUI signs in again with
-`.masc/auth/local-operator.key`.
+`--url` without `--base-path`. When the server refuses the saved session, the
+TUI reads the file again and uses a newer session that another terminal saved.
+If there is none and the server offers local operator sign-in, the TUI signs in
+again with `.masc/auth/local-operator.key`.
 When you connect to a remote server with a PAT, the TUI reads snapshots
 within your permissions. Observer SSE requires a session cookie.
 [Signing in](guides/sign-in.md) covers the other clients.
@@ -1069,8 +1076,9 @@ reopen — or use `scripts/tui-graceful-restart.sh --dry-run` followed by
 
 **Why a TUI session ended.** Every session redirects stderr to
 `.masc/logs/masc-tui-<pid>.log` in the workspace (without one, to a
-`masc-tui-*.log` in the system's temporary folder) and writes a single final
-exit line (`lib/masc_tui/core/exit_reason.ml`):
+`masc-tui-*.log` below `masc-<user id>` in the system's temporary folder, which
+the next start of a server removes) and writes a single final exit line
+(`lib/masc_tui/core/exit_reason.ml`):
 
 ```text
 [masc-tui] exit: normal (quit key)
@@ -1098,8 +1106,9 @@ Press `s` to start a local server (or run `masc start --base-path <dir> --port
 
 **`Auth_gate` appears.** The server refused every credential the TUI found.
 Press `t` to paste a PAT, or `f` to go back to the files and `MASC_TOKEN`. When
-`.masc/auth/local-operator.key` is gone, run `masc login --base-path <dir>` to
-see why, then press `r` to retry.
+`.masc/auth/local-operator.key` is gone, run `masc auth rotate-local-key
+--base-path <dir> --port <port>` while the server runs. It writes a new one.
+Then press `r` to retry.
 
 **`Workspace_mismatch` halts streams.** The server listening on `--port`
 belongs to a different workspace instance than the one established at boot.

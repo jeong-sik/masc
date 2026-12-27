@@ -36,6 +36,7 @@ let other_workspace = get (Workspace_id.of_string "workspace-2")
 let invite = Subject.Invite (get (Invite_id.of_string "invite-1"))
 let registration = Subject.Registration (get (Registration_id.of_string "registration-1"))
 let policy = Subject.Policy (get (Policy_id.of_string "policy-1"))
+let permission_set = Subject.Permission_set (get (Permission_set_id.of_string "set-1"))
 let session = Subject.Session (get (Session_id.of_string "session-1"))
 let pat = Subject.Pat (get (Pat_id.of_string "pat-1"))
 let service_credential = Subject.Service_credential (get (Service_credential_id.of_string "cred-1"))
@@ -63,6 +64,7 @@ let subjects =
   ; invite
   ; registration
   ; policy
+  ; permission_set
   ; keeper_conversation
   ; slack_link
   ; slack_guest_grant

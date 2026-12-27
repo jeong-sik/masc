@@ -99,7 +99,7 @@ module Problem_report_state = struct
          no branch reads it. *)
       let now = Unix.gettimeofday () in
       match Table.find_opt reported key with
-      | Some (previous, first_observed) when String.equal previous detail ->
+      | Some (previous, _) when String.equal previous detail ->
           false
       | Some (_, first_observed) ->
           Table.replace reported key (detail, first_observed);

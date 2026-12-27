@@ -37,7 +37,7 @@ let equal_block_destination a b =
 type index_block =
   { ib_id : Prompt_block_id.t
   ; ib_bytes : int
-  ; ib_sha256 : string
+  ; ib_sha256 : Agent_core_sha256.t
   ; ib_destination : block_destination
   }
 
@@ -65,7 +65,7 @@ type block_diff =
   | Block_added of
       { id : Prompt_block_id.t
       ; to_bytes : int
-      ; to_sha256 : string
+      ; to_sha256 : Agent_core_sha256.t
       ; to_destination : block_destination
       ; added_lines : int
       ; hunks : Line_diff.hunk list
@@ -73,7 +73,7 @@ type block_diff =
   | Block_removed of
       { id : Prompt_block_id.t
       ; from_bytes : int
-      ; from_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
       ; from_destination : block_destination
       ; removed_lines : int
       ; hunks : Line_diff.hunk list
@@ -83,8 +83,8 @@ type block_diff =
       ; from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
-      ; from_sha256 : string
-      ; to_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
+      ; to_sha256 : Agent_core_sha256.t
       ; from_destination : block_destination
       ; to_destination : block_destination
       ; added_lines : int
@@ -94,7 +94,7 @@ type block_diff =
   | Block_unchanged of
       { id : Prompt_block_id.t
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; destination : block_destination
       }
 
@@ -102,17 +102,17 @@ type carrier_diff =
   | Carrier_both_absent
   | Carrier_same of
       { bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       }
   | Carrier_added of
       { to_bytes : int
-      ; to_sha256 : string
+      ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int
       ; hunks : Line_diff.hunk list
       }
   | Carrier_removed of
       { from_bytes : int
-      ; from_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
       ; removed_lines : int
       ; hunks : Line_diff.hunk list
       }
@@ -120,8 +120,8 @@ type carrier_diff =
       { from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
-      ; from_sha256 : string
-      ; to_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
+      ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int
       ; removed_lines : int
       ; hunks : Line_diff.hunk list
@@ -841,7 +841,7 @@ let diff_carrier blob_store from_opt to_opt =
     let* from_ref = artifact_reference from_art in
     let* to_ref = artifact_reference to_art in
     if
-      String.equal from_ref.sha256 to_ref.sha256
+      Agent_core_sha256.equal from_ref.sha256 to_ref.sha256
       && from_art.art_bytes = to_art.art_bytes
     then Ok (Carrier_same { bytes = to_art.art_bytes; sha256 = to_ref.sha256 })
     else (
@@ -897,7 +897,7 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
           let* from_ref_art = artifact_reference from_sb.sb_artifact in
           let* to_ref_art = artifact_reference to_sb.sb_artifact in
           let same_content =
-            String.equal from_ref_art.sha256 to_ref_art.sha256
+            Agent_core_sha256.equal from_ref_art.sha256 to_ref_art.sha256
             && from_sb.sb_artifact.art_bytes = to_sb.sb_artifact.art_bytes
           in
           if same_content && equal_block_destination from_destination to_destination
@@ -1008,12 +1008,11 @@ let capture_response_to_json ~keeper capture =
   in
   let system_blocks = system_prompt_block_ids capture.system_prompt_partition in
   let rich_block_to_json (block : block) =
-    let payload = Tool_blob_store.prepare_payload ~bytes:block.text in
     let destination = destination_of_block ~system_blocks block.id in
     `Assoc
       [ "id", `String (Prompt_block_id.to_string block.id)
       ; "bytes", `Int (String.length block.text)
-      ; "sha256", `String (Tool_blob_store.prepared_sha256 payload)
+      ; "sha256", `String (Agent_core_sha256.hex block.text)
       ; "destination", `String (block_destination_to_string destination)
       ; "text", `String block.text
       ]
@@ -1045,7 +1044,7 @@ let index_block_to_json ib =
   `Assoc
     [ "id", `String (Prompt_block_id.to_string ib.ib_id)
     ; "bytes", `Int ib.ib_bytes
-    ; "sha256", `String ib.ib_sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex ib.ib_sha256)
     ; "destination", `String (block_destination_to_string ib.ib_destination)
     ]
 ;;
@@ -1115,7 +1114,7 @@ let block_diff_to_json = function
       [ "status", `String "added"
       ; "id", `String (Prompt_block_id.to_string id)
       ; "to_bytes", `Int to_bytes
-      ; "to_sha256", `String to_sha256
+      ; "to_sha256", `String (Agent_core_sha256.to_hex to_sha256)
       ; "to_destination", `String (block_destination_to_string to_destination)
       ; "added_lines", `Int added_lines
       ; "hunks", `List (List.map diff_hunk_to_json hunks)
@@ -1126,7 +1125,7 @@ let block_diff_to_json = function
       [ "status", `String "removed"
       ; "id", `String (Prompt_block_id.to_string id)
       ; "from_bytes", `Int from_bytes
-      ; "from_sha256", `String from_sha256
+      ; "from_sha256", `String (Agent_core_sha256.to_hex from_sha256)
       ; "from_destination", `String (block_destination_to_string from_destination)
       ; "removed_lines", `Int removed_lines
       ; "hunks", `List (List.map diff_hunk_to_json hunks)
@@ -1150,8 +1149,8 @@ let block_diff_to_json = function
       ; "from_bytes", `Int from_bytes
       ; "to_bytes", `Int to_bytes
       ; "delta_bytes", `Int delta_bytes
-      ; "from_sha256", `String from_sha256
-      ; "to_sha256", `String to_sha256
+      ; "from_sha256", `String (Agent_core_sha256.to_hex from_sha256)
+      ; "to_sha256", `String (Agent_core_sha256.to_hex to_sha256)
       ; "from_destination", `String (block_destination_to_string from_destination)
       ; "to_destination", `String (block_destination_to_string to_destination)
       ; "added_lines", `Int added_lines
@@ -1163,7 +1162,7 @@ let block_diff_to_json = function
       [ "status", `String "unchanged"
       ; "id", `String (Prompt_block_id.to_string id)
       ; "bytes", `Int bytes
-      ; "sha256", `String sha256
+      ; "sha256", `String (Agent_core_sha256.to_hex sha256)
       ; "destination", `String (block_destination_to_string destination)
       ]
 ;;
@@ -1174,13 +1173,13 @@ let carrier_diff_to_json = function
     `Assoc
       [ "status", `String "same"
       ; "bytes", `Int bytes
-      ; "sha256", `String sha256
+      ; "sha256", `String (Agent_core_sha256.to_hex sha256)
       ]
   | Carrier_added { to_bytes; to_sha256; added_lines; hunks } ->
     `Assoc
       [ "status", `String "added"
       ; "to_bytes", `Int to_bytes
-      ; "to_sha256", `String to_sha256
+      ; "to_sha256", `String (Agent_core_sha256.to_hex to_sha256)
       ; "added_lines", `Int added_lines
       ; "hunks", `List (List.map diff_hunk_to_json hunks)
       ]
@@ -1188,7 +1187,7 @@ let carrier_diff_to_json = function
     `Assoc
       [ "status", `String "removed"
       ; "from_bytes", `Int from_bytes
-      ; "from_sha256", `String from_sha256
+      ; "from_sha256", `String (Agent_core_sha256.to_hex from_sha256)
       ; "removed_lines", `Int removed_lines
       ; "hunks", `List (List.map diff_hunk_to_json hunks)
       ]
@@ -1207,8 +1206,8 @@ let carrier_diff_to_json = function
       ; "from_bytes", `Int from_bytes
       ; "to_bytes", `Int to_bytes
       ; "delta_bytes", `Int delta_bytes
-      ; "from_sha256", `String from_sha256
-      ; "to_sha256", `String to_sha256
+      ; "from_sha256", `String (Agent_core_sha256.to_hex from_sha256)
+      ; "to_sha256", `String (Agent_core_sha256.to_hex to_sha256)
       ; "added_lines", `Int added_lines
       ; "removed_lines", `Int removed_lines
       ; "hunks", `List (List.map diff_hunk_to_json hunks)

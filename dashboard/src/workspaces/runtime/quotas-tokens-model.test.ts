@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readyRuntimeMetrics, type ReadyRuntimeMetrics } from '../../test-support/runtime-metrics'
-import { hourInput, hourlyTokens, rankRuntimesByInput, reportedCostUsd, tokenTotals } from './quotas-tokens-model'
+import { hourlyTokens, rankRuntimesByInput, reportedCostUsd, tokenTotals } from './quotas-tokens-model'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -98,7 +98,7 @@ describe('tokens by hour', () => {
     expect(twoAgo).toMatchObject({ cacheRead: 3_000, fresh: 500, unsplit: 500, output: 100, turns: 1 })
     // rt-a divides 3,500 of its 5,000; rt-b reported no cache read at all.
     expect(current).toMatchObject({ cacheRead: 2_000, fresh: 1_500, unsplit: 2_500, output: 250, turns: 2 })
-    const totalInput = hours.hours.reduce((sum, hour) => sum + hourInput(hour), 0)
+    const totalInput = hours.hours.reduce((sum, hour) => sum + (hour.input ?? 0), 0)
     expect(totalInput).toBe(tokenTotals(metricsFixture().runtimes).input)
   })
 
@@ -121,6 +121,46 @@ describe('tokens by hour', () => {
     if (hours.kind !== 'hours') throw new Error('expected hours')
     expect(hours.hours.at(-1)).toMatchObject({ cacheRead: 0, fresh: 0, unsplit: 100, undividedRuntimes: 1 })
     expect(hours.outside).toBe(2)
+  })
+
+  it('leaves an hour unknown when none of its turns reported tokens, and an hour without a turn at zero', () => {
+    const base = Math.floor(NOW / HOUR) * HOUR
+    const hours = hourlyTokens(readyRuntimeMetrics({
+      bucketMinutes: 60,
+      observedAt: base + 60,
+      runtimes: [{ runtime_id: 'rt-a', entry_count: 1, buckets: [{ ts_start: base, entry_count: 1 }] }],
+    }))
+    if (hours.kind !== 'hours') throw new Error('expected hours')
+    expect(hours.hours.at(-1)).toMatchObject({ turns: 1, input: null, inputMissing: true, output: null, outputMissing: true })
+    expect(hours.hours.at(-2)).toMatchObject({ turns: 0, input: 0, inputMissing: false, output: 0, outputMissing: false })
+  })
+
+  it('keeps reported sums and marks missing inputs and outputs independently across active runtimes', () => {
+    const base = Math.floor(NOW / HOUR) * HOUR
+    const hours = hourlyTokens(readyRuntimeMetrics({
+      bucketMinutes: 60,
+      observedAt: base + 60,
+      runtimes: [
+        {
+          runtime_id: 'rt-a', entry_count: 2,
+          buckets: [
+            { ts_start: base - HOUR, entry_count: 1, input_tokens: 30 },
+            { ts_start: base, entry_count: 1, input_tokens: 0, output_tokens: 7 },
+          ],
+        },
+        {
+          runtime_id: 'rt-b', entry_count: 2,
+          buckets: [
+            { ts_start: base - HOUR, entry_count: 1, input_tokens: 20, output_tokens: 0 },
+            { ts_start: base, entry_count: 1, output_tokens: 4 },
+          ],
+        },
+        { runtime_id: 'idle', buckets: [{ ts_start: base }, { ts_start: base - HOUR }] },
+      ],
+    }))
+    if (hours.kind !== 'hours') throw new Error('expected hours')
+    expect(hours.hours.at(-2)).toMatchObject({ turns: 2, input: 50, inputMissing: false, output: 0, outputMissing: true })
+    expect(hours.hours.at(-1)).toMatchObject({ turns: 2, input: 0, inputMissing: true, output: 11, outputMissing: false })
   })
 
   it('has no hours to draw for a server that sends no buckets', () => {

@@ -38,7 +38,7 @@ type company_spend_group = {
   members : keeper_spend_row list;
 }
 
-let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
+let best_cache_hit_pct_of ~models_metrics ~runtime_metrics =
   let first_val xs =
     List.find_opt Observed.is_value xs
     |> Option.value ~default:Observed.unreported
@@ -53,32 +53,7 @@ let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
     | Some (m : Wire_model_metrics.models_metrics_snapshot) -> m.fleet_cache_hit_pct
     | None -> Observed.unreported
   in
-  let eff_pct =
-    match Observed.to_option efficiency with
-    | Some (e : Wire_keeper_efficiency.efficiency_month) -> e.fleet.fleet_cache_hit_pct
-    | None -> Observed.unreported
-  in
-  first_val [ rt_pct; mdl_pct; eff_pct ]
-
-let sync_efficiency_cache_pct t =
-  let best =
-    best_cache_hit_pct_of ~models_metrics:t.Runtime_state.models_metrics
-      ~runtime_metrics:t.Runtime_state.runtime_metrics ~efficiency:t.Runtime_state.efficiency
-  in
-  if not (Observed.is_value best) then t
-  else
-    let efficiency =
-      Observed.map
-        (fun (eff : Wire_keeper_efficiency.efficiency_month) ->
-          if Observed.is_value eff.fleet.fleet_cache_hit_pct then eff
-          else
-            {
-              eff with
-              fleet = { eff.fleet with fleet_cache_hit_pct = best };
-            })
-        t.Runtime_state.efficiency
-    in
-    { t with Runtime_state.efficiency }
+  first_val [ rt_pct; mdl_pct ]
 
 let apply_keeper_costs ~observed_at keeper_costs t =
   {
@@ -93,7 +68,6 @@ let apply_efficiency ~observed_at efficiency t =
     Runtime_state.efficiency =
       Observed.settle (Observed.answer ~observed_at efficiency) t.Runtime_state.efficiency;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_models_metrics ~observed_at models_metrics t =
   {
@@ -101,7 +75,6 @@ let apply_models_metrics ~observed_at models_metrics t =
     Runtime_state.models_metrics =
       Observed.settle (Observed.answer ~observed_at models_metrics) t.Runtime_state.models_metrics;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_runtime_metrics ~observed_at runtime_metrics t =
   {
@@ -109,7 +82,6 @@ let apply_runtime_metrics ~observed_at runtime_metrics t =
     Runtime_state.runtime_metrics =
       Observed.settle (Observed.answer ~observed_at runtime_metrics) t.Runtime_state.runtime_metrics;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_runtime_resolved ~observed_at (snap : Wire_runtime_resolved.runtime_resolved_snapshot) t =
   {
@@ -121,7 +93,7 @@ let map_models f t = { t with Runtime_state.models = f t.Runtime_state.models }
 
 let effective_cache_hit_pct t =
   best_cache_hit_pct_of ~models_metrics:t.Runtime_state.models_metrics
-    ~runtime_metrics:t.Runtime_state.runtime_metrics ~efficiency:t.Runtime_state.efficiency
+    ~runtime_metrics:t.Runtime_state.runtime_metrics
 
 type spend_24h_source =
   | Spend_provider_24h
@@ -294,33 +266,15 @@ let velocity_series_24h t =
       | Some _ | None -> Velocity_empty
 
 let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
-  let grouped = Keeper_companies.group_by_company ks in
-  let resolved = Hashtbl.create (max 16 (List.length ks)) in
-  List.iter
-    (fun (g : Keeper_companies.company_group) ->
-      List.iter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          Hashtbl.replace resolved k.name g.company)
-        g.keepers)
-    grouped;
   let keeper_companies =
     List.fold_left
-      (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-        let from_group = Hashtbl.find_opt resolved k.name in
-        let raw_c = String.trim k.company in
-        let has_explicit_company =
-          (not (String.equal raw_c ""))
-          && (not (String.equal (String.lowercase_ascii raw_c) "ungrouped"))
-          && not (String.equal raw_c "Other")
-        in
-        let comp =
-          match from_group with
-          | Some g when not (String.equal g "Other") -> g
-          | Some _ | None ->
-              if has_explicit_company then raw_c else "Other"
-        in
-        Runtime_state.String_map.add k.name comp acc)
-      Runtime_state.String_map.empty ks
+      (fun acc (g : Keeper_companies.company_group) ->
+        List.fold_left
+          (fun acc (k : Wire_keepers_roster.keeper_summary) ->
+            Runtime_state.String_map.add k.name g.company acc)
+          acc g.keepers)
+      Runtime_state.String_map.empty
+      (Keeper_companies.group_by_company ks)
   in
   { t with Runtime_state.keeper_companies }
 
@@ -373,11 +327,8 @@ let compare_keeper_spend (a : keeper_spend_row) (b : keeper_spend_row) =
 
 let keeper_spend_rows t : keeper_spend_row list =
   let company_of name =
-    match Runtime_state.String_map.find_opt name t.Runtime_state.keeper_companies with
-    | Some c -> c
-    | None ->
-        Option.value ~default:"Other"
-          (Wire_keepers_roster.classify_company_single ~group:None name)
+    Option.value ~default:"Other"
+      (Runtime_state.String_map.find_opt name t.Runtime_state.keeper_companies)
   in
   let raw =
     match Observed.to_option t.Runtime_state.efficiency with

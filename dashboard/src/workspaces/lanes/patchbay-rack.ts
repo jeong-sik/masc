@@ -23,12 +23,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { sessionEpoch } from '../../core/auth'
+import { authSession, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import { ShellPart } from '../../shell/shell-part'
 import { pushShellToast } from '../../shell/shell-state'
+import { isSignedInAccountMember } from '../keepers/keeper-access'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
@@ -64,6 +65,7 @@ import {
   type KeeperCards,
 } from './patchbay-keeper-cards'
 import { Judges } from './patchbay-judges'
+import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
@@ -71,20 +73,24 @@ import {
   filterPatchByGoal,
   formatCableRecordKo,
   judgesToolCalls,
-  parseOutJack,
+  isFusionSeat,
   renderPatchToml,
   shortJackLabel,
+  type PanelMemberKind,
   type PatchbayAddonPort,
   type PatchbayGroup,
   type PatchbayJudge,
   type PatchbayPatch,
   type PatchbaySnapshot,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { moduleEdits } from './patchbay-module-edits'
 import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
+import { PatchPlanAction } from './patchbay-plan-sheet'
+import { ReviewVersions } from './patchbay-review-sheet'
+import { rememberBeforePlan } from './patchbay-revisions'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
@@ -116,7 +122,7 @@ import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-ra
 import { useRackSync } from './patchbay-rack-sync'
 import { useRackWrites } from './patchbay-rack-writes'
 import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
 import { useShelfView } from './patchbay-shelf-view'
@@ -436,6 +442,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [snapshot, props.keeperNames, liveGroups],
   )
   const wizardGroups = useMemo(() => liveGroups.map((g) => ({ id: g.id, name: g.name })), [liveGroups])
+  // A Keeper is in one group at most, so its name finds the group.
+  const groupByKeeper = useMemo(
+    () => new Map(liveGroups.flatMap((g) => g.members.map((m) => [m.name, g] as const))),
+    [liveGroups],
+  )
   // The server moves a Keeper between groups by writing its profile file, so
   // only a Keeper that has one can be put in a group. `null` when the snapshot
   // does not say which Keepers have one: the server then answers for each.
@@ -759,7 +770,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       qualificationOf,
       saving,
       seatsOf: (group) => (transport.setKeeperGroup !== undefined && changesGroup(group)
-        ? groupSeats(group, liveGroups, workspaceKeeperNames, canJoinGroup, qualificationOf)
+        ? groupSeats(group, groupByKeeper, workspaceKeeperNames, canJoinGroup, qualificationOf)
         : null),
       onMoveKeeper: (keeperName, groupId) => void groupChanges.moveKeeper(keeperName, groupId),
       onDelete: changesGroups ? (groupId) => void groupChanges.remove(groupId) : null,
@@ -858,6 +869,37 @@ export function PatchbayRack(input: PatchbayRackProps) {
         : undefined,
     onSave: () => void saves.save(),
   }
+  const session = authSession.value
+  const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
+  const paused = saving || forms.hasInput || pendingMove !== null || (loading && draft === null)
+  const replaceDraft = (next: PatchbayPatch, cause: 'plan' | 'restore') => {
+    if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
+    menu.close()
+    desk.dropDelete()
+    dropCable()
+    focus.deselectCable()
+    if (draft === null) moves.startNew(next)
+    else {
+      if (cause === 'plan') rememberBeforePlan(draft)
+      switchMode('edit')
+      desk.replace(next)
+    }
+    setNotice(cause === 'restore' ? '초안으로 복원했습니다. 저장하기 전까지 실행 중인 패치는 그대로입니다.'
+      : next.enabled ? '초안에 반영했습니다. 저장하면 켜진 패치에 변경이 적용됩니다.'
+        : '초안에 반영했습니다. 연결을 확인한 뒤 켜고 저장하세요. 첫 신호는 케이블에서 확인할 수 있습니다.')
+  }
+  const planner = canPlan && isSignedInAccountMember(session) && transport.planner && transport.viewDraft ? html`
+    <${PatchPlanAction}
+      key=${JSON.stringify([epoch, session.accountId, draftId])}
+      account=${session.accountId} epoch=${epoch}
+      draft=${draft} isNew=${desk.isNew} stored=${wiring.savedPatch} groups=${groupNameById}
+      goals=${goals} taken=${takenPatchIds}
+      planner=${transport.planner} view=${transport.viewDraft}
+      disabled=${paused}
+      onOpen=${() => { menu.close(); desk.dropDelete() }}
+      apply=${(next: PatchbayPatch) => replaceDraft(next, 'plan')}
+    />
+  ` : null
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">
       <${PatchState}
@@ -874,6 +916,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
         cover=${cover}
         pickerRef=${patchPickerRef}
         onSelect=${moves.select}
+        draftActions=${html`
+          ${planner}
+          ${canPlan && draft !== null && html`
+            <${ReviewVersions}
+              key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
+              draft=${draft} stored=${wiring.savedPatch} dirty=${dirty} isNew=${desk.isNew}
+              groups=${groupNameById} disabled=${paused}
+              apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
+            />
+          `}
+        `}
         onNewPatch=${canWrite && !inWalkthrough
           ? () => {
               menu.close()
@@ -1111,6 +1164,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
           pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}
+          saved=${onLivePatch ? {
+            patches: snapshot.patches,
+            hasRefusals: snapshot.refusedPatches.length > 0,
+            read: loading ? 'loading' : loadError === null ? 'loaded' : 'failed',
+          } : undefined}
           keepers=${snapshot.configuredKeeperNames ?? []}
           enabled=${draft.enabled}
           editable=${canEditRules}
@@ -1132,6 +1190,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
               ...prev, judges,
               clearedJudges: preset === null && judges.length === 0 && (prev.judges?.length ?? 0) > 0,
             }))}
+        />
+      `}
+
+      ${!inWalkthrough && draft && utilities.some(isFusionSeat) && html`
+        <${ModelSeats}
+          key=${`panel:${draft.id}`}
+          utilities=${utilities}
+          cables=${draft.cables}
+          editable=${isAdmin && !rights.shapeLocked && !owned}
+          onChange=${modules.changeSeat}
+          onAdd=${(panel: string, kind: PanelMemberKind) => {
+            showRackView('shelf')
+            modules.addMember(panel, kind)
+          }}
+          onRemove=${modules.removeControl}
+          onRemovePanel=${modules.removePanel}
         />
       `}
 
@@ -1187,7 +1261,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRosterOf(groups, draft?.cables ?? NO_CABLES, keeperCards)}
-          fusionAvailable=${isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
+          fusionAvailable=${isAdmin && utilities.some(isFusionSeat)}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
           webhookByAddress=${webhooks.byModule}

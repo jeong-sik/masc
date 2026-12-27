@@ -20,12 +20,15 @@ let tar files =
       filled bytes ((size + block - 1) / block * block) ] in
   String.concat "" (List.map file files) ^ String.make (2 * block) '\000'
 
-let packed ?(story = []) ?(version = "1.0.0") design files =
+let packed ?(story = []) ?(print = []) ?(version = "1.0.0") design files =
   let lost = `Assoc [
       "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
-  let about = `Assoc [
+  let print = match print with
+    | [] -> []
+    | _ :: _ -> [ "print", `List (List.map string print) ] in
+  let about = `Assoc ([
       "name", string design; "version", string version; "story", `List (List.map string story);
-      "files", `Assoc []; "lost", `List [ lost ] ] in
+      "files", `Assoc []; "lost", `List [ lost ] ] @ print) in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
 
@@ -79,7 +82,10 @@ let knows ~kept ~drawn { ask; question; _ } =
     let named key = text_of (field key) in
     let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
     let story = List.map text_of (list_of (field "story")) in
-    let tar = packed (named "name") files ~version:(named "version") ~story in
+    let print = match field "print" with
+      | `Null -> []
+      | paper -> [ "made for " ^ Yojson.Safe.to_string paper ] in
+    let tar = packed (named "name") files ~version:(named "version") ~story ~print in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
                       "files", `List []; "lost", `List [] ])
   | _ -> Refuses "bad_question"
@@ -142,8 +148,8 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
 
-let does run tool arguments =
-  let told = call run tool arguments in
+let does ?keeper run tool arguments =
+  let told = call ?keeper run tool arguments in
   if told.refused then Alcotest.fail told.text;
   told
 

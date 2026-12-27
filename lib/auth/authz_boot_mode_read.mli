@@ -38,6 +38,25 @@ val check_config : base_path:string -> (unit, Authz_boot_mode.refusal) result
 
 val input : base_path:string -> config_dir:string option -> Authz_boot_mode.input
 
+type changed = Changed_while_read
+      (** A server wrote the external store while the two files were read, so
+          what was read is not of one moment. The caller asks again. *)
+
+(** {!input} for a person who asks, beside a running server too. It takes no
+    lock and leaves both files as they are ({!Authz_jsonl_file.Make.look}): a
+    last line that never ended is not cut, and is not read. *)
+val look
+  :  base_path:string
+  -> config_dir:string option
+  -> (Authz_boot_mode.input, changed) result
+
+(** What {!look} would read if the install record named this store. For a store
+    that was just made, before the install record is changed. *)
+val look_over
+  :  base_path:string
+  -> Authz_install_record.Store_path.t
+  -> Authz_boot_mode.input
+
 (** Why a boot does not go on. [Multi_account] with a high-water mark that is
     absent, does not match, or cannot be read is [AuthorizationUncertain]: no
     server serves the records of the accounts while the external store does not
@@ -64,9 +83,13 @@ val refused_line : base_path:string -> Authz_boot_mode.refusal -> string
 
 (** One line per reason, the first apart, so a stop always has a reason. An
     {!Authorization_uncertain} stop also says what the high-water mark
-    found. A person puts right by hand a base path that was rewound to before
-    its bootstrap, so that stop also names the external store and what to
-    restore with it. *)
+    found. *)
+val reasons : Authz_boot_mode.input -> stop -> string * string list
+
+(** What a start that stops says: the {!reasons}, the external store that a
+    base path without its log still has, and for a stop over the log or the
+    store a last line with the command that says what to do, [masc auth
+    status]. *)
 val messages
   :  base_path:string
   -> config_dir:string option

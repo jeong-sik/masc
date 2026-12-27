@@ -6,7 +6,7 @@ Download the latest installer, then execute it only after the download succeeds.
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh && bash /tmp/masc-install.sh
+  -o ~/masc-install.sh && bash ~/masc-install.sh
 ```
 
 The installer asks where to keep the workspace. If setup does not open after
@@ -36,13 +36,14 @@ To read the script before running it:
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-less /tmp/masc-install.sh && # q to exit
-bash /tmp/masc-install.sh
+  -o ~/masc-install.sh &&
+less ~/masc-install.sh && # q to exit
+bash ~/masc-install.sh
 ```
 
 Downloading first lets you inspect the script and ensures a failed download
-does not execute a partial installer.
+does not execute a partial installer. Keep the script out of `/tmp`: commands of
+a Keeper may write there, also between your reading the script and running it.
 
 The rest of this document is reference material: what is installed, how to choose
 a model, how the sandboxes differ, and how to upgrade or uninstall. Check tag
@@ -171,8 +172,8 @@ you do not want to be asked:
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh --base-path "$HOME/masc-workspace"
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh --base-path "$HOME/masc-workspace"
 ```
 
 To install one specific release instead of the latest one, take that tag's
@@ -182,8 +183,8 @@ installer and pin it. Set `TAG` to a tag listed on
 ```bash
 TAG=vX.Y.Z
 curl -fsSL "https://github.com/jeong-sik/masc/releases/download/${TAG}/install.sh" \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-workspace"
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh --version "$TAG" --base-path "$HOME/masc-workspace"
 ```
 
 Downloading a tag’s installer alone does not pin the installed version: pass
@@ -195,7 +196,7 @@ A new terminal finds `masc` if you accepted the shell PATH prompt. Otherwise,
 add the installation directory yourself. For the default prefix, run
 `export PATH="$HOME/.local/bin:$PATH"`; this command takes no installer options.
 
-For a reinstall, append `--force` or `--wizard` to the `bash /tmp/masc-install.sh` command.
+For a reinstall, append `--force` or `--wizard` to the `bash ~/masc-install.sh` command.
 
 `--prefix` defaults to `$HOME/.local/bin`. A first install on a terminal asks
 for the workspace path that will hold `.masc`. For a new workspace it
@@ -242,7 +243,7 @@ a table is there, or `[runtime].default` names no order of the file, `--provider
 `--wizard` and `masc setup` change no model setting and say why.
 
 ```bash
-bash /tmp/masc-install.sh --version "$TAG" \
+bash ~/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
@@ -777,7 +778,7 @@ Download the `install.sh` attached to the release again, then run it with the
 same prefix/base path as before.
 
 ```bash
-bash /tmp/masc-install.sh --version "$TAG" \
+bash ~/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --force --no-wizard
 ```
 
@@ -890,6 +891,10 @@ Versions after `v0.92.0` no longer answer some GraphQL fields and HTTP routes. I
 app or a monitoring script outside masc reads them, follow
 [the guide from 0.92.0 to 0.93.0 (Korean)](guides/upgrade-0.92-to-0.93.ko.md)
 **before you install one**. Install the TUI together with the server.
+They also start the official clients in another folder, make a new container for each
+Docker Keeper, and sync no repository registered in a Keeper's folder. If a Keeper uses
+a Docker, SSH or microVM sandbox or answers through an official client, follow the same
+guide **before you install one**.
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
@@ -930,8 +935,8 @@ beside the prefix. PATH lines in your shell startup file stay, and the
 uninstaller names the file.
 
 ```bash
-bash /tmp/masc-install.sh --uninstall --dry-run
-bash /tmp/masc-install.sh --uninstall
+bash ~/masc-install.sh --uninstall --dry-run
+bash ~/masc-install.sh --uninstall
 ```
 
 If you gave `--prefix` at install time, give the same value when
@@ -966,7 +971,7 @@ These stay:
 - The work volumes of its microVM Keepers, in the container runtime.
 
 ```bash
-bash /tmp/masc-install.sh --uninstall --purge-data \
+bash ~/masc-install.sh --uninstall --purge-data \
   --base-path "$HOME/masc-workspace" --dry-run
 # check what will be deleted, then run without --dry-run
 ```
@@ -979,6 +984,10 @@ that folder. If you do not need the data, run the same command once more after
 the link is gone. It then deletes them too, and MASC no longer starts on that
 data.
 
+If you deleted `.masc` by hand, the install record and the authorization store
+are still there, and no new workspace starts in that folder. Remove them with
+`masc auth forget --base-path PATH --with-store`.
+
 ### Existing workspace needs attention
 
 `masc setup` checks existing Keeper profiles and Goal state before initializing the
@@ -990,7 +999,7 @@ release is not proof that the new version can read it.
 Choose one of these paths:
 
 - Start separately: choose an unused directory and run
-  `bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`
+  `bash ~/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`
   with the verified installer downloaded above. After connecting a model, run
   `masc setup --base-path "$HOME/masc-new-workspace"`. Your original workspace remains available for review.
 - Return without changes: stop setup, keep the original files, and review the

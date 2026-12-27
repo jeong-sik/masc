@@ -1,0 +1,27 @@
+.rack-wh-conditions {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-block-start: var(--sp-2);
+  border-block-start: 1px solid var(--line-2);
+}
+
+.rack-wh-form-grid.rack-wh-condition {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: end;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  margin: 0;
+  padding: var(--sp-2);
+}
+
+.rack-wh-condition,
+.rack-wh-condition label,
+.rack-wh-condition textarea,
+.rack-wh-condition select {
+  min-width: 0;
+}
+
+.rack-wh-condition button {
+  justify-self: end;
+}

@@ -29,8 +29,52 @@ let save path content =
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc content)
 ;;
 
-(* A request that arrived although this machine never said it was ready. ssh
-   accepts the bytes long before it has connected. *)
+let read_file path =
+  let ic = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in ic) (fun () ->
+    really_input_string ic (in_channel_length ic))
+;;
+
+(* One ssh that this host started. *)
+type dial =
+  { pid : int
+  ; args : string list
+  }
+
+let is_login dial = List.mem "ControlMaster=yes" dial.args
+
+(* A login asks the shim's version too, as the first thing it does. *)
+let is_probe dial =
+  (not (is_login dial)) && String.ends_with ~suffix:"--probe" (List.hd (List.rev dial.args))
+;;
+
+let dials_path frame_path = frame_path ^ ".ssh"
+
+let save_dial frame_path { pid; args } =
+  let line =
+    `Assoc [ "pid", `Int pid; "args", `List (List.map (fun arg -> `String arg) args) ]
+    |> Yojson.Safe.to_string
+  in
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_append; Open_creat; Open_binary ] 0o600 (dials_path frame_path)
+    (fun channel -> Out_channel.output_string channel (line ^ "\n"))
+;;
+
+let dials frame_path =
+  let of_line line =
+    let open Yojson.Safe.Util in
+    let json = Yojson.Safe.from_string line in
+    { pid = member "pid" json |> to_int
+    ; args = member "args" json |> to_list |> List.map to_string
+    }
+  in
+  if Sys.file_exists (dials_path frame_path)
+  then List.map of_line (In_channel.with_open_bin (dials_path frame_path) In_channel.input_lines)
+  else []
+;;
+
+(* A request that arrived although the machine never said it was ready. ssh
+   accepts the bytes long before the machine's shell runs. *)
 let save_early_request frame_path ~within =
   match Unix.select [ Unix.stdin ] [] [] within with
   | [], _, _ -> ()
@@ -38,20 +82,60 @@ let save_early_request frame_path ~within =
     if Unix.read Unix.stdin (Bytes.create 1) 0 1 > 0 then save frame_path "sent early"
 ;;
 
-(* The file appears whole: a test may stop the stub as soon as it is there. *)
-let save_pid frame_path =
-  let path = frame_path ^ ".pid" in
-  save (path ^ ".part") (string_of_int (Unix.getpid ()));
+let waiting_path frame_path = frame_path ^ ".waiting"
+
+(* The file appears whole: a test may act as soon as it is there. *)
+let save_waiting frame_path pid =
+  let path = waiting_path frame_path in
+  save (path ^ ".part") (string_of_int pid);
   Sys.rename (path ^ ".part") path
 ;;
 
+let waiting_pid frame_path = int_of_string (read_file (waiting_path frame_path))
+
+let gone pid =
+  match Unix.kill pid 0 with
+  | () -> false
+  | exception Unix.Unix_error (Unix.ESRCH, _, _) -> true
+;;
+
+let release_path frame_path = frame_path ^ ".release"
+
+(* Much longer than any test waits. *)
+let forever_sec = 600.0
+
+(* What ssh does before the machine's shell runs a command. It is a child of
+   the ssh, whose pid the shim keeps. *)
+let client_main () =
+  let frame_path = Sys.argv.(2) and mode = Sys.argv.(3) in
+  let ssh = Unix.getppid () in
+  let dial = { pid = ssh; args = Array.to_list (Array.sub Sys.argv 4 (Array.length Sys.argv - 4)) } in
+  save_dial frame_path dial;
+  match mode, is_login dial, is_probe dial with
+  | "mute-login", true, _ ->
+    ignore (Unix.select [ Unix.stdin ] [] [] forever_sec);
+    exit 255
+  | "session-refused", false, false ->
+    save_early_request frame_path ~within:0.2;
+    write_all Unix.stderr "Session open refused by peer";
+    exit 255
+  | "other-line", false, false ->
+    write_all Unix.stdout "Welcome to build-box\n";
+    save_early_request frame_path ~within:forever_sec;
+    exit 1
+  | "silent", false, false ->
+    save_waiting frame_path ssh;
+    save_early_request frame_path ~within:forever_sec;
+    exit 1
+  | "slow-start", false, false -> Unix.sleepf 1.5
+  | _ -> ()
+;;
+
+(* The machine's shim. *)
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
-  let args =
-    Array.to_list (Array.sub Sys.argv 4 (Array.length Sys.argv - 4))
-  in
-  if Array.exists (String.ends_with ~suffix:"--probe") Sys.argv
+  if Array.mem "--probe" Sys.argv
   then (
     write_all Unix.stdout
       (Exec_ssh_protocol.render_probe
@@ -60,27 +144,8 @@ let stub_main () =
          ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
          ; release = None
          ; boot_id = None
-         });
+         } ^ "\n");
     exit 0);
-  save (frame_path ^ ".argv") (String.concat "\n" args);
-  (match mode with
-   | "connect-refused" ->
-     save_early_request frame_path ~within:0.2;
-     write_all Unix.stderr "connection refused";
-     exit 255
-   | "other-line" ->
-     write_all Unix.stdout "Welcome to build-box\n";
-     save_early_request frame_path ~within:600.0;
-     exit 0
-   | "silent" ->
-     save_pid frame_path;
-     save_early_request frame_path ~within:600.0;
-     exit 0
-   | "slow-login" -> Unix.sleepf 2.5
-   | _ -> ());
-  (* The machine's shell runs the command's own echo, then the shim reads. *)
-  if String.starts_with ~prefix:"echo ready && exec " (List.nth args (List.length args - 1))
-  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len =
     Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int
@@ -98,7 +163,7 @@ let stub_main () =
       }
   in
   match mode with
-  | "slow-login" ->
+  | "slow-start" ->
     write_all Unix.stderr (trailer ~exit:0 ());
     exit 0
   | "exit3" ->
@@ -127,9 +192,25 @@ let stub_main () =
     write_all Unix.stderr "connection reset";
     exit 255
   | "block" ->
-    save_pid frame_path;
-    ignore (Unix.select [] [] [] 600.0);
+    save_waiting frame_path (Unix.getpid ());
+    (* The request has been read, so what is left to read is the end. *)
+    ignore (Unix.select [ Unix.stdin ] [] [] forever_sec);
     exit 0
+  | "lingers" ->
+    (match Exec_ssh_protocol.decode_request frame with
+     | Ok (_, "first") ->
+       (* Not even the end of its input stops this one. *)
+       save_waiting frame_path (Unix.getpid ());
+       while not (Sys.file_exists (release_path frame_path)) do
+         Unix.sleepf 0.01
+       done;
+       exit 0
+     | Ok (_, _) ->
+       write_all Unix.stdout
+         (if gone (waiting_pid frame_path) then "the first is gone" else "the first still runs");
+       write_all Unix.stderr (trailer ~exit:0 ());
+       exit 0
+     | Error error -> failwith error)
   | other -> failwith ("unknown ssh stub mode: " ^ other)
 ;;
 
@@ -150,18 +231,6 @@ let temp_dir () =
   path
 ;;
 
-let make_stub ~dir ~mode =
-  let frame_path = Filename.concat dir ("frame-" ^ mode) in
-  let script_path = Filename.concat dir ("ssh-" ^ mode) in
-  save script_path
-    (Printf.sprintf "#!/bin/sh\nexec %s --ssh-stub %s %s \"$@\"\n"
-       (shell_quote Sys.executable_name)
-       (shell_quote frame_path)
-       (shell_quote mode));
-  Unix.chmod script_path 0o755;
-  script_path, frame_path
-;;
-
 let endpoint : Exec_ssh_endpoint.t =
   { name = "build-box"
   ; host = "build.example"
@@ -177,6 +246,25 @@ let endpoint : Exec_ssh_endpoint.t =
   ; private_home = false
   ; allowed_paths = []
   }
+;;
+
+(* An ssh of its own for every mode, so that no two of them share a
+   connection. The machine keeps the request it got in the second path. *)
+let make_stub ~dir ~mode =
+  Ssh_stand_in.save_keys ~base_path:dir endpoint;
+  let stub_dir = Filename.concat dir mode in
+  let frame_path = Filename.concat stub_dir "frame" in
+  let stub role =
+    Printf.sprintf "%s %s %s %s \"$@\"" (shell_quote Sys.executable_name) role
+      (shell_quote frame_path) (shell_quote mode)
+  in
+  let ssh_bin =
+    Ssh_stand_in.install ~dir:stub_dir
+      ~on_dial:(stub "--ssh-client" ^ " || exit $?")
+      ~shim:(Printf.sprintf "#!/bin/sh\nexec %s\n" (stub "--ssh-stub"))
+      ()
+  in
+  ssh_bin, frame_path
 ;;
 
 let test_registry_read_does_not_create_execution_state () =
@@ -227,7 +315,7 @@ let test_destination_validation_before_side_effects () =
     (Sys.file_exists (Filename.concat base_path ".masc/run/ssh"))
 ;;
 
-let with_eio f =
+let without_a_server f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Process_eio.init
@@ -238,14 +326,18 @@ let with_eio f =
     f ~clock:(Eio.Stdenv.clock env))
 ;;
 
-let make_runner ~base_path ~ssh_bin =
-  match
-    Keeper_sandbox_ssh.create ~ssh_bin ~base_path ~keeper_name:"keeper-a"
-      ~endpoint ()
-  with
+let with_eio f =
+  without_a_server (fun ~clock ->
+    Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw (fun () -> f ~clock)))
+;;
+
+let runner_of ~keeper_name ~endpoint ~base_path ~ssh_bin =
+  match Keeper_sandbox_ssh.create ~ssh_bin ~base_path ~keeper_name ~endpoint () with
   | Ok state -> state, Keeper_sandbox_remote.runner ~timeout_sec:2.0 state
   | Error error -> fail error
 ;;
+
+let make_runner = runner_of ~keeper_name:"keeper-a" ~endpoint
 
 (* A Keeper's secret env is the only value an SSH command carries that the
    server reads from the secret store, so which names cross is the boundary:
@@ -351,12 +443,6 @@ let run_request runner ?on_stdout_chunk ?on_stderr_chunk ?(stdin_content = Some 
        ~argv:[ "/usr/bin/printf"; "hello" ] ~env ~cwd)
 ;;
 
-let read_file path =
-  let ic = open_in_bin path in
-  Fun.protect ~finally:(fun () -> close_in ic) (fun () ->
-    really_input_string ic (in_channel_length ic))
-;;
-
 let contains needle haystack =
   let needle_len = String.length needle and haystack_len = String.length haystack in
   let rec loop i =
@@ -373,6 +459,34 @@ let status_testable =
       | Unix.WSIGNALED n -> Format.fprintf ppf "WSIGNALED %d" n
       | Unix.WSTOPPED n -> Format.fprintf ppf "WSTOPPED %d" n)
     ( = )
+;;
+
+let eventually ~clock label reached =
+  let rec look () =
+    if not (reached ())
+    then (
+      Eio.Time.sleep clock 0.01;
+      look ())
+  in
+  match Eio.Time.with_timeout clock 10.0 (fun () -> Ok (look ())) with
+  | Ok () -> ()
+  | Error `Timeout -> failf "%s: not within ten seconds" label
+;;
+
+(* The options that say which connection an ssh uses. *)
+let connection_options args =
+  List.filter
+    (fun arg ->
+      List.exists
+        (fun prefix -> String.starts_with ~prefix arg)
+        [ "ControlMaster="; "ControlPath="; "ControlPersist="; "ProxyCommand=" ])
+    args
+;;
+
+let socket_of dial =
+  match List.find_opt (String.starts_with ~prefix:"ControlPath=/") dial.args with
+  | Some socket -> socket
+  | None -> fail "an ssh without the socket of a connection"
 ;;
 
 let test_argv_frame_stream_and_exit () =
@@ -393,19 +507,40 @@ let test_argv_frame_stream_and_exit () =
   check string "stderr trailer stripped" "remote-err" stderr;
   check string "stdout streamed" "remote-out" (Buffer.contents stdout_chunks);
   check string "stderr streamed without trailer" "remote-err" (Buffer.contents stderr_chunks);
-  let expected_argv =
-    match Keeper_sandbox_remote.carrier state with
-    | Keeper_sandbox_remote.Ssh_client { request; _ } -> List.tl request
-    | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
-      fail "an SSH endpoint has a guest's carrier"
+  let login, command =
+    match dials frame_path with
+    | [ login; command ] when is_login login -> login, command
+    | dialed -> failf "expected a login and one command, got %d ssh" (List.length dialed)
   in
-  (* These are authentication boundaries: a live master would bypass the
-     current dedicated pin file, and a global hosts file is not its authority. *)
-  List.iter (fun option -> check bool option true (List.mem option expected_argv))
-    [ "ControlMaster=no"; "ControlPath=none"; "GlobalKnownHostsFile=none"
-    ; "IdentityFile=none"; "IdentityAgent=none" ];
-  check (list string) "pinned ssh argv" expected_argv
-    (String.split_on_char '\n' (read_file (frame_path ^ ".argv")));
+  (* These are authentication boundaries: only the endpoint's own key is
+     offered, and only its own pinned host key is believed. *)
+  List.iter
+    (fun (name, dial) ->
+      List.iter
+        (fun option -> check bool (name ^ " has " ^ option) true (List.mem option dial.args))
+        [ "IdentitiesOnly=yes"; "IdentityFile=none"; "IdentityAgent=none"
+        ; "StrictHostKeyChecking=yes"; "GlobalKnownHostsFile=none"
+        ; "UserKnownHostsFile=" ^ Filename.concat base_path endpoint.known_hosts_file ])
+    [ "the login", login; "the command", command ];
+  check (list string) "the login holds a connection, and ends with this server"
+    [ "ControlMaster=yes"; socket_of login; "ControlPersist=no" ]
+    (connection_options login.args);
+  check (list string) "the command uses it, and cannot dial the machine itself"
+    [ "ControlMaster=no"; socket_of login; "ProxyCommand=/usr/bin/false" ]
+    (connection_options command.args);
+  (match Keeper_sandbox_remote.carrier state with
+   | Keeper_sandbox_remote.Ssh_client { request; _ } ->
+     check (list string) "the argv a review record keeps names no connection"
+       [ "ControlMaster=no"; "ControlPath=none" ]
+       (connection_options request);
+     let others args =
+       let connection = connection_options args in
+       List.filter (fun arg -> arg <> "-o" && not (List.mem arg connection)) args
+     in
+     check (list string) "and is the command that ran in everything else"
+       (others command.args) (others (List.tl request))
+   | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+     fail "an SSH endpoint has a guest's carrier");
   let frame = read_file frame_path in
   (match Exec_ssh_protocol.decode_request frame with
    | Error error -> fail error
@@ -433,7 +568,7 @@ let test_nonallowlisted_env_fails_before_spawn () =
   check status_testable "policy failure" (Unix.WEXITED 1) status;
   check bool "named allowlist error" true
     (contains "remote_ssh_env_not_allowlisted:" stderr);
-  check bool "ssh was not spawned" false (Sys.file_exists frame_path)
+  check int "ssh was not spawned" 0 (List.length (dials frame_path))
 ;;
 
 let test_signal_and_remote_timeout () =
@@ -462,14 +597,14 @@ let test_transport_failures () =
       check status_testable (mode ^ " status") (Unix.WEXITED 1) status;
       check bool (mode ^ " named") true
         (contains "remote_ssh_transport_error:" stderr))
-    [ "malformed"; "connect-refused"; "connection-lost" ]
+    [ "malformed"; "session-refused"; "connection-lost" ]
 ;;
 
 (* A request that never left must not read as one that may have run. Each call
    has a deadline and asks for all the time left before it, as the GitHub
    requests and a check run's cleanup do. *)
 let test_nothing_is_sent_before_the_machine_is_ready () =
-  with_eio @@ fun ~clock:_ ->
+  with_eio @@ fun ~clock ->
   let base_path = temp_dir () in
   let run mode =
     let ssh_bin, frame_path = make_stub ~dir:base_path ~mode in
@@ -507,23 +642,17 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
     check bool (mode ^ ": the failure says why") true (contains said stderr)
   in
   List.iter sent_nothing
-    [ "connect-refused", "connection refused"; "other-line", "Welcome to build-box" ];
+    [ "session-refused", "Session open refused by peer"; "other-line", "Welcome to build-box" ];
   (* The two that take seconds, side by side: a machine that never says it is
-     ready, and one whose login outlasts ssh's own connect limit but not the
-     probe's. *)
+     ready, and one that starts a command later than ssh may take to connect. *)
   Eio.Fiber.both
     (fun () -> sent_nothing ("silent", "did not say it was ready"))
     (fun () ->
-       let _, _, status, _, _, frame_path = run "slow-login" in
-       check status_testable "a slow login still gets its request run" (Unix.WEXITED 0) status;
+       let _, _, status, _, _, frame_path = run "slow-start" in
+       check status_testable "a slow start still gets its request run" (Unix.WEXITED 0) status;
        check bool "the machine had it" true (Sys.file_exists frame_path));
-  let silent_pid =
-    read_file (Filename.concat base_path "frame-silent.pid") |> int_of_string
-  in
-  check bool "the silent client was stopped" true
-    (match Unix.kill silent_pid 0 with
-     | () -> false
-     | exception Unix.Unix_error (Unix.ESRCH, _, _) -> true);
+  let silent = waiting_pid (Filename.concat base_path "silent/frame") in
+  eventually ~clock "the silent ssh ended" (fun () -> gone silent);
   let receipt, recorded, _, _, _, frame_path = run "connection-lost" in
   check bool "a request that left stays unknown" true
     (receipt
@@ -566,7 +695,7 @@ let test_preflight_failure_provenance () =
           (contains detail error))
     [ "shim-error", "remote_ssh_preflight_unavailable:",
       "remote_ssh_path_jail_violation: outside root"
-    ; "connect-refused", "remote_ssh_preflight_unavailable:", "connection refused"
+    ; "session-refused", "remote_ssh_preflight_unavailable:", "Session open refused by peer"
     ; "connection-lost", "remote_ssh_preflight_unavailable:", "connection reset"
     ; "malformed", "remote_ssh_preflight_unavailable:", "remote_ssh_transport_error:"
     ; "exit3", "remote_ssh_keeper_root_missing:", "exit=3"
@@ -595,9 +724,22 @@ let test_remote_paths_preserved_in_streams () =
 
 exception Cancel_blocked_ssh
 
-(* Cancelled while the machine has the request, and while ssh still waits for
-   the machine to be ready. *)
-let test_cancellation_kills_local_ssh () =
+(* Runs [send] until the stub waits, then leaves it. *)
+let cancel_once_waiting ~clock frame_path send =
+  match
+    Eio.Switch.run (fun sw ->
+      Eio.Fiber.fork ~sw send;
+      eventually ~clock "the stub waits" (fun () -> Sys.file_exists (waiting_path frame_path));
+      Eio.Switch.fail sw Cancel_blocked_ssh)
+  with
+  | () -> fail "the command was not cancelled"
+  | exception Cancel_blocked_ssh -> ()
+;;
+
+(* Cancelled while the machine has the request, and while it has not said that
+   it is ready. The input of the command closes, which is what tells the shim
+   to stop it, and the connection stays for the next one. *)
+let test_cancellation_ends_the_command_and_not_the_connection () =
   let module Remote = Keeper_sandbox_remote in
   let cancel_in mode ~left_at =
     with_eio @@ fun ~clock ->
@@ -609,35 +751,177 @@ let test_cancellation_kills_local_ssh () =
       Remote.runner ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
         ~timeout_sec:2.0 state
     in
-    let pid_path = frame_path ^ ".pid" in
-    let cancelled =
-      try
-        Eio.Switch.run (fun sw ->
-          Eio.Fiber.fork ~sw (fun () -> ignore (run_request runner ()));
-          Eio.Time.with_timeout_exn clock 10.0 (fun () ->
-            while not (Sys.file_exists pid_path) do
-              Eio.Time.sleep clock 0.01
-            done);
-          Eio.Switch.fail sw Cancel_blocked_ssh);
-        false
-      with Cancel_blocked_ssh -> true
-    in
-    check bool (mode ^ ": runner cancelled") true cancelled;
-    check bool (mode ^ ": stub reached blocked state") true (Sys.file_exists pid_path);
-    let pid = read_file pid_path |> String.trim |> int_of_string in
-    Eio.Time.sleep clock 0.05;
-    let alive =
-      try
-        Unix.kill pid 0;
-        true
-      with Unix.Unix_error (Unix.ESRCH, _, _) -> false
-    in
-    check bool (mode ^ ": local ssh process reaped") false alive;
+    cancel_once_waiting ~clock frame_path (fun () -> ignore (run_request runner ()));
     check bool (mode ^ ": the receipt says how far the request got") true
-      (!receipts = [ Remote.Execution_unavailable left_at ])
+      (!receipts = [ Remote.Execution_unavailable left_at ]);
+    let command = waiting_pid frame_path in
+    eventually ~clock (mode ^ ": the command ended") (fun () -> gone command);
+    let login = List.find is_login (dials frame_path) in
+    check bool (mode ^ ": the connection did not") false (gone login.pid)
   in
   cancel_in "block" ~left_at:(Remote.Transport_unavailable Remote.Acceptance_not_asked);
   cancel_in "silent" ~left_at:Remote.Connection_not_ready
+;;
+
+(* ── One connection for every command ────────────────────────────────── *)
+
+(* One login serves an endpoint, whichever Keeper calls it. It brought the
+   shim's version with it, so no command asks again. A check that does ask is
+   one more command on the same connection. *)
+let test_commands_share_one_login () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
+  let send keeper_name =
+    let _, runner = runner_of ~keeper_name ~endpoint ~base_path ~ssh_bin in
+    let status, _, _ = run_request runner ~cwd:None () in
+    check status_testable (keeper_name ^ "'s command ran") (Unix.WEXITED 3) status
+  in
+  Eio.Fiber.both (fun () -> send "keeper-a") (fun () -> send "keeper-b");
+  send "keeper-a";
+  let login, others =
+    match List.partition is_login (dials frame_path) with
+    | [ login ], others -> login, others
+    | logins, _ -> failf "expected one login, got %d" (List.length logins)
+  in
+  check int "nobody asked for the version again" 0
+    (List.length (List.filter is_probe others));
+  check (list string) "every command used that login"
+    [ socket_of login; socket_of login; socket_of login ]
+    (List.map socket_of others);
+  let state, _ = make_runner ~base_path ~ssh_bin in
+  (match Keeper_sandbox_remote.For_testing.run_probe state with
+   | Ok _ -> ()
+   | Error error -> fail error);
+  check (list string) "a check of the version is another command on it" [ socket_of login ]
+    (List.filter is_probe (dials frame_path) |> List.map socket_of);
+  check int "and no other login" 1 (List.length (List.filter is_login (dials frame_path)))
+;;
+
+(* The machine counts a session until its ssh is gone, and so does this host.
+   The endpoint takes one command at a time here. *)
+let test_a_slot_is_free_when_its_ssh_is_gone () =
+  with_eio @@ fun ~clock ->
+  let base_path = temp_dir () in
+  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"lingers" in
+  let _, runner =
+    runner_of ~keeper_name:"keeper-a" ~endpoint:{ endpoint with max_concurrent_sessions = 1 }
+      ~base_path ~ssh_bin
+  in
+  let send stdin = run_request runner ~stdin_content:(Some stdin) () in
+  cancel_once_waiting ~clock frame_path (fun () -> ignore (send "first"));
+  let (status, stdout, _), () =
+    Eio.Fiber.pair
+      (fun () -> send "second")
+      (fun () ->
+        (* Long enough for a slot given back too early to be taken. *)
+        Eio.Time.sleep clock 0.5;
+        save (release_path frame_path) "")
+  in
+  check status_testable "the second command ran" (Unix.WEXITED 0) status;
+  check string "after the first one's ssh ended" "the first is gone" stdout
+;;
+
+(* What removing a registration does, and what an operator who moves the key
+   away gets. *)
+let test_a_removed_key_ends_its_connection () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
+  let key, others =
+    match Keeper_sandbox_ssh.endpoint_credential_files ~base_path endpoint ~remaining:[] with
+    | Ok (Keeper_sandbox_ssh.Credential_dedicated key :: others) -> key, others
+    | Ok (Keeper_sandbox_ssh.Credential_kept _ :: _ | []) -> fail "the key is not the endpoint's own"
+    | Error detail -> fail detail
+  in
+  (* A runner of its own each time, as every tool call has. *)
+  let send () =
+    let _, runner = make_runner ~base_path ~ssh_bin in
+    run_request runner ()
+  in
+  let logins () = List.filter is_login (dials frame_path) in
+  let ran label =
+    let status, _, stderr = send () in
+    check status_testable (label ^ ": " ^ stderr) (Unix.WEXITED 3) status
+  in
+  ran "the first command";
+  let first = List.hd (logins ()) in
+  List.iter
+    (function
+      | Keeper_sandbox_ssh.Credential_dedicated path
+      | Keeper_sandbox_ssh.Credential_kept { path; _ } ->
+        Keeper_sandbox_ssh.end_connections_with_key path)
+    others;
+  check bool "a file that is not its key ends nothing" false (gone first.pid);
+  let content = read_file key in
+  Sys.remove key;
+  Keeper_sandbox_ssh.end_connections_with_key key;
+  check bool "the connection is gone with its key" true (gone first.pid);
+  let before = List.length (dials frame_path) in
+  let status, _, stderr = send () in
+  check status_testable "a command without the key" (Unix.WEXITED 1) status;
+  check bool ("is not sent, and says so: " ^ stderr) true
+    (contains "the request was not sent" stderr);
+  check int "no ssh was started for it" before (List.length (dials frame_path));
+  save key content;
+  ran "the same registration again";
+  check int "logs in again" 2 (List.length (logins ()))
+;;
+
+(* The connection belongs to the server, so without one there is nothing to
+   send a command on. *)
+let test_no_server_sends_nothing () =
+  without_a_server @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
+  let state, _ = make_runner ~base_path ~ssh_bin in
+  let receipt = ref None in
+  let runner =
+    Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value)
+      ~timeout_sec:2.0 state
+  in
+  let status, _, stderr = run_request runner () in
+  check status_testable "the command did not run" (Unix.WEXITED 1) status;
+  check bool ("the reason is named: " ^ stderr) true (contains "while the server runs" stderr);
+  check bool "the receipt says that nothing was sent" true
+    (!receipt
+     = Some
+         (Keeper_sandbox_remote.Execution_unavailable
+            Keeper_sandbox_remote.Connection_not_ready));
+  check int "no ssh was started" 0 (List.length (dials frame_path))
+;;
+
+(* The login is still going on when the request has to give up on it. *)
+let test_a_deadline_ends_the_wait_for_a_login () =
+  with_eio @@ fun ~clock ->
+  Eio_context.set_clock clock;
+  let base_path = temp_dir () in
+  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"mute-login" in
+  let state, _ = make_runner ~base_path ~ssh_bin in
+  let receipt = ref None in
+  (* What is kept for the start and the end of the command is a second less. *)
+  let deadline =
+    Monotonic_deadline.after ~seconds:(Keeper_sandbox_remote.dispatch_overhead_sec state)
+  in
+  let runner =
+    Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline
+      ~timeout_sec:2.0 state
+  in
+  let status, _, _ = run_request runner () in
+  check status_testable "the command did not run" (Unix.WEXITED 1) status;
+  check bool "it was withheld for its deadline" true
+    (!receipt
+     = Some
+         (Keeper_sandbox_remote.Execution_unavailable
+            Keeper_sandbox_remote.Request_withheld_at_deadline));
+  check bool "which is no failure of the machine" true
+    (Option.is_none (Keeper_sandbox_remote.report state).last_dispatch);
+  (* The stand-in records the login once its shell has started, which a busy
+     host may do after the deadline. *)
+  eventually ~clock "the login is recorded" (fun () -> not (List.is_empty (dials frame_path)));
+  match dials frame_path with
+  | [ login ] -> check bool "the login goes on for the next request" false (gone login.pid)
+  | dialed -> failf "expected the login alone, got %d ssh" (List.length dialed)
 ;;
 
 let test_shell_ir_target_resolves_endpoint () =
@@ -1418,15 +1702,24 @@ let test_validation_refusals_keep_the_captured_endpoint_namespace () =
 ;;
 
 let () =
-  if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--ssh-stub"
-  then stub_main ()
-  else
+  match Array.to_list Sys.argv with
+  | _ :: "--ssh-client" :: _ -> client_main ()
+  | _ :: "--ssh-stub" :: _ -> stub_main ()
+  | _ ->
     run "keeper_sandbox_ssh"
       [ ( "runner"
         , [ test_case "validation refusals retain the captured endpoint namespace" `Quick
               test_validation_refusals_keep_the_captured_endpoint_namespace
           ; test_case "endpoint namespace roundtrip" `Quick test_endpoint_namespace_roundtrip
           ; test_case "pinned argv + framed streams" `Quick test_argv_frame_stream_and_exit
+          ; test_case "commands share one login" `Quick test_commands_share_one_login
+          ; test_case "a slot is free when its ssh is gone" `Quick
+              test_a_slot_is_free_when_its_ssh_is_gone
+          ; test_case "a removed key ends its connection" `Quick
+              test_a_removed_key_ends_its_connection
+          ; test_case "no server sends nothing" `Quick test_no_server_sends_nothing
+          ; test_case "a deadline ends the wait for a login" `Quick
+              test_a_deadline_ends_the_wait_for_a_login
           ; test_case "signal + remote timeout" `Quick test_signal_and_remote_timeout
           ; test_case "transport failures" `Quick test_transport_failures
           ; test_case "nothing is sent before the machine is ready" `Quick
@@ -1438,8 +1731,8 @@ let () =
               test_preflight_failure_provenance
           ; test_case "remote paths preserved in streams" `Quick
               test_remote_paths_preserved_in_streams
-          ; test_case "cancellation reaps local ssh" `Quick
-              test_cancellation_kills_local_ssh
+          ; test_case "cancellation ends the command and not the connection" `Quick
+              test_cancellation_ends_the_command_and_not_the_connection
           ; test_case "Shell IR target resolves endpoint" `Quick
               test_shell_ir_target_resolves_endpoint
           ; test_case "a named endpoint is where the call runs" `Quick

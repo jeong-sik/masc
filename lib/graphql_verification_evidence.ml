@@ -39,8 +39,9 @@ let artifact_check_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (c : Published_artifact_check.t) ->
-            c.Published_artifact_check.target
-              .Published_artifact_check.body_sha256)
+            Agent_core_sha256.to_hex
+              c.Published_artifact_check.target
+                .Published_artifact_check.body_sha256)
       ; Schema.field "state"
           ~typ:(Schema.non_null artifact_check_state_typ)
           ~args:Arg.[]
@@ -571,16 +572,19 @@ let wrap_verification_evidence_item
       verification_evidence_as_artifact (reference, content, bytes)
   | Evidence_artifact_body { reference; blob } ->
       verification_evidence_as_stored_body
-        (reference, blob.Tool_output.bytes, blob.Tool_output.sha256)
+        ( reference
+        , blob.Tool_output.bytes
+        , Agent_core_sha256.to_hex blob.Tool_output.sha256 )
   | Evidence_artifact_binary { reference; bytes; sha256; format; body } ->
       verification_evidence_as_binary
         ( reference
         , bytes
-        , sha256
+        , Agent_core_sha256.to_hex sha256
         , Workspace_verification_store.binary_format_to_string format
         , body )
   | Evidence_collaboration { reference; content; sha256 } ->
-      verification_evidence_as_collaboration (reference, content, sha256)
+      verification_evidence_as_collaboration
+        (reference, content, Agent_core_sha256.to_hex sha256)
   | Evidence_check { reference; run; files } ->
       verification_evidence_as_check (reference, run, files)
   | Evidence_artifact_unreadable { reference; reason } ->

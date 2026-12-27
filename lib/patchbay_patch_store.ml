@@ -241,25 +241,45 @@ let toml_declares_operator_parts toml =
       | None ->
           false)
 
-let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
+let check_enabled_fusion_wiring (patch : Patchbay_toml.patch_doc) =
   let open Result.Syntax in
-  let presets = Patchbay_fusion_wiring.presets ~utilities:patch.utilities in
-  if not patch.enabled || List.is_empty presets then Ok ()
-  else
-    let* policy = Fusion_config_loader.load ~base_path in
-    let check preset =
-      let name = Patchbay_first_class.slug_to_string preset in
-      match Patchbay_fusion_wiring.resolve_profile ~policy preset with
-      | Error _ as error -> error
-      | Ok declared ->
-          match Patchbay_fusion_wiring.of_patch ~utilities:patch.utilities ~cables:patch.cables ~preset with
-          | None -> Error ("Fusion seat declaration disappeared: " ^ name)
-          | Some graph ->
-              Fusion_seat_graph.validate_preset declared graph
-              |> Result.map (fun _ -> ())
-              |> Result.map_error (fun error -> "Fusion preset " ^ name ^ ": " ^
-                   Fusion_seat_graph.error_to_string error) in
-    List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
+  let utilities = patch.utilities in
+  match Patchbay_fusion_wiring.presets ~utilities with
+  | [] -> Ok ()
+  | _ when not patch.enabled -> Ok ()
+  | presets ->
+      let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
+      let orders = List.map Runtime_lane.id snapshot.rs_lanes in
+      let check preset =
+        let wiring = Patchbay_fusion_wiring.of_patch ~utilities ~cables:patch.cables ~preset in
+        let* plan =
+          Patchbay_fusion_wiring.plan ~default_order:snapshot.rs_default_route wiring
+          |> Result.map_error Fusion_seat_graph.error_to_string
+        in
+        let declaration = Fusion_policy.Validated_preset.preset plan.preset in
+        let panel_orders =
+          List.concat_map (fun (panel : Fusion_policy.panel_group) -> panel.models) plan.panels
+        in
+        let connected = List.length panel_orders in
+        let* () =
+          if declaration.min_answered <= connected then Ok ()
+          else
+            Error (Printf.sprintf
+              "패치 %s의 패널 %s는 답이 %d개 필요하지만 입력에서 출력까지 연결된 자리는 %d개입니다."
+              patch.id declaration.name declaration.min_answered connected)
+        in
+        let routes =
+          panel_orders @ List.concat_map
+            (List.map (fun (step : Fusion_seat_graph.judge_step) -> step.spec.jmodel))
+            plan.judge_waves
+        in
+        match List.find_opt (fun route -> not (List.mem route orders)) routes with
+        | None -> Ok ()
+        | Some name ->
+            Error (Printf.sprintf "패치 %s의 패널 %s에 적힌 모델 순서 %s가 없습니다."
+              patch.id declaration.name name)
+      in
+      List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
 (* The operator can install a policy before the first launch, so a declaration is
    enough. The owner registry is authoritative in account mode, even for a stopped
@@ -520,7 +540,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                               let open Result.Syntax in
                               (let* () = check_outside_text ~base_path:config.base_path candidate in
                                let* () =
-                                 check_enabled_fusion_wiring ~base_path:config.base_path candidate in
+                                 check_enabled_fusion_wiring candidate in
                                check_tool_cables ~base_path:config.base_path candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->

@@ -15,6 +15,7 @@ type editor =
 
 type t =
   { keeper_name : string
+  ; base_path : string option
   ; now : unit -> float
   ; waits : tool_call_id:string -> approval_id:string -> bool
   ; post : pending:(unit -> bool) -> poster option
@@ -26,8 +27,9 @@ type t =
   ; mutable reply_waits : bool
   }
 
-let create ~keeper_name ~now ~waits ~post ?edit ?context () =
+let create ~keeper_name ~now ~waits ~post ?base_path ?edit ?context () =
   { keeper_name
+  ; base_path
   ; now
   ; waits
   ; post
@@ -161,25 +163,34 @@ let remove_buttons t ~outcome_label { Approval.ts; tool_call_name } =
 ;;
 
 let settle t ~approval_id (outcome : Keeper_chat_events.approval_settlement) =
-  t.opened <- List.remove_assoc approval_id t.opened;
   let prompt =
     match t.context with
     | None -> None
     | Some _ ->
-      forget t approval_id;
       (match outcome with
        | Keeper_chat_events.Timed_out ->
-         Slack_tool_approval.mark_timed_out ~now:(t.now ())
-           ~ttl_sec:Keeper_late_approval.ttl_sec ~approval_id
+         (* The stream may deliver this settlement long after the gate
+            timed out. Receiving it cannot start a fresh interval. *)
+         let expires_at =
+           match t.base_path, List.assoc_opt approval_id t.opened with
+           | Some base_path, Some tool_call_id ->
+             Keeper_late_approval.pending_deadline (Keeper_late_approval.shared ())
+               ~base_path ~keeper_name:t.keeper_name ~tool_call_id ~approval_id
+           | None, _ | Some _, None -> None
+         in
+         Slack_tool_approval.mark_timed_out ~now:(t.now ()) ~expires_at ~approval_id
        | Keeper_chat_events.Answered_approve
        | Keeper_chat_events.Answered_deny
        | Keeper_chat_events.Remembered_approve
        | Keeper_chat_events.Remembered_deny
        | Keeper_chat_events.Remembered_withheld
+       | Keeper_chat_events.Stopped_after_approval _
        | Keeper_chat_events.Displaced
        | Keeper_chat_events.Cancelled
        | Keeper_chat_events.Failed -> Slack_tool_approval.take_prompt ~approval_id)
   in
+  forget t approval_id;
+  t.opened <- List.remove_assoc approval_id t.opened;
   match String_map.find_opt approval_id t.cards with
   | None -> ()
   | Some card ->

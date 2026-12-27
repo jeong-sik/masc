@@ -182,6 +182,7 @@ let changes_the_list = function
   (* A new block hides the Runtimes of its account when it is on a
      credential, and the publication does not name the subject. *)
   | Authz_zone.Held -> true
+  | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
   | Authz_zone.Recorded kind ->
     (match kind with
      (* What [load] reads: the accounts and their owners, the removals, the

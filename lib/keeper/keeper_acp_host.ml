@@ -771,10 +771,8 @@ let serve_tools (entry : pool_entry) ~tools ~on_tool_started ~on_tool_finished r
    empty folder per Keeper. A host whose posture a program requires, such as a
    Slack guest walk's, may be a throwaway one, and its folder goes with it. A
    [Native_read] or [Native_full] host runs in the Keeper's own folder, by the
-   rule Codex follows ({!Keeper_native_cwd}): never base_path. A posture the
-   caller required has no Keeper file to read a sandbox from, as on the Codex
-   path. *)
-let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox_profile
+   rule Codex follows ({!Keeper_native_cwd}): never base_path. *)
+let native_cwd_of_posture ~config_dir ~base_path ~keeper_name
     ~(driver : Runtime_acp_driver.driver) ~(posture_source : Runtime_native_tools.posture_source)
     native_posture =
   let keeper_folder resolved =
@@ -786,14 +784,13 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
   | Native_none ->
     (match driver, posture_source with
      | Runtime_acp_driver.Muse_code, Declared_on_disk ->
-       keeper_folder (Keeper_native_cwd.muse_empty_workspace ~temp_dir ~base_path ~keeper_name)
+       keeper_folder (Keeper_native_cwd.muse_empty_workspace ~config_dir ~base_path ~keeper_name)
      | Runtime_acp_driver.Muse_code, Program_defined _
      | ( (Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build)
        , (Declared_on_disk | Program_defined _) ) -> Ok Keeper_acp_pool.Isolated_per_spawn)
   | Native_read | Native_full ->
     keeper_folder
-      (Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile
-         Keeper_native_cwd.Acp)
+      (Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name Keeper_native_cwd.Acp)
 ;;
 
 (* A Muse Code or Antigravity Keeper's host starts with the Keeper's own

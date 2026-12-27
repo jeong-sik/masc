@@ -453,10 +453,6 @@ let revoke_record ~closes id =
      | Error _ -> Alcotest.fail "fixture revocation record refused")
 ;;
 
-let hex_list hashes = List.sort String.compare (List.map R.Hash.to_hex hashes)
-
-let held_digests state = hex_list (List.map (fun held -> held.S.aborted) state.S.revocation_pending)
-
 (* A record that makes a given-up reduction again closes the blocks it names
    (design 8.3). A block it does not name stays, of the same subject or of
    another, and so does its subject. *)
@@ -597,8 +593,6 @@ let issued_by ~by id token =
   | Error _ -> Alcotest.fail "fixture invite refused"
   | Ok body -> record_by ~author:(human by) K.Invite body
 ;;
-
-let principal_subject id = Authz_records.Subject.Principal (Authz_types.Principal.Human id)
 
 (* user and bob are Admins through invitations of the local operator. user
    issues invite-3, which carol joins through, and invite-4, which is open. *)

@@ -203,7 +203,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                        (* Running the other effects tells the screens. With
                           none, the line just written is told here. *)
                        match others with
-                       | [] -> Patchbay_routing.broadcast_patchbay_updated ~effect_count:1
+                       | [] -> Patchbay_routing.broadcast_patchbay_updated ()
                        | _ :: _ ->
                            let (_ :
                                  (Patchbay_engine.dispatched_effect
@@ -503,14 +503,13 @@ let offer_webhook_sources ~config =
 let drain_addon_signals =
   coalesced_drain ~label:"add-on completed signals" (fun ~config ->
       Patchbay_addon_host.publish_owed ~config
-        ~emit:(Patchbay_routing.emit_for_host ~config ~outcome:None);
+        ~emit:(Patchbay_routing.emit_for_addon ~config);
       Ok ())
 
 let drain_fusion_signals =
   coalesced_drain ~label:"deliberation end signals" (fun ~config ->
       Patchbay_fusion_host.publish_owed ~config
-        ~emit:(fun ~happened_at ~outcome envelope ->
-          Patchbay_routing.emit_for_host ~config ~happened_at ~outcome:(Some outcome) envelope);
+        ~emit:(Patchbay_routing.emit_for_panel ~config);
       Ok ())
 
 let drain_walk_signals =

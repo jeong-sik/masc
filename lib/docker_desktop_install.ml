@@ -67,7 +67,10 @@ let acquire ~host ~run =
     |> Result.map_error (fun () -> Download_failed) in
   let* sha256 = checksum body in
   try
-    let directory = Filename.temp_dir "masc-docker-desktop-" "" |> Unix.realpath in
+    (* curl opens its file by name, so it lies where no Keeper's command can put
+       a link in its place. *)
+    let directory = Filename.temp_dir ~temp_dir:(Runtime_process_folder.temp_dir ())
+        "masc-docker-desktop-" "" |> Unix.realpath in
     let path = Filename.concat directory "Docker.dmg" in
     let preserve = ref false in
     Fun.protect ~finally:(fun () -> if not !preserve then cleanup_directory ~directory ~path) (fun () ->

@@ -3,8 +3,8 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h, html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { PatchbayRack } from './patchbay-rack'
-import type { PatchbaySnapshot } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 // A create that succeeds needs the server; this file asks only where the focus goes after one.
 vi.mock('../keepers/create-keeper-modal', () => ({

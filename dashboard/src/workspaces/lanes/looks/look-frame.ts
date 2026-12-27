@@ -4,19 +4,17 @@
  */
 
 import { batch, useComputed, useSignal, useSignalEffect, type ReadonlySignal } from '@preact/signals-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { deepestActiveElement } from '../../../lib/focus-scope'
 import { useFocusScope } from '../../../lib/use-focus-scope'
-import { prefersReducedMotion } from '../../../components/common/pan-zoom'
 import { sessionEpoch } from '../../../core/auth'
 import { html } from '../../../lib/html'
-import { userPrefs } from '../../../lib/user-prefs'
+import { reducedMotion } from '../../../lib/user-prefs'
 import { asksOnStage, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
-import type { Candle } from './candle'
-import type { LookEntry } from './catalogue'
+import type { Candle } from '../../../flow-views/candle'
 import { createFaces } from './faces'
 import type { LaneMoves } from './lane-moves'
-import type { Box, LookHand, Thing } from './look'
+import type { Box, LookEdits, LookHand, Thing } from '../../../flow-views/look'
 import { FlowCard } from './look-card-flow'
 import { KeeperCard } from './look-card-keeper'
 import { useHang, type Corner, type Point } from './look-hang'
@@ -24,16 +22,16 @@ import { createPointerLight, sameThing } from './look-light'
 import { HungWords, MoveQuestionCard } from './look-moves'
 import { dressOf } from './look-picker'
 import { usePress } from './look-press'
-import { useWornLook, type LookFailure } from './look-stage'
+import { useWornLook, type LaneLook, type LookFailure } from './look-stage'
 import type { ReadUntil } from './look-parts'
 import { LookWalk, ReachedRing } from './look-walk'
-import type { LanesScene } from './scene'
+import type { FlowScene } from '../../../flow-views/scene'
 import './look-frame.css'
 import './look-card.css'
 
 export interface LookFrameProps {
-  readonly look: LookEntry
-  readonly scene: ReadonlySignal<LanesScene>
+  readonly look: LaneLook
+  readonly scene: ReadonlySignal<FlowScene>
   /** Unix seconds, each second. It stands still when the facts stop following the server. */
   readonly clock: ReadonlySignal<number>
   readonly candles: ReadonlySignal<ReadonlyMap<string, Candle>>
@@ -41,19 +39,6 @@ export interface LookFrameProps {
   readonly canWrite: boolean
   readonly until: ReadUntil
   readonly onFail: (why: LookFailure) => void
-}
-
-/** Whether the person wants less motion, followed while they change their mind. */
-function useStill(): ReadonlySignal<boolean> {
-  const still = useSignal(prefersReducedMotion())
-  useEffect(() => {
-    const read = () => { still.value = prefersReducedMotion() }
-    const system = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    system?.addEventListener('change', read)
-    const stop = userPrefs.subscribe(read)
-    return () => { system?.removeEventListener('change', read); stop() }
-  }, [still])
-  return still
 }
 
 function useFaces() {
@@ -72,7 +57,6 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   /** The card and the words by it: what a press counts as inside, and where Tab goes round. */
   const over = useRef<HTMLDivElement>(null)
   const faces = useFaces()
-  const still = useStill()
   const [pointer] = useState(createPointerLight)
   useEffect(() => pointer.end, [pointer])
   const reached = useSignal<Thing | null>(null)
@@ -109,6 +93,10 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     const inCard = <Of extends unknown[]>(act: (...of: Of) => void) => (...of: Of) => { movedAt.current = null; act(...of) }
     return { ...moves, connect: inCard(moves.connect), move: inCard(moves.move), unplug: inCard(moves.unplug), switchFlow: inCard(moves.switchFlow) }
   }, [moves])
+  // The mounted drawing and an open card can outlive a change of access.
+  // Expose the same workspace permission to the drawing without remounting it.
+  const writable = useSignal(canWrite)
+  useLayoutEffect(() => { writable.value = canWrite }, [writable, canWrite])
   const hand = useMemo<LookHand>(() => {
     // The release of a drag is a click for the page. It must not close the question it brought up. An open card goes, as
     // with every press beside it.
@@ -119,15 +107,30 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
       movedAt.current = press.at.current
       act(...of)
     })
-    return {
-      point: pointer.point, open: show, refusal: moves.refusal,
+    const edits: LookEdits = {
+      refusal: moves.refusal,
       connect: onStage(moves.connect), move: onStage(moves.move),
       // The look still draws the flow as it was, so a second press asks for the same again and means the other way.
       switchFlow: onStage((flow, on) => moves.switchFlow(flow, moves.switching.peek().get(flow) === on ? !on : on)),
     }
-  }, [moves, open, pointer, press, show])
+    return {
+      point: pointer.point, open: show, opensAnswerForm: true,
+      get edits() { return writable.value ? edits : undefined },
+    }
+  }, [moves, open, pointer, press, show, writable])
 
-  const { drawing, worn, kept, AskCard } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
+  const frameId = useId()
+  const { drawing, worn, kept, AskCard, cardStyle } = useWornLook(look, stage, { scene, clock, candles, lit, still: reducedMotion, faces, hand }, onFail)
+  useLayoutEffect(() => {
+    if (!cardStyle) return
+    // Keep each look's bundled rules local to its frame without adding selector weight.
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(`.lk-frame:where([id="${frameId}"]){${cardStyle}}`)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet)
+    }
+  }, [cardStyle, frameId])
   const boxOf = (thing: Thing | null) => (thing === null ? null : drawing.current?.box(thing) ?? null)
 
   const question = moves.question.value
@@ -161,7 +164,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   } else if (opened?.kind === 'flow') {
     const flow = now.flows?.find(({ id }) => id === opened.id)
     if (flow !== undefined) {
-      content = html`<${FlowCard} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
+      content = html`<${FlowCard} key=${flow.id} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
       label = flow.name
     }
   } else if (askOpen !== null && AskCard !== null) {
@@ -203,7 +206,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   }
   const builtAt = useMemo(() => clock.peek(), [now, clock])
   return html`
-    <section ref=${frame} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${look.name}>
+    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${(worn ?? look).name}>
       <div
         ref=${stage}
         className="lk-stage"

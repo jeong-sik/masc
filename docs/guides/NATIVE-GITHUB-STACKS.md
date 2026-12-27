@@ -102,11 +102,31 @@ affected changes again. GitHub evaluates repository rules during the operation.
 
 ### Operator-requested automatic merge
 
-Non-native Ready PRs targeting `main` have GitHub **Auto-merge enabled by
-default** on creation/Ready transitions and subsequent review/lifecycle events.
+The worker checks non-native Ready PRs targeting `main` on creation, Ready
+transitions, subsequent review and lifecycle events, and the existing sweep.
+Before enabling GitHub **Auto-merge** or submitting a stack, it checks the
+top commit's compilation or verified source-free skip. It also waits for
+the PR's [selected checks](../../.github/workflows/pr-type-check.yml) to
+finish successfully. A separate manual build cannot replace a PR's test
+selection. When two runs share a merge checkout, a skipped duplicate does
+not stand in for an unfinished or failed job. The worker withdraws an
+existing reservation if it cannot verify these results.
+
+A push by someone with write access can leave [GitHub Auto-merge](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request#about-auto-merge)
+enabled on a standalone PR. GitHub can merge the new head as soon as
+required reviews and checks pass, even while other selected tests are
+running. The worker can withdraw the reservation only when it processes
+the [`synchronize` event](../../.github/workflows/approval-merge-request.yml)
+or next checks the PR. To wait for every selected test, switch the PR to
+Draft before pushing and mark it Ready once those tests pass.
+
+An event that arrives before the tests finish can leave the PR waiting
+for the next sweep. An intentional failure of an advisory check still
+allows the human merge path under the repository rules. This worker
+does not change those rules or intercept manual submissions.
 The UI reservation waits for GitHub's `main` ruleset approval rule (currently
 one non-author approval, `dismiss_stale_reviews_on_push`, required `changes`,
-`type-check` and `rocq-proofs`, squash-only); no one needs to click the button. Drafts arm
+`type-check` and `rocq-proofs`, squash-only). Drafts become eligible
 when marked Ready. Release branches stay manual.
 Before extending an auto-merge-enabled standalone PR into a native stack or
 retargeting its base, disable that reservation first. Native stack members use the whole-scope
@@ -147,8 +167,10 @@ workflows run no builds or tests.
 
 The request workflow skips events that cannot change what the worker does: a
 review or push on a draft, any event on a pull request that closed without
-merging, a review on a closed pull request, a title or body edit, and a review
-edit. A skipped request starts no runner and no worker job. Marking a draft
+merging, a review on a closed pull request, a title or body edit, a review
+edit, and a comment that leaves the formal review decision unchanged.
+A comment cannot cancel a pending approval in the same stack.
+A skipped request starts no runner and no worker job. Marking a draft
 Ready reads its reviews again, so nothing submitted while it was a draft is
 lost.
 

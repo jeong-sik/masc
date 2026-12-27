@@ -104,9 +104,9 @@ let classify_workspace_query
   | Some raw_repo when String.trim raw_repo <> "" ->
     let repo_id = String.trim raw_repo in
     (match lookup_repository repo_id with
-     | Some repo_path when exists_dir repo_path ->
+     | Some (Ok repo_path) when exists_dir repo_path ->
        (repo_path, `Repository repo_id)
-     | Some _ ->
+     | Some (Ok _ | Error _) ->
        (project_base, `RepositoryMissing repo_id)
      | None ->
        (project_base, `RepositoryUnknown repo_id))
@@ -122,7 +122,7 @@ let resolve_workspace_base ~state ~uri =
   let config = (Mcp_server.workspace_config state) in
   let lookup_repository repo_id =
     match Repo_store.find ~base_path:project_base repo_id with
-    | Ok repo -> Some (Repo_store.local_path ~base_path:project_base repo)
+    | Ok repo -> Some (Repo_store.git_folder ~base_path:project_base repo)
     | Error _ -> None
   in
   (* The caller is judged before the Keeper's metadata is read, for the scope
@@ -432,14 +432,13 @@ let load_workspace_file_content ?(max_bytes = workspace_file_read_max_bytes ()) 
 
 type workspace_file_save_error =
   | Save_invalid_path
-  | Save_invalid_revision
   | Save_conflict
   | Save_too_large
   | Save_read_failed of workspace_file_read_error
   | Save_write_failed of Fs_compat.capability_write_error
   | Save_recovery_unavailable of Keeper_publication_recovery_availability.unavailable
   | Save_recovery_release_failed of {
-      save_result : (string, workspace_file_save_error) result;
+      save_result : (Agent_core_sha256.t, workspace_file_save_error) result;
       release_failure : Fs_compat.Publication_recovery.lane_release_failure;
     }
   | Save_io_failed of { publication_may_have_started : bool; detail : string }
@@ -447,7 +446,7 @@ type workspace_file_save_error =
 let workspace_file_revision_at_root ~root file content =
   Yojson.Safe.to_string (`List [ `String root;
     `String file.resolved_path; `String content ])
-  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+  |> Agent_core_sha256.digest_string
 
 let workspace_file_revision ~base file content =
   workspace_file_revision_at_root ~root:(resolve_existing_prefix base) file content
@@ -505,8 +504,6 @@ let workspace_save_registry publication_recovery =
 let save_workspace_file_before_publication ~before_publication
     ~publication_recovery ~base ~path ~expected_revision ~content =
   let open Result.Syntax in
-  let* _ = Tool_output.validate_sha256 expected_revision
-    |> Result.map_error (fun _ -> Save_invalid_revision) in
   let* () = if String.length content > workspace_file_read_max_bytes ()
     then Error Save_too_large else Ok () in
   let* () = if String.contains path '\000' then Error Save_invalid_path else Ok () in
@@ -547,7 +544,7 @@ let save_workspace_file_before_publication ~before_publication
         let* parent, leaf = with_parent root_dir components in
         let* current, permissions = read_workspace_save_file ~sw ~parent ~leaf in
         let revision content = workspace_file_revision_at_root ~root file content in
-        let* () = if String.equal expected_revision (revision current)
+        let* () = if Agent_core_sha256.equal expected_revision (revision current)
           then Ok () else Error Save_conflict in
         if String.equal current content then Ok expected_revision
         else
@@ -611,10 +608,12 @@ let rel_under base safe =
    - [+]: valid in branch names per [git check-ref-format]
    - [{}]: needed for [@{upstream}] / [HEAD@{1}] expressions
    Excluded: [: ! ? * \ space NUL] — separators with shell or git
-   pathspec semantics that callers should not need in [base_ref]. *)
+   pathspec semantics that callers should not need in [base_ref]. And [..],
+   which names two revisions: a comparison takes one ([commit_named]). *)
 let valid_git_ref s =
   let n = String.length s in
   n > 0 && n <= 256 && s.[0] <> '-'
+  && not (String_util.contains_substring s "..")
   && String.for_all (fun c ->
        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
        || (c >= '0' && c <= '9')
@@ -650,20 +649,23 @@ let git_diff_target_of_params ~base_ref ~commit =
       else Error "Invalid base_ref"
   | None, None -> Ok (Worktree_against "HEAD")
 
-let git_diff_args ~target ~rel =
-  match target with
-  | Worktree_against base_ref -> [ "diff"; base_ref; "--"; rel ]
-  | Commit_changes commit ->
-      [ "show"; "--format="; "--diff-merges=first-parent"; commit; "--"; rel ]
+(* The commit a revision leads to. A bare name can also be that of a file's
+   contents or of a folder, and git sets those against the asked file whatever
+   path they were committed under. Named this way git refuses them. *)
+let commit_named revision = revision ^ "^{commit}"
 
-(* The same comparisons in a Keeper's sandbox checkout, with the switches
-   that keep the checkout's configuration from choosing a program to run.
-   The path goes last, from the sandbox's own pathspec. *)
-let sandbox_git_diff_args = function
-  | Worktree_against base_ref -> [ "diff"; "--no-ext-diff"; "--no-textconv"; base_ref ]
+(* One comparison, on this host or in a Keeper's sandbox checkout, as
+   [Git_unified_diff.patch_of_file] reads it: the changed files, then their
+   patch. The switches keep the checkout's configuration from choosing a
+   program to run, and from printing a submodule's own files in its patch.
+   The path goes last. *)
+let git_diff_args = function
+  | Worktree_against base_ref ->
+      [ "diff"; "--no-ext-diff"; "--no-textconv"; "--submodule=short"; "--raw"; "--patch"
+      ; commit_named base_ref ]
   | Commit_changes commit ->
-      [ "show"; "--no-ext-diff"; "--no-textconv"; "--no-show-signature"; "--format="
-      ; "--diff-merges=first-parent"; commit ]
+      [ "show"; "--no-ext-diff"; "--no-textconv"; "--no-show-signature"; "--submodule=short"
+      ; "--raw"; "--patch"; "--format="; "--diff-merges=first-parent"; commit_named commit ]
 
 (* The file's earlier contents a sandbox view reads, listed by
    [git rev-list --objects --missing=print], which marks each one the
@@ -686,18 +688,20 @@ let sandbox_blame_history_args = [ "rev-list"; "--objects"; "--missing=print"; "
 
 let sandbox_diff_history_args = function
   | Worktree_against base_ref ->
-      [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; base_ref ]
+      [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"
+      ; commit_named base_ref ]
   | Commit_changes commit ->
       [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "--ignore-missing"
-      ; commit; commit ^ "^1" ]
+      ; commit_named commit; commit ^ "^1" ]
 
-(* The diff route's answer from Git's lines, wherever Git ran. *)
-let git_diff_payload diff_lines =
-  match diff_lines with
-  | [] -> Ok (`Assoc [("unified", `List []); ("has_changes", `Bool false)])
-  | _ :: _ ->
-    (match Git_unified_diff.parse diff_lines with
-     | Error detail -> Error detail
+(* The diff route's answer from Git's lines about [path], wherever Git ran. *)
+let git_diff_payload ~path diff_lines =
+  match Git_unified_diff.patch_of_file ~path diff_lines with
+  | Error _ as refused -> refused
+  | Ok None -> Ok (`Assoc [("unified", `List []); ("has_changes", `Bool false)])
+  | Ok (Some patch) ->
+    (match Git_unified_diff.parse patch with
+     | Error detail -> Error (Git_unified_diff.Malformed detail)
      | Ok rows ->
        let metadata =
          match rows with
@@ -706,7 +710,7 @@ let git_diff_payload diff_lines =
                (Option.map
                   (fun change ->
                     ("no_hunk_change", Git_unified_diff.no_hunk_change_to_json change))
-                  (Git_unified_diff.classify_no_hunk_change diff_lines))
+                  (Git_unified_diff.classify_no_hunk_change patch))
          | _ :: _ -> []
        in
        Ok
@@ -916,7 +920,7 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
        let revision = workspace_file_revision ~base file opened.content in
        json_response_with_source ~status:`OK ~source request reqd
          (`Assoc [ ("ok", `Bool true); ("content", `String opened.content)
-                 ; ("revision", `String revision) ])
+                 ; ("revision", `String (Agent_core_sha256.to_hex revision)) ])
      | Error (R.Refused (B.Path_missing | B.Not_a_regular_file)) ->
        json_response ~status:`Not_found request reqd (json_error "File not found")
      | Error (R.Refused B.Outside_root) ->
@@ -936,8 +940,11 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
    limit; with none it would hold its pool job until the server stops. *)
 let git_history_timeout_sec = 120.0
 
+(* A view is of one file, so the path git reads here is a name, never a
+   pattern. *)
 let git_read ~cwd args =
-  Repo_git.run_git_within ~timeout_sec:git_history_timeout_sec ~cwd args
+  Repo_git.run_git_within ~timeout_sec:git_history_timeout_sec ~cwd
+    ("--literal-pathspecs" :: args)
 
 let git_timed_out ~path detail =
   observe_workspace_route_failure ~site:"git_run" ~path (Failure detail);
@@ -1754,10 +1761,8 @@ end
 module For_testing_diff = struct
   let valid_commit_hash = valid_commit_hash
 
-  let git_args_of_params ~base_ref ~commit ~rel =
-    Result.map
-      (fun target -> git_diff_args ~target ~rel)
-      (git_diff_target_of_params ~base_ref ~commit)
+  let git_args_of_params ~base_ref ~commit =
+    Result.map git_diff_args (git_diff_target_of_params ~base_ref ~commit)
 end
 
 (* --- Routes --- *)
@@ -2138,7 +2143,7 @@ let handle_workspace_file_get
           let revision = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             workspace_file_revision ~base file content) in
           let json = `Assoc [("ok", `Bool true); ("content", `String content);
-            ("revision", `String revision)] in
+            ("revision", `String (Agent_core_sha256.to_hex revision))] in
           json_response_with_source ~status:`OK ~source request reqd json
         | Error File_not_found | Error File_not_regular ->
           json_response ~status:`Not_found request reqd (json_error "File not found")
@@ -2186,13 +2191,16 @@ let handle_workspace_file_post
             else
               let base, source = resolve_workspace_base ~state ~uri in
               let save () =
+                match Agent_core_sha256.of_hex expected_revision with
+                | Error (_ : Agent_core_sha256.hex_error) -> invalid ()
+                | Ok expected_revision ->
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
                   ~base ~path ~expected_revision ~content with
                  | Ok revision -> json_response_with_source ~status:`OK ~source request reqd
-                   (`Assoc ["ok", `Bool true; "revision", `String revision])
+                   (`Assoc ["ok", `Bool true;
+                     "revision", `String (Agent_core_sha256.to_hex revision)])
                  | Error Save_invalid_path -> refuse `Bad_request Server_refusal.Code.(Workspace Invalid_path) "Invalid path"
-                 | Error Save_invalid_revision -> invalid ()
                  | Error Save_conflict -> refuse `Conflict Server_refusal.Code.(Workspace Workspace_file_changed) "File changed; retain the draft and compare the current source"
                  | Error Save_too_large | Error (Save_read_failed (File_too_large _)) ->
                    refuse `Payload_too_large Server_refusal.Code.(Workspace Workspace_file_too_large) "File exceeds the configured readable size"
@@ -2419,12 +2427,14 @@ let handle_git_diff_get
       (match
          sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:false
            ~max_bytes:sandbox_git_text_max_bytes ~history:(sandbox_diff_history_args target)
-           (sandbox_git_diff_args target)
+           (git_diff_args target)
        with
        | Ok (lines, rel) ->
-         (match git_diff_payload lines with
+         (match git_diff_payload ~path:rel lines with
           | Ok payload -> json_response_with_source ~status:`OK ~source request reqd payload
-          | Error detail ->
+          | Error Git_unified_diff.Not_one_file ->
+            json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+          | Error (Git_unified_diff.Malformed detail) ->
             observe_workspace_route_failure ~site:"git_diff_parse" ~path:rel (Failure detail);
             json_response ~status:`Bad_request request reqd (json_error "git diff failed"))
        | Error (Sandbox_git_failed detail) ->
@@ -2457,14 +2467,16 @@ let handle_git_diff_get
        in
        respond_work_with_source ~source request reqd
          (Pool_work.io ~name:__FUNCTION__ (fun () ->
-            match git_read ~cwd:repo_root (git_diff_args ~target ~rel) with
+            match git_read ~cwd:repo_root (git_diff_args target @ [ "--"; rel ]) with
             | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:rel detail
             | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:rel detail
             | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
             | Ok diff_lines ->
-              (match git_diff_payload diff_lines with
+              (match git_diff_payload ~path:rel diff_lines with
                | Ok payload -> `OK, payload
-               | Error detail -> refuse ~site:"git_diff_parse" detail)))))
+               | Error Git_unified_diff.Not_one_file -> `Bad_request, json_error "Invalid path"
+               | Error (Git_unified_diff.Malformed detail) ->
+                 refuse ~site:"git_diff_parse" detail)))))
 
 let add_routes router =
   router

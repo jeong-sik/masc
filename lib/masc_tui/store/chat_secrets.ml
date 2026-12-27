@@ -298,7 +298,9 @@ let scrub_secrets_in_text_with ~replacement raw =
                         Char.equal sc ':' || Char.equal sc '=')
                   then
                     let key = String.sub raw i (key_end - i) in
-                    if Secret_key_name.is_secret key then begin
+                    (* A name more can hide less in this walk: of [accessToken =] above
+                       [password = x] it would take [password] for the value and show [x]. *)
+                    if Secret_key_name.is_secret_as_written key then begin
                       let val_start = scan_sep_ws raw (sep_pos + 1) in
                       if val_start >= len then ()
                       else

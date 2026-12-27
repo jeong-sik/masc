@@ -1,0 +1,121 @@
+.ms-print-dialog {
+  container-type: inline-size;
+  width: min(76rem, 100vw - 1.5rem);
+  height: min(60rem, 100dvh - 1.5rem);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  color: var(--fg-1);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-2);
+  text-align: left;
+  white-space: normal;
+}
+.ms-print-dialog[open] { display: flex; flex-direction: column }
+.ms-print-dialog::backdrop { background: rgb(0 0 0 / 48%) }
+.ms-print-dialog :is(header,footer,.ms-print-track-head,.ms-print-marks,.ms-print-nav,footer > div) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ms-print-dialog :is(header,footer) { flex: none; padding: 10px 14px; background: var(--bg-2) }
+.ms-print-dialog header { border-bottom: 1px solid var(--line-1) }
+.ms-print-dialog footer { border-top: 1px solid var(--line-1); justify-content: flex-end }
+.ms-print-dialog h2 { font-size: 16px; margin-right: auto }
+.ms-print-dialog [role=status] { flex: 1 1 11rem; color: var(--warn-fg); font-size: 13px; overflow-wrap: anywhere }
+.ms-print-dialog [role=status]:empty { display: none }
+.ms-print-dialog [data-print=toggle] { display: none }
+.ms-print-content {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.ms-print-content fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 15px;
+  margin: 0;
+  border: none;
+  border-right: 1px solid var(--line-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ms-print-content fieldset > * { flex: none }
+.ms-print-dialog fieldset label { font-size: 13px; color: var(--fg-2) }
+.ms-print-dialog fieldset > label,.ms-print-dialog .ms-print-options label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ms-print-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 8px }
+.ms-print-track-head { border-top: 1px solid var(--line-1); padding-top: 10px }
+.ms-print-track-head strong { margin-right: auto; font-size: 13px }
+.ms-print-tracks { display: grid; gap: 3px; max-height: 12rem; overflow-y: auto; overflow-wrap: anywhere }
+.ms-print-dialog input[type=checkbox] {
+  accent-color: var(--brass-1);
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex-shrink: 0;
+}
+.ms-print-marks { justify-content: space-between }
+.ms-print-dialog fieldset p { font-size: 12px; line-height: 1.6; color: var(--fg-3) }
+.ms-print-browser { min-height: 0; display: flex; flex-direction: column; background: var(--bg-0) }
+.ms-print-nav { flex: none; justify-content: center; padding: 10px; color: var(--fg-2); font-size: 13px }
+.ms-print-nav output { min-width: 7ch; text-align: center; font-variant-numeric: tabular-nums }
+.ms-print-preview { flex: 1; min-height: 0; padding: 0 10px 10px; overflow: auto; overscroll-behavior: contain }
+.ms-print-preview > svg { display: block; margin: auto; max-width: none; forced-color-adjust: none }
+.ms-print-preview:not(.actual-size) > svg { width: 100%; height: 100% }
+@container (max-width: 43rem) {
+  .ms-print-dialog [data-print=toggle] { display: inline-flex; align-items: center }
+  .ms-print-content { grid-template-columns: minmax(0, 1fr) }
+  .ms-print-dialog:not(.show-settings) fieldset,.ms-print-dialog.show-settings .ms-print-browser { display: none }
+  .ms-print-dialog :is(header,footer) { padding: 8px }
+  .ms-print-dialog :is(button,input:not([type=checkbox]),select) { min-height: 36px }
+  .ms-print-dialog footer > div { justify-content: flex-end }
+}
+
+/* Named pages keep these settings local to a Studio print job. */
+.ms-print-batch { display: none }
+@page ms-a4-portrait { size: A4 portrait; margin: 0 }
+@page ms-a4-landscape { size: A4 landscape; margin: 0 }
+@page ms-a3-portrait { size: A3 portrait; margin: 0 }
+@page ms-a3-landscape { size: A3 landscape; margin: 0 }
+@page ms-letter-portrait { size: letter portrait; margin: 0 }
+@page ms-letter-landscape { size: letter landscape; margin: 0 }
+@media print {
+  html:has(body > .ms-print-batch), body:has(> .ms-print-batch) {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+  }
+  body:has(> .ms-print-batch) > :not(.ms-print-batch),
+  .ms-print-dialog, .ms-print-dialog::backdrop { display: none !important }
+  body > .ms-print-batch { display: block }
+  .ms-print-batch > svg {
+    display: block;
+    break-inside: avoid;
+    break-after: page;
+    max-width: none;
+    forced-color-adjust: none;
+  }
+  .ms-print-batch > svg:last-child { break-after: auto }
+  .ms-print-batch[data-paper=A4][data-orientation=portrait] { page: ms-a4-portrait }
+  .ms-print-batch[data-paper=A4][data-orientation=landscape] { page: ms-a4-landscape }
+  .ms-print-batch[data-paper=A3][data-orientation=portrait] { page: ms-a3-portrait }
+  .ms-print-batch[data-paper=A3][data-orientation=landscape] { page: ms-a3-landscape }
+  .ms-print-batch[data-paper=Letter][data-orientation=portrait] { page: ms-letter-portrait }
+  .ms-print-batch[data-paper=Letter][data-orientation=landscape] { page: ms-letter-landscape }
+}

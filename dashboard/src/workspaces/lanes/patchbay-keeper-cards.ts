@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { splitInJack } from './patchbay-address'
+import { splitInJack } from '../../lib/patchbay-address'
 import { wakeModeText, type InboundCables, type KeeperNowIndex } from './patchbay-keeper-card'
 import {
   cableDelivery,
@@ -12,7 +12,7 @@ import {
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { directCardKey, groupKey, keeperKey, keepersWiredBy, memberCardKey } from './patchbay-rack-helpers'
 import type { RackView } from './patchbay-rack-scope'
 import type { ShelfKeeper, ShelfModules } from './patchbay-shelf-modules'

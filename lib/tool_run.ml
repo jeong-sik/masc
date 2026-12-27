@@ -104,8 +104,10 @@ let handle_run_list ~tool_name ~start_time ctx args : Tool_result.result =
   with
   | Error error -> validation_error_result ~tool_name ~start_time [ error ]
   | Ok limit ->
-    let json = Run_eio.run_listing_to_json (Run_eio.list ctx.config ~limit) in
-    Tool_result.make_ok ~tool_name ~start_time ~data:json ()
+    match Run_eio.list ctx.config ~limit with
+    | Ok listing ->
+        Tool_result.make_ok ~tool_name ~start_time ~data:(Run_eio.run_listing_to_json listing) ()
+    | Error error -> run_error ~tool_name ~start_time ~operation:"list runs" error
 
 (** {1 Dispatcher} *)
 

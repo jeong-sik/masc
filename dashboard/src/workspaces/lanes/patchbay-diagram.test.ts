@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'pele'
 import { diagramEdgeId, mermaidLabel, patchDiagram, type PatchDiagram } from './patchbay-diagram'
-import { type ParsedModuleAddr } from './patchbay-address'
+import { type ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
   humanGateLabel,
   parseInJack,
@@ -11,7 +11,7 @@ import {
   type PatchbayPatch,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { stageCardName } from './patchbay-stage-model'
 
@@ -270,7 +270,8 @@ describe('patchDiagram', () => {
     const kindUtilities: readonly PatchbayUtility[] = [
       { id: 'gate', kind: 'GATE', gate: 'approval_clear', branches: [] },
       { id: 'switch', kind: 'SWITCH', gate: null, branches: ['a', 'b'] },
-      { id: 'seat', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'trio', fusionMember: 'm1' },
+      { id: 'seat', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'trio', fusionMember: 'm1',
+        modelSeat: { order: null, instructions: 'Check the claim.', webTools: false, maxOutputTokens: null, timeoutS: null } },
     ]
     const one: PatchbayRackLayout = {
       bays: [{ index: 0, bayId: 'all', title: 'all', pinned: false,

@@ -537,7 +537,7 @@ let test_failed_payloads_remain_retrievable () =
   let read_exact (reference : Tool_output.artifact_ref) =
     let rec loop offset parts =
       let execution = Masc.Keeper_artifact_read.handle ~base_path
-        ~args:(`Assoc ["sha256", `String reference.sha256; "offset", `Int offset;
+        ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256); "offset", `Int offset;
           "max_bytes", `Int Masc.Keeper_artifact_read.maximum_max_bytes]) in
       match execution.disposition, execution.data with
       | Tool_result.Completed (), Some json ->
@@ -558,7 +558,7 @@ let test_failed_payloads_remain_retrievable () =
   check bool "digest and ordinary row both retain the complete argument reference" true
     (count_occurrences ~needle:projected_input body >= 3);
   check int "one complete detail reference per rejection" 2
-    (count_occurrences ~needle:detail_ref.sha256 body);
+    (count_occurrences ~needle:(Agent_core_sha256.to_hex detail_ref.sha256) body);
   check string "original source remains unchanged" original (render source);
   let blocked = Filename.concat base_path "blocked-store" in
   Out_channel.with_open_bin blocked (fun channel -> output_string channel "not a directory");
@@ -590,7 +590,8 @@ let test_refused_artifact_reference_input_is_not_replayed () =
   let sha256 = String.make 64 'a' in
   let reference_fields =
     match
-      Tool_output.make_artifact_ref ~sha256 ~bytes:1024
+      Tool_output.make_artifact_ref
+        ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256)) ~bytes:1024
         ~preview:{|{"post_id":"p-1","body":"status"}|} ~mime:"application/json"
     with
     | Ok reference ->
@@ -927,7 +928,7 @@ let test_workspace_memory_observation_says_whether_a_briefing_exists () =
     Prompt.format_workspace_memory_observation ~access:(direct_shared_reader ())
       (Ledger.Available
          { ledger_sha256 = "briefing-sha"; claim_count = 1; conflict_count = 0;
-           classified_count = 1; excluded_count = 0; briefing })
+           classified_count = 1; briefing })
     |> Option.get in
   let ready = render (Some text) in
   check bool "the briefing body waits for explicit retrieval" false (contains ~needle:text ready);
@@ -1417,7 +1418,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
         (match Tool_output.decode_from_agent_core text with
          | Tool_output.Decoded reference ->
            let result = Masc.Keeper_artifact_read.handle ~base_path
-             ~args:(`Assoc ["sha256",`String reference.sha256; "offset",`Int 0;
+             ~args:(`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256); "offset",`Int 0;
                            "max_bytes",`Int Masc.Keeper_artifact_read.maximum_max_bytes]) in
            (match result.disposition,result.data with
             | Tool_result.Completed (),Some json -> Yojson.Safe.Util.(json |> member "content" |> to_string)
@@ -1624,7 +1625,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
     let fresh_decision = WO.keeper_cycle_decision ~meta base_observation in
     let memory = Masc.Workspace_memory_ledger.Available
       {ledger_sha256="original-ledger";claim_count=1;conflict_count=0;classified_count=1;
-       excluded_count=0;briefing=Some "UNSELECTED_PRIVATE_BODY"} in
+       briefing=Some "UNSELECTED_PRIVATE_BODY"} in
     let prepared = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:decision ~current_task:(held "task-original-owner")
         ~workspace_memory:memory ~wiki_contents:one_wiki_page ~observation () in
     let foreign = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:fresh_decision ~current_task:(held "task-other-owner")
@@ -1694,7 +1695,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
     let memory = Masc.Workspace_memory_ledger.Available
       { ledger_sha256 = "direct-original-ledger"; claim_count = 1;
         conflict_count = 0; classified_count = 1;
-        excluded_count = 0; briefing = Some "UNREQUESTED_BRIEFING_BODY" } in
+        briefing = Some "UNREQUESTED_BRIEFING_BODY" } in
     let prepare ~task_id ~conversation ~workspace_memory ~wiki_contents =
       let task =
         { (make_task ~task_status:(Masc_domain.InProgress

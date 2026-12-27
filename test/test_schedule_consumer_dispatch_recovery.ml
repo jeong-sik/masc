@@ -337,7 +337,6 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
       in
       let selection =
         select_ready
-          ~now:(Unix.gettimeofday ())
           ~ready:(fun _ -> true)
           pending_state
         |> function
@@ -1241,7 +1240,7 @@ let check_single_queued_replay ~base_path ~keeper_name =
 let replay_result_ref () =
   match
     Tool_output.make_artifact_ref
-      ~sha256:(String.make 64 'a')
+      ~sha256:(Agent_core_sha256.digest_string "ok")
       ~bytes:2
       ~preview:"ok"
       ~mime:"text/plain"

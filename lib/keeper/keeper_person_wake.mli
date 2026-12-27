@@ -23,6 +23,12 @@ val owned_by_a_person : keeper_name:string -> bool
     log cannot be read: no turn of the Keeper is admitted then, so its rows
     wait. *)
 
+val waits_for_a_runtime : keeper_name:string -> bool
+(** Whether an active person owns the Keeper and has assigned it no Runtime
+    yet. Such a Keeper never takes the operator's default, so it opens no turn
+    of its own: every row waits for the first wake after the assignment.
+    [false] while the log cannot be read. *)
+
 val opens_a_turn : keeper_name:string -> Keeper_event_queue.stimulus -> bool
 (** Whether the row can open a turn of [keeper_name]: {!row_opens_a_turn} where
     a person owns the Keeper, always elsewhere. [opens_a_turn ~keeper_name]

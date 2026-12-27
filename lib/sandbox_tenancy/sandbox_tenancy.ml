@@ -92,7 +92,7 @@ let plan_ssh_layout ~scope ~endpoint ~commit =
                     active_shim_link = "/usr/local/bin/masc-exec-shim";
                     shim_conf_dir = "/etc";
                     shim_conf_path = "/etc/masc-exec-shim.conf";
-                    staging_root = "/tmp";
+                    staging_root = "/usr/local/bin";
                     shim_conf_mode = 0o644;
                     requires_root_or_sudo = true;
                   }

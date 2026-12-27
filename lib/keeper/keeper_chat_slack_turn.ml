@@ -323,7 +323,7 @@ let run_started t =
   Live.start_run t.live;
   Calls.set_status t.calls Post.Session_processing;
   t.draft <- Draft.empty;
-  Media.restart t.media ~because:"a new run started before this one finished";
+  Media.restart t.media New_run;
   t.ownership <- Ownership.create ()
 ;;
 
@@ -337,7 +337,7 @@ let attempt_restarted t event =
   Calls.restart_preview t.calls;
   t.ownership <- Ownership.retire_attempt t.ownership;
   t.draft <- Draft.attempt_restarted t.draft;
-  Media.restart t.media ~because:"the runtime attempt restarted"
+  Media.restart t.media New_attempt
 ;;
 
 (* A delayed delta of a superseded response is dropped. *)
@@ -453,7 +453,7 @@ let on_event t (event : Events.keeper_chat_event) =
       (Events.stream_protocol_error_summary error);
     Reading
   | Tool_approval_requested
-      { tool_call_id; approval_id; tool_call_name; args; question; because } ->
+      { tool_call_id; approval_id; tool_call_name; args; question; because; _ } ->
     (* The journal also records attempts answered from memory. The adapter
        may read a request after cancellation, settlement or displacement. *)
     let waits () = Questions.waits t.questions ~tool_call_id ~approval_id in
@@ -486,7 +486,7 @@ let on_event t (event : Events.keeper_chat_event) =
        The asker's upload is never sent back. *)
     (match role with
      | Events.Attachment_user -> Media.keep_private t.media attachment_id
-     | Events.Attachment_tool | Events.Attachment_assistant ->
+     | Events.Attachment_tool _ | Events.Attachment_assistant ->
        Media.attachment t.media ~title:caption attachment_id);
     Reading
   (* The reply is settled once, at Run_finished, from Reply_details, which names
@@ -544,7 +544,7 @@ let run ~keeper_name ~mentionable ?(extra_mentionable = fun () -> []) ~events
       ()
   in
   let questions =
-    Questions.create ~keeper_name
+    Questions.create ~keeper_name ?base_path
       (* NDT-OK: durable approval timestamps use wall time. Tests can inject
          both the pacing clock and this one. *)
       ~now:(Option.value now ~default:Unix.gettimeofday)

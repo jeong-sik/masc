@@ -16,6 +16,7 @@ let name_suffix = ".json"
 let store_dir_name = "authz-stores"
 let store_name_prefix = "authz-hw-"
 let store_name_suffix = ".jsonl"
+let store_name_random_bytes = 16
 let base_path_member = "base_path"
 let external_store_member = "external_store"
 let directory_mode = 0o700
@@ -61,10 +62,6 @@ let base_path_short_hex canonical_base_path =
 
 let file_name canonical_base_path =
   name_prefix ^ base_path_short_hex canonical_base_path ^ name_suffix
-;;
-
-let default_store_name canonical_base_path =
-  store_name_prefix ^ base_path_short_hex canonical_base_path ^ store_name_suffix
 ;;
 
 let locate ~config_dir ~base_path =
@@ -135,14 +132,18 @@ module Store_path = struct
   let equal = String.equal
 end
 
-let default_external_store_path t =
-  let normalized_config_dir = Fs_compat.realpath_lenient t.config_dir in
-  let path =
-    Filename.concat
-      (Filename.concat normalized_config_dir store_dir_name)
-      (default_store_name t.canonical_base_path)
-  in
-  Store_path.of_string path
+let store_dir t = Filename.concat (Fs_compat.realpath_lenient t.config_dir) store_dir_name
+
+let new_external_store_path t =
+  Store_path.of_string
+    (Filename.concat
+       (store_dir t)
+       (String.concat
+          "-"
+          [ store_name_prefix ^ base_path_short_hex t.canonical_base_path
+          ; Random_id.hex ~bytes:store_name_random_bytes
+          ]
+        ^ store_name_suffix))
 ;;
 
 type corruption =
@@ -166,7 +167,6 @@ type read_error =
   | Under_longer_name of
       { path : string
       ; base_path : string
-      ; new_path : string
       ; new_base_path : string
       }
 
@@ -191,16 +191,12 @@ let read_error_to_string = function
     Printf.sprintf "the install record %s cannot be read: %s" path detail
   | Corrupt { path; reason } ->
     Printf.sprintf "the install record %s is corrupt: %s" path (corruption_to_string reason)
-  | Under_longer_name { path; base_path; new_path; new_base_path } ->
+  | Under_longer_name { path; base_path; new_base_path } ->
     Printf.sprintf
-      "the install record %s gives this workspace the longer macOS name %s, and masc goes by %s: \
-       write that as its %s, keep its %s, and rename the file to %s"
+      "the install record %s gives this workspace the longer macOS name %s, and masc goes by %s"
       path
       base_path
       new_base_path
-      base_path_member
-      external_store_member
-      new_path
 ;;
 
 (* Both members, nothing else. With exactly two members that carry the two
@@ -216,22 +212,17 @@ let members_of_json = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 ;;
 
-let decode ~path ~canonical_base_path text =
+let members ~path text =
   match Yojson.Safe.from_string text with
   | exception Yojson.Json_error _ -> Error (Corrupt { path; reason = Not_json })
   | json ->
-    (match members_of_json json with
-     | None -> Error (Corrupt { path; reason = Wrong_members })
-     | Some (recorded, external_store) ->
-       if not (String.equal recorded canonical_base_path)
-       then Error (Corrupt { path; reason = Base_path_differs { recorded } })
-       else (
-         match Store_path.of_string external_store with
-         | Ok store -> Ok (Some store)
-         | Error problem ->
-           Error
-             (Corrupt
-                { path; reason = Store_path_invalid { recorded = external_store; problem } })))
+    Option.to_result ~none:(Corrupt { path; reason = Wrong_members }) (members_of_json json)
+;;
+
+let store_of_member ~path recorded =
+  Result.map_error
+    (fun problem -> Corrupt { path; reason = Store_path_invalid { recorded; problem } })
+    (Store_path.of_string recorded)
 ;;
 
 (* Files and directories this process creates belong to its effective uid. *)
@@ -262,29 +253,9 @@ let check_config_dir dir =
     -> Error "it is not a directory"
 ;;
 
-(* No file has the name of this base path. One can have the longer name that
-   macOS has for the same folder: masc went by that name when it was given, and
-   a workspace that was set up then is not a new one. *)
-let absent_record t dir ~path =
-  match Workspace_root.data_volume_name t.canonical_base_path with
-  | None -> Ok None
-  | Some longer ->
-    let old_path = Filename.concat dir (file_name longer) in
-    (match Authz_presence.of_path old_path with
-     | Authz_presence.Not_there -> Ok None
-     | Authz_presence.Cannot_check detail -> Error (Unreadable { path = old_path; detail })
-     | Authz_presence.There ->
-       Error
-         (Under_longer_name
-            { path = old_path
-            ; base_path = longer
-            ; new_path = path
-            ; new_base_path = t.canonical_base_path
-            }))
-;;
-
-let read_file t dir =
-  let path = Filename.concat dir (Filename.basename t.file) in
+(* The two members of the record at [path] in the config directory [dir], or
+   [None] when there is no such file. *)
+let read_members ~dir path =
   match
     Fs_compat.load_owned_regular_file_with_snapshot
       ~owner_uid:(process_owner_uid ())
@@ -292,31 +263,185 @@ let read_file t dir =
       ~ownership_root:dir
       path
   with
-  | Ok None -> absent_record t dir ~path
+  | Ok None -> Ok None
   | Error error ->
     Error (Unreadable { path; detail = Fs_compat.owned_regular_file_read_error_to_string error })
   | Ok (Some contents) ->
     let ({ Fs_compat.content; _ } : Fs_compat.owned_regular_file_contents) = contents in
-    decode ~path ~canonical_base_path:t.canonical_base_path content
+    Result.map Option.some (members ~path content)
+;;
+
+(* The config directory with its links resolved, once it passes the test, or
+   [None] when there is none. The [Error] says why it cannot be used. *)
+let config_directory t =
+  match Unix.realpath t.config_dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+    (* ENOENT also comes from a dangling link on the way, which may hide the
+       record: a config directory on a volume that is not mounted. *)
+    Result.map (fun () -> None) (Authz_presence.confirm_absent t.config_dir)
+  | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+  | dir ->
+    (match check_config_dir dir with
+     | Ok () -> Ok (Some dir)
+     | Error reason ->
+       Error (Printf.sprintf "the config directory %s cannot be used: %s" dir reason))
+;;
+
+let readable_directory t =
+  Result.map_error (fun detail -> Unreadable { path = t.file; detail }) (config_directory t)
+;;
+
+(* The record of the longer name that macOS has for the folder of this base
+   path, with that name. masc went by it when it was given, and a workspace that
+   was set up then is not a new one. *)
+let longer_record t dir =
+  Option.map
+    (fun longer -> longer, Filename.concat dir (file_name longer))
+    (Workspace_root.data_volume_name t.canonical_base_path)
+;;
+
+let absent_record t dir =
+  match longer_record t dir with
+  | None -> Ok None
+  | Some (longer, path) ->
+    (match Authz_presence.of_path path with
+     | Authz_presence.Not_there -> Ok None
+     | Authz_presence.Cannot_check detail -> Error (Unreadable { path; detail })
+     | Authz_presence.There ->
+       Error
+         (Under_longer_name
+            { path; base_path = longer; new_base_path = t.canonical_base_path }))
+;;
+
+(* The files of [dir] that can be the record of this folder. *)
+let own_records t dir =
+  Filename.concat dir (Filename.basename t.file)
+  :: Option.to_list (Option.map snd (longer_record t dir))
 ;;
 
 let read = function
   | No_config_dir -> Ok None
   | Located t ->
-    let unreadable detail = Error (Unreadable { path = t.file; detail }) in
-    (match Unix.realpath t.config_dir with
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-       (* ENOENT also comes from a dangling link on the way, which may hide the
-          record: a config directory on a volume that is not mounted. *)
-       (match Authz_presence.confirm_absent t.config_dir with
-        | Ok () -> Ok None
-        | Error detail -> unreadable detail)
-     | exception Unix.Unix_error (error, _, _) -> unreadable (Unix.error_message error)
-     | dir ->
-       (match check_config_dir dir with
-        | Ok () -> read_file t dir
-        | Error reason ->
-          unreadable (Printf.sprintf "the config directory %s cannot be used: %s" dir reason)))
+    let* directory = readable_directory t in
+    (match directory with
+     | None -> Ok None
+     | Some dir ->
+       let path = Filename.concat dir (Filename.basename t.file) in
+       let* found = read_members ~dir path in
+       (match found with
+        | None -> absent_record t dir
+        | Some (recorded, (_ : string)) when not (String.equal recorded t.canonical_base_path) ->
+          Error (Corrupt { path; reason = Base_path_differs { recorded } })
+        | Some ((_ : string), external_store) ->
+          Result.map Option.some (store_of_member ~path external_store)))
+;;
+
+type known =
+  { stores : Store_path.t list
+  ; unread : read_error list
+  }
+
+(* The files of [dir] whose names have the two ends, in the order of the
+   names. A directory that is not there has none. *)
+let files_named ~dir ~prefix ~suffix =
+  let unreadable detail = Error (Unreadable { path = dir; detail }) in
+  match Authz_presence.of_path dir with
+  | Authz_presence.Not_there -> Ok []
+  | Authz_presence.Cannot_check detail -> unreadable detail
+  | Authz_presence.There ->
+    (match Sys.readdir dir with
+     | exception Sys_error detail -> unreadable detail
+     | names ->
+       Array.sort String.compare names;
+       Array.to_list names
+       |> List.filter (fun name ->
+         String.starts_with ~prefix name && String.ends_with ~suffix name)
+       |> List.map (Filename.concat dir)
+       |> Result.ok)
+;;
+
+let records_in dir = files_named ~dir ~prefix:name_prefix ~suffix:name_suffix
+
+(* The store that the record at [path] names, whatever base path the record was
+   written for. *)
+let named_by ~dir path =
+  let* found = read_members ~dir path in
+  match found with
+  | None -> Ok None
+  | Some ((_ : string), external_store) ->
+    Result.map Option.some (store_of_member ~path external_store)
+;;
+
+let known_stores t =
+  let* directory = readable_directory t in
+  match directory with
+  | None -> Ok { stores = []; unread = [] }
+  | Some dir ->
+    let* records = records_in dir in
+    let* files = files_named ~dir:(store_dir t) ~prefix:"" ~suffix:store_name_suffix in
+    let in_the_directory path = Result.map Option.some (store_of_member ~path path) in
+    let stores, unread =
+      List.partition_map
+        (function
+          | Ok found -> Either.Left found
+          | Error error -> Either.Right error)
+        (List.map (named_by ~dir) records @ List.map in_the_directory files)
+    in
+    let stores =
+      List.fold_left
+        (fun seen store ->
+          if List.exists (Store_path.equal store) seen then seen else store :: seen)
+        []
+        (List.filter_map Fun.id stores)
+    in
+    Ok { stores = List.rev stores; unread }
+;;
+
+let other_record t store =
+  let* directory = readable_directory t in
+  match directory with
+  | None -> Ok None
+  | Some dir ->
+    let own = own_records t dir in
+    let rec naming = function
+      | [] -> Ok None
+      | path :: rest when List.exists (String.equal path) own -> naming rest
+      | path :: rest ->
+        let* named = named_by ~dir path in
+        (match named with
+         | Some other when Fs_compat.same_path other store -> Ok (Some path)
+         | Some (_ : Store_path.t) | None -> naming rest)
+    in
+    let* records = records_in dir in
+    naming records
+;;
+
+type forget_error = Not_removed of
+  { path : string
+  ; detail : string
+  }
+
+let forget_error_to_string (Not_removed { path; detail }) =
+  Printf.sprintf "the install record %s was not removed: %s" path detail
+;;
+
+let remove_record path =
+  match Unix.unlink path with
+  | () | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | exception Unix.Unix_error (error, _, _) ->
+    Error (Not_removed { path; detail = Unix.error_message error })
+;;
+
+(* The next start does not begin a new workspace while either name has one. *)
+let forget t =
+  match config_directory t with
+  | Error detail -> Error (Not_removed { path = t.file; detail })
+  | Ok None -> Ok ()
+  | Ok (Some dir) ->
+    List.fold_left
+      (fun removed path -> Result.bind removed (fun () -> remove_record path))
+      (Ok ())
+      (own_records t dir)
 ;;
 
 type write_error =

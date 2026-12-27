@@ -28,8 +28,13 @@ open Keeper_agent_prompt_metrics
    fix never bounded, and it grew to 791,432 B of an 860,589 B bundle. The
    judge slot refused it with the same code 1261 quoted above and 45 of 52
    hitl_auto_judge runs failed. The budget now lives in
-   [Keeper_gate_causal_context] and both axes read it, so the premise this
-   comment rests on cannot decay on one axis while the other holds. *)
+   [Keeper_gate_causal_context] and every axis reads it, so the premise this
+   comment rests on cannot decay on one axis while the others hold.
+
+   2026-12-26: what the calls gave back is a third axis of the same size, and the
+   description of the called tool takes a quarter of it at most. Together that is
+   208 KiB, about half of the prompt that was accepted, beside the call itself, the
+   Keeper's instructions and what the Keeper was told when the turn started. *)
 let gate_history_budget_bytes = Keeper_gate_causal_context.evidence_budget_bytes
 
 let tool_use_ids_of_message (message : Agent_core.Types.message) =
@@ -161,12 +166,10 @@ let gate_causal_initial
 (* This part is common to the official-client and Agent Core surfaces of one
    frozen turn. Names do not require schema/description materialization. *)
 let base_model_tool_names
-      ?(transient_drafts = true)
       ~skill_catalog
       ~model_visible_descriptors
       ()
   =
-  ignore transient_drafts;
   let descriptor_names =
     List.concat_map Keeper_tool_descriptor.keeper_model_names model_visible_descriptors in
   let instruction_names =
@@ -197,13 +200,12 @@ let holds_each_projected_name_once ~projected actual =
 
 let expected_model_tool_names
       ?(deferred_names = [])
-      ?(transient_drafts = true)
       ~skill_catalog
       ~identity_names
       ~model_visible_descriptors
       ()
   =
-  let base_names = base_model_tool_names ~transient_drafts
+  let base_names = base_model_tool_names
       ~skill_catalog ~model_visible_descriptors () in
   projected_names ~deferred_names ~base_names ~identity_names ()
   |> List.sort_uniq String.compare
@@ -277,7 +279,6 @@ let prepare_agent_setup
           Keeper_publication_recovery_availability.turn_context)
       ~(turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell)
       ~(ctx_work : working_context)
-      ~(session : Keeper_types.session_context)
       ~(turn_system : Keeper_turn_system.t)
       ~(user_message : string)
       ~(input_speaker : Keeper_input_speaker.t)
@@ -285,7 +286,6 @@ let prepare_agent_setup
       ~(history_messages : Agent_core.Types.message list)
       ~(shared_context : Agent_core.Context.t)
       ~(accepted_receipt_waits : string list)
-      ~(start_turn_count : int)
       ~(keeper_turn_id : int)
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(principal : Keeper_turn_principal.principal)
@@ -591,7 +591,7 @@ let prepare_agent_setup
       ~config ~meta ~turn_sandbox_factory
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path)
       ~declarations:(Runtime.media_reader_declarations ())
-      ~causal_context:(Some (Keeper_gate_causal_context.snapshot gate_context))
+      ~gate_context:(Some (Keeper_gate_causal_context.for_media gate_context))
       ~continuation_channel () in
   let media_readers : Keeper_media_reading.source_readers =
     { observe = Keeper_media_reading_producer.observe media_producer
@@ -832,7 +832,6 @@ let prepare_agent_setup
     ()
   in
   let compute_tool_surface
-        ~turn:_
         ~current_tool_choice
         ()
     : string list * turn_lane
@@ -913,9 +912,7 @@ let prepare_agent_setup
     ?observation_token
     ?dynamic_context_for_tools
     ?repetition_execution
-    ~ctx ~session ~turn_system ~model_message ~dynamic_context
-    ~history_messages ~prompt_metrics ~shared_context
-    ~start_turn_count
+    ~ctx ~turn_system ~model_message ~dynamic_context ~prompt_metrics ~shared_context
     ~runtime_id_string
     ~config_root ~runtime_config_path
     ~trajectory

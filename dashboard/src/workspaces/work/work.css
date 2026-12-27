@@ -153,6 +153,12 @@
   white-space: pre-wrap;
 }
 
+.wk-task-plan {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .wk-muted-sm {
   font-size: var(--fs-12);
   color: var(--fg-2);

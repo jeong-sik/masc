@@ -25,7 +25,7 @@ let answer =
         "thinking": null, "ownAccounts": null, "request": [], "window": null,
         "calls": [], "refusal": "the catalog does not say how large its window is" }
     ],
-    "answersNow": null, "resumesAt": 1797914400.0, "fusionSeats": ["review.judge"],
+    "answersNow": null, "resumesAt": 1797914400.0,
     "goesOnToSpare": true, "spareUnreached": []
   }],
   "services": [{

@@ -58,7 +58,7 @@ let stream_artifact_fields
   =
   let stream (reference : Tool_output.artifact_ref) =
     Tool_output.normalized_artifact_ref_to_json
-      (if String.equal reference.sha256 output.sha256
+      (if Agent_core_sha256.equal reference.sha256 output.sha256
        then Tool_output.with_preview reference ""
        else reference)
   in

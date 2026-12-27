@@ -11,8 +11,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 /** A module the rack can put in a seat. */
 export interface SeatOccupant {

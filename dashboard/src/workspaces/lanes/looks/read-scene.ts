@@ -7,18 +7,18 @@
 
 import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
 import { observeRosterContextPct } from '../../keepers/keeper-roster-view'
-import { isWaitingUnavailable, waitingBreakdown } from '../../keepers/turn-context'
 import { turnDoingBrief } from '../../keepers/turn-doing'
-import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
+import type { KeeperRosterItem } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
-import { indexTasks, keeperActivity, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
-import { moduleAddrKey, type ParsedModuleAddr } from '../patchbay-address'
+import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
+import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   humanModuleTitle,
   type PatchbayCable,
   type PatchbayPatch,
   type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
+import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
 import { tintFlows } from './flow-tints'
 import { receiverOf, senderOf } from './jack-ends'
@@ -26,13 +26,13 @@ import { dayCounts, passageOver, type PassageDay } from './read-passage'
 import {
   DAY_SLOTS,
   HALF_HOUR_SEC,
-  type LanesScene,
+  type FlowScene,
   type SceneAsk,
   type SceneEnd,
   type SceneFlow,
   type SceneGroup,
   type SceneKeeper,
-} from './scene'
+} from '../../../flow-views/scene'
 
 export interface SceneInput {
   /** The roster, each Keeper joined with its running turn and its queue. */
@@ -43,20 +43,21 @@ export interface SceneInput {
   readonly asks: readonly OpenKeeperAsk[] | null
   readonly diskPct: number | null
   readonly tints: ReadonlyMap<string, number>
-  readonly laying: LanesScene['laying']
+  readonly laying: FlowScene['laying']
   /** The account that reads. */
   readonly reader: string | null
   /** The time, whether or not anything is read any more. */
   readonly nowSec: number
   /** Unix seconds up to which the roster and the flows are known. Null while they follow the server. */
   readonly keepersUntil: number | null
+  /** The turn observation has its own clock, independent of the listing and the flows. */
+  readonly turnsUntil: number | null
   readonly flowsUntil: number | null
   /** False when the look's clock runs on past `flowsUntil`, so that a time since then says nothing of a flow. */
   readonly flowAgesHold: boolean
+  /** An older question keeps its place even when its current age is unknown. */
+  readonly askAgesHold: boolean
 }
-
-/** A flow moves ahead of its neighbour once it has this many times the neighbour's deliveries. */
-const PASSES_AT = 1.2
 
 function dayStart(nowSec: number): number {
   return (Math.floor(nowSec / HALF_HOUR_SEC) - (DAY_SLOTS - 1)) * HALF_HOUR_SEC
@@ -72,35 +73,28 @@ function keepSame<T>(before: readonly T[], next: readonly T[], idOf: (one: T) =>
   return kept.length === before.length && kept.every((one, i) => one === before[i]) ? before : kept
 }
 
-/** Rows of the queue that are no work: they wait for their time, or say why something was not read or may not run. */
-const NO_WORK: ReadonlySet<string> = new Set(['schedule_waiting', 'read_error', 'observation_unavailable', 'runtime_quota_spent'])
-
-const workHeads = ({ heads }: KeeperWaitingSummary) =>
-  [...new Set(heads.filter(({ source }) => !NO_WORK.has(source)).map(({ what }) => what.trim()))].filter((what) => what !== '')
-
 function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
   const tasks = indexTasks(input.tasks)
   return input.keepers.map((listed): SceneKeeper => {
-    // A turn or a queue from a read that is out of date is not known now.
-    const row = input.turns === 'live' ? listed : { ...listed, active_turn: null, waiting_summary: null }
-    const facts = readKeeper(row, tasks.byAssignee.get(row.name) ?? [])
+    const facts = readKeeper(listed, tasks.byAssignee.get(listed.name) ?? [], input.turns)
+    const row = facts.roster
     const turn = row.active_turn
     const brief = turn === null ? null : turnDoingBrief(turn.preview ?? null)
-    const waiting = row.waiting_summary ?? null
-    const queue = waiting === null || isWaitingUnavailable(waiting) ? null : waitingBreakdown(waiting)
+    const queue = facts.waiting
     const context = observeRosterContextPct(row)
     const recent = row.recent_turns ?? null
     return {
       name: row.name,
       group: facts.group,
-      activity: keeperActivity(facts, input.turns),
+      activity: facts.activity,
       turnStartedAt: facts.activeTurnStartedAtMs === null ? null : facts.activeTurnStartedAtMs / 1000,
+      turnUntil: facts.activeTurnStartedAtMs === null ? null : input.turnsUntil,
       doing: facts.activeTurnDoing?.phrase ?? null,
       tool: brief?.kind === 'tool' ? brief.name : null,
       task: keeperTaskText(facts, tasks.byId),
       tail: facts.turnTextTail,
       backlog: queue?.pending ?? null,
-      queued: waiting === null || isWaitingUnavailable(waiting) ? [] : workHeads(waiting),
+      queued: queue?.workHeads.map(head => head.what) ?? [],
       scheduled: queue?.scheduled ?? null,
       contextPct: context.kind === 'value' ? context.data : null,
       turns: recent === null ? null : dayCounts(
@@ -126,8 +120,7 @@ interface ReadLine {
   readonly id: string
   readonly from: SceneEnd
   readonly to: SceneEnd
-  /** Each event, and whether anybody sends it. */
-  readonly events: Map<string, boolean>
+  readonly events: Set<string>
   readonly cables: PatchbayCable[]
 }
 
@@ -137,6 +130,7 @@ function readFlow(
   reader: string | null,
   read: PassageDay,
   endOf: (addr: ParsedModuleAddr) => SceneEnd,
+  producedByJack: ReadonlyMap<string, boolean>,
 ): SceneFlow {
   const day: PassageDay = patch.enabled ? read : { ...read, isThere: null }
   const owner = patch.access?.owner
@@ -149,10 +143,9 @@ function readFlow(
     if (sender === null || receiver === null) continue
     const from = endOf(sender)
     const to = endOf(receiver)
-    const id = `${patch.id}|${from.key}>${to.key}`
-    const line: ReadLine = lines.get(id) ?? { id, from, to, events: new Map(), cables: [] }
-    const event = eventLabel(cable.fromJack)
-    line.events.set(event, line.events.get(event) === true || cable.fromJackProduced !== false)
+    const id = JSON.stringify([patch.id, from.key, to.key])
+    const line: ReadLine = lines.get(id) ?? { id, from, to, events: new Set(), cables: [] }
+    line.events.add(cable.fromJack)
     line.cables.push(cable)
     lines.set(id, line)
     const reached = receivers.get(to.key) ?? { end: to, cables: [] }
@@ -171,9 +164,7 @@ function readFlow(
     tint,
     lines: [...lines.values()].map(({ id, from, to, events, cables }) => ({
       id, from, to,
-      carries: [...events.keys()],
-      silent: [...events].flatMap(([event, sent]) => (sent ? [] : [event])),
-      wakes: [...new Set(cables.map((cable) => cable.wake))],
+      events: [...events].map(key => ({ key, title: eventLabel(key), produced: producedByJack.get(key) ?? null })),
       ...passageOver(cables, day),
     })),
     receivers: [...receivers.values()].map(({ end, cables }) => ({ end, ...passageOver(cables, day) })),
@@ -182,29 +173,19 @@ function readFlow(
 }
 
 /**
- * Busiest first, starting from the order the flows had. A flow whose deliveries are not known stays where it is,
- * and one that is new goes in front of the first that delivered less.
+ * Order observed counts exactly. Keep ties stable and leave existing unread flows
+ * in their slots. An unread flow has no rank and must not block two observed
+ * flows on either side from changing places. New unread flows follow the rest.
  */
 function orderFlows(before: readonly SceneFlow[], now: readonly SceneFlow[]): readonly SceneFlow[] {
   const place = new Map(before.map((flow, i) => [flow.id, i]))
-  const placeOf = (flow: SceneFlow) => place.get(flow.id) ?? before.length
-  const order = now.filter((flow) => place.has(flow.id)).sort((a, b) => placeOf(a) - placeOf(b))
-  for (let end = 1; end < order.length; end += 1) {
-    for (let at = end; at > 0; at -= 1) {
-      const ahead = order[at - 1]
-      const flow = order[at]
-      if (ahead?.delivered == null || flow?.delivered == null) break
-      if (flow.delivered <= ahead.delivered || flow.delivered < ahead.delivered * PASSES_AT) break
-      order[at - 1] = flow
-      order[at] = ahead
-    }
-  }
-  const added = now.filter((flow) => !place.has(flow.id)).sort((a, b) => (b.delivered ?? 0) - (a.delivered ?? 0))
-  for (const flow of added) {
-    const at = order.findIndex((other) => (other.delivered ?? 0) < (flow.delivered ?? 0))
-    order.splice(at === -1 ? order.length : at, 0, flow)
-  }
-  return order
+  const placeOf = (flow: SceneFlow) => place.get(flow.id) ?? (flow.delivered === null ? before.length + 1 : before.length)
+  const slots = [...now].sort((a, b) => placeOf(a) - placeOf(b))
+  const observed = slots
+    .filter((flow): flow is SceneFlow & { delivered: number } => flow.delivered !== null)
+    .sort((a, b) => b.delivered - a.delivered)
+  let index = 0
+  return slots.map(flow => flow.delivered === null ? flow : observed[index++] ?? flow)
 }
 
 function readFlows(
@@ -225,7 +206,7 @@ function readFlows(
       const key = moduleAddrKey(addr)
       return {
         key,
-        kind: addr.kind,
+        kind: addr.kind === 'keeper' || addr.kind === 'group' ? addr.kind : 'other',
         title: addonTitle.get(key) || humanModuleTitle(addr, groupNameById, utilities),
         keepers: addr.kind === 'keeper' ? [addr.name].filter((name) => listed.has(name))
           : addr.kind === 'group' ? groupById.get(addr.id)?.members ?? []
@@ -241,22 +222,23 @@ function readFlows(
       return to?.kind === 'keeper' && listed.has(to.name)
     },
   }
-  return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch)))
+  return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables)))
 }
 
-function readAsks(asks: readonly OpenKeeperAsk[]): SceneAsk[] {
-  return asks.map((ask) => ({
+function readAsks(asks: readonly OpenKeeperAsk[], agesHold: boolean): SceneAsk[] {
+  const ordered = [...asks].sort((a, b) => (a.askedAt ?? Number.MAX_VALUE) - (b.askedAt ?? Number.MAX_VALUE))
+  return ordered.map((ask) => ({
     id: ask.askId,
     keeper: ask.keeper,
-    askedAt: ask.askedAt,
+    askedAt: agesHold ? ask.askedAt : null,
     text: ask.promptSummary ?? ask.context ?? '',
     questionCount: ask.questionCount,
     canAnswer: ask.viewerCanAnswer,
-  })).sort((a, b) => (a.askedAt ?? Number.MAX_VALUE) - (b.askedAt ?? Number.MAX_VALUE))
+  }))
 }
 
 /** `before` is the scene drawn now: it gives the flows their order, and what did not change its identity. */
-export function readScene(input: SceneInput, before: LanesScene | null): LanesScene {
+export function readScene(input: SceneInput, before: FlowScene | null): FlowScene {
   const dayStartsAt = dayStart(input.nowSec)
   const keepers = keepSame(before?.keepers ?? [], readKeepers(input, dayStartsAt), (keeper) => keeper.name)
   const groups = keepSame(before?.groups ?? [], readGroups(keepers, input.patches), (group) => group.id)
@@ -264,6 +246,6 @@ export function readScene(input: SceneInput, before: LanesScene | null): LanesSc
   const flows = input.patches === null
     ? null
     : keepSame(flowsBefore, orderFlows(flowsBefore, readFlows(input.patches, input, dayStartsAt, keepers, groups)), (flow) => flow.id)
-  const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks), (ask) => ask.id)
+  const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks, input.askAgesHold), (ask) => ask.id)
   return { dayStartsAt, keepers, groups, flows, asks, diskPct: input.diskPct, laying: input.laying }
 }

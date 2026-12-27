@@ -28,7 +28,6 @@ type violation = {
     10. TransitionMatrixAgreement — phase change implies can_transition *)
 val check_step_invariants :
   prev_phase:Keeper_state_machine.phase ->
-  prev_conditions:Keeper_state_machine.conditions ->
   prev_restart_count:int ->
   new_phase:Keeper_state_machine.phase ->
   new_conditions:Keeper_state_machine.conditions ->

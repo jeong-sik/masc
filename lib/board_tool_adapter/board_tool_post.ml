@@ -23,7 +23,6 @@ let attachment_error ~tool_name ~start_time error : Tool_result.result =
     | Board_tool_attachment.Invalid_url _
     | Board_tool_attachment.Invalid_sha256 _
     | Board_tool_attachment.Missing_artifact _
-    | Board_tool_attachment.Invalid_artifact_reference _
     | Board_tool_attachment.Youtube_requires_url _
     | Board_tool_attachment.Artifact_too_large _ ->
       Tool_result.Workflow_rejection

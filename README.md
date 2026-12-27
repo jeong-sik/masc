@@ -213,13 +213,13 @@ connection and a supported sandbox. See
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh
 ```
 
 The installer verifies `SHA256SUMS` and launches the setup wizard. Add the
 install directory (default `~/.local/bin`) to `PATH`. To inspect the installer
-before running it, download it first and review `/tmp/masc-install.sh`.
+before running it, download it first and review `~/masc-install.sh`.
 
 ### Meet your first Keeper
 
@@ -311,9 +311,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 "$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
 ```
 
-To build and install a specific commit without interfering with active edits in
-your working tree, use `--from` (which uses the detached worktree
-`.worktrees/deploy`):
+On a clean `main` in the primary checkout, the installer builds the starting
+commit in `.worktrees/deploy`. Pulling new commits during the build leaves its
+inputs unchanged. Other branches and checkouts with local edits build in
+place. To select a specific commit, use `--from`:
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main
@@ -368,9 +369,12 @@ masc mcp-config --client env             # shell exports for any other client
 ```
 
 The command saves the PAT to `.masc/auth/local-operator.pat` (mode `0600`) and
-prints the configuration without modifying your client files. Tokens do not
-expire unless you pass `--expiring` (24 hours) or `--expiry-hours N`; revoke
-older tokens anytime in **Account → Access Tokens**.
+prints the configuration without modifying your client files. Tokens expire
+after 90 days unless you pass `--expiring` (24 hours), `--expiry-hours N` or
+`--no-expiry`. Each run issues another token and the earlier ones keep working;
+`--replace` revokes those of the same name. List and revoke tokens anytime with
+`masc auth pat list` and `masc auth pat revoke PAT_ID`, or in
+**Account → Access Tokens**.
 
 <details>
 <summary>Claude Code configuration and connection checks</summary>

@@ -44,6 +44,11 @@ module Common : sig
   val items_summary : int -> t
 end
 
+module Keeper : sig
+  val next_turn_words : t
+  (** What an operator writes to a Keeper. Its next turn reads it, and only that turn. *)
+end
+
 module Settings : sig
   (** Bilingual UI copy for Settings focus filtering and Help search. *)
 

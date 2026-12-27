@@ -15,7 +15,7 @@ let maximum_max_bytes = Common.max_tool_result_wire_bytes
 let minimum_max_bytes = 1
 
 type request =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; max_bytes : int
   }
@@ -25,7 +25,7 @@ type page_encoding =
   | Base64
 
 type page =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; next_offset : int
   ; total_bytes : int
@@ -60,7 +60,7 @@ type invalid_request =
   | Not_an_object of { kind : string }
   | Sha256_missing
   | Sha256_not_a_string of { kind : string }
-  | Sha256_malformed of Tool_output.invalid_sha256
+  | Sha256_malformed of Agent_core_sha256.hex_error
   | Offset_invalid of invalid_integer_field
   | Max_bytes_invalid of invalid_integer_field
   | Contains_not_a_string of { kind : string }
@@ -107,7 +107,7 @@ let invalid_request_to_string = function
   | Sha256_malformed invalid ->
     Printf.sprintf
       "sha256 is malformed: %s"
-      (Tool_output.invalid_sha256_to_string invalid)
+      (Agent_core_sha256.hex_error_to_string invalid)
   | Offset_invalid detail -> invalid_integer_field_to_string ~field:"offset" detail
   | Max_bytes_invalid detail ->
     invalid_integer_field_to_string ~field:"max_bytes" detail
@@ -136,9 +136,8 @@ let sha256_of_fields fields =
   match List.assoc_opt "sha256" fields with
   | None -> Error Sha256_missing
   | Some (`String value) ->
-    (match Tool_output.validate_sha256 value with
-     | Ok () -> Ok value
-     | Error invalid -> Error (Sha256_malformed invalid))
+    Agent_core_sha256.of_hex value
+    |> Result.map_error (fun invalid -> Sha256_malformed invalid)
   | Some other -> Error (Sha256_not_a_string { kind = Json_util.kind_name other })
 ;;
 
@@ -213,9 +212,9 @@ let artifact_missing message =
           ]))
 ;;
 
-let storage_failure ?(class_ = Tool_result.Runtime_failure) message =
+let storage_failure message =
   Keeper_tool_execution.failure
-    ~class_
+    ~class_:(Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable)
     (Yojson.Safe.to_string
        (`Assoc
           [ "ok", `Bool false
@@ -262,7 +261,7 @@ let page_of_slice (request : request) ~total_bytes requested_bytes =
 let page_to_json page =
   `Assoc
     [ "ok", `Bool true
-    ; "sha256", `String page.sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex page.sha256)
     ; "offset", `Int page.offset
     ; "next_offset", `Int page.next_offset
     ; "total_bytes", `Int page.total_bytes
@@ -329,7 +328,7 @@ let page ?envelope (request : request) bytes =
    instead of for its bytes. It is declared after [page] so the record fields
    it shares with [request] and [page] do not change how their code reads. *)
 type search =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; needle : string
   ; ignore_case : bool
@@ -338,7 +337,7 @@ type search =
   }
 
 type filter =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; program : string
   }
 
@@ -460,7 +459,7 @@ let search_to_json
   =
   `Assoc
     ([ "ok", `Bool true
-     ; "sha256", `String search.sha256
+     ; "sha256", `String (Agent_core_sha256.to_hex search.sha256)
      ; "offset", `Int search.offset
      ; "next_offset", `Int next_offset
      ; "total_bytes", `Int total_bytes
@@ -545,8 +544,8 @@ type artifact_read_error =
    [artifact_missing_message] is used only for [Artifact_missing], which
    [read_page] returns from [Tool_blob_store.fetch_range] with
    [Ok None] — a well-formed sha256 that no store holds. A malformed handle
-   never reaches this sentence; it fails earlier as [invalid_artifact_read] through
-   [sha256_of_fields] and [Tool_output.validate_sha256].
+   never reaches this sentence; it fails earlier as [invalid_artifact_read] in
+   [sha256_of_fields].
 
    The sentence therefore sends the caller to a tool that can take the handle
    it needs. This tool's only handle argument is [sha256], validated as exactly
@@ -598,9 +597,7 @@ let read_page ~held ~base_path (request : request) =
     | None -> read_stored_page ~base_path request
   with
   | Error (Unreadable error) ->
-    storage_failure
-      ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
-      (Tool_blob_store.fetch_error_to_string error), None
+    storage_failure (Tool_blob_store.fetch_error_to_string error), None
   | Error Absent -> artifact_missing artifact_missing_message, None
   | Error (Page_not_representable message) -> invalid_input message, None
   | Ok page -> Keeper_tool_execution.success_data (page_to_json page), Some page
@@ -633,15 +630,12 @@ let search_artifact ~held ~base_path (search : search) =
   | Error (Keeper_artifact_search.Read_failed Artifact_missing) ->
     artifact_missing artifact_missing_message
   | Error (Keeper_artifact_search.Read_failed (Storage_failed error)) ->
-    storage_failure
-      ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
-      (Tool_blob_store.fetch_error_to_string error)
+    storage_failure (Tool_blob_store.fetch_error_to_string error)
   | Error (Keeper_artifact_search.Offset_past_end { offset; total_bytes }) ->
     invalid_input
       (Printf.sprintf "offset %d exceeds artifact size %d" offset total_bytes)
   | Error (Keeper_artifact_search.Short_read { offset; total_bytes }) ->
     storage_failure
-      ~class_:(Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable)
       (Printf.sprintf "artifact ended early: no bytes at offset %d of %d" offset total_bytes)
   | Ok outcome ->
     (match search_page search outcome with
@@ -703,13 +697,10 @@ let filter_artifact ~held ~base_path ({ sha256; program } : filter) =
     | Ok None -> artifact_missing artifact_missing_message
     | Error (Tool_blob_store.Too_large _) -> filter_refusal Memory_exceeded
     | Error
-        (( Tool_blob_store.Invalid_sha256 _
-         | Tool_blob_store.Owned_read_failed _
+        (( Tool_blob_store.Owned_read_failed _
          | Tool_blob_store.Invalid_max_bytes _
          | Tool_blob_store.Integrity_mismatch _ ) as error) ->
-      storage_failure
-        ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
-        (Tool_blob_store.fetch_error_to_string error)
+      storage_failure (Tool_blob_store.fetch_error_to_string error)
     | Ok (Some content) ->
       (match
          Keeper_artifact_filter.run
@@ -733,7 +724,7 @@ let filter_artifact ~held ~base_path ({ sha256; program } : filter) =
          let json =
            `Assoc
              [ "ok", `Bool true
-             ; "sha256", `String sha256
+             ; "sha256", `String (Agent_core_sha256.to_hex sha256)
              ; "total_bytes", `Int (String.length content)
              ; "read_as", `String (Keeper_artifact_filter.input_to_string input)
              ; "content", `String answer

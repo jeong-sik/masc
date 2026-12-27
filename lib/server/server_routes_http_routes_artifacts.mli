@@ -25,7 +25,7 @@ val too_large_response : int -> int -> Yojson.Safe.t
 
 val artifact_bytes :
   base_path:string ->
-  sha256:string ->
+  sha256:Agent_core_sha256.t ->
   (string option, Tool_blob_store.fetch_error) result
 (** Exact validated bytes shared by the HTTP/1 and HTTP/2 authenticated raw
     download routes. The blocking file read runs in an Eio system thread and

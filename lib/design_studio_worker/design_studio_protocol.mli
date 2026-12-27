@@ -111,6 +111,11 @@ val look : draft -> frame:string -> at:string option -> scale:int -> picture que
 val beside : (string * picture) list -> picture question
 (** Each under its label. *)
 
-val carry : draft -> drawn -> name:string -> version:string -> story:string list -> string question
+(** What a sheet of a fixed size is printed for, in the words of whoever asks:
+    how large the paper or the picture is, and how much is cut off around it. *)
+type print = { size : string option; bleed : string option }
+
+val carry :
+  draft -> drawn -> name:string -> version:string -> story:string list -> print:print option -> string question
 (** Packs a draft and its drawing into the files of a release, with the story in
     it, a line each. The answer names one tar, which lies where drawings lie. *)

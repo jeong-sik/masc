@@ -9,7 +9,7 @@ import { useRef, useState, type ReactElement } from 'react'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { RefreshButton } from '../primitives/refresh-button'
+import { RefreshButton, useRefreshButton } from '../primitives/refresh-button'
 import { InlineSpinner } from './inline-spinner'
 
 export interface ListRead {
@@ -64,20 +64,22 @@ function useReread(onReread: () => Promise<unknown>) {
 
 /**
  * The button alone, for a screen whose parts say in their own place what could not be read. It stands while a read
- * has failed, or while the first one stays out too long. A value on screen that is being read again needs no press:
- * one would only start that read over.
+ * has failed, while the first one stays out too long, or when the screen reports a delayed re-read.
  */
-export function ReadAgain({ reads, onReread }: {
-  readonly reads: readonly Observed<unknown>[]
+export function ReadAgain({ reads, late = false, onReread }: {
+  readonly reads: readonly (Observed<unknown> | { readonly kind: 'failed' })[]
+  /** The screen tells of a re-read that stays out. A press replaces the request that does not answer. */
+  readonly late?: boolean
   readonly onReread: () => Promise<unknown>
 }): ReactElement | null {
   const { strip, pressed, reread, onBlur } = useReread(onReread)
+  const { button, busy } = useRefreshButton({ label: '다시 읽기', onRefresh: reread })
   const failed = reads.some((read) => read.kind === 'failed' || (read.kind === 'value' && read.refreshError !== undefined))
   const slow = useStayedTrue(reads.some((read) => read.kind === 'loading'), READ_LATE_AFTER_MS)
-  if (!failed && !slow && pressed === 'no') return null
+  if (!failed && !slow && !late && !busy && pressed === 'no') return null
   return html`
     <div ref=${strip} style=${{ display: 'flex' }} data-testid="read-again" onBlur=${onBlur}>
-      <${RefreshButton} label="다시 읽기" onRefresh=${reread} />
+      ${button}
     </div>
   `
 }

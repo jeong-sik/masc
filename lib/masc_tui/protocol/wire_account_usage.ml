@@ -396,9 +396,10 @@ let classify_account_cost_state ?now_unix = function
                             else Format_val.Unreported))
 
 (* The Accounts read of [Query.runtimeAccounts]. [decode_provider_usage_windows]
-   reads the answer with one atdgen parse: an enum value or a union member this
-   client does not know fails the whole read, never half of it. Each sum below
-   maps to a TUI variant with every case written out. *)
+   reads the answer with one atdgen parse, and [Wire_runtime_standing.read]
+   closes the words of a standing: an enum value or a union member this client
+   does not know fails the whole read, never half of it. Each sum below maps to
+   a TUI variant with every case written out. *)
 module Accounts_gql = Runtime_accounts_graphql_t
 
 let credential_state_of_accounts_graphql :
@@ -498,42 +499,20 @@ let credential_source_of_accounts_graphql :
   | Accounts_gql.RuntimeAccountCredentialProviderRow { provider } ->
       Source_provider_row provider
 
-let standing_of_accounts_graphql (s : Accounts_gql.standing) :
-    Wire_runtime_standing.t =
-  {
-    Wire_runtime_standing.state =
-      (match s.state with
-       | Accounts_gql.Blocked_account -> Wire_runtime_standing.Blocked_account
-       | Accounts_gql.Deferred -> Wire_runtime_standing.Deferred
-       | Accounts_gql.Blocked -> Wire_runtime_standing.Blocked
-       | Accounts_gql.Verified -> Wire_runtime_standing.Verified
-       | Accounts_gql.Unverified -> Wire_runtime_standing.Unverified);
-    cause =
-      Option.map
-        (function
-          | Accounts_gql.Rate -> Wire_runtime_standing.Cause_rate
-          | Accounts_gql.Window -> Wire_runtime_standing.Cause_window
-          | Accounts_gql.Payment -> Wire_runtime_standing.Cause_payment
-          | Accounts_gql.Credential -> Wire_runtime_standing.Cause_credential
-          | Accounts_gql.Provider -> Wire_runtime_standing.Cause_provider
-          | Accounts_gql.Connection -> Wire_runtime_standing.Cause_connection
-          | Accounts_gql.Request -> Wire_runtime_standing.Cause_request
-          | Accounts_gql.Key_missing -> Wire_runtime_standing.Cause_key_missing
-          | Accounts_gql.Program_missing -> Wire_runtime_standing.Cause_program_missing)
-        s.cause;
-    until =
-      Option.map
-        (fun (u : Accounts_gql.standing_until) ->
-          ( u.at,
-            match u.by with
-            | Accounts_gql.By_provider -> Wire_runtime_standing.Until_by_provider
-            | Accounts_gql.By_masc -> Wire_runtime_standing.Until_by_masc ))
-        s.until;
-  }
+let standing_of_accounts_graphql = function
+  | None -> Ok None
+  | Some (s : Accounts_gql.standing) ->
+      Result.map Option.some
+        (Wire_runtime_standing.read "standing" ~state:s.state ~cause:s.cause
+           ~until:
+             (Option.map
+                (fun (u : Accounts_gql.standing_until) -> (u.at, u.by))
+                s.until))
 
 let account_usage_of_accounts_graphql ?now_unix (a : Accounts_gql.account) :
-    account_usage =
+    (account_usage, string) result =
   let state = account_usage_state_of_accounts_graphql a.usage in
+  let+ standing = standing_of_accounts_graphql a.standing in
   {
     scope = a.label;
     scope_id = a.scope_id;
@@ -548,7 +527,7 @@ let account_usage_of_accounts_graphql ?now_unix (a : Accounts_gql.account) :
         a.providers;
     state;
     cost_state = classify_account_cost_state ?now_unix state;
-    standing = Option.map standing_of_accounts_graphql a.standing;
+    standing;
   }
 
 let decode_provider_usage_windows_impl ?now_unix json =
@@ -564,13 +543,12 @@ let decode_provider_usage_windows_impl ?now_unix json =
     | Yojson.Json_error msg ->
         Error ("runtime accounts GraphQL JSON error: " ^ msg)
   in
-  Ok
-    {
-      accounts =
-        List.map
-          (account_usage_of_accounts_graphql ?now_unix)
-          root.runtime_accounts;
-    }
+  let+ accounts =
+    decode_list "runtimeAccounts"
+      (account_usage_of_accounts_graphql ?now_unix)
+      root.runtime_accounts
+  in
+  { accounts }
 
 let decode_provider_usage_windows json = decode_provider_usage_windows_impl json
 

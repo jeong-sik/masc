@@ -55,7 +55,7 @@ type show =
   | Ask of { design : string; drafts : int list; question : string }
   | Take_back of { design : string; round : int; because : string }
 
-type release = { draft : at_draft; note : string }
+type release = { draft : at_draft; print : Protocol.print option; note : string }
 
 (** With the arguments by which the same call is known when it comes again. *)
 type asked =

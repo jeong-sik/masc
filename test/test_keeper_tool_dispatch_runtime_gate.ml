@@ -155,7 +155,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
             (Masc.Keeper_gate.decision_to_yojson decision)
         | _ -> fail "one-shot fixture did not defer")
         else execute_call_on_full_surface ~config ~meta ~publication_recovery ~ctx_work
-          ~gate_context:(fun () -> {Masc.Keeper_gate.turn_id=Some 18; origin=Keeper_approval_origin.unavailable; snapshot=`Assoc []})
+          ~gate_context:(fun () -> {Masc.Keeper_gate.turn_id=Some 18; origin=Keeper_approval_origin.unavailable; snapshot=(fun () -> `Assoc [])})
           ~name:"WebSearch" ~input:(`Assoc ["query", `String "original research evidence"; "limit", `Int 1]) () in
       let approval_id = match deferred.deferred_kind with
         | Some (Masc.Keeper_tool_execution.External_effect_deferred {approval_id=Some id}) -> id
@@ -537,8 +537,9 @@ tools-support = false
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =
-           check string "fixture primary differs from the runtime that actually yielded" "main"
-             (Masc.Keeper_meta_contract.runtime_id_of_meta meta);
+           check (option string) "fixture primary differs from the runtime that actually yielded"
+             (Some "main")
+             (Masc.Keeper_meta_contract.runtime_route_of_keeper_name meta.name);
            check (option string) "production direct-turn selection resumes actual fallback runtime"
              (Some "official.gate-fixture")
              (Masc.Keeper_turn_resume.runtime_id (Gate_decision admission)) in

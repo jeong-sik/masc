@@ -306,7 +306,7 @@ let submit_delivery ~base_path ~keeper_name ~operation_id ~source ~input
   | Error (`Invalid detail) -> Error (Some detail)
 ;;
 
-let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~channel_user_id
+let accept_connector_source ~model_choice ~delivery ~config ~channel ~channel_user_id
     ~channel_user_name ~channel_workspace_id ~keeper_name ~idempotency_key
     ~metadata ~content =
   let keeper_name = String.trim keeper_name in
@@ -452,9 +452,9 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
                ; message_request = Some message_request
                })))
 
-let accept_connector ~delivery =
+let accept_connector ~delivery ~clock:_ =
   accept_connector_source ~model_choice:None ~delivery
 
-let accept_connector_with_model ~model_choice ~delivery =
+let accept_connector_with_model ~model_choice ~delivery ~clock:_ =
   accept_connector_source ~model_choice:(Some model_choice)
     ~delivery:{ delivery with fork_candidate = None }

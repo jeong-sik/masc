@@ -36,6 +36,11 @@ val on_observation :
     A child's content and a native task have journals of their own. They are
     kept there even after {!close}. *)
 
+val tool_occurrence :
+  t -> Agent_core.Tool_contract.Invocation.t -> Keeper_chat_events.tool_stream_occurrence option
+(** A question before execution can have an exact row, even for an empty
+    or repeated provider id. No matching admission leaves it unbound. *)
+
 val on_tool_result_ready :
   t ->
   tool_call_id:string ->

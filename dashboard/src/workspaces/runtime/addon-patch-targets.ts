@@ -2,11 +2,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent }
 import { authSession, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
-import { unsavedPatch } from '../lanes/patchbay-drafts'
+import { unsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
   cableSignature, parseInJack, wakeOptionsFor, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../lanes/patchbay-model'
-import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import { defaultPatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { RackModule } from './addon-rack'
 import {
   blank, deliveryRule, destinations, installedSource, isDispatch, outputsFor, related, retarget, saveTargets, targetProblem,

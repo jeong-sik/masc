@@ -1,6 +1,8 @@
 """Regression cases for the pull-request OCaml suite selector."""
 
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pr_targeted_suites import select_suites
-from targeted_suites import workflow_setup
+from targeted_suites import declared_runtest_aliases, root_shard_targets, workflow_setup
 
 
 class SelectorTests(unittest.TestCase):
@@ -444,6 +446,119 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 select_suites(root, [Path("packages/pkg_a/http_client_cache.ml")]),
                 {"test_pkg_a": ["Http_client_cache -> Http_client"]},
             )
+
+
+class ShardTests(unittest.TestCase):
+    def run_shards(self, root: Path) -> tuple[int, list[str]]:
+        """Capture the real shell runner's build requests in an isolated checkout."""
+        source = Path(__file__).resolve().parents[2]
+        scripts = root / "scripts"
+        scripts.mkdir()
+        (scripts / "ci").symlink_to(source / "ci", target_is_directory=True)
+        runner = scripts / "ci-run-test-suite.sh"
+        shutil.copyfile(source / runner.name, runner)
+        trace = root / "targets"
+        # The fake driver accepts the fixture aliases at the rules step. Only
+        # build requests count. Shorten the runner's wait for this child.
+        command = r"""
+opam() {
+  if [[ "$4" == build ]]; then
+    shift 6
+    printf '%s\n' "$@" >> "$TRACE"
+  fi
+}
+sleep() { command sleep 0.02; }
+export -f opam sleep
+exec bash "$1"
+"""
+        result = subprocess.run(
+            ["bash", "-c", command, "fixture", str(runner)], cwd=root, capture_output=True,
+            env={"PATH": os.environ["PATH"], "TRACE": str(trace), "RUNNER_TEMP": str(root),
+                 "SUITE_SHARD_COUNT": "8"},
+        )
+        return result.returncode, trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
+
+    def test_shards_build_each_default_suite_once_and_leave_opt_in_rules_for_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            (tests / "group").mkdir(parents=True)
+            (tests / "group" / "dune").write_text("(test (name nested))", encoding="utf-8")
+            (tests / "dune").write_text("""
+(test (name one))
+(tests (names two three))
+(include more.inc)
+(rule (alias runtest-series) (deps (alias runtest-one)) (action (run extra)))
+""", encoding="utf-8")
+            (tests / "more.inc").write_text("""
+(rule (alias runtest-server-check) (action (run check)))
+(alias (name runtest) (deps (alias runtest-server-check)))
+""", encoding="utf-8")
+            status, targets = self.run_shards(root)
+            self.assertEqual(status, 0)
+            self.assertCountEqual(targets, [
+                "@@test/runtest-one", "@@test/runtest-two", "@@test/runtest-three",
+                "@@test/runtest-server-check", "@test/group/runtest",
+            ])
+            self.assertCountEqual(declared_runtest_aliases(root), ["server-check", "series"])
+
+    def test_bad_root_rules_stop_before_running_a_partial_set(self) -> None:
+        for bad in ("(include absent.inc)", "(rule (alias runtest) (action (run unnamed)))"):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "test").mkdir()
+                (root / "test" / "dune").write_text("(test (name one))\n" + bad, encoding="utf-8")
+                status, targets = self.run_shards(root)
+                self.assertNotEqual(status, 0)
+                self.assertEqual(targets, [])
+
+    def test_workspace_keeps_owner_listener_and_wire_checks_in_the_default_bundle(self) -> None:
+        root = Path(__file__).resolve().parents[3]
+        targets = frozenset(root_shard_targets(root))
+        for suite in ("test_model_independent_owner", "test_startup_listener_authority",
+                      "lane_action_wire_contract", "account_check_contract", "test_mcp_http_wire",
+                      "test_keeper_tool_read_window"):
+            self.assertIn(f"@@test/runtest-{suite}", targets)
+        series = "keeper_docker_read_series"
+        self.assertNotIn(f"@@test/runtest-{series}", targets)
+        self.assertIn(series, declared_runtest_aliases(root))
+        self.assertTrue(workflow_setup(root, f"test_keeper_tool_read_window,{series}",
+                                       pull_request=False)["image"])
+
+
+class TargetedCacheTests(unittest.TestCase):
+    def test_only_trim_the_hosted_jobs_own_cache(self) -> None:
+        helper = Path(__file__).resolve().parents[1] / "test_executables.sh"
+        command = r"""
+set -euo pipefail
+source "$1"
+shard_tag=batch
+opam() { printf '%s\0' "$@" > "$TRACE"; }
+trim_targeted_cache
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "masc-dune-cache"
+            shared = root / "shared"
+            shared.mkdir()
+            hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                      "DUNE_CACHE": "enabled", "RUNNER_TEMP": directory, "DUNE_CACHE_ROOT": str(cache)}
+
+            def calls(name: str, env: dict[str, str]) -> list[bytes]:
+                trace = root / name
+                subprocess.run(["bash", "-c", command, "fixture", str(helper)], check=True,
+                               env={**env, "TRACE": str(trace)}, cwd=root, capture_output=True)
+                return trace.read_bytes().split(b"\0")[:-1] if trace.exists() else []
+
+            self.assertEqual(calls("local", {"DUNE_CACHE": "enabled"}), [])
+            self.assertEqual(calls("self", {**hosted, "RUNNER_ENVIRONMENT": "self-hosted"}), [])
+            self.assertEqual(calls("default", {**hosted, "DUNE_CACHE_ROOT": ""}), [])
+            self.assertEqual(calls("other", {**hosted, "DUNE_CACHE_ROOT": str(shared)}), [])
+            self.assertEqual(calls("missing", {**hosted, "RUNNER_TEMP": ""}), [])
+            self.assertEqual(calls("disabled", {**hosted, "DUNE_CACHE": "disabled"}), [])
+            self.assertEqual(calls("runner", hosted), [b"exec", b"--", b"dune", b"cache", b"trim", b"--size=0B"])
+            cache.symlink_to(shared, target_is_directory=True)
+            self.assertEqual(calls("link", hosted), [])
 
 
 if __name__ == "__main__":

@@ -100,7 +100,9 @@ end
     its id (plan S1b-3c). The start of its purge takes it out of reads (design
     8.5-1 and 8.5-2), so that start is an intent too. [Policy] is one delegate
     policy, so a revocation closes that policy alone instead of the whole
-    principal it names (design 4.2-2). [Slack_link] is the link of a Slack
+    principal it names (design 4.2-2). [Permission_set] is a set that narrows
+    the people who hold it (RFC a-person-is-narrowed-inside-their-role), so its
+    revision is an intent too. [Slack_link] is the link of a Slack
     account to a person, which lets that Slack account act as the person
     through a Slack app until it is unlinked (user decision 2026-12-14), so
     the unlink is an intent too. [Slack_guest_grant] is a grant that lets a
@@ -120,6 +122,7 @@ module Subject : sig
     | Invite of Invite_id.t
     | Registration of Registration_id.t
     | Policy of Policy_id.t
+    | Permission_set of Permission_set_id.t
     | Keeper_conversation of
         { owner : User_id.t
         ; conversation_id : Conversation_id.t

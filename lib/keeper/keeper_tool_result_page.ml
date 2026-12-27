@@ -1,6 +1,6 @@
 type identity = {
-  source_id : string;
-  sha256 : string;
+  source_id : Agent_core_sha256.t;
+  sha256 : Agent_core_sha256.t;
   recorded_bytes : int;
   is_error : bool;
 }
@@ -11,7 +11,8 @@ let unavailable_to_string = function
   | Original_not_retained -> "original_not_retained"
 let page_envelope ?mcp_view ?(mcp_images=[]) ~keeper ~execution_id identity page =
   let preview (ref_ : Tool_output.artifact_ref) =
-    `Assoc ["sha256",`String ref_.sha256; "mime_type",`String ref_.mime; "bytes",`Int ref_.bytes] in
+    `Assoc ["sha256",`String (Agent_core_sha256.to_hex ref_.sha256);
+      "mime_type",`String ref_.mime; "bytes",`Int ref_.bytes] in
   let gallery = match mcp_images with
     | [] -> []
     | _ :: _ when identity.is_error -> []
@@ -20,8 +21,9 @@ let page_envelope ?mcp_view ?(mcp_images=[]) ~keeper ~execution_id identity page
     | Some view when not identity.is_error -> ["mcp_view", Keeper_mcp_view.to_json view]
     | Some _ | None -> [] in
   `Assoc (["keeper",`String keeper;"execution_id",`String execution_id;
-    "state",`String "page";"source_id",`String identity.source_id;
-    "body_sha256",`String identity.sha256;"recorded_bytes",`Int identity.recorded_bytes;
+    "state",`String "page";"source_id",`String (Agent_core_sha256.to_hex identity.source_id);
+    "body_sha256",`String (Agent_core_sha256.to_hex identity.sha256);
+    "recorded_bytes",`Int identity.recorded_bytes;
     "is_error",`Bool identity.is_error;"page",page] @ display @ gallery)
 let to_json ~keeper ~execution_id = function
   | Page (identity,page) ->

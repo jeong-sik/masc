@@ -77,9 +77,11 @@ val await_config_text_change : after:int -> int
     precedes the wait is returned immediately. *)
 
 val get_default_route_and_runtimes : unit -> string option * t option * t list
-(** The configured default route, its entry runtime and the runtime list from
-    one read of the loaded state. A loaded configuration always has a default,
-    so [None] means that none is loaded. *)
+(** The default route, its entry runtime and the runtime list from one read of
+    the loaded state. The route is [\[runtime\].default] as the file writes it:
+    the name of an order, which {!resolve_assignment} resolves like any
+    assignment. A loaded configuration always has a default, so [None] means
+    that none is loaded. *)
 
 val get_runtime_ids : unit -> string list
 
@@ -140,7 +142,7 @@ val runtime_id_for_keeper : string -> string option
 (** [runtime_id_for_keeper keeper_name] is the route [keeper_name] is assigned.
     In single-user mode it reads [\[runtime.assignments\]] in runtime.toml —
     the name of an order — or [None] when no explicit assignment exists (caller
-    falls back to {!get_default_route}).
+    falls back to the route of {!get_default_route_and_runtimes}).
     In multi-account mode it reads {!Authz_keeper_state.find_by_engine_name} for
     [keeper_name] and returns its explicitly assigned Runtime id, or [None] when
     the authorization zone is uncertain, no such Keeper exists, or the Keeper
@@ -349,17 +351,9 @@ val pricing_of_runtime_id : string -> float option * float option
     turn-record writer so the dashboard renders actual cost or
     absence rather than a fabricated Claude default. *)
 
-val get_default_route : unit -> string
-(** [\[runtime\].default] as the file writes it: the name of an order. A keeper
-    with no assignment is routed by this, resolved through
-    {!resolve_assignment} like any assignment. {!get_default_runtime_id} answers
-    with the runtime that order enters on. Raises when no runtime is loaded, like
-    {!get_default_runtime_id}, or in multi-account mode where default-route
-    fallback is disabled. *)
-
 val get_default_runtime_id : unit -> string
 (** The runtime binding where the current default route enters: the route
-    itself may be a lane name, which {!get_default_route} returns instead.
+    itself may be a lane name, which {!get_default_route_and_runtimes} answers.
     @raise Failure if {!init_default} has not run or in multi-account mode. No
     silent fallback: an unresolved default is a startup-ordering bug, not a
     recoverable condition. Callers must invoke this at runtime, never as a

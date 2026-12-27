@@ -133,6 +133,11 @@ type http_reply =
       login_id : string;
       result : (unit, http_error) result;
     }
+  | Reply_keeper_group_create of {
+      modal_submission_id : int;
+      group_id : string;
+      result : (Wire_keeper_group.outcome, http_error) result;
+    }
   | Reply_auth_keepers of
       (Wire_personal_keepers.personal_keeper list, http_error) result
   | Reply_auth_keeper_create of {
@@ -277,6 +282,10 @@ type http_reply =
         result;
     }
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
+  | Reply_task_create of {
+      modal_submission_id : int;
+      result : (Wire_goals.mcp_tool_ack, http_error) result;
+    }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
   | Reply_board_delete of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
@@ -302,7 +311,7 @@ type http_reply =
       result : (Wire_artifacts.published_artifact_detail, http_error) result;
     }
   | Reply_artifact_checks of
-      (Wire_artifacts.artifact_check list, http_error) result
+      (Wire_artifacts.artifact_check_listing, http_error) result
   | Reply_artifact_check of {
       id : string;
       result : (Wire_artifacts.artifact_check, http_error) result;
@@ -807,7 +816,7 @@ type http_reply =
     }
   | Reply_lane_addon_declaration_saved of {
       file_name : string;
-      result : (Wire_lane_addons.addon_declaration_document, http_error) result;
+      result : (Wire_lane_addons.addon_declaration_receipt, http_error) result;
     }
   | Reply_lane_addon_action_receipt of
       (Wire_lane_addons.addon_action_receipt, http_error) result

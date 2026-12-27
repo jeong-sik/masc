@@ -26,11 +26,11 @@ import {
 } from './test-support/gate-graphql'
 import { musicStudioPath, ROUTE } from './routes/paths'
 import { SETTINGS_PAGES } from './workspaces/settings/settings-catalog'
-import { addonView } from './workspaces/lanes/addon-route'
+import { addonView } from './workspaces/runtime/addon-route'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from './routes/router'
 import {
   WORKSPACE_LOADERS,
-  getWorkspaceComponent,
+  workspaceEntry,
   preloadWorkspace,
   resetWorkspaceRegistryForTests,
   type WorkspaceComponent,
@@ -48,6 +48,13 @@ import {
   resetShellStateForTests,
   shellToasts,
 } from './shell/shell-state'
+
+vi.mock('./workspaces/runtime/addons-tab', () => ({
+  AddonsTab: () => h('p', { 'data-testid': 'addon-rack' }, 'Rack'),
+}))
+vi.mock('./workspaces/runtime/music-studio', () => ({
+  MusicStudio: ({ installationId }: { installationId: string }) => h('p', { 'data-testid': 'addon-studio' }, installationId),
+}))
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -528,6 +535,33 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(form.isConnected).toBe(true)
   }, 60_000)
 
+  it('starts the data viewer of the drawer anew for another item of the same title', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ok: true }))
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+    // Two held calls of one Keeper for the same tool.
+    const preview = (itemId: string, secret: string) => act(async () => {
+      openInspectDrawer({
+        title: '도구 승인 요청 · run_command', subtitle: 'reviewer', kind: 'approval', itemId,
+        data: { approvalId: itemId, args: { access_token: secret } },
+      })
+    })
+    const drawer = () => document.querySelector('.qpeek')?.textContent ?? ''
+    const search = () => document.querySelector<HTMLInputElement>('[data-testid="spv-search-input"]')
+
+    await preview('call-a', 'first-value')
+    await waitFor(() => expect(search()).not.toBeNull(), { timeout: 15_000 })
+    fireEvent.click(document.querySelector('[data-testid="spv-redact-toggle"]')!)
+    fireEvent.input(search()!, { target: { value: 'token' } })
+    expect(drawer()).toContain('first-value')
+
+    await preview('call-b', 'second-value')
+    expect(drawer()).toContain('call-b')
+    expect(drawer()).not.toContain('second-value')
+    expect(search()!.value).toBe('')
+  })
+
   it('reloads the document when a workspace chunk fails to load', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ready: true }))
     const load = vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockRejectedValueOnce(new Error('Chunk unavailable'))
@@ -660,26 +694,31 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
   }
 
-  it('prepares the new view when the address moves between the rack and Studio within Add-ons', async () => {
+  it('opens the rack and Studio at their existing addresses without loading Workflows', async () => {
     serveSession('admin')
     resetWorkspaceRegistryForTests()
     const studioPath = musicStudioPath('my score')
-    const rack = vi.spyOn(addonView(), 'preload').mockResolvedValue(undefined)
-    const studio = vi.spyOn(addonView(resolveRoute(studioPath)), 'preload').mockResolvedValue(undefined)
-    // Hold the workspace code. Only the shell can start either import.
-    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockReturnValue(new Promise(() => {}))
+    const rack = vi.spyOn(addonView(), 'preload')
+    const studio = vi.spyOn(addonView(resolveRoute(studioPath)), 'preload')
+    const workflows = vi.spyOn(WORKSPACE_LOADERS.lanes, 'load')
+    const reads = vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute')
     window.location.hash = '#' + ROUTE.lanesAddons
     resetRouterForTests(ROUTE.lanesAddons)
     try {
       await act(async () => { render(h(App, {}), { container }) })
-      await waitFor(() => expect(rack).toHaveBeenCalled())
+      await within(container).findByTestId('addon-rack')
+      expect(rack).toHaveBeenCalled()
       expect(studio).not.toHaveBeenCalled()
       rack.mockClear()
       await act(async () => { navigate(studioPath) })
+      expect((await within(container).findByTestId('addon-studio')).textContent).toBe('my score')
       expect(studio).toHaveBeenCalled()
       expect(rack).not.toHaveBeenCalled()
       await act(async () => { navigate(ROUTE.lanesAddons) })
+      await within(container).findByTestId('addon-rack')
       expect(rack).toHaveBeenCalled()
+      expect(workflows).not.toHaveBeenCalled()
+      expect(reads).not.toHaveBeenCalled()
     } finally {
       resetWorkspaceRegistryForTests()
     }
@@ -1007,7 +1046,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     try {
-      const KnowledgeComp = getWorkspaceComponent('knowledge')
+      const KnowledgeComp = workspaceEntry({ workspace: 'knowledge', subroute: '' }).Component
       const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KnowledgeComp, {
@@ -1027,7 +1066,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     }
   })
 
-  it('shares a successful preload promise with getWorkspaceComponent without duplicate loads', async () => {
+  it('shares a successful preload promise with the selected screen without duplicate loads', async () => {
     const DummyKeepers = () => h('div', { 'data-testid': 'dummy-keepers' }, 'Keepers Ready')
     const load = vi.spyOn(WORKSPACE_LOADERS.keepers, 'load')
       .mockResolvedValueOnce({ default: DummyKeepers })
@@ -1036,7 +1075,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     try {
-      const KeepersComp = getWorkspaceComponent('keepers')
+      const KeepersComp = workspaceEntry({ workspace: 'keepers', subroute: '' }).Component
       const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KeepersComp, {
@@ -1071,7 +1110,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     const container = document.createElement('div')
     try {
       act(() => {
-        render(h(Suspense, { fallback: h(Fallback) }, h(getWorkspaceComponent('work'), {
+        render(h(Suspense, { fallback: h(Fallback) }, h(workspaceEntry({ workspace: 'work', subroute: '' }).Component, {
           route: currentRoute.value,
           subroute: '',
           onNavigate: () => {},

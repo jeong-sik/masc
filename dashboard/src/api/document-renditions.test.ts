@@ -15,6 +15,7 @@ import {
   documentRenditionPdfPath,
   documentTextPath,
   downloadDocumentRenditionPdf,
+  fetchAttachmentBlob,
   fetchDocumentPageBlob,
   fetchDocumentRendition,
   fetchDocumentText,
@@ -345,5 +346,36 @@ describe('document rendition decoders and HTTP API helpers', () => {
       `${window.location.origin}${ATT_URL}/rendition.pdf?download=1`,
       `${window.location.origin}${ATT_URL}/text`,
     ])
+  })
+
+  it('answers with a failure when the connection breaks after the headers', async () => {
+    const brokenBody = (contentType: string, onRead?: () => void) => new Response(
+      new ReadableStream({
+        start: (body) => body.enqueue(PNG_BYTES),
+        pull: (body) => {
+          onRead?.()
+          body.error(new TypeError('network error'))
+        },
+      }, { highWaterMark: 0 }),
+      { status: 200, headers: { 'Content-Type': contentType } },
+    )
+    const doc = makeDocRef()
+
+    const answers = await Promise.all([
+      fetchAttachmentBlob(doc.url, { fetchImpl: async () => brokenBody('audio/mpeg') }),
+      fetchDocumentPageBlob(doc, 1, { fetchImpl: async () => brokenBody('image/png') }),
+      downloadDocumentRenditionPdf(doc, { fetchImpl: async () => brokenBody('application/pdf') }),
+      fetchDocumentText(doc, { fetchImpl: async () => brokenBody('text/markdown') }),
+    ])
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ ok: false, error: { kind: 'network', retryable: true } })
+    }
+
+    const closed = new AbortController()
+    const left = await fetchDocumentPageBlob(doc, 1, {
+      signal: closed.signal,
+      fetchImpl: async () => brokenBody('image/png', () => closed.abort()),
+    })
+    expect(left).toMatchObject({ ok: false, error: { kind: 'aborted' } })
   })
 })

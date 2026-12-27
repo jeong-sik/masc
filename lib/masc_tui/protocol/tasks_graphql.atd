@@ -62,6 +62,11 @@ type task_lifecycle = [
   | TaskCancelled <json name="TaskCancelled"> of task_cancelled
 ] <ocaml repr="classic">
 
+type task_contract = {
+  completion_contract <json name="completionContract"> : string list;
+  required_evidence <json name="requiredEvidence"> : string list;
+}
+
 type task_node = {
   task_id <json name="taskId"> : string;
   title : string;
@@ -70,6 +75,7 @@ type task_node = {
   created_at <json name="createdAt"> : string;
   last_transition_at <json name="lastTransitionAt"> : string;
   goal_id <json name="goalId"> : string nullable;
+  contract : task_contract nullable;
   lifecycle : task_lifecycle;
   unanswered_rejection <json name="unansweredRejection"> : task_unanswered_rejection nullable;
 }

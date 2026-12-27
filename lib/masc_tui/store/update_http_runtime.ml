@@ -37,7 +37,7 @@ let keeper_costs ~now
           runtime =
             Runtime_spend_store.apply_keeper_costs ~observed_at:now costs m.runtime;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
@@ -75,7 +75,7 @@ let models_metrics ~now
           runtime =
             Runtime_spend_store.apply_models_metrics ~observed_at:now mm m.runtime;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
@@ -95,7 +95,7 @@ let runtime_metrics ~now
           runtime =
             Runtime_spend_store.apply_runtime_metrics ~observed_at:now rm m.runtime;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       , [] )
   | Error err -> (
       match err with
@@ -268,20 +268,6 @@ let mcp_clients ~now
                { x with mcp_clients = settle_failed_read x.mcp_clients })))
         ~source:(Health.Source_runtime "clients") ~ko:"클라이언트 조회"
         ~en:"MCP clients fetch" err m
-
-let mcp_action_refused ~now ~(modal : Nav.inline_action_kind) ~reason (m : Model.t) =
-  let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
-  let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
-  let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
-  let inline_modal = Option.map (fun (current : Model.inline_modal_state) ->
-      if current.submitting && Nav.equal_inline_action_kind current.kind modal
-      then { current with submitting = false; error = Some detail }
-      else current) m.inline_modal in
-  let incidents, _ =
-    Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix ~source:Health.Source_client_http
-      ~summary ~detail ~status:Health.Resolved m.incidents
-  in
-  Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
 
 let gate_tool_events ~now
     (result : (Wire_gate.gate_tool_events_snapshot, Msg.http_error) result) (m : Model.t) =

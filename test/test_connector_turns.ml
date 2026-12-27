@@ -361,7 +361,7 @@ let test_the_closing_text_follows_the_last_tool_call () =
 
 (* {1 What woke a turn} *)
 
-let insert_schedule ws ~schedule_id ~title =
+let insert_schedule ?(wakes = "alpha") ws ~schedule_id ~title =
   let operator : Schedule_domain.actor =
     { id = "op-1"; kind = Schedule_domain.Human_operator; display_name = None }
   in
@@ -374,7 +374,7 @@ let insert_schedule ws ~schedule_id ~title =
             [ "kind", `String Schedule_supported_kinds.keeper_wake
             ; ( "body"
               , `Assoc
-                  ([ "keeper_name", `String "alpha"; "message", `String "look around" ] @ title) )
+                  ([ "keeper_name", `String wakes; "message", `String "look around" ] @ title) )
             ])
       ~source:Schedule_domain.Operator_request ()
     |> ok "schedule request"
@@ -1066,6 +1066,125 @@ let answered what json =
   | _ :: _ -> Alcotest.failf "%s: %s" what (Yojson.Safe.to_string json)
 ;;
 
+let test_cable_event_turn () =
+  with_workspace @@ fun ws ->
+  let module F = Patchbay_first_class in
+  let module P = Patchbay_passage in
+  let module T = Keeper_patchbay_turns in
+  attach ws "alpha";
+  let ends : Patchbay_signal.cable_ends =
+    { from_end = ok "from" (F.parse_out_jack "keeper:alpha.out.owner_mention")
+    ; to_end = ok "to" (F.parse_in_jack "keeper:alpha.in.inbox")
+    }
+  in
+  let envelope = Patchbay_connector_path.owner_mention_event ~keeper_name:"alpha"
+      ~channel_id:"only-this-channel" ~event_id:"post-1" in
+  let line : P.t =
+    { at = Unix.gettimeofday (); patch_id = "calls"; cable_id = "called"; ends; envelope;
+      receiver = P.Keeper {name = "alpha"; wake = F.Wake_now};
+      outcome = P.Delivered {row_id = Some "queue-row"} }
+  in
+  let same_subject = {line with envelope = {envelope with event_id = "different-event"}} in
+  let append_line item =
+    ok "passage" (Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir ws.config) item)
+  in
+  append_line line;
+  append_line same_subject;
+  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = envelope.event_id}] 1 in
+  let read ~reads_keeper variables =
+    query ws ~reads_keeper ~variables
+      {|query CableTurns($readTurns: Boolean) {
+        patchbayCablePassages(patchId: "calls", cableId: "called",
+          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: $readTurns) {
+          ... on PatchbayCablePassageLines {
+            newest { subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable }
+          }
+        }
+      }|}
+    |> answered "event" |> member "patchbayCablePassages" |> member "newest" |> Yojson.Safe.Util.to_list
+  in
+  let lookup pending =
+    T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha") ~pending [line; same_subject]
+  in
+  let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
+  Alcotest.(check bool) "waiting is not a turn" true (lookup (held None) line = T.Unobserved);
+  Alcotest.(check bool) "running reflects an actual stimulus" true
+    (lookup (held (Some ws.now)) line = T.Running ws.now);
+  Alcotest.(check bool) "unclosed turn has no result" true (lookup P.Row_map.empty line = T.Unobserved);
+  close_turn ws "alpha" ~outcome:Turn_log.Errored ~opened ~closes:1 ();
+  let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}; by_schedule "digest"] 2 in
+  close_turn ws "alpha" ~opened:newer ~closes:2 ();
+  let tick occurrence_id =
+    let envelope = Patchbay_producer.envelope (Schedule_due {
+      schedule_id = "digest"; occurrence_id; keeper_name = "alpha"; message = "Review" }) in
+    let ends = {ends with from_end = ok "schedule" (F.parse_out_jack "schedule:digest.out.tick")} in
+    {line with envelope; ends}
+  in
+  let due, later = tick "occ-1", tick "occ-2" in
+  let observed = T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha")
+      ~pending:P.Row_map.empty [due; later] in
+  (match observed due with
+   | T.Finished {turn_ref = actual; _} ->
+       Alcotest.(check string) "the same schedule occurrence" (Ids.Turn_ref.to_string (turn_ref "alpha" 2))
+         (Ids.Turn_ref.to_string actual)
+   | _ -> Alcotest.fail "no turn for the scheduled wake");
+  Alcotest.(check bool) "a later occurrence has no result" true (observed later = T.Unobserved);
+  let hidden = T.for_lines ~config:ws.config ~reads_keeper:(Fun.const false)
+      ~pending:(held (Some ws.now)) [line] in
+  Alcotest.(check bool) "private running turn withheld" true (hidden line = T.Unobserved);
+  let without_turns why rows =
+    Alcotest.(check int) (why ^ " keeps both deliveries") 2 (List.length rows);
+    List.iter
+      (fun row ->
+        Alcotest.(check bool) (why ^ " keeps the event") true (member "eventRef" row <> `Null);
+        Alcotest.(check bool) (why ^ " reports no log error") true (member "turnLogUnreadable" row = `Bool false);
+        List.iter
+          (fun field -> Alcotest.(check bool) (why ^ " hides " ^ field) true (member field row = `Null))
+          ["turnRef"; "turnOpenedAt"; "turnClosedAt"; "turnOutcome"; "turnCallsUntil"])
+      rows
+  in
+  let requested = ["readTurns", `Bool true] in
+  without_turns "private recipient" (read ~reads_keeper:(Fun.const false) requested);
+  let allowed = read ~reads_keeper:(String.equal "alpha") in
+  without_turns "no request" (allowed []);
+  without_turns "null request" (allowed ["readTurns", `Null]);
+  without_turns "disabled request" (allowed ["readTurns", `Bool false]);
+  (match allowed requested with
+   | [different; matching] ->
+       Alcotest.(check bool) "same subject, distinct events" true
+         (member "subjectKey" matching = member "subjectKey" different
+          && member "eventRef" matching <> member "eventRef" different);
+       Alcotest.(check bool) "no inference from subject" true (member "turnOutcome" different = `Null);
+       Alcotest.(check string) "exact turn, not the latest" (Ids.Turn_ref.to_string (turn_ref "alpha" 1))
+         (Yojson.Safe.Util.to_string (member "turnRef" matching));
+       Alcotest.(check string) "unsuccessful turn after delivery" "ERRORED"
+         (Yojson.Safe.Util.to_string (member "turnOutcome" matching))
+   | _ -> Alcotest.fail "the two events did not come through");
+  let duplicate = {line with outcome = P.Already_held {row_id = "queue-row"}} in
+  Alcotest.(check bool) "duplicate did not start a turn" true (lookup P.Row_map.empty duplicate = T.Unobserved);
+  (* An unmatched delivery must not walk a Keeper's entire history. Use
+     the timeline's actual window, including turns with no cable input. *)
+  append_page ws "alpha" (fun write ->
+    for number = 3 to Turns.turns_looked_at do
+      let opened = open_turn ws "alpha" ~write number in
+      close_turn_at ws "alpha" ~write ~opened ws.now
+    done);
+  (match lookup P.Row_map.empty line with
+   | T.Finished {outcome = Turn_log.Errored; _} -> ()
+   | _ -> Alcotest.fail "the oldest turn of this page was skipped");
+  let opened = open_turn ws "alpha"
+      ~stimuli:[Turn_log.Patchbay_event {event = same_subject.envelope.event_id}]
+      (Turns.turns_looked_at + 1) in
+  close_turn_at ws "alpha" ~opened ws.now;
+  let recent = lookup P.Row_map.empty in
+  Alcotest.(check bool) "outside this page is unobserved" true (recent line = T.Unobserved);
+  (match recent same_subject with
+   | T.Finished {outcome = Turn_log.Completed; _} -> ()
+   | _ -> Alcotest.fail "a missing event hid the other event's result");
+  append_text (log_path ws "alpha") "not a turn record\n";
+  Alcotest.(check bool) "do not skip unreadable log lines" true (lookup P.Row_map.empty line = T.Unreadable)
+;;
+
 let turn_fields =
   {|
   fragment turn on KeeperTurn {
@@ -1375,6 +1494,34 @@ let test_a_reader_sees_only_the_keepers_it_may_read () =
   | errors -> Alcotest.failf "%d errors instead of one" (List.length errors)
 ;;
 
+(* A schedule can be pointed at another Keeper after it woke this one. Its
+   title is then the other's, whom a reader of this turn may not read. *)
+let test_a_schedule_is_titled_for_the_keeper_it_wakes_now () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (persisted ws) [ "alpha"; "beta" ];
+  let title = "Count the herons at four" in
+  insert_schedule ws ~schedule_id:"sched-1" ~wakes:"beta" ~title:(Some title);
+  finished ws "alpha" ~closes:1 1 ~stimuli:[ by_schedule "sched-1" ];
+  finished ws "beta" ~closes:2 1 ~stimuli:[ by_schedule "sched-1" ];
+  List.iter
+    (fun (keeper, expected) ->
+      let page =
+        query ws ~reads_keeper:(String.equal keeper) ~variables:[ "first", `Int 5 ] page_query
+        |> answered (keeper ^ "'s page")
+      in
+      match nodes page with
+      | [ turn ] ->
+        Alcotest.(check string) (keeper ^ "'s turn names the schedule") "sched-1"
+          (text_of (path [ "cause"; "scheduleId" ] turn));
+        Alcotest.(check (option string)) (keeper ^ "'s turn and the title") expected
+          (Yojson.Safe.Util.to_string_option (path [ "cause"; "title" ] turn));
+        Alcotest.(check bool) (keeper ^ "'s page holds the title") (Option.is_some expected)
+          (Astring.String.is_infix ~affix:title (Yojson.Safe.to_string page))
+      | turns -> Alcotest.failf "%s: %d turns instead of one" keeper (List.length turns))
+    [ "alpha", None; "beta", Some title ]
+;;
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "connector_turns"
@@ -1414,7 +1561,8 @@ let () =
             test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
-      , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
+      , [ case "a cable joins only its recipient's exact event" test_cable_event_turn
+        ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"
             test_a_cursor_goes_on_where_the_page_stopped
@@ -1426,6 +1574,8 @@ let () =
             test_a_thing_that_is_gone_leaves_the_page_whole
         ; case "a reader sees only the Keepers it may read"
             test_a_reader_sees_only_the_keepers_it_may_read
+        ; case "a schedule is titled for the Keeper it wakes now"
+            test_a_schedule_is_titled_for_the_keeper_it_wakes_now
         ] )
     ]
 ;;

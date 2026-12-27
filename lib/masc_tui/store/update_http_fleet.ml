@@ -31,7 +31,7 @@ let expected_keeper_observer (m : Model.t) =
   | Some _ as owner -> owner
   | None -> Fleet_roster.roster_observer_instance_id m.fleet
 
-let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
+let roster_updated (m : Model.t) (fleet : Fleet_state.t) =
   let runtime =
     Runtime_spend_store.sync_keeper_companies (Fleet_state.keepers_list fleet) m.runtime
   in
@@ -46,7 +46,7 @@ let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
   let next =
     { m with fleet; runtime; drafts; infra }
     |> Nav_jump.sync_config_for_keeper_view
-    |> Pulse_scorecard.sync_effective_scorecard ~now
+    |> Pulse_scorecard.sync_effective_scorecard
   in
   (* A name can leave and rejoin before its previous GET finishes.
      Forget its outstanding or settled surface even outside Tools. *)
@@ -95,7 +95,7 @@ let dashboard_shell ~now
           freshness;
           fleet = Fleet_roster.apply_shell ~observed_at:now shell fleet0;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       in
       (m1, [])
   | Error err ->
@@ -125,7 +125,7 @@ let keepers_roster ~now ~(started_at : Clock.Mono.t)
              if replace_turns then Fleet_turns.clear_turns_scope ~since:now m.fleet
              else m.fleet
            in
-           let next, cmds = roster_updated ~now m
+           let next, cmds = roster_updated m
              (Fleet_roster.observe_roster ~observer_instance_id ~started_at
                 ~observed_at:now roster extras fleet) in
            if replace_turns then
@@ -152,7 +152,7 @@ let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
                 m.server_identity.observer_instance_id -> (m, [])
   | _ when not (Fleet_roster.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
   | Ok row ->
-      roster_updated ~now m (Fleet_roster.observe_keeper_row ~keeper ~started_at row m.fleet)
+      roster_updated m (Fleet_roster.observe_keeper_row ~keeper ~started_at row m.fleet)
   | Error err ->
       let next, cmds = Update_reply_failure.err_reply ~now
         ~fail:(on_fleet (Fleet_roster.require_roster_read ~since:started_at))

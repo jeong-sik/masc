@@ -1,0 +1,36 @@
+(** One occurrence identifies the programme team's copy, music
+    assignment and ordered song list. Read all of them in one transaction. *)
+
+type t = private {
+  slot : Radio_store_briefs.slot;
+  host : string;
+  programme : Radio_station.Config.programme Radio_schedule_laws.show;
+}
+
+val at :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
+  current:bool -> start:int -> (t option, string) result
+(** The hosted show that starts exactly then. [current] means the
+    settings still load. A substitute's booking is part of the identity. *)
+
+val desks :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
+  outputs:string list -> now:float -> (Radio_store_commissions.desk option list, string) result
+(** A position for each coming show, including a missing desk. Give
+    these to [Commissions.ask_editors] on a current, live station.
+    An already observed handover prevents a clock rollback from paging
+    a previous team. *)
+
+type working = private {
+  show : t;
+  notes : Radio_store_briefs.notes;
+  asked : Radio_store_briefs.asked option;
+  revision : string;
+}
+
+val open_to_edit :
+  Radio_store_database.t -> Radio_station.Config.t -> channel:string -> start:int ->
+  outputs:string list -> actor:string option -> now:float -> (working, Radio_store_command.trouble) result
+(** The caller loads current settings including overrides inside the
+    transaction. Only the authenticated operator passes [None].
+    A read does not issue or activate an assignment. *)

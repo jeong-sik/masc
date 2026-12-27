@@ -71,6 +71,8 @@ function installFetchMock(opts?: {
   onSkillRead?: (name: string, revision: string) => void
   onSkillSave?: (revision: string) => Response
   alpha?: () => { contentRevision: string; bodyBytes: number }
+  /** The `skills` answer in place of the ready catalog. */
+  skills?: Record<string, unknown>
 }) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -92,7 +94,7 @@ function installFetchMock(opts?: {
       const alpha = opts?.alpha?.()
       return jsonResponse({
         data: {
-          skills: {
+          skills: opts?.skills ?? {
             __typename: 'SkillCatalogReady',
             snapshotRevision: 'rev-1',
             surfaces: SKILL_FIXTURES.map((s, index) => ({
@@ -581,5 +583,19 @@ describe('ToolsTab keyboard & filter UX', () => {
     dispatchWindowKey('Home', { target: textarea })
     dispatchWindowKey('End', { target: textarea })
     expect(readSkills).toHaveLength(readsBeforeTyping)
+  })
+
+  it('does not show a skill catalog the server has not made as an empty one', async () => {
+    installFetchMock({ skills: { __typename: 'SkillCatalogUnready', state: 'UNINITIALIZED' } })
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((b) => b.textContent?.trim() === '스킬')!)
+
+    await waitFor(() => expect(container.querySelector('.wka-card [role="alert"]')).not.toBeNull())
+    const card = container.querySelector('.wka-card [role="alert"]')!.closest('.wka-card')!
+    expect(card.querySelector('.dtable-absent')).toBeNull()
   })
 })

@@ -2,7 +2,8 @@ name = "masc_operator_snapshot"
 domain = "operation"
 description = """
 Read unified operator state for the default workspace, keepers, recent \
-messages, and pending confirmations before acting."""
+messages, and pending confirmations before acting. Pending confirmations are \
+listed for an administrator only."""
 operator_remote_description = """
 Read unified operator state. Use this when you need current workspace, \
 keeper, message, and pending-confirm data before taking action."""

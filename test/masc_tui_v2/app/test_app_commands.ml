@@ -866,8 +866,11 @@ let test_account_credentials () =
       in
       let key_path = Local_operator_login.local_operator_key_path ~base_path:tmp in
       mkdir_p (Filename.dirname session_path);
-      Out_channel.with_open_bin session_path (fun oc ->
-          Out_channel.output_string oc (expired_raw_cookie ^ "\n"));
+      let save_session raw =
+        Out_channel.with_open_bin session_path (fun oc ->
+            Out_channel.output_string oc (raw ^ "\n"))
+      in
+      save_session expired_raw_cookie;
       Out_channel.with_open_bin key_path (fun oc ->
           Out_channel.output_string oc (local_key ^ "\n"));
       let parse_ok argv =
@@ -938,6 +941,7 @@ let test_account_credentials () =
       let machine_stream_seen = ref None in
       let machine_available = ref true in
       let local_operator_advertised = ref false in
+      let when_health_refuses = ref (fun () -> ()) in
       let listener =
         Eio.Net.listen ~sw ~backlog:8 env#net
           (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -1033,6 +1037,7 @@ let test_account_credentials () =
                     if String.equal path "/health" then
                       match cookie_hdr with
                       | Some c when String.equal c expected_expired_cookie_hdr ->
+                          !when_health_refuses ();
                           (401, "", {|{"error":"session expired"}|})
                       | Some _ | None ->
                           ( 200
@@ -1225,6 +1230,43 @@ let test_account_credentials () =
           let w_res = await_msg bus_b whoami_pred in
           Alcotest.(check bool) "whoami succeeds as Admin with refreshed session cookie"
             true (Result.is_ok w_res);
+          (* This terminal holds an ended session. When another terminal, or
+             masc login, has saved a newer one, that one is used; the key makes
+             one more only when the file still holds the ended one. *)
+          let hold_expired_session () =
+            save_session expired_raw_cookie;
+            Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+            seen_requests := []
+          in
+          let whoami () =
+            Cmd_executor.execute exec_b
+              (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+            Result.is_ok (await_msg bus_b whoami_pred)
+          in
+          let sign_ins () =
+            List.length
+              (List.filter
+                 (fun (_, path, _, _) -> String.equal path "/api/v1/auth/local-login")
+                 !seen_requests)
+          in
+          hold_expired_session ();
+          save_session fresh_raw_cookie;
+          Alcotest.(check bool) "whoami works with the session saved meanwhile" true (whoami ());
+          Alcotest.(check int) "whoami makes no session when a newer one is saved" 0 (sign_ins ());
+          hold_expired_session ();
+          Alcotest.(check bool) "whoami works after the key is traded" true (whoami ());
+          Alcotest.(check int) "whoami makes one session when no newer one is saved" 1
+            (sign_ins ());
+          hold_expired_session ();
+          (when_health_refuses := fun () -> save_session fresh_raw_cookie);
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          Alcotest.(check bool) "health answers" true
+            (Result.is_ok (await_msg bus_b health_pred));
+          Alcotest.(check credential_testable) "health uses the session saved meanwhile"
+            fresh_cred
+            (Executor_state.current_endpoint exec_b).credential;
+          Alcotest.(check int) "health makes no session when a newer one is saved" 0 (sign_ins ());
           (* Observer SSE stream connects to /api/v1/auth/events with Cookie + Origin and validates Sse_wire *)
           let hub =
             Sse_hub.create ~io ~clock:env#clock

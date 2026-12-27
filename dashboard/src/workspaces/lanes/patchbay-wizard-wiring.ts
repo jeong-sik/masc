@@ -17,14 +17,14 @@ import {
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import { clonePatch } from './patchbay-rack-helpers'
 import type { RackExits } from './patchbay-rack-moves'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackSync } from './patchbay-rack-sync'
 import { savePatchDocument, saveRefusalMessage, type RackWrites } from './patchbay-rack-writes'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { SignalPreview } from './patchbay-signal-preview'
 import type {
   WizardPatchActionOutcome,

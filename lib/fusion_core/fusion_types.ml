@@ -388,15 +388,6 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-type deny_reason =
-  | Disabled
-  | Preset_unknown of string
-[@@deriving yojson, show, eq]
-
-let deny_reason_label = function
-  | Disabled -> "disabled"
-  | Preset_unknown _ -> "preset_unknown"
-
 (* 앞 심판의 종합을 meta 심판 프롬프트에 실어 보낼 lossless 텍스트 렌더. judge_synthesis의
    7필드 + 닫힌 합 decision을 모두 보존한다(CLAUDE.md 워크어라운드 #2 "두 개념을 한 string
    채널에 압축" 회피 — resolved_answer 한 줄로 collapse하지 않는다). 빈 리스트는 "(none)"으로

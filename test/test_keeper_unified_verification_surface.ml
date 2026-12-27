@@ -590,7 +590,6 @@ let test_scheduled_wake_preserves_complete_message () =
   in
   let event =
     WO.pending_board_event_of_scheduled_wake
-      ~meta:minimal_meta
       ~post_id:"schedule-occurrence:long-message"
       ~arrived_at:200.0
       wake
@@ -789,7 +788,6 @@ let test_untitled_wake_keeps_pointer_out_of_prose () =
   in
   let event =
     WO.pending_board_event_of_scheduled_wake
-      ~meta:minimal_meta
       ~post_id:"schedule-occurrence:untitled"
       ~arrived_at:200.0
       wake

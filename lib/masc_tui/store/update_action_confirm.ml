@@ -73,10 +73,9 @@ let commit_field ~now (m : Model.t) =
         ~otherwise:
           (info ~now
              (if naming_a_keeper then
-                let name = config.new_keeper_name in
                 Say.make
-                  ~ko:("새 Keeper 이름 설정됨: " ^ name ^ " (Ctrl+S 저장)")
-                  ~en:("New keeper name set: " ^ name ^ " (Ctrl+S to save)")
+                  ~ko:"[2] 지시문과 [3] 실행 환경을 입력하세요 · [d] 검토"
+                  ~en:"Add [2] instructions and [3] sandbox settings · [d] Review"
               else
                 Say.make ~ko:"변경값이 스테이징됨 (d: 미리보기 · Ctrl+S: 저장)"
                   ~en:"Staged field change (d: dry-run diff · Ctrl+S: save)"))

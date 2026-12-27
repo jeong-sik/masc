@@ -18,6 +18,7 @@ import {
   humanGateLabel,
   parseSwitchBranches,
   portLabelOn,
+  removableUtility,
   shortPortLabel,
   utilityKindLabel,
   type GateEvalContext,
@@ -25,7 +26,7 @@ import {
   type PatchbayUtility,
   type PatchbayWalk,
   type PatchbayWalkVocabulary,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   renderPatchbayGateBuilder,
   utilityKey,
@@ -36,7 +37,7 @@ import {
 } from './patchbay-rack-helpers'
 import { isReviewer, onlyReviews, WalkCard } from './patchbay-walk-card'
 import { WalkForm, type WalkChange } from './patchbay-walk-form'
-import { walkLawText, type WalkLaw } from './patchbay-walk-law'
+import { walkLawText, type WalkLaw } from '../../patchbay/patchbay-walk-law'
 
 export interface WalkStripProps {
   readonly walk: PatchbayWalk
@@ -98,7 +99,7 @@ export function WalkStrip(props: WalkStripProps) {
     </article>`
 }
 
-/** The name the patch gives the module. A Fusion seat goes by its member or its profile. */
+/** The name the patch gives the module. A seat goes by its own name or its panel's. */
 function utilityTitle(util: PatchbayUtility): string {
   return 'fusionMember' in util ? util.fusionMember : 'fusionPreset' in util ? util.fusionPreset : util.id
 }
@@ -158,7 +159,7 @@ export function UtilityStrip(props: UtilityStripProps) {
               hiddenCount: shownIn.hiddenCount + shownOut.hiddenCount,
               onToggle: look.onToggle,
             })}
-            ${gateChoices !== null && html`
+            ${gateChoices !== null && removableUtility(util) && html`
               <button
                 type="button"
                 className="pb-icon-x"

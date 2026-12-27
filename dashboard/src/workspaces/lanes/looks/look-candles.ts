@@ -8,6 +8,7 @@
 
 import { signal, useSignal, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useLayoutEffect } from 'react'
+import { useKeeperNames } from './keeper-names'
 import { graphql } from 'relay-runtime'
 import type {
   KeeperPortraitEyes, KeeperPortraitFlame, KeeperPortraitHornColour, KeeperPortraitHorns, KeeperPortraitMouth,
@@ -19,7 +20,7 @@ import { sessionEpoch } from '../../../core/auth'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
 import type { KeeperPortraitStyle } from '../../../lib/keeper-portrait'
 import type { KeeperRosterItem } from '../../keepers/types'
-import type { Candle, Eyes, Flame, HornColour, Horns, Mouth, Wax } from './candle'
+import type { Candle, Eyes, Flame, HornColour, Horns, Mouth, Wax } from '../../../flow-views/candle'
 
 const lookCandlesQuery = graphql`
   query LookCandlesQuery($offset: Int) {
@@ -177,10 +178,9 @@ export function useCandles(keepers: readonly Dressed[]): ReadonlySignal<Readonly
   const candles = useSignal<ReadonlyMap<string, Candle>>(new Map())
   useLayoutEffect(() => { candles.value = dressed(candles.peek(), keepers, known) }, [candles, keepers, known])
 
-  const missing = keepers.flatMap(({ name }) => (known.has(name) ? [] : [name])).sort().join('\n')
+  const names = useKeeperNames(keepers, known)
   useEffect(() => {
-    if (missing === '') return undefined
-    const names = missing.split('\n')
+    if (names.length === 0) return undefined
     const end = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     const wait = () => {
@@ -191,6 +191,6 @@ export function useCandles(keepers: readonly Dressed[]): ReadonlySignal<Readonly
     }
     wait()
     return () => { clearTimeout(timer); end.abort() }
-  }, [missing])
+  }, [names])
   return candles
 }

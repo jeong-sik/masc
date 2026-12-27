@@ -222,20 +222,21 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
               let max_bytes = Wire_keeper_control.operator_note_max_bytes in
               if String.length text > max_bytes then
                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                    (Say.make
-                       ~ko:
-                         (Printf.sprintf
-                            "운영자 노트는 %d바이트를 초과할 수 없습니다"
-                            max_bytes)
-                       ~en:
-                         (Printf.sprintf
-                            "Operator note cannot exceed %d bytes" max_bytes))
+                    (Say.concat ~sep:": "
+                       [ Say.Keeper.next_turn_words
+                       ; Say.make
+                           ~ko:(Printf.sprintf "%d바이트까지 쓸 수 있습니다" max_bytes)
+                           ~en:(Printf.sprintf "at most %d bytes" max_bytes)
+                       ])
                     m
                 , [] )
               else
                 Model.with_toast ~now ~level:Model.Toast_info
-                    (Say.make ~ko:("운영자 노트 저장 중: " ^ keeper)
-                       ~en:("Saving operator note for " ^ keeper))
+                    (Say.concat ~sep:" · "
+                       [ Say.Keeper.next_turn_words
+                       ; Say.literal keeper
+                       ; Say.make ~ko:"저장 중…" ~en:"saving…"
+                       ])
                     m
                 |> Work_decisions.post_keeper_operator_note ~keeper ~text ~modal_submission_id:None
           | Some _ | None ->

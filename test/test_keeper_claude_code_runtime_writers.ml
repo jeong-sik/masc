@@ -240,8 +240,6 @@ let test_a_first_cycle_starts_a_clean_writer_record () =
     ~seed:(fun ~base_path ~keeper_name ->
       match
         Keeper_context_core.save_agent_core_checkpoint_classified
-          ~base_path
-          ~runtime_id:"claude.claude-fixture"
           ~keeper_name
           ~session:(session ~base_path ~keeper_name)
           ~agent_name:keeper_name
@@ -343,7 +341,7 @@ let a_due_schedule ~config ~(meta : Keeper_meta_contract.keeper_meta) =
     | Ok request -> request
     | Error error -> fail (Schedule_service.service_error_to_string error)
   in
-  ( [ Keeper_world_observation.pending_board_event_of_scheduled_wake ~meta
+  ( [ Keeper_world_observation.pending_board_event_of_scheduled_wake
         ~post_id:"look-again-occurrence" ~arrived_at:2.
         { occurrence_id = "look-again-occurrence"
         ; schedule_instance_id = request.schedule_instance_id

@@ -195,8 +195,13 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   const { keeper } = reading
   const action = keeperOperatorAction(keeper)
   const disposition = action === null ? null : (oneOf(DISPOSITIONS, action.kind) ?? 'unknown')
-  const fault = operatorFault(disposition, action?.reason, isPersonKeeper(keeper.ownership))
+  const isPersonal = isPersonKeeper(keeper.ownership)
+  const fault = operatorFault(disposition, action?.reason, isPersonal)
   if (fault !== null) return fault
+  // No turn opens before the owner picks a model, however the last one ended.
+  if (isPersonal && keeper.runtime_path_rest?.status === 'unassigned') {
+    return sentence('warn', '고른 모델이 없어서 새 일을 시작하지 못합니다.', '이 Keeper의 주인이 「Personal」의 「이 Keeper의 모델」에서 모델을 골라야 합니다.')
+  }
   const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {
     return sentence('bad', '최근 턴이 실패하고 있습니다.', READ_ERROR_STEP)

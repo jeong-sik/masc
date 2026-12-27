@@ -95,8 +95,8 @@ let inline_modal_for kind =
             secret = false;
           };
           {
-            Model.key = "first_run_in";
-            label = Say.make ~ko:"첫 실행까지" ~en:"First run in";
+            Model.key = "first_run";
+            label = Say.make ~ko:"첫 실행" ~en:"First run";
             value = "";
             required = false;
             secret = false;
@@ -297,6 +297,7 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
+    | Nav.Keeper_group_create_form -> Keeper_group_form.fields
     | Nav.Ma_keeper_create_form ->
         [
           {
@@ -407,6 +408,20 @@ let inline_modal_for kind =
           {
             Model.key = "task_description";
             label = Say.make ~ko:"설명 (선택)" ~en:"Description (optional)";
+            value = "";
+            required = false;
+            secret = false;
+          };
+          {
+            Model.key = "task_completion_contract";
+            label = Say.make ~ko:"완료 조건" ~en:"Completion criteria";
+            value = "";
+            required = false;
+            secret = false;
+          };
+          {
+            Model.key = "task_required_evidence";
+            label = Say.make ~ko:"필요한 증거" ~en:"Required evidence";
             value = "";
             required = false;
             secret = false;
@@ -692,8 +707,8 @@ let inline_modal_for kind =
           {
             Model.key = "text";
             label =
-              Say.make ~ko:"다음 턴 운영자 노트 (최대 4KB)"
-                ~en:"Next-turn operator note (max 4KB)";
+              Say.concat ~sep:" "
+                [ Say.Keeper.next_turn_words; Say.make ~ko:"(최대 4KB)" ~en:"(max 4KB)" ];
             value = "";
             required = true;
             secret = false;
@@ -905,6 +920,7 @@ let inline_modal_for kind =
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
     | Nav.Ma_provider_verify_form _
+    | Nav.Keeper_group_create_form
     | Nav.Ma_keeper_create_form
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
@@ -986,6 +1002,7 @@ let modal_field_multiline (field : Model.modal_form_field) =
   match field.Model.key with
   | "prompt" | "reason" | "notes" | "note" | "body" | "content" | "text"
   | "task_description" | "task_notes" | "goal_procedure" | "proposal_procedure"
+  | "task_completion_contract" | "task_required_evidence"
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
@@ -994,7 +1011,8 @@ let modal_field_multiline (field : Model.modal_form_field) =
   | key -> (
       match Discord_reply_store.field_of_key key with
       | Some Discord_reply_store.Content -> true
-      | Some Discord_reply_store.Delivery | None -> false)
+      | Some Discord_reply_store.Delivery -> false
+      | None -> Keeper_group_form.multiline key)
 
 let modal_field_help ~key =
   match key with
@@ -1011,6 +1029,10 @@ let modal_field_help ~key =
   | "task_priority" | "goal_priority" ->
       Some
         (Say.make ~ko:"1 (최고) ~ 5 (최저)" ~en:"Integer 1 (highest) to 5 (lowest)")
+  | "task_completion_contract" | "task_required_evidence" ->
+      Some
+        (Say.make ~ko:"생성 후 수정할 수 없습니다. 한 줄에 하나씩 적거나 비워 두세요."
+           ~en:"Fixed at creation. One per line or leave blank.")
   | "task_action" ->
       Some
         (Say.make
@@ -1164,11 +1186,11 @@ let modal_field_help ~key =
   | "recurrence" ->
       Some
         (Say.literal "once · every 30m · daily 09:00 KST · cron 0 9 * * 1-5 UTC")
-  | "first_run_in" ->
+  | "first_run" ->
       Some
         (Say.make
-           ~ko:"once와 every는 10m처럼 적고, daily와 cron은 비워도 됩니다."
-           ~en:"Enter a delay like 10m. Blank uses the next daily or cron time.")
+           ~ko:"10m처럼 적으세요. daily·cron은 비우거나 YYYY-MM-DD로 시작일을 적어도 됩니다."
+           ~en:"Use a delay like 10m. For daily or cron, a blank or YYYY-MM-DD also works.")
   | "query" ->
       Some
         (Say.make
@@ -1186,7 +1208,8 @@ let modal_field_help ~key =
             (Say.make
                ~ko:"files: 파일로 첨부 | voice: 음성 파일 1개를 음성 메시지로(글 없음)"
                ~en:"files: attach as files | voice: one sound file as a voice message, no text")
-      | Some Discord_reply_store.Content | None -> None)
+      | Some Discord_reply_store.Content -> None
+      | None -> Keeper_group_form.help key)
 
 let modal_field_value ~key modal = String.trim (modal_field_raw_value ~key modal)
 

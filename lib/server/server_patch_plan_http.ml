@@ -1,0 +1,145 @@
+module R = Login_routes
+module T = Patchbay_toml
+module Plan = Server_patch_plan
+module Runtime = Server_patch_plan_runtime
+module Store = Patchbay_patch_store
+
+open Result.Syntax
+
+let path = "/api/v1/auth/patch-plans"
+let choices_path = path ^ "/runtimes"
+
+let error status message = R.json status ["error", `String message]
+
+let request body =
+  let bad = error R.Bad_request_400 "Provide a runtime_id, plan, patch_id, draft_toml and expected_revision." in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error _ -> Error bad
+  | `Assoc fields ->
+      (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+       | ["draft_toml", `String draft_toml; "expected_revision", revision;
+          "patch_id", `String patch_id; "plan", `String plan; "runtime_id", `String runtime]
+         when not (String.equal "" (String.trim plan)) ->
+           let* runtime_id = Authz_types.Runtime_id.of_string runtime |> Result.map_error (fun _ -> bad) in
+           let* expected_revision = match revision with
+             | `Null -> Ok None
+             | `String text ->
+                 Agent_core_sha256.of_hex text
+                 |> Result.map Option.some
+                 |> Result.map_error (fun _ ->
+                      error R.Bad_request_400
+                        "expected_revision must be a saved patch revision or null for a new patch.")
+             | _ -> Error bad
+           in
+           Ok (runtime_id, plan, patch_id, draft_toml, expected_revision)
+       | _ -> Error bad)
+  | _ -> Error bad
+
+let check ~config ~replaces ~id (caller : Runtime.caller) toml =
+  let writer = Patchbay_caller.writer caller.who in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Store.check ~config ~caller:writer ~replaces ~id ~toml) with
+  | Store.Saved doc -> Ok doc
+  | Save_validation_failure reason | Save_jack_refused reason -> Error (R.Bad_request_400, reason)
+  | Save_walk_law_failure refusals ->
+      Error (R.Bad_request_400, String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
+  | Save_authority_denied reason -> Error (R.Forbidden_403, reason)
+  | Save_already_exists _ | Save_revision_conflict _ ->
+      Error (R.Conflict_409, "The stored patch changed. Open its current revision to plan again.")
+  | Save_storage_failure _ -> Error (R.Service_unavailable_503, "Could not check the stored patch.")
+
+(* A canonical stored document omits empty tables. A submission must keep
+   the user's explicit instruction to clear a previously nonempty table. *)
+let submission (sections : T.sections) (doc : T.patch_doc) =
+  (if sections.has_rules && List.is_empty doc.outside_text then "outside_text = []\n" else "")
+  ^ (if sections.has_judges && List.is_empty doc.judges then "judges = []\n" else "")
+  ^ T.to_toml_string doc
+
+let catalog ~config ~current () =
+  let* (caller : Runtime.caller) = current () in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let access, offer = Server_person_patches.offered ~config caller.who in
+    let at = Patchbay_offered_in_jacks.jacks_at offer in
+    let module F = Patchbay_first_class in
+    let schedule (id, target) =
+      match target with
+      | Some keeper when Option.is_some (at (F.Mod_keeper keeper)) ->
+          Some (`Assoc ["schedule", `String (F.module_addr_to_string (F.Mod_schedule id));
+                        "recipient", `String (F.module_addr_to_string (F.Mod_keeper keeper))])
+      | Some _ | None -> None
+    in
+    let schedules = offer.schedules in
+    let index = `Assoc (("schedule_targets", `List (List.filter_map schedule schedules)) ::
+      Server_person_patches.catalog_fields ~config ~access offer) in
+    Ok {Plan.index; schedules; at; finished_goals = Patchbay_offered_in_jacks.finished_goals offer})
+
+let delivery ~config ~caller ~(base : T.patch_doc) (doc : T.patch_doc) =
+  let reading = Runtime_account_access.reading_of_trusted caller.Runtime.trusted in
+  let undelivered = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Patchbay_keeper_delivery.undelivered_cables ~config ~reading doc)
+  in
+  let is_new (u : Patchbay_keeper_delivery.undelivered_cable) =
+    not (List.exists (fun (c : Patchbay_signal.cable) -> String.equal u.cable_id c.id) base.cables)
+  in
+  match List.find_opt is_new undelivered with
+  | None -> Ok doc
+  | Some row ->
+      Error (Patchbay_first_class.in_jack_to_string row.to_jack ^ ": "
+             ^ Patchbay_passage.not_delivered_to_string row.reason)
+
+let ids cables = `List (List.map (fun (c : Patchbay_signal.cable) -> `String c.id) cables)
+
+let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~plan =
+  let answer =
+    let config = Workspace.default_config base_path in
+    let replaces = match expected_revision with None -> Store.Nothing | Some r -> Store.Revision r in
+    let checked = check ~config ~replaces ~id:patch_id in
+    let recheck () = current () |> Result.map_error (fun s -> R.Forbidden_403, s) in
+    let* caller = recheck () in
+    let* initial, sections = T.parse_submission ~id:patch_id draft_toml
+      |> Result.map_error (fun e -> R.Bad_request_400, T.parse_error_to_string e) in
+    let submit = submission sections in
+    let input = if Option.is_none expected_revision && initial.enabled
+      then submit {initial with enabled = false} else draft_toml in
+    let* base = checked caller input in
+    let check candidate =
+      let* caller = current () in
+      let* doc = checked caller (submit candidate) |> Result.map_error snd in
+      delivery ~config ~caller ~base doc
+    in
+    let result = Plan.ask ~read:(catalog ~config ~current) ~check ~turn ~plan base in
+    let* caller = recheck () in
+    (* A conflict or a lost grant can also have caused a tool to fail.
+       Report it as such instead of blaming the selected client. *)
+    let* _ = checked caller input in
+    let* answer = result |> Result.map_error (fun reason -> R.Bad_gateway_502, reason) in
+    match answer with
+    | Plan.Replied message -> Ok ["kind", `String "reply"; "message", `String message]
+    | Plan.Proposed {proposal = {draft; changes; explanation}; note} ->
+        (* Even a disabled edit may not be safe to switch on. Query the same
+           storage rules without changing its switch or publishing anything. *)
+        let* blocked =
+          if draft.enabled then Ok `Null
+          else match checked caller (submit {draft with enabled = true}) with
+            | Ok _ -> Ok `Null
+            | Error (status, why) when status = R.Bad_request_400 -> Ok (`String why)
+            | Error failure -> Error failure
+        in
+        Ok ["kind", `String "proposed"; "explanation", `String explanation;
+            "note", (match note with None -> `Null | Some note -> `String note);
+            "toml", `String (submit draft); "added", ids changes.added; "removed", ids changes.removed;
+            "activation_blocked", blocked]
+  in
+  match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
+
+let run ~env ~base_path ~current ~body =
+  let current () = current () |> Result.map_error (fun _ -> "The original session is no longer authorized.") in
+  match request body with
+  | Error answer -> answer
+  | Ok (runtime_id, instruction, patch_id, draft_toml, expected_revision) ->
+      match Runtime.admit ~current ~runtime_id with
+      | Error reason -> error R.Forbidden_403 reason
+      | Ok authorized ->
+          plan ~base_path ~current:(fun () -> Runtime.refresh authorized)
+            ~turn:(Runtime.turn ~env ~base_path authorized)
+            ~patch_id ~expected_revision ~draft_toml ~plan:instruction

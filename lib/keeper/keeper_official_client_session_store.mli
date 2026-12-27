@@ -251,8 +251,8 @@ val tool_surface_sha256 :
     it never resumes another home's vendor session. An opaque account import
     revision also prevents reuse after the selected account signs in again; no
     credential digest is persisted. A client that keeps its sessions under the
-    folder it ran in passes that folder as [native_cwd], so a session from
-    another folder is not resumed. *)
+    folder it ran in, or goes on in that folder, passes it as [native_cwd], so
+    a session from another folder is not resumed. *)
 
 type read_failure = { path : string; detail : string }
 

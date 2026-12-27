@@ -204,6 +204,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_detach _
   | Cmd.Post_lane_addon_declaration_save _
   | Cmd.Post_sandbox_probe _
+  | Cmd.Post_keeper_group_create _
   | Cmd.Post_config_patch _
   | Cmd.Post_keeper_tool_approval_mode _
   | Cmd.Post_lane_addon_ask_answer _
@@ -366,6 +367,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Ma_keeper_assign_form _
   | Nav.Ma_keeper_turn_form _ ->
       Rbac.Manage_own_keeper
+  | Nav.Keeper_group_create_form
   | Nav.Connector_form
   | Nav.Addon_attach_form
   | Nav.Addon_detach_confirm _
@@ -1155,8 +1157,7 @@ let can_access_menu_target session target =
 let can_run_slash_command_id session id =
   allowed_of (decide_slash_command_id session id)
 
-let rec is_cmd_allowed session = function
-  | Cmd.Batch cmds -> List.for_all (is_cmd_allowed session) cmds
+let is_cmd_allowed session = function
   | Cmd.Http_get { req; _ } -> can_fetch_get session req
   | Cmd.Http_post { req; _ } -> can_post session req
   | Cmd.Http_put { req; _ } -> can_put session req
@@ -1201,12 +1202,7 @@ let rec is_cmd_allowed session = function
       | Cmd.Music_import_midi _ ) ->
       Rbac.is_allowed session Rbac.Admin_only
 
-let rec filter_cmd session = function
-  | Cmd.Batch cmds -> (
-      match filter_cmds session cmds with
-      | [] -> None
-      | [ single ] -> Some single
-      | many -> Some (Cmd.Batch many))
+let filter_cmd session = function
   | Cmd.Sync_streams { epoch; streams } ->
       Some
         (Cmd.Sync_streams
@@ -1242,7 +1238,7 @@ let rec filter_cmd session = function
     | Cmd.Quit _ ) as cmd ->
       if is_cmd_allowed session cmd then Some cmd else None
 
-and filter_cmds session cmds = List.filter_map (filter_cmd session) cmds
+let filter_cmds session cmds = List.filter_map (filter_cmd session) cmds
 
 let active_view_verdict (m : Model.t) =
   let session = m.auth_session in

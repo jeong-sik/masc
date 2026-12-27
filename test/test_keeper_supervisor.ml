@@ -373,9 +373,9 @@ let test_pending_hitl_approval_keeper_names_filters_persisted_pending () =
          | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)))
 
 (* Sweep paths that resolve a keeper's runtime id reach
-   [Keeper_meta_contract.runtime_id_of_meta], which falls back to
-   [Runtime.get_default_runtime_id ()] for keepers without an explicit
-   [[runtime.assignments]] entry.  That fallback fail-fasts until
+   [Keeper_meta_contract.runtime_route], which falls back to the route
+   [runtime.default] names for keepers without an explicit
+   [[runtime.assignments]] entry.  There is no such route until
    [Runtime.init_default] has run (no silent fallback).
    In a booted server [init_default] runs at startup
    (server_runtime_bootstrap.ml); a bare [dune exec] test binary must
@@ -766,8 +766,29 @@ let test_declarative_boot_refuses_an_unbuilt_sandbox_image () =
   | Some failure ->
     check string "typed cause" "sandbox_image_unresolved"
       (KR.boot_meta_failure_cause_label failure.cause);
-    check (option string) "the roster says why" (Some failure.error)
-      (KR.boot_refusal config name)
+    let told ~reads_keeper =
+      let answer =
+        Masc_test_graphql.handle_query ~config
+          ~caller:(Masc_test_deps.operator_caller ())
+          ~reads_keeper:(Fun.const reads_keeper)
+          ~allow_mutations:false
+          ~query:
+            (Printf.sprintf
+               {|{ keepers(name: "%s") { members { observation {
+                    ... on KeeperRosterDeclared { bootRefusal } } } } }|}
+               name)
+          ()
+      in
+      Yojson.Safe.Util.(
+        Yojson.Safe.from_string answer.body
+        |> member "data" |> member "keepers" |> member "members" |> index 0
+        |> member "observation" |> member "bootRefusal" |> to_string_option)
+    in
+    check (option string) "the roster says why to who reads the Keeper"
+      (Some failure.error) (told ~reads_keeper:true);
+    check (option string) "and the kind of refusal, without its words, to anybody else"
+      (Some (KR.boot_meta_failure_cause_label failure.cause))
+      (told ~reads_keeper:false)
 
 let test_reconcile_materializes_configured_keeper_without_meta () =
   with_config_dir @@ fun ~base_dir config_dir ->

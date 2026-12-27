@@ -449,8 +449,7 @@ let call_with_result ?mcp_session_id ?observe_invocation ?protocol ?wire_result 
         ~arguments:_ ->
         Option.iter (fun observe -> observe invocation_ref) observe_invocation;
         result)
-    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-    ~broadcast_tools_list_changed:(fun () -> ()) ?protocol ?wire_result
+    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ?protocol ?wire_result
     ~bearer:Masc_test_deps.operator_principal ~sw
     ~clock:(Eio.Stdenv.clock env)
     ?mcp_session_id
@@ -739,7 +738,6 @@ let test_admitted_protocol_selects_structured_content () =
             ~data:(`List [ `String "row" ])
             ())
         ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-        ~broadcast_tools_list_changed:(fun () -> ())
         ~protocol
         ~sw
         ~clock
@@ -824,8 +822,7 @@ let test_handle_call_executes_transient_failure_once () =
                 ~class_:Tool_result.Dependency_unavailable
                 ~start_time:(Tool_timing.start ())
                 "transient failure")
-          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -898,8 +895,7 @@ let test_call_captures_admission_scope_across_workspace_switch () =
                 ~start_time:(Tool_timing.start ())
                 ~data:(`String "workspace switched")
                 ())
-          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -955,7 +951,6 @@ let test_the_activity_row_of_a_call_has_none_of_its_words () =
                  ~start_time:(Tool_timing.start ())
                  ("not delivered: " ^ words))
            ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-           ~broadcast_tools_list_changed:(fun () -> ())
            ~bearer:Masc_test_deps.operator_principal
            ~sw
            ~clock:(Eio.Stdenv.clock env)
@@ -1138,6 +1133,63 @@ let test_runtime_mcp_keeper_log_context_uses_keeper_trace_and_current_turn () =
       check bool "sandbox root present" true (Option.is_some ctx.sandbox_root);
       check bool "sandbox roots present" true (Option.is_some ctx.sandbox_roots);
       check bool "network mode present" true (Option.is_some ctx.network_mode))
+
+(* The log of a tool call names the Runtime its Keeper runs on. A person's
+   Keeper has none before its owner assigns one, and never the operator's
+   default. *)
+let test_runtime_mcp_keeper_log_context_names_only_an_assigned_runtime () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  let keeper_name = "persons-keeper" in
+  let loaded_before = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_config_commit.For_testing.restore loaded_before;
+      Masc.Keeper_registry.For_testing.unregister ~base_path keeper_name;
+      cleanup_dir base_path)
+    (fun () ->
+      let config_path = Filename.concat base_path "runtime.toml" in
+      Fs_compat.save_file config_path
+        {|[runtime]
+default = "main"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
+
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
+max-context = 8192
+tools-support = true
+streaming = true
+|};
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> fail detail);
+      Masc_test_rbac_fixture.with_fixture
+      @@ fun (people : Masc_test_rbac_fixture.t) ->
+      let owner = people.worker_user_id and keeper_id = keeper_name in
+      Masc_test_rbac_fixture.create_person_keeper people ~owner ~keeper_id
+        ~engine_name:keeper_name;
+      let entry =
+        Masc.Keeper_registry.register_offline ~base_path keeper_name
+          (make_keeper_meta keeper_name)
+      in
+      let runtime_profile () =
+        (Masc.Mcp_server_eio_call_tool.runtime_mcp_keeper_log_context_of_entry entry
+           ~arguments:(`Assoc []))
+          .runtime_profile
+      in
+      check (option string) "no Runtime before the assignment" None (runtime_profile ());
+      let runtime_id = "account-person.claude-sonnet-5" in
+      Masc_test_rbac_fixture.assign_runtime people ~owner ~keeper_id ~runtime_id;
+      check (option string) "the Runtime its owner gave" (Some runtime_id)
+        (runtime_profile ()))
 
 let test_runtime_mcp_keeper_log_context_loads_current_task_contract () =
   Eio_main.run @@ fun env ->
@@ -1460,8 +1512,7 @@ let with_runtime_mcp_board_call
              run ();
              raise (Board_trace_post_commit_failure "/private/recording-fixture/secret")));
         result)
-      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-      ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
       ~sw ~clock:(Eio.Stdenv.clock env) state (`Int 7)
       (admit_call (`Assoc ["name", `String requested_name; "arguments", arguments])) in
     let original = match !produced with
@@ -1664,6 +1715,8 @@ let () =
             test_records_mcp_server_operation_duration_metric;
           test_case "runtime MCP log context uses keeper trace/current turn" `Quick
             test_runtime_mcp_keeper_log_context_uses_keeper_trace_and_current_turn;
+          test_case "runtime MCP log context names only an assigned Runtime" `Quick
+            test_runtime_mcp_keeper_log_context_names_only_an_assigned_runtime;
           test_case "runtime MCP log context loads current task contract" `Quick
             test_runtime_mcp_keeper_log_context_loads_current_task_contract;
           test_case "runtime MCP trace logs and broadcasts" `Quick

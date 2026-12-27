@@ -16,7 +16,8 @@ have no look of their own, and Korean lines break between words. Scripts do not 
 is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
 in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
 markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
-element of the part.
+element of the part, and a <tr> is a row of its table. A part takes only what it has a hole for:
+class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
 var(--title-size). A page without one is drawn too, but cannot be mixed with others.
@@ -54,9 +55,15 @@ var(--title-size). A page without one is drawn too, but cannot be mixed with oth
   shape   radius radius.control rule.width      motion  quick slow ease
 
 THE ANSWER says what is broken before what is there. `to fix` was measured, not judged: repair it, or
-write data-meant="overlap: why" on the element if it is on purpose. e12 is the twelfth element that you
-wrote; design_edit and design_read take it as a place. After an edit read `also, not asked for` first:
-there an edit breaks what was right. When a promise breaks, change the page, not the promise.
+write data-meant="overlap: why" on the element if it is on purpose. The kinds that can stand there are
+spill clipped covered outside margin columns overlap tight contrast cut tiny edge touch sideways loose
+control field picture figure lone uneven seam. Up to four widths that you did not ask for are measured
+too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
+widths it is so. `not looked at here` names what could not be measured on this page, `not looked at` the
+faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
+wrote; design_edit and design_read take it as a place. day-row/e2 is the second one in the part day-row,
+for design_edit. After an edit read `also, not asked for` first: there an edit breaks what was right. When
+a promise breaks, change the page, not the promise.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on?
@@ -66,7 +73,8 @@ THEN
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts. They say who chose it, or that nobody did.
+  components, pictures and fonts. They say who chose it, or that nobody did. A sheet of a fixed size is
+  in it as PNG and PDF for print, too; print says for which paper, and what is cut off around it.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

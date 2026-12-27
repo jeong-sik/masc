@@ -151,17 +151,6 @@ val addon_port_views :
 (** Each visible add-on with its in and out jacks, sorted by run id and then
     installation id. *)
 
-val operator_fusion_policy :
-  base_path:string ->
-  Lane_addon_sources.access ->
-  (Fusion_policy.t, string) result
-(** The Fusion policy for the operator's configuration. Any other access
-    reads Fusion as disabled. *)
-
-val fusion_profiles :
-  (Fusion_policy.t, string) result -> Patchbay_first_class.slug list
-(** The profile addresses of an enabled policy's presets. *)
-
 val patchbay_schedules :
   Workspace_utils.config ->
   reader:Keeper_access.caller ->
@@ -187,13 +176,15 @@ type t = {
   installed : Patchbay_jack_rings.installed_addon list;
   keeper_profiles : Keeper_types_profile.keeper_profile_snapshot;
   configured_keepers : string list;
+  schedules : (string * string option) list;
+      (** The readable schedule ids and their recorded wake recipients,
+          from the very same read that supplies the schedule modules. *)
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
       (** The groups of [group_scan] that read, in its order. *)
-  fusion_policy : (Fusion_policy.t, string) result;
   unread_stores : unread_store list;
   modules : module_port_view list;
-      (** The tasks, goals, verifier and board domains, the Fusion profiles,
+      (** The tasks, goals, verifier and board domains,
           the configured Keepers, the groups that read, each goal, each
           sub-board and the {!patchbay_schedules} of the reader. *)
   tools : tool_port_view list;
@@ -207,8 +198,7 @@ val load :
   reader:Lane_addon_visibility.reader ->
   t
 (** Reads the add-on declarations, the Keeper profiles, the groups, the Goal
-    store, the sub-boards, the schedules and, for the operator, the Fusion
-    policy, once each, and offers their jacks. The add-ons, and so their jacks
+    store, the sub-boards and the schedules once each, and offers their jacks. The add-ons, and so their jacks
     and tools, and the schedules are those [reader] may read. *)
 
 (** A file the reading refused, by its id or file name. [detail] can name

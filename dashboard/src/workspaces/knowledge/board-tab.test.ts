@@ -135,6 +135,27 @@ describe('the list', () => {
     expect(post().getByText('Body of p-1')).toBeTruthy()
   })
 
+  it('sends the draft to the post the reader picked even when a new filter hides it', async () => {
+    const first = fakePost('p-1', { hearth: 'ops' })
+    const selected = fakePost('p-2', { hearth: 'lab' })
+    openBoard([first, selected])
+    await screen.findByText('Body of p-1')
+    press(list().getByText('Title of p-2'))
+    await post().findByText('Body of p-2')
+    const reply = 'Reply to the selected post'
+    write(post().getByRole('textbox'), reply)
+
+    pick('ops')
+    await waitFor(() => expect(list().queryByText('Title of p-2')).toBeNull())
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(post().getByText('Body of p-2')).toBeTruthy()
+    expect(draft()).toBe(reply)
+    press(submitComment())
+    await waitFor(() => expect(selected.comments.map((c) => c.content)).toEqual([reply]))
+    expect(first.comments).toEqual([])
+    expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1)
+  })
+
   it('searches for what was typed, and shows noise only when asked to', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2', { postKind: 'SYSTEM' })])
     await list().findByText('Title of p-1')
@@ -321,6 +342,34 @@ describe('the list', () => {
 })
 
 describe('an open post', () => {
+  it('copies the post id accepted by Keeper tools from the thread the reader opened', async () => {
+    const linked = 'p-2ed2ef716b1f48a59137d889d52d61ba'
+    const title = 'Same title'
+    openBoard([
+      fakePost('p-other', { title }),
+      fakePost(linked, { title, postKind: 'SYSTEM', comments: [fakeComment('c-linked')] }),
+    ], `/knowledge/board/${linked}?comment=c-linked`)
+    await screen.findByText('Says c-linked')
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('refused'))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const copy = () => post().getByRole('button', { name: /^글 번호 복사/ })
+    const reads = board.asked.length
+    press(copy())
+    await waitFor(() => expect(copy().textContent?.trim()).toBe('복사됨'))
+    expect(writeText.mock.calls).toEqual([[linked]])
+    expect(board.asked).toHaveLength(reads)
+
+    const release = hold('BoardPostQuery')
+    press(await list().findByText(title))
+    expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
+    await release()
+    await screen.findByText('Body of p-other')
+    press(copy())
+    await waitFor(() => expect(copy().textContent?.trim()).toBe('복사 안 됨'))
+    expect(writeText.mock.calls).toEqual([[linked], ['p-other']])
+    expect(post().getByText('p-other')).toBeTruthy()
+  })
+
   it('stays when a link opened it and the list does not have it', async () => {
     openBoard([fakePost('p-1'), fakePost('p-beat', { postKind: 'SYSTEM' })], '/knowledge/board/p-beat')
     await screen.findByText('Body of p-beat')
@@ -392,6 +441,7 @@ describe('an open post', () => {
   it('says when it is not there', async () => {
     openBoard([], '/knowledge/board/p-gone')
     await post().findByRole('status')
+    expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
   })
 
   it('stays, with the draft under it, when the answer to a write under another post comes late', async () => {
@@ -962,6 +1012,33 @@ describe('a new post', () => {
 })
 
 describe('who may do what', () => {
+  it('keeps a shared admin read-only when a comment loses its unavailable attachment', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    const shared = fakePost('shared', {
+      audience: { __typename: 'BoardAudienceTargets', targets: ['one', 'two'] },
+      comments: [fakeComment('call', {
+        audience: { __typename: 'BoardAudienceBroadcast', broadcast: true },
+        attachments: [{ __typename: 'AttachmentUnavailable', attachmentId: 'att_lost', detail: 'attachment unreadable' }],
+      })],
+    })
+    openBoard([shared])
+    await post().findByText(/attachment unreadable \(att_lost\)/)
+    for (const audience of ['@one', '@two', '@broadcast']) expect(post().getByText(audience)).toBeTruthy()
+    const expectReadOnly = () => {
+      expect(post().queryByRole('button', { name: /댓글 등록|답글|추천|고정|삭제|반응 추가/ })).toBeNull()
+      expect(list().queryByRole('button', { name: /새 글/ })).toBeNull()
+      expect(screen.queryByTestId('attachment-composer')).toBeNull()
+      expect(post().queryByTestId('attachment-gallery')).toBeNull()
+    }
+    expectReadOnly()
+    shared.comments[0] = fakeComment('call', { content: 'No attachment' })
+    act(() => observer.rereadMountedViews())
+    await post().findByText('No attachment')
+    expect(post().queryByText(/att_lost/)).toBeNull()
+    expectReadOnly()
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+  })
+
   it('gives a reader the posts without the controls, and a player nothing', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', contentAccess: 'shared_read_only' })
     openBoard([fakePost('p-1', { comments: [fakeComment('c-1')] })])

@@ -82,7 +82,7 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
           ~now
           ~assignment_id:"quota_lane"
           { Masc.Keeper_unified_turn.error = retryable_network_error "rate limited"
-          ; runtime_id = "previous.test_model"
+          ; runtime_id = Some "previous.test_model"
           ; route = rate_limited_route
           ; source_disposition = Masc.Keeper_unified_turn.Follow_failure_route
           ; deferred_runtime_lane = Some (quota_lane_suffix both_shared)
@@ -139,7 +139,7 @@ let test_a_suffix_after_a_possible_effect_waits_for_the_cadence () =
         match
           Loop.For_testing.after_failure ~now ~assignment_id:"quota_lane"
             { Masc.Keeper_unified_turn.error
-            ; runtime_id = failed
+            ; runtime_id = Some failed
             ; route =
                 Keeper_runtime_failure_route.Exhausted_visible_alive
                   { terminal =
@@ -232,7 +232,7 @@ let test_delayed_failure_release () =
       let after expected =
         let response =
           { Turn.error = rate_limit_error_from_a_429 ~body:"{}" ~retry_after_header:(Some 5.) ()
-          ; runtime_id = id
+          ; runtime_id = Some id
           ; route = Route.Retry_after_observed { retry_class = Rate_limited; retry_after = Some 5. }
           ; source_disposition = Turn.Response_releases_at failure_release_at
           ; deferred_runtime_lane = None } in

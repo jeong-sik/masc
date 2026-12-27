@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
-import type { PatchbayPatch } from './patchbay-model'
+import type { PatchbayPatch } from '../../patchbay/patchbay-model'
 import {
   hasGroupInput,
   hasNewPatchInput,

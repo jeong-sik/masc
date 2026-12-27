@@ -637,13 +637,12 @@ let split_dotted_segments raw =
     acc := strip_quotes (Buffer.contents buf) :: !acc;
     List.rev !acc
 
-(* Settings keeps what the Models screen has no place for: Fusion, the context
-   limit in a Keeper's own file, and the order of a Keeper that is not made
-   yet. *)
+(* Settings keeps the context limit in a Keeper's own file and the order
+   chosen while creating a Keeper. *)
 let decode_field_left_to_settings target json =
   let* table = required_string_field json "table" in
   match split_dotted_segments table, target with
-  | ("fusion" | "keeper") :: _, (Target_runtime | Target_keeper _ | Target_keeper_create)
+  | "keeper" :: _, (Target_runtime | Target_keeper _ | Target_keeper_create)
   | "runtime" :: "assignments" :: _, Target_keeper_create ->
       Result.map Option.some (decode_schema_field_with_meta json)
   | _, (Target_runtime | Target_keeper _ | Target_keeper_create) -> Ok None
@@ -813,7 +812,6 @@ type patch_response = {
   snapshot_id : string option;
   snapshot_path : string option;
   reload_scope : reload_scope;
-  unified_diff : string;
   diff_hunks : diff_hunk list;
   validation_warnings : string list;
 }
@@ -828,7 +826,7 @@ let is_keeper_preview ~name ~target (response : patch_response) =
       String.equal selected name
       && response.dry_run && not response.applied
       && String.equal response.target (keeper_config_file name)
-      && (response.diff_hunks <> [] || not (String.equal (String.trim response.unified_diff) ""))
+      && response.diff_hunks <> []
   | Target_runtime | Target_keeper_create -> false
 
 let encode_target = function
@@ -926,7 +924,6 @@ let decode_patch_response json =
   let* reload_scope =
     decode_enum ~field:"reload_scope" Shared_types.Config_reload_scope.of_string body
   in
-  let* unified_diff = required_string_field body "unified_diff" in
   let* hunk_items = required_list_field body "diff_hunks" in
   let* diff_hunks = decode_list "diff_hunks" decode_diff_hunk hunk_items in
   let* validation_warnings =
@@ -943,7 +940,6 @@ let decode_patch_response json =
       snapshot_id;
       snapshot_path;
       reload_scope;
-      unified_diff;
       diff_hunks;
       validation_warnings;
     }

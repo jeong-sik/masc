@@ -46,19 +46,11 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 val reload_scope_to_string : reload_scope -> string
 
 val classify_runtime_key_reload_scope : string -> reload_scope
-(** Classify a non-Registry [runtime.toml] key as {!Hot_reload} only when it
-    belongs to a section republished into {!Runtime}'s materialized state by
-    {!Runtime_config_commit.commit_config_text_locked} ([providers], [runtime],
-    [media_readers], [browser], [machines], [typesafeai], [keeper_readers] or
-    [lsp.servers]), to [fusion], which
-    [Fusion_config_loader.load] reads from the file at each deliberation, or
-    is a connector key: [slack.enabled] is synced after a [Target_runtime]
-    patch commit, and {!Server_runtime_config_broadcast} takes
-    [slack.trigger_policy] and [discord.trigger_policy] from every committed
-    text; and {!Restart_required} otherwise (including
-    process-lifetime bind/port/storage/pool/TLS settings and non-reloaded
-    sections such as [sandbox.*], [exec.ssh.*], [voice.*],
-    [turn.*], [memory.*], and [board.*]). *)
+(** A setting applies on save if the server publishes it then, its reader
+    opens the file at each use, or its client applies the change. Other
+    settings, including the server's listening address, wait for a restart.
+    {!Config_schema_projection.classify_runtime_key_reload_scope} classifies
+    each table and each connector key. *)
 
 val is_secret_key : string -> bool
 (** True for keys whose raw values must always be masked (API keys, auth

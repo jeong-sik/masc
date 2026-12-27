@@ -91,6 +91,19 @@ describe('a song', () => {
     expect(heard(song.line).filter(([, port]) => port !== 3)).toEqual(heard(without))
   })
 
+  it('keeps both clicks off the recorded ports when the last MIDI port is used', () => {
+    const file = midiFile(480, 1920, note(0, 120, 60), [said(0, 0xff, 0x21, 1, 255), ...note(0, 120, 60)])
+    const { song } = songIn(file, { countIn: true, metronome: true })
+    expect(clicks(song.line, 1)).toEqual([0, 24000, 48000, 72000])
+    expect(clicks(song.countIn, 1)).toEqual([0, 24000, 48000, 72000])
+    expect(heard(song.line).filter(([, port]) => port !== 1)).toEqual(heard(songIn(file).song.line))
+    const full = midiFile(480, 1920, ...Array.from({ length: 256 }, (_, port) =>
+      [said(0, 0xff, 0x21, 1, port), ...note(0, 120, 60)]))
+    expect(() => songIn(full, { countIn: true })).toThrow(/MIDI/)
+    expect(() => songIn(full, { metronome: true })).toThrow(/MIDI/)
+    expect(heard(songIn(full).song.line)).toHaveLength(512)
+  })
+
   it('clicks where a tempo changes between two beats, and where a meter begins there', () => {
     const slower = midiFile(480, 480 * 4, [tempo(0, 600_000), tempo(720, 1_000_000), ...note(0, 10, 60)])
     expect(clicks(songIn(slower, { metronome: true }).song.line, 1).map(at => at! / RATE)).toEqual([0, 0.6, 1.4, 2.4])

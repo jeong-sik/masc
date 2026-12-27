@@ -113,14 +113,20 @@ licences, and the drawings. `DESIGN.md` in it says how to build with it.
 `release.json` lists every file with its SHA-256 and says what a format had no
 place for.
 
+A sheet of a fixed size, such as `1080x1350`, goes out for print, too: as a PNG
+as large as it was drawn, as a larger one for paper, and as a PDF of one page
+whose letters are letters. `print` says what it is for, such as
+`{"size": "A3", "bleed": "3mm"}`. Without it the larger PNG is made for A3. The
+answer says how large each of them is and how many dots come to an inch.
+
 A draft that a person chose can be released by every Keeper, also by one that
 may not read it. A draft that nobody chose can go out, too, by a Keeper that may
 enter its design. The release says so, and still does when somebody chooses the
 draft later. A draft that was drawn without one of its fonts does not go out.
 
 A release never changes. The same draft stays the same release, however many
-others went out since. Only when somebody chooses it later does it become another
-one. The first number of a version goes up when a name or a part is gone, or when
+others went out since. Only when somebody chooses it later, or wants it for
+another paper, does it become another one. The first number of a version goes up when a name or a part is gone, or when
 the promises are not the same ones any more, the second when a name or a part is
 new, and the third for everything else.
 

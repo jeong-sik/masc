@@ -2,21 +2,13 @@
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { html } from '../../../lib/html'
-import type { MoveQuestion, MoveWords } from './lane-moves'
-import type { Box, Thing } from './look'
+import { groupOptions, type MoveQuestion, type MoveWords } from './lane-moves'
+import type { Box, Thing } from '../../../flow-views/look'
 import { placeByCard, placeOf, useEachFrame, useHang, type Corner, type Point } from './look-hang'
 import './look-moves.css'
 
-type Options = MoveQuestion['options']
-
 /** More options than this stand in two columns. */
 const ONE_COLUMN = 6
-
-/** The options as they come, those of one sender under its name. */
-function bySender(options: Options): readonly { readonly sender: string | null; readonly options: Options }[] {
-  const senders = new Set(options.map(({ group }) => group ?? null))
-  return [...senders].map((sender) => ({ sender, options: options.filter(({ group }) => (group ?? null) === sender) }))
-}
 
 export function MoveQuestionCard({ question }: { readonly question: MoveQuestion }) {
   const { confirm } = question
@@ -26,6 +18,7 @@ export function MoveQuestionCard({ question }: { readonly question: MoveQuestion
     question, ids: ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id],
   }))
   const [first] = question.options
+  const groups = groupOptions(question.options)
   // What every option says is said once, above them.
   const shared = first !== undefined && question.options.length > 1 && question.options.every(({ detail }) => detail === first.detail) ? first.detail : null
   return html`
@@ -34,9 +27,9 @@ export function MoveQuestionCard({ question }: { readonly question: MoveQuestion
       ${shared !== null && html`<p className="lk-soft">${shared}</p>`}
     </div>
     <div className="lk-senders" data-many=${question.options.length > ONE_COLUMN || undefined}>
-      ${bySender(question.options).map(({ sender, options }) => html`
-        <section key=${sender ?? ''}>
-          ${sender !== null && html`<h3>${sender}</h3>`}
+      ${groups.map(({ sender, options }) => html`
+        <section key=${sender?.key ?? ''}>
+          ${sender && html`<h3>${sender.title}${groups.length > 1 && html`<small>${sender.key}</small>`}</h3>`}
           <ul className="lk-options">
             ${options.map(({ id, label, detail }) => html`
               <li key=${id}>

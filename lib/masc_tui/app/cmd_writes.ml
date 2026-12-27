@@ -196,6 +196,9 @@ let post t ~epoch (req : Cmd.post_request) =
         (Say.make ~ko:"로그인 입력 전송됨" ~en:"Login input submitted")
   | Post_setup_login_cancel { login_id } ->
       say (Reply_setup_login_cancel { login_id; result = ack () })
+  | Post_keeper_group_create { modal_submission_id; group } ->
+      let result = read (Wire_keeper_group.decode ~expected_id:group.id) in
+      say (Reply_keeper_group_create { modal_submission_id; group_id = group.id; result })
   | Post_auth_keeper_create { keeper_id; modal_submission_id; _ } ->
       let result =
         read (Wire_personal_keepers.decode_made_keeper ~expected_keeper_id:keeper_id)
@@ -298,9 +301,12 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_github_token { keeper; _ } ->
       let result = read Wire_keeper_oauth.decode_github_identity in
       say (Reply_github_token_save { keeper; result })
-  | Post_task_create _ ->
-      mcp_from_modal "masc_add_task" Nav.Task_create_form
-        (Say.make ~ko:"작업 생성 완료" ~en:"Task created")
+  | Post_task_create { modal_submission_id; _ } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some "masc_add_task")
+          Wire_goals.decode_mcp_tool_call_ack
+      in
+      say (Reply_task_create { modal_submission_id; result })
   | Post_task_transition { task_id; _ } ->
       mcp_from_modal "masc_transition"
         (Nav.Task_transition_form { task_id })
@@ -463,7 +469,7 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_preset_restore { name; result })
   | Post_preset_delete { name } -> preset_changed name ~ko:"프리셋 삭제" ~en:"Preset deleted"
   | Post_lane_addon_declaration_save { file_name; _ } ->
-      let result = read Wire_lane_addons.decode_addon_declaration_document in
+      let result = read Wire_lane_addons.decode_addon_declaration_receipt in
       say (Reply_lane_addon_declaration_saved { file_name; result })
   | Post_lane_addon_observe { instance_id } ->
       addon_changed instance_id ~refresh_addons:true ~ko:"Add-on 관측 트리거"

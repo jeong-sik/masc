@@ -89,6 +89,7 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
+    | Nav.Keeper_group_create_form
     | Nav.Ma_keeper_create_form
     | Nav.Btw_query
     | Nav.Gate_reject _

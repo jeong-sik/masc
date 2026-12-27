@@ -30,13 +30,13 @@ class PortableBootstrap(unittest.TestCase):
             command(name, 'echo ' + name + ' >> ' + shlex.quote(str(self.calls)) + '; exit 98')
         self.env = dict(os.environ, PATH=str(self.bin) + ':/usr/bin:/bin:/usr/sbin:/sbin', MASC_WIZARD='0')
 
-    def run_installer(self, args, mirror=None, **env):
+    def run_installer(self, args, mirror=None, cwd=None, **env):
         values = dict(self.env, **env)
         if mirror is not None:
             values['MASC_RELEASE_BASE_URL'] = mirror.parent.as_uri()
         result = subprocess.run(['/bin/bash', str(INSTALLER), '--prefix', str(self.fixture.prefix),
                                  '--base-path', str(self.fixture.root / 'workspace'), *args],
-                                env=values, capture_output=True, text=True, timeout=60)
+                                cwd=cwd, env=values, capture_output=True, text=True, timeout=60)
         self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
         return result
 
@@ -176,6 +176,45 @@ class PortableBootstrap(unittest.TestCase):
         installed = (self.fixture.prefix / 'masc').resolve().parent
         fixtures.bundle.verify_tree(installed, self.fixture.asset)
         self.assertTrue((installed / 'python/bin/python3').is_file())
+
+    def test_what_the_installer_runs_is_out_of_reach_of_a_keeper(self):
+        # The commands of a Keeper write in the temporary folder, and a person
+        # starts the installer in any folder. Python takes a module from the
+        # folder of a script, or from the one it was started in, before its own.
+        f = self.fixture
+        ran, path = f.root / 'ran', f.root / 'path'
+        f.binary.write_text('#!/bin/sh\n'
+            'base= previous=\n'
+            'for word in "$@"; do [ "$previous" != --base-path ] || base=$word; previous=$word; done\n'
+            'case "$1" in\n'
+            '  build-commit) echo ' + fixtures.COMMIT + ' ;;\n'
+            '  --version) echo 9.9.9 ;;\n'
+            '  init) mkdir -p "$base/.masc/config"; : > "$base/.masc/config/runtime.toml" ;;\n'
+            '  setup-preflight) echo \'{"status":"ready","read_only":true,"scope":"keeper_goal_state_schema"}\' ;;\n'
+            '  setup) printf "%s\\n" "$PATH" > ' + shlex.quote(str(path)) + ' ;;\n'
+            'esac\n')
+        mirror = f.mirror()
+        setup = INSTALLER.with_name('install-runtime-setup.py').read_bytes()
+        (mirror / 'install-runtime-setup.py').write_bytes(setup)
+        with (mirror / 'SHA256SUMS').open('a') as checksums:
+            checksums.write(fixtures.hashlib.sha256(setup).hexdigest() + '  install-runtime-setup.py\n')
+        # mktemp of macOS does not read TMPDIR. This one does, as that of Linux.
+        mktemp = self.bin / 'mktemp'
+        mktemp.write_text('#!/bin/sh\nfolder=\n[ "$1" != -d ] || { folder=-d; shift; }\n'
+                          'exec /usr/bin/mktemp $folder "${1:-$TMPDIR/tmp.XXXXXXXXXX}"\n')
+        mktemp.chmod(0o755)
+        shared = f.root / 'shared'
+        shared.mkdir()
+        (shared / 'json.py').write_text(f'open({str(ran)!r}, "w").close()\nraise SystemExit(9)\n')
+        result = self.run_installer(['--version', 'v9.9.9', '--no-guest-shim', '--provider', 'fixture'], mirror,
+                                    cwd=shared, MASC_WIZARD='1', TMPDIR=str(shared))
+        self.assertFalse(ran.exists(), result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A server that setup starts looks for its programs along this PATH for
+        # as long as it runs, and a folder that is gone can be made again.
+        self.assertEqual(path.read_text(), str(f.prefix) + ':' + self.env['PATH'] + '\n')
+        self.assertEqual([p.name for p in shared.iterdir()], ['json.py'])
+        self.assertEqual(list(f.prefix.glob('.masc-stage*')), [])
 
     def latest_redirect_curl(self, target):
         # Stub only the redirect GitHub sends for the public latest-release

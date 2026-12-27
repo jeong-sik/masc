@@ -23,21 +23,31 @@ let same_text_response a b =
 
 type role = User | Assistant
 
+type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
+  { stream_scope : int
+  ; provider_message_id : string option
+  ; block_index : int
+  }
+
 type attachment_role =
   | Attachment_user
-  | Attachment_tool
+  | Attachment_tool of tool_stream_occurrence option
   | Attachment_assistant
 
 let attachment_role_to_string = function
   | Attachment_user -> "user"
-  | Attachment_tool -> "tool"
+  | Attachment_tool _ -> "tool"
   | Attachment_assistant -> "assistant"
 
-let attachment_role_of_string = function
-  | "user" -> Some Attachment_user
-  | "tool" -> Some Attachment_tool
-  | "assistant" -> Some Attachment_assistant
+let attachment_role_of_string ?occurrence = function
+  | "user" when Option.is_none occurrence -> Some Attachment_user
+  | "tool" -> Some (Attachment_tool occurrence)
+  | "assistant" when Option.is_none occurrence -> Some Attachment_assistant
   | _ -> None
+
+let attachment_occurrence = function
+  | Attachment_tool occurrence -> occurrence
+  | Attachment_user | Attachment_assistant -> None
 
 type stream_protocol_error_kind =
   | Tool_start_duplicate_index
@@ -47,6 +57,7 @@ type stream_protocol_error_kind =
   | Tool_replay_mismatch
   | Tool_delta_invalid_kind
   | Tool_attempt_superseded
+  | Tool_call_incomplete
   | Tool_message_start_conflict
   | Stream_event_after_terminal
   | Tool_occurrence_mapping_invalid
@@ -70,12 +81,6 @@ type stream_protocol_error_kind =
 type runtime_attempt_scope_disposition =
   | Preserve_previous_scope
   | Abandon_previous_scope
-
-type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
-  { stream_scope : int
-  ; provider_message_id : string option
-  ; block_index : int
-  }
 
 type model_content_channel = Model_text | Model_thinking
 
@@ -118,23 +123,44 @@ type native_tool =
   ; tool_call_name : string option
   }
 
+type approval_source = Live_answer | Stored_answer
+
+type release_stop =
+  | Recheck_denied
+  | Recheck_timed_out
+  | Recheck_cancelled
+  | Recheck_failed
+
 type approval_settlement =
   | Answered_approve
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
   | Remembered_withheld
+  | Stopped_after_approval of approval_source * release_stop
   | Timed_out
   | Displaced
   | Cancelled
   | Failed
 
-let approval_settlement_to_string = function
+let approved = function
+  | Live_answer -> Answered_approve
+  | Stored_answer -> Remembered_approve
+
+let stop_code = function
+  | Recheck_denied -> "denied"
+  | Recheck_timed_out -> "timed_out"
+  | Recheck_cancelled -> "cancelled"
+  | Recheck_failed -> "failed"
+
+let rec approval_settlement_to_string = function
   | Answered_approve -> "approve"
   | Answered_deny -> "deny"
   | Remembered_approve -> "remembered_approve"
   | Remembered_deny -> "remembered_deny"
   | Remembered_withheld -> "remembered_withheld"
+  | Stopped_after_approval (source, stop) ->
+    approval_settlement_to_string (approved source) ^ "_stopped_" ^ stop_code stop
   | Timed_out -> "timed_out"
   | Displaced -> "displaced"
   | Cancelled -> "cancelled"
@@ -151,6 +177,10 @@ let all_approval_settlements =
   ; Cancelled
   ; Failed
   ]
+  @ List.concat_map (fun source ->
+      List.map (fun reason -> Stopped_after_approval (source, reason))
+        [ Recheck_denied; Recheck_timed_out; Recheck_cancelled; Recheck_failed ])
+      [ Live_answer; Stored_answer ]
 
 let approval_settlement_of_string str =
   List.find_map
@@ -241,7 +271,8 @@ type keeper_chat_event =
   | Native_tool_end of native_tool * Runtime_native_tools.completion
   | Native_tool_progress of native_tool * Runtime_native_tools.progress
   | Tool_approval_requested of
-      { tool_call_id : string
+      { occurrence : tool_stream_occurrence option
+      ; tool_call_id : string
       ; approval_id : string
       ; tool_call_name : string
       ; args : string
@@ -303,6 +334,8 @@ let public_protocol_error_message_of_kind = function
       "The live stream timed out waiting for the next event."
   | Sse_stream_incomplete ->
       "The live stream ended before the response completed."
+  | Tool_call_incomplete ->
+      "The provider left this tool call incomplete."
   | Sse_undeclared_reasoning_member ->
       "The provider sent reasoning under a field the runtime's \
        reasoning-streaming-format does not declare."
@@ -735,6 +768,7 @@ let stream_protocol_error_kind_to_string = function
   | Tool_replay_mismatch -> "tool_replay_mismatch"
   | Tool_delta_invalid_kind -> "tool_delta_invalid_kind"
   | Tool_attempt_superseded -> "tool_attempt_superseded"
+  | Tool_call_incomplete -> "tool_call_incomplete"
   | Tool_message_start_conflict -> "tool_message_start_conflict"
   | Stream_event_after_terminal -> "stream_event_after_terminal"
   | Tool_occurrence_mapping_invalid -> "tool_occurrence_mapping_invalid"

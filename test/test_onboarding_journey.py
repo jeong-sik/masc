@@ -166,7 +166,7 @@ class Journey(StepByStep):
     # reason the binary gave is on screen.
     REFUSED = ('The running server refused (401 or 403) the operator credential that this MASC had just '
                'checked or written for the workspace. This MASC accepts that credential and the server '
-               'does not; signing in again only writes another one this MASC accepts. No server was '
+               'does not; signing in again does not change this. No server was '
                'stopped. To replace it, stop pid 4242 yourself (send it SIGTERM and wait for it to exit), '
                'then run masc setup again.')
 

@@ -1,12 +1,14 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { fireEvent, render, within } from '@testing-library/react'
+import { fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 
 type Fixture = Record<string, unknown>
 
@@ -78,11 +80,32 @@ function text(element: Element | null): string {
   return (element?.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-async function openGoal(goals: readonly Fixture[], goalId: string) {
+const workspace = { base_path: '/selected', masc_root: '/selected/.masc' }
+
+interface MeasurementResponse {
+  readonly goals: readonly Fixture[]
+  readonly isError: boolean
+  readonly result: Fixture
+}
+
+async function openGoal(
+  goals: readonly Fixture[], goalId: string,
+  measure?: (params: unknown) => MeasurementResponse,
+) {
+  let current = goals
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const operation = graphqlOperation(input, init)
     if (operation === 'GoalsTabGoalsQuery') {
-      return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
+      return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: current } } })
+    }
+    if (isWorkspacePathsRead(input, init)) return workspacePathsReply(workspace.base_path)
+    if (String(input).endsWith('/mcp') && measure) {
+      const rpc: { id: string; params: unknown } = JSON.parse(String(init?.body))
+      const { goals: next, isError, result } = measure(rpc.params)
+      current = next
+      return Response.json({ jsonrpc: '2.0', id: rpc.id, result: {
+        isError, content: [{ type: 'text', text: JSON.stringify(result) }],
+      } })
     }
     if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({
@@ -117,7 +140,161 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
     resourceCache.clearAll()
+  })
+
+  const saved = {
+    status: 'ok', measurement_status: 'reported_only', completion_effect: 'unchanged',
+    goal_at_recording: { id: 'g', criterion_revision: revision, phase: 'executing' },
+    measurement: {
+      id: 'measurement-1', goal_id: 'g', criterion_revision: revision, actor: 'operator',
+      observed_value: '0', evidence: 'note:No parcels', recorded_at: '2026-12-08T01:00:00Z',
+    },
+  }
+  const initial = goal('g', { measurement: notRecorded })
+
+  async function start(measure: (params: unknown) => MeasurementResponse) {
+    const { view } = await openGoal([initial], 'g', measure)
+    fireEvent.click(view.getByText('측정값 기록'))
+    const value = view.getByLabelText('측정값') as HTMLInputElement
+    const note = view.getByLabelText('근거 메모') as HTMLTextAreaElement
+    const save = view.getByRole('button', { name: '측정값 저장' }) as HTMLButtonElement
+    fireEvent.change(value, { target: { value: ' 0 ' } })
+    fireEvent.change(note, { target: { value: '  ' } })
+    expect(save.disabled).toBe(true)
+    fireEvent.change(note, { target: { value: 'No parcels' } })
+    await waitFor(() => expect(save.disabled).toBe(false))
+    return { view, save }
+  }
+
+  it('records zero with its evidence once and rereads the measurement without advancing the Goal', async () => {
+    const recorded = goal('g', { measurement: {
+      ...reported({ __typename: 'EvidenceNote', reference: 'note:No parcels', text: 'No parcels' }),
+      observedValue: '0', actor: 'operator',
+    } })
+    const write = vi.fn(() => ({ goals: [recorded], result: saved, isError: false }))
+    const { view, save } = await start(write)
+    fireEvent.click(save)
+    fireEvent.click(save)
+    await waitFor(() => expect(text(view.getByTestId('goal-latest-measurement'))).toContain('최근 측정 0'))
+    expect(write).toHaveBeenCalledOnce()
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'masc_goal_measure',
+      arguments: {
+        goal_id: 'g', criterion_revision: revision, observed_value: '0', evidence: 'note:No parcels',
+        expected_workspace: workspace,
+      },
+    }))
+    expect(text(view.getByTestId('goal-measurement-evidence'))).toContain('No parcels')
+    expect((view.getByLabelText('측정값') as HTMLInputElement).value).toBe('')
+    expect(view.getByRole('button', { name: '일시정지' })).toBeTruthy()
+  })
+
+  it.each([
+    { ...saved, measurement: { ...saved.measurement, goal_id: 'other' } },
+    { ...saved, measurement: { ...saved.measurement, evidence: 'note:Earlier' } },
+    { ...saved, measurement: { ...saved.measurement, observed_value: '1' } },
+    { ...saved, goal_at_recording: { ...saved.goal_at_recording, criterion_revision: 'other' } },
+    { ...saved, completion_effect: 'changed' },
+  ])('retains the input on an unrelated measurement receipt %#', async result => {
+    const { view, save } = await start(() => ({ goals: [initial], result, isError: false }))
+    fireEvent.click(save)
+    await view.findByText(/저장 결과를 확인하지 못했습니다/)
+    expect((view.getByLabelText('측정값') as HTMLInputElement).value.trim()).toBe('0')
+    expect((view.getByLabelText('근거 메모') as HTMLTextAreaElement).value).toBe('No parcels')
+    expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
+  })
+
+  it.each([
+    ['board', 'Board 글 ID', 'board:p-17', 'board:p-17'],
+    ['task', '근거로 쓸 할 일 ID', 'task:area:7', 'task:area:7'],
+    ['artifact', '산출물 상대 경로', 'artifact:a/b.txt', 'artifact:a/b.txt'],
+    ['note', '근거 메모', 'board:p-17', 'note:board:p-17'],
+  ])('accepts a complete %s reference and keeps notes literal', async (source, label, input, evidence) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: source } })
+    const field = view.getByLabelText(label)
+    if (source !== 'note') {
+      fireEvent.change(field, { target: { value: `${source}:` } })
+      expect(save.disabled).toBe(true)
+    }
+    fireEvent.change(field, { target: { value: input } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it.each([
+    ['task', '근거로 쓸 할 일 ID', 'task:까지 ID에 포함', 'task:my-id', 'task:task:my-id'],
+    ['artifact', '산출물 상대 경로', 'artifact:까지 경로에 포함', 'artifact:logs/a.txt', 'artifact:artifact:logs/a.txt'],
+  ])('preserves a literal %s tag while editing the name', async (source, label, choice, input, evidence) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    const kind = view.getByLabelText('근거 유형')
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: input + 'x' } })
+    fireEvent.click(view.getByRole('checkbox', { name: choice }))
+    fireEvent.change(kind, { target: { value: 'note' } })
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: ` ${input} ` } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it.each([
+    { action: 'remove the tag', from: null, inputType: 'insertText', evidence: 'task:next' },
+    { action: 'paste over the whole value', from: 0, inputType: 'insertFromPaste', evidence: 'task:next' },
+    { action: 'paste over the name', from: 'task:'.length, inputType: 'insertFromPaste', evidence: 'task:task:next' },
+    { action: 'type after a cancelled paste', from: 0, inputType: 'insertText', evidence: 'task:task:next' },
+  ])('applies the literal choice to the intended entry when I $action', async ({ from, inputType, evidence }) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
+    const field = view.getByLabelText('근거로 쓸 할 일 ID')
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Expected a task evidence textarea')
+    fireEvent.change(field, { target: { value: 'task:first' } })
+    fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
+    if (from === null) {
+      fireEvent.change(field, { target: { value: 'first' } })
+    } else {
+      field.setSelectionRange(from, field.value.length)
+      expect(fireEvent.paste(field)).toBe(true)
+    }
+    fireEvent.input(field, { inputType, target: { value: 'task:next' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it('does not submit a rejected reading under a revised criterion', async () => {
+    const latest = { ...initial, criterionRevision: 'next', measurement: { ...notRecorded, criterionRevision: 'next' } }
+    const write = vi.fn(() => ({ goals: [latest], result: { error: 'criterion changed' }, isError: true }))
+    const { view, save } = await start(write)
+    fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
+    expect(save.disabled).toBe(true)
+    fireEvent.change(view.getByLabelText('근거로 쓸 할 일 ID'), { target: { value: 'task-7' } })
+    fireEvent.click(save)
+    await view.findByText(/목표의 성공 기준이 바뀌었습니다/)
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ criterion_revision: revision, evidence: 'task:task-7' }),
+    }))
+    expect(view.getByDisplayValue('task-7')).toBeTruthy()
+    const blocked = view.getByRole('button', { name: '측정값 저장' }) as HTMLButtonElement
+    expect(blocked.disabled).toBe(true)
+    fireEvent.click(blocked)
+    expect(write).toHaveBeenCalledOnce()
   })
 
   it.each([

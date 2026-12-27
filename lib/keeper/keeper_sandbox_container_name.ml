@@ -18,6 +18,7 @@ type spec =
       ; network_mode : Keeper_types_profile_sandbox.network_mode
       ; base_path : string
       ; image : string
+      ; user_identity_dir : string
       }
 
 type docker_launch =
@@ -124,14 +125,14 @@ let make spec =
       ~prefix:"masc-keeper-work"
       ~keeper_segment:keeper_name
       ~qualifiers:[ "claims" ]
-  | Docker_persistent { keeper_name; network_mode; base_path; image } ->
+  | Docker_persistent { keeper_name; network_mode; base_path; image; user_identity_dir } ->
     spell
       ~prefix:"masc-keeper-docker"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
       ~qualifiers:
         [ Keeper_types_profile_sandbox.network_mode_to_string network_mode
         ; base_path_segment base_path
-        ; Agent_core_sha256.hex image
+        ; Agent_core_sha256.hex (image ^ "\000" ^ user_identity_dir)
         ]
 ;;
 

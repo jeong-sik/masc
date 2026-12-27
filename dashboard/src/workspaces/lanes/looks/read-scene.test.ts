@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
 import { keeperRosterRows } from '../../../test-support/keeper-rows'
 import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
-import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../patchbay-model'
-import { undeliveredText } from '../patchbay-undelivered'
+import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../../../patchbay/patchbay-model'
+import { undeliveredText } from '../../../lib/patchbay-delivery'
+import { silentText } from './look-card-words'
 import { readScene, type SceneInput } from './read-scene'
-import { reachOf } from './btop/reach'
-import { reachesOf } from './cult/people'
-import { broughtBy } from './machine/board'
-import { reachedBy } from './machine/display'
-import { DAY_SLOTS, HALF_HOUR_SEC, type LanesScene, type SceneFlow, type SceneKeeper } from './scene'
+import { reachOf } from '../../../flow-views/btop/reach'
+import { reachesOf } from '../../../flow-views/cult/people'
+import { broughtBy } from '../../../flow-views/machine/board'
+import { reachedBy } from '../../../flow-views/machine/display'
+import { DAY_SLOTS, HALF_HOUR_SEC, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 const THIS_HALF_HOUR = 1_800_000_000
 const NOW_SEC = THIS_HALF_HOUR + 600
@@ -82,10 +83,10 @@ function patches(list: readonly PatchbayPatch[], over: Partial<PatchbaySnapshot>
   }
 }
 
-function read(over: Partial<SceneInput>, before: LanesScene | null = null): LanesScene {
+function read(over: Partial<SceneInput>, before: FlowScene | null = null): FlowScene {
   return readScene({
     keepers: [], turns: 'live', tasks: [], patches: null, asks: null, diskPct: null, tints: new Map(), laying: [],
-    reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, flowsUntil: null, flowAgesHold: true, ...over,
+    reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, turnsUntil: null, flowsUntil: null, flowAgesHold: true, askAgesHold: true, ...over,
   }, before)
 }
 
@@ -101,7 +102,7 @@ function onlyFlow(over: Partial<SceneInput>): SceneFlow {
   return one
 }
 
-const flowIds = (scene: LanesScene) => scene.flows?.map((flow) => flow.id)
+const flowIds = (scene: FlowScene) => scene.flows?.map((flow) => flow.id)
 
 describe('a Keeper', () => {
   it('has turns only up to when the roster was read', () => {
@@ -114,6 +115,21 @@ describe('a Keeper', () => {
     const diagnostics = { read_error: 1, observation_unavailable: 1, runtime_quota_spent: 2 }
     const one = onlyKeeper({ keepers: [keeper('ember', { waiting_summary: waiting(12, 9, { diagnostics }) })] })
     expect(one).toMatchObject({ backlog: 5, scheduled: 3 })
+  })
+
+  it.each(['schedule_runner_dispatch', 'await_schedule_completion'])('keeps a due schedule in the queue for %s', next_action => {
+    const same = '예약 실행 · read_error'
+    const example = { source: 'schedule_waiting', what: same, next_action, due_at: null }
+    const summary = waiting(6, 5, {
+      heads: [example, { ...example, source: 'read_error', next_action: 'repair' }],
+      diagnostics: { read_error: 1, observation_unavailable: 0, runtime_quota_spent: 0 },
+    })
+    const facts = onlyKeeper({ keepers: [keeper('ember', { waiting_summary: summary })] })
+    expect(facts).toMatchObject({ backlog: 4, scheduled: 1, queued: [same] })
+    // No change to the words, just the scheduled action and the server's counts.
+    const reservation = waiting(1, 0, { heads: [{ ...example, next_action: 'wait_until_due' }] })
+    expect(onlyKeeper({ keepers: [keeper('ember', { waiting_summary: reservation })] }))
+      .toMatchObject({ backlog: 0, scheduled: 1, queued: [] })
   })
 
   it.each([
@@ -134,6 +150,27 @@ describe('a Keeper', () => {
     })
   })
 
+  it('caps a held turn at its own observation and resumes on a live read', () => {
+    const keepers = [keeper('ember', { active_turn: runningTurn('board_post') })]
+    const held = onlyKeeper({ keepers, turnsUntil: NOW_SEC - 20 })
+    const later = NOW_SEC + HALF_HOUR_SEC
+    expect(turnSeconds(held, later)).toBe(70)
+    expect(turnSeconds(held, NOW_SEC - 30)).toBe(60)
+    expect(turnSeconds(onlyKeeper({ keepers }), later)).toBe(90 + HALF_HOUR_SEC)
+    expect(turnSeconds(onlyKeeper({ keepers, turns: 'unseen' }), later)).toBeNull()
+  })
+
+  it('drops a previous turn and its queue if this row alone becomes unreadable', () => {
+    const row = keeper('running-항상실행', { active_turn: runningTurn('board_post'), waiting_summary: waiting(2, 2) })
+    const initial = read({ keepers: [row] })
+    const missing = read({ keepers: [{ ...row, turn_unread: true }] }, initial)
+    expect(missing.keepers[0]).toMatchObject({
+      activity: 'unobserved', turnStartedAt: null, doing: null, tail: null, tool: null, backlog: null, queued: [],
+    })
+    const resumed = read({ keepers: [row] }, missing)
+    expect(resumed.keepers[0]).toMatchObject({ activity: 'turning', turnStartedAt: NOW_SEC - 90, backlog: 2 })
+  })
+
   it('puts the turns in their half hours, with a gap before the server counted', () => {
     const slot = (ago: number, ok: number, failed: number) => ({
       starts_at: THIS_HALF_HOUR - ago * HALF_HOUR_SEC, ok, rested: 0, failed,
@@ -149,6 +186,31 @@ describe('a Keeper', () => {
 })
 
 describe('a flow', () => {
+  it('keeps similar ports separate on the same line and follows each emission report', () => {
+    const a = 'addon:desk/atlas.out.night_shift', b = 'addon:desk/atlas.out.night-shift'
+    const target = 'keeper:ember.in.inbox'
+    const before = onlyFlow({ patches: patches([patch('f', [
+      cable(a, target, { fromJackProduced: false }),
+      cable(b, target, { fromJackProduced: true }),
+    ])]) }).lines[0]
+    if (!before) throw new Error('no line for the two output ports')
+    expect(before.events).toEqual([
+      { key: a, title: 'night_shift', produced: false },
+      { key: b, title: 'night-shift', produced: true },
+    ])
+    expect(silentText(before)).toContain('night_shift')
+    expect(silentText(before)).not.toContain('night-shift')
+    const unreported = onlyFlow({ patches: patches([patch('f', [cable(a, target)])]) })
+    expect(unreported.lines[0]?.events[0]?.produced).toBeNull()
+    const again = onlyFlow({ patches: patches([patch('f', [
+      cable(a, target, { fromJackProduced: true }), cable(a, target), cable(b, target),
+    ])], { outJacks: [{ jack: a, produced: false }, { jack: b, produced: true }] }) }).lines[0]
+    if (!again) throw new Error('line disappeared on refresh')
+    expect(again.id).toBe(before.id)
+    expect(again.events.map(event => event.produced)).toEqual([true, true])
+    expect(silentText(again)).toBeNull()
+  })
+
   it('joins the cables between the same two modules into one line', () => {
     const flow = onlyFlow({
       patches: patches([patch('f', [
@@ -164,8 +226,8 @@ describe('a flow', () => {
     })
     expect(flow.lines).toHaveLength(2)
     const [tasks] = flow.lines
-    expect(tasks?.carries).toHaveLength(2)
-    expect(tasks).toMatchObject({ wakes: ['NOW', 'CARRY'], delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
+    expect(tasks?.events).toHaveLength(2)
+    expect(tasks).toMatchObject({ delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
     expect(tasks?.day?.slice(-2)).toEqual([4, 4])
     expect(flow.receivers).toHaveLength(1)
     expect(flow.receivers[0]).toMatchObject({ end: { key: 'keeper:ember' }, waiting: { count: 8, oldestAt: 30 } })
@@ -281,14 +343,25 @@ describe('the scene over time', () => {
   const listed = (counts: Readonly<Record<string, number>>) =>
     patches(Object.entries(counts).map(([id, count]) => patch(id, [busy(count)])))
 
-  it('orders flows by deliveries, and lets one pass its neighbour only by a fifth', () => {
+  it('moves the busier flow immediately and preserves the previous order on a tie', () => {
     const first = read({ patches: listed({ a: 50, b: 100, c: 10 }) })
     expect(flowIds(first)).toEqual(['b', 'a', 'c'])
-    const near = read({ patches: listed({ a: 119, b: 100, c: 10 }) }, first)
-    expect(flowIds(near)).toEqual(['b', 'a', 'c'])
-    const past = read({ patches: listed({ a: 120, b: 100, c: 10 }) }, near)
-    expect(flowIds(past)).toEqual(['a', 'b', 'c'])
-    expect(flowIds(read({ patches: listed({ a: 120, b: 100, c: 300 }) }, past))).toEqual(['c', 'a', 'b'])
+    const more = read({ patches: listed({ a: 101, b: 100, c: 10 }) }, first)
+    expect(flowIds(more)).toEqual(['a', 'b', 'c'])
+    const tie = read({ patches: listed({ c: 10, b: 101, a: 101 }) }, more)
+    expect(flowIds(tie)).toEqual(['a', 'b', 'c'])
+    expect(flowIds(read({ patches: listed({ a: 101, b: 102, c: 300 }) }, tie))).toEqual(['c', 'b', 'a'])
+  })
+
+  it('holds a missing observation in place while measured counts cross it', () => {
+    const first = read({ patches: listed({ a: 100, b: 50, c: 10 }) })
+    const missing = (id: string) => patch(id, [busy(0, { recentDeliveries: null })])
+    const next = read({ patches: patches([
+      missing('new'), patch('a', [busy(0)]), missing('b'), patch('c', [busy(101)]), patch('d', [busy(1)]),
+    ]) }, first)
+    expect(next.flows?.map(f => [f.id, f.delivered])).toEqual([
+      ['c', 101], ['b', null], ['d', 1], ['a', 0], ['new', null],
+    ])
   })
 
   it('puts a new flow in front of the first that delivered less, and drops one that is gone', () => {
@@ -330,7 +403,10 @@ describe('the scene over time', () => {
       askId, keeper: 'ember', askedAt, context: null, promptSummary: `${askId}?`, questionCount: 2, questions: [],
       revision: '', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: false,
     })
-    const scene = read({ asks: [ask('undated', null), ask('late', 20), ask('early', 10)] })
+    const asks = [ask('undated', null), ask('late', 20), ask('early', 10)]
+    const scene = read({ asks })
+    const snapshot = read({ asks, askAgesHold: false }, scene)
+    expect(snapshot.asks?.map(a => [a.id, a.askedAt])).toEqual([['early', null], ['late', null], ['undated', null]])
     expect(scene.asks?.map((one) => one.id)).toEqual(['early', 'late', 'undated'])
     expect(scene.asks?.[0]).toMatchObject({ text: 'early?', questionCount: 2, canAnswer: false })
   })

@@ -55,6 +55,7 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:
              (Printf.sprintf "Check Account · %s (%s)" integration_id
                 provider_account_id))
+  | Nav.Keeper_group_create_form -> Say.resolve lang Keeper_group_form.title
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
         (Say.make ~ko:"개인 Keeper 생성" ~en:"Create Personal Keeper")
@@ -192,8 +193,7 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:("Reply to Discord message · " ^ message_id))
   | Nav.Keeper_operator_note_form keeper ->
       Say.resolve lang
-        (Say.make ~ko:("다음 턴 운영자 노트 · " ^ keeper)
-           ~en:("Next-Turn Operator Note · " ^ keeper))
+        (Say.concat ~sep:" · " [ Say.Keeper.next_turn_words; Say.literal keeper ])
   | Nav.Tool_execute_form { tool_name = Some tool_name; _ } ->
       Say.resolve lang
         (Say.make ~ko:("MCP 도구 실행 · " ^ tool_name)
@@ -465,6 +465,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
     | Nav.Ma_provider_verify_form _
+    | Nav.Keeper_group_create_form
     | Nav.Ma_keeper_create_form
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
@@ -578,6 +579,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _
       | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
@@ -794,6 +796,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _
       | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
@@ -890,6 +893,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Ma_provider_key_replace_form _
                 | Nav.Ma_provider_key_remove_confirm _
                 | Nav.Ma_provider_verify_form _
+                | Nav.Keeper_group_create_form
                 | Nav.Ma_keeper_create_form
                 | Nav.Ma_keeper_turn_form _ ->
                 0
@@ -1137,6 +1141,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Ma_provider_key_replace_form _
                 | Nav.Ma_provider_key_remove_confirm _
                 | Nav.Ma_provider_verify_form _
+                | Nav.Keeper_group_create_form
                 | Nav.Ma_keeper_create_form
                 | Nav.Ma_keeper_turn_form _ ->
                 ()
@@ -1169,7 +1174,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 if modal.submitting || loading_note then (
                   let status =
                     if loading_note then
-                      Say.make ~ko:"운영자 노트 조회 중…" ~en:"Reading operator note…"
+                      Say.make ~ko:"전에 쓴 말을 읽는 중…" ~en:"Reading what was written before…"
                     else Say.make ~ko:"서버에 전송 중…" ~en:"Submitting…"
                   in
                   let glyph =

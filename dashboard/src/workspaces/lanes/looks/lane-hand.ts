@@ -10,17 +10,17 @@
 
 import { batch, signal } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
-import { unsavedPatch } from '../patchbay-drafts'
-import type { PatchbayPatch } from '../patchbay-model'
+import { unsavedPatch } from '../../../patchbay/patchbay-drafts'
+import type { PatchbayPatch } from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
-import type { PatchbayTransport } from '../patchbay-relay'
+import type { PatchbayTransport } from '../../../patchbay/patchbay-relay'
 import type { LaneFacts } from './lane-line'
 import type { LaneMoves, MoveQuestion, MoveWords } from './lane-moves'
 import { CHANGED_ELSEWHERE, planConnect, planMove, planSwitch, planUnplug, type Answers, type Plan, type PlanSave } from './lane-plan'
 import { createFlowSaves, type SaveEnd } from './lane-save'
 import { createLaneWords, type UndoOver } from './lane-words'
-import type { LineGrip, Thing } from './look'
-import type { LanesScene } from './scene'
+import type { LineGrip, Thing } from '../../../flow-views/look'
+import type { FlowScene } from '../../../flow-views/scene'
 
 /** What a room has read, for the plans. */
 export type LaneKnown = Pick<LaneFacts, 'patches' | 'isAdmin' | 'canWrite' | 'keeperOwners' | 'keepers'>
@@ -70,7 +70,7 @@ const nameOf = (flow: PatchbayPatch) => flow.name.trim() || flow.id
 
 export function createLaneMoves(transport: PatchbayTransport, reader: string | null): KeptMoves {
   const known = signal(NOTHING_KNOWN)
-  const laying = signal<LanesScene['laying']>([])
+  const laying = signal<FlowScene['laying']>([])
   const question = signal<MoveQuestion | null>(null)
   const switching = signal<ReadonlyMap<string, boolean>>(new Map())
   let stage: Stage | null = null
@@ -242,7 +242,7 @@ export function createLaneMoves(transport: PatchbayTransport, reader: string | n
     }
     const asked: MoveQuestion = {
       at: move.at, text: plan.text, confirm: plan.confirm, options: plan.options,
-      answer: (ids) => batch(() => { if (close() && ids.length > 0) start(move, { ...answers, [plan.key]: ids }) }),
+      answer: (ids) => batch(() => { if (close() && ids.length > 0) start(move, { ...plan.answers, [plan.key]: ids }) }),
       cancel: () => batch(close),
     }
     question.value = asked

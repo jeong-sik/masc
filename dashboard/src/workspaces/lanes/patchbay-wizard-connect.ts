@@ -36,7 +36,7 @@ import {
   type WebhookKey,
   type WebhookSource,
 } from '../runtime/addon-webhooks'
-import type { WizardTriggerChoice } from './patchbay-trigger-choices'
+import type { WizardTriggerChoice } from '../runtime/addon-trigger-choices'
 import {
   awaitsServiceKey,
   draftInstallation,
@@ -221,11 +221,12 @@ export function checkDraft(
       secretName: isSafeWebhookComponent(secretName) ? secretName : 'trigger_key',
       timestampToleranceSeconds: draft.tolerance,
       eventKey: '',
+      conditions: draft.conditions,
     },
     installation?.bindings ?? [],
     null,
   )
-  if (!checked.ok) return refuse(checked.error)
+  if (!checked.ok) return refuse(checked.error, direction === 'inbound' && draft.conditions.length > 0)
   const { webhookId, spec } = checked.value
 
   if (choice.signalKind !== undefined) {

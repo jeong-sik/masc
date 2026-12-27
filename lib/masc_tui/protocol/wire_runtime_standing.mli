@@ -5,7 +5,7 @@
     One proven function on the server decides it. The TUI decodes it and
     draws it, and decides no standing of its own. *)
 
-type state =
+type state = Runtime_standing_laws.state =
   | Blocked_account
       (** The account itself was refused. With [Cause_window] its allowance ran
           out: it is called again, and last until [until]. With any other cause a
@@ -18,7 +18,7 @@ type state =
   | Unverified  (** No call on it has answered since the server started. *)
 
 (** Why a runtime or an account is blocked or deferred. *)
-type cause =
+type cause = Runtime_standing_laws.cause =
   | Cause_rate  (** a per-minute or concurrency limit (a 429) *)
   | Cause_window  (** a spent usage window *)
   | Cause_payment
@@ -31,9 +31,9 @@ type cause =
       (** the program of its client is not on the computer the server runs on *)
 
 (** Who set the time a deferral ends. *)
-type until_by =
-  | Until_by_provider  (** the provider's stated reset or Retry-After *)
-  | Until_by_masc  (** MASC's own wait after a 429 that stated none *)
+type until_by = Runtime_standing_laws.until_by =
+  | By_provider  (** the provider's stated reset or Retry-After *)
+  | By_masc  (** MASC's own wait after a 429 that stated none *)
 
 type t = {
   state : state;
@@ -41,6 +41,16 @@ type t = {
   until : (float * until_by) option;
       (** When the last rest that holds it ends, and who set that time. *)
 }
+
+val read :
+  string ->
+  state:string ->
+  cause:string option ->
+  until:(float * string) option ->
+  (t, string) result
+(** [read path ~state ~cause ~until] is the standing these words of
+    {!Runtime_standing_vocabulary} spell. The error of a word that names
+    nothing says its field below [path], as in [path.until.by]. *)
 
 val holds_calls_back : t -> bool
 (** [true] for [Blocked_account], [Deferred] and [Blocked]. A held-back

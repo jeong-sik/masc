@@ -118,7 +118,7 @@ let test_pillar1_keeper_config_and_settings_lr () =
   in
   let check_patch label ~dry_run op cmds =
     let posted =
-      Cmd.flatten cmds
+      cmds
       |> List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
     in
     let expected : Wire_config.patch_request =
@@ -297,7 +297,6 @@ let test_pillar1_keeper_config_and_settings_lr () =
         snapshot_id = None;
         snapshot_path = None;
         reload_scope = Wire_config.Hot_reload;
-        unified_diff = "";
         diff_hunks = [ kc_dry_hunk ];
         validation_warnings = [];
       }
@@ -369,7 +368,7 @@ let test_pillar1_keeper_config_and_settings_lr () =
       Alcotest.(check bool) (label ^ " returns to the selected Keeper") true
         (Option.is_none closed.nav.overlay && Option.is_none closed.nav.return_overlay
          && Config_store.equal_config_target closed.config.target target);
-      Cmd.flatten cmds
+      cmds
       |> List.filter_map (function
         | Cmd.Http_get { epoch; req = Cmd.Get_config_schema requested } ->
             Some (Epoch.equal epoch closed.epoch && Config_store.equal_config_target requested target)
@@ -617,7 +616,6 @@ let test_pillar1_keeper_config_and_settings_lr () =
                 snapshot_id = None;
                 snapshot_path = None;
                 reload_scope = Wire_config.Hot_reload;
-                unified_diff = "";
                 diff_hunks = [ set_dry_hunk ];
                 validation_warnings = [];
               };

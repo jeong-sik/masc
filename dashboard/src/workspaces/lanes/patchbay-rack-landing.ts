@@ -2,8 +2,8 @@
 
 import { useRef, type RefObject } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
-import { forgetUnsavedPatch } from './patchbay-drafts'
-import { nextFreePatchId, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
+import { forgetUnsavedPatch } from '../../patchbay/patchbay-drafts'
+import { nextFreePatchId, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import { REFRESH_KEPT_EDITS_NOTICE } from './patchbay-rack-helpers'
 import { selectSavedPatch } from './patchbay-rack-restore'

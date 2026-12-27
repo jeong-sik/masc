@@ -25,7 +25,7 @@ let with_admitted_caller reqd f =
   | Some { Server_auth_context.caller; state = (_ : Authz_state.t) } -> f caller
   | None ->
     Server_auth_context.respond reqd
-      (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+      (Auth_gate.answer Auth_gate.Credential_required)
 ;;
 
 let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
@@ -260,7 +260,10 @@ let add_routes ~sw ~clock router =
            | None -> Server_auth.dashboard_actor_for_request req
          in
          match
-           Operator_control.digest_json ?actor (Mcp_server.workspace_scope state).config
+           Operator_control.digest_json
+             ?actor
+             ~caller:(Server_auth_context.keeper_caller ())
+             (Mcp_server.workspace_scope state).config
          with
          | Ok json ->
              Http.Response.json_value ~compress:true ~request:req json reqd

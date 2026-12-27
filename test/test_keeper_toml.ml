@@ -1547,7 +1547,8 @@ let test_load_keeper_toml_rejects_unknown_keys () =
        match KTP.load_keeper_toml path with
        | Ok _ -> failf "%s was accepted" key
        | Error error ->
-         check bool "profile error" true (error.kind = KTP.Profile_error);
+         check bool "unknown keys do not point at a known setting" true
+           (error.kind = KTP.Profile_error None);
          check bool ("the refusal names " ^ key) true
            (String_util.contains_substring error.detail key))
     [ "[keeper]\ntypo_field = 42\n", "keeper.typo_field"

@@ -51,7 +51,8 @@ prior authorization log or external high-water store:
   - `local-operator.key` — exchanged on loopback via
     `POST /api/v1/auth/local-login` (which issues an `HttpOnly`
     `__Host-masc_session` cookie via `Set-Cookie` and never echoes the cookie
-    in the JSON response body).
+    in the JSON response body). `masc auth rotate-local-key` replaces it and
+    ends the other sign-ins of the local operator.
   - `local-operator.session` — active loopback Admin session cookie used by
     local CLI commands and `masc-tui`.
 
@@ -63,15 +64,19 @@ Use the unified login command against the workspace's loopback server:
 masc login --base-path <base> --port 8935
 ```
 
-The command confirms the workspace listener before sending credentials. When a
-local key exists, it exchanges that key for a fresh Admin session and writes
-`<base>/.masc/auth/local-operator.session` with mode `0600`; otherwise it
-verifies the existing session. It prints no credential value. With no running
-workspace owner, it bootstraps or checks the workspace under its BasePath
-lease. Add `--json` for machine-readable status.
+The command confirms the workspace listener before sending credentials. It asks
+the server whether the session in `<base>/.masc/auth/local-operator.session`
+still works and keeps it when it does. When it has ended, or there is none, the
+command exchanges the local key for a new Admin session and writes that file
+with mode `0600`. A server that is not ready changes nothing: the command fails
+and makes no session. It prints no credential value. With no running workspace
+owner, it bootstraps or checks the workspace under its BasePath lease. Add
+`--json` for machine-readable status.
 
 External MCP clients use `masc mcp-config`, which issues a scoped non-admin PAT
-instead of exposing the operator session. A browser on this computer signs in
+instead of exposing the operator session. The PAT ends after 90 days unless a
+flag says otherwise, and `masc auth pat list` and `masc auth pat revoke` show
+and end the PATs of the local operator. A browser on this computer signs in
 with `masc dashboard --base-path <base>`. Every way in is in
 [Signing in](sign-in.md).
 
@@ -90,11 +95,12 @@ with `masc dashboard --base-path <base>`. Every way in is in
   `masc auth bootstrap` writes an install record under
   `$XDG_CONFIG_HOME/masc/`, or `~/.config/masc/` when that is not set, and
   the record names the external store. The server and the other
-  `masc auth` commands find the store only through that record. Run them
-  with the same `HOME` and `XDG_CONFIG_HOME`, and do not move the base path
-  afterwards. A server that cannot match the store with the authorization
-  log stops (`AuthorizationUncertain`), and this build has no procedure
-  that makes the two agree again.
+  `masc auth` commands find the store only through that record, so run them
+  with the same `HOME` and `XDG_CONFIG_HOME`. A server that cannot match the
+  store with the authorization log stops (`AuthorizationUncertain`), as after
+  a move of the base path or a restore from a backup.
+  [Signing in](sign-in.md#when-the-accounts-keep-the-server-from-starting)
+  says how to go on.
 
 ### Create the login client
 
@@ -375,10 +381,11 @@ requests below.
   `status`. An entry that is `removal_pending`, an invitation that is
   `revocation_pending` and a member whose `held` is not empty carry a
   change the log did not record: the store holds it, nobody joins or acts
-  through it, and making the same change again closes it (for a member,
-  `held` names which: `revoke`, `disable` or `delete`). With no session
-  the answer is 401; a session of a person who is not an Admin, or a
-  request from another origin, gets 403.
+  through it, and making the same change again closes it. For a member `held`
+  names which: `revoke`, `disable`, `delete`, or `policy_revoke`, a permission
+  set that was attached; attach one again, after a detach when the member has
+  one. With no session the answer is 401; a session of a person who is not an
+  Admin, or a request from another origin, gets 403.
 - **Roles.** A person is an Admin or a Member. An Admin invitation makes an
   Admin; an invitation for a Member and an allowlist entry make a Member.
   Account → Members in the dashboard makes an active Member an Admin
@@ -431,6 +438,14 @@ requests below.
   were before. When the reason was that someone else had a cookie of theirs,
   the person goes through these first: whoever had it could have linked a
   Slack account of their own or let a guest in.
+- **Authentication refusals.** The account gates log 401 and 403 responses
+  for requests that present credentials. These entries contain a fixed route
+  label, status, and error category. Resource-specific denials after the
+  gate, such as attachment or queued-message ownership checks, are outside
+  this log. An unsuccessful GitHub or Google callback is also logged, unless
+  the browser no longer had the cookie of its start, which lasts ten minutes. An
+  Admin reads them under Observability, Logs, and in `<base>/.masc/logs/`, where
+  they stay for seven days.
 
 ## 6. Declare what people connect
 
@@ -577,4 +592,6 @@ masc auth preview --base-path <scratch base> --github-client-id <client ID>
   one.
 - A workspace whose authorization log records a historical `Off` mode event
   refuses to start (`Accounts_turned_off`) and is not re-activated in place.
+  Move its `.masc` away, run `masc auth forget --base-path <base>`, and the
+  next start makes a new workspace there.
 - The API key of a person is not encrypted on disk.

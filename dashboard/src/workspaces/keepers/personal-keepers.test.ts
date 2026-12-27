@@ -1170,6 +1170,45 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await streamPromise.catch(() => {})
   })
 
+  it('keeps the open chat and the typed message when the list cannot be read again, until access is lost', async () => {
+    authSession.value = makeMaSession('worker')
+    resetRouterForTests('/keepers/test1/chat?scope=personal')
+    let listAnswer = () => jsonResponse({ data: { personalKeepers: [{ keeperId: 'test1', engineName: 'kp-test1', runtimeId: null, readers: 'OWNER_ONLY' }] } })
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') return listAnswer()
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
+        return jsonResponse({ keeper_id: 'test1', current_conversation_id: null, conversations: [], conversation_id: null, turns: [] })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const composer = await view.findByLabelText('개인 Keeper 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(composer, { target: { value: 'Half a message' } })
+
+    // The stream's first connection reads the list again while the server is still starting.
+    listAnswer = () => jsonResponse({ error: 'starting' }, 503)
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    await view.findByTestId('ma-keepers-list-error')
+    expect(composer.isConnected).toBe(true)
+    expect(composer.value).toBe('Half a message')
+    expect(view.container.querySelector('[data-keeper="test1"]')).not.toBeNull()
+
+    listAnswer = () => jsonResponse({ error: 'not allowed' }, 403)
+    fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
+    await waitFor(() => expect(view.container.querySelector('[data-keeper="test1"]')).toBeNull())
+    expect(composer.isConnected).toBe(false)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
   it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {
     authSession.value = makeMaSession('worker')
     let current = 'conv-first'

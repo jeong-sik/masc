@@ -71,8 +71,8 @@ frame, and again after every edit. There is one promise about a thing.
 | Measure | What is measured |
 |---|---|
 | `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. B must be opaque in both light and dark modes |
-| `area(A)` | The percentage of the picture painted in A. A must be opaque in both light and dark modes |
-| `hues` | Families of hue that are seen; greys do not count |
+| `area(A)` | The percentage of the picture painted in A. What a photograph shows does not count. A must be opaque in both light and dark modes |
+| `hues` | Families of hue that are seen; greys and photographs do not count |
 | `faces` `weights` | Different families, and weights, in which words are set |
 | `lead` | The line height of running text, as a multiple of its size |
 | `sizes` | Different sizes of words |
@@ -107,7 +107,8 @@ those that you use, and add a name of your own when a decision fits none of them
 | motion | `quick` `slow` in ms, `ease` a curve |
 
 `paper`, `ink`, `text.face`, `text.size`, `text.weight`, `text.lead` and `text.track` are put on the page itself, so the
-page needs no rule for them.
+page needs no rule for them. Every other name holds only where the page uses it. A title without
+`font-family: var(--title-face)` keeps its letters when the page wears another foundation.
 
 ## Changing lines
 

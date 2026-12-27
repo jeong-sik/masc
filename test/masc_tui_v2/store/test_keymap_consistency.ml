@@ -7,7 +7,7 @@ open Test_keymap_matrix_fixture
 let has_any_http_post cmds =
   List.exists
     (function Cmd.Http_post _ -> true | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let base = populated_model () in
@@ -132,7 +132,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           (Some "alpha")
      && Nav.equal_keeper_tab m_dk_rt.fleet.keeper_dive_tab Nav.Keeper_chat);
   Alcotest.(check int) "Keepers Split Left -> Right emits 0 spurious refetches" 0
-    (List.length (Cmd.flatten cmds_dk_rt));
+    (List.length cmds_dk_rt);
 
   let m_dive_verif =
     {
@@ -157,7 +157,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
      | Some (Nav.Verification_inspector "ver-1") -> true
      | _ -> false);
   Alcotest.(check int) "Verification_inspector Left -> Right emits 0 refetches" 0
-    (List.length (Cmd.flatten cmds_dg_rt));
+    (List.length cmds_dg_rt);
 
   let m_zoomed =
     {
@@ -178,7 +178,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     true
     ((not (Sidebar_layout.sidebar_has_focus m_z_rt)) && m_z_rt.nav.zoomed);
   Alcotest.(check int) "Zoomed Keepers Left -> Right emits 0 refetches" 0
-    (List.length (Cmd.flatten cmds_z_rt));
+    (List.length cmds_z_rt);
 
   (* Wide Keepers: <- -> Down onto Menu_keeper_tab Keeper_trace -> -> lands on pane_index=1 *)
   let m_kp_wide =
@@ -232,7 +232,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           Nav.Keeper_identity);
   Alcotest.(check int)
     "Zoomed Keepers (Keeper_identity) Left -> Right emits 0 refetches" 0
-    (List.length (Cmd.flatten cmds_z_id_rt));
+    (List.length cmds_z_id_rt);
 
   (* 2c. Compact/narrow (<132 cols, sidebar_visible = false) & single-pane <- / -> clamping *)
   let m_narrow =
@@ -548,7 +548,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         | Cmd.Http_post { req = Cmd.Post_oauth_identity_switch { enabled; _ }; _ } ->
             Some enabled
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   List.iter
     (fun (stand, switch, expected) ->
@@ -876,7 +876,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   in
   let _, cmds_mem_space = step m_mem_dive (char_key " ") in
   Alcotest.(check int) "Keeper_memory Space emits 0 network cmds outside Facts Tree"
-    0 (List.length (Cmd.flatten cmds_mem_space))
+    0 (List.length cmds_mem_space)
 
 let test_keeper_lifecycle_keymap_matrix () =
   let m0 = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
@@ -1088,7 +1088,7 @@ let test_p1_shortcut_and_classifier_regressions () =
        (function
          | Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "handbook") -> true
          | _ -> false)
-       (Cmd.flatten wiki_cmds));
+       wiki_cmds);
 
   let runtime = { m0 with nav = { m0.nav with workspace = Nav.Runtime } } in
   let opens_runtime_editor model =
@@ -1097,7 +1097,7 @@ let test_p1_shortcut_and_classifier_regressions () =
       (function
         | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   Alcotest.(check bool) "Ctrl+E opens the Runtime editor for an account Admin" true
     (opens_runtime_editor runtime);
@@ -1384,7 +1384,7 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
        (function
          | Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "handbook") -> true
          | _ -> false)
-       (Cmd.flatten wiki_cmds));
+       wiki_cmds);
 
   (* 3. [C] on Work > Inbox jumps to Keepers > Keeper_chat. *)
   let m_inbox =
@@ -1720,7 +1720,7 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
        (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_close_ctrl_w.knowledge));
   Alcotest.(check int) "closing final Wiki tab emits 0 fetch cmds" 0
-    (List.length (Cmd.flatten cmds_close_last));
+    (List.length cmds_close_last);
   (* 3. Artifacts doc tabs: ( / Ctrl+W cycle, close, and emit Get_artifact_detail *)
   let k_art =
     Knowledge_state.empty

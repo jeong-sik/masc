@@ -54,9 +54,9 @@ type retrieval_phase =
   ; world_fact : id:string -> use:Selection.use -> delivered_fact option
   }
 
-let read_curator_phase ~base_path () =
+let read_curator_phase ~reads_keeper ~base_path () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* snapshot = View.resolve_snapshot ~base_path in
+    let* snapshot = View.resolve_snapshot ~reads_keeper ~base_path in
     let* summary = View.summary_in_snapshot snapshot in
     Ok { summary; detail = View.detail_in_snapshot snapshot; world_fact = (fun ~id:_ ~use:_ -> None) })
 ;;
@@ -76,7 +76,7 @@ let world_recall_record (fact : World_memory_types.world_fact) =
   ]
 ;;
 
-let read_world_phase ~base_path () =
+let read_world_phase ~reads_keeper ~base_path () =
   let* snapshot =
     World_memory_store.read_snapshot ~include_inactive:false ~base_path ()
     |> Result.map_error World_memory_store.error_to_string
@@ -84,7 +84,9 @@ let read_world_phase ~base_path () =
   let records =
     List.fold_left
       (fun records (fact : World_memory_types.world_fact) ->
-         if World_memory_types.is_private_scope fact.scope then records
+         if World_memory_types.is_private_scope fact.scope
+            || not (World_memory_types.fact_readable ~reads_keeper fact)
+         then records
          else String_map.add fact.fact_id (world_recall_record fact, fact) records)
       String_map.empty
       snapshot.facts
@@ -130,13 +132,13 @@ let read_world_phase ~base_path () =
   Ok { summary; detail; world_fact }
 ;;
 
-let start_read ~base_path =
+let start_read ~reads_keeper ~base_path =
   let module Ledger = Workspace_memory_ledger in
   let* selected = Ledger.read_source ~base_path in
   let read =
     match selected with
-    | World_database -> read_world_phase ~base_path
-    | Curator_ledger -> read_curator_phase ~base_path
+    | World_database -> read_world_phase ~reads_keeper ~base_path
+    | Curator_ledger -> read_curator_phase ~reads_keeper ~base_path
   in
   let* initial = read () in
   let read_phase () =
@@ -357,7 +359,10 @@ let prepare ~config ~keeper_id ~purpose =
     let projection = { payload = `Null; selected_world_facts = []; rendered = without_evidence text } in
     {projection=Atomic.make projection;validate=(fun _ -> Ok ());
     retain=(fun ~reason:_ ~payload:_ -> Error "no selected memory")} in
-  match start_read ~base_path:config.Workspace.base_path with
+  match
+    start_read ~reads_keeper:(Keeper_access.reads_in_turn_of keeper_id)
+      ~base_path:config.Workspace.base_path
+  with
   | Error _ -> empty "\n\nShared memory is unavailable; no selected evidence was retrieved."
   | Ok (initial, read_phase) ->
     let open Yojson.Safe.Util in
@@ -383,17 +388,18 @@ module For_testing = struct
   let collect ?(is_excluded = fun _ -> false) ~summary ~detail ~evaluate ~purpose () =
     collect_fixture ~is_excluded ~summary ~detail_snapshot:(fun () -> detail) ~evaluate ~purpose
 
-  let collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose =
-    let* initial, read_phase = start_read ~base_path in
+  let collect_from_store_with_evidence ~reads_keeper ~base_path ~is_excluded ~evaluate ~purpose =
+    let* initial, read_phase = start_read ~reads_keeper ~base_path in
     collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose
 
-  let collect_from_store ~base_path ~is_excluded ~evaluate ~purpose =
-    collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose
+  let collect_from_store ~reads_keeper ~base_path ~is_excluded ~evaluate ~purpose =
+    collect_from_store_with_evidence ~reads_keeper ~base_path ~is_excluded ~evaluate ~purpose
     |> Result.map fst
 
-  let prepare_from_store ~base_path ~is_excluded ~evaluate ~purpose ~validate ~retain =
+  let prepare_from_store
+      ~reads_keeper ~base_path ~is_excluded ~evaluate ~purpose ~validate ~retain =
     let+ payload, selected_world_facts =
-      collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose
+      collect_from_store_with_evidence ~reads_keeper ~base_path ~is_excluded ~evaluate ~purpose
     in
     make_prepared ~payload ~selected_world_facts ~validate ~retain
 end

@@ -90,6 +90,14 @@ type artifact_check = {
   changed_at : string;
 }
 
+type artifact_check_listing = {
+  checks : artifact_check list;
+  unreadable : (string * string) list;
+      (** The file and the reason of each record the server could not read.
+          While there is one, a revision missing from [checks] may still have
+          a record. *)
+}
+
 type artifact_share_result = {
   id : string;
   shared : bool;
@@ -97,7 +105,7 @@ type artifact_share_result = {
   outcome : [ `Applied | `Conflict ];
 }
 
-val decode_artifact_checks : Yojson.Safe.t -> (artifact_check list, string) result
+val decode_artifact_checks : Yojson.Safe.t -> (artifact_check_listing, string) result
 val decode_artifact_check_reply : Yojson.Safe.t -> (artifact_check, string) result
 
 val encode_artifact_check_request :

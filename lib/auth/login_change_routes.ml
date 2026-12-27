@@ -106,6 +106,7 @@ let subject_json (subject : Subj.t) =
   | Subj.Invite id -> one "invite" (T.Invite_id.to_string id)
   | Subj.Registration id -> one "registration" (T.Registration_id.to_string id)
   | Subj.Policy id -> one "policy" (T.Policy_id.to_string id)
+  | Subj.Permission_set id -> one "permission_set" (T.Permission_set_id.to_string id)
   | Subj.Keeper_conversation { owner; conversation_id } ->
     `Assoc
       [ "kind", `String "keeper_conversation"

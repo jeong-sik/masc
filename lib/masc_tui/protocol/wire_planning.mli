@@ -19,7 +19,6 @@ type task_backlog_counts = {
 }
 
 val decode_planning_graphql :
-  observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (planning_snapshot * task_backlog_counts, string) result
 (** Decode a [GET /graphql?query=...] response for {!Planning_graphql_query.query}

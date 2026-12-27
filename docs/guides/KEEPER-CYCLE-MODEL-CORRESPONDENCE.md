@@ -13,6 +13,7 @@ channel and an ordered list of reasons. For example, a mention can open a
 | Input | Effect |
 | --- | --- |
 | Paused | Skip the turn, even with queued work. |
+| A person's Keeper without a Runtime | Skip the turn that any row below would open. Queued work waits for the first cycle after its owner assigns one. `Keeper_world_observation` decides this after `decide`. |
 | Enabled reaction | Keep the first trigger and the remaining triggers in order. |
 | Due schedule | A queue occurrence or a positive store count adds one schedule duty. Either suffices, including when reactions and spontaneous work are disabled. |
 | Deferred runtime suffix | Resume unfinished work even before the periodic boundary. Preserve the separate periodic flag. A suffix that a possible effect left is not unfinished work: it opens no turn, and the turn that another input opens starts with its runtimes. |

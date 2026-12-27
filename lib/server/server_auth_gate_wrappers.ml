@@ -21,29 +21,12 @@ let origin_of ~request_authority request =
   | Server_auth.Missing_origin -> Q.No_origin
 ;;
 
-let session_cookie_values (request : Httpun.Request.t) =
-  Httpun.Headers.get_multi request.headers "cookie"
-  |> List.concat_map (fun raw ->
-    Cohttp.Header.init_with "cookie" raw |> Cohttp.Cookie.Cookie_hdr.extract)
-  |> List.filter_map (fun (name, value) ->
-    match String.equal name Q.session_cookie, String.trim value with
-    | false, (_ : string) | true, "" -> None
-    | true, value -> Some value)
-;;
-
 let gate_request ?(forbid_query_token = false) ~request_authority (request : Httpun.Request.t) =
   let query_credential =
     Server_auth.request_carries_query_credential request
     || (forbid_query_token && Ctx.request_carries_any_query_token request)
   in
-  { Auth_gate.credentials =
-      { Authz_credential_presentation.authorization =
-          Httpun.Headers.get_multi request.headers Server_auth.authorization_header_name
-      ; internal_token =
-          Httpun.Headers.get_multi request.headers Server_auth.internal_token_header_name
-      ; session_cookies = session_cookie_values request
-      ; query_credential
-      }
+  { Auth_gate.credentials = Ctx.presented ~query_credential request
   ; method_ = method_of request
   ; origin = origin_of ~request_authority request
   ; csrf = Http.Request.header request Q.csrf_header
@@ -107,7 +90,7 @@ let decide_on_zone
      | Ok trusted ->
        let gate_req = gate_request ~forbid_query_token ~request_authority request in
        (match Auth_gate.decide trusted ~now_ms route_access gate_req with
-        | Error reason -> Error (Refused (Ctx.gate_error_answer reason))
+        | Error reason -> Error (Refused (Auth_gate.answer reason))
         | Ok allowed ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
           Ok (allowed, state, gate_req)))
@@ -169,7 +152,7 @@ let with_keeper_access reqd ~scope ~keeper f =
   | Error (Keeper_access.Denied_access as denial) ->
     respond_forbidden reqd (Keeper_access.denial_to_string denial)
   | Error Keeper_access.Denied_pat_lacks_own_keeper ->
-    Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
+    Ctx.respond reqd (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper)
 ;;
 
 let run_authorized_state
@@ -272,7 +255,7 @@ let with_multi_principal ~route_access ~quota ~check_read_precondition handler r
           request
           reqd
       | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-        Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
+        Ctx.respond reqd (Auth_gate.answer Auth_gate.Credential_required))
 ;;
 
 let with_multi_actor ~route_access ~quota ~check_read_precondition handler =
@@ -411,12 +394,12 @@ let admit_keeper_subpath ~scope ~keeper request =
                  Login_routes.Forbidden_403
                  (Keeper_access.denial_to_string Keeper_access.Denied_access)))
        else if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
-       then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
+       then Error (Refused (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper))
        else (
          let admission = Server_keeper_event_readers.admission route_access gate_req in
          Ok (caller, authz_state, Server_keeper_event_readers.on_keeper admission ~scope ~keeper))
      | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
-       Error (Refused (Ctx.gate_error_answer Auth_gate.Credential_required)))
+       Error (Refused (Auth_gate.answer Auth_gate.Credential_required)))
 ;;
 
 let decide_keeper_subpath ~scope ~keeper request =
@@ -461,7 +444,7 @@ let with_keeper_body_mutation_auth handler request reqd =
            then
              Ctx.respond
                reqd
-               (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
+               (Auth_gate.answer Auth_gate.Pat_scope_lacks_own_keeper)
            else (
              let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
              run_authorized_state
@@ -474,5 +457,5 @@ let with_keeper_body_mutation_auth handler request reqd =
                request
                reqd)
          | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-           Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
+           Ctx.respond reqd (Auth_gate.answer Auth_gate.Credential_required))
 ;;

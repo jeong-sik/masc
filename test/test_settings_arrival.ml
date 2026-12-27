@@ -220,11 +220,35 @@ let test_group () =
   | Error error -> Alcotest.fail (Keeper_group_config.read_error_to_string error)
 ;;
 
+let test_incoming_schedule_zone () =
+  let open Schedule_domain in
+  let id = "morning" in
+  let actor = { id = "planner"; kind = Human_operator; display_name = None } in
+  let payload = `Assoc ["kind", `String "consumer.note"; "body", `Assoc ["text", `String "update"]] in
+  let daily timezone = Daily { hour = 9; minute = 0; second = 0; timezone } in
+  let get = function Ok value -> value | Error detail -> Alcotest.fail detail in
+  let request =
+    create_request ~schedule_id:id ~requested_by:actor ~scheduled_by:actor ~requested_at:100.
+      ~due_at:200. ~payload ~source:Operator_request ~recurrence:(daily "UTC") () |> get
+  in
+  let there = { request with recurrence = daily "Missing/Zone" } in
+  let received = Arrival.schedule_of_text ~id (Arrival.schedule_text there) |> get in
+  let plan = Arrival.schedule ~now:150. in
+  Alcotest.(check bool) "new arrival has to run here" true
+    (Result.is_error (plan ~here:None received));
+  Alcotest.(check bool) "an unchanged record needs no new local time" true
+    (Result.is_ok (plan ~here:(Some there) received));
+  let ready = arrived (plan ~here:None request) in
+  let planned = Arrival.schedule_of_text ~id ready.text |> get in
+  Alcotest.(check (float 0.)) "the first instant survives the plan" request.due_at planned.due_at
+;;
+
 let () =
   Alcotest.run
     "Settings_arrival"
     [ ( "arrival"
       , [ Alcotest.test_case "runtime.toml" `Quick test_runtime
+        ; Alcotest.test_case "an imported schedule must have a usable zone" `Quick test_incoming_schedule_zone
         ; Alcotest.test_case
             "settings of another release"
             `Quick

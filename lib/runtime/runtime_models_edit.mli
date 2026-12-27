@@ -43,8 +43,9 @@ type change =
   | Rename_order of
       { order : string
       ; name : string
-      }  (** Every place that names the order follows. *)
-  | Remove_order of string  (** Refused while a place names it. *)
+      }  (** The assignments, default and spare in this file follow the name. *)
+  | Remove_order of string
+      (** Refused while an assignment, the default or the spare names it. *)
   | Set_default of string
   | Set_spare of string option
   | Assign of

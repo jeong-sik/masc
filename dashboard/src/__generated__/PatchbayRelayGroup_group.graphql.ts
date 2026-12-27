@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d7ed4276ce1306458c0b99ececddf2d5>>
+ * @generated SignedSource<<9cb9100b97c703eac2b6be66e850b9ef>>
  * @lightSyntaxTransform
  */
 
@@ -18,7 +18,7 @@ export type PatchbayRelayGroup_group$data = {
     readonly __typename: "PatchbayCheckRunsListing";
     readonly endVerified: boolean;
     readonly runs: ReadonlyArray<{
-      readonly artifacts: ReadonlyArray<string>;
+      readonly artifacts: ReadonlyArray<string> | null | undefined;
       readonly check: string;
       readonly id: string;
       readonly keeper: string;
@@ -30,7 +30,7 @@ export type PatchbayRelayGroup_group$data = {
         readonly ending: PatchbayCheckRunEnding;
         readonly failedSteps: ReadonlyArray<string>;
         readonly progress: PatchbayCheckRunProgress | null | undefined;
-        readonly sentence: string;
+        readonly sentence: string | null | undefined;
       } | {
         readonly __typename: "PatchbayCheckRunRunning";
         readonly stopRequestedBy: PatchbayCheckRunCanceller | null | undefined;

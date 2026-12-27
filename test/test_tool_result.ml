@@ -597,13 +597,16 @@ let test_gate_causal_context_preserves_deferred () =
       ~data:(`Assoc [ "approval_id", `String "approval-1" ])
       ()
   in
-  Masc.Keeper_gate_causal_context.record_tool_result
-    context
-    ~operation:"keeper_file_write"
-    ~input:(`Assoc [])
-    result;
+  Masc.Keeper_gate_causal_context.(
+    record
+      context
+      (completed_call
+         ~operation:"keeper_file_write"
+         ~input:(`Assoc [])
+         ~returned:(Tool_result.message result)
+         result));
   let call =
-    (Masc.Keeper_gate_causal_context.snapshot context).snapshot
+    (Masc.Keeper_gate_causal_context.snapshot context).snapshot ()
     |> Yojson.Safe.Util.member "completed_tool_calls"
     |> Yojson.Safe.Util.index 0
   in

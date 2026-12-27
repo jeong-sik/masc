@@ -2,7 +2,7 @@ name = "masc_operator_digest"
 domain = "operation"
 description = """
 Read what needs an operator's attention in the default workspace: its \
-health, attention items and pending confirmations."""
+health, attention items and, for an administrator, pending confirmations."""
 operator_remote_description = """
 Read what needs an operator's attention: workspace health, attention \
 items and pending confirmations."""

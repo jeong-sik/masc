@@ -414,7 +414,7 @@ let test_route_evidence_stored_for_blob_backed_git_push () =
       Tool_output.encode_for_agent_core
         (Tool_output.Stored
            (artifact_ref_exn
-              ~sha256:(String.make 64 'b')
+              ~sha256:(digest_of_digit 'b')
               ~bytes:8192
               ~mime:"application/json"
               ~preview:{|{"ok":true,"via":"docker","sandbox_profile":"docker","network_mode":"bridge","status":{"label":"success","kind":"exit","code":0},"output":"branch pushed"}|}))
@@ -666,7 +666,7 @@ let route_evidence_for_tool tool_name =
 let test_route_evidence_reads_status_inside_an_inline_result_envelope () =
   let manifest =
     artifact_ref_exn
-      ~sha256:(String.make 64 'e')
+      ~sha256:(digest_of_digit 'e')
       ~bytes:128
       ~mime:Tool_output.artifact_manifest_mime
       ~preview:""
@@ -834,7 +834,7 @@ let test_output_blob_marker_normalized () =
       Tool_output.encode_for_agent_core
         (Tool_output.Stored
            (artifact_ref_exn
-              ~sha256:(String.make 64 'a')
+              ~sha256:(digest_of_digit 'a')
               ~bytes:6436
               ~mime:"text/plain"
               ~preview:"{\"ok\":true,\"result\":\"42\"}"))
@@ -877,7 +877,7 @@ let test_inline_result_manifest_is_named_on_the_row () =
   with_tmp_log (fun () ->
     let manifest =
       artifact_ref_exn
-        ~sha256:(String.make 64 'c')
+        ~sha256:(digest_of_digit 'c')
         ~bytes:128
         ~mime:Tool_output.artifact_manifest_mime
         ~preview:""

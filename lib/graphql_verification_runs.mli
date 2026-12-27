@@ -16,11 +16,23 @@ val goal_verification_review_run_unavailable_as_result :
   verification_run_unavailable_reason ->
   (Graphql_request_context.ctx, [ `GoalVerificationReviewRunResult ]) Gql_field_error.Schema.abstract_value
 
+type verification_tool_call
+(** A tool call of the verifier, as one caller reads it. *)
+
+val tool_calls :
+  words_readable:bool ->
+  Verification_run_registry.tool_observation list ->
+  verification_tool_call list
+(** What a call asked and what the tool answered quote the files the verifier
+    read. [words_readable] says whether the caller may read those files.
+    Without it both answer null; the tool's name, its disposition and its
+    times stay. *)
+
 type verification_run_completed_view = {
   vr_outcome : Verification_run_registry.outcome;
   vr_evaluator_runtime : string option;
   vr_elapsed_seconds : float;
-  vr_tools : Verification_run_registry.tool_observation list;
+  vr_tools : verification_tool_call list;
 }
 
 type verification_runs_snapshot = {

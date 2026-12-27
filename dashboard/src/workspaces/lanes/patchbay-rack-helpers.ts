@@ -4,7 +4,7 @@ import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
 import { LANE_ARCHETYPE_META, resolvePatchIdentity } from './lane-identity'
-import { moduleAddrKey, splitOutJack } from './patchbay-address'
+import { moduleAddrKey, splitOutJack } from '../../lib/patchbay-address'
 import {
   APPROVAL_CLEAR_LABEL,
   DEFAULT_GOAL_PHASE,
@@ -27,7 +27,7 @@ import {
   type PatchbayPatch,
   type PatchbayTemplate,
   type PatchbayToolPort,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 // One empty list each, so a rack with nothing read yet keeps handing its memos the same value.
 export const NO_PATCHES: readonly PatchbayPatch[] = []

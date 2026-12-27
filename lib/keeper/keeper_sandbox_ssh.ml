@@ -119,7 +119,7 @@ let own_endpoint_claim ~base_path ~keeper_name =
       ({ Keeper_types_profile.kind =
            ( Keeper_types_profile.Read_error
            | Keeper_types_profile.Parse_error
-           | Keeper_types_profile.Profile_error
+           | Keeper_types_profile.Profile_error _
            | Keeper_types_profile.Invalid_name
            | Keeper_types_profile.Invalid_file_name
            | Keeper_types_profile.Unknown_deny_tool _ )
@@ -428,7 +428,7 @@ let resolve_check_box ~base_path ~runner =
         ({ Keeper_types_profile.kind =
              ( Keeper_types_profile.Read_error
              | Keeper_types_profile.Parse_error
-             | Keeper_types_profile.Profile_error
+             | Keeper_types_profile.Profile_error _
              | Keeper_types_profile.Invalid_name
              | Keeper_types_profile.Invalid_file_name
              | Keeper_types_profile.Unknown_deny_tool _ )
@@ -458,6 +458,13 @@ let openssh_configuration ?ssh_bin ~base_path
   ; identity_file = resolve_path ~base_path endpoint.identity_file
   ; known_hosts_file = resolve_path ~base_path endpoint.known_hosts_file
   }
+;;
+
+let end_connections_with_key key =
+  Keeper_sandbox_remote.end_ssh_connections (fun (openssh : Keeper_sandbox_remote.openssh) ->
+    match physical_path openssh.identity_file with
+    | Ok (Some path) -> String.equal path key
+    | Ok None | Error (_ : string) -> false)
 ;;
 
 let create ?ssh_bin ~base_path ~keeper_name

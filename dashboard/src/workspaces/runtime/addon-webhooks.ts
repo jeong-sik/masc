@@ -22,7 +22,7 @@ import {
   expectStringElements,
   expectWireRecord,
 } from '../../lib/wire-decode'
-import { inJack, moduleAddrKey, outJack } from '../lanes/patchbay-address'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import type { DeclarationDocument } from './addon-declaration'
 import {
   type RootFieldChange,
@@ -34,6 +34,8 @@ import {
 } from './addon-inputs'
 
 import { decodeEventKey, draftEventKey } from './webhook-event-key'
+import { decodeCondition, readConditionRows, type ConditionDraft } from './webhook-condition'
+export { webhookConditionLabel } from './webhook-condition'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
@@ -235,11 +237,28 @@ export interface ProvisionWebhookKeyReceipt {
   readonly bindingId: string
 }
 
+/** One complete JSON value from the test form. Keep its spelling because
+ *  parsing and re-encoding 5e4 or 50000.0 would turn it into an integer. */
+class PokePayload {
+  constructor(readonly json: string) {}
+}
+
+export function parsePokePayload(typed: string): Result<PokePayload | undefined, string> {
+  const json = typed.trim()
+  if (json === '') return ok(undefined)
+  try {
+    JSON.parse(json)
+    return ok(new PokePayload(json))
+  } catch {
+    return err('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
+  }
+}
+
 export interface PokeWebhookRequest {
   readonly expectedSourceRevision: string
   readonly installationId: string
   readonly bindingId: string
-  readonly payload?: unknown
+  readonly payload?: PokePayload | Readonly<Record<string, unknown>>
 }
 
 /** A test signal is retained as one, with no delivery ID: only its event names it. */
@@ -1002,17 +1021,6 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
   throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}"입니다.`)
 }
 
-function decodeCondition(raw: Record<string, unknown>, context: string): WebhookCondition {
-  return Object.fromEntries(Object.keys(raw).map((pointer) =>
-    [pointer, expectRequiredStringField(raw, pointer, `${context}.deliver_when`)]))
-}
-
-/** The condition as one line, or null when every delivery passes. */
-export function webhookConditionLabel(condition: WebhookCondition): string | null {
-  const clauses = Object.entries(condition).map(([pointer, expected]) => `${pointer} = "${expected}"`)
-  return clauses.length === 0 ? null : clauses.join(' · ')
-}
-
 function decodeBindingInventory(raw: unknown, context: string): WebhookBindingInventory {
   const rec = expectWireRecord(raw, context)
   return {
@@ -1170,12 +1178,15 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
 export function pokeInboundWebhook(
   req: PokeWebhookRequest,
 ): Promise<Result<PokeWebhookReceipt, ApiError>> {
-  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, {
+  const target = {
     installation_id: req.installationId,
     binding_id: req.bindingId,
     expected_source_revision: req.expectedSourceRevision,
-    ...(req.payload !== undefined ? { payload: req.payload } : {}),
-  }, {
+  }
+  const body = req.payload instanceof PokePayload
+    ? `${JSON.stringify(target).slice(0, -1)},"payload":${req.payload.json}}`
+    : { ...target, payload: req.payload }
+  return apiMutate<PokeWebhookReceipt>('POST', WEBHOOK_POKE_PATH, body, {
     decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),
   })
 }
@@ -1542,13 +1553,14 @@ export interface WebhookDraft {
   readonly timestampToleranceSeconds: string
   /** One JSON Pointer on each line. Read only for an inbound protocol that takes a key. */
   readonly eventKey: string
+  /** Omitted by forms that leave this setting alone. An empty list removes all conditions. */
+  readonly conditions?: readonly ConditionDraft[]
 }
 
 /**
  * Validate a Webhook add/edit form draft against `Lane_webhook_config` rules.
  *
- * The form has no field for `deliver_when`, and saving replaces the whole entry. So an inbound edit carries the
- * condition the file holds; without it, saving another field would let every delivery through.
+ * Saving replaces the whole entry. Check the edited event key and delivery conditions together.
  */
 export function validateWebhookDraft(
   draft: WebhookDraft,
@@ -1558,8 +1570,12 @@ export function validateWebhookDraft(
   const checked = checkWebhookDraft(draft, existingBindings, editingId)
   if (!checked.ok || checked.value.spec.direction !== 'inbound') return checked
   const held = existingBindings.find((b) => b.id === editingId)
-  const deliverWhen = held?.deliverWhen ?? {}
-  const eventKey = draftEventKey(draft, held)
+  const delivery = draft.conditions === undefined
+    ? ok(held?.deliverWhen ?? {})
+    : readConditionRows(draft.conditions)
+  if (!delivery.ok) return delivery
+  const deliverWhen = delivery.value
+  const eventKey = draftEventKey(draft, deliverWhen)
   if (!eventKey.ok) return eventKey
   return ok({
     webhookId: checked.value.webhookId,

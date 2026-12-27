@@ -3,8 +3,8 @@
 
 The workflow lists runs of pr-type-check.yml for one PR head. A reusable
 workflow reference identifies the merge commit even when its job was
-skipped. The actual jobs tell us which tests the first run took on. A
-later run may itself have left the tests to that first run.
+skipped. Run numbers give the dispatch order. The other selection may
+finish first even if GitHub dispatched it second.
 """
 
 from __future__ import annotations
@@ -36,11 +36,15 @@ class Run(TypedDict):
     referenced_workflows: list[Reference] | None
 
 
-class Job(TypedDict):
+class Step(TypedDict):
     name: str
     status: str
     conclusion: str | None
+
+
+class Job(Step):
     run_attempt: int
+    steps: list[Step]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,14 +60,29 @@ def run_jobs(repo: str, run_id: int) -> list[Job]:
     return jobs if len(jobs) == result["total_count"] else []
 
 
-def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
+def single_job(jobs: list[Job], name: str) -> Job | None:
     matching = [job for job in jobs if job["name"] == name]
     if len(matching) != 1 or matching[0].get("run_attempt") != 1:
         return None
-    job = matching[0]
+    return matching[0]
+
+
+def selected_suites(selection: Job) -> bool:
+    # A checkout or selector failure still queues a job with an empty
+    # suite list to report the error. Only a successful selection reaches
+    # this step. Keep the called job name stable across retries.
+    lookup = [step for step in selection.get("steps") or []
+              if step["name"] == "Check for duplicate optional tests"]
+    return len(lookup) == 1 and lookup[0]["status"] == "completed" and lookup[0]["conclusion"] == "success"
+
+
+def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
+    job = single_job(jobs, name)
+    if job is None:
+        return None
     if job["status"] == "completed":
         return run["html_url"] if job["conclusion"] == "success" else None
-    if run["status"] in ACTIVE and job["conclusion"] is None and job["status"] in ACTIVE:
+    if run["status"] in ACTIVE and job["conclusion"] is None and job["status"] in ("queued", "in_progress"):
         return run["html_url"]
     return None
 
@@ -71,21 +90,27 @@ def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
 def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
                        since: str, jobs: Callable[[str, int], list[Job]]) -> Coverage:
     workflow = f"{repo}/.github/workflows/test.yml@{merge}"
-    earlier = [run for run in runs
-               if run["run_number"] < run_number and any(
-                   item["sha"] == merge and item["path"] == workflow and item.get("ref") == ref
-                   for item in run.get("referenced_workflows") or [])]
-    if not earlier:
+    peers = [run for run in runs
+             if run["run_number"] != run_number and any(
+                 item["sha"] == merge and item["path"] == workflow and item.get("ref") == ref
+                 for item in run.get("referenced_workflows") or [])]
+    if not peers:
         return Coverage()
-    first = min(earlier, key=lambda run: run["run_number"])
-    if first.get("run_attempt") != 1:
+    # Check one peer. With several, keep the earliest dispatch as before.
+    peer = min(peers, key=lambda run: run["run_number"])
+    if peer.get("run_attempt") != 1:
         return Coverage()
-    if first["status"] == "completed":
-        if first["conclusion"] != "success":
+    if peer["status"] == "completed":
+        if peer["conclusion"] != "success":
             return Coverage()
-    elif first["status"] not in ACTIVE or first["conclusion"] is not None:
+    elif peer["status"] not in ACTIVE or peer["conclusion"] is not None:
         return Coverage()
-    records = jobs(repo, first["id"])
+    records = jobs(repo, peer["id"])
+    # A selection in progress cannot have committed to any test yet.
+    # Requiring it to be finished prevents two runs relying on each other.
+    selection = single_job(records, "changes")
+    if selection is None or selection["status"] != "completed" or selection["conclusion"] != "success":
+        return Coverage()
     # A restack can change the diff base without changing the merge commit.
     # Both selectors use the same base. With no Dune suites GitHub still
     # records the caller's name, without the called workflow's suffix.
@@ -94,8 +119,8 @@ def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, 
     markers = [job for job in records if job["name"] in (caller, suite)]
     if len(markers) != 1 or markers[0].get("run_attempt") != 1:
         return Coverage()
-    return Coverage(ocaml=covered_by(first, records, suite),
-                    dashboard=covered_by(first, records, "dashboard"))
+    return Coverage(ocaml=covered_by(peer, records, suite) if selected_suites(selection) else None,
+                    dashboard=covered_by(peer, records, "dashboard"))
 
 
 def main() -> None:

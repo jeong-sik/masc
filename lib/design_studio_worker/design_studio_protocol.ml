@@ -196,13 +196,18 @@ let beside cells =
   question Drawing "beside" [ "cells", `List (List.map cell cells) ]
     (picture Shape.(let+ () = nothing in []))
 
-(* What is in the tar, the tar says itself. *)
-let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story =
+type print = { size : string option; bleed : string option }
+
+(* What is in the tar, the tar says itself. A sheet of a fixed size is printed
+   for it, which takes the browser. *)
+let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story ~print =
   let picture ({ frame; picture; _ } : shown) : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "picture", string picture ] in
-  question Reading "carry"
-    [ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
-      "name", string name; "version", string version; "story", strings story ]
+  let paper { size; bleed } : Yojson.Safe.t =
+    `Assoc (optional "size" size string @ optional "bleed" bleed string) in
+  question Drawing "carry"
+    ([ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
+       "name", string name; "version", string version; "story", strings story ] @ optional "print" print paper)
     Shape.(closed (
         let+ tar = need "tar" sha and+ (_ : int) = need "bytes" size and+ (_ : Yojson.Safe.t) = need "files" anything
         and+ (_ : Yojson.Safe.t) = need "lost" anything in

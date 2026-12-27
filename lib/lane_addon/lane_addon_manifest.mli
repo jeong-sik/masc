@@ -41,6 +41,21 @@ val resolve_in_workspace : workspace:string -> string -> string option
     path a request named with this before [load] opens it, so a refusal never
     depends on what sits at a path outside the workspace. *)
 
+val resolve_for_preview :
+  access:Lane_addon_sources.access -> confidential:(string -> bool) ->
+  base_path:string -> workspace:string -> string -> string option
+(** The file a package preview opens for [path]. A preview quotes that file,
+    also when it is no manifest, so the reader decides which files there are:
+    - an installed package of [base_path], for every reader;
+    - any file inside [workspace], for the operator;
+    - for another reader a file that the workspace file route serves. It is
+      named relative to [workspace], and [confidential], that route's refusal of
+      one path component, refuses no component of [path] or of the file [path]
+      opens. It refuses [.masc], where the folders of the Keepers stand.
+
+    [None] does not say whether a refused path exists. *)
+
 val outside_workspace : string
-(** The refusal text for a path [resolve_in_workspace] rejects. It names no
-    path and does not say whether one exists. *)
+(** The refusal text for a path that {!resolve_in_workspace} or
+    {!resolve_for_preview} rejects. It names no path and does not say whether
+    one exists. *)

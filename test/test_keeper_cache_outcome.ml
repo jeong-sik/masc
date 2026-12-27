@@ -71,8 +71,8 @@ let claude_default runtime_id =
 ;;
 let user text = T.text_message T.User text
 
-(* A snapshot of a turn whose last request [runtime] answered: the system
-   prompt digest [system], then [messages]. *)
+(* A snapshot of a turn whose last request [runtime] answered: the digest of
+   the system prompt [system], then [messages]. *)
 let view ?(runtime = runtime_a) ~system messages : Outcome.snapshot_view =
   let sized payload =
     String.length (Snapshot.payload_bytes payload), Snapshot.payload_sha256 payload
@@ -88,7 +88,8 @@ let view ?(runtime = runtime_a) ~system messages : Outcome.snapshot_view =
       List.mapi
         (fun part_index (part_kind, part_bytes, part_sha256) ->
            { Snapshot.part_index; part_kind; part_bytes; part_sha256 })
-        ((Snapshot.System_prompt, 0, system) :: List.map message_part messages)
+        ((Snapshot.System_prompt, 0, Agent_core_sha256.digest_string system)
+         :: List.map message_part messages)
   }
 ;;
 

@@ -23,24 +23,35 @@ stops the unfinished runs of its older heads; two runs of one head both finish.
 `changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
-add-on's receiver, installer and CLI web tests (`test_radio_web.py`,
-`test_radio_receiver_version.py`). `type-check` runs `dune build @check` when a
+add-on's receiver, installer and CLI web tests.
+Register radio tests in [radio-pr.json](../scripts/ci/radio-pr.json).
+Use `web` for the tests run in `changes`, `programs` for tests that need
+the built executables and `inputs` for files those tests read.
+The selector and both jobs use the manifest from the merge commit.
+A change to the manifest runs both radio groups. It does not by itself
+select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
+
+`type-check` runs `dune build @check` when a
 file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 `CHANGELOG.md`) changed, and when `radio_web` is true also builds
-`masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them
-(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py` and
-every `test_radio_*_in_ocaml.py`); a native stack is type-checked once, at its
+`masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
+A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
-does not change the source checkout. `rocq-proofs`
-verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
-`lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the
-workflow/decision script change, and skips on other PRs; a native
-stack runs it once, at its top. When `schema.graphql` or `scripts/ci/hive-cli/`
+does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
+when a PR changes proof inputs, extracted `lib/**/*_laws.ml(i)`,
+`scripts/ci/tests/test_rocq_*.py`, the workflow or its selector.
+A native stack runs this check at the top. If the only proof inputs edited
+are existing Markdown documents under `proofs/`, an ordinary PR skips the
+prover after checking that both trees have regular files with mode 100644.
+Additions, deletions, moves, links and release branches keep the check.
+The top PR also checks the target branch of the whole stack. A missing
+stack target name keeps the proof check for documentation edits.
+When `schema.graphql` or `scripts/ci/hive-cli/`
 changed on a same-repository pull request, the non-required
-`graphql-schema-check` job compares `schema.graphql` against the published
-schema with Hive `schema:check` (skipped on forks; a native stack runs it once,
-at its top). When a file under `dashboard/` or `schema.graphql` changed, the
+`graphql-schema-check` job asks Hive `schema:check` what the pull request itself
+changes in `schema.graphql` (skipped on forks; a native stack runs it once, at
+its top, against the stack's base). When a file under `dashboard/` or `schema.graphql` changed, the
 non-required `dashboard` job validates Relay compiler artifacts (`relay:check`),
 type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
@@ -69,7 +80,8 @@ executables in one Dune invocation, type-checks the whole tree with
 Successful non-documentation input fingerprints skip toolchain setup and build;
 the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
-repeated work. Each main build saves the Dune cache pull requests start from.
+repeated work. Each main build saves the Dune cache that a pull request's
+type-check and selected suites start from.
 Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
@@ -140,17 +152,21 @@ Run full stack regression manually when the combined changes warrant it.
 Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
 run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
-After a restack, two runs can check the same PR merge ref, merge commit and
-comparison base. For each optional job (OCaml suites and dashboard), the
-second run checks whether the first run has queued, started or passed that
-job. The `changes` summary links the first run. A skipped copy is named
-`dashboard (duplicate)` so the merge sweep still sees the real `dashboard`
-result if it fails later. The required checks keep their own results.
+After a restack, two runs can check the same PR merge ref and merge commit.
+At the top of the stack, the first attempts of these `synchronize` runs queue
+only their `changes` jobs together. Either run can select its tests first.
+Each run keeps its own required checks.
+
+Once one `changes` job succeeds, the other can use an OCaml suite or dashboard
+job queued, running or successful for the same comparison base. A job reporting
+a failed suite selection cannot stand in for a test. The `changes` summary
+links the run doing the work. A skipped copy has a separate name so the merge
+sweep still sees the real `dashboard` result if it fails later.
 
 The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
-are checked again. If both runs select work before either job exists, both
-run the tests. If the first job is cancelled or fails after the lookup, rerun
-all jobs of the second run to run its tests independently. Manual dispatch
+are checked again. If GitHub has yet to list a test, both runs can start it.
+If a reused job is cancelled or fails after the lookup, rerun all jobs of
+the run that skipped it to run its tests independently. Manual dispatch
 and reruns always run the selected checks themselves.
 
 Only manual dispatch accepts an empty `suite`. On a PR, an empty selection

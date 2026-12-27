@@ -54,15 +54,18 @@ class Uninstall(unittest.TestCase):
         """What masc keeps for one workspace in the user's config folder."""
         digest = hashlib.sha256(os.fsencode(os.path.realpath(base))).hexdigest()
         config = self.root / '.config/masc'
-        kept = (config / f'authz-install-{digest[:16]}.json',
-                config / f'authz-stores/authz-hw-{digest[:16]}.jsonl',
-                config / f'authz-stores/authz-hw-{digest[:16]}.jsonl.lock',
-                config / f'official-clients/{digest}')
-        kept[1].parent.mkdir(parents=True, exist_ok=True)
-        for path in kept[:3]:
+        # An earlier masc gave the store no random digits, and `masc auth recover`
+        # leaves the store that it replaces.
+        stores = [config / f'authz-stores/authz-hw-{digest[:16]}{rest}'
+                  for made in ('', '-0123456789abcdef', '-fedcba9876543210')
+                  for rest in (f'{made}.jsonl', f'{made}.jsonl.lock')]
+        files = (config / f'authz-install-{digest[:16]}.json', *stores)
+        clients = config / f'official-clients/{digest}'
+        stores[0].parent.mkdir(parents=True, exist_ok=True)
+        for path in files:
             path.write_text('keep')
-        (kept[3] / 'codex-workspaces').mkdir(parents=True)
-        return kept
+        (clients / 'codex-workspaces').mkdir(parents=True)
+        return (*files, clients)
 
     def test_uninstall_removes_only_owned_installation_and_is_idempotent(self):
         self.install_layout()
@@ -364,8 +367,9 @@ class Uninstall(unittest.TestCase):
         for spelling in (str(self.base), longer):
             with self.subTest(spelling=spelling):
                 (self.base / '.masc').mkdir(exist_ok=True)
-                kept = (*self.keep_outside(longer), *self.keep_outside(self.base))
-                self.assertEqual(len(set(kept)), 8)
+                longer_kept, short_kept = self.keep_outside(longer), self.keep_outside(self.base)
+                kept = (*longer_kept, *short_kept)
+                self.assertTrue(set(longer_kept).isdisjoint(short_kept))
                 result = self.run_installer('--uninstall', '--purge-data', '--base-path', spelling)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse((self.base / '.masc').exists())

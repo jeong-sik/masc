@@ -1,7 +1,7 @@
 /** Hangs a card beside the hand that opened it, or beside its thing: never over what was pressed, and then it stays. */
 
 import { useLayoutEffect, useRef, type RefObject } from 'react'
-import type { Box } from './look'
+import type { Box } from '../../../flow-views/look'
 
 export interface Point {
   readonly x: number
@@ -40,6 +40,16 @@ export function placeOf(corner: Corner, size: Size, room: Size): Point {
     x: within(corner.toLeft ? corner.x - size.width : corner.x, size.width, room.width),
     y: within(corner.up ? corner.y - size.height : corner.y, size.height, room.height),
   }
+}
+
+/** A percentage in translate is relative to the card's current border box.
+ * A chooser can grow between two frames. Keep its far edge pinned even
+ * before the next layout measurement, including at the room boundary. */
+function translation(corner: Corner | null, room: Size): string {
+  const axis = (anchor: number, far: boolean, span: number) =>
+    `clamp(${EDGE}px, ${Math.round(anchor)}px${far ? ' - 100%' : ''}, ${span - EDGE}px - 100%)`
+  if (corner === null) return `translate(calc(${room.width / 2}px - 50%), calc(${room.height / 2}px - 50%))`
+  return `translate(${axis(corner.x, corner.toLeft, room.width)}, ${axis(corner.y, corner.up, room.height)})`
 }
 
 function overlap(at: Point, size: Size, box: Box): number {
@@ -116,22 +126,24 @@ export function useEachFrame(follow: () => void): void {
 export function useHang(card: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>, boxOf: () => Box | null, hand: Point | null, held: RefObject<Corner | null>): void {
   const since = useRef(0)
   const seen = useRef<Box | null>(null)
+  const placed = useRef<{ node: HTMLElement; transform: string } | null>(null)
   useEachFrame(() => {
     if (card.current === null || stage.current === null) return
-    const size = { width: card.current.offsetWidth, height: card.current.offsetHeight }
     const room = { width: stage.current.clientWidth, height: stage.current.clientHeight }
     const now = performance.now()
     if (since.current === 0) since.current = now
     if (held.current === null || (hand === null && seen.current !== null && now - since.current < ARRIVES_WITHIN_MS)) {
       const box = boxOf()
       const moved = box !== null && (seen.current === null || box.x !== seen.current.x || box.y !== seen.current.y)
-      if (held.current === null || moved) held.current = cornerFor(box, hand, size, room)
+      if (held.current === null || moved) {
+        const size = { width: card.current.offsetWidth, height: card.current.offsetHeight }
+        held.current = cornerFor(box, hand, size, room)
+      }
       seen.current = box
     }
-    const corner = held.current
-    // Without a place for its thing it stands in the middle until there is one.
-    const at = corner !== null ? placeOf(corner, size, room) : { x: (room.width - size.width) / 2, y: (room.height - size.height) / 2 }
-    const transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`
-    if (card.current.style.transform !== transform) card.current.style.transform = transform
+    const transform = translation(held.current, room)
+    if (placed.current?.node === card.current && placed.current.transform === transform) return
+    card.current.style.transform = transform
+    placed.current = { node: card.current, transform }
   })
 }

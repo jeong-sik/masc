@@ -35,7 +35,9 @@ let tables = [
   "CREATE TABLE IF NOT EXISTS unpinned (pin INTEGER PRIMARY KEY, at REAL NOT NULL) STRICT";
   "CREATE TABLE IF NOT EXISTS releases (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, version TEXT NOT NULL, \
    draft INTEGER NOT NULL, kind TEXT NOT NULL, round INTEGER, note TEXT NOT NULL, tar TEXT NOT NULL, \
-   bytes INTEGER NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, version)) STRICT" ]
+   bytes INTEGER NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, version)) STRICT";
+  "CREATE TABLE IF NOT EXISTS prints (design TEXT NOT NULL, version TEXT NOT NULL, size TEXT, bleed TEXT, \
+   PRIMARY KEY (design, version)) STRICT, WITHOUT ROWID" ]
 
 let caught { path; made = _ } act =
   let result = Addon_database.caught act in

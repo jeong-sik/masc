@@ -1,4 +1,6 @@
 import '../../components/common/rich-code-preview.css'
+import scoreFontUrl from '@coderline/alphatab/font/Bravura.woff2?url'
+import type { rendering } from '@coderline/alphatab'
 import './music-studio.css'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState } from 'react'
@@ -27,6 +29,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { fontWith } from '../../lib/music-player/instruments'
+import { exportWave, type WaveOptions } from '../../lib/music-player/export-wave'
 import { MusicPlayer, type Listener } from '../../lib/music-player/player'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
@@ -156,12 +159,19 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           keeperAccess,
           recordDiagnostic,
           follow,
+          scoreFontUrl,
+          notationEngine: engine,
+          renderWave: (bytes: Uint8Array, signal: AbortSignal, options: WaveOptions) =>
+            exportWave(bytes, fontWith, signal, options),
+          loadScoreArchive: () => import('fflate'),
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
             target: HTMLElement,
             score: ReturnType<typeof engine.importer.ScoreLoader.loadScoreFromBytes>,
             track: number,
             profile: ScoreProfileChoice,
+            onBeat?: (bounds: rendering.BeatBounds) => void,
+            onFragment?: (x: number, y: number) => void,
           ) => {
             const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
             const svg = renderScoreToSvgChunks(
@@ -172,6 +182,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
               resolveAlphaTabThemePalette(target),
               track,
               (index, box) => bars.set(index, box),
+              onBeat,
+              onFragment,
             )
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars

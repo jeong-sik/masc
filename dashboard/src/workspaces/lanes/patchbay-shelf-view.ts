@@ -1,8 +1,8 @@
 /** How the reader looks at the shelves: what is filtered, which cards are open, which goal is in focus. None of it is part of the patch. */
 
 import { useCallback, useState } from 'react'
-import { moduleAddrKey } from './patchbay-address'
-import type { PatchbayCategoryFilter } from './patchbay-model'
+import { moduleAddrKey } from '../../lib/patchbay-address'
+import type { PatchbayCategoryFilter } from '../../patchbay/patchbay-model'
 
 /** How many members a group's 합동 jack asks for until the reader changes it. */
 const DEFAULT_QUORUM = 2

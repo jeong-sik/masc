@@ -7,7 +7,7 @@ open Test_store_fixture
 let test_p0_actions_settings_safety_and_wired_cmds () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+  let has_cmd pred cmds = List.exists pred cmds in
 
   (* 1. P1-11: Settings [n] NEVER triggers Save; Target_keeper_create edits name; Delete stages Remove_key *)
   let schema_edit : Wire_config.config_schema =
@@ -194,6 +194,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             verification_id = "ver-100";
           };
       goal_link = Wire_tasks.Linked "goal-100";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -455,7 +456,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     List.filter_map
       (function
         | Cmd.Http_post { req; _ } -> Some req
-        | Cmd.Batch _ | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
@@ -465,7 +466,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
             None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let posted_bodies cmds =
     List.map Cmd.post_request_body (posted_requests cmds)
@@ -515,7 +516,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         in
         { m with inline_modal = Some { md with fields } }
   in
-  let submit_schedule ?repeat delay =
+  let submit_schedule ?repeat first_run =
     let edit event model =
       let next, commands = step model event in
       match posted_requests commands with
@@ -536,18 +537,21 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           recurrence |> edit (char_key ~ctrl:true "u") |> type_text value
     in
     let ready =
-      chosen |> tab |> type_text delay |> tab |> type_text "Check the queue"
+      chosen |> tab |> type_text first_run |> tab |> type_text "Check the queue"
     in
     step ready (key Keymap.Input.Enter)
   in
-  let submitted ?repeat delay expected_time expected_repeat =
-    let _, commands = submit_schedule ?repeat delay in
+  let submitted ?repeat ?expected_date first_run expected_delay expected_repeat =
+    let _, commands = submit_schedule ?repeat first_run in
     match posted_requests commands with
-    | [ Cmd.Post_schedule_create request ] ->
+    | [ (Cmd.Post_schedule_create request as post) ] ->
         Alcotest.(check string) "who wakes" "alpha" request.keeper_name;
         Alcotest.(check string) "wake payload" "Check the queue" request.message;
-        Alcotest.(check (option int)) "first delay" expected_time
-          request.first_due_in_sec;
+        let body = Cmd.post_request_body post |> Yojson.Safe.Util.to_assoc in
+        Alcotest.(check (option int)) "first delay" expected_delay
+          (List.assoc_opt "due_in_sec" body |> Option.map Yojson.Safe.Util.to_int);
+        Alcotest.(check (option string)) "local start date" expected_date
+          (List.assoc_opt "recurrence_start_date" body |> Option.map Yojson.Safe.Util.to_string);
         Alcotest.(check bool) "the form submits the chosen recurrence" true
           (request.repeat = expected_repeat)
     | _ -> Alcotest.fail "expected one schedule submission"
@@ -557,15 +561,25 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   submitted ~repeat:"daily 09:15 Asia/Seoul" "" None
     (Wire_schedules.Daily
        { hour = 9; minute = 15; second = 0; timezone = "Asia/Seoul" });
+  submitted ~repeat:"daily 10:00 Europe/London" "" None
+    (Wire_schedules.Daily
+       { hour = 10; minute = 0; second = 0; timezone = "Europe/London" });
   submitted ~repeat:"DAILY 23:00:05 +05:30" "1d" (Some 86400)
     (Wire_schedules.Daily
        { hour = 23; minute = 0; second = 5; timezone = "+05:30" });
   submitted ~repeat:"cron 0,30  9-17 * * 1-5 KST" "" None
     (Wire_schedules.Cron { expression = "0,30 9-17 * * 1-5"; timezone = "KST" });
+  submitted ~repeat:"daily 09:15 Asia/Seoul" ~expected_date:"2028-02-29"
+    " 2028-02-29 " None
+    (Wire_schedules.Daily
+       { hour = 9; minute = 15; second = 0; timezone = "Asia/Seoul" });
+  submitted ~repeat:"cron 0 9 * * 1-5 America/New_York" ~expected_date:"2027-01-02"
+    "2027-01-02" None
+    (Wire_schedules.Cron { expression = "0 9 * * 1-5"; timezone = "America/New_York" });
   List.iter
-    (fun (repeat, delay) ->
-      let after, commands = submit_schedule ~repeat delay in
-      let label = repeat ^ " / " ^ delay in
+    (fun (repeat, first_run) ->
+      let after, commands = submit_schedule ~repeat first_run in
+      let label = repeat ^ " / " ^ first_run in
       Alcotest.(check bool) (label ^ " sends no request") true
         (posted_requests commands = []);
       match after.inline_modal with
@@ -573,17 +587,23 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           Alcotest.(check bool) (label ^ " stays editable with an error") true
             (Option.is_some md.error && not md.submitting);
           Alcotest.(check string) (label ^ " preserves the entry") repeat
-            (Modal_form.modal_field_value ~key:"recurrence" md)
+            (Modal_form.modal_field_value ~key:"recurrence" md);
+          Alcotest.(check string) (label ^ " preserves first run") first_run
+            (Modal_form.modal_field_value ~key:"first_run" md)
       | None -> Alcotest.fail (label ^ " closed the form"))
     [
       ("hourly", "10m");
       ("once", "");
+      ("once", "2027-01-02");
       ("every 1h", "");
+      ("every 1h", "2027-01-02");
       ("daily 09:00", "");
       ("daily 09:0 KST", "");
       ("daily 24:00 KST", "");
-      ("daily 10:00 Europe/London", "");
+      ("daily 10:00 Europe//London", "");
       ("daily 10:00 UTC", "0s");
+      ("daily 10:00 UTC", "2027-02-29");
+      ("cron 0 9 * * 1-5 KST", "2027-1-2");
       ("cron 0 9 * * UTC", "");
       ("cron 0 9 31 2 * UTC", "");
       ("cron */0 9 * * 1-5 KST", "");
@@ -1402,7 +1422,7 @@ let confirmations_after_enter (m : Model.t) =
             { req = Cmd.Post_goal_confirmation { goal_id; proof }; _ } ->
             Some (goal_id, proof)
         | _ -> None)
-      (Cmd.flatten cmds) )
+      cmds )
 
 let test_goal_confirmation_reads_its_goal () =
   let goal = sample_goal () in
@@ -1414,7 +1434,7 @@ let test_goal_confirmation_reads_its_goal () =
             { req = Cmd.Get_goal_confirmation { goal_id; node_id }; _ } ->
             Some (goal_id, node_id)
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   Alcotest.(check (list (pair string string)))
     "the dialog reads the proof of the Goal it opened on"

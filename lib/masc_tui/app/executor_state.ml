@@ -18,6 +18,11 @@ type runtime_editor_draft = {
   text : string;
 }
 
+type keeper_toml_draft = {
+  found : string option;
+  edited : string;
+}
+
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -50,6 +55,7 @@ type t = {
   pending_runtime_editor : (bool -> unit) option Atomic.t;
   runtime_editor_busy : bool Atomic.t;
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
+  keeper_toml_drafts : (string * keeper_toml_draft) list Atomic.t;
   wiki_editor_gen : int Atomic.t;
   editor_active : bool Atomic.t;
   in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
@@ -155,6 +161,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     pending_runtime_editor;
     runtime_editor_busy = Atomic.make false;
     runtime_editor_draft = Atomic.make None;
+    keeper_toml_drafts = Atomic.make [];
     wiki_editor_gen;
     editor_active;
     in_flight_gets;

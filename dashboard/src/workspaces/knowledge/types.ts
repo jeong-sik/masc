@@ -159,31 +159,6 @@ export interface ArtifactDocumentData {
   readonly share: ArtifactShareState
 }
 
-export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const title = asNonEmptyString(raw.title)
-  if (!id || !title) return null
-  const format = raw.format === 'html' ? 'html' : 'markdown'
-  const bodyObj = isRecord(raw.body) ? raw.body : null
-  const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
-  const sha256 = (blobObj ? asNonEmptyString(blobObj.sha256) : null) ?? asString(raw.sha256, '')
-  const bytes = blobObj ? asSafeInt(blobObj.bytes) : asSafeInt(raw.bytes)
-  return {
-    id,
-    revision: asSafeInt(raw.revision) ?? 1,
-    title,
-    summary: asString(raw.summary, ''),
-    format,
-    author: asString(raw.author, 'unknown'),
-    createdAt: asString(raw.created_at, ''),
-    sha256,
-    bytes,
-    taskId: asNonEmptyString(raw.task_id),
-    goalId: asNonEmptyString(raw.goal_id),
-  }
-}
-
 // ── 3. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
 export interface WorldClaimProposal {

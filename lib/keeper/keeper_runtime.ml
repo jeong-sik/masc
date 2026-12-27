@@ -218,7 +218,7 @@ let boot_refusal config name =
   else
     Option.bind (boot_meta_failure_for ~base_path ~name) (fun (failure : boot_meta_failure) ->
       if Option.is_none (autoboot_exclusion_reason config name)
-      then Some failure.error
+      then Some failure
       else None)
 ;;
 
@@ -284,7 +284,6 @@ let drift_if label changed =
   if changed then Some label else None
 
 let keeper_meta_persistent_drift_categories
-    ~(defaults : Keeper_types_profile.keeper_profile_defaults)
     ~(current : keeper_meta)
     ~(target : keeper_meta) =
   List.filter_map Fun.id
@@ -296,7 +295,6 @@ let keeper_meta_persistent_drift_categories
     ]
 
 let keeper_meta_overlay_drift_categories
-    ~(defaults : Keeper_types_profile.keeper_profile_defaults)
     ~(current : keeper_meta)
     ~(target : keeper_meta) =
   List.filter_map Fun.id
@@ -459,14 +457,12 @@ let read_declared_meta config name =
        and the next reconcile tick would see the same drift again. *)
     let overlay_cats =
       keeper_meta_overlay_drift_categories
-        ~defaults
         ~current:meta
         ~target:overlayed
     in
     (* Keep the runtime snapshot honest as well as the live overlay. *)
     let cats =
       keeper_meta_persistent_drift_categories
-        ~defaults
         ~current:meta
         ~target:overlayed
     in

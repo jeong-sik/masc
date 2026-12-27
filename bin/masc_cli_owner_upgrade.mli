@@ -38,16 +38,28 @@ val ensure_local_operator_session :
     [POST /api/v1/auth/local-login] on [origin] and persists the resulting
     session cookie. Refuses non-loopback [origin] before reading any local
     operator file. Callers MUST confirm the kernel listener before passing
-    [origin]. *)
+    [origin]. The stored session can have ended, so a caller whose request is
+    answered 401 calls {!refresh_local_operator_session} once. *)
+
+val working_local_operator_session :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  Server_upgrade_preparation.server_listener ->
+  (Authz_browser_session.Cookie.t, string) result
+(** The local operator's session that the server accepts now. The stored one is
+    asked about first ([GET /api/v1/auth/whoami]) and kept on a 200; nothing is
+    written then. On a 401, and when no session can be read from the file, the
+    key is traded for a new one, which replaces it. Any other answer, or none,
+    is an [Error] and makes no session: a server that is not ready says nothing
+    about the stored one. The kernel is asked again before each send. *)
 
 val ensure_local_operator_login :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   base_path:string ->
   port:int ->
   int
-(** Ensures a local-operator session cookie exists for [base_path] against the
-    confirmed loopback listener on [port]. Returns [0] on success, [1] on
-    failure (printing the reason to stderr). *)
+(** {!working_local_operator_session} on the server that the kernel names as
+    lease owner of [base_path] and announcer of [port]. Returns [0] on success,
+    [1] on failure (printing the reason to stderr). *)
 
 val with_selected_owner :
   sw:Eio.Switch.t ->

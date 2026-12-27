@@ -5,9 +5,9 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { recordSavedPatch } from './patchbay-cable-activity'
 import type { CableFocus } from './patchbay-cable-focus'
-import { parseChannelFilter } from './patchbay-channel-filter'
+import { parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
 import { forgetUnwiredHidden, hiddenModulesByPatch, withoutPatch } from './patchbay-hidden-modules'
-import type { PatchbayPatch } from './patchbay-model'
+import type { PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'
 import { storageFailureMessage, type PendingMove } from './patchbay-rack-helpers'
@@ -15,8 +15,9 @@ import type { RackExits } from './patchbay-rack-moves'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackSync } from './patchbay-rack-sync'
 import { savePatchDocument, saveRefusalMessage, type RackWrites } from './patchbay-rack-writes'
-import type { PatchbayTransport } from './patchbay-relay'
-import type { WalkRefusal } from './patchbay-walk-law'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
+import { forgetPreviousSave, rememberReplaced } from './patchbay-revisions'
+import type { WalkRefusal } from '../../patchbay/patchbay-walk-law'
 
 /** The rack as it is drawn now. A write answers to one draft and one navigation, and the user can
  *  edit or cancel while it is on its way. */
@@ -113,6 +114,8 @@ export function usePatchSaves(input: {
     setNotice(null)
     setRefused(null)
     const startEpoch = currentSessionEpoch()
+    const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
+    const replaced = draft.editBase?.current?.revision
     let res
     try {
       res = await savePatchDocument(transport, draft, isNew)
@@ -132,6 +135,7 @@ export function usePatchSaves(input: {
         sync.readForFreeId(res.value.id)
         return false
       case 'saved':
+        if (res.value.patch.id === draft.id) rememberReplaced(previous, replaced, res.value.patch)
         return settleSaved(res.value.patch, move)
       case 'walk_refused':
         setRefused({ draft, refusals: res.value.refusals })
@@ -144,6 +148,7 @@ export function usePatchSaves(input: {
   }
 
   const settleDeleted = (deletedId: string) => {
+    forgetPreviousSave(deletedId)
     sync.replayOverlapping()
     // A patch saved later under the same id starts with every module shown.
     hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), deletedId)

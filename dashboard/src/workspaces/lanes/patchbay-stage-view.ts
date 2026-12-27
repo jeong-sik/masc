@@ -19,8 +19,8 @@ import {
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
-import { portLabelOn, shortJackLabel, type PatchbayPatch } from './patchbay-model'
+import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
+import { portLabelOn, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
 import {
@@ -30,7 +30,7 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
-import type { DockAnswer, DockTemplate } from './patchbay-dock'
+import type { DockAnswer, DockTemplate } from '../../patchbay/patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
@@ -51,7 +51,7 @@ import {
   type StageRoster,
 } from './patchbay-stage-keepers'
 import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
 import { onlyReviews, WalkCard } from './patchbay-walk-card'
@@ -128,7 +128,7 @@ const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly not
   { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알립니다.' },
   { template: 'GROUP', note: '여러 Keeper의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알립니다.' },
-  { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
+  { template: 'FUSION', note: '이 패치에 있는 패널과 심판에게 묻고 답을 받습니다.' },
   { template: 'ADDON', note: '설치한 Add-on · Webhook의 수신 이벤트를 받고, 외부 발신·실행을 맡깁니다.' },
   { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보냅니다.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시킵니다.' },

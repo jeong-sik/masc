@@ -1023,3 +1023,99 @@ let authority = function
        then Already_presenting
        else if eligible p then assigned p else Not_registered
 | None -> Can_present
+
+(** val closing : int -> int -> int -> bool **)
+
+let closing now cut window =
+  (&&) ((<) now cut) ((<=) cut ((+) now window))
+
+(** val to_cue : bool -> bool -> slot -> string option -> shift -> bool **)
+
+let to_cue live scheduled t active s =
+  (&&)
+    ((&&) ((&&) ((&&) ((&&) live scheduled) (hosted t)) (of_slot t s))
+      (same_status s.sh_status On_air))
+    (is_who active s.sh_host)
+
+(** val preparing : bool -> bool -> bool -> slot -> int -> int -> bool **)
+
+let preparing live fresh scheduled t now window =
+  (&&) ((&&) ((&&) ((&&) live fresh) scheduled) t.sl_open)
+    (closing now t.sl_end window)
+
+(** val still_ahead : shift option -> bool **)
+
+let still_ahead = function
+| Some s ->
+  negb
+    ((||) (same_status s.sh_status On_air)
+      (same_status s.sh_status Completed))
+| None -> true
+
+(** val incoming :
+    slot -> slot -> string option -> microphone -> string option **)
+
+let incoming here there host next =
+  if (&&) ((&&) ((=) here.sl_end there.sl_start) (hosted there))
+       (still_ahead next.mc_shift)
+  then (match next.mc_host with
+        | Some p ->
+          if (&&) (airing here) (is_who host p) then None else Some p
+        | None -> None)
+  else None
+
+(** val private_line : bool -> bool -> string option -> string -> bool **)
+
+let private_line mic back line expected0 =
+  (&&) ((&&) mic back) (is_who line expected0)
+
+(** val after_reading : (bool * int) option -> int option **)
+
+let after_reading = function
+| Some p -> let (b, since) = p in if b then Some since else None
+| None -> None
+
+type commitment =
+| From_plan of string option
+| From_record of string option
+
+(** val at_handover : bool -> bool -> microphone -> commitment **)
+
+let at_handover future ended m =
+  let planned = From_plan (if future then m.mc_host else None) in
+  (match m.mc_shift with
+   | Some s ->
+     (match s.sh_status with
+      | Invited -> planned
+      | Committed -> From_record m.mc_host
+      | On_air -> From_record m.mc_host
+      | Completed -> From_record (if ended then Some s.sh_host else m.mc_host)
+      | Declined -> From_record m.mc_host
+      | Released -> From_record m.mc_host
+      | Superseded -> From_record m.mc_host)
+   | None -> planned)
+
+(** val always_busy : string list list -> string -> bool **)
+
+let always_busy turns who =
+  match turns with
+  | [] -> false
+  | _ :: _ -> forallb (fun turn -> existsb ((=) who) turn) turns
+
+(** val available_for_relief :
+    string list -> string list list -> string list -> string list **)
+
+let available_for_relief excluded turns roster =
+  filter (fun who ->
+    (&&) (negb (existsb ((=) who) excluded)) (negb (always_busy turns who)))
+    roster
+
+(** val choose_relief :
+    bool -> string list -> string list -> string option **)
+
+let choose_relief pending excluded roster =
+  if pending
+  then None
+  else (match available_for_relief excluded [] roster with
+        | [] -> None
+        | who :: _ -> Some who)

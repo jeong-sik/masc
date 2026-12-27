@@ -67,8 +67,8 @@ val can_run_slash_command_id : Rbac.auth_session -> Slash.command_id -> bool
 val is_cmd_allowed : Rbac.auth_session -> Cmd.t -> bool
 val filter_cmds : Rbac.auth_session -> Cmd.t list -> Cmd.t list
 (** Filter out any disallowed network/editor/artifact/voice commands for
-    [session], including nested {!Cmd.Batch} trees and {!Cmd.Sync_streams}
-    lists, ensuring zero speculative 403/404 requests. *)
+    [session], including {!Cmd.Sync_streams} lists, ensuring zero speculative
+    403/404 requests. *)
 
 val active_view_verdict : Model.t -> Rbac.access_verdict
 (** Verdict for the currently focused workspace, sub-tab, or inspector. *)

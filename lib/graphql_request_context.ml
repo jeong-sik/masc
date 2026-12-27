@@ -71,11 +71,6 @@ let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
 
 type backing_cache_stamp =
   | Stamp_planning of { base_path : string; gen : int; entry_id : int }
-  | Stamp_workspace_memory_ledger of {
-      base_path : string;
-      gen : int;
-      entry_id : int;
-    }
   | Stamp_workspace_memory_context of {
       base_path : string;
       gen : int;

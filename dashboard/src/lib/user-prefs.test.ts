@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleHighContrast, toggleThemeMode } from '../shell/shell-state'
 import {
   DEFAULT_USER_PREFS,
+  LANES_LOOK_PREFS,
   USER_PREFS_STORAGE_KEY,
   activeContrast,
   activeTheme,
   cycleDensityPref,
   initUserPrefs,
+  reducedMotion,
   resetAppearancePrefs,
   resetMicrophonePrefs,
   resetUserPrefs,
@@ -131,6 +133,47 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     }
   })
 
+  it('follows the OS motion request without overwriting the dashboard choice', () => {
+    const media = '(prefers-reduced-motion: reduce)'
+    const system = Object.assign(new EventTarget(), { media, matches: true })
+    const read = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+      query === media ? system as MediaQueryList : read(query))
+    const change = (matches: boolean) => {
+      system.matches = matches
+      system.dispatchEvent(new Event('change'))
+    }
+    const root = document.documentElement
+    const stop = initUserPrefs()
+    try {
+      expect(userPrefs.value.reduceMotion).toBe('system')
+      expect(reducedMotion.value).toBe(true)
+      expect(root.dataset.reduceMotion).toBe('on')
+      change(false)
+      expect(reducedMotion.value).toBe(false)
+      expect(root.dataset.reduceMotion).toBe('system')
+
+      updateUserPrefs({ reduceMotion: 'on' })
+      change(true)
+      change(false)
+      expect(reducedMotion.value).toBe(true)
+      expect(root.dataset.reduceMotion).toBe('on')
+
+      updateUserPrefs({ reduceMotion: 'off' })
+      change(true)
+      expect(reducedMotion.value).toBe(true)
+      expect(root.dataset.reduceMotion).toBe('on')
+      expect(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!).reduceMotion).toBe('off')
+      change(false)
+      expect(reducedMotion.value).toBe(false)
+      expect(root.dataset.reduceMotion).toBe('off')
+    } finally {
+      stop()
+    }
+    change(true)
+    expect(reducedMotion.value).toBe(false)
+  })
+
   it('projects OS changes without replacing the saved system preset', () => {
     let matches = false
     const listeners: Array<(ev: MediaQueryListEvent) => void> = []
@@ -193,8 +236,10 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
   it('keeps a chosen Lanes picture and returns to the list on reset or a missing choice', () => {
     expect(sanitizeUserPrefs({}).lanesLook).toBe('list')
     expect(sanitizeUserPrefs({ lanesLook: 'a-look-that-was-removed' }).lanesLook).toBe('list')
-    updateUserPrefs({ lanesLook: 'glass' })
-    expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe('glass')
+    for (const lanesLook of LANES_LOOK_PREFS) {
+      updateUserPrefs({ lanesLook })
+      expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe(lanesLook)
+    }
     resetAppearancePrefs()
     expect(userPrefs.value.lanesLook).toBe('list')
   })

@@ -23,7 +23,7 @@ import { LANE_ARCHETYPE_META } from './lane-identity'
 import { readFlowHops, type FlowArrival, type FlowCableGroup, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
 import { flowQueued, queuedByReceiver, receiverKey, type FlowQueued } from './lanes-flow-queued'
-import { parseModuleAddr } from './patchbay-address'
+import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
   evaluateGateState,
   humanModuleTitle,
@@ -35,7 +35,7 @@ import {
   type PatchbayRefusedFile,
   type PatchbaySnapshot,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { drawnCableState, jackRingsFor, readPatchStatus, type PatchStatusParts } from './patchbay-rack-status'
 
 /** What a module on a flow's stage shows beside its name. */

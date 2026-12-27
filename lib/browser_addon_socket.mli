@@ -6,8 +6,11 @@ type t
 type source =
   | Ego
 val context : instance_id:string -> source:source -> (Yojson.Safe.t, string) result
-(** Selects a private per-instance socket directory without creating it. Persist
-    this immutable descriptor through Native_addon_lease.prepare before mkdir. *)
+(** Selects a per-instance directory in {!Runtime_process_folder.private_dir}
+    without creating it. The worker listens there, and the browser reads what a
+    Keeper uploads and saves what it downloads there, so no Keeper's command may
+    enter it. Persist this immutable descriptor through
+    Native_addon_lease.prepare before mkdir. *)
 val check_retained : instance_id:string -> slot:string -> Yojson.Safe.t option -> (unit, string) result
 (** Read what {!cleanup} reads for [instance_id] in its installation [slot],
     without a claim, lock, creating or removing anything: the retained cleanup

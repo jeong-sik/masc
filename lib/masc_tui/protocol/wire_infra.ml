@@ -2149,27 +2149,29 @@ type repository_pull_row = {
   repo_slug : string;
   number : int;
   draft : bool;
-  checks : string;
-  review : string;
-  mergeable : string;
+  checks : Repository_pulls_graphql_t.pull_check_state;
+  review : Repository_pulls_graphql_t.pull_review_state;
+  mergeable : Repository_pulls_graphql_t.pull_mergeable;
   author : string option;
   keeper : string option;
   title : string option;
-  head_review : string;
+  head_review : Repository_pulls_graphql_t.pull_head_review;
 }
+
+type repository_pulls_state =
+  | Pulls_not_read
+  | Pulls_not_github
+  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
+  | Pulls_failed of string
 
 type repository_pulls_entry = {
   repository_id : string;
   slug : string option;
-  state : string;
-  pulls : repository_pull_row list;
-  undecodable : int;
-  failure_summary : string option;
+  state : repository_pulls_state;
 }
 
 type repository_pulls_snapshot = {
-  reader_state : string;
-  reader_detail : string option;
+  reader_problem : string option;
   repositories_error : string option;
   entries : repository_pulls_entry list;
 }
@@ -2194,12 +2196,10 @@ let pull_mergeable_text (v : Repository_pulls_graphql_t.pull_mergeable) =
   | CONFLICTING -> "conflicting"
   | MERGE_UNKNOWN -> "unknown"
 
-let pull_head_review_text (v : Repository_pulls_graphql_t.pull_head_review) =
-  match v with
-  | REVIEWED_ON_HEAD -> "reviewed_on_head"
-  | NOT_REVIEWED_ON_HEAD -> "not_reviewed_on_head"
-  | REVIEW_HISTORY_INCOMPLETE -> "review_history_incomplete"
-  | HEAD_REVIEW_UNKNOWN -> "unknown"
+let pull_states_text (row : repository_pull_row) =
+  Printf.sprintf "%s/%s/%s" (pull_check_text row.checks)
+    (pull_review_text row.review)
+    (pull_mergeable_text row.mergeable)
 
 let pulls_token_file_error_text
     (v : Repository_pulls_graphql_t.pulls_token_file_error) =
@@ -2229,13 +2229,13 @@ let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
         repo_slug = row.repo_slug;
         number = row.number;
         draft = row.draft;
-        checks = pull_check_text row.checks;
-        review = pull_review_text row.review;
-        mergeable = pull_mergeable_text row.mergeable;
+        checks = row.checks;
+        review = row.review;
+        mergeable = row.mergeable;
         author = nonblank_text_opt row.author;
         keeper = nonblank_text_opt row.keeper;
         title = nonblank_text_opt row.title;
-        head_review = pull_head_review_text row.head_review;
+        head_review = row.head_review;
       }
 
 (* The one line the screen shows for a repository the reader could not read.
@@ -2273,23 +2273,20 @@ let decode_repository_pulls_entry
   if String.equal (String.trim entry.repository_id) "" then
     Error "repositoryPulls.repositories[].repositoryId must not be blank"
   else
-    let* state, pulls, undecodable, failure_summary =
+    let* state =
       match entry.pulls with
-      | PullsNotRead _ -> Ok ("not_read", [], 0, None)
-      | PullsNotGithub _ -> Ok ("not_github", [], 0, None)
+      | PullsNotRead _ -> Ok Pulls_not_read
+      | PullsNotGithub _ -> Ok Pulls_not_github
       | PullsRead r ->
           let* pulls = decode_rows decode_pull_row r.pulls in
-          Ok ("read", pulls, r.undecodable, None)
-      | PullsFailed f -> Ok ("failed", [], 0, Some (format_pull_failure f.failure))
+          Ok (Pulls_read { pulls; undecodable = r.undecodable })
+      | PullsFailed f -> Ok (Pulls_failed (format_pull_failure f.failure))
     in
     Ok
       {
         repository_id = entry.repository_id;
         slug = nonblank_text_opt entry.slug;
         state;
-        pulls;
-        undecodable;
-        failure_summary;
       }
 
 let decode_repository_pulls json =
@@ -2306,22 +2303,25 @@ let decode_repository_pulls json =
         Error ("repository pulls GraphQL JSON error: " ^ msg)
   in
   let pulls = root.Repository_pulls_graphql_t.repository_pulls in
-  let reader_state, reader_detail =
+  let reader_problem =
     match pulls.reader with
-    | PullsReaderNotDeclared _ -> ("not_declared", None)
-    | PullsReaderDeclarationInvalid r ->
-        ("declaration_invalid", nonblank_text r.reason)
+    | PullsReaderNotDeclared _ -> Some "not_declared"
+    | PullsReaderDeclarationInvalid r -> (
+        match nonblank_text r.reason with
+        | Some reason -> Some (Printf.sprintf "declaration_invalid (%s)" reason)
+        | None -> Some "declaration_invalid")
     | PullsReaderTokenUnreadable e ->
-        ("token_unreadable", Some (pulls_token_file_error_text e.error))
-    | PullsReaderReady _ -> ("ready", None)
+        Some
+          (Printf.sprintf "token_unreadable (%s)"
+             (pulls_token_file_error_text e.error))
+    | PullsReaderReady _ -> None
   in
   let* entries =
     decode_rows decode_repository_pulls_entry pulls.repositories
   in
   Ok
     {
-      reader_state;
-      reader_detail;
+      reader_problem;
       repositories_error = nonblank_text_opt pulls.repositories_error;
       entries;
     }
@@ -2408,65 +2408,3 @@ let decode_repository_observation json =
         None
   in
   Ok { repo_id; git_status; sync_currency }
-
-type pr_entry_state =
-  | Pr_entry_read
-  | Pr_entry_failed
-  | Pr_entry_other of string
-
-let classify_pr_entry_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "read" -> Pr_entry_read
-  | "failed" -> Pr_entry_failed
-  | _ -> Pr_entry_other raw
-
-type pr_checks_state =
-  | Checks_passing
-  | Checks_running
-  | Checks_failing
-  | Checks_other of string
-
-let classify_pr_checks_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "passing" -> Checks_passing
-  | "running" -> Checks_running
-  | "failing" -> Checks_failing
-  | _ -> Checks_other raw
-
-type pr_mergeable_state =
-  | Mergeable_conflicting
-  | Mergeable_other of string
-
-let classify_pr_mergeable_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "conflicting" -> Mergeable_conflicting
-  | _ -> Mergeable_other raw
-
-type pr_review_state =
-  | Review_approved
-  | Review_changes_requested
-  | Review_other of string
-
-let classify_pr_review_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "approved" -> Review_approved
-  | "changes_requested" -> Review_changes_requested
-  | _ -> Review_other raw
-
-type pr_head_review_state =
-  | Head_not_reviewed
-  | Head_review_other of string
-
-let classify_pr_head_review_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "not_reviewed_on_head" -> Head_not_reviewed
-  | _ -> Head_review_other raw
-
-type pulls_reader_state =
-  | Reader_ready
-  | Reader_other of string
-
-let classify_pulls_reader_state raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "ready" -> Reader_ready
-  | _ -> Reader_other raw

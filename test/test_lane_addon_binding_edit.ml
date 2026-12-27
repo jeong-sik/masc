@@ -474,6 +474,53 @@ let test_set_run_id () =
   check_form "an open value is refused" Edit.Value_left_open
     (head ^ "note = \"first \\\n[ second\"\n") (Edit.Set_run_id { run_id = "next" })
 
+let test_edited_order_keys_keep_distinct_events () =
+  let original = head ^ {|
+[[webhooks]]
+id = "shop"
+protocol = "hmac_sha256_v1"
+identity = { kind = "installation" }
+direction = "inbound"
+output_id = "order"
+secret_name = "inbound_key"
+event_key = ["/order ", "/order\n/tenant", "/status\r\n/label"]
+deliver_when = { "/status\r\n/label" = "paid\r\nold" }
+|} in
+  let fields = `Assoc [
+    "direction", `String "inbound"; "output_id", `String "order";
+    "protocol", `String "hmac_sha256_v1"; "secret_name", `String "inbound_key";
+    "identity", `Assoc ["kind", `String "installation"];
+    "event_key", `List [`String "/order "; `String "/order\n/tenant";
+                        `String "/status\r\n/label"; `String "/amount"];
+    "deliver_when", `Assoc ["/status\r\n/label", `String "paid\r\nnew";
+                            "/amount", `Assoc ["gte", `Int 50_000]]] in
+  let request = `Assoc [
+    "source_text", `String original;
+    "change", `Assoc ["kind", `String "replace_webhook"; "webhook_id", `String "shop"; "fields", fields]] in
+  let saved = match Edit.request_of_json request with
+    | Ok { source_text; change } -> edited "add an amount and edit the label" source_text change
+    | Error refusal -> fail (Edit.refusal_message refusal) in
+  let connection =
+    match Lane_webhook_config.parse (Yojson.Safe.Util.member "webhooks" (read saved)) with
+    | Ok [connection] -> connection
+    | Ok _ -> fail "expected one edited connection"
+    | Error message -> fail message in
+  let key = match connection.event_key with
+    | Some key -> key
+    | None -> fail "editing the condition removed the order identity" in
+  let order id label amount = `Assoc [
+    "order ", `Int id; "order", `String "shared"; "order\n", `Assoc ["tenant", `Int 7];
+    "status\r\n", `Assoc ["label", `String label]; "amount", `Int amount] in
+  let passes = Lane_webhook_condition.holds connection.deliver_when in
+  let paid id = order id "paid\r\nnew" 50_000 in
+  check bool "threshold and original line endings" true (passes (paid 42));
+  check bool "a different line ending does not match" false (passes (order 42 "paid\nnew" 50_000));
+  check bool "a lower amount does not match" false (passes (order 42 "paid\r\nnew" 49_999));
+  let event id = match Lane_webhook_event_key.name key (paid id) with
+    | Some name -> name
+    | None -> fail "the saved paths did not select every part of the order" in
+  check bool "the final space identifies two different orders" false (String.equal (event 42) (event 43))
+
 let test_webhooks_are_added_replaced_and_removed () =
   let webhook_entry id fields =
     `Assoc (List.sort compare (("id", `String id) :: fields))
@@ -485,13 +532,13 @@ let test_webhooks_are_added_replaced_and_removed () =
     | None -> []
   in
   let inbound_fields =
-    [ "identity", Editor.Inline_table [ "kind", "installation" ];
+    [ "identity", Editor.Inline_table [ "kind", Editor.String "installation" ];
       "direction", Editor.String "inbound";
       "output_id", Editor.String "received";
       "protocol", Editor.String "standard_v1";
       "secret_name", Editor.String "inbound_key";
       "timestamp_tolerance_seconds", Editor.Int 300;
-      "deliver_when", Editor.Inline_table [ "/review/state", "changes_requested" ] ]
+      "deliver_when", Editor.Inline_table [ "/review/state", Editor.String "changes_requested" ] ]
   in
   let inbound_json =
     webhook_entry "incoming"
@@ -508,8 +555,28 @@ let test_webhooks_are_added_replaced_and_removed () =
       (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields }) in
   check_json "added webhook entry" (`List [ inbound_json ]) (`List (webhooks added));
   check_lines_kept "unrelated lines stay" base added;
+  let condition = `Assoc ["/amount", `Assoc ["gte", `Int 50_000]; "/status", `String "paid"] in
+  let request = `Assoc [
+    "source_text", `String added;
+    "change", `Assoc [
+      "kind", `String "replace_webhook"; "webhook_id", `String "incoming";
+      "fields", `Assoc [
+        "identity", `Assoc ["kind", `String "installation"];
+        "direction", `String "inbound"; "output_id", `String "renamed";
+        "protocol", `String "standard_v1"; "secret_name", `String "inbound_key";
+        "timestamp_tolerance_seconds", `Int 300; "deliver_when", condition ]]] in
+  let changed = match Edit.request_of_json request with
+    | Ok {source_text; change} -> edited "replace a webhook with typed conditions" source_text change
+    | Error refusal -> fail (Edit.refusal_code refusal) in
+  (match webhooks changed with
+   | [entry] ->
+       check bool "the saved conditions keep the integer and the exact string" true
+         (Option.equal Yojson.Safe.equal (member "deliver_when" entry) (Some condition));
+       check bool "the other edit also reached the declaration" true
+         (member "output_id" entry = Some (`String "renamed"))
+   | _ -> fail "expected exactly one edited connection");
   let replaced_fields =
-    [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+    [ "identity", Editor.Inline_table [ "kind", Editor.String "keeper"; "keeper", Editor.String "maker" ];
       "direction", Editor.String "inbound";
       "output_id", Editor.String "received";
       "protocol", Editor.String "hmac_sha256_v1";
@@ -595,7 +662,7 @@ let test_request () =
   check bool "add_webhook reads inline table identity" true
     (parse {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"in1","fields":{"identity":{"kind":"keeper","keeper":"maker"},"direction":"inbound","output_id":"received","protocol":"masc_v1","secret_name":"k"}}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Add_webhook { webhook_id = "in1"; fields =
-         [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+         [ "identity", Editor.Inline_table [ "kind", Editor.String "keeper"; "keeper", Editor.String "maker" ];
            "direction", Editor.String "inbound"; "output_id", Editor.String "received";
            "protocol", Editor.String "masc_v1"; "secret_name", Editor.String "k" ] } });
   check bool "remove_webhook is read" true
@@ -617,6 +684,8 @@ let test_request () =
       "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
       "an inline table on binding.sources is still rejected", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"identity":{"kind":"installation"}}}}|};
       "a webhook inline table with non-string value", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"identity":{"kind":1}}}}|};
+      "a quoted threshold", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"deliver_when":{"/amount":{"gte":"50000"}}}}}|};
+      "a comparison outside the delivery condition", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"identity":{"kind":{"gte":1}}}}}|};
       "id inside webhook fields", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"id":"b"}}}|};
       "blank webhook_id", {|{"source_text":"t","change":{"kind":"remove_webhook","webhook_id":"  "}}|};
       "set_operator_authority non-bool", {|{"source_text":"t","change":{"kind":"set_operator_authority","operator_authority":"true"}}|};
@@ -649,6 +718,7 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "set_enabled edits root enabled" `Quick test_set_enabled;
   test_case "set_run_id edits root run_id" `Quick test_set_run_id;
   test_case "webhooks are added, replaced and removed" `Quick test_webhooks_are_added_replaced_and_removed;
+  test_case "edited delivery rules keep distinct order keys" `Quick test_edited_order_keys_keep_distinct_events;
   test_case "set_operator_authority edits root operator_authority" `Quick test_set_operator_authority;
   test_case "line endings" `Quick test_line_endings;
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;

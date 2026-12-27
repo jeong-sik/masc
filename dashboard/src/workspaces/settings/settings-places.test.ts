@@ -38,13 +38,13 @@ describe('where a setting is listed', () => {
 
   it('gives each table the workspace named a section of its own', () => {
     expect(placed(
-      category('routing_failover', [field('fusion.enabled'), field('fusion.presets.trio.judge'), field('fusion.presets.duo.judge')]),
-      category('sandbox_infra', [field('exec.ssh.endpoints."build box".host', { kind: 'ssh_pool', id: 'build box' })]),
+      category('sandbox_infra', [
+        field('exec.ssh.endpoints."build box".host', { kind: 'ssh_pool', id: 'build box' }),
+        field('exec.ssh.endpoints.review.host', { kind: 'ssh_pool', id: 'review' }),
+      ]),
     )).toEqual([
-      ['answers', '패널 심의', true, ['fusion.enabled']],
-      ['answers', '패널 심의 · trio', true, ['fusion.presets.trio.judge']],
-      ['answers', '패널 심의 · duo', true, ['fusion.presets.duo.judge']],
       ['sandbox', `${titleOf('sandbox', 'ssh')} · build box`, true, ['exec.ssh.endpoints."build box".host']],
+      ['sandbox', `${titleOf('sandbox', 'ssh')} · review`, true, ['exec.ssh.endpoints.review.host']],
     ])
   })
 
@@ -91,8 +91,26 @@ describe('where a setting is listed', () => {
       .flatMap((page) => page.fields.map((entry) => [entry.label, entry.description]))
     expect(words('ko', 'autonomous.enabled')).toEqual([[...SETTINGS_FIELD_NAMES['autonomous.enabled']!]])
     expect(words('en', 'autonomous.enabled')).toEqual([['Server label', 'Server words']])
-    expect(words('ko', 'fusion.presets.trio.judge')).toEqual([[...SETTINGS_FIELD_NAMES['fusion.presets.*.judge']!]])
-    expect(words('ko', 'fusion.added_later')).toEqual([['Server label', 'Server words']])
+    expect(words('ko', 'autonomous.added_later')).toEqual([['Server label', 'Server words']])
+  })
+
+  it.each(['ko', 'en'] as const)('keeps each approval deadline with its own value, bounds and name in %s', (lang) => {
+    const seconds = (key: string, value: number, max: number | null): ConfigFieldSpec => ({
+      ...field(key), current_value: value, label: key, description: `Server description of ${key}`,
+      kind: { type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: false, max, max_exclusive: false } },
+    })
+    const times = [seconds('approval.wait_sec', 60, 3600), seconds('approval.late_window_sec', 0, null)]
+    const sections = placeSettings([category('turn', times)], lang)
+      .flatMap(page => page.sections).filter(section => section.fields.length > 0)
+    expect(sections).toHaveLength(1)
+    expect(sections[0]!.id).toBe('approval')
+    const fields = sections[0]!.fields
+    expect(fields).toHaveLength(times.length)
+    for (const time of times) {
+      const { full_key, current_value, kind } = time
+      const [label, description] = lang === 'ko' ? SETTINGS_FIELD_NAMES[full_key]! : [time.label, time.description]
+      expect(fields).toContainEqual(expect.objectContaining({ full_key, current_value, kind, label, description }))
+    }
   })
 
   it('gives no two settings one Korean name', () => {

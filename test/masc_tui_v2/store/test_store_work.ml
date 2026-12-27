@@ -7,7 +7,7 @@ open Test_store_fixture
 let test_selected_task_uses_filtered_row_order () =
   let row id title status goal_link : Wire_tasks.task =
     { id; title; status; goal_link; description = None; priority = 1;
-      created_at = None; updated_at = None;
+      contract = None; created_at = None; updated_at = None;
       unanswered_rejection = None } in
   let rows = Wire_tasks.[
     row "FIRST" "작업 011" Todo Unlinked;
@@ -74,6 +74,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       priority = 1;
       status;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -404,17 +405,125 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   Alcotest.(check int) "Tab keeps Knowledge_memory diff_scroll_offset clamped (0)"
     0 m_km_tab.knowledge.diff_scroll_offset
 
+let check_task_creation ~workspace m_tasks =
+  let edit event m = fst (Update.step ~now:t0 m event) in
+  let paste text = edit (Msg.Paste_text text) in
+  let tab = edit (Msg.Key_event (key Keymap.Input.Tab)) in
+  let backspace = edit (Msg.Key_event (key Keymap.Input.Backspace)) in
+  let submit m = Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) in
+  let refused m =
+    let next, posts = submit m in
+    match next.inline_modal, posts with
+    | Some { submitting = false; error = Some _; _ }, [] -> next
+    | _ -> Alcotest.fail "Invalid task input must stay editable without a write"
+  in
+  let title = "로그인 확인" in
+  let json =
+    Alcotest.testable (fun fmt value -> Yojson.Safe.pretty_print fmt value) Yojson.Safe.equal
+  in
+  let check_creation ~priority extra m =
+    let open Yojson.Safe.Util in
+    match submit m with
+    | _, [ Cmd.Http_post { req; _ } ] ->
+        let params = member "params" (Cmd.post_request_body req) in
+        Alcotest.(check string) "Task creation tool" "masc_add_task"
+          (member "name" params |> to_string);
+        let expected =
+          `Assoc
+            ([ "title", `String title; "priority", `Int priority ] @ extra
+             @ [ "expected_workspace", Wire_common.encode_expected_workspace workspace ])
+        in
+        Alcotest.check json "Task creation arguments" expected (member "arguments" params)
+    | _ -> Alcotest.fail "Submitting a task must issue exactly one write"
+  in
+  let opened = edit (Msg.Key_event (char_key "n")) m_tasks in
+  (match opened.nav.overlay with
+  | Some (Nav.Inline_action Nav.Task_create_form) -> ()
+  | _ -> Alcotest.fail "[n] on Work_tasks must open Task_create_form");
+  let titled = opened |> paste "   " |> refused |> paste title in
+  check_creation ~priority:3 [] titled;
+  let criteria =
+    titled |> tab |> backspace |> paste "9" |> refused |> backspace |> paste "1"
+    |> tab |> paste "g-1" |> tab |> paste "로그인 흐름 점검" |> tab
+  in
+  let detailed extra =
+    check_creation ~priority:1
+      ([ "description", `String "로그인 흐름 점검"; "goal_id", `String "g-1" ] @ extra)
+  in
+  detailed [] (criteria |> paste "  \n\u{3000} \u{a0}" |> tab |> paste "\n \u{feff}");
+  let conditions =
+    criteria |> paste "\u{3000} 로그인, 로그아웃 성공 \u{a0}"
+    |> edit (Msg.Key_event (key ~shift:true Keymap.Input.Enter))
+    |> paste "  다시 로그인 성공  " |> tab
+  in
+  let evidence m =
+    m |> paste "  성공, 실패 기록"
+    |> edit (Msg.Key_event (char_key ~ctrl:true "j"))
+    |> paste "  화면 캡처 \n  \n  요청 ID  "
+  in
+  let completion =
+    "completion_contract", `List [ `String "로그인, 로그아웃 성공"; `String "다시 로그인 성공" ]
+  in
+  let proof =
+    "required_evidence", `List [ `String "성공, 실패 기록"; `String "화면 캡처"; `String "요청 ID" ]
+  in
+  detailed [ "contract", `Assoc [ completion ] ] conditions;
+  detailed [ "contract", `Assoc [ proof ] ] (evidence (tab criteria));
+  detailed [ "contract", `Assoc [ completion; proof ] ] (evidence conditions);
+
+  (* Esc can dismiss a pending form. Deliver both answers in the epoch in
+     which they were sent, with a second creation already in flight. *)
+  let send m =
+    match submit m with
+    | next, [ Cmd.Http_post { req = Cmd.Post_task_create { modal_submission_id; _ }; _ } ] ->
+        next, modal_submission_id
+    | _ -> Alcotest.fail "expected one numbered task POST"
+  in
+  let first, first_id = send titled in
+  let second, second_id =
+    first |> edit (Msg.Key_event (key Keymap.Input.Escape))
+    |> edit (Msg.Key_event (char_key "n")) |> paste title
+    |> tab |> tab |> tab |> tab |> tab |> evidence |> send
+  in
+  Alcotest.(check bool) "two independent submissions" true (first_id <> second_id);
+  let reply modal_submission_id result m =
+    let reply = Msg.Reply_task_create { modal_submission_id; result } in
+    edit (Msg.Http_reply { epoch = first.epoch; reply }) m
+  in
+  let accepted = Ok Wire_goals.Accepted in
+  let declined = Ok (Wire_goals.Refused "goal closed") in
+  let unavailable = Error (Msg.Http_error { status = 503; body = "busy"; api_error = None }) in
+  List.iter (fun result ->
+    let late = reply first_id result second in
+    match late.inline_modal with
+    | Some { submitting = true; submission_id; error = None; _ } ->
+        Alcotest.(check int) "late answer leaves the next submission pending" second_id submission_id
+    | _ -> Alcotest.fail "an earlier request changed the new form")
+    [ accepted; declined; unavailable ];
+  List.iter (fun result ->
+    let rejected = second |> reply first_id accepted |> reply second_id result in
+    match rejected.inline_modal with
+    | Some { submitting = false; error = Some _; _ } ->
+        check_creation ~priority:3 [ "contract", `Assoc [ proof ] ] rejected
+    | _ -> Alcotest.fail "the current failure must leave the same evidence ready to retry")
+    [ declined; unavailable ];
+  let saved = second |> reply first_id declined |> reply second_id accepted in
+  Alcotest.(check bool) "the matching success closes the draft" true
+    (Option.is_none saved.inline_modal)
+
 let test_work_and_board_crud_requests_and_guards () =
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
   (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
-  | Ok (Wire_goals.Measure_done_when { condition = "All CRUD wired" }) -> ()
+  | Ok (Goal_measure.Done_when { condition })
+    when String.equal (condition :> string) "All CRUD wired" -> ()
   | _ -> Alcotest.fail "done_when measure parse failed");
   (match Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
-  | Ok (Wire_goals.Measure_count { noun = "files"; total = 14 }) -> ()
+  | Ok (Goal_measure.Count { noun; total })
+    when String.equal (noun :> string) "files" && (total :> int) = 14 -> ()
   | _ -> Alcotest.fail "count measure parse failed");
   (match Wire_goals.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
-  | Ok (Wire_goals.Measure_quantity { unit = "ms"; direction = Wire_goals.At_most; target })
-    when Float.equal target 100.0 -> ()
+  | Ok (Goal_measure.Quantity { unit; direction = Goal_measure.At_most; target })
+    when String.equal (unit :> string) "ms" && Float.equal (target :> float) 100.0 -> ()
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
     (Result.is_error (Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
@@ -450,7 +559,11 @@ let test_work_and_board_crud_requests_and_guards () =
       {
         id = None;
         title = "Ship TUI CRUD";
-        measure = Some (Wire_goals.Measure_done_when { condition = "All routes tested" });
+        measure =
+          Some
+            (Result.get_ok
+               (Wire_goals.parse_goal_measure_input ~kind:"done_when"
+                  ~spec:"All routes tested"));
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
         due_date = None;
@@ -502,6 +615,7 @@ let test_work_and_board_crud_requests_and_guards () =
       priority = 2;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -515,6 +629,7 @@ let test_work_and_board_crud_requests_and_guards () =
       priority = 2;
       status = Wire_tasks.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
       goal_link = Wire_tasks.Linked "g-1";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -548,42 +663,7 @@ let test_work_and_board_crud_requests_and_guards () =
   in
   (* 4. Tasks tab: [n] Create Task, [c] Transition, [g] Link Goalless Task *)
   let m_tasks = { m_base with work = Work_store.set_tab Nav.Work_tasks m_base.work } in
-  let m_tc_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "n")) in
-  (match m_tc_open.nav.overlay with
-  | Some (Nav.Inline_action Nav.Task_create_form) -> ()
-  | _ -> Alcotest.fail "[n] on Work_tasks must open Task_create_form");
-  let m_tc_filled =
-    set_fields
-      [
-        ("task_title", "Add task CRUD");
-        ("task_priority", "1");
-        ("task_goal_id", "g-1");
-        ("task_description", "Wire modal to MCP");
-      ]
-      m_tc_open
-  in
-  let _, tc_cmds =
-    Update.step ~now:t0 m_tc_filled (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Task_create_form emits Post_task_create" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_task_create
-                   {
-                     title = "Add task CRUD";
-                     priority = 1;
-                     goal_id = Some "g-1";
-                     description = Some "Wire modal to MCP";
-                     expected_workspace = Some _;
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten tc_cmds));
+  check_task_creation ~workspace:ws m_tasks;
   (* [c] opens Task_transition_form seeded with 'claim' for Todo; Right cycles to 'start' *)
   let m_tr_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "c")) in
   (match m_tr_open.inline_modal with
@@ -613,7 +693,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten tr_cmds));
+       tr_cmds);
   let reason = "task is already claimed" in
   let refuse task_id =
     let reply = Msg.Reply_mcp_action_refused { modal = Nav.Task_transition_form { task_id }; reason } in
@@ -660,7 +740,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten link_cmds));
+       link_cmds);
   (* [g] on already-linked task refuses locally (constitution goalless-only rule) *)
   let m_tasks_linked, _ =
     Update.step ~now:t0 m_tasks (Msg.Key_event (key Keymap.Input.Down))
@@ -669,7 +749,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_tasks_linked (Msg.Key_event (char_key "g"))
   in
   Alcotest.(check bool) "[g] on already-linked task refuses without modal or POST" true
-    (Option.is_none m_link_refused.nav.overlay && Cmd.flatten link_refused_cmds = []);
+    (Option.is_none m_link_refused.nav.overlay && link_refused_cmds = []);
   (* 5. Goals tab: [n] Create Goal requiring measure+procedure, [e] Edit Goal *)
   let m_goals = { m_base with work = Work_store.set_tab Nav.Work_pipeline m_base.work } in
   let m_gc_open, _ = Update.step ~now:t0 m_goals (Msg.Key_event (char_key "n")) in
@@ -687,7 +767,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_gc_no_proc (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check int) "blank procedure blocks Goal_upsert_form submit" 0
-    (List.length (Cmd.flatten gc_bad_cmds));
+    (List.length gc_bad_cmds);
   let m_gc_ok =
     set_fields
       [
@@ -712,16 +792,16 @@ let test_work_and_board_crud_requests_and_guards () =
                    {
                      id = None;
                      title = "New Goal";
-                     measure = Some (Wire_goals.Measure_count { noun = "PRs"; total = 3 });
+                     measure = Some (Goal_measure.Count { noun; total });
                      procedure = "Verify Stack C PRs";
                      priority = Some 1;
                      _;
                    };
                _;
              } ->
-             true
+             String.equal (noun :> string) "PRs" && (total :> int) = 3
          | _ -> false)
-       (Cmd.flatten gc_cmds));
+       gc_cmds);
   let m_ge_open, _ = Update.step ~now:t0 m_goals (Msg.Key_event (char_key "e")) in
   (match m_ge_open.nav.overlay with
   | Some (Nav.Inline_action (Nav.Goal_upsert_form (Some "g-1"))) -> ()
@@ -738,7 +818,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_goal_upsert { id = Some "g-1"; measure = None; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten ge_cmds));
+       ge_cmds);
   (* submit_for_verification requires non-empty task_notes *)
   let m_tr_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "c")) in
   let m_tr_blank_verif =
@@ -751,7 +831,7 @@ let test_work_and_board_crud_requests_and_guards () =
   in
   Alcotest.(check int)
     "submit_for_verification with blank notes blocked locally (0 POSTs)" 0
-    (List.length (Cmd.flatten tr_blank_cmds));
+    (List.length tr_blank_cmds);
   let m_tr_ok_verif =
     set_fields
       [
@@ -781,7 +861,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten tr_ok_cmds));
+       tr_ok_cmds);
   (* 6. Board & Thread_dive: [R]/[a] Reply, [u] Upvote, [p] Pin toggle, [d] Delete + dive pop *)
   let sample_post : Wire_board.board_post =
     {
@@ -848,7 +928,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_board_vote { post_id = "post-42"; direction = `Up }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten upvote_cmds));
+       upvote_cmds);
   let _, pin_cmds = Update.step ~now:t0 m_board (Msg.Key_event (char_key "p")) in
   Alcotest.(check bool) "[p] on unpinned post emits Post_board_pin(pinned=true)" true
     (List.exists
@@ -857,7 +937,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_board_pin { post_id = "post-42"; pinned = true }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten pin_cmds));
+       pin_cmds);
   let m_board_zoomed =
     { m_board with nav = { m_board.nav with zoomed = true } }
   in
@@ -874,7 +954,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_bdel_wrong (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check int) "wrong board delete confirmation emits no POST" 0
-    (List.length (Cmd.flatten bdel_wrong_cmds));
+    (List.length bdel_wrong_cmds);
   let m_bdel_ok =
     set_fields [ ("confirm_post_delete", "delete") ] m_bdel_open
   in
@@ -887,7 +967,7 @@ let test_work_and_board_crud_requests_and_guards () =
          | Cmd.Http_post { req = Cmd.Post_board_delete { post_id = "post-42"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten bdel_cmds));
+       bdel_cmds);
   check_replaced_board_form ~now:t1
     ~kind:(Nav.Board_delete_post { post_id = "post-42"; title = sample_post.title })
     ~input:"delete" m_bdel_submitting bdel_cmds;
@@ -908,7 +988,7 @@ let test_work_and_board_crud_requests_and_guards () =
        (function
          | Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
          | _ -> false)
-       (Cmd.flatten bdeleted_cmds))
+       bdeleted_cmds)
 
 let test_goal_block () =
   let base = Model.initial ~auth_session:Rbac.worker_session ~cols:150 ~rows:42 () in
@@ -927,7 +1007,7 @@ let test_goal_block () =
   in
   let posts m event =
     let _, cmds = Update.step ~now:t1 m (Msg.Key_event event) in
-    Cmd.flatten cmds
+    cmds
     |> List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
   in
   let check m event expected =
@@ -1083,6 +1163,7 @@ let suites =
               let task id goal_link status : Wire_tasks.task =
                 { id; title = id; description = None; priority = 1; status;
                   goal_link = Wire_tasks.Linked goal_link;
+                  contract = None;
                   created_at = None; updated_at = None;
                   unanswered_rejection = None }
               in
@@ -1130,7 +1211,7 @@ let suites =
                   List.find_map (function
                     | Cmd.Http_get { req = Cmd.Get_verifications { view; generation; _ }; _ } ->
                         Some (view, generation)
-                    | _ -> None) (Cmd.flatten commands)
+                    | _ -> None) commands
                 in
                 match receipt with
                 | Some receipt -> next, receipt
@@ -1210,6 +1291,7 @@ let suites =
                     Wire_tasks.InProgress
                       { assignee = "alpha"; started_at = "2026-11-25T10:00:00Z" };
                   goal_link = Wire_tasks.Linked "w3-g1";
+                  contract = None;
                   created_at = Some "2026-11-25T09:00:00Z";
                   updated_at = Some "2026-11-25T10:00:00Z";
                   unanswered_rejection = None;
@@ -1251,7 +1333,6 @@ let suites =
               (* 1. Work_tasks fetches Get_verifications alongside Get_planning *)
               let task_fetches =
                 View_fetches.fetches_for_current_view ~force:true m0
-                |> Cmd.flatten
               in
               Alcotest.(check bool)
                 "Work_tasks fetches Get_verifications for Task detail checklist/diff"

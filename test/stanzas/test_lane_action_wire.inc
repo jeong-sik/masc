@@ -16,7 +16,11 @@
  (action (with-stdout-to %{target} (run %{exe:emit_lane_worker_wire.exe}))))
 
 (rule
- (alias runtest)
+ (alias runtest-lane_action_wire_contract)
  (action
   (diff %{workspace_root}/addons/lane_worker_wire.py
         lane_worker_wire.py)))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-lane_action_wire_contract)))

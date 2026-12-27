@@ -72,7 +72,7 @@ val audio_duration_seconds : audio_file:string -> float option
 
 (** {1 Local playback} *)
 
-val with_voice_output_turn : agent_id:string -> (unit -> 'a) -> 'a
+val with_voice_output_turn : (unit -> 'a) -> 'a
 (** Serialize a speaking turn for transports whose call includes audible output.
     Uses the same distributed playback lock as {!run_local_playback} so a voice
     MCP session and direct TTS do not overlap across processes. *)
@@ -96,7 +96,6 @@ val record_playback : agent_id:string -> message:string -> unit
 
 val run_local_playback :
   ?on_opened:(unit -> unit) ->
-  sw:Eio.Switch.t ->
   agent_id:string ->
   message:string ->
   audio_file:string ->

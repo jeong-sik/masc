@@ -429,6 +429,10 @@ val call_error_to_string : call_error -> string
 
 type call_projection = private
   { tool_result : Agent_core.Types.tool_result
+  ; whole_text : string
+      (** All the text of the result. Where the result is stored, [tool_result] has
+          only its beginning and a marker. The text that the service addressed to the
+          assistant alone is in it. *)
   ; model_artifact : Tool_output.artifact_ref option
       (** Complete model-visible result, already durable. [None] means the
           result is inline. Private received envelopes never enter this field. *)

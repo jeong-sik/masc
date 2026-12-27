@@ -1035,12 +1035,50 @@ let test_cross_patch_union_save_scan_and_engine () =
 let goal_ref id rev : Patchbay_first_class.payload_ref =
   { kind = Patchbay_first_class.Goal_ref; id; revision_digest = rev }
 
-let first_class_patch_toml ~operator_authority =
+let first_class_patch_toml ~operator_authority ~recipient =
   Printf.sprintf
     {|
 [patch]
 name = "Done task to fusion, goal to group"
 operator_authority = %b
+
+[[utilities]]
+id = "question"
+kind = "fusion_input"
+preset = "joj"
+
+[[utilities]]
+id = "speaker"
+kind = "fusion_panel"
+preset = "joj"
+seat = "expert"
+instructions = "Answer the question."
+
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = "joj"
+instructions = "Assess the answer."
+
+[[utilities]]
+id = "answer"
+kind = "fusion_output"
+preset = "joj"
+
+[[cables]]
+id = "ask"
+from = "utility:question.out.fire"
+to = "utility:speaker.in.trigger"
+
+[[cables]]
+id = "assess"
+from = "utility:speaker.out.fire"
+to = "utility:judge.in.trigger"
+
+[[cables]]
+id = "reply"
+from = "utility:judge.out.fire"
+to = "utility:answer.in.trigger"
 
 [[cables]]
 id = "done-deliberate"
@@ -1057,31 +1095,31 @@ wake = "now"
 exclude_actor = false
 
 [[cables]]
-id = "settled-group"
+id = "settled"
 from = "fusion:joj.out.settled"
-to = "group:reviewers.in.dispatch_one"
-wake = "now"
-exclude_actor = false
+to = %S
+
+[[cables]]
+id = "degraded"
+from = "fusion:joj.out.degraded"
+to = %S
 |}
-    operator_authority
+    operator_authority recipient recipient
 
 let test_first_class_modules_parse_and_route () =
   let reviewers = must_id "reviewers" in
+  let recipient = "group:reviewers.in.dispatch_one" in
   let patch =
     must_parse_patch ~id:"task-fusion"
-      (first_class_patch_toml ~operator_authority:true)
+      (first_class_patch_toml ~recipient ~operator_authority:true)
   in
-  Alcotest.(check int) "3 cables parsed" 3 (List.length patch.cables);
   Alcotest.(check bool)
     "in.deliberate needs operator authority" true
     (Patchbay_toml.needs_operator_authority patch);
-  let rendered = Patchbay_toml.to_toml_string patch in
-  Alcotest.(check string)
-    "canonical toml stable" rendered
-    (Patchbay_toml.to_toml_string (must_parse_patch ~id:"task-fusion" rendered));
+  let patch = must_parse_patch ~id:patch.id (Patchbay_toml.to_toml_string patch) in
   (match
      Patchbay_toml.parse_toml ~id:"task-fusion"
-       (first_class_patch_toml ~operator_authority:false)
+       (first_class_patch_toml ~recipient ~operator_authority:false)
    with
   | Error (Patchbay_toml.Invalid_schema _) -> ()
   | Error other ->
@@ -1113,7 +1151,7 @@ let test_first_class_modules_parse_and_route () =
             {
               patch_id;
               authority = Patchbay_engine.Operator_declared;
-              preset;
+              wiring;
               subject_key;
               envelope = _;
               cable_id;
@@ -1121,7 +1159,7 @@ let test_first_class_modules_parse_and_route () =
             } ->
             Some
               ( patch_id,
-                Patchbay_first_class.slug_to_string preset,
+                Patchbay_first_class.slug_to_string (Patchbay_fusion_wiring.preset wiring),
                 subject_key,
                 cable_id )
         | Patchbay_engine.Wake_keeper _
@@ -1193,6 +1231,42 @@ let test_first_class_modules_parse_and_route () =
   Alcotest.(check int)
     "verifying fires out.verifying into the group" 1
     (List.length (woke_keepers fx3))
+
+let test_panel_ends_stay_in_their_patch () =
+  let module E = Patchbay_engine in
+  let module P = Patchbay_producer in
+  let patch id recipient =
+    must_parse_patch ~id (first_class_patch_toml ~operator_authority:true ~recipient)
+  in
+  let first = patch "first" "keeper:alpha.in.inbox" in
+  let second = patch "second" "keeper:beta.in.inbox" in
+  let patches = [ first; second ] in
+  let recipients ?(patches = patches) (route : E.step) envelope =
+    route ~patches ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens) envelope
+    |> woke_keepers
+  in
+  let from_first = E.step_panel_end ~patch_id:first.id in
+  List.iter
+    (fun ending ->
+      let envelope =
+        P.envelope
+          (P.Fusion_finished
+             { event_id = "event"; preset = must_id "joj"; subject_key = "task-9";
+               ending; run_id = "run"; evidence_digest = "revision" })
+      in
+      let check = Alcotest.(check (list string)) in
+      check "a panel result has no workspace-wide route" [] (recipients E.step_trigger envelope);
+      check "only the originating patch" [ "alpha" ] (recipients from_first envelope);
+      check "the other panel has its own listener" [ "beta" ]
+        (recipients (E.step_panel_end ~patch_id:second.id) envelope);
+      check "a removed patch has no listener" []
+        (recipients ~patches:[ second ] from_first envelope);
+      check "a disabled patch has no listener" []
+        (recipients ~patches:[ { first with enabled = false }; second ] from_first envelope);
+      check "ambiguous patch ids do not route" []
+        (recipients ~patches:[ first; { second with id = first.id } ] from_first envelope))
+    P.[ Settled; Degraded ]
 
 (* A cable delivers every event it matches. Two events for the same subject
    and revision differ only in their event id, and each wakes the Keeper. *)
@@ -1669,6 +1743,8 @@ let suites =
       ; Alcotest.test_case
             "first-class modules: TOML, fusion deliberate, goal port"
             `Quick test_first_class_modules_parse_and_route
+      ; Alcotest.test_case "each patch hears its own panel's result"
+            `Quick test_panel_ends_stay_in_their_patch
       ; Alcotest.test_case
             "heard_at address sets, verdict producer, and (keeper, event_id) wake merge"
             `Quick test_heard_at_address_sets_and_wake_deduplication

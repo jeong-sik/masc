@@ -1,5 +1,11 @@
 (* See the interface. *)
 
+(* Both the stored TOML and the structured view carry seat instructions.
+   A panel in a disabled draft needs the same visibility as a live one. *)
+let can_read ~access (doc : Patchbay_toml.patch_doc) =
+  Lane_addon_visibility.can_read access Operator_only
+  || List.is_empty (Patchbay_fusion_wiring.presets ~utilities:doc.utilities)
+
 let writer (caller : Auth_gate.authenticated) : Patchbay_toml.caller =
   match caller.Auth_gate.principal with
   | Authz_types.Principal.Service _ -> Patchbay_toml.Service

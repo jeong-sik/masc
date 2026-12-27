@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inJack, moduleAddrKey, outJack, parseModuleAddr } from './patchbay-address'
+import { inJack, moduleAddrKey, outJack, parseModuleAddr } from '../../lib/patchbay-address'
 import {
   buildFlowSummaryChips,
   bringsOwnerMentions,
@@ -17,7 +17,7 @@ import {
   shortJackLabel,
   wakeOptionsFor,
   type PatchbayCable,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { traceCablePulse } from './patchbay-signal-flow'
 
 // A channel message opens the Keeper's turn, whose answer returns to that conversation.

@@ -201,11 +201,12 @@ workspace 에 shim 이 있는데 빌드한 서버(`main_eio.exe`)에서 소스 �
 ```bash
 shim_dir="${base_path:?set it to the --base-path the server runs with}/.masc/microvm/shim"
 
-# 서버와 같은 태그의 자산을 받는다
-gh release download vX.Y.Z -R jeong-sik/masc -p masc-exec-shim-linux-arm64 -p SHA256SUMS -D /tmp/shim
+# 서버와 같은 태그의 자산을 홈 폴더에 받는다. 임시 폴더(/tmp)에는 Keeper 의 명령도 쓸 수 있다.
+# --clobber 는 지난번에 받은 파일을 덮어쓴다. 없으면 받지 않고, 아래 줄이 옛 shim 을 깐다
+gh release download vX.Y.Z -R jeong-sik/masc -p masc-exec-shim-linux-arm64 -p SHA256SUMS -D ~/masc-shim --clobber
 mkdir -p "$shim_dir"
-install -m 755 /tmp/shim/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
-grep ' masc-exec-shim-linux-arm64$' /tmp/shim/SHA256SUMS > "$shim_dir/masc-exec-shim.sha256"
+install -m 755 ~/masc-shim/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
+grep ' masc-exec-shim-linux-arm64$' ~/masc-shim/SHA256SUMS > "$shim_dir/masc-exec-shim.sha256"
 ```
 
 Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서는 서버가

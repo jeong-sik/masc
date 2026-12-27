@@ -395,9 +395,8 @@ let test_opened_clip_survives_an_exception () =
   Eio_main.run @@ fun env ->
   Process_eio.init ~cwd_default:(Eio.Stdenv.cwd env)
     ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
-  Eio.Switch.run @@ fun sw ->
   let handoff ~on_opened =
-    match Voice_bridge_core.run_local_playback ~on_opened ~sw ~agent_id:"speaker"
+    match Voice_bridge_core.run_local_playback ~on_opened ~agent_id:"speaker"
             ~message:"handed off" ~audio_file () with
     | `Opened _ -> raise Exit
     | _ -> Alcotest.fail "expected the test opener to accept the clip"
@@ -551,8 +550,7 @@ printf '200\naudio/mpeg'
       cancel_partial "probe" (fun () ->
         ignore (Voice_bridge.probe_tts ~account_request ~message:"cancel probe" ()));
       let say message =
-        Eio.Switch.run @@ fun sw ->
-        Voice_bridge.agent_speak ~sw ~clock ~net:(Eio.Stdenv.net env) ~account_request
+        Voice_bridge.agent_speak ~clock ~account_request
           ~agent_id:"speaker" ~message ()
       in
       cancel_partial "speak" (fun () -> ignore (say "cancel speak"));

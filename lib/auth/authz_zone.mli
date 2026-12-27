@@ -409,18 +409,22 @@ val install
       intent that the commit gives up, published before the abort is
       written when the state does not hold it yet. A commit that publishes
       such a block and then appends its own record publishes [Held] and
-      then [Recorded]. *)
+      then [Recorded].
+    - [Stopped uncertain]: no state. A commit failed or raised, and {!read}
+      trusts the zone no longer, for [uncertain]. Every later commit that fails
+      so says it again. *)
 type publication =
   | Recorded of Authz_record.Kind.t
   | Held
+  | Stopped of uncertain
 
 (** [subscribe heard] calls [heard] after each state that a zone of this
     process publishes, the zone of {!install} included, in the order of the
     publications. It returns the removal of this subscription.
 
-    [heard] runs on the writer inside both zones, so it must not block or
-    suspend: it keeps what it heard and lets another fiber act on it. An
-    exception from it is written to the log of the server, and the commit
-    goes on. A cancellation and a fatal error are raised again, as from any
-    other step of the commit. *)
+    [heard] runs on the writer, inside both zones except for [Stopped], so it
+    must not block or suspend: it keeps what it heard and lets another fiber act
+    on it. An exception from it is written to the log of the server, and the
+    commit goes on. A cancellation and a fatal error are raised again, as from
+    any other step of the commit. *)
 val subscribe : (publication -> unit) -> unit -> unit

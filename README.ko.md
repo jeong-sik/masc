@@ -195,13 +195,13 @@ Keeper 실행에는 모델 연결과 지원 샌드박스가 필요합니다. 자
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh
 ```
 
 설치 스크립트는 `SHA256SUMS`를 검증한 뒤 설정 마법사를 실행합니다. 설치 디렉터리(기본
 `~/.local/bin`)를 `PATH`에 추가하세요. 실행 전 내용을 확인하려면 다운로드만 먼저 수행해
-`/tmp/masc-install.sh`를 읽어 본 뒤 실행합니다.
+`~/masc-install.sh`를 읽어 본 뒤 실행합니다.
 
 ### 첫 Keeper 만나기
 
@@ -288,8 +288,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 "$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
 ```
 
-작업 트리의 편집 내용과 섞이지 않게 특정 커밋만 빌드해 설치하려면 `--from` 옵션을 씁니다
-(별도 detached worktree `.worktrees/deploy`에서 빌드합니다).
+기본 작업 폴더의 `main`에 변경이 없으면 설치를 시작할 때의 커밋을
+`.worktrees/deploy`에서 빌드합니다. 그 사이에 `main`을 갱신해도 빌드에는 반영되지 않습니다.
+다른 브랜치나 수정 중인 폴더에서는 그 폴더의 파일을 그대로 빌드합니다.
+설치할 커밋을 직접 고를 때는 `--from`을 씁니다.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main
@@ -340,8 +342,11 @@ masc mcp-config --client env             # 그 외 클라이언트용 셸 export
 ```
 
 발급한 PAT는 `.masc/auth/local-operator.pat`(권한 `0600`)에 저장되며, 클라이언트 설정 파일은
-직접 수정하지 않습니다. `--expiring`(24시간)이나 `--expiry-hours N`을 지정하지 않으면
-만료되지 않으며, 이전 토큰은 대시보드 **계정 → 액세스 토큰**에서 언제든 폐기할 수 있습니다.
+직접 수정하지 않습니다. PAT는 90일 뒤에 만료됩니다. `--expiring`(24시간), `--expiry-hours N`,
+`--no-expiry`로 기간을 바꿀 수 있습니다. 실행할 때마다 새 PAT가 나오고 이전 PAT도 계속 쓸 수
+있습니다. `--replace`를 붙이면 이름이 같은 이전 PAT를 폐기합니다. `masc auth pat list`와
+`masc auth pat revoke PAT_ID`, 또는 대시보드 **계정 → 액세스 토큰**에서 언제든 확인하고 폐기할
+수 있습니다.
 
 <details>
 <summary>Claude Code 설정과 연결 확인</summary>

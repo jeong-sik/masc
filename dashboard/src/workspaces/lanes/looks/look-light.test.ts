@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Thing } from './look'
+import type { Thing } from '../../../flow-views/look'
 import { createPointerLight } from './look-light'
 
 const A: Thing = { kind: 'keeper', id: 'a' }

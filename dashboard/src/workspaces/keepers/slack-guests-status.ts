@@ -1,4 +1,4 @@
-import { refusedReasonLabel } from '../lanes/patchbay-refused-reason'
+import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import type { SlackGuestPath, SlackGuests } from './slack-guests-wire'
 
 export interface SlackGuestStatus {

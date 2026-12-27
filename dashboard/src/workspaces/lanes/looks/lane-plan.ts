@@ -6,18 +6,21 @@
  * answer.
  */
 
-import { moduleAddrKey } from '../patchbay-address'
+import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
-  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseInJack, parseOutJack, wakeOptionsFor,
+  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
 import { eventLabel } from './event-name'
 import { receiverOf, senderOf } from './jack-ends'
-import { deliveredOver, flowEvents, moduleTitle, offerBySender, offerEvents, sendersOf } from './lane-events'
-import { ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, wakeLabel, type LaneFacts } from './lane-line'
+import { deliveredOver, flowEvents, moduleTitle, mostDeliveredFirst, offerBySender, offerEvents, sendersOf } from './lane-events'
+import {
+  ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, refusalWords, sameDelivery, wakeLabel,
+  type DeliverySettings, type LaneFacts, type LineRefusal,
+} from './lane-line'
 import type { MoveQuestion } from './lane-moves'
-import type { LineStart } from './look'
+import type { LineStart } from '../../../flow-views/look'
 
 export type AnswerKey = 'event' | 'flow' | 'manner' | 'lines'
 export type Answers = Partial<Readonly<Record<AnswerKey, readonly string[]>>>
@@ -27,6 +30,8 @@ type Option = MoveQuestion['options'][number]
 export interface PlanAsk {
   readonly kind: 'ask'
   readonly key: AnswerKey
+  /** Earlier choices, including an event selected because it was the only one available. */
+  readonly answers: Answers
   readonly text: string
   readonly confirm: MoveQuestion['confirm']
   readonly options: readonly Option[]
@@ -55,18 +60,21 @@ export const CHANGED_ELSEWHERE = '다른 곳에서 바뀌었습니다.'
 const no = (words: string): PlanNo => ({ kind: 'no', words })
 
 /** The one option there is, the answer that was given, or the question. */
-function choose(answers: Answers, ask: Omit<PlanAsk, 'kind' | 'confirm'>): { readonly kind: 'chosen'; readonly id: string } | PlanAsk | PlanNo {
+function choose(answers: Answers, ask: Omit<PlanAsk, 'kind' | 'confirm' | 'answers'>): { readonly kind: 'chosen'; readonly id: string } | PlanAsk | PlanNo {
   const given = answers[ask.key]?.[0]
   if (given !== undefined) return ask.options.some((option) => option.id === given) ? { kind: 'chosen', id: given } : no(CHANGED_ELSEWHERE)
   const [first, second] = ask.options
-  return first !== undefined && second === undefined ? { kind: 'chosen', id: first.id } : { ...ask, kind: 'ask', confirm: null }
+  return first !== undefined && second === undefined ? { kind: 'chosen', id: first.id } : { ...ask, kind: 'ask', confirm: null, answers }
 }
 
-function refusedBy(reasons: readonly (string | null)[]): PlanNo {
-  return no(reasons.includes(ALREADY) ? ALREADY : reasons.find((reason) => reason !== null) ?? '보낼 이벤트가 없습니다')
+function refusedBy(reasons: readonly (LineRefusal | null)[]): PlanNo {
+  const chosen = reasons.find(why => why?.kind === 'port' && why.reason === 'duplicate_cable')
+    ?? reasons.find(why => why !== null)
+  return no(chosen == null ? '보낼 이벤트가 없습니다' : refusalWords(chosen))
 }
 
-/** The flow with one more line. The line takes when it wakes, its filter and its gate from the lines beside it. */
+/** A new line inherits an unambiguous delivery rule. A saved choice must
+ * still exist on the same flow and event when the hand answers. */
 function addLine(
   patches: PatchbaySnapshot, flow: PatchbayPatch, isNew: boolean, jack: string, keeper: string, answers: Answers,
 ): Plan {
@@ -74,24 +82,24 @@ function addLine(
   const wakes = wakeOptionsFor(added)
   const beside = flow.cables.filter((cable) => cable.fromJack === jack && cableDelivery(cable)?.kind === 'keeper'
     && wakes.some((wake) => wake.mode === cable.wake))
-  const toKeeper = (cable: PatchbayCable) => parseInJack(cable.toJack)?.target.kind === 'keeper'
-  const manners = new Map<string, PatchbayCable>()
-  // A line to a group passes over the member that caused the event, so a line to a Keeper is the better pattern.
-  for (const cable of [...beside.filter(toKeeper), ...beside.filter((cable) => !toKeeper(cable))]) {
-    const manner = JSON.stringify([cable.wake, cable.whenFilter, cable.gate])
-    if (!manners.has(manner)) manners.set(manner, cable)
+  const manners: { readonly settings: DeliverySettings; readonly option: Option }[] = []
+  for (const cable of beside) {
+    if (manners.some(({ settings }) => sameDelivery(settings, cable))) continue
+    const { wake, whenFilter, excludeActor, gate } = cable
+    const settings = { wake, whenFilter, excludeActor, gate }
+    const id = JSON.stringify([flow.id, jack, settings])
+    manners.push({ settings, option: { id, label: wakeLabel(cable), detail: conditionLabel(patches, cable) } })
   }
   let line = added
-  if (manners.size > 0) {
+  if (manners.length > 0 || answers.manner !== undefined) {
     const chosen = choose(answers, {
       key: 'manner', text: '알리는 방식을 고르세요.', flow: flow.id,
-      options: [...manners].map(([id, cable]) => ({ id, label: wakeLabel(cable), detail: conditionLabel(patches, cable) })),
+      options: manners.map(({ option }) => option),
     })
     if (chosen.kind !== 'chosen') return chosen
-    const pattern = manners.get(chosen.id)
+    const pattern = manners.find(({ option }) => option.id === chosen.id)
     if (pattern === undefined) return no(CHANGED_ELSEWHERE)
-    const { wake, whenFilter, excludeActor, gate } = pattern
-    line = { ...added, wake, whenFilter, excludeActor, gate }
+    line = { ...added, ...pattern.settings }
   }
   const owner = parseOutJack(jack)?.owner
   const sender = owner === undefined ? '' : `${moduleTitle(patches, flow, owner)}의 `
@@ -108,8 +116,8 @@ function connectFlow(facts: LaneFacts, patches: PatchbaySnapshot, id: string, ke
   const flow = patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
-  const events = flowEvents(flow).map((jack) => ({ jack, refused: lineRefusal(facts, patches, flow, flow.cables, jack, keeper) }))
+  if (refused !== null) return no(refusalWords(refused))
+  const events = flowEvents(flow, patches.outJacks).map((jack) => ({ jack, refused: lineRefusal(facts, patches, flow, flow.cables, jack, keeper) }))
   const open = events.filter((event) => event.refused === null)
   if (open.length === 0) return refusedBy(events.map((event) => event.refused))
   const event = choose(answers, {
@@ -121,30 +129,35 @@ function connectFlow(facts: LaneFacts, patches: PatchbaySnapshot, id: string, ke
 
 const FRESH: PatchbayPatch = { ...createEmptyPatch('trigger-flow'), enabled: true }
 
+type SenderPlace =
+  | { readonly kind: 'existing'; readonly flows: readonly PatchbayPatch[] }
+  | { readonly kind: 'new' }
+  | { readonly kind: 'blocked'; readonly refused: LineRefusal | null }
+
 /** The flows that take this event of a sender: those that carry it already, else those that hear the sender, else a new one. */
 function senderPlaces(
   facts: LaneFacts, patches: PatchbaySnapshot, hearing: readonly PatchbayPatch[], jack: string, keeper: string,
-): { readonly flows: readonly PatchbayPatch[]; readonly refused: string | null } {
+): SenderPlace {
   const to = keeperInbox(keeper)
   const refusal = (flow: PatchbayPatch) => flowRefusal(flow) ?? lineRefusal(facts, patches, flow, flow.cables, jack, keeper)
   // A line in a flow that is off, and that the reader may not switch on, brings the Keeper nothing.
   const counts = (flow: PatchbayPatch) => flow.enabled || flowRefusal(flow) === null
   if (hearing.some((flow) => counts(flow) && flow.cables.some((cable) => cable.fromJack === jack && cable.toJack === to))) {
-    return { flows: [], refused: ALREADY }
+    return { kind: 'blocked', refused: ALREADY }
   }
   const carrying = hearing.filter((flow) => flow.cables.some((cable) => cable.fromJack === jack))
   for (const near of [carrying, hearing]) {
     const flows = near.filter((flow) => refusal(flow) === null)
-    if (flows.length > 0) return { flows, refused: null }
+    if (flows.length > 0) return { kind: 'existing', flows }
   }
   const sender = parseOutJack(jack)?.owner.kind
   // A gate, a branch or a walk lives inside its flow.
   if (sender === 'utility' || sender === 'walk') {
     const [nearest] = hearing
-    return { flows: [], refused: nearest === undefined ? null : refusal(nearest) }
+    return { kind: 'blocked', refused: nearest === undefined ? null : refusal(nearest) }
   }
   const refused = lineRefusal(facts, patches, FRESH, FRESH.cables, jack, keeper)
-  return { flows: refused === null ? [FRESH] : [], refused }
+  return refused === null ? { kind: 'new' } : { kind: 'blocked', refused }
 }
 
 function newFlow(facts: LaneFacts, patches: PatchbaySnapshot, jack: string): PatchbayPatch {
@@ -160,8 +173,8 @@ function connectSender(facts: LaneFacts, patches: PatchbaySnapshot, key: string,
   const sender = sendersOf(patches).get(key)
   const events = (sender?.events ?? []).map((jack) =>
     ({ jack, ...senderPlaces(facts, patches, sender?.flows ?? [], jack, keeper) }))
-  const open = events.filter((event) => event.flows.length > 0)
-  if (open.length === 0) return refusedBy(events.map((event) => event.refused))
+  const open = events.filter((event) => event.kind !== 'blocked')
+  if (open.length === 0) return refusedBy(events.flatMap((event) => event.kind === 'blocked' ? [event.refused] : []))
   const event = choose(answers, {
     key: 'event', text: '보낼 이벤트를 고르세요.', flow: null,
     options: offerEvents(patches, null, patches.patches, open.map(({ jack }) => jack)),
@@ -169,11 +182,19 @@ function connectSender(facts: LaneFacts, patches: PatchbaySnapshot, key: string,
   if (event.kind !== 'chosen') return event
   const place = open.find(({ jack }) => jack === event.id)
   if (place === undefined) return no(CHANGED_ELSEWHERE)
-  if (place.flows.some((flow) => flow.revision === undefined)) return addLine(patches, newFlow(facts, patches, event.id), true, event.id, keeper, answers)
-  const chosen = choose(answers, {
+  if (place.kind === 'new') {
+    if (answers.flow !== undefined || answers.manner !== undefined) return no(CHANGED_ELSEWHERE)
+    return addLine(patches, newFlow(facts, patches, event.id), true, event.id, keeper, answers)
+  }
+  const chosen = choose({ ...answers, event: [event.id] }, {
     key: 'flow', text: '이을 흐름을 고르세요.', flow: null,
-    options: [...place.flows].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (deliveredOver(b.cables) ?? 0) - (deliveredOver(a.cables) ?? 0))
-      .map((flow) => ({ id: flow.id, label: flow.name.trim() || flow.id, detail: flow.enabled ? null : '꺼짐' })),
+    options: place.flows.map(flow => ({ flow, delivered: deliveredOver(flow.cables) }))
+      .sort((a, b) => Number(b.flow.enabled) - Number(a.flow.enabled) || mostDeliveredFirst(a.delivered, b.delivered))
+      .map(({ flow }) => {
+        const title = flow.name.trim()
+        const detail = [title ? flow.id : null, flow.enabled ? null : '꺼짐'].filter(Boolean).join(' · ')
+        return { id: flow.id, label: title || flow.id, detail: detail || null }
+      }),
   })
   if (chosen.kind !== 'chosen') return chosen
   const flow = place.flows.find((candidate) => candidate.id === chosen.id)
@@ -195,7 +216,7 @@ const NAMED_EVENTS = 3
 
 /** The events of these lines, each once. The first few by name. */
 function eventsOf(cables: readonly PatchbayCable[]): string {
-  const names = [...new Set(cables.map((cable) => eventLabel(cable.fromJack)))]
+  const names = [...new Set(cables.map(cable => cable.fromJack))].map(eventLabel)
   const rest = names.length - NAMED_EVENTS
   return `${names.slice(0, NAMED_EVENTS).map((name) => `「${name}」`).join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`
 }
@@ -208,7 +229,7 @@ function linesAt(facts: LaneFacts, id: string, end: string):
   const flow = patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
+  if (refused !== null) return no(refusalWords(refused))
   const target = (cable: PatchbayCable) => receiverOf(cable.toJack)
   const lines = flow.cables.filter((cable) => {
     const at = target(cable)
@@ -226,7 +247,7 @@ function pickLines(
 ): PlanAsk | PlanNo | { readonly kind: 'picked'; readonly lines: readonly PatchbayCable[] } {
   if (open.length > 1 && answers.lines === undefined) {
     return {
-      kind: 'ask', key: 'lines', text, confirm, flow: flow.id,
+      kind: 'ask', key: 'lines', text, confirm, flow: flow.id, answers,
       options: offerBySender(patches, flow, open.map((cable) =>
         ({ id: cable.id, jack: cable.fromJack, cables: [cable], detail: wakeLabel(cable) }))),
     }
@@ -239,7 +260,7 @@ function pickLines(
 export function planMove(facts: LaneFacts, id: string, end: string, keeper: string, answers: Answers): Plan {
   const at = linesAt(facts, id, end)
   if (at.kind === 'no') return at
-  if (end === moduleAddrKey({ kind: 'keeper', name: keeper })) return no(ALREADY)
+  if (end === moduleAddrKey({ kind: 'keeper', name: keeper })) return no(refusalWords(ALREADY))
   const { patches, flow } = at
   const lines = at.lines.map((cable) => ({
     cable, refused: lineRefusal(facts, patches, flow, flow.cables.filter((other) => other !== cable), cable.fromJack, keeper),
@@ -287,7 +308,7 @@ export function planSwitch(facts: LaneFacts, id: string, on: boolean): Plan {
   const flow = facts.patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
+  if (refused !== null) return no(refusalWords(refused))
   if (flow.enabled === on) return no(on ? '이미 켜져 있습니다' : '이미 꺼져 있습니다')
   const rules = (flow.outsideText?.length ?? 0) > 0
   if (!on && rules && flow.cables.length === 0) return no('승인 규칙만 있는 흐름은 끄지 않습니다')

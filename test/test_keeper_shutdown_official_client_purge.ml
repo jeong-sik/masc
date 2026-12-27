@@ -33,9 +33,9 @@ max-context = 128000
     assignment
 ;;
 
-let with_base_path f =
+let with_base_path_in_eio f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
   let base_path = Filename.temp_dir "official-client-purge-" "" in
   Config_dir_resolver.reset ();
   Fun.protect
@@ -45,8 +45,10 @@ let with_base_path f =
     (fun () ->
       let config = Workspace.default_config base_path in
       let (_ : string) = Workspace.init config ~agent_name:None in
-      f config base_path)
+      f env config base_path)
 ;;
+
+let with_base_path f = with_base_path_in_eio (fun _env -> f)
 
 let write_runtime_toml base_path text =
   let path =
@@ -358,6 +360,68 @@ let test_purge_that_cannot_release_a_key_keeps_the_entry () =
     (credentials_there base_path "solo-purged")
 ;;
 
+(* A connection that is open does not read its key again, so without this a
+   removed endpoint would take commands until its connection is replaced. *)
+let test_purge_ends_the_connection_its_key_opened () =
+  with_base_path_in_eio @@ fun env config base_path ->
+  Process_eio.init
+    ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / base_path)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  Ssh_stand_in.as_server ~sw @@ fun () ->
+  let oauth_source = Filename.concat base_path "operator-oauth.json" in
+  let account_home = Filename.concat base_path "unused-account" in
+  write_runtime_toml
+    base_path
+    (runtime_toml ~oauth_source ~account_home
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main")
+     ^ private_endpoint_table "solo-purged");
+  write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
+  write_credentials base_path "solo-purged";
+  let pid_path = Filename.concat base_path "ssh.pid" in
+  let answer =
+    Exec_ssh_protocol.render_probe
+      { name = "masc-exec-shim"
+      ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+      ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+      ; release = None
+      ; boot_id = None
+      }
+  in
+  let ssh_bin =
+    Ssh_stand_in.install
+      ~dir:(Filename.concat base_path "ssh")
+      ~on_dial:(Printf.sprintf "echo $$ > %s" (Filename.quote pid_path))
+      ~shim:(Printf.sprintf "#!/bin/sh\necho %s\n" (Filename.quote answer))
+      ()
+  in
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let endpoint =
+    ok (Masc.Keeper_sandbox_ssh.resolve_endpoint_name ~base_path ~name:"solo-purged")
+  in
+  let remote =
+    ok (Masc.Keeper_sandbox_ssh.create ~ssh_bin ~base_path ~keeper_name ~endpoint ())
+  in
+  let (_ : Exec_ssh_protocol.major) =
+    ok (Masc.Keeper_sandbox_remote.For_testing.run_probe remote)
+  in
+  let ssh = int_of_string (String.trim (In_channel.with_open_bin pid_path In_channel.input_all)) in
+  let runs () =
+    match Unix.kill ssh 0 with
+    | () -> true
+    | exception Unix.Unix_error (Unix.ESRCH, _, _) -> false
+  in
+  check bool "the endpoint's connection is open" true (runs ());
+  purge config;
+  check (list string) "the endpoint is gone" [] (declared_endpoint_names base_path);
+  check bool "and its connection with it" false (runs ())
+;;
+
 (* The purge runs in the server, the process that writes the stores and
    keeps their facts in memory. *)
 let () =
@@ -378,6 +442,8 @@ let () =
             test_purge_takes_the_endpoint_only_the_purged_keeper_names
         ; test_case "purge that cannot release a key keeps the entry" `Quick
             test_purge_that_cannot_release_a_key_keeps_the_entry
+        ; test_case "purge ends the connection its key opened" `Quick
+            test_purge_ends_the_connection_its_key_opened
         ] )
     ]
 ;;

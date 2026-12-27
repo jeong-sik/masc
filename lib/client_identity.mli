@@ -44,7 +44,7 @@ val string_of_channel : channel -> string
 
 (** {1 Identity Creation} *)
 
-val generate_uuid : agent_name:string -> string
+val generate_uuid : unit -> string
 (** Generate a canonical UUIDv7. [agent_name] remains display metadata and is
     not encoded in the identifier. Existing persisted identifiers stay
     readable because registry records treat this field as opaque text. *)

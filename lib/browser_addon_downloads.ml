@@ -2,7 +2,7 @@ module B = Browser_lane
 module Requirement = Resource_requirement
 open Result.Syntax
 type descriptor = {snapshot_id:string;root_device:int;root_inode:int;
-  device:int;inode:int;bytes:int;sha256:string}
+  device:int;inode:int;bytes:int;sha256:Agent_core_sha256.t}
 type claim = Snapshot of descriptor | Published of Yojson.Safe.t
 type snapshot = {descriptor:descriptor;source:string;source_stat:Unix.stats;
   parents:(string * Unix.stats) list;mutable source_fd:Unix.file_descr option;
@@ -31,7 +31,8 @@ let integer fields name = match List.assoc_opt name fields with
   | Some (`Int value) when value>=0 -> Ok value | None|Some _ -> Error ("invalid download " ^ name)
 let descriptor_to_json d = `Assoc ["snapshotId",`String d.snapshot_id;
   "rootDevice",`Int d.root_device;"rootInode",`Int d.root_inode;
-  "device",`Int d.device;"inode",`Int d.inode;"bytes",`Int d.bytes;"sha256",`String d.sha256]
+  "device",`Int d.device;"inode",`Int d.inode;"bytes",`Int d.bytes;
+  "sha256",`String (Agent_core_sha256.to_hex d.sha256)]
 let descriptor_of_json json =
   let* fields=Json_decode_fields.object_fields ~context:"download snapshot"
     ~required:["snapshotId";"rootDevice";"rootInode";"device";"inode";"bytes";"sha256"] json in
@@ -39,7 +40,7 @@ let descriptor_of_json json =
   let* root_device=integer fields "rootDevice" in let* root_inode=integer fields "rootInode" in
   let* device=integer fields "device" in let* inode=integer fields "inode" in
   let* bytes=integer fields "bytes" in let* sha256=string fields "sha256" in
-  let* ()=Tool_output.validate_sha256 sha256 |> Result.map_error Tool_output.invalid_sha256_to_string in
+  let* sha256=Agent_core_sha256.of_hex sha256 |> Result.map_error Agent_core_sha256.hex_error_to_string in
   Ok {snapshot_id;root_device;root_inode;device;inode;bytes;sha256}
 let publication receipt =
   let* receipt=Lane_addon_action.canonical receipt in
@@ -49,7 +50,8 @@ let publication receipt =
     | Not_normalized_artifact_ref|Invalid_normalized_artifact_ref _ -> Error "download commit lacks a valid artifact reference" in
   let* args=Json_decode_fields.object_fields ~context:"download receipt arguments" ~required:["sha256"] (List.assoc "arguments" fields) in
   if List.assoc "reader" fields=`String "keeper_artifact_read"
-    && List.assoc "bytes" fields=`Int reference.bytes && List.assoc "sha256" args=`String reference.sha256
+    && List.assoc "bytes" fields=`Int reference.bytes
+    && List.assoc "sha256" args=`String (Agent_core_sha256.to_hex reference.sha256)
   then Ok (receipt,reference) else Error "inconsistent download artifact receipt"
 let claim_to_json = function
   | Snapshot descriptor -> `Assoc ["kind",`String "snapshot";"descriptor",descriptor_to_json descriptor]
@@ -157,7 +159,7 @@ let copy t path id = io (fun () ->
     let result=Fun.protect ~finally:(fun () -> Unix.close output) (fun () ->
       let buffer=Bytes.create Sys.io_buffer_size in
       let rec stream digest bytes = match Unix.read source buffer 0 (Bytes.length buffer) with
-        | 0 -> Agent_core_sha256.(to_hex (get digest)),bytes
+        | 0 -> Agent_core_sha256.get digest,bytes
         | count -> write_all output buffer count;
             stream (Agent_core_sha256.feed_bytes digest ~off:0 ~len:count buffer) (bytes+count) in
       let sha256,bytes=stream Agent_core_sha256.empty 0 in
@@ -247,7 +249,7 @@ let claim t ~id ~actor ~route ~verb = locked t (fun () ->
         | None -> Snapshot grant.snapshot.descriptor))
 let receipt_for snapshot receipt =
   let* receipt,reference=publication receipt in
-  if reference.sha256=snapshot.descriptor.sha256 && reference.bytes=snapshot.descriptor.bytes
+  if Agent_core_sha256.equal reference.sha256 snapshot.descriptor.sha256 && reference.bytes=snapshot.descriptor.bytes
   then Ok receipt else Error "download artifact does not match its original snapshot"
 let commit t ~id ~actor ~route ~verb ~receipt = locked t (fun () ->
   let* grant=find t ~id ~actor ~route ~verb in let* receipt=receipt_for grant.snapshot receipt in
@@ -277,7 +279,7 @@ let original_digest fd bytes =
   let buffer=Bytes.create Sys.io_buffer_size in
   let rec stream remaining digest =
     if remaining=0 then
-      if Unix.read fd buffer 0 1=0 then Ok Agent_core_sha256.(to_hex (get digest))
+      if Unix.read fd buffer 0 1=0 then Ok (Agent_core_sha256.get digest)
       else Error "original completed download has extra bytes"
     else match Unix.read fd buffer 0 (min remaining (Bytes.length buffer)) with
       | 0 -> Error "original completed download was truncated"
@@ -293,7 +295,7 @@ let remove_original t snapshot =
           && before.st_nlink=1 && before.st_size=snapshot.descriptor.bytes && same_file before current
         then Ok () else Error (changed_source_message snapshot current) in
       let* digest=original_digest fd snapshot.descriptor.bytes in
-      let* ()=if digest=snapshot.descriptor.sha256 then Ok ()
+      let* ()=if Agent_core_sha256.equal digest snapshot.descriptor.sha256 then Ok ()
         else Error "original completed download contents changed" in
       let* ()=check t in let* ()=check_parents snapshot.parents in
       let after=Unix.fstat fd and current=Unix.lstat snapshot.source in

@@ -55,6 +55,21 @@ class Additions(unittest.TestCase):
                                        "--stage-additions"]), redirect_stdout(io.StringIO()):
             asyncio.run(self.build.main())
 
+    def test_a_mix_is_made_beside_its_announcement(self):
+        """A Keeper's commands may write in the temporary folder of the system."""
+        intro = self.clips / "announcements" / "new.mp3"
+        folders = []
+
+        def mix(command, **_):
+            output = Path(command[-1])
+            folders.append(output.parent.parent)
+            output.write_bytes(b"mix")
+
+        with patch.object(self.build.subprocess, "run", mix):
+            self.assertEqual(self.build.original_excerpt("ffmpeg", intro, b"song", 9), b"mix")
+            self.assertEqual(self.build.announced_master("ffmpeg", intro, b"song"), b"mix")
+        self.assertEqual(folders, [intro.parent, intro.parent])
+
     def test_append_only_new_audio_to_a_candidate(self):
         self.stage()
         self.assertEqual(self.active.read_bytes(), self.original)

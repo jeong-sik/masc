@@ -18,7 +18,7 @@ import {
   formatTurnLaneLabel,
   formatWaitingSourceLabel,
   groupTranscriptEntries,
-  mergeLatestHistoryPage,
+  mergeHistoryPage,
   parseChatMessageBlocks,
   shouldRenderChatEntry,
   summarizePayloadLine,
@@ -38,6 +38,7 @@ import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
 import type { ChatTranscriptEntry, KeeperActiveTurn, KeeperRosterItem } from './types'
+import { toolApprovalRequested, toolApprovalSettled, toolResultReady, toolStarted } from './chat-live-tools'
 
 describe('owner-scoped turn progress', () => {
   const sample = (ownerKey: string, revision: number, receivedAt: number): ReceivedTurnPreview => ({
@@ -256,37 +257,37 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
   it('matches parallel tool calls cleanly by (toolStreamScope, toolCallBlockIndex) without cross-contamination', () => {
     let list = upsertStreamToolCall(
       undefined,
-      { streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => c,
       () => ({ streamKey: 'occ:0:0', name: 'Read', status: 'running' }),
     )
     list = upsertStreamToolCall(
       list,
-      { streamKey: 'occ:0:1' },
+      'occ:0:1',
       (c) => c,
       () => ({ streamKey: 'occ:0:1', name: 'Grep', status: 'running' }),
     )
     // Args arriving out of order for block 0 without toolCallId must NOT mutate block 1
     list = upsertStreamToolCall(
       list,
-      { streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => ({ ...c, args: '{"path":"a.ml"}' }),
     )
-    expect(findToolCallIndex(list, { streamKey: 'occ:0:0' })).toBe(0)
-    expect(findToolCallIndex(list, { streamKey: 'occ:0:1' })).toBe(1)
+    expect(findToolCallIndex(list, 'occ:0:0')).toBe(0)
+    expect(findToolCallIndex(list, 'occ:0:1')).toBe(1)
     expect(list[0]!.args).toBe('{"path":"a.ml"}')
     expect(list[1]!.args).toBeUndefined()
 
     // Cross-scope collision guard: sequential provider toolCallId `call_0` in stream_scope 1 must NOT overwrite scope 0
     let scoped = upsertStreamToolCall(
       undefined,
-      { toolCallId: 'call_0', streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => c,
       () => ({ id: 'call_0', streamKey: 'occ:0:0', name: 'Read', status: 'completed' }),
     )
     scoped = upsertStreamToolCall(
       scoped,
-      { toolCallId: 'call_0', streamKey: 'occ:1:0' },
+      'occ:1:0',
       (c) => ({ ...c, name: 'Grep', status: 'running' }),
       () => ({ id: 'call_0', streamKey: 'occ:1:0', name: 'Grep', status: 'running' }),
     )
@@ -294,8 +295,7 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     expect(scoped[0]!.name).toBe('Read')
     expect(scoped[1]!.name).toBe('Grep')
 
-    // Without streamKey (approval events), reverse-scan prefers in-flight Round 2 over completed Round 1
-    expect(findToolCallIndex(scoped, { toolCallId: 'call_0' })).toBe(1)
+    expect(findToolCallIndex(scoped, 'occ:2:0')).toBe(-1)
   })
 
   it('formats native tool progress and completion payloads cleanly', () => {
@@ -799,6 +799,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
             metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'toolu_gate' } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
             approval_id: 'approval-1', tool_call_id: 'toolu_gate', tool_call_name: 'Execute',
+            toolStreamScope: 0, toolCallBlockIndex: 0,
             args: '{"command":"make clean"}', question: 'Run make clean?', because: 'gate' } },
           runFinished('cancelled'),
         ]
@@ -828,7 +829,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
   // Not every provider gives a call an id. The server then sends a blank
   // tool_call_id, and the approval id alone says which card an answer is for.
-  it('changes only the card whose approval was answered when the calls have no id', async () => {
+  it.each(['', 'call_0'])('keeps approvals and results separate with shared provider id %s', async toolCallId => {
     const json = (body: unknown) => new Response(JSON.stringify(body), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     })
@@ -849,9 +850,10 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     const send = (...frames: readonly object[]) => {
       reply!.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')))
     }
-    const approvalFor = (approvalId: string, command: string) => ({
+    const approvalFor = (approvalId: string, command: string, scope: number) => ({
       type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
-        approval_id: approvalId, tool_call_id: '', tool_call_name: 'Execute',
+        approval_id: approvalId, tool_call_id: toolCallId, tool_call_name: 'Execute',
+        ...(toolCallId ? { toolStreamScope: scope, toolCallBlockIndex: 0 } : {}),
         args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
     })
 
@@ -870,16 +872,104 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     send(
       runStarted({ operationId: 'op-gate-2', state: 'Running', queuedCount: 0 }),
       turnStarted(),
-      approvalFor('approval-1', 'make clean'),
-      approvalFor('approval-2', 'make deploy'),
+      approvalFor('approval-1', 'make clean', 1),
+      approvalFor('approval-2', 'make deploy', 2),
     )
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'warn'], ['command make deploy', 'warn']]))
 
     send({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
-      approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
+      approval_id: 'approval-1', tool_call_id: toolCallId, outcome: 'approve' } })
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
 
+    send(...['approve_stopped_denied', 'approve'].map(outcome => ({
+      type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+        approval_id: 'approval-1', tool_call_id: toolCallId, outcome },
+    })))
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'bad'], ['command make deploy', 'warn']]))
+    if (toolCallId) {
+      send(
+        { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+          approval_id: 'approval-2', tool_call_id: toolCallId, outcome: 'approve' } },
+        { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: {
+          toolStreamScope: 2, toolCallBlockIndex: 0, toolCallId, executionId: crypto.randomUUID(), isError: false } },
+      )
+      await waitFor(() => expect(cards()).toEqual([['command make clean', 'bad'], ['command make deploy', 'ok']]))
+    }
+
     await act(async () => { send(runFinished()) })
+  })
+})
+
+describe('approval and tool execution', () => {
+  it('binds an earlier execution even after a newer grant with the same provider id', () => {
+    const first = { approvalId: 'first-approval', toolCallId: 'call_0', toolName: 'Edit', streamKey: 'first-round' }
+    const second = { ...first, approvalId: 'second-approval', streamKey: 'second-round' }
+    const original = toolApprovalSettled(toolApprovalRequested([], first), { ...first, outcome: 'approve' })
+    const pending = toolApprovalRequested(original, second)
+    const granted = toolApprovalSettled(pending, { ...second, outcome: 'approve' })
+    const started = toolStarted(granted, first.toolName, first.toolCallId, first.streamKey)
+    expect(started.map(tool => tool.streamKey)).toEqual([first.streamKey, second.streamKey])
+    const finished = toolResultReady(started, {
+      toolCallId: first.toolCallId, streamKey: first.streamKey, executionId: 'first-result', isError: false,
+    })
+    expect(finished[1]).toEqual(granted[1])
+    expect(finished[0]).toMatchObject({
+      approval: { id: first.approvalId }, streamKey: first.streamKey, executionId: 'first-result', status: 'completed',
+    })
+  })
+
+  it('leaves history alone even when a single provider id looks like a match', () => {
+    const row = { id: 'call_0', name: 'Read', status: 'running' } as const
+    const result = { toolCallId: row.id, streamKey: 'occ:1:0', executionId: 'later', isError: false }
+    for (const unscoped of [[row], [row, { ...row }]]) {
+      const finished = toolResultReady(unscoped, result)
+      expect(finished.slice(0, -1)).toEqual(unscoped)
+      expect(finished.at(-1)).toMatchObject({ streamKey: result.streamKey, executionId: 'later' })
+    }
+  })
+
+  it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {
+    const toolCallId = 'call_0'
+    const approvalId = crypto.randomUUID()
+    const ask = { approvalId, toolCallId, toolName: 'Edit', streamKey: 'first' }
+    const pending = toolApprovalRequested(toolStarted([], ask.toolName, toolCallId, 'first'), ask)
+    const grant = toolApprovalSettled(pending, { ...ask, outcome })
+    expect(grant[0]?.status).toBe('awaiting_result')
+    const result = { streamKey: 'first', toolCallId, executionId: crypto.randomUUID(), isError: false }
+    expect(toolResultReady(grant, result)[0]?.status).toBe('completed')
+
+    const second = { ...ask, streamKey: 'second', approvalId: crypto.randomUUID() }
+    const both = toolApprovalRequested(grant, second)
+    const stop = { ...ask, outcome: `${outcome}_stopped_failed` }
+    const stopped = toolApprovalSettled(both, stop)
+    const late = toolApprovalSettled(toolApprovalRequested(stopped, ask), { ...ask, outcome })
+    expect(toolResultReady(late, result).map(t => [t.approval?.id, t.status])).toEqual([
+      [approvalId, 'interrupted'], [second.approvalId, 'awaiting_approval'],
+    ])
+    expect(toolApprovalSettled(toolApprovalSettled(pending, stop), { ...ask, outcome })[0]?.status).toBe('interrupted')
+  })
+
+  it.each(['call_0', undefined])('puts the next execution only on its own approval card with provider id %s', toolCallId => {
+    const first = { approvalId: crypto.randomUUID(), toolName: 'Read', streamKey: 'occ:1:0', toolCallId }
+    const next = { ...first, approvalId: crypto.randomUUID(), streamKey: 'occ:2:0' }
+    const old = toolApprovalSettled(toolApprovalRequested([], first), { ...first, outcome: 'approve' })
+    const approved = toolApprovalSettled(toolApprovalRequested(old, next), { ...next, outcome: 'approve' })
+    const started = toolStarted(approved, next.toolName, next.toolCallId, next.streamKey)
+    const executionId = crypto.randomUUID()
+    const finished = toolResultReady(started, { ...next, executionId, isError: false })
+    expect(finished.map(t => [t.approval?.id, t.executionId, t.status])).toEqual([
+      [first.approvalId, undefined, 'awaiting_result'], [next.approvalId, executionId, 'completed'],
+    ])
+  })
+
+  it('does not attach a result to a question with only a provider id', () => {
+    const question = { approvalId: crypto.randomUUID(), toolName: 'Read', toolCallId: 'call_0' }
+    const open = toolApprovalRequested([], question)
+    const result = { streamKey: 'occ:4:0', toolCallId: question.toolCallId, executionId: crypto.randomUUID() }
+    const rows = toolResultReady(open, result)
+    expect(rows.map(row => [row.approval?.id, row.executionId])).toEqual([
+      [question.approvalId, undefined], [undefined, result.executionId],
+    ])
   })
 })
 
@@ -1032,8 +1122,39 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       decodeHistoryRow({ id: 'm3', role: 'user', content: 'overlap', ts: 100 })!,
       decodeHistoryRow({ id: 'm4', role: 'assistant', content: 'newest', ts: 100 })!,
     ]
-    const merged = mergeLatestHistoryPage([...earlier, optimistic], incoming)
+    const merged = mergeHistoryPage([...earlier, optimistic], incoming)
     expect(merged.map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4', 'asst-op-live'])
+  })
+
+  it('replaces only the question whose operation was read on an earlier page', () => {
+    const question = (operationId: string): ChatTranscriptEntry => ({
+      id: `user-${operationId}`, role: 'user', content: 'Again?', ts: 100, operationId, deliveryState: 'Delivered',
+    })
+    const key = { kind: 'operation', operation_id: 'first' }
+    const asked = decodeHistoryRow({
+      id: 'stored', role: 'user', content: 'Again?', ts: 100,
+      delivery_key: key, transcript_slot: { kind: 'accepted_user' },
+    })!
+    const answer = decodeHistoryRow({
+      id: 'answer', role: 'assistant', content: 'Yes', ts: 100,
+      delivery_key: key, transcript_slot: { kind: 'terminal_result' },
+    })!
+    const streamed: ChatTranscriptEntry = {
+      id: 'local-reply', role: 'assistant', operationId: 'first', content: 'Yes', ts: 100, deliveryState: 'Delivered',
+    }
+    const local = [question('first'), streamed, question('second')]
+    const tail = mergeHistoryPage(local, [answer])
+    expect(tail.map((row) => row.id)).toEqual(['user-first', 'answer', 'user-second'])
+    // The answer may already have arrived on a refresh while we waited for the older page.
+    for (const shown of [local, tail]) {
+      const older = mergeHistoryPage(shown, [asked, answer], { side: 'earlier' })
+      expect(older.map((row) => row.id)).toEqual(['stored', 'answer', 'user-second'])
+    }
+    const live = mergeHistoryPage(local, [asked, answer], {
+      side: 'earlier', streaming: { operationId: 'first', executionId: 'first' },
+    })
+    expect(live.map((row) => row.id)).toEqual(['stored', 'local-reply', 'user-second'])
+    expect(mergeHistoryPage(live, [asked, answer])).toEqual([asked, answer, question('second')])
   })
 
   it('parses real OCaml Observer SSE envelopes (observation.preview + owner_key + turn_complete) strictly scoped to active Keeper', () => {
@@ -1358,7 +1479,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-tui-9' },
       transcript_slot: { kind: 'accepted_user' },
     })!
-    const midTurn = mergeLatestHistoryPage([persistedBefore, observerLive, observerPending], [persistedBefore, acceptedUser])
+    const midTurn = mergeHistoryPage([persistedBefore, observerLive, observerPending], [persistedBefore, acceptedUser])
     expect(midTurn.map((m) => m.id)).toEqual(['m1', 'u-tui-9', 'obs-asst-op-tui-9', 'obs-asst-op-tui-10'])
 
     // Authoritative persisted terminal_result matching replyOperationId replaces observerLive cleanly (zero duplicates)
@@ -1370,7 +1491,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-batch-exec' },
       transcript_slot: { kind: 'terminal_result' },
     })!
-    const settled = mergeLatestHistoryPage(midTurn, [persistedBefore, acceptedUser, persistedReply])
+    const settled = mergeHistoryPage(midTurn, [persistedBefore, acceptedUser, persistedReply])
     expect(settled.map((m) => m.id)).toEqual(['m1', 'u-tui-9', 'a-tui-9', 'obs-asst-op-tui-10'])
 
     // Tool-only / Terminal_effect_settled observer turn (no terminal_result row in history)
@@ -1394,11 +1515,10 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-ext-1' },
       transcript_slot: { kind: 'tool_delivery', ordinal: 0 },
     })!
-    const reconciled = mergeLatestHistoryPage(
+    const reconciled = mergeHistoryPage(
       [persistedBefore, observerToolOnly, observerPending],
       [persistedBefore, persistedToolRow],
-      null,
-      new Set(['op-ext-1']),
+      { reconciledObserverOpIds: new Set(['op-ext-1']) },
     )
     expect(reconciled.map((m) => m.id)).toEqual(['m1', 'tool-ext-1', 'obs-asst-op-tui-10'])
   })
@@ -1424,8 +1544,8 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       transcript_slot: { kind: 'terminal_result' },
       blocks: [{ t: 'image', src: image }],
     })!
-    expect(mergeLatestHistoryPage([live('trace#4')], [waited]).map((m) => m.id)).toEqual(['a-wait'])
-    expect(mergeLatestHistoryPage([live('trace#5')], [waited]).map((m) => m.id)).toEqual(['a-wait', 'live-op-wait'])
+    expect(mergeHistoryPage([live('trace#4')], [waited]).map((m) => m.id)).toEqual(['a-wait'])
+    expect(mergeHistoryPage([live('trace#5')], [waited]).map((m) => m.id)).toEqual(['a-wait', 'live-op-wait'])
     expect(hasSettledOperation([waited], 'op-wait')).toBe(false)
 
     // The request is open while it waits, and the run that goes on writes in the same bubble.
@@ -1453,13 +1573,13 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
     const drawn = () => entries.map((m) => [m.id, m.content])
     const imagesDrawn = () => entries.flatMap((m) => (m.retainedImages ?? []).map((shown) => [m.id, shown.path]))
-    entries = mergeLatestHistoryPage(entries, [waited])
+    entries = mergeHistoryPage(entries, [waited])
     expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', '']])
     expect(imagesDrawn()).toEqual([['a-wait', image]])
     stream.callbacks.onAttemptStarted?.(null)
     stream.callbacks.onTextDelta?.('Here is the image.')
     stream.flushAndCancel()
-    entries = mergeLatestHistoryPage(entries, [waited])
+    entries = mergeHistoryPage(entries, [waited])
     expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', 'Here is the image.']])
   })
 

@@ -31,7 +31,7 @@ related: ["a-turn-that-read-others-text-asks-before-acting-outward", "a-keeper-k
 
 ### 1.1 템플릿은 바이너리에 실린 것만 읽는다
 
-`Patchbay_templates.shipped` 는 바이너리에 묶인 `config/patch-templates/` 만 읽는다(`lib/patchbay_templates.ml:262-263`). 목록은 모듈을 초기화할 때 한 번 만든다(`lib/graphql_patchbay.ml:1355-1365`). 운영자 폴더에서 오는 템플릿은 Fusion 정책이 만드는 것뿐이다. 그 id 가 바이너리 템플릿과 겹치면 거절된다(`lib/graphql_patchbay.ml:2203-2205`). 읽지 못한 템플릿의 거절 문장은 "이 빌드에 없다"고 말한다(`lib/patchbay_templates.ml:287`).
+`Patchbay_templates.shipped`는 바이너리에 묶인 `config/patch-templates/`를 읽는다. 패널 심의 예시도 여기 있다. `Graphql_patch_view`는 모듈을 초기화할 때 목록을 한 번 만든다. 패널을 담은 예시는 운영자에게만 보인다.
 
 템플릿 적용은 서버 쪽에 따로 없다. 대시보드가 목록의 템플릿을 `savePatch` 와 `saveKeeperGroup`(`createOnly`)으로 저장한다(`schema.graphql` `savePatch`·`saveKeeperGroup`, `dashboard/src/workspaces/lanes/patchbay-relay.ts`). 저장된 그룹은 지시문과 함께 Patchbay 를 읽는 모든 계정에 보인다(`lib/graphql_patchbay.ml:2092-2100`).
 
@@ -110,9 +110,9 @@ masc 는 `<config_root>/patch-templates/` 도 읽는다. 모양은 바이너리 
 
 - 읽는 함수는 바이너리 템플릿과 같은 `scan` 이다. 파일 목록과 읽기 함수만 디스크 것으로 준다.
 - 운영자 템플릿은 목록을 낼 때마다 다시 읽는다. 폴더를 고친 뒤 서버를 다시 띄우지 않아도 된다. 이미 만든 그룹과 패치는 바뀌지 않는다(`createOnly`).
-- 운영자 템플릿은 Fusion 템플릿처럼 운영자 권한에만 보인다. 비밀을 숨기려는 것이 아니다. 템플릿을 적용하면 그룹 지시문은 어차피 Patchbay 를 읽는 모든 계정에 보인다(§1.1). 그래서 템플릿과 그룹 지시문에는 비밀을 적지 않는다. 바깥 서비스의 명령, 경로, 토큰은 상자에만 둔다(D2). 운영자에게만 보이는 까닭은 id 다. Fusion 템플릿은 운영자가 아닌 계정에는 계산되지 않는다(`lib/graphql_patchbay.ml:1698-1700`). 운영자 템플릿이 모두에게 보이면, Fusion 과 같은 id 의 운영자 템플릿이 운영자에게는 거절되고 다른 계정에는 보인다. 한 id 가 보는 사람에 따라 두 내용을 가리킨다.
+- 운영자 템플릿은 운영자 권한에만 보인다. 적용한 그룹의 지시문은 Patchbay를 읽는 모든 계정에 보인다(§1.1). 그래서 템플릿과 그룹 지시문에는 비밀을 적지 않는다. 바깥 서비스의 명령, 경로, 토큰은 상자에만 둔다(D2).
 - 이 폴더가 지키는 것은 "공개 저장소에 싣지 않는다" 하나다.
-- id 는 바이너리, Fusion, 운영자 템플릿이 함께 쓴다. 같은 id 가 둘 이상이면 나중 출처를 거절한다(바이너리 → Fusion → 운영자 순). 같은 id 가 두 내용을 가리키면 대시보드가 고르는 템플릿이 목록 순서에 달린다.
+- 바이너리와 운영자 템플릿은 id를 함께 쓴다. 같은 id가 둘이면 운영자 템플릿을 거절한다. 같은 id 가 두 내용을 가리키면 대시보드가 고르는 템플릿이 목록 순서에 달린다.
 - 폴더가 없는 것은 거절이 아니다. 운영자 템플릿이 없을 뿐이다. 폴더나 파일을 읽지 못하면 `refused` 에 보인다. 거절 문장은 출처를 이름으로 말하고("이 빌드에 없다" 대신), 호스트 경로는 지금 거절을 정리하는 함수(`sanitize_refused`)를 거친다.
 
 D1 이 없어도 러너 책상은 선다. 운영자가 패치와 그룹 파일을 손으로 쓰면 된다(§5). D1 은 템플릿 메뉴, 그룹 함께 만들기, 자리 고르기를 되찾는다. D6 과 따로 구현한다.

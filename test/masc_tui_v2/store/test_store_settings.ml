@@ -1518,11 +1518,11 @@ let suites =
                 false (has_rev_get 1 steps);
               Alcotest.(check bool) "a revision from the previous selection is not pending"
                 true (Option.is_none next.knowledge.pending_artifact_revision);
-              (match View_freshness.active_view_ssot_mode waiting with
-              | Model.Synced_snapshot { observed_at; _ } ->
+              (match View_freshness.mode waiting with
+              | View_freshness.Synced_snapshot { observed_at; _ } ->
                   Alcotest.(check bool) "only the list has answered for the new selection"
                     true (Option.equal Clock.Mono.equal (Some t0) observed_at)
-              | Model.Live_sse _ | Model.Snapshot_only _ ->
+              | View_freshness.Live_sse _ | View_freshness.Snapshot_only _ ->
                   Alcotest.fail "expected the artifact list observation");
               let _, cmds_lbrace =
                 Update.step ~now:t1 m_art (Msg.Key_event (char_key "{"))

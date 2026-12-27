@@ -114,19 +114,6 @@ type freshness_state = {
   server_offline : bool;
 }
 
-type view_ssot_mode =
-  | Live_sse of {
-      stream_name : string;
-      freshness : Health.source_freshness;
-      live_count : int;
-      planned_count : int;
-    }
-  | Synced_snapshot of {
-      observer : Health.source_freshness;
-      observed_at : Clock.Mono.t option;
-    }
-  | Snapshot_only of { observed_at : Clock.Mono.t option }
-
 type mismatch_state =
   | Mismatch_none
   | Mismatch_recovering

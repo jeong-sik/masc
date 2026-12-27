@@ -5,7 +5,7 @@ import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
 import { needsQueueSpace } from '../kit/places'
-import { directKeeper, type FlowScene, type SceneKeeper } from '../scene'
+import { directKeeper, turnSeconds, type FlowScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
 import { FIGURE_ROW, LOW_KEY, plugRow } from './cables'
@@ -210,7 +210,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
   }
 
   function time(cap: HTMLElement, { keeper }: Key): void {
-    const seconds = keeper === null || keeper.turnStartedAt === null || keeper.activity !== 'turning' ? null : clock - keeper.turnStartedAt, minutes = seconds === null ? null : Math.floor(seconds / 60)
+    const seconds = keeper === null ? null : turnSeconds(keeper, clock), minutes = seconds === null ? null : Math.floor(seconds / 60)
     const ring = cap.querySelector<HTMLElement>('.ring')
     if (ring !== null && ring.dataset.m !== String(minutes)) { ring.dataset.m = String(minutes); ring.replaceChildren(lamps(minutes)) }
     const words = cap.querySelector<HTMLElement>('.time')

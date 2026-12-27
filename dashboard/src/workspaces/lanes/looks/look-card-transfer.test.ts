@@ -23,7 +23,7 @@ function open() {
     const scene = readScene({
       keepers, turns: 'live', tasks: [], patches: room.read(), asks: [], reader: 'me',
       diskPct: null, tints: new Map(), laying: [], nowSec: NOW, keepersUntil: null,
-      flowsUntil: null, flowAgesHold: true,
+      turnsUntil: null, flowsUntil: null, flowAgesHold: true, askAgesHold: true,
     }, null)
     const current = scene.flows?.[0]
     if (!current) throw new Error('flow missing')

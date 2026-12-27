@@ -3,12 +3,13 @@
 import { useSignal, type ReadonlySignal } from '@preact/signals-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { authSession } from '../../../core/auth'
-import { observerConnected, viewProvenance } from '../../../core/observer'
+import { observerStreamLost } from '../../../core/observer'
 import type { Observed } from '../../../core/resource-cache'
 import { html } from '../../../lib/html'
 import { nowMs1sSignal, useNowMs1sTicker } from '../../../lib/now-signal'
 import { hitlSourceStatus, hostDiskReading, pendingAsks } from '../../../shell/shell-state'
 import { isWaitingUnavailable } from '../../keepers/turn-context'
+import { useKeeperTurnsObservation, useTurnHeldAt } from '../../keepers/turn-elapsed'
 import type { FlowRead } from '../lanes-flows-view'
 import type { PatchbayTransport } from '../../../patchbay/patchbay-relay'
 import { LOOKS, type LookId } from '../../../flow-views/catalogue'
@@ -66,7 +67,7 @@ function useFlowReread(asked: number, answered: number, ask: () => void): () => 
 }
 
 type ReadFacts = Omit<SceneInput, 'laying' | 'tints' | 'nowSec'>
-type Known = Pick<SceneInput, 'keepersUntil' | 'flowsUntil' | 'flowAgesHold'>
+type Known = Pick<SceneInput, 'keepersUntil' | 'turnsUntil' | 'flowsUntil' | 'flowAgesHold' | 'askAgesHold'>
 
 function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlySignal<FlowScene> {
   const latest = useRef({ ...facts, nowSec })
@@ -98,7 +99,7 @@ function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlyS
       at.builtAt = performance.now()
       scene.value = read(scene.peek())
     }, Math.max(0, at.builtAt + SCENE_EVERY_MS - performance.now()))
-  }, [facts.keepers, facts.turns, facts.tasks, facts.patches, facts.asks, facts.diskPct, facts.reader, facts.keepersUntil, facts.flowsUntil, facts.flowAgesHold, halfHour])
+  }, [facts.keepers, facts.turns, facts.tasks, facts.patches, facts.asks, facts.diskPct, facts.reader, facts.keepersUntil, facts.turnsUntil, facts.flowsUntil, facts.flowAgesHold, facts.askAgesHold, halfHour])
   useEffect(() => () => { if (pace.current.timer !== null) clearTimeout(pace.current.timer) }, [])
   // A line that was let go stays where the hand left it, so this one does not wait for its turn.
   useLayoutEffect(() => { if (scene.peek().laying !== laying) scene.value = { ...scene.peek(), laying } }, [scene, laying])
@@ -120,15 +121,18 @@ export function LookRoom(props: LookRoomProps) {
   useNowMs1sTicker()
   const nowSec = Math.floor(nowMs1sSignal.value / 1000)
   // Back on the line, each source says for itself whether it was read again.
-  const cut = viewProvenance.value === 'STREAM_GAP' && !observerConnected.value
+  const cut = observerStreamLost.value
   const flowsCurrent = flowRead.kind === 'value' && flowRead.refreshError === null
   const cutUntil = useUntil(!cut, nowSec, 0)
   const keepersUntil = useUntil(!cut && isCurrent(reads.keepers), nowSec, readAtOf(reads.keepers))
   const flowsUntil = useUntil(!cut && flowsCurrent, nowSec, flowsReadAt)
+  const turn = useKeeperTurnsObservation(reads.turns)
+  const heldAt = useTurnHeldAt(turn?.observedAt ?? 0, turn?.stale === false)
+  const turnsUntil = heldAt === null ? null : heldAt / 1000
   const tasksUntil = useUntil(!cut && isCurrent(reads.tasks), nowSec, readAtOf(reads.tasks))
 
-  // What may have ended by now stands still. A turn that was not read has no beginning, so nothing else has to stop.
-  const now = cutUntil === null ? nowSec : Math.max(cutUntil, readAtOf(reads.keepers), readAtOf(reads.turns), flowsReadAt)
+  // A refresh advances the scene. Each duration is bounded by the observation of its own source.
+  const now = cutUntil === null ? nowSec : Math.max(cutUntil, readAtOf(reads.keepers), turnsUntil ?? 0, flowsReadAt)
   const clock = useSignal(now)
   useLayoutEffect(() => { clock.value = now }, [clock, now])
 
@@ -147,20 +151,24 @@ export function LookRoom(props: LookRoomProps) {
     ...answerTroubles(patches, queue === undefined ? null : queue.reason ?? ''),
   ], nowSec)
 
-  // After a while who works, and for how long something waits, is not what it was when the connection ended.
-  const old = nowSec - now >= HALF_HOUR_SEC
+  // The list and the drawings share turnViewOf. A missing stream freezes elapsed
+  // time, but a roster or flow refresh cannot change the state of a turn.
   const asksRead = askStatus.kind === 'ok' || askRows.length > 0
   const asks = useMemo(
-    () => (asksRead ? askRows.map(({ prompt, ...ask }) => ({ ...ask, promptSummary: prompt, askedAt: old ? null : ask.askedAt })) : null),
-    [asksRead, askRows, old],
+    () => (asksRead ? askRows.map(({ prompt, ...ask }) => ({ ...ask, promptSummary: prompt })) : null),
+    [asksRead, askRows],
   )
-  const known: Known = { keepersUntil, flowsUntil, flowAgesHold: cut ? !old : flowsCurrent }
+  const known: Known = {
+    keepersUntil, turnsUntil, flowsUntil,
+    askAgesHold: !cut && askStatus.kind === 'ok',
+    flowAgesHold: flowsCurrent && (flowsUntil === null || now <= flowsUntil),
+  }
   return html`
     ${line !== null && html`<p className="lk-line" role="status" data-testid="lanes-look-line" title=${line.title || undefined}>${line.text}</p>`}
     ${keepers === null
       // A look counts the Keepers it is given. Before they are read it would say that there are none.
       ? html`<div className="lk-frame" style=${dressOf(LOOKS[props.look])}></div>`
-      : html`<${OpenRoom} ...${props} turns=${old ? 'unseen' : props.turns} keepers=${keepers} asks=${asks} clock=${clock} nowSec=${nowSec} known=${known} />`}
+      : html`<${OpenRoom} ...${props} keepers=${keepers} asks=${asks} clock=${clock} nowSec=${nowSec} known=${known} />`}
   `
 }
 

@@ -17,7 +17,7 @@ const NOW = 1_800_000_000
 const day = Array.from({ length: 48 }, () => 0)
 
 const keeper = (name: string, more: Partial<SceneKeeper> = {}): SceneKeeper => ({
-  name, group: null, activity: 'idle', turnStartedAt: null, doing: null, tool: null, task: null, tail: null,
+  name, group: null, activity: 'idle', turnStartedAt: null, turnUntil: null, doing: null, tool: null, task: null, tail: null,
   backlog: 0, queued: [], scheduled: 0, contextPct: null, turns: day, ...more,
 })
 const flow = (id: string): SceneFlow => {

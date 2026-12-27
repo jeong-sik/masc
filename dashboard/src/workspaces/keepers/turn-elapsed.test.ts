@@ -13,6 +13,13 @@ describe('keeperTurnsObservation', () => {
   it('has no time to show without a value', () => {
     expect(keeperTurnsObservation({ kind: 'loading' })).toBeNull()
   })
+
+  it('retains the turn read while disconnected and resumes only on a current observation', () => {
+    const read = observedValue({}, 1_000, false)
+    expect(keeperTurnsObservation(read, true)).toEqual({ observedAt: 1_000, stale: true })
+    expect(keeperTurnsObservation(observedValue({}, 1_100, true), false)?.stale).toBe(true)
+    expect(keeperTurnsObservation(read, false)?.stale).toBe(false)
+  })
 })
 
 describe('KeeperTurnElapsed', () => {
@@ -44,6 +51,10 @@ describe('KeeperTurnElapsed', () => {
     })
     view.rerender(timer(readAt, false))
     expect(shown()).toBe('25s')
+
+    // A newer snapshot can advance the stopped timer even before reconnection.
+    view.rerender(timer(startedAt + 40_000, false))
+    expect(shown()).toBe('40s')
 
     // The re-read answered and the turn still runs: the clock counts on from now.
     view.rerender(timer(startedAt + 55_000, true))

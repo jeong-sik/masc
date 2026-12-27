@@ -6,7 +6,7 @@ import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { runningCount } from '../../lib/keeper-activity'
-import { activityCount, type FlowScene } from '../scene'
+import { activityCount, turnSeconds, type FlowScene } from '../scene'
 import { fontAt, NAME_SIZES, NAME_SPACE, type Face } from './fonts'
 import { wordsAt } from './letters'
 import { hallHasTitles } from './moons'
@@ -148,9 +148,9 @@ function nameLines(name: string, room: number, sizes: { readonly head: number; r
 
 /** How long the turn runs: in the flame when it is large enough, and else above it. */
 function timeOf(soul: Soul, unix: number, measure: Measure): { readonly inside: boolean; readonly lines: readonly Line[] } | null {
-  const { turnStartedAt } = soul.keeper
-  if (turnStartedAt === null || soul.flame === null) return null
-  const { n, unit } = spanOf(unix - turnStartedAt), { full, w } = soul.flame, large = Math.max(16, Math.min(soul.k * (0.12 + 0.13 * full), 60)), unitOf = (size: number) => Math.max(13, size * 0.56)
+  const duration = turnSeconds(soul.keeper, unix)
+  if (duration === null || soul.flame === null) return null
+  const { n, unit } = spanOf(duration), { full, w } = soul.flame, large = Math.max(16, Math.min(soul.k * (0.12 + 0.13 * full), 60)), unitOf = (size: number) => Math.max(13, size * 0.56)
   const inside = (full > 0.4 || soul.wide) && measure(String(n), fontAt('number')(large)) + measure(unit, fontAt('small')(unitOf(large))) <= w * IN_FLAME
   const size = inside ? large : 17, colour = inside ? INK : '#f3cf9c'
   return { inside, lines: [{ text: String(n), size, face: 'number', colour }, { text: unit, size: unitOf(size), face: 'small', colour }] }

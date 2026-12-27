@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitName, spanOf, type Measure } from '../kit/words'
-import type { FlowScene, SceneKeeper } from '../scene'
+import { turnSeconds, type FlowScene, type SceneKeeper } from '../scene'
 import { heat, shade } from './colours'
 import { upperOf } from './panels'
 import type { Plan, Seat } from './plan'
@@ -128,18 +128,19 @@ export function gaugesIn(layer: HTMLElement, faces: Faces, measure: Measure): Ga
   }
 
   const setNumbers = (seat: Seat, element: HTMLElement, keeper: SceneKeeper) => {
-    const { kind } = seat, works = keeper.activity === 'turning', { backlog, contextPct: context, turnStartedAt } = keeper
+    const { kind } = seat, works = keeper.activity === 'turning', { backlog, contextPct: context } = keeper
+    const lasts = turnSeconds(keeper, clock), span = lasts === null ? null : spanOf(lasts)
     if (kind === 'rest') {
       const own = element.querySelector('.own')
       if (own === null) return
       // One that began to work when the gauges were full works here until the wall is laid out anew.
-      const { n, unit } = spanOf(clock - (turnStartedAt ?? clock)), down = keeper.activity === 'down', state = down ? '멈춤' : works ? turnStartedAt === null ? stateOf(keeper) : `${n}${unit}` : ''
+      const down = keeper.activity === 'down'
+      const state = down ? '멈춤' : works ? span === null ? stateOf(keeper) : `${span.n}${span.unit}` : ''
       put(own, [backlog !== null && backlog > 0 ? `${amount(backlog)}건` : '', state].filter((part) => part !== '').join(' '))
       own.classList.toggle('stop', down)
       return
     }
     if (kind === 'bed') return
-    const lasts = works && turnStartedAt !== null ? clock - turnStartedAt : null, span = lasts === null ? null : spanOf(lasts)
     const tight = seat.h < 44, [low, high] = kind !== 'cell' ? [15, seat.h < 128 ? 19 : 24] : tight ? [13, seat.h < 40 ? 14 : 16] : seat.h < 53 ? [14, 17] : [15, 23]
     const [a, b, c] = element.querySelectorAll('.trio .m'), large = kind !== 'cell', [turn, full] = large ? [a, b] : [b, c]
     if (large && works && backlog === 0) setMeter(turn, 0, '0', '건', low, high)
@@ -149,12 +150,17 @@ export function gaugesIn(layer: HTMLElement, faces: Faces, measure: Measure): Ga
   }
 
   /** The one number of a big Keeper: the work that waits for it, or, when none does, how long its turn runs. */
-  const burdenOf = ({ backlog, turnStartedAt, activity, turns }: SceneKeeper): Burden => {
+  const burdenOf = (keeper: SceneKeeper): Burden => {
+    const { backlog, activity, turns } = keeper
     if (activity !== 'turning' && (backlog ?? 0) === 0) {
       const known = turns?.filter((n) => n !== null) ?? []
       return known.length === 0 ? null : { text: amount(known.reduce((a, b) => a + b, 0)), unit: '턴', share: null }
     }
-    if (turnStartedAt !== null && backlog === 0) { const { n, unit } = spanOf(clock - turnStartedAt); return { text: String(n), unit, share: (clock - turnStartedAt) / FULL_TURN } }
+    const lasts = turnSeconds(keeper, clock)
+    if (lasts !== null && backlog === 0) {
+      const { n, unit } = spanOf(lasts)
+      return { text: String(n), unit, share: lasts / FULL_TURN }
+    }
     return backlog === null ? { text: '?', unit: '건', share: 0 } : { text: amount(backlog), unit: '건', share: loadShare(backlog) }
   }
 

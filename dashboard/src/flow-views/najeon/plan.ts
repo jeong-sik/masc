@@ -3,7 +3,7 @@ import { rect } from '../kit/canvas-words'
 import { withDrawers } from '../kit/drawers'
 import { panelsIn, restIn, type Panel } from '../kit/panels'
 import { routesOf, type Routes } from '../kit/routes'
-import type { FlowScene, SceneKeeper } from '../scene'
+import { turnSeconds, type FlowScene, type SceneKeeper } from '../scene'
 
 export interface Inlay extends Layout {
   readonly routes: Routes
@@ -17,7 +17,7 @@ export interface Inlay extends Layout {
  * base flame, with no extra height attributed to time. */
 export function crown(k: SceneKeeper, unix: number, room: number) {
   if (k.activity !== 'turning') return 0
-  const seconds = k.turnStartedAt === null ? 0 : Math.max(0, unix - k.turnStartedAt)
+  const seconds = turnSeconds(k, unix) ?? 0
   return room * (0.38 + 0.62 * seconds / (seconds + 900))
 }
 

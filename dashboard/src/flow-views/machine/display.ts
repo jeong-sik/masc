@@ -7,7 +7,7 @@ import { hold, whoStays } from '../kit/places'
 import { spanOf, sumOf } from '../kit/words'
 import type { Candle } from '../candle'
 import type { Thing } from '../look'
-import { activityCount, DAY_SLOTS, directKeeper, isGone, onlySource, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { activityCount, DAY_SLOTS, directKeeper, isGone, onlySource, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
 import { drawCreature, drawSmall } from '../kit/pixels/creature'
 import { digitsWide, penAt, wordDots, type Dots, type FontOf } from '../kit/pixels/dots'
 import { KOREAN, clamp, type Rect } from './type'
@@ -94,7 +94,10 @@ export interface Talk {
   readonly candle: (keeper: string) => Candle | null
 }
 
-const waxOf = (k: SceneKeeper | undefined, unix: number): number => k?.turnStartedAt == null ? 1 : 1 - clamp(0, (unix - k.turnStartedAt) / BURNS_SEC, 1)
+function waxOf(k: SceneKeeper | undefined, unix: number): number {
+  const duration = k && turnSeconds(k, unix)
+  return duration == null ? 1 : 1 - clamp(0, duration / BURNS_SEC, 1)
+}
 const two = (n: number): string => String(n).padStart(2, '0')
 
 /** The largest of these sizes in which the words fit, cut with an ellipsis when none does. What stands before and after them is never cut. */
@@ -200,7 +203,11 @@ function flowScreen(dots: Dots, flow: SceneFlow, { tick, candle }: Talk): void {
 const doingOf = (k: SceneKeeper, unix: number, asks: boolean): string => {
   if (asks) return '답을 기다립니다'
   switch (k.activity) {
-    case 'turning': { const { n, unit } = spanOf(unix - (k.turnStartedAt ?? unix)), long = k.turnStartedAt === null ? '일합니다' : `${n}${unit}째`; return [long, k.doing, k.tool].filter((s) => s !== null).join(' ') }
+    case 'turning': {
+      const seconds = turnSeconds(k, unix)
+      const span = seconds === null ? null : spanOf(seconds)
+      return [span === null ? '일합니다' : `${span.n}${span.unit}째`, k.doing, k.tool].filter((s) => s !== null).join(' ')
+    }
     case 'down': return '멈춰 있습니다'
     case 'unobserved': return '상태를 모릅니다'
     case 'idle': case 'resting': return '쉽니다'

@@ -303,8 +303,12 @@ async function checkMixer(page, app, dialog, pick, directory, size) {
   await handle.focus()
   await page.waitForFunction(() => document.querySelector('.ms-gp-editor [data-gp=divider]').hasAttribute('aria-valuenow'))
   const height = Number(await handle.getAttribute('aria-valuenow'))
+  const panelHeight = (await pick('mix').boundingBox()).height
+  const scoreHeight = (await pick('paper').boundingBox()).height
   await handle.press('Shift+ArrowUp')
   assert(Number(await handle.getAttribute('aria-valuenow')) > height)
+  assert((await pick('mix').boundingBox()).height > panelHeight)
+  assert((await pick('paper').boundingBox()).height < scoreHeight)
   await curve('value').fill('32')
   await curve('linear').selectOption('ramp')
   await curve('apply').click()

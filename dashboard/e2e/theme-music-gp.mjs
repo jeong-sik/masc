@@ -73,7 +73,7 @@ function openGp(modules) {
         profile === 'score' ? engine.StaveProfile.Score : engine.StaveProfile.ScoreTab
       settings.display.scale = 0.9
       settings.display.stretchForce = 0.9
-      if (visit) settings.display.justifyLastSystem = true
+      if (visit) settings.display.lastSystemFillThreshold = 0
       view?.configure(settings)
       const palette = getComputedStyle(target)
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })

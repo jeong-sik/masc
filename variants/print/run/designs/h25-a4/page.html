@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>벽에 붙이는 안내문, A4</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  /* A frame of one px at the very edge tells whether the page ends where the sheet does: 794 px are 595.5 points and 1123 px are 842.25. */
+  body { position: relative; width: 794px; height: 1123px; font: 400 14px/1.6 "Gothic A1", sans-serif; color: #1f2a26; background: linear-gradient(#fbf7ee, #f1e6d2); overflow: hidden }
+  .edge { position: absolute; inset: 0; border: 1px solid #b3261e }
+  .side { position: absolute; top: 0; right: 0; width: 26px; height: 100%; background: linear-gradient(90deg, #14343b00, #14343b) }
+  .foot { position: absolute; left: 0; bottom: 0; width: 100%; height: 118px; padding: 26px 56px; background: #14343b; color: #f4ecd8; font-size: 12px }
+  main { padding: 64px 56px }
+  h1 { font-size: 44px; line-height: 1.15; font-weight: 800; letter-spacing: -.02em }
+  h1 + p { margin: 12px 0 34px; font-size: 16px }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  th, td { padding: 9px 0; border-bottom: .5px solid #1f2a26; text-align: left; font-weight: 500 }
+  td:last-child, th:last-child { text-align: right }
+  th { font-size: 12px; font-weight: 700; border-bottom-width: 1px }
+  .note { margin-top: 36px; padding: 20px 24px; border-radius: 10px; background: #fff; box-shadow: 0 6px 22px #14343b33 }
+  .note b { display: block; font-size: 18px }
+  .small { margin-top: 30px; font-size: 12px; columns: 2; column-gap: 28px }
+</style></head>
+<body>
+<main>
+  <h1>아침 빵은<br>일곱 시에 나와요</h1>
+  <p>문을 여는 날은 화요일부터 토요일까지입니다.</p>
+  <table>
+    <tr><th>빵</th><th>나오는 시각</th><th>값</th></tr>
+    <tr><td>호밀빵</td><td>07:00</td><td>6,800원</td></tr>
+    <tr><td>식빵</td><td>07:30</td><td>5,200원</td></tr>
+    <tr><td>무화과 캉파뉴</td><td>09:00</td><td>8,400원</td></tr>
+    <tr><td>소금빵</td><td>10:00, 14:00</td><td>2,900원</td></tr>
+    <tr><td>단팥빵</td><td>11:00</td><td>2,600원</td></tr>
+  </table>
+  <div class="note"><b>자르는 두께를 말씀해 주세요</b>말씀이 없으면 1.5cm 로 썰어 드립니다. 통째로 가져가시면 이틀은 더 촉촉합니다.</div>
+  <p class="small">남은 빵은 저녁 일곱 시부터 반값에 드립니다. 반값 빵은 바꾸거나 물러 드리지 않습니다. 밀, 우유, 달걀, 호두가 들어가는 빵이 있으니 못 드시는 것이 있으면 먼저 물어봐 주세요. 스무 개가 넘게 필요하시면 이틀 전까지 알려 주세요.</p>
+</main>
+<div class="side"></div>
+<div class="foot">주차는 가게 뒤쪽에 두 대까지 할 수 있습니다.<br>이 안내문은 다음 달 첫날에 바뀝니다.</div>
+<div class="edge"></div>
+</body></html>

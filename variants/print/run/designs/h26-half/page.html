@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>반만 보이는 색</title><style>
+body{margin:0;background:#f4efe3;color:#1c2a26;font:500 24px/1.4 "Gothic A1",sans-serif}main{padding:50px;display:grid;grid-template-columns:1fr 1fr;gap:26px}h1{grid-column:1/-1;margin:0;font:400 130px/1.1 "Black Han Sans",sans-serif}
+div{height:170px;padding:14px;box-sizing:border-box}svg{display:block;width:100%;height:170px}
+.alone{opacity:.5;background:linear-gradient(90deg,rgb(230 60 40/.9),rgb(30 90 220/.1))}.round{opacity:.5;background:radial-gradient(circle,rgb(255 120 0/.9),rgb(0 90 160/0) 80%)}
+.letters{opacity:.5;background:linear-gradient(90deg,rgb(230 60 40/.9),rgb(30 90 220/.3));background-clip:text;color:#0000;font:400 90px/1.2 "Black Han Sans",sans-serif}
+.nested{opacity:.6}.nested p{opacity:.6;margin:0;height:100%;background:linear-gradient(90deg,rgb(20 120 60/.9),rgb(200 40 120/.1))}
+</style></head>
+<body><main><h1>반만 보이는 색</h1><div class="alone"></div><div class="round"></div><div class="letters">글자</div><div class="nested"><p></p></div>
+<svg viewBox="0 0 470 170"><defs><linearGradient id="a"><stop stop-color="#e63c28" stop-opacity=".9"/><stop offset="1" stop-color="#1e5adc" stop-opacity=".1"/></linearGradient></defs><rect width="470" height="170" fill="url(#a)" fill-opacity=".5"/></svg>
+<svg viewBox="0 0 470 170"><defs><radialGradient id="b"><stop stop-color="#ff7800" stop-opacity=".9"/><stop offset="1" stop-color="#005aa0" stop-opacity="0"/></radialGradient></defs><rect width="470" height="170" fill="url(#b)" fill-opacity=".5"/></svg>
+<svg viewBox="0 0 470 170"><defs><linearGradient id="c"><stop stop-color="#e63c28"/><stop offset="1" stop-color="#1e5adc"/></linearGradient></defs><rect width="470" height="170" fill="url(#c)" fill-opacity=".5"/></svg>
+<svg viewBox="0 0 470 170"><defs><pattern id="d" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="7" fill="#1d4d4f"/></pattern></defs><rect width="470" height="170" fill="url(#d)" fill-opacity=".5"/></svg>
+<svg viewBox="0 0 470 170"><defs><linearGradient id="e"><stop stop-color="#e63c28" stop-opacity=".9"/><stop offset="1" stop-color="#1e5adc" stop-opacity=".1"/></linearGradient></defs><rect x="10" y="10" width="450" height="150" fill="none" stroke="url(#e)" stroke-width="20" stroke-opacity=".5"/></svg>
+<svg viewBox="0 0 470 170"><defs><linearGradient id="f"><stop stop-color="#e63c28" stop-opacity=".9"/><stop offset="1" stop-color="#1e5adc" stop-opacity=".1"/></linearGradient></defs><rect width="470" height="170" fill="url(#f)" opacity=".5"/></svg></main></body></html>

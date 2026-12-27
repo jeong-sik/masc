@@ -119,7 +119,7 @@ let contents lang (session : Study_session.t) (position : Study_session.position
       [Caption, message]
   | Failed reason -> [Status Theme.Status_critical, Say.resolve lang reason]
   | No_answers ->
-      [Caption, say lang "아직 답한 문제가 없어요." "No answered rounds yet."]
+      [Caption, say lang "켜 둔 퀴즈에 답한 기록이 없어요." "No answers from enabled quizzes yet."]
   | Grades report ->
       let banner =
         match report.measures with

@@ -42,17 +42,21 @@ let resolve_replacement () =
   (match newest with
    | Latest_answer (Some { declaration_id = "other"; _ }) -> ()
    | Latest_answer _ | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "did not find the newest answer");
-  let while_stopped fields =
+  let while_stopped ?(rest = others) fields =
     let newer = Yojson.Safe.Util.to_assoc (ask "course" "s01-ask" "gone" 5) in
     let waiting = `Assoc (("study", `Assoc fields) :: List.remove_assoc "study" newer) in
-    decode Latest (`Assoc ["asks", `List (waiting :: others)]) in
+    decode Latest (`Assoc ["asks", `List (waiting :: rest)]) in
+  let waiting = ["state", `String "waiting_for_worker"] and disabled = ["state", `String "disabled"] in
+  Alcotest.(check bool) "wait for the latest enabled installation during a restart" true
+    (while_stopped waiting = Ok (Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" }));
+  Alcotest.(check bool) "a disabled installation does not hide the latest enabled answer" true
+    (while_stopped disabled = Ok newest);
+  Alcotest.(check bool) "no worker lookup when all the quizzes are disabled" true
+    (while_stopped ~rest:[] disabled = Ok (Latest_answer None));
   List.iter (fun state ->
-      let waiting = ["state", `String state] in
-      Alcotest.(check bool) "the latest answer outranks a live worker's older answer" true
-        (while_stopped waiting = Ok (Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" }));
       Alcotest.(check bool) "a waiting invitation cannot name an old worker" true
-        (Result.is_error (while_stopped (("instance_id", `String "gone") :: waiting))))
-    ["waiting_for_worker"; "disabled"];
+        (Result.is_error (while_stopped (("instance_id", `String "gone") :: state))))
+    [waiting; disabled];
   let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
   Alcotest.(check string) "only the addressed question"
     "/api/v1/lane-addons/asks?declaration_id=course&ask_id=s01-ask" (path query);

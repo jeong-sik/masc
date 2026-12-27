@@ -87,26 +87,23 @@ let rec two_in_one = function
      | Some later -> Some (One_in_css { first; later })
      | None -> two_in_one more)
 
-(* A promise needs names and nothing needs a promise, so a name that a promise
-   lacks is found here, too. *)
+(* A promise changes no picture, so none keeps a page from being drawn. The
+   engine tells of one that it cannot measure. Whoever has to write a name anew
+   can mend such a promise in the same call, so it is told with that name. *)
 let order = function
   | None -> Ok []
   | Some { lines; _ } ->
-    (match List.filter (fun (line : line) -> Option.is_some line.text.wrong) lines with
-     | _ :: _ as wrong -> Error (Cannot_be_read wrong)
-     | [] ->
-       (match Laws.order String.equal lines with
-        | Laws.Ordered keys ->
-          let promises, names = List.partition is_promise lines in
-          let keys_of = List.map (fun (line : line) -> line.key) in
-          (match two_in_one (keys_of names) with
-           | Some flaw -> Error flaw
-           | None ->
-             let promises = keys_of promises in
-             Ok (List.filter (fun key -> not (List.mem key promises)) keys))
-        | Twice key -> Error (Decided_twice key)
-        | Missing (who, what) -> Error (Lacks { who; what })
-        | Circle keys -> Error (Runs_in_a_circle keys)))
+    let names = List.filter (fun line -> not (is_promise line)) lines in
+    let cannot_be_read (line : line) = Option.is_some line.text.wrong in
+    if List.exists cannot_be_read names then Error (Cannot_be_read (List.filter cannot_be_read lines))
+    else match Laws.order String.equal names with
+      | Laws.Ordered keys ->
+        (match two_in_one (List.map (fun (line : line) -> line.key) names) with
+         | Some flaw -> Error flaw
+         | None -> Ok keys)
+      | Twice key -> Error (Decided_twice key)
+      | Missing (who, what) -> Error (Lacks { who; what })
+      | Circle keys -> Error (Runs_in_a_circle keys)
 
 (* -- What mends a flaw. -- *)
 

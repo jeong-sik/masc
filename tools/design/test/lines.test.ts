@@ -19,6 +19,12 @@ test('drop takes a line out, and can be a name of its own', () => {
   assert.ok(change && 'set' in change && change.set.key === 'drop')
 })
 
+test('a promise that nothing can measure is dropped by all that it says, and no other line goes with it', () => {
+  const { lines } = readLines('foundation a\nkeep sizes <= 5\nkeep sizes <= 4 because 넷이면 넉넉하다\nkeep smallest text >= 14px\nkeep contrast(ink, glaze) >= 7')
+  assert.equal(new Set(lines.map(l => l.key)).size, lines.length)
+  assert.deepEqual(lines.map(({ text }) => readChanges(`drop ${text}`, lines)), lines.map(({ key }) => [{ drop: key }]))
+})
+
 test('a line that goes deeper than this program can follow is one wrong line among the others', () => {
   const { lines } = readLines(`foundation a\nspace\n  gap = ${'('.repeat(6000)}1px${')'.repeat(6000)}\n  edge = 2px`)
   assert.deepEqual(lines.map(l => l.wrong === undefined), [false, true])

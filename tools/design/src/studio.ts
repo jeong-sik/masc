@@ -15,7 +15,7 @@ import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
   mergeCustomReport, type Unfetched, type Unheld, withCustomFonts,
 } from './fonts.ts'
-import { type Foundation, type Keep, SCREEN } from './foundation.ts'
+import { type Foundation, type Keep, SCREEN, type Unmeasurable } from './foundation.ts'
 import { nameOf, readFrame } from './frames.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
@@ -74,6 +74,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[]; readonly below: Below | undefined }
   /** What the foundation promises and what every drawing does, with all that was measured. */
   readonly bounds: readonly Bound[]
+  readonly unmeasurable: readonly Unmeasurable[]
   readonly fonts: readonly Font[]
   /** The families that it has the fonts of, in lower case. */
   readonly carried: readonly string[]
@@ -358,6 +359,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, unheld, carried: [...carried],
             between: { measured: glimpsed.map(g => g.frame), left, below: specimen || isMeant ? undefined : below(all.map(s => s.frame), all[0]?.worn.rules.map(r => r.when) ?? []) },
             bounds: [...(job.foundation?.read.promises ?? []).flatMap(promise => hold([promise], values, specimen && !isJudged(promise) ? [] : all)), ...house(all)],
+            unmeasurable: job.foundation?.read.unmeasurable ?? [],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation && !specimen ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],

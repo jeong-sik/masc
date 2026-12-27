@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFoundation } from '../src/foundation.ts'
+import type { Draft } from '../src/protocol.ts'
 import { inParts, onItsSide, written } from '../src/share.ts'
 import { verdictOf } from '../src/verdict.ts'
 import { drawing, start } from './program.ts'
@@ -41,12 +42,28 @@ test('a promise about a size that the browser gives is not kept by a hair too mu
   assert.deepEqual([await kind('radius <= 12px'), await kind('radius = 12px'), await kind('radius <= 12.0004px'), await kind('radius = 12.0004px')], ['broken', 'broken', 'kept', 'kept'])
 })
 
+test('a promise that nothing can measure is told, and the page is drawn and held to the others', drawing, async t => {
+  const { ask, told, hello, draft } = await start(t)
+  await hello()
+  const page = await draft('<p style="color: var(--ink)">글</p>'), vain = ['keep smallest text >= 14px', 'keep sizes <= 2', 'keep contrast(ink, glaze) >= 4.5']
+  const decided = async (ink: string): Promise<Draft> => ({ ...page, order: ['ink'], foundation: await told({ ask: 'read', text: ['foundation a', 'colour', `ink = ${ink}`, 'keep sizes <= 4', ...vain].join('\n') }) })
+  const whole = await decided('#222222'), { bounds, lacking, frames: [shown], page: drawn } = await told({ ask: 'draw', draft: whole, frames: ['390'], brief: '' })
+  assert.deepEqual(bounds.filter(b => b.sort !== 'house').map(b => [b.text, b.readings.length]), [['sizes <= 4', 1]])
+  assert.deepEqual(vain.map(line => lacking.filter(say => say.includes(`"${line}" is`)).length), [1, 1, 1])
+  // Whoever gets the release is not left to think that it was held to them.
+  const { lost } = await told({ ask: 'carry', draft: whole, page: drawn, pictures: [{ frame: '390', picture: shown!.picture }], name: 'one', version: '1.0.0', story: [] })
+  assert.deepEqual(vain.map(line => lost.filter(({ what }) => what === line).length), [1, 1, 1])
+  // Without a name, the picture would be another one.
+  const refused = await Promise.all(['#22', '1px + #222222'].map(async ink => ask({ ask: 'draw', draft: await decided(ink), frames: ['390'], brief: '' })))
+  assert.deepEqual(refused.map(answer => 'no' in answer && answer.no.why), ['unreadable', 'unsettled'])
+})
+
 test('a bound is taken as it is written, or refused where it could not be compared', () => {
   assert.deepEqual([written(4.5), written(12), written(0.05), written(1.125), written(0.0000001)], [[45, 10], [12, 1], [5, 100], [1125, 1000], [1, 10_000_000]])
-  for (const [bound, taken] of [['0.0000001%', true], ['0.00000001%', false], ['3000000000%', false]] as const) assert.equal(readFoundation(`foundation a\nkeep area(ink) <= ${bound}`).ok, taken, bound)
+  for (const [bound, taken] of [['0.0000001%', true], ['0.00000001%', false], ['3000000000%', false]] as const) { const read = readFoundation(`foundation a\nkeep area(ink) <= ${bound}`); assert.equal(read.ok && !read.value.unmeasurable.length, taken, bound) }
 })
 
 test('a share of the picture is written in percent', () => {
   const read = readFoundation('foundation a\ncolour\n  ink = #000000\nkeep area(ink) <= 0.3')
-  assert.ok(!read.ok && read.problems[0]!.why.includes('in %'))
+  assert.ok(read.ok && read.value.unmeasurable[0]!.why.includes('in %'))
 })

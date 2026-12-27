@@ -6,6 +6,7 @@ import { batchNames, pickScores } from '../../../../tools/alphatex/studio-web/ba
 import { convertBatch } from '../../../../tools/alphatex/studio-web/batch-run.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { scoreExtensions } from '../../../../tools/alphatex/studio-web/score-formats.mjs'
+import { gpBinaryFixture } from '../../../../tools/alphatex/test/gp-binary-fixture.mjs'
 
 const bridge = { notationEngine: engine, loadScoreArchive: async () => zip }
 const testScore = new TextEncoder().encode('\\title "Test" \\track "Guitar" \\instrument 25 :1 0.1')
@@ -25,6 +26,37 @@ function run(files, options = {}, parts = {}) {
   return convertBatch({ files, target: 'gp', signal: new AbortController().signal,
     progress() {}, ...options }, { ...bridge, ...parts })
 }
+
+it('decodes GP3–5 with the selected code page, reopens GP copies, and leaves GP7/8 and UTF-8 input alone', async () => {
+  const versions = [3, 4, 5]
+  const text = new TextEncoder().encode('\\title "原稿" \\track "音" \\instrument 25 :1 0.1')
+  const original = openGpArchive(new TextDecoder().decode(text), { engine, zip }).current.bytes
+  const members = zip.unzipSync(original)
+  members.VERSION = zip.strToU8('8.0')
+  const eight = zip.zipSync(members)
+  const files = [
+    ...versions.map(v => source('part' + v + '.gp' + v, gpBinaryFixture(v))),
+    source('seven.gp', original), source('eight.gp', eight), source('unicode.atex', text),
+  ]
+  const output = await run(files, { gpEncoding: 'euc-kr' })
+  expect(output.results.filter(row => row.error)).toEqual([])
+  const entries = await unpack(output.blob)
+  for (const version of versions) {
+    const copy = openGpArchive(entries['part' + version + '.gp'], { engine, zip })
+    expect(copy.converted).toBe(false)
+    const { score } = copy.current
+    expect(score.title).toBe('한글')
+    expect(score.artist).toBe('한글 A')
+    expect(score.tracks[0].name).toBe('한글')
+    expect(score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]).toMatchObject({ fret: 3, string: 6, realValue: 67 })
+  }
+  expect(entries['seven.gp']).toEqual(original)
+  expect(entries['eight.gp']).toEqual(eight)
+  expect(openGpArchive(entries['unicode.gp'], { engine, zip }).current.score.title).toBe('原稿')
+  const retry = await run([files[0], files.at(-1)], { gpEncoding: 'not-a-code-page' })
+  expect(retry.results[0].error).toBeTruthy()
+  expect(retry.results[1].outputs).toEqual(['unicode.gp'])
+})
 
 it('separates extension and subdirectory choices from unsupported files without reading the contents', () => {
   const direct = source('작업/One.GP'), nested = source('작업/Old/Two.gp')

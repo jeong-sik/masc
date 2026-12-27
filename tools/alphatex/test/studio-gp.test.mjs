@@ -6,6 +6,8 @@ import test from 'node:test'
 import * as engine from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { playScore } from '../score-midi.mjs'
+import { playImportedScore } from '../studio-import.mjs'
+import { gpBinaryFixture } from './gp-binary-fixture.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
 import { exportableScore } from '../studio-web/gp-staff-input.mjs'
@@ -27,6 +29,47 @@ const gp = async (run, song, draft) => {
   const file = await run({ op: 'export', id: song.id, revision: song.revision, format: 'gp', ...draft })
   return playScore(Buffer.from(file.data, 'base64'))
 }
+
+test('GP text follows the binary source through reopen, save as and editable MIDI copy', async t => {
+  const run = await workspace(t)
+  for (const version of [3, 4, 5]) {
+    const name = 'sample.GP' + version, bytes = gpBinaryFixture(version)
+    const data = Buffer.from(bytes).toString('base64')
+    const project = await run({ op: 'import', name, data, gpEncoding: 'euc-kr' })
+    assert.equal(project.title, '한글')
+    assert.equal(project.tracks[0].name, '한글')
+    const saved = await run({ op: 'open', id: project.id })
+    assert.deepEqual(saved.source, { name, data, gpEncoding: 'euc-kr' })
+    const { score } = await playImportedScore(saved.source.name, bytes, { gpEncoding: saved.source.gpEncoding })
+    assert.equal(score.artist, '한글 A')
+    const beat = score.tracks[0].staves[0].bars[0].voices[0].beats[0]
+    if (version >= 4) assert.equal(beat.lyrics[0], '한글')
+    assert.equal(beat.notes[0].realValue, 67)
+    const copy = await run({ op: 'save-as', id: saved.id, revision: saved.revision, title: '공연' })
+    assert.deepEqual((await run({ op: 'open', id: copy.id })).source, saved.source)
+    const midi = await run({ op: 'save-as', id: copy.id, revision: copy.revision, format: 'midi', title: 'MIDI' })
+    assert.equal(midi.source.gpEncoding, undefined)
+    assert.equal(midi.tracks[0].name, '한글')
+    assert.equal(midi.tracks[0].notes[0].pitch, 67)
+    assert.equal(midi.sheet.staves[0].positions[0].string, 1)
+    assert.deepEqual(await run({ op: 'export', id: saved.id, format: 'original' }), { name, data })
+  }
+})
+
+test('bad GP input never publishes and an explicit text choice does not change the next default', async t => {
+  const run = await workspace(t)
+  const bytes = gpBinaryFixture(5, [0x63, 0x61, 0x66, 0xe9])
+  const file = { op: 'import', name: 'sample.gp5', data: Buffer.from(bytes).toString('base64') }
+  for (const change of [{ gpEncoding: null }, { gpEncoding: 'cp-unknown' }, { name: 'wrong.gp3' },
+    { data: Buffer.from(bytes.subarray(0, 42)).toString('base64') }]) {
+    await assert.rejects(run({ ...file, ...change }))
+  }
+  assert.deepEqual((await run({ op: 'list' })).projects, [])
+  const utf = gpBinaryFixture(3, new TextEncoder().encode('여름'))
+  const made = await run({ op: 'import', name: 'new.gp3', data: Buffer.from(utf).toString('base64'), gpEncoding: 'utf-8' })
+  assert.equal(made.title, '여름')
+  assert.equal((await run(file)).title, 'café')
+})
 
 test('Studio GP carries chord fingering, a capo, triplets, held strings, meter changes and a silent tail', async t => {
   const run = await workspace(t)

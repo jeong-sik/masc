@@ -16,14 +16,19 @@ function element(parent, name, attrs, text) {
   return node
 }
 
+export function scaleSize({ strings, frets, vertical }) {
+  const width = Math.max(152, inset * 2 + spacing * (vertical ? strings : frets))
+  const height = head + inset + spacing * (vertical ? frets : strings)
+  return { width, height }
+}
+
 // Keep the text upright in either orientation. The highest string is
 // at the top of a horizontal neck and at the right of a vertical neck.
 export function scalePicture(input, editor) {
   const diagram = checkedDiagram(input)
   const { name, first, frets, strings, vertical, markers } = diagram
   const svg = document.createElementNS(ns, 'svg')
-  const width = Math.max(152, inset * 2 + spacing * (vertical ? strings : frets))
-  const height = head + inset + spacing * (vertical ? frets : strings)
+  const { width, height } = scaleSize(diagram)
   svg.setAttribute('viewBox', [0, 0, width, height].join(' '))
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))

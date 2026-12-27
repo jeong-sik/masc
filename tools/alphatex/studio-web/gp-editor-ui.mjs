@@ -42,7 +42,10 @@ export function shell(host) {
         <option value="score">오선보</option><option value="tab">TAB</option></select>
     </div>
     <div class="ms-gp-main">
-      <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+      <div class="ms-gp-page">
+        <section data-gp="scales" aria-label="현재 마디의 음계도" hidden></section>
+        <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+      </div>
       <div data-gp="divider"></div>
       <aside>
         <nav data-gp="tabs" aria-label="기보 도구"></nav>
@@ -70,13 +73,14 @@ function options(select, values, selected) {
   select.disabled = !rows.length
 }
 
-export function locate(ui, score, request) {
+export function locate(ui, score, request, visible = index => [index]) {
   const track = bounded(request.track, score.tracks), part = score.tracks[track]
   const staff = bounded(request.staff, part.staves), stave = part.staves[staff]
   const tab = ui.profile.querySelector('option[value=tab]')
   const standard = ui.profile.querySelector('option[value=score]')
-  tab.disabled = !part.staves.some(s => s.showTablature && s.isStringed && !s.isPercussion)
-  standard.disabled = !part.staves.some(s => s.showStandardNotation)
+  const staves = visible(track).flatMap(i => score.tracks[i].staves)
+  tab.disabled = !staves.some(s => s.showTablature && s.isStringed && !s.isPercussion)
+  standard.disabled = !staves.some(s => s.showStandardNotation)
   if (ui.profile.selectedOptions[0]?.disabled) ui.profile.value = 'score-tab'
   const bar = bounded(request.bar, stave.bars), measure = stave.bars[bar]
   const slots = Array.from({ length: 4 }, (_, i) => String(i + 1) + (measure.voices[i] && !measure.voices[i].isEmpty ? '' : ' · 빈 성부'))

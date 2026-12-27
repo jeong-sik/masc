@@ -91,8 +91,8 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     else zoomBy(event.key === '-' ? -1 : 1)
     return true
   }
-  function tracks() {
-    return screenTracks(current().tree.order, position().track, state)
+  function tracks(index = position().track) {
+    return screenTracks(current().tree.order, index, state)
   }
   function plan(pos, profile) {
     const snapshot = current()

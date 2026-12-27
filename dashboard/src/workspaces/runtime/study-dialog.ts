@@ -13,6 +13,7 @@ import { addonSettingsPath, entityPath, ROUTE } from '../../routes/paths'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
+import { StudyGuide } from './study-guide'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, waitingForStudyWorker, type StudySnapshot, type StudyTarget } from './study-results'
 import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
@@ -77,7 +78,8 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
           : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
         <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
-          study=${true} choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
+          study=${{ guide: html`<${StudyGuide} pose=${steps[index]?.mark?.kind ?? 'ask'} />` }}
+          choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
       </div>
       <div className="study-line study-actions">
         <button type="button" className="btn-ghost" disabled=${sending || index === 0}

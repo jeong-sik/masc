@@ -3,6 +3,7 @@ import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from '../wo
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
 import { html } from '../lib/html'
 import { createPreloadableLazy } from '../lib/lazy-component'
+import { StudyGuide } from '../workspaces/runtime/study-guide'
 import { ShellPart } from './shell-part'
 import { inboxItemPath, ROUTE } from '../routes/paths'
 import { boardOfAsk } from '../workspaces/design-board/design-ask'
@@ -34,7 +35,8 @@ export function StudyHost() {
     ${ask ? html`
       <div className="study-bar">
         <span className="study-intro" role="status">
-          <b>${ask.title}</b> <span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>
+          <b>${ask.study && html`<${StudyGuide} key=${addonAskKey(ask)} pose="invite" />`}${ask.title}</b>
+          <span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>
         </span>
         ${open.length > 1 && html`<a href=${`#${inboxItemPath('addon_ask', addonAskKey(ask))}`}>전체 ${open.length}</a>`}
         <button type="button" className="btn-ghost" onClick=${() => deferQuestion(ask)}>나중에</button>

@@ -354,8 +354,12 @@ let materialize_config
        Log.Server.warn "%s is passed over: no account that is on answers for %S" step
          (Runtime_service.name service))
     (steps_nobody_answers cfg);
-  let* default_route = Option.to_result ~none:Default_runtime_absent cfg.default_runtime_id in
   let* () = validate_order_names cfg in
+  let* default_route =
+    if Runtime_schema.has_no_model_yet cfg
+    then Error No_model_yet
+    else Option.to_result ~none:Default_runtime_absent cfg.default_runtime_id
+  in
   (* The default is two facts. [default_route] is the order the file names, and
      it is what a keeper with no assignment is routed by. [rt] is the runtime
      that order enters on, and it is what every reader asking for "the default

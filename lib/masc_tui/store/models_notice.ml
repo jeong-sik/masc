@@ -223,7 +223,7 @@ let file_unread ~is_running =
 let account_changed (store : Models_store.t) =
   match Observed.to_option store.settings with
   | Some { file = Unread { is_running; _ }; _ } -> file_unread ~is_running
-  | Some { file = Running | Rejected _; _ } | None ->
+  | Some { file = Running | Rejected _ | No_model_yet; _ } | None ->
       Say.make
         ~ko:"그 사이에 다른 곳에서 설정이 변경되었습니다. 그래도 진행하려면 다시 누르세요."
         ~en:"Settings were modified elsewhere in the meantime. Press again to proceed anyway."
@@ -248,7 +248,7 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
       | None, Quiet -> (
           match settings.file with
           | Unread { is_running; _ } -> [ { urgent = true; says = file_unread ~is_running } ]
-          | Running | Rejected _ ->
+          | Running | Rejected _ | No_model_yet ->
               stale ~clock store @ List.concat_map saved (Option.to_list store.save.said)))
 
 let of_choice settings (store : Models_store.t) =

@@ -185,6 +185,9 @@ type file =
   | Would_run of Runtime_config_projection.config_source_revision
     (** It runs none, so no Keeper and no job runs. It would run this one, and a
         save with no change reads it in. *)
+  | No_model_yet
+    (** It runs none, for nobody has connected a model
+        ({!Runtime_schema.has_no_model_yet}). The first order starts it. *)
   | Refused of string
     (** It runs none, and this is why not this one either: a save has to correct
         it. Of a text that does not parse there is nothing

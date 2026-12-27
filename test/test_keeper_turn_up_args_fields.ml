@@ -510,7 +510,8 @@ let test_commit_writes_the_assessed_merge () =
   in
   Fs_compat.mkdir_p (Filename.dirname runtime_path);
   Fs_compat.save_file runtime_path
-    (Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml"));
+    (Masc_test_deps.with_a_model
+       (Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml")));
   let path =
     write_keeper_toml ctx name
       {|[keeper]

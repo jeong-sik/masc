@@ -136,6 +136,7 @@ val is_awaited : Wire_models.t -> string -> bool
 type halt =
   | Not_read_yet  (** The file is fine, and the server has to read it. *)
   | Not_accepted of string  (** In the server's own words. *)
+  | No_model  (** No order is made yet, and nothing is wrong. *)
 
 val halt : Wire_models.t -> halt option
 (** [None] while the server runs some settings. *)

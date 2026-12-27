@@ -98,7 +98,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       | Unread { is_running = false; _ } -> read ~ko:"지금 불러오기" ~en:"Load now"
       (* The person corrects the file, and has the server read it. *)
       | Rejected _ -> [ read_in ]
-      | Running -> if Models_store.could_not_read store then [ read_in ] else [])
+      | Running | No_model_yet -> if Models_store.could_not_read store then [ read_in ] else [])
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =

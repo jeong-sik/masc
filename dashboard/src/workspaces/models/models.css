@@ -40,6 +40,9 @@
 /* What was looked for, in a card that has more than that. */
 :is(.mdl-step, .mdl-keeper)[data-found="true"]:not(:focus-visible) { outline: 1px solid var(--info-border); outline-offset: 1px; }
 
+/* What there is to connect reads as a list, not as a page wide. */
+.mdl-first { max-inline-size: 760px; }
+
 .mdl-columns {
   display: grid;
   grid-template:

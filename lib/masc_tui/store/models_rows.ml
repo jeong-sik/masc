@@ -76,13 +76,14 @@ let is_awaited (settings : Wire_models.t) name =
   walkers settings name <> []
   || List.exists (fun k -> Option.is_some (comes_to name k)) settings.keepers
 
-type halt = Not_read_yet | Not_accepted of string
+type halt = Not_read_yet | Not_accepted of string | No_model
 
 let halt (settings : Wire_models.t) =
   match settings.file with
   | Running | Unread { is_running = true; _ } -> None
   | Unread { is_running = false; _ } -> Some Not_read_yet
   | Rejected why -> Some (Not_accepted why)
+  | No_model_yet -> Some No_model
 
 let answers_in (settings : Wire_models.t) (order : order) : position option =
   let from_another =

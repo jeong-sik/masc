@@ -23,9 +23,10 @@ however many accounts call it.
 1. **Connect an account.** `masc setup` lists the logins, API keys and local
    model servers this computer already has and connects the ones you mark. Later,
    use **Connect a model account** on the Models screen.
-2. **Put models in order.** A new workspace has an order named `main`, and setup puts
-   what you connect into it. Change its steps on the Models screen, or make another
-   order and move Keepers to it.
+2. **Put models in order.** A new workspace has no order. The first account you connect
+   makes one named `main`, which every Keeper uses, and the accounts after it join its
+   end. Change its steps on the Models screen, or make another order and move Keepers
+   to it.
 3. **Look at who answers.** The same screen marks the step and the account each
    Keeper's next turn is answered by, and says why it passes over the ones before.
 

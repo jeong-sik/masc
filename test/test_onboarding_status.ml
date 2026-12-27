@@ -200,6 +200,10 @@ let persisted_history_opens_whatever_its_names () =
     (condition Onboarding_status.Runtime_configuration no_runtime = Onboarding_status.Needs_setup);
   check bool "and keeps the journey" true
     (Onboarding_status.opening no_runtime = Onboarding_status.Needs_journey);
+  write runtime_path "[runtime]\nmax-context = 400000\n";
+  let no_model = inspect ~base_path:(Some base) in
+  check bool "so does one without a model, which is not wrong" true
+    (condition Onboarding_status.Runtime_configuration no_model = Onboarding_status.Needs_setup);
   write runtime_path runtime_text;
   (* The server's boot reconcile refuses every Keeper when one metadata file
      cannot be read, so the readable ones do not make the workspace openable. *)

@@ -981,6 +981,10 @@ let same_question (left : order_step) (right : order_step) =
   equal_order_step { left with accounts = None } { right with accounts = None }
 ;;
 
+let has_no_model_yet (cfg : config) =
+  Option.is_none cfg.default_runtime_id && List.is_empty cfg.orders.declared
+;;
+
 let steps_by_place (cfg : config) =
   List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
   @ List.filter_map

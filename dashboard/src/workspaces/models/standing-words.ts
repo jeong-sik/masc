@@ -177,10 +177,11 @@ export const standingIn = (settings: ModelSettings, serviceName: string, account
 
 /**
  * Whether nothing calls an account that is on. The server judges those that something calls, while it runs the settings,
- * and calls no step it refuses.
+ * and calls no step it refuses. Before the first order nothing calls any.
  */
 export function isUncalled(settings: ModelSettings, { name, enabled, standing }: ModelAccount): boolean {
-  return enabled && !standing && haltOf(settings) === null
+  const halt = haltOf(settings)
+  return enabled && !standing && (halt === null || halt.kind === 'no_model')
     && !everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === name))
 }
 

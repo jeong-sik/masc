@@ -135,8 +135,13 @@ let unknown = Say.make ~ko:"상태를 확인할 수 없습니다" ~en:"Status un
 
 (* The server judges no account that nothing calls, and calls no step it
    refuses. An account that some other step does call is only unknown for now, and
-   so is each of them while the server runs no settings. *)
+   so is each of them while the server does not run the settings there are. *)
 let account ~clock settings (account : account) =
+  let is_not_run =
+    match Models_rows.halt settings with
+    | Some (Not_read_yet | Not_accepted _) -> true
+    | Some No_model | None -> false
+  in
   let is_called (_, _, (step : step)) =
     Option.is_none step.refusal
     && List.exists (fun (c : call) -> String.equal c.account account.name) step.calls
@@ -146,7 +151,7 @@ let account ~clock settings (account : account) =
     match account.standing with
     | Some standing -> judged ~clock (Models_words.account_named settings account.name) standing
     | None
-      when Option.is_some (Models_rows.halt settings)
+      when is_not_run
            || List.exists is_called (Models_edit.every_step settings) ->
         unknown
     | None -> Say.make ~ko:"사용하는 곳이 없습니다" ~en:"Not used anywhere"

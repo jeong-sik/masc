@@ -127,6 +127,7 @@ type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
+  | No_model_yet
   | Default_runtime_absent
   | Order_not_declared of
       { named : (string * string) list
@@ -431,6 +432,10 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       "%s: an order step cannot be fulfilled:\n%s"
       config_path
       (lines_of_errors (List.map error_of_order_refusal refusals))
+  | No_model_yet ->
+    Printf.sprintf
+      "%s: no model is connected yet. Connect one on the Models screen, or run masc setup"
+      config_path
   | Default_runtime_absent ->
     Printf.sprintf
       "%s: [runtime].default is required. It names the order in \
@@ -551,6 +556,7 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | File_unread (Refused _)
   | Undeclared_bindings _
   | Orders_refused _
+  | No_model_yet
   | Default_runtime_absent
   | Order_not_declared _
   | Reference_unresolved _
@@ -561,4 +567,23 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Accounts_unusable _
   | Names_differ_only_in_case _
   | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
+;;
+
+let startup_reason ~config_path (failure : load_failure) : Runtime_startup_state.reason =
+  match failure with
+  | No_model_yet -> No_model
+  | File_unread _
+  | Undeclared_bindings _
+  | Orders_refused _
+  | Default_runtime_absent
+  | Order_not_declared _
+  | Reference_unresolved _
+  | Lane_candidate_unresolved _
+  | Admission_allowances_disagree _
+  | Thinking_requests_inadmissible _
+  | Exact_slot_body_deadlines_absent _
+  | Accounts_unusable _
+  | Names_differ_only_in_case _
+  | Exact_lane_cli_slot_seats_undeclared _ ->
+    Config_invalid { detail = to_diagnostic_text ~config_path failure }
 ;;

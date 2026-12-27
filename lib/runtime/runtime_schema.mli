@@ -904,6 +904,10 @@ val same_question : order_step -> order_step -> bool
 (** Whether the steps ask a service for the same thing. The accounts a step
     states say who answers it, not what it asks. *)
 
+val has_no_model_yet : config -> bool
+(** The file has no order and names no default, as in a new workspace: nobody
+    has connected a model. *)
+
 val steps_by_place : config -> (step_place * answered_step list) list
 (** Every step of the file, by the place that lists it. A job that follows the
     default order has none of its own. *)

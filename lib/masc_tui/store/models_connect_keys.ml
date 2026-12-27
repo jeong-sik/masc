@@ -12,6 +12,16 @@ let look_at service : act =
 
 let look = look_at None
 
+let at_the_first_read ~(before : Models_store.t) (settings : Wire_models.t) : act =
+ fun t ->
+  if
+    Option.is_none (Observed.to_option before.settings)
+    && Models_rows.halt settings = Some Models_rows.No_model
+    && settings.services = []
+    && Option.is_none t.panel
+  then (Models_store.show (Connect (Reading None)) t, [ Models_request.Connections ])
+  else (t, [])
+
 (* The field is open at once. Only the page where its keys are made has to be
    looked up. *)
 let replace_key account : act =
@@ -233,7 +243,7 @@ let key (settings : Wire_models.t) (entry : Models_entry.t) ~behind ~text =
       match settings.file with
       (* The account can have another address there, and the key would go to it. *)
       | Unread { is_running; _ } -> tell (Models_notice.file_unread ~is_running)
-      | Running | Rejected _ ->
+      | Running | Rejected _ | No_model_yet ->
           fun t ->
             let attempt, t = Models_store.number t in
             let entry = Models_entry.sent (Some attempt) entry in

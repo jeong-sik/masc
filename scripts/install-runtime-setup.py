@@ -692,8 +692,6 @@ class ModelStep:
         self.answers = {}
         # The variables and logins a save did not find where it looked.
         self.absent = set()
-        # The first accounts that the screen said it leaves out.
-        self.told = set()
         # The services picked from the list, whose programs may need a sign-in.
         self.by_hand = set()
 
@@ -736,13 +734,9 @@ class ModelStep:
             if pick('MASC could not look at the models of this workspace.', ['Look again', LATER])[0] == 1:
                 return False
 
-    def first_accounts(self):
-        """The accounts a new workspace came with, until somebody chooses."""
-        return self.found['default']['firstAccounts'] if self.found['default'] else []
-
-    def undecided(self):
-        """Whether Keepers still call what a new workspace came with. Choosing here replaces that."""
-        return self.found['default'] is None or bool(self.first_accounts())
+    def is_new(self):
+        """Whether Keepers call nobody yet."""
+        return self.found['default'] is None
 
     def first_calls(self):
         """The first step that calls each account, by account, in the order Keepers call them."""
@@ -759,22 +753,17 @@ class ModelStep:
         accounts = [row for row in self.found['accounts'] if row['service'] == service]
         return max(accounts, key=lambda row: row['enabled'])['name'] if accounts else None
 
-    def is_off(self, service):
-        """Whether every account the workspace has of a service was switched off."""
-        account = self.account_of(service)
-        return account is not None and not self.accounts[account]['enabled']
-
     def rows(self):
         """What this computer has that Keepers do not call yet."""
-        rows, undecided = [], self.undecided()
-        called = set() if undecided else {(step['service'], step['model']) for step in self.found['default']['steps']}
+        rows, is_new = [], self.is_new()
+        called = set() if is_new else {(step['service'], step['model']) for step in self.found['default']['steps']}
         for row in self.found['found']:
             if row['source'] == 'LOCAL_SERVER':
                 rows += [Row((row['label'], model['model'], 'on this computer'), False,
                              partial(self.local_model, row, model['model']))
                          for model in with_tools(row['models'])
                          if (row['service'], model['model']) not in called]
-            elif row['account'] is None or undecided:
+            elif row['account'] is None or is_new:
                 rows.append(self.account_row(row))
         return rows
 
@@ -790,13 +779,14 @@ class ModelStep:
             else:
                 # It runs on a key, and the price of the service is that of a login.
                 known_by, price = 'runs on ' + row['variable'] if row['variable'] else 'signed in', ''
-        if row['sameLoginAs']:
-            known_by += ', like ' + ', '.join(self.names(row['sameLoginAs']))
+        # Two accounts of one login or key share its limit, so a second one is not marked.
+        shares = row['sameKeyAs'] or self.names(row['sameLoginAs'])
+        if shares:
+            known_by += ', like ' + ', '.join(shares)
         off = account is not None and not self.accounts[account]['enabled']
         if off:
             known_by += ', switched off'
-        # Two accounts of one login share its limit, so a second one is not marked.
-        marked = not off and not row['sameLoginAs'] and not self.absent & {row['variable'], row['keptLogin']}
+        marked = not off and not shares and not self.absent & {row['variable'], row['keptLogin']}
         choice = self.suggested(service, None if account else way, account)
         return Row((row['label'], known_by, price), marked, lambda: choice)
 
@@ -884,7 +874,6 @@ class ModelStep:
     def choose(self):
         """Let the reader choose, and save what they chose. False when they leave it for later."""
         self.by_hand.clear()
-        self.say_who_is_left_out()
         mends, rows = self.mends(), self.rows()
         if not mends and not rows:
             choice = self.pick_service('Nothing here is signed in or has a key yet. What should Keepers call?', LATER)
@@ -893,7 +882,7 @@ class ModelStep:
             return choice is not None
         first, last = len(mends), len(mends) + len(rows)
         labels = [label for label, _ in mends] + columns([row.cells for row in rows]) + [SOMETHING_ELSE, LATER]
-        marked = [first + index for index, row in enumerate(rows) if row.marked and self.undecided()]
+        marked = [first + index for index, row in enumerate(rows) if row.marked and self.is_new()]
         title, from_list = self.title(marked), []
         while True:
             picked = pick(title, labels, multiple=True, marked=marked, actions=[*range(first), last, last + 1])
@@ -917,25 +906,17 @@ class ModelStep:
             return service['label'] + ' is not installed here'
         return 'MASC found no login of ' + service['label'] + ' here'
 
-    def say_who_is_left_out(self):
-        """Name the accounts a new workspace came with that no row offers. A save takes away what is not chosen."""
-        here = {row['account'] for row in self.found['found']}
-        self.told = {account for account in self.first_accounts() if account not in here}
-        for account in sorted(self.told):
-            why = self.not_here(self.services[self.accounts[account]['service']])
-            print(terminal_text(why) + ', so it is left out unless you choose it.', file=sys.stderr)
-
     def title(self, marked):
         if self.answers:
             return 'No model has answered yet.'
-        if self.undecided():
+        if self.is_new():
             return 'Found on this computer. ' + ('Enter connects what is marked.' if marked
                                                  else 'What should Keepers call?')
         return 'Keepers call ' + (', then '.join(self.names(self.first_calls())) or 'nobody') + '.'
 
     def mends(self):
         """The rows that come before anything new: what would make a connected account answer."""
-        if self.undecided():
+        if self.is_new():
             return []
         if not self.answers:
             return [('Go on with these', lambda: None)] if self.first_calls() else []
@@ -998,7 +979,7 @@ class ModelStep:
         account = self.account_of(name)
         if service['by'] == 'KEY':
             return self.suggested(service, None if account else {'variable': service['variable']}, account)
-        if account is None or account in self.first_accounts():
+        if account is None:
             # Nobody gave the service a login yet, so it takes the one of this computer.
             logins = [row for row in self.found['found'] if row['service'] == name]
             if logins:
@@ -1012,12 +993,10 @@ class ModelStep:
 
     def save(self, choices):
         """Put the choices behind what Keepers call, in one save."""
-        default, undecided = self.found['default'], self.undecided()
+        default = self.found['default']
         name = default['order'] if default else FIRST_ORDER
         before = default['steps'] if default else []
-        # A new workspace calls what is chosen here. A step of what somebody switched off stays as well.
-        steps = [step for step in before if not undecided or self.is_off(step['service'])
-                 or any(choice.is_called_by(step) for choice in choices)]
+        steps = list(before)
         for choice in choices:
             if not any(map(choice.is_called_by, steps)):
                 steps.append(choice.step())
@@ -1030,19 +1009,9 @@ class ModelStep:
                             'max_context': default['contextLimit'] if default else None})
         if default is None:
             changes.append({'change': 'set_default', 'order': name})
-        chosen = {choice.account for choice in choices}
-        left_out = [account for account in self.first_accounts() if account not in chosen]
-        changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': []} for account in left_out]
         accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
-        if not accounts and steps == before:
-            # Everything stays as it came, and that does not show that somebody chose it. Who answers does.
-            changes += [{'change': 'set_service', 'service': self.accounts[account]['service'],
-                         'accounts': [account], 'start': 'first'} for account in self.first_accounts()]
-        untold = self.names(account for account in left_out if account not in self.told)
         if accounts or changes:
             self.connect(accounts, changes)
-        for label in untold:
-            print(terminal_text(label) + ' is left out, because you did not choose it.', file=sys.stderr)
 
     def connect(self, accounts, changes):
         try:
@@ -1160,7 +1129,7 @@ def connect_models(binary, base_path, port, ask_first=False):
     step = ModelStep(binary, base_path, port)
     if not step.looked():
         return False
-    chosen = ask_first and not step.undecided()
+    chosen = ask_first and not step.is_new()
     while True:
         try:
             if not chosen and not step.choose():
@@ -1180,9 +1149,7 @@ def connect_service(binary, base_path, port, name):
     """Connect one service without a screen, and ask it. The exit status of `masc setup --connect`."""
     step = ModelStep(binary, base_path, port)
     step.look()
-    choice = step.at_hand(name)
-    step.say_who_is_left_out()
-    step.save([choice])
+    step.save([step.at_hand(name)])
     # Set for an installation that reaches no model.
     if os.environ.get('MASC_INSTALL_NO_PING') == '1' or step.answered():
         return 0

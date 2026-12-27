@@ -237,7 +237,9 @@ let test_a_file_that_is_not_read_yet () =
     {|"running": true, "changedRevision": "r5", "refusal": null|}
     (Unread { revision = "r5"; is_running = true });
   is_read "it runs nothing" {|"running": false, "changedRevision": "r5", "refusal": null|}
-    (Unread { revision = "r5"; is_running = false })
+    (Unread { revision = "r5"; is_running = false });
+  is_read "it has no model yet" {|"running": false, "changedRevision": null, "refusal": null|}
+    No_model_yet
 
 let refuses what was now field =
   match read (with_ was now) with
@@ -253,8 +255,6 @@ let test_an_unknown_value_names_its_field () =
   refuses "a state" {|"DEFERRED"|} {|"PAUSED"|}
     "orders[0].steps[0].calls[0].standing.state";
   refuses "a start" {|"BY_KEEPER"|} {|"RANDOM"|} "services[0].start";
-  refuses "a server that runs nothing and does not say why"
-    {|"refusal": "main: nobody can be called"|} {|"refusal": null|} "running";
   refuses "what a job lacks" {|"OUTPUT_LIMIT"|} {|"PATIENCE"|} "jobs[1].lacks";
   refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
     "services[0].accounts[0].usage[0].minutes"

@@ -180,7 +180,10 @@ type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
+  | No_model_yet
+      (** {!Runtime_schema.has_no_model_yet}. Nothing is wrong with the file. *)
   | Default_runtime_absent
+      (** It has orders, and does not say which of them is the default. *)
   | Order_not_declared of
       { named : (string * string) list
           (** Every place in the file that names one it does not have, with the name. *)
@@ -239,6 +242,8 @@ val to_operator_text : config_path:string -> load_failure -> string
     TOML renders as that and where the parser's text goes, every other case
     identically to {!to_diagnostic_text}. *)
 
+val startup_reason : config_path:string -> load_failure -> Runtime_startup_state.reason
+(** What a server that finds this at its start waits for. *)
 
 val dangling_reference_reason : drop_reason -> string option
 (** [None] for disabled bindings/providers and adapter capability limits;

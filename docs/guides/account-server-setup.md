@@ -481,7 +481,28 @@ requests below.
 - `<base>/.masc/config/runtime.toml` declares what people may connect: a
   provider for each client. It is the file you copied from
   `config/runtime.toml` of this release and wrote the address into before
-  `masc auth bootstrap` (step 2). The command does not write it.
+  `masc auth bootstrap` (step 2). The command does not write it. The copy
+  has no provider and no order. Add a provider for each client people may connect,
+  an order that calls them, and `default = "main"` to its `[runtime]` table:
+
+  ```toml
+  [providers.claude-code]
+  protocol = "claude-code"
+  command = "claude"
+  max-concurrent = 2
+
+  [providers.codex]
+  protocol = "codex-app-server"
+  command = "codex"
+  max-concurrent = 2
+
+  [runtime.orders.main]
+  steps = [
+    { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+    { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+  ]
+  ```
+
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.

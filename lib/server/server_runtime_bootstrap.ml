@@ -1197,9 +1197,7 @@ let initialize_owner_state_blocking
   in
   let runtime_initialization = match runtime_config_observation with
     | Error reason -> Error reason
-    | Ok observation ->
-      Runtime.init_default_degraded_observation observation
-      |> Result.map_error (fun detail -> Runtime_startup_state.Config_invalid { detail })
+    | Ok observation -> Runtime.start observation
   in
   (match runtime_initialization with
    | Ok () ->

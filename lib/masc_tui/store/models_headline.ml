@@ -11,9 +11,22 @@ let is_answered_later (order : order) =
       not (Models_standing.is_unsure ~runtime_id (List.nth_opt order.steps step))
   | Some _ | None -> false
 
-let halted settings =
+let halted (settings : Wire_models.t) =
   match Models_rows.halt settings with
   | None -> []
+  | Some No_model when settings.services = [] ->
+      [
+        calm
+          ~ko:"아직 모델이 없습니다. 구독이나 API 키를 하나 연결하면 Keeper가 응답합니다."
+          ~en:
+            "There is no model yet. Connect a subscription or an API key, and your Keepers \
+             can respond.";
+      ]
+  | Some No_model ->
+      [
+        calm ~ko:"아직 모델 순서가 없습니다. 하나 만들면 Keeper가 응답합니다."
+          ~en:"There is no model order yet. Make one, and your Keepers can respond.";
+      ]
   | Some Not_read_yet ->
       [
         urgent

@@ -230,7 +230,7 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
 | Without a terminal, one login or key on the computer | Connects it and asks it one short question |
-| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none, prints whom Keepers call, and asks them one short question each until one answers. With `--wizard` the install ends in an error when none does. A new workspace calls Claude Code and Codex already |
+| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none, prints whom Keepers call, and asks them one short question each until one answers. With `--wizard` the install ends in an error when none does |
 | Without a terminal, no login or key, or several that no Keeper calls | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
@@ -308,13 +308,13 @@ and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
-one. **Later, on the Models screen** leaves the settings as they are. Setup goes on
-without asking a model and opens the dashboard on the **Models** screen, where you
-connect one. Keepers cannot answer until one of the accounts in their order does.
+one.
 
-A new workspace has Claude Code and Codex in its order already. One of them that
-is not installed or signed in here, or whose mark you take away, is left out of
-the order, and setup names it.
+A new workspace has no model and no account. The server runs all the same, and
+Keepers answer once the first account is connected. **Later, on the Models screen**
+goes on without one: setup asks no model and opens the dashboard on the **Models**
+screen, which begins with the same list. The first account you connect there makes
+the first order, `main`, and every Keeper uses it.
 
 Everything you chose is saved at once. Keepers call the accounts in the order of
 the list, and the next one when one does not answer. In a workspace whose

@@ -494,14 +494,11 @@ let set_loaded
   Runtime_typesafeai_policy.publish loaded.Runtime_config_load.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
 
-let publish_read ~config_path read =
-  let* observation, (loaded, exact_output_lane_decls) =
-    Result.map_error (to_diagnostic_text ~config_path) read
-  in
+let publish_read read =
+  let+ observation, (loaded, exact_output_lane_decls) = read in
   set_loaded ~observation ~exact_output_lane_decls loaded;
   List.iter (fun warning -> Log.Server.warn "%s" warning)
-    (Runtime_config_load.ignored_acp_file_credential_warnings loaded);
-  Ok ()
+    (Runtime_config_load.ignored_acp_file_credential_warnings loaded)
 ;;
 
 let passed_over (state : loaded_state) =
@@ -510,8 +507,8 @@ let passed_over (state : loaded_state) =
 
 (* The process that comes up on the file says it. One that only reads the file
    says it in its own words ({!Runtime_config_load.goes_past_text}). *)
-let come_up ~config_path read =
-  let+ () = publish_read ~config_path read in
+let come_up read =
+  let+ () = publish_read read in
   List.iter
     (fun refusal ->
        let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
@@ -520,15 +517,27 @@ let come_up ~config_path read =
 ;;
 
 let init_default ~config_path =
-  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Strict |> publish_read ~config_path
+  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Strict
+  |> publish_read
+  |> Result.map_error (to_diagnostic_text ~config_path)
 ;;
 
 let init_default_degraded_report ~config_path =
-  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Boot |> come_up ~config_path
+  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Boot
+  |> come_up
+  |> Result.map_error (to_diagnostic_text ~config_path)
+;;
+
+let come_up_with (observation : Runtime_config_projection.config_observation) =
+  Runtime_config_load.load_observation observation ~purpose:Runtime_config_load.Boot |> come_up
 ;;
 
 let init_default_degraded_observation (observation : Runtime_config_projection.config_observation) =
-  Runtime_config_load.load_observation observation ~purpose:Runtime_config_load.Boot |> come_up ~config_path:observation.path
+  come_up_with observation |> Result.map_error (to_diagnostic_text ~config_path:observation.path)
+;;
+
+let start (observation : Runtime_config_projection.config_observation) =
+  come_up_with observation |> Result.map_error (startup_reason ~config_path:observation.path)
 ;;
 
 let binding_observations ~include_http runtimes =

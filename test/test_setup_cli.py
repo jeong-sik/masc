@@ -221,11 +221,10 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
-    def test_a_fresh_workspace_calls_claude_code_first(self):
-        # A new workspace needs no change of a person who has Claude Code and
-        # nothing else. Setup checks the model in its own process, so it
-        # publishes host-tool access before the check: unpublished, the check of
-        # an official client is refused before the client starts.
+    def test_setup_starts_the_client_that_keepers_call(self):
+        # Setup checks the model in its own process, so it publishes host-tool
+        # access before the check: unpublished, the check of an official client
+        # is refused before the client starts.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-setup-official-') as tmp:
             root = Path(tmp).resolve()
@@ -242,6 +241,19 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                       capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
             initialized = run('init')
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            (base / '.masc/config/runtime.toml').write_text('''
+[runtime]
+default = "main"
+
+[providers.claude-code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+''')
             started = root / 'client-started'
             client = programs / 'claude'
             client.write_text(

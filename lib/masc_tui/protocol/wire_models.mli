@@ -236,6 +236,9 @@ type file =
   | Rejected of string
       (** Why it does not run the file, in its own words. It runs nothing until a save
           corrects that. *)
+  | No_model_yet
+      (** No order is in the file so far, as in a new workspace. There is nothing to run
+          and nothing wrong. *)
 
 type job_steps =
   | Own of step list  (** What the settings say for the job. *)

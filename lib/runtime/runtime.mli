@@ -15,12 +15,17 @@ val init_default : config_path:string -> (unit, string) result
     ({!init_default_degraded_observation}). *)
 
 val init_default_degraded_observation : Runtime_config_projection.config_observation -> (unit, string) result
-(** Server bootstrap entry point. The server goes past the accounts, the steps
+(** The server goes past the accounts, the steps
     and the jobs that cannot run, and {!startup_report_to_yojson} names them.
     What the rest of the file cannot do without is refused.
 
     It reads one immutable source observation, so Runtime and sibling consumers
     use the same exact bytes without a second filesystem read. *)
+
+val start :
+  Runtime_config_projection.config_observation -> (unit, Runtime_startup_state.reason) result
+(** {!init_default_degraded_observation} for the server, which waits for model
+    settings where it refuses these. *)
 
 val init_default_degraded_report : config_path:string -> (unit, string) result
 (** {!init_default_degraded_observation} of a file it reads itself. The probes

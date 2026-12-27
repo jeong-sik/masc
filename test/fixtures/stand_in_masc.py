@@ -64,9 +64,7 @@ def connect(workspace, request):
     for change in request['changes']:
         if change['change'] == 'set_order':
             workspace['default'] = {'order': change['order'], 'contextLimit': change['max_context'],
-                                    'steps': change['steps'], 'firstAccounts': []}
-        elif change['change'] == 'set_service':
-            workspace['default']['firstAccounts'] = []
+                                    'steps': change['steps']}
         elif change['change'] == 'set_account':
             for account in workspace['accounts']:
                 if account['name'] == change['account']:

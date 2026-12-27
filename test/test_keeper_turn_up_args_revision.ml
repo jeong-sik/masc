@@ -302,7 +302,8 @@ let test_publication_rollback_restores_manifest_and_runtime_bytes () =
   in
   Fs_compat.mkdir_p (Filename.dirname runtime_path);
   let runtime_source =
-    Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml")
+    Masc_test_deps.with_a_model
+      (Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml"))
   in
   Fs_compat.save_file runtime_path runtime_source;
   let meta =
@@ -1244,7 +1245,10 @@ let test_retained_journal_protects_all_config_writers () =
   let manifest_path = Filename.concat
     (Config_dir_resolver.keepers_dir_for_base_path ~base_path) "guarded.toml" in
   Fs_compat.mkdir_p (Filename.dirname manifest_path);
-  let source = Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml") in
+  let source =
+    Masc_test_deps.with_a_model
+      (Fs_compat.load_file (Masc_test_deps.source_path "config/runtime.toml"))
+  in
   Fs_compat.save_file runtime_config_path source;
   Fs_compat.save_file manifest_path "before";
   let journal_path = Keeper_config_journal.journal_path_for_base_path ~base_path in

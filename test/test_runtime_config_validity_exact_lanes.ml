@@ -32,6 +32,8 @@ let large_step = {|{ service = "own", model = "large" }|}
 
 let client_step = {|{ service = "claude-code", model = "opus" }|}
 
+let keeper_step = {|{ service = "claude-code", model = "claude-opus-5-6" }|}
+
 let steps_line steps = Printf.sprintf "steps = [%s]\n" (String.concat ", " steps)
 
 let test_exact_lane_activity_preserves_configuration () =
@@ -260,12 +262,6 @@ let discover_boot_path_fixture_runtime_tomls () =
       let candidate = Filename.concat (Filename.concat root entry) "runtime.toml" in
       if Sys.file_exists candidate then Some ("scripts/fixtures/" ^ entry ^ "/runtime.toml", candidate)
       else None)
-;;
-
-let test_repo_runtime_toml_declares_mandatory_exact_output_lanes () =
-  assert_mandatory_exact_output_lanes_declared
-    ~label:"config/runtime.toml"
-    (Filename.concat (repo_root ()) "config/runtime.toml")
 ;;
 
 let test_boot_path_fixtures_declare_mandatory_exact_output_lanes () =
@@ -498,7 +494,7 @@ let test_release_evidence_fixture_lanes_resolve_without_environment_credentials 
       Standalone_lane.required_ids
 ;;
 
-(* A job without steps follows the default order. Where the default names none,
+(* A job without steps follows the default order. Where there is no such order,
    that is what the file is refused for, and not the job. *)
 let test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default () =
   let refusal text =
@@ -510,6 +506,11 @@ let test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default () =
   List.iter
     (fun job ->
        (match refusal (job_accounts ^ job) with
+        | Runtime_config_error.No_model_yet -> ()
+        | _ -> failf "without an order, another refusal than for the missing model: %s" job);
+       (match
+          refusal (job_accounts ^ "[runtime.orders.aside]\n" ^ steps_line [ keeper_step ] ^ job)
+        with
         | Runtime_config_error.Default_runtime_absent -> ()
         | _ -> failf "without a default, another refusal than for the default: %s" job);
        match refusal ("[runtime]\ndefault = \"gone\"\n" ^ job_accounts ^ job) with
@@ -781,9 +782,6 @@ let suites =
             test_an_existing_gap_does_not_block_an_unrelated_save
       ; test_case "a save adding a gap names only the added one" `Quick
             test_a_save_adding_a_gap_names_only_the_added_one
-      ; test_case
-            "repo runtime.toml declares every mandatory exact-output lane"
-            `Quick test_repo_runtime_toml_declares_mandatory_exact_output_lanes
       ; test_case
             "every discovered boot-path fixture declares the mandatory exact-output lanes"
             `Quick test_boot_path_fixtures_declare_mandatory_exact_output_lanes

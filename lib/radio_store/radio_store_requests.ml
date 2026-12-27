@@ -130,15 +130,20 @@ let inbox db ?channel ?state ?since ~prepared ~most () =
 
 let most_open = 200
 
-type added = Added of kept | Full
+type submission = Submission of string
+
+let submission value =
+  if Text.exactly 32 Text.hexadecimal value then Ok (Submission value)
+  else Error "submission_id must be 32 lowercase hexadecimal digits"
+
+type added = Added of kept | Repeated of kept | Submission_mismatch | Closed | Full
 
 let full_message = "Listener request queue is full for this channel"
 
-let add db ~channel ~listener ~query ~note ?song ~at () =
+let insert db ~id ~channel ~listener ~query ~note ~song ~at =
   let* there = pending (Database.reading db) ~channel () in
   if not (Laws.has_room most_open (List.length there)) then Ok Full
   else
-    let* id = Database.fresh_id db in
     let* (_ : int) =
       Database.change db
         "INSERT INTO listener_requests(id, channel, listener_name, query_text, note, track_id, status, created_at, \
@@ -148,6 +153,28 @@ let add db ~channel ~listener ~query ~note ?song ~at () =
     let* kept = find (Database.reading db) id in
     let+ kept = Option.to_result kept ~none:"the new request is not there" in
     Added kept
+
+let add db ~channel ~listener ~query ~note ?song ?submission ~accepting ~at () =
+  let receive id =
+    if accepting then insert db ~id ~channel ~listener ~query ~note ~song ~at
+    else Ok Closed in
+  match submission with
+  | None ->
+    let* id = Database.fresh_id db in
+    receive id
+  | Some (Submission nonce) ->
+    (* Python's store_panel writes the same primary key. A reply, a new
+       presenter or a change of catalogue title does not retire the receipt. *)
+    let* id = Json.digest_of_values [ `String "radio-request-submission-v1"; `String nonce ] in
+    let* previous = find (Database.reading db) id in
+    match previous with
+    | None -> receive id
+    | Some kept ->
+      let same =
+        String.equal kept.request.rq_channel channel && String.equal kept.listener listener
+        && String.equal kept.note note && Option.equal String.equal kept.request.rq_song song
+        && (Option.is_some song || String.equal kept.query query) in
+      Ok (if same then Repeated kept else Submission_mismatch)
 
 let refusal_to_string = function
   | Laws.Elsewhere -> "Listener request not found on this channel"

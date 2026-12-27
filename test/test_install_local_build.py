@@ -272,6 +272,7 @@ class LocalBuildInstall(unittest.TestCase):
             scripts = checkout / "scripts"
             scripts.mkdir(parents=True)
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+            shutil.copy2(REPO / "scripts/release-companions.json", scripts / "release-companions.json")
             record = root / "build-call"
             guard = scripts / "dune-local.sh"
             guard.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RECORD"\nexit 1\n')
@@ -609,6 +610,7 @@ class LocalBuildInstall(unittest.TestCase):
                 scripts = checkout / "scripts"
                 scripts.mkdir(parents=True)
                 shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                shutil.copy2(REPO / "scripts/release-companions.json", scripts / "release-companions.json")
                 built_result_filter(checkout)
                 build_root = checkout / "_build"
                 build = build_root / "default/bin"
@@ -660,6 +662,7 @@ class LocalBuildInstall(unittest.TestCase):
                     scripts = checkout / "scripts"
                     scripts.mkdir(parents=True)
                     shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                    shutil.copy2(REPO / "scripts/release-companions.json", scripts / "release-companions.json")
                     built_result_filter(checkout)
                     (scripts / "lib").mkdir()
                     shutil.copy2(REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
@@ -720,6 +723,7 @@ class LocalBuildInstall(unittest.TestCase):
                 scripts = checkout / "scripts"
                 scripts.mkdir(parents=True)
                 shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                shutil.copy2(REPO / "scripts/release-companions.json", scripts / "release-companions.json")
                 built_result_filter(checkout)
                 (scripts / "lib").mkdir()
                 shutil.copy2(REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
@@ -1152,6 +1156,7 @@ class LocalBuildInstall(unittest.TestCase):
             checkout = root / "checkout"
             (checkout / "scripts").mkdir(parents=True)
             shutil.copy2(SCRIPT, checkout / "scripts/install-local-build.sh")
+            shutil.copy2(REPO / "scripts/release-companions.json", checkout / "scripts/release-companions.json")
             # Stands in for dune-local.sh refusing the switch: records where and
             # how it was called, then fails the way its guards do.
             record = root / "dune-local call"
@@ -1229,7 +1234,7 @@ class LocalBuildInstall(unittest.TestCase):
             root = Path(temporary).resolve()
             scripts = root / "scripts"
             scripts.mkdir()
-            for script in (SCRIPT, REPO / "scripts/dune-local.sh"):
+            for script in (SCRIPT, REPO / "scripts/dune-local.sh", REPO / "scripts/release-companions.json"):
                 shutil.copy2(script, scripts)
             shutil.copy2(REPO / "start-masc.sh", root)
             tools = root / "home/.local/bin"
@@ -1327,7 +1332,7 @@ class LocalBuildInstall(unittest.TestCase):
             # nothing for them, so they change no file of the real one.
             checkout = root / "checkout"
             for name in ("install-local-build.sh", "dune-local.sh", "check-runtime-deployment-preflight.sh",
-                         "lib/install-dashboard-beside-binary.sh"):
+                         "release-companions.json", "lib/install-dashboard-beside-binary.sh"):
                 copy = checkout / "scripts" / name
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(REPO / "scripts" / name, copy)

@@ -152,7 +152,7 @@ skip_build=false
 # Every browser route runs in the browser Add-on, so its programs are installed with masc, from the same build, unless
 # --no-browser-addon says the workspace needs no browser. The launcher starts every host Add-on, so it comes with it.
 browser_addon=true
-browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
+browser_addon_asset_names=(masc-native-addon-launcher masc-browser-addon-worker)
 # Only an operator who runs a machine as a host process wants these, and a
 # release artifact never carries them, so they are built on request, or when
 # an earlier install left them in the prefix.
@@ -240,24 +240,181 @@ if [ "$machine_workers" = false ] && [ "$print_build_targets" = false ] && [ "$b
   done
 fi
 
+# Read primary and companion executable definitions from
+# scripts/release-companions.json so local installs stay aligned with the
+# release manifest instead of carrying a second hand-maintained list.
+primary_asset=""
+primary_exe=""
+preflight_helper_exe=""
+core_dune_targets=()
+core_dune_companion_assets=()
+core_dune_companion_exes=()
+browser_addon_targets=()
+browser_addon_assets=()
+browser_addon_exes=()
+cargo_companion_assets=()
+cargo_companion_targets=()
+cargo_companion_exes=()
+script_companion_assets=()
+script_companion_targets=()
+
+is_browser_addon_asset() {
+  local candidate=$1 expected
+  for expected in "${browser_addon_asset_names[@]}"; do
+    if [ "$candidate" = "$expected" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+load_release_companions() {
+  local manifest="$repo/scripts/release-companions.json"
+  if [ ! -f "$manifest" ]; then
+    echo "install-local-build: missing release companion manifest $manifest; nothing installed" >&2
+    exit 2
+  fi
+  local parsed
+  if ! parsed=$(python3 -I - "$manifest" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as exc:
+    print(f"install-local-build: cannot read {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(data, dict) or data.get("schema") != "masc.release-companions.v1":
+    print(f"install-local-build: unsupported schema in {path}: {data.get('schema')!r}", file=sys.stderr)
+    sys.exit(1)
+entries = data.get("executables")
+if not isinstance(entries, list) or not entries:
+    print(f"install-local-build: missing executables list in {path}", file=sys.stderr)
+    sys.exit(1)
+seen_assets = set()
+seen_targets = set()
+primaries = 0
+for entry in entries:
+    if not isinstance(entry, dict):
+        print(f"install-local-build: malformed entry in {path}: {entry!r}", file=sys.stderr)
+        sys.exit(1)
+    kind = entry.get("kind")
+    builder = entry.get("builder")
+    asset = entry.get("asset_name")
+    target = entry.get("build_target")
+    if kind not in ("primary", "companion") or builder not in ("dune", "cargo", "script"):
+        print(f"install-local-build: invalid kind/builder in {path}: {entry!r}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(asset, str) or not asset or any(ch in asset for ch in "/\t\r\n "):
+        print(f"install-local-build: invalid asset_name in {path}: {asset!r}", file=sys.stderr)
+        sys.exit(1)
+    if (not isinstance(target, str) or not target or target.startswith("/")
+            or ".." in pathlib.PurePosixPath(target).parts
+            or any(ch in target for ch in "\t\r\n")):
+        print(f"install-local-build: invalid build_target in {path}: {target!r}", file=sys.stderr)
+        sys.exit(1)
+    if builder == "dune":
+        pure = pathlib.PurePosixPath(target)
+        if len(pure.parts) != 2 or pure.parts[0] != "bin" or not pure.parts[1].endswith(".exe"):
+            print(f"install-local-build: dune target must be bin/<name>.exe in {path}: {target!r}", file=sys.stderr)
+            sys.exit(1)
+    elif builder == "cargo" and "/target/release/" not in target:
+        print(f"install-local-build: cargo target must contain /target/release/ in {path}: {target!r}", file=sys.stderr)
+        sys.exit(1)
+    if asset in seen_assets or target in seen_targets:
+        print(f"install-local-build: duplicate asset or target in {path}: {entry!r}", file=sys.stderr)
+        sys.exit(1)
+    seen_assets.add(asset)
+    seen_targets.add(target)
+    if kind == "primary":
+        if builder != "dune":
+            print(f"install-local-build: primary executable must use dune in {path}", file=sys.stderr)
+            sys.exit(1)
+        primaries += 1
+    print(f"{kind}\t{builder}\t{asset}\t{target}")
+if primaries != 1:
+    print(f"install-local-build: expected exactly one primary executable in {path}, found {primaries}", file=sys.stderr)
+    sys.exit(1)
+PY
+  ); then
+    echo "install-local-build: invalid release companion manifest $manifest; nothing installed" >&2
+    exit 2
+  fi
+  local kind builder asset target exe expected found
+  while IFS=$'\t' read -r kind builder asset target; do
+    [ -n "$kind" ] || continue
+    case "$builder" in
+      dune)
+        exe="${target#bin/}"
+        if [ "$kind" = primary ]; then
+          primary_asset="$asset"
+          primary_exe="$exe"
+          core_dune_targets+=("./$target")
+        elif is_browser_addon_asset "$asset"; then
+          browser_addon_assets+=("$asset")
+          browser_addon_exes+=("$exe")
+          browser_addon_targets+=("./$target")
+        else
+          core_dune_targets+=("./$target")
+          core_dune_companion_assets+=("$asset")
+          core_dune_companion_exes+=("$exe")
+          if [ "$asset" = "masc-deployment-preflight-helper" ]; then
+            preflight_helper_exe="$exe"
+          fi
+        fi
+        ;;
+      cargo)
+        cargo_companion_assets+=("$asset")
+        cargo_companion_targets+=("$target")
+        cargo_companion_exes+=("${asset//-/_}.exe")
+        ;;
+      script)
+        script_companion_assets+=("$asset")
+        script_companion_targets+=("$target")
+        ;;
+    esac
+  done <<< "$parsed"
+  if [ -z "$primary_exe" ] || [ -z "$preflight_helper_exe" ]; then
+    echo "install-local-build: $manifest is missing primary or deployment preflight helper entry; nothing installed" >&2
+    exit 2
+  fi
+  for expected in "${browser_addon_asset_names[@]}"; do
+    found=false
+    for asset in ${browser_addon_assets[@]+"${browser_addon_assets[@]}"}; do
+      if [ "$asset" = "$expected" ]; then
+        found=true
+        break
+      fi
+    done
+    if [ "$found" = false ]; then
+      echo "install-local-build: $manifest is missing browser Add-on executable $expected; nothing installed" >&2
+      exit 2
+    fi
+  done
+}
+
 # CI artifacts carry the programs installed in the prefix. The radio
 # publisher takes its own programs directly from a local source build.
 # Keep this read-only query before the lock and every workspace operation.
-build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
-  ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe
-  ./bin/masc_addon_worker.exe)
-if [ "$print_build_targets" = false ]; then
-  build_targets+=(./bin/masc_radio_decide.exe ./bin/masc_radio_recording.exe)
-fi
-if [ "$browser_addon" = true ]; then
-  for program in "${browser_addon_programs[@]}"; do
-    build_targets+=("./bin/$program.exe")
-  done
-fi
-if [ "$machine_workers" = true ]; then
-  for program in "${machine_worker_programs[@]}"; do
-    build_targets+=("./bin/$program.exe")
-  done
+# When --from re-execs into a deploy worktree, that revision reads its own
+# release-companions.json.
+build_targets=()
+if [ "$print_build_targets" = true ] || [ -z "$from_ref" ]; then
+  load_release_companions
+  build_targets=(${core_dune_targets[@]+"${core_dune_targets[@]}"})
+  if [ "$print_build_targets" = false ]; then
+    build_targets+=(./bin/masc_radio_decide.exe ./bin/masc_radio_recording.exe)
+  fi
+  if [ "$browser_addon" = true ]; then
+    build_targets+=(${browser_addon_targets[@]+"${browser_addon_targets[@]}"})
+  fi
+  if [ "$machine_workers" = true ]; then
+    for program in "${machine_worker_programs[@]}"; do
+      build_targets+=("./bin/$program.exe")
+    done
+  fi
 fi
 if [ "$print_build_targets" = true ]; then
   printf '%s\n' "${build_targets[@]}"
@@ -379,25 +536,36 @@ if [ "$skip_build" = false ]; then
   # parent checkout's dune project, which excludes that directory.
   (cd "$repo" && MASC_DUNE_OPERATIONAL_BUILD=1 scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
   step_done build
-  # The program keeper_artifact_read's filter runs in is Rust. Without a cargo
-  # that can build it the install goes on, and a filter call says the program
-  # is missing. An earlier build's copy is not installed in its place.
-  rm -f "$build_dir/masc_result_filter.exe"
-  if command -v cargo >/dev/null 2>&1 &&
-     (cd "$repo/tools/result-filter" && cargo build --release --locked --target-dir target) &&
-     install -m 755 "$repo/tools/result-filter/target/release/masc-result-filter" "$build_dir/masc_result_filter.exe"; then
-    step_done "result filter build"
-  else
-    echo "install-local-build: masc-result-filter was not built; it needs cargo and the toolchain tools/result-filter/rust-toolchain.toml names" >&2
-  fi
+  # Build each cargo companion listed in scripts/release-companions.json (e.g.
+  # masc-result-filter). Without a cargo that can build it the install goes on,
+  # and a filter call says the program is missing. An earlier build's copy is
+  # not installed in its place.
+  for i in ${cargo_companion_assets[@]+"${!cargo_companion_assets[@]}"}; do
+    cargo_asset="${cargo_companion_assets[$i]}"
+    cargo_target="${cargo_companion_targets[$i]}"
+    cargo_exe="${cargo_companion_exes[$i]}"
+    cargo_crate_dir="${cargo_target%%/target/release/*}"
+    rm -f "$build_dir/$cargo_exe"
+    if command -v cargo >/dev/null 2>&1 &&
+       (cd "$repo/$cargo_crate_dir" && cargo build --release --locked --target-dir target) &&
+       install -m 755 "$repo/$cargo_target" "$build_dir/$cargo_exe"; then
+      if [ "$cargo_asset" = "masc-result-filter" ]; then
+        step_done "result filter build"
+      else
+        step_done "$cargo_asset build"
+      fi
+    else
+      echo "install-local-build: $cargo_asset was not built; it needs cargo and the toolchain $cargo_crate_dir/rust-toolchain.toml names" >&2
+    fi
+  done
 fi
 
 # Validate the browser Add-on programs before preflight, guest-shim replacement
 # or any installed binary changes. --skip-build needs the same complete inputs.
 if [ "$browser_addon" = true ]; then
-  for program in "${browser_addon_programs[@]}"; do
-    if [ ! -f "$build_dir/$program.exe" ] || [ ! -x "$build_dir/$program.exe" ]; then
-      echo "install-local-build: the browser Add-on needs executable $build_dir/$program.exe; nothing installed (--no-browser-addon skips it)" >&2
+  for exe in ${browser_addon_exes[@]+"${browser_addon_exes[@]}"}; do
+    if [ ! -f "$build_dir/$exe" ] || [ ! -x "$build_dir/$exe" ]; then
+      echo "install-local-build: the browser Add-on needs executable $build_dir/$exe; nothing installed (--no-browser-addon skips it)" >&2
       exit 1
     fi
   done
@@ -421,18 +589,16 @@ fi
 # Nothing is replaced or restarted yet, so the running server's editor can
 # still change a value this build refuses. The helper names the workspace the
 # way masc does; this script only reads its answer.
-preflight_helper="$build_dir/deployment_preflight_helper.exe"
-if [ ! -x "$build_dir/masc_exec_ssh_bootstrap.exe" ]; then
-  echo "install-local-build: missing executable $build_dir/masc_exec_ssh_bootstrap.exe; nothing installed" >&2
-  exit 1
-fi
-# masc carried-addon-setup writes the packages masc-addon-worker runs on every
-# install (Lane_addon_carried.needs_host_packages), so the worker is always
-# this build's, --no-browser-addon or not.
-if [ ! -x "$build_dir/masc_addon_worker.exe" ]; then
-  echo "install-local-build: missing executable $build_dir/masc_addon_worker.exe; nothing installed" >&2
-  exit 1
-fi
+preflight_helper="$build_dir/$preflight_helper_exe"
+for exe in ${core_dune_companion_exes[@]+"${core_dune_companion_exes[@]}"}; do
+  if [ "$exe" = "$preflight_helper_exe" ]; then
+    continue
+  fi
+  if [ ! -x "$build_dir/$exe" ]; then
+    echo "install-local-build: missing executable $build_dir/$exe; nothing installed" >&2
+    exit 1
+  fi
+done
 if [ "$skip_build" = true ]; then
   build_hint="Build it, or drop --skip-build."
 else
@@ -965,20 +1131,29 @@ if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
     dashboard_bundle=""
   fi
 fi
-install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
+install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
 step_done "server, Dashboard and exec shim"
-install -m 755 "$build_dir/masc_tui.exe" "$prefix/masc-tui"
+installed_names=("$primary_asset")
+for i in ${core_dune_companion_assets[@]+"${!core_dune_companion_assets[@]}"}; do
+  companion_asset="${core_dune_companion_assets[$i]}"
+  companion_exe="${core_dune_companion_exes[$i]}"
+  install -m 755 "$build_dir/$companion_exe" "$prefix/$companion_asset"
+  installed_names+=("$companion_asset")
+done
 if [ "$browser_addon" = true ]; then
-  for program in "${browser_addon_programs[@]}"; do
-    install -m 755 "$build_dir/$program.exe" "$prefix/${program//_/-}"
+  for i in ${browser_addon_assets[@]+"${!browser_addon_assets[@]}"}; do
+    companion_asset="${browser_addon_assets[$i]}"
+    companion_exe="${browser_addon_exes[$i]}"
+    install -m 755 "$build_dir/$companion_exe" "$prefix/$companion_asset"
+    installed_names+=("$companion_asset")
   done
 else
   # Programs an earlier install left would now run beside a masc of another
   # build. They are named, not removed: removing installed files is the
   # operator's call.
-  for program in "${browser_addon_programs[@]}"; do
-    if [ -e "$prefix/${program//_/-}" ]; then
-      echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; remove it, or install without --no-browser-addon" >&2
+  for companion_asset in ${browser_addon_assets[@]+"${browser_addon_assets[@]}"}; do
+    if [ -e "$prefix/$companion_asset" ]; then
+      echo "install-local-build: WARN $prefix/$companion_asset is from an earlier install, not from this build; remove it, or install without --no-browser-addon" >&2
     fi
   done
 fi
@@ -1001,20 +1176,30 @@ else
     fi
   done
 fi
-install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deployment-preflight-helper"
-install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
-install -m 755 "$build_dir/masc_addon_worker.exe" "$prefix/masc-addon-worker"
-if [ -x "$build_dir/masc_result_filter.exe" ]; then
-  install -m 755 "$build_dir/masc_result_filter.exe" "$prefix/masc-result-filter"
-  echo "installed masc-result-filter into $prefix"
-else
-  echo "install-local-build: WARN $build_dir has no masc_result_filter.exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build" >&2
-fi
-install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
+for i in ${cargo_companion_assets[@]+"${!cargo_companion_assets[@]}"}; do
+  companion_asset="${cargo_companion_assets[$i]}"
+  companion_exe="${cargo_companion_exes[$i]}"
+  if [ -x "$build_dir/$companion_exe" ]; then
+    install -m 755 "$build_dir/$companion_exe" "$prefix/$companion_asset"
+    echo "installed $companion_asset into $prefix"
+  elif [ "$companion_asset" = "masc-result-filter" ]; then
+    echo "install-local-build: WARN $build_dir has no $companion_exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build" >&2
+  else
+    echo "install-local-build: WARN $build_dir has no $companion_exe, so $companion_asset is unavailable or stays at an earlier build" >&2
+  fi
+done
+for i in ${script_companion_assets[@]+"${!script_companion_assets[@]}"}; do
+  companion_asset="${script_companion_assets[$i]}"
+  companion_target="${script_companion_targets[$i]}"
+  install -m 755 "$repo/$companion_target" "$prefix/$companion_asset"
+  installed_names+=("$companion_asset")
+done
+installed_summary=$(printf '%s, ' "${installed_names[@]}")
+installed_summary="${installed_summary%, }"
 if [ "$browser_addon" = true ]; then
-  echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
+  echo "installed $installed_summary into $prefix"
 else
-  echo "installed masc, masc-tui, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
+  echo "installed $installed_summary into $prefix (no browser Add-on)"
 fi
 if [ "$machine_workers" = true ]; then
   echo "installed masc-dos-addon-worker, masc-msx-addon-worker into $prefix"

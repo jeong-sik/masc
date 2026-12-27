@@ -311,7 +311,7 @@ wait "$installer_pid" || cancel_status=$?
 configure_installer() {
     local dir=$1 exe
     mkdir -p "$dir/repo/scripts/lib" "$dir/repo/config" "$dir/repo/_build/default/bin" "$dir/runtime/.masc/logs"
-    cp "$ROOT_DIR/scripts/check-runtime-deployment-preflight.sh" "$ROOT_DIR/scripts/install-local-build.sh" "$dir/repo/scripts/"
+    cp "$ROOT_DIR/scripts/check-runtime-deployment-preflight.sh" "$ROOT_DIR/scripts/install-local-build.sh" "$ROOT_DIR/scripts/release-companions.json" "$dir/repo/scripts/"
     cp "$ROOT_DIR/scripts/lib/install-dashboard-beside-binary.sh" "$dir/repo/scripts/lib/"
     for exe in masc_tui masc_native_addon_launcher masc_browser_addon_worker masc_addon_worker masc_exec_ssh_bootstrap; do
         printf '#!/usr/bin/env bash\nexit 0\n' >"$dir/repo/_build/default/bin/$exe.exe"

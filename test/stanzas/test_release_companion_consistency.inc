@@ -17,6 +17,7 @@
   ../scripts/build-linux-release.sh
   ../.github/workflows/release-build.yml
   ../scripts/install.sh
+  ../scripts/install-local-build.sh
   ../scripts/release-dashboard-bundle.py
   ../.github/workflows/linux-x64-probe.yml
   ../lib/lane_addon/native_addon_program.ml
@@ -31,6 +32,7 @@
    --linux-build %{dep:../scripts/build-linux-release.sh}
    --release-workflow %{dep:../.github/workflows/release-build.yml}
    --installer %{dep:../scripts/install.sh}
+   --local-installer %{dep:../scripts/install-local-build.sh}
    --bundle %{dep:../scripts/release-dashboard-bundle.py}
    --runtime-probe %{dep:../.github/workflows/linux-x64-probe.yml}
    --native-programs %{dep:../lib/lane_addon/native_addon_program.ml}

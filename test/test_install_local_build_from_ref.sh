@@ -38,6 +38,7 @@ STUB
 A=$(commit_stub first)
 B=$(commit_stub second)
 cp "$ROOT_DIR/scripts/install-local-build.sh" "$REPO/scripts/install-local-build.sh"
+cp "$ROOT_DIR/scripts/release-companions.json" "$REPO/scripts/release-companions.json"
 
 run() { bash "$REPO/scripts/install-local-build.sh" "$@" 2>&1; }
 
@@ -104,7 +105,7 @@ git -C "$REPO" add --chmod=+x scripts/dune-local.sh
 git -C "$REPO" checkout-index --force scripts/dune-local.sh
 echo 'val old : int' >"$REPO/api.mli"
 echo 'let old = 1' >"$REPO/api.ml"
-git -C "$REPO" add scripts/install-local-build.sh api.ml api.mli
+git -C "$REPO" add scripts/install-local-build.sh scripts/release-companions.json api.ml api.mli
 git -C "$REPO" commit -q -m 'build from the first interface'
 initial=$(git -C "$REPO" rev-parse HEAD)
 echo 'val current : int' >"$REPO/api.mli"

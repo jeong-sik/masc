@@ -48,6 +48,8 @@ chmod +x "$FIXTURE_DIR/repo/_build/default/bin/deployment_preflight_helper.exe"
 # binary.
 cp "$ROOT_DIR/scripts/install-local-build.sh" \
     "$FIXTURE_DIR/repo/scripts/install-local-build.sh"
+cp "$ROOT_DIR/scripts/release-companions.json" \
+    "$FIXTURE_DIR/repo/scripts/release-companions.json"
 # Provide every required executable so this case reaches the runtime.toml check.
 INSTALL_BINARIES=(
     "$FIXTURE_DIR/repo/_build/default/bin/masc_tui.exe"

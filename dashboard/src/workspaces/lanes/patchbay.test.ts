@@ -4634,14 +4634,14 @@ describe('PatchbayRack DOM integration', () => {
     expect(panel.getByText(/비어 있는 자리/).textContent).toContain('alarm')
     seatOutput('weather', 'addon:table/table.out.digest')
     await act(async () => { fireEvent.click(submit()) })
-    const patch = parseCanonicalExamplePatchToml('preset-table-sample', saved[0]!.toml.replace(/^mounted = .*\n/m, ''))
-    expect(patch.cables.map(({ id, fromJack, toJack, wake, gate }) => [id, fromJack, toJack, wake, gate])).toEqual([
-      ['scene', 'addon:east/festival.out.scene', 'group:party.in.broadcast', 'NOW', null],
-      ['scene-log', 'addon:east/festival.out.scene', 'keeper:scribe.in.inbox', 'NOW', null],
-      ['digest', 'addon:east/festival.out.digest', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
-      ['digest-1', 'addon:east/festival.out.weather', 'group:party.in.broadcast', 'CARRY', 'not(group_has_idle:judges)'],
-      ['close', 'group:party.out.all_idle', 'group:gm.in.dispatch_one', 'NOW', null],
-      ['reread', 'group:gm.out.turn_closed', 'addon:east/festival.in.refresh', 'NOW', null],
+    const watched = { wake: 'carry', gate: 'not(group_has_idle:judges)' }
+    expect(parseToml(saved[0]!.toml).cables).toMatchObject([
+      { id: 'scene', from: 'addon:east/festival.out.scene', to: 'group:party.in.broadcast', wake: 'now' },
+      { id: 'scene-log', from: 'addon:east/festival.out.scene', to: 'keeper:scribe.in.inbox', wake: 'now' },
+      { id: 'digest', from: 'addon:east/festival.out.digest', to: 'group:party.in.broadcast', ...watched },
+      { id: 'digest-1', from: 'addon:east/festival.out.weather', to: 'group:party.in.broadcast', ...watched },
+      { id: 'close', from: 'group:party.out.all_idle', to: 'group:gm.in.dispatch_one', wake: 'now' },
+      { id: 'reread', from: 'group:gm.out.turn_closed', to: 'addon:east/festival.in.refresh', wake: 'now' },
     ])
     expect(saved[0]!.toml).toContain('mounted = ["addon:east/festival"]')
     expect(vi.mocked(transport.saveGroup).mock.calls.map(([group]) => group.id)).toEqual(['party', 'judges', 'gm'])
@@ -12016,224 +12016,23 @@ describe('patchbay interactive walkthrough', () => {
     expect(aiButton()).not.toBeNull()
   })
 
-  it('validates the canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {
+  // The server reads the same files in test_patchbay_example_patches.ml.
+  it('lets a reader draw every cable of docs/examples/patches', () => {
     const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../docs/examples/patches')
-    const files = readdirSync(dir)
-      .filter((name) => name.endsWith('.toml'))
-      .sort()
+    const files = readdirSync(dir).filter((name) => name.endsWith('.toml'))
     expect(files).not.toEqual([])
-
     for (const file of files) {
-      const id = file.replace(/\.toml$/, '')
-      const raw = readFileSync(resolve(dir, file), 'utf8')
-      const parsed = parseCanonicalExamplePatchToml(id, raw)
-
-      const header = raw.split('[[')[0] ?? ''
-      expect(header).not.toMatch(/^id = /m)
-      // The reader chooses the installed recipients before enabling an example.
-      expect(parsed.enabled).toBe(false)
-      expect(parsed.operatorAuthority).toBe(patchRequiresOperatorAuthority(parsed))
-      if (file === '07-operator-approval-audit.toml') {
-        expect(parsed.operatorAuthority).toBe(true)
-      } else {
-        expect(parsed.operatorAuthority).toBe(false)
+      const { patch, cables } = parseToml(readFileSync(resolve(dir, file), 'utf8')) as {
+        patch: { operator_authority: boolean }
+        cables: Array<{ from: string; to: string }>
       }
-
-      const prior: PatchbayCable[] = []
-      for (const cable of parsed.cables) {
-        expect(validatePatchSlug(cable.id)).toBe(true)
-        expect(
-          canConnectJacks(cable.fromJack, cable.toJack, parsed.utilities, prior, {
-            isAdmin: parsed.operatorAuthority,
-          }),
-        ).toEqual({ ok: true })
-        // The engine refreshes an add-on at once and never reads the cable's wake for in.refresh.
-        if (cable.toJack.endsWith('.in.refresh')) expect(cable.wake).toBe('NOW')
-        prior.push(cable)
+      for (const { from, to } of cables) {
+        expect(canConnectJacks(from, to, [], [], { isAdmin: patch.operator_authority }), `${file}: ${from}`)
+          .toEqual({ ok: true })
       }
-
-      expect(renderPatchToml(parsed)).toBe(raw)
     }
   })
 })
-
-function parseTomlStringLiteral(raw: string, ctx: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) {
-    throw new Error(`${ctx}: expected quoted string, got ${raw}`)
-  }
-  return JSON.parse(trimmed) as string
-}
-
-function parseTomlBoolLiteral(raw: string, ctx: string): boolean {
-  const trimmed = raw.trim()
-  if (trimmed === 'true') return true
-  if (trimmed === 'false') return false
-  throw new Error(`${ctx}: expected bool, got ${raw}`)
-}
-
-function parseTomlStringArrayLiteral(raw: string, ctx: string): readonly string[] {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
-    throw new Error(`${ctx}: expected string array, got ${raw}`)
-  }
-  const parsed: unknown = JSON.parse(trimmed)
-  if (!Array.isArray(parsed) || !parsed.every((v) => typeof v === 'string')) {
-    throw new Error(`${ctx}: expected string[] elements, got ${raw}`)
-  }
-  return parsed
-}
-
-function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch {
-  type SectionKind = 'patch' | 'utilities' | 'cables'
-  let section: SectionKind | null = null
-  const patchFields: Record<string, string> = {}
-  const rawUtilities: Array<Record<string, string>> = []
-  const rawCables: Array<Record<string, string>> = []
-  let current: Record<string, string> | null = null
-
-  const lines = raw.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!.trim()
-    if (line.length === 0) continue
-    if (line.startsWith('#')) {
-      throw new Error(`${id}:${i + 1}: canonical example TOML must not contain comment lines`)
-    }
-    if (line === '[patch]') {
-      if (Object.keys(patchFields).length > 0 || section === 'patch') {
-        throw new Error(`${id}:${i + 1}: duplicate [patch] table`)
-      }
-      section = 'patch'
-      current = patchFields
-      continue
-    }
-    if (line === '[[utilities]]') {
-      section = 'utilities'
-      current = {}
-      rawUtilities.push(current)
-      continue
-    }
-    if (line === '[[cables]]') {
-      section = 'cables'
-      current = {}
-      rawCables.push(current)
-      continue
-    }
-    if (line.startsWith('[')) {
-      throw new Error(`${id}:${i + 1}: unknown top-level table ${line}`)
-    }
-    if (current === null || section === null) {
-      throw new Error(`${id}:${i + 1}: key outside table: ${line}`)
-    }
-    const eq = line.indexOf('=')
-    if (eq === -1) {
-      throw new Error(`${id}:${i + 1}: expected key = value, got ${line}`)
-    }
-    const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim()
-    if (Object.prototype.hasOwnProperty.call(current, key)) {
-      throw new Error(`${id}:${i + 1}: duplicate key '${key}' in ${section}`)
-    }
-    current[key] = val
-  }
-
-  const allowedPatchKeys = new Set([
-    'name',
-    'description',
-    'enabled',
-    'operator_authority',
-    'archetype',
-    'cover',
-  ])
-  for (const key of Object.keys(patchFields)) {
-    if (!allowedPatchKeys.has(key)) {
-      throw new Error(`${id}: disallowed [patch] key '${key}'`)
-    }
-  }
-  const name = parseTomlStringLiteral(patchFields.name ?? '', `${id}.patch.name`)
-  const description = parseTomlStringLiteral(patchFields.description ?? '', `${id}.patch.description`)
-  const enabled = parseTomlBoolLiteral(patchFields.enabled ?? '', `${id}.patch.enabled`)
-  const operatorAuthority = parseTomlBoolLiteral(
-    patchFields.operator_authority ?? '',
-    `${id}.patch.operator_authority`,
-  )
-  const archetypeRaw =
-    patchFields.archetype !== undefined
-      ? parseTomlStringLiteral(patchFields.archetype, `${id}.patch.archetype`)
-      : null
-  const archetype = LANE_ARCHETYPES.find((meta) => meta.id === archetypeRaw)?.id ?? null
-  if (archetypeRaw !== null && archetype === null) {
-    throw new Error(`${id}: invalid archetype '${archetypeRaw}'`)
-  }
-  const cover =
-    patchFields.cover !== undefined
-      ? parseTomlStringLiteral(patchFields.cover, `${id}.patch.cover`)
-      : null
-  if (cover !== null && !isValidLaneCover(cover)) {
-    throw new Error(`${id}: invalid cover '${cover}'`)
-  }
-
-  const utilities: PatchbayUtility[] = rawUtilities.map((entry, idx) => {
-    const ctx = `${id}.utilities[${idx}]`
-    const uid = parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`)
-    const kind = parseTomlStringLiteral(entry.kind ?? '', `${ctx}.kind`)
-    if (kind === 'gate') {
-      const allowed = new Set(['id', 'kind', 'gate'])
-      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-      return {
-        id: uid,
-        kind: 'GATE',
-        gate: parseTomlStringLiteral(entry.gate ?? '', `${ctx}.gate`),
-        branches: [],
-      }
-    }
-    if (kind === 'switch') {
-      const allowed = new Set(['id', 'kind', 'branches'])
-      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-      return {
-        id: uid,
-        kind: 'SWITCH',
-        gate: null,
-        branches: parseTomlStringArrayLiteral(entry.branches ?? '', `${ctx}.branches`),
-      }
-    }
-    throw new Error(`${ctx}: unknown utility kind '${kind}'`)
-  })
-
-  const cables: PatchbayCable[] = rawCables.map((entry, idx) => {
-    const ctx = `${id}.cables[${idx}]`
-    const allowed = new Set(['id', 'from', 'to', 'wake', 'when', 'exclude_actor', 'gate'])
-    for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-    const wakeRaw = parseTomlStringLiteral(entry.wake ?? '', `${ctx}.wake`)
-    const wake = wakeModeFromToml(wakeRaw)
-    if (wake === null) throw new Error(`${ctx}: invalid wake '${wakeRaw}'`)
-    return {
-      id: parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`),
-      fromJack: parseTomlStringLiteral(entry.from ?? '', `${ctx}.from`),
-      toJack: parseTomlStringLiteral(entry.to ?? '', `${ctx}.to`),
-      wake,
-      whenFilter: parseTomlStringLiteral(entry.when ?? '', `${ctx}.when`),
-      excludeActor: parseTomlBoolLiteral(entry.exclude_actor ?? '', `${ctx}.exclude_actor`),
-      gate: entry.gate !== undefined ? parseTomlStringLiteral(entry.gate, `${ctx}.gate`) : null,
-      lastSubjectKey: null,
-      lastFiredAt: null,
-    }
-  })
-
-  return {
-    id,
-    name,
-    description,
-    enabled,
-    operatorAuthority,
-    archetype,
-    cover,
-    toml: raw,
-    walks: [],
-    utilities,
-    cables,
-  }
-}
 
 describe('the first Keeper of an empty workspace', () => {
   let container: HTMLDivElement

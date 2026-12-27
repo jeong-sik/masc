@@ -33,6 +33,10 @@ let create ?destination ?base_url () =
   { destination; base_url; files = Media.empty; prepared = None
   ; figures = []; seen = Seen.empty; private_refs = []; writes_rev = [] }
 
+let restart t boundary =
+  let fresh = create ?destination:t.destination ?base_url:t.base_url () in
+  { fresh with private_refs = Keeper_chat_review.retained_refs boundary t.private_refs }
+
 let refuse coverage reason = Refused (coverage, Discord.Request_refused reason)
 
 let queue t write = t.writes_rev <- write :: t.writes_rev

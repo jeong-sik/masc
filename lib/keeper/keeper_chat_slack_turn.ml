@@ -323,7 +323,7 @@ let run_started t =
   Live.start_run t.live;
   Calls.set_status t.calls Post.Session_processing;
   t.draft <- Draft.empty;
-  Media.restart t.media ~because:"a new run started before this one finished";
+  Media.restart t.media New_run;
   t.ownership <- Ownership.create ()
 ;;
 
@@ -337,7 +337,7 @@ let attempt_restarted t event =
   Calls.restart_preview t.calls;
   t.ownership <- Ownership.retire_attempt t.ownership;
   t.draft <- Draft.attempt_restarted t.draft;
-  Media.restart t.media ~because:"the runtime attempt restarted"
+  Media.restart t.media New_attempt
 ;;
 
 (* A delayed delta of a superseded response is dropped. *)

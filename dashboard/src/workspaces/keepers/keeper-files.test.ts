@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
+import { authSession, keeperRosterSources, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
+import { ok } from '../../lib/result'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { loadKeeperSharedStorageSummary } from '../shared-storage'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -21,6 +22,7 @@ import {
   treeFailureText,
 } from './keeper-files-api'
 import { KeeperFilesTab, fileLines } from './keeper-files-tab'
+import type { KeeperOwnership } from './types'
 
 const error = (over: Partial<ApiError>): ApiError =>
   ({ kind: 'server', status: null, code: null, message: 'boom', retryable: false, ...over })
@@ -272,6 +274,23 @@ describe('KeeperFilesTab', () => {
     const before = asked.length
     fireEvent.click(absent.querySelector('button')!)
     await waitFor(() => expect(asked.length).toBe(before + 1))
+  })
+
+  // The server says 404 to everybody the files are not for, and to its own people when the workspace is not there.
+  it.each<[string, 'admin' | 'worker', KeeperOwnership, string]>([
+    ['somebody else of a Keeper of the operator', 'worker', { kind: 'operator' }, 'files-tree-not-yours'],
+    ['somebody else of a person’s Keeper', 'worker', { kind: 'person', ownerAccountId: 'u-owner' }, 'files-tree-not-yours'],
+    ['its owner', 'worker', { kind: 'person', ownerAccountId: 'u-reader' }, 'files-tree-absent'],
+    ['an Admin', 'admin', { kind: 'person', ownerAccountId: 'u-owner' }, 'files-tree-absent'],
+    ['a Member of a Keeper whose owner is not known', 'worker', { kind: 'unknown' }, 'files-tree-absent'],
+  ])('answers a tree that is not there to %s, with a retry only where it can help', async (_who, role, ownership, shown) => {
+    authSession.value = makeSignedInSession({ role, accountId: 'u-reader' })
+    await resourceCache.fetch(keeperRosterSources.listing, async () =>
+      ok({ rows: [{ name: 'gone', ownership }], observerInstance: null }))
+    serve(() => ({ status: 404, body: { ok: false, error: 'The selected workspace is unavailable' } }))
+    const view = render(html`<${KeeperFilesTab} keeperName="gone" />`)
+    const note = await waitFor(() => view.getByTestId(shown))
+    expect(note.querySelector('button') !== null).toBe(shown === 'files-tree-absent')
   })
 
   it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {

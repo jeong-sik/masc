@@ -11,7 +11,7 @@ import { ACCOUNT_SUBROUTES, resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
 import { allKindsPage, CHANGE_WIRE_BY_KIND, LOCAL_OPERATOR_AUTHOR, wireEntry, wirePage } from './changes.test-fixture'
-import { formatUtcTime } from './words'
+import { LOCAL_OPERATOR_WORDS, formatUtcTime } from './words'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
@@ -92,7 +92,7 @@ describe('Account → 접근 변경 tab', () => {
     expect(first.textContent).toContain('구성원')
     expect(first.querySelector('code')?.getAttribute('title')).toBe('u-author-0001')
     const second = container.querySelector('[data-change-seq="29"]')!
-    expect(second.textContent).toContain('운영자(로컬)')
+    expect(second.textContent).toContain(LOCAL_OPERATOR_WORDS)
     expect(second.textContent).toContain('관리자로 올렸습니다')
     expect(container.querySelector('[data-change-seq="28"]')!.textContent).toContain('시스템(주기 작업)')
 

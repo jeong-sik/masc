@@ -8,6 +8,8 @@ import {
   wirePlayerCredential,
   wireServiceCredential,
   wireSession,
+  wireSlackGuest,
+  wireSlackGuestCount,
 } from './credentials.test-fixture'
 import { decodeSessionsList, decodeStandingCredentials } from './credentials-wire'
 import { decodePatsList } from './wire'
@@ -37,6 +39,9 @@ describe('the lists of sessions, tokens and credentials', () => {
     ['no list of Service credentials', () => decodeStandingCredentials(wireCredentials({ service_credentials: undefined }))],
     ['a player without a name', () =>
       decodeStandingCredentials(wireCredentials({ player_credentials: [wirePlayerCredential('c-1', { player_name: '' })] }))],
+    ['no list of Slack guests', () => decodeStandingCredentials(wireCredentials({ slack_guests: undefined }))],
+    ['a Slack guest of no Keeper', () =>
+      decodeStandingCredentials(wireCredentials({ slack_guests: [wireSlackGuest('g-1', { keeper: undefined })] }))],
   ])('refuses %s', (_what, decode) => {
     expect(decode).toThrow()
   })
@@ -46,12 +51,14 @@ describe('the lists of sessions, tokens and credentials', () => {
     const everybodys = decodeStandingCredentials(wireCredentials({
       service_credentials: states.map((status, i) => wireServiceCredential(`c-${i}`, { status })),
       player_credentials: states.map((status, i) => wirePlayerCredential(`c-${i}`, { status })),
+      slack_guests: states.map((status, i) => wireSlackGuest(`g-${i}`, { status })),
     }))
     for (const rows of [
       decodeSessionsList(sessions(...states.map((status, i) => wireSession(`s-${i}`, { status })))).sessions,
       decodePatsList(pats(...states.map((status, i) => wirePat(`p-${i}`, { status })))).pats,
       everybodys.services,
       everybodys.players,
+      everybodys.slackGuests.flatMap((row) => (row.kind === 'guest' ? [row] : [])),
     ]) {
       expect(rows.map((row) => row.status)).toEqual(['open', 'revocation_pending', 'unrecognised'])
     }
@@ -75,6 +82,14 @@ describe('the lists of sessions, tokens and credentials', () => {
     const [far, other] = people.flatMap((person) => person.pats)
     expect([far?.id, other?.id]).toEqual(['p-far', 'p-other'])
     expect(() => formatUtcTime(far!.expiresAtMs!)).not.toThrow()
+  })
+
+  // Whoever makes a Keeper picks its name. It must not be able to take everybody's list away from the Admin.
+  it('keeps the list when a Keeper is called like the grant of another one', () => {
+    const { slackGuests } = decodeStandingCredentials(wireCredentials({
+      slack_guests: [wireSlackGuest('g-1'), wireSlackGuestCount('g-1', 'u-a', 2)],
+    }))
+    expect(slackGuests.map((row) => row.kind)).toEqual(['guest', 'count'])
   })
 
   it('puts every session and token under the person who has it, and leaves out who has none', () => {

@@ -6,7 +6,8 @@
  * - `GET /api/v1/auth/permission-sets`
  * - `POST /api/v1/auth/permission-sets`
  * - `PUT /api/v1/auth/permission-sets/:id`
- * - `DELETE /api/v1/auth/permission-sets/:id` (409 when held by any non-deleted principal)
+ * - `DELETE /api/v1/auth/permission-sets/:id` (409 while a non-deleted principal holds it, or an open invitation or
+ *   allowlist entry names it)
  *
  * Per RFC §8 Q4, `channels` is always `"all"` on the server and is never shown
  * or transmitted by this screen.
@@ -106,6 +107,19 @@ function formatReach(reach: PatReach, allLabel: string): string {
   if (reach === 'all') return allLabel
   if (reach.length === 0) return '없음 (모두 차단)'
   return reach.join(', ')
+}
+
+/** What keeps a set from being deleted, or null when nothing does. */
+function deletionBlockWords({ holders, openInvitations, openRegistrations }: PermissionSetRecord): string | null {
+  const open = [
+    ...(openInvitations > 0 ? [`초대 ${openInvitations}개`] : []),
+    ...(openRegistrations > 0 ? [`허용 목록 ${openRegistrations}개`] : []),
+  ]
+  const blocks = [
+    ...(holders.length > 0 ? ['보유자를 먼저 해제해야 삭제할 수 있습니다 (비활성 구성원 포함).'] : []),
+    ...(open.length > 0 ? [`이 묶음이 붙은 ${open.join(', ')}가 아직 열려 있습니다. 삭제하려면 먼저 해지하거나 제거하세요.`] : []),
+  ]
+  return blocks.length === 0 ? null : blocks.join(' ')
 }
 
 type EditorChange = (prev: EditorState) => EditorState
@@ -574,6 +588,7 @@ export function PermissionSetsTab(): ReactElement {
                 ${filteredSets.map((record) => {
                   const busy = busyIds.has(record.id)
                   const heldCount = record.holders.length
+                  const deletionBlock = deletionBlockWords(record)
                   const isConfirmingDelete = confirmDeleteId === record.id
                   return html`
                     <li
@@ -590,6 +605,7 @@ export function PermissionSetsTab(): ReactElement {
                             <span className=${`ap-badge ap-badge--${heldCount > 0 ? 'brass' : 'muted'}`} data-holder-count=${heldCount}>
                               붙은 사람 ${heldCount}명
                             </span>
+                            ${record.revocationPending && html`<span className="ap-badge ap-badge--err">보류: 수정</span>`}
                           </div>
                           <div className="ap-muted">
                             권한: ${record.permissions.length === 0
@@ -603,6 +619,11 @@ export function PermissionSetsTab(): ReactElement {
                           ${heldCount > 0 && html`
                             <div className="ap-muted mono">
                               보유자: ${record.holders.join(', ')}
+                            </div>
+                          `}
+                          ${record.revocationPending && html`
+                            <div data-testid="permission-set-pending">
+                              마지막 수정이 기록되지 않아, 붙은 사람은 이 묶음의 권한을 하나도 쓰지 못합니다. 「수정」을 눌러 다시 저장하세요.
                             </div>
                           `}
                         </div>
@@ -620,8 +641,8 @@ export function PermissionSetsTab(): ReactElement {
                           <button
                             type="button"
                             className="btn-ghost ap-danger-btn"
-                            disabled=${busy || heldCount > 0}
-                            title=${heldCount > 0 ? '보유자를 먼저 해제해야 삭제할 수 있습니다' : '권한 묶음 삭제'}
+                            disabled=${busy || deletionBlock !== null}
+                            title=${deletionBlock ?? '권한 묶음 삭제'}
                             data-action="open-delete-permission-set"
                             onClick=${() => setConfirmDeleteId((prev) => (prev === record.id ? null : record.id))}
                           >
@@ -630,13 +651,13 @@ export function PermissionSetsTab(): ReactElement {
                         </div>
                       </div>
 
-                      ${heldCount > 0 && html`
-                        <p className="ap-muted" style=${{ margin: 0, fontSize: 'var(--fs-12)' }}>
-                          보유자를 먼저 해제해야 삭제할 수 있습니다 (비활성 구성원 포함).
+                      ${deletionBlock !== null && html`
+                        <p className="ap-muted" data-testid="permission-set-deletion-block" style=${{ margin: 0, fontSize: 'var(--fs-12)' }}>
+                          ${deletionBlock}
                         </p>
                       `}
 
-                      ${isConfirmingDelete && heldCount === 0 && html`
+                      ${isConfirmingDelete && deletionBlock === null && html`
                         <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-permission-set-confirm">
                           <span>
                             권한 묶음 <strong>${record.name}</strong> (<code className="mono">${record.id}</code>) 항목을 삭제합니다.

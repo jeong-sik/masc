@@ -20,6 +20,7 @@ import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { ROLE_WORDS } from './words'
+import { OWN_ACCESS_PATH, permissionWords, useAccessRead } from './member-access'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePanel } from './microphone-panel'
 import { SessionsPanel } from './sessions-panel'
@@ -36,6 +37,37 @@ const workspacePath = (typed: string): string | null =>
 function workspaceAddress(baseUrl = '/'): string {
   const path = sameOriginBasePath(baseUrl)
   return path === null ? baseUrl : window.location.origin + path
+}
+
+/** The permission set that narrows the Member who reads this, and what it closes to them; nothing when none does. Only
+ *  a Member is asked for: a set waits while its holder is an Admin, and a Player holds none. */
+function OwnPermissionSet(): ReactElement | null {
+  const shown = useAccessRead(OWN_ACCESS_PATH)
+  switch (shown.kind) {
+    case 'reading':
+      return null
+    case 'failed':
+      return html`
+        <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
+          관리자가 내 권한을 제한했는지 읽지 못했습니다: ${shown.message}
+        </div>
+      `
+    case 'read': {
+      const { permissionSet, runtimes, borrowedRuntimes } = shown.access
+      if (permissionSet === null || !permissionSet.applied) return null
+      const lost = permissionSet.narrowedPermissions
+      const closed = [...runtimes, ...borrowedRuntimes].filter(({ effects }) => effects.length === 0)
+      return html`
+        <dl className="ap-kv-grid" data-testid="profile-permission-set">
+          <div><dt>권한 묶음</dt><dd>${permissionSet.name}</dd></div>
+          ${lost.length > 0 && html`<div><dt>제한된 권한</dt><dd>${lost.map(permissionWords).join(', ')}</dd></div>`}
+          ${closed.length > 0 && html`
+            <div><dt>쓸 수 없는 모델</dt><dd className="mono">${closed.map(({ runtimeId }) => runtimeId).join(', ')}</dd></div>
+          `}
+        </dl>
+      `
+    }
+  }
 }
 
 type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
@@ -156,6 +188,8 @@ export function ProfileSessionsTab({
           <div><dt>이메일</dt><dd>${session.email ?? '없음'}</dd></div>
           <div><dt>로그인 방식</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
         </dl>
+
+        ${session.role === 'worker' && html`<${OwnPermissionSet} />`}
 
         ${whoamiError && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">

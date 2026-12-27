@@ -1,8 +1,9 @@
 /**
- * Account → 로그인과 토큰: every session and token that still stands, by person, for an Admin, with the end of each.
+ * Account → 로그인과 토큰: every session and token that still stands, by person, for an Admin, with the end of each, and
+ * the Slack guests of the Keepers, with the end of those of an Operator Keeper.
  *
- * Service credentials and the guests of the play room are there to be seen. They are ended where they are made, so the
- * tab says where that is.
+ * Service credentials, the guests of the play room and those of a person's Keeper are there to be seen. They are ended
+ * where they are made, so the tab says where that is.
  */
 
 import { html } from '../../lib/html'
@@ -16,17 +17,32 @@ import { resolveCopy } from '../../lib/copy'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { ROUTE } from '../../routes/paths'
 import { menuPath } from '../../routes/screen-name'
+import { revokeSlackGuest } from '../keepers/slack-guests-wire'
 import { ConfirmEnd, EndButton, OtherCredentialRow, PatFacts, SessionRow, tellEnd } from './credential-rows'
 import {
   endSession,
   listStandingCredentials,
+  olderGuestLeft,
   type PersonCredentials,
+  type SlackGuestsRow,
   type StandingCredentials,
 } from './credentials-wire'
 import { formatIdentity, revokePat } from './wire'
-import { ROLE_WORDS, SUBJECT_WORDS, endPatQuestion, endSessionQuestion, unreadWords } from './words'
+import {
+  ROLE_WORDS,
+  SUBJECT_WORDS,
+  endGuestQuestion,
+  endPatQuestion,
+  endSessionQuestion,
+  formatUtcTime,
+  standingStatusWords,
+  unreadWords,
+} from './words'
 
-type End = `session:${string}` | `pat:${string}`
+type End = `session:${string}` | `pat:${string}` | `guest:${string}`
+
+const OLDER_GUEST_LEFT_WORDS =
+  '고른 손님 허락은 끝냈지만 같은 Slack 계정의 다른 허락은 끝내지 못했습니다. 목록에 남아 있으면 그것도 끝내세요.'
 
 export function CredentialsTab(): ReactElement {
   const viewer = authSession.value
@@ -68,7 +84,67 @@ export function CredentialsTab(): ReactElement {
     <${ConfirmEnd} question=${question} client=${client} onConfirm=${onConfirm} onCancel=${() => setAsked(null)} />
   `
 
+  const endGuest = (keeper: string, grantId: string) => {
+    setAsked(null)
+    void write(`guest:${grantId}`, async (wanted) => {
+      const res = await revokeSlackGuest(keeper, grantId)
+      if (!wanted()) return
+      const left = !res.ok && olderGuestLeft(res.error)
+      const wrong = left ? OLDER_GUEST_LEFT_WORDS : tellEnd('guest', res, keeper)
+      setProblem(wrong)
+      if (left || wrong === null) await reload()
+    })
+  }
+
   const count = shown?.people.reduce((sum, { sessions, pats }) => sum + sessions.length + pats.length, 0)
+  const guestCount = shown?.slackGuests.reduce((sum, row) => sum + (row.kind === 'guest' ? 1 : row.guests), 0)
+
+  /** Somebody a row speaks of. Who does not act any more has no identity in the answer, and shows as an id. */
+  const named = (userId: string, identities: StandingCredentials['identities']) => {
+    const identity = identities.get(userId)
+    return html`${identity && `${formatIdentity(identity)} `}<${ShortId} value=${userId} what="구성원 ID" />`
+  }
+
+  const slackGuestsRow = (row: SlackGuestsRow, identities: StandingCredentials['identities']) => {
+    if (row.kind === 'count') {
+      return html`
+        <li key=${row.id} className="ap-acct-row" data-guests-of=${row.keeper}>
+          <div className="ap-credential">
+            <strong>${row.keeper}</strong>
+            <div className="ap-muted mono">손님 ${row.guests}명 · 주인: ${named(row.owner, identities)}</div>
+          </div>
+        </li>
+      `
+    }
+    const status = standingStatusWords(row.status)
+    return html`
+      <${Fragment} key=${row.id}>
+        <li className="ap-acct-row" data-guest-id=${row.grantId}>
+          <div className="ap-credential">
+            <div className="ap-acct-row-top">
+              <strong>${row.keeper}</strong>
+              ${status !== null && html`<span className="ap-badge ap-badge--warn">${status}</span>`}
+              <${ShortId} value=${row.grantId} what="손님 허락 ID" />
+            </div>
+            <div className="ap-muted mono">
+              허락 ${formatUtcTime(row.letInAtMs)} · 허락한 사람: ${named(row.letInBy, identities)}
+            </div>
+          </div>
+          <${EndButton}
+            ending=${running === `guest:${row.grantId}`}
+            disabled=${running !== null}
+            onEnd=${() => ask(`guest:${row.grantId}`)}
+          />
+        </li>
+        ${confirmEnd(
+          `guest:${row.grantId}`,
+          endGuestQuestion(row.keeper),
+          null,
+          () => endGuest(row.keeper, row.grantId),
+        )}
+      <//>
+    `
+  }
 
   const personCard = (
     { userId, identity, role, sessions, pats }: PersonCredentials,
@@ -159,6 +235,20 @@ export function CredentialsTab(): ReactElement {
 
       ${shown && html`
         ${shown.people.map((person) => personCard(person, shown.recordedSinceMs))}
+
+        <section className="ap-card" data-testid="account-slack-guests">
+          <header>
+            <h2 className="ap-card-title">Keeper의 Slack 손님 (${guestCount})</h2>
+            <p className="ap-card-sub">
+              계정 없이 Slack에서 Keeper와 대화할 수 있는 사람입니다. 구성원의 Keeper에 온 손님은 그 Keeper의 주인이 관리합니다.
+            </p>
+          </header>
+          ${shown.slackGuests.length > 0 && html`
+            <ul className="ap-acct-list">
+              ${shown.slackGuests.map((row) => slackGuestsRow(row, shown.identities))}
+            </ul>
+          `}
+        </section>
 
         <section className="ap-card" data-testid="account-service-credentials">
           <header>

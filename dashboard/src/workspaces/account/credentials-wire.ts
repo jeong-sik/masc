@@ -5,7 +5,8 @@
  * - `GET /api/v1/auth/sessions`: the sessions of the person who asks, newest first.
  * - `DELETE /api/v1/auth/sessions/:id`: one of them; for an Admin, anybody's.
  * - `POST /api/v1/auth/sessions/end-others`: all of them but the one that asks.
- * - `GET /api/v1/auth/credentials`: every session, token, Service credential and player credential, for an Admin.
+ * - `GET /api/v1/auth/credentials`: every session, token, Service credential and player credential, and the Slack guests
+ *   of the Keepers, for an Admin.
  * - `POST /api/v1/auth/members/:id/end-credentials`: every session and token of one person, for an Admin.
  *
  * The lists hold only what still stands. One's own tokens, and the end of a token, are in `wire.ts`.
@@ -15,6 +16,7 @@ import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { asCount } from '../../lib/json-coerce'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { OLDER_GRANTS_LEFT_CODE } from '../keepers/slack-guests-words'
 import {
   decodeExternalIdentity,
   decodeLastUse,
@@ -154,16 +156,64 @@ export interface PlayerCredentialRecord {
   readonly lastUse: CredentialUse | null
 }
 
+/** Who a Keeper answers in Slack without an account here. The server names no Slack account in either. */
+export type SlackGuestsRow =
+  | {
+      /** One guest of an Operator Keeper. Any Admin ends it. */
+      readonly kind: 'guest'
+      readonly id: string
+      readonly grantId: string
+      readonly keeper: string
+      readonly letInBy: string
+      readonly letInAtMs: number
+      readonly status: StandingStatus
+    }
+  | {
+      /** How many guests a person's Keeper has. Its owner ends them. */
+      readonly kind: 'count'
+      readonly id: string
+      readonly keeper: string
+      readonly owner: string
+      readonly guests: number
+    }
+
 export interface StandingCredentials {
   readonly recordedSinceMs: number | null
+  /** Who everybody that acts is, by their id. */
+  readonly identities: ReadonlyMap<string, ExternalIdentity>
   /** In the order of their ids, so a person keeps the place while things of theirs end. What each has is newest first. */
   readonly people: readonly PersonCredentials[]
   readonly services: readonly ServiceCredentialRecord[]
   readonly players: readonly PlayerCredentialRecord[]
+  readonly slackGuests: readonly SlackGuestsRow[]
 }
 
 function newestFirst(left: { readonly issuedAtMs: number }, right: { readonly issuedAtMs: number }): number {
   return right.issuedAtMs - left.issuedAtMs
+}
+
+/** A person names their Keeper, so its row must not be able to pass for the grant of another one: each kind has ids of
+ *  its own. */
+function decodeSlackGuests(row: Record<string, unknown>): SlackGuestsRow {
+  const keeper = requiredText(row, 'keeper')
+  if (row.owner !== undefined) {
+    return { kind: 'count', id: `count:${keeper}`, keeper, owner: requiredText(row, 'owner'), guests: decodeCount(row, 'guests') }
+  }
+  const grantId = requiredText(row, 'grant_id')
+  return {
+    kind: 'guest',
+    id: `guest:${grantId}`,
+    grantId,
+    keeper,
+    letInBy: requiredText(row, 'let_in_by'),
+    letInAtMs: requiredTime(row, 'let_in_at_ms'),
+    status: decodeStatus(row),
+  }
+}
+
+/** The end of a guest ended the named one, and another one of the same Slack account could not end. */
+export function olderGuestLeft(error: ApiError): boolean {
+  return error.code === OLDER_GRANTS_LEFT_CODE
 }
 
 export function decodeStandingCredentials(raw: unknown): StandingCredentials {
@@ -173,17 +223,18 @@ export function decodeStandingCredentials(raw: unknown): StandingCredentials {
     identity: decodeExternalIdentity(row.identity),
     role: decodeMemberRole(row.role),
   }))
-  const named = new Set(acting.map((person) => person.id))
+  const identities = new Map(acting.map((person) => [person.id, person.identity]))
   const owned = <T extends { readonly id: string }>(decode: (row: Record<string, unknown>) => T) =>
     (row: Record<string, unknown>) => {
       const userId = requiredText(row, 'user_id')
-      if (!named.has(userId)) throw new Error(`A credential of somebody the answer does not name: ${userId}`)
+      if (!identities.has(userId)) throw new Error(`A credential of somebody the answer does not name: ${userId}`)
       return { ...decode(row), userId }
     }
   const sessions = decodeRows(raw.sessions, 'session', owned(decodeSession))
   const pats = decodeRows(raw.pats, 'PAT', owned(decodePat))
   return {
     recordedSinceMs: decodeRecordedSince(raw),
+    identities,
     people: acting
       .map(({ id: userId, identity, role }) => ({
         userId,
@@ -208,6 +259,7 @@ export function decodeStandingCredentials(raw: unknown): StandingCredentials {
       status: decodeStatus(row),
       lastUse: decodeLastUse(row),
     })),
+    slackGuests: decodeRows(raw.slack_guests, 'Slack guest', decodeSlackGuests),
   }
 }
 

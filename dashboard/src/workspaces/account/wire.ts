@@ -324,7 +324,10 @@ export function formatIdentity(identity: ExternalIdentity): string {
 
 export type MemberRole = 'admin' | 'member' | 'player' | 'unrecognised'
 export type MemberStatus = 'active' | 'disabled' | 'unrecognised'
-export type HeldChange = 'revoke' | 'disable' | 'delete' | 'unrecognised'
+
+/** A change that takes something away and did not reach the record. While one is held, the person does not act.
+ *  `policy_revoke` is the attachment of a permission set. */
+export type HeldChange = 'revoke' | 'disable' | 'delete' | 'policy_revoke' | 'unrecognised'
 
 /**
  * Strict closed-sum cause for `POST /api/v1/auth/members/:id/revoke-admin`
@@ -343,9 +346,21 @@ export interface MemberRecord {
   readonly role: MemberRole
   readonly status: MemberStatus
   readonly held: readonly HeldChange[]
+  readonly joinedAtMs: number
+  readonly joinedThrough: ChangeThrough
+  /** Who made the invitation or the allowlist entry the person came in with; `null` is the local operator. */
+  readonly letInBy: string | null
+  /** The newest use the server knows of a session or a token of the person. `null` when it knows none, which is not
+   *  the same as never: it forgets the use of a session that ended. */
+  readonly lastUsedAtMs: number | null
 }
 
-const KNOWN_HELD: ReadonlySet<string> = new Set(['revoke', 'disable', 'delete'])
+export interface MembersList {
+  readonly recordedSinceMs: number | null
+  readonly members: readonly MemberRecord[]
+}
+
+const KNOWN_HELD: ReadonlySet<string> = new Set(['revoke', 'disable', 'delete', 'policy_revoke'])
 
 /** The role label of `Authz_invite_event.role_label`: admin, member or player. */
 export function decodeMemberRole(raw: unknown): MemberRole {
@@ -360,7 +375,16 @@ export function decodeHeld(raw: readonly unknown[]): HeldChange[] {
   return raw.map((h) => (typeof h === 'string' && KNOWN_HELD.has(h) ? (h as HeldChange) : 'unrecognised'))
 }
 
-export function decodeMembersList(raw: unknown): readonly MemberRecord[] {
+function decodeJoinedThrough(raw: unknown): ChangeThrough {
+  if (!isRecord(raw)) throw new Error('Invalid member joined_through')
+  switch (raw.kind) {
+    case 'invitation': return { kind: 'invite', id: changeString(raw, 'invite_id', 'joined_through') }
+    case 'allowlist': return { kind: 'registration', id: changeString(raw, 'registration_id', 'joined_through') }
+    default: return { kind: 'unrecognised' }
+  }
+}
+
+export function decodeMembersList(raw: unknown): MembersList {
   if (!isRecord(raw) || !Array.isArray(raw.members)) {
     throw new Error('Invalid members payload')
   }
@@ -375,19 +399,33 @@ export function decodeMembersList(raw: unknown): readonly MemberRecord[] {
     const role = decodeMemberRole(row.role)
     const status = decodeMemberStatus(row.status)
     const held = decodeHeld(row.held)
+    const joinedAtMs = safeTimestampMs(row.joined_at_ms)
+    const letInBy = row.let_in_by === null ? null : nonEmptyString(row.let_in_by)
+    const lastUsedAtMs = row.last_used_at_ms === null ? null : safeTimestampMs(row.last_used_at_ms)
+    if (
+      joinedAtMs === null
+      || (row.let_in_by !== null && letInBy === null)
+      || (row.last_used_at_ms !== null && lastUsedAtMs === null)
+    ) {
+      throw new Error('Invalid member metadata')
+    }
     out.push({
       userId,
       identity: decodeExternalIdentity(row.identity),
       role,
       status,
       held,
+      joinedAtMs,
+      joinedThrough: decodeJoinedThrough(row.joined_through),
+      letInBy,
+      lastUsedAtMs,
     })
   }
-  return out
+  return { recordedSinceMs: decodeRecordedSince(raw), members: out }
 }
 
-export function listMembers(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<readonly MemberRecord[], ApiError>> {
-  return apiGet<readonly MemberRecord[]>('/api/v1/auth/members', { fetchImpl, signal, decode: decodeMembersList })
+export function listMembers(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<MembersList, ApiError>> {
+  return apiGet<MembersList>('/api/v1/auth/members', { fetchImpl, signal, decode: decodeMembersList })
 }
 
 export function disableMember(
@@ -433,9 +471,34 @@ export function deleteMember(userId: string, fetchImpl?: typeof fetch): Promise<
   return apiMutate<null>('DELETE', `/api/v1/auth/members/${encodeURIComponent(userId)}`, undefined, { fetchImpl })
 }
 
+// ── The set somebody comes in with (Invites & Allowlist) ────────────────
+
+/** The permission set an invitation or an allowlist entry puts on the person it lets in. */
+export interface EntryPermissionSet {
+  readonly id: string
+  /** `null` when the set was deleted since. */
+  readonly name: string | null
+}
+
+function decodeEntryPermissionSet(raw: unknown): EntryPermissionSet | null {
+  if (raw === null) return null
+  if (!isRecord(raw)) throw new Error('Invalid entry permission_set')
+  const id = nonEmptyString(raw.permission_set_id)
+  const name = raw.name === null ? null : nonEmptyString(raw.name)
+  if (!id || (raw.name !== null && name === null)) throw new Error('Invalid entry permission_set')
+  return { id, name }
+}
+
 // ── Invites (Admin-only) ────────────────────────────────────────────────
 
+/** What the form can give. The server also takes `player`, for a guest of the play room. */
 export type InviteRole = 'member' | 'admin'
+
+/** What an invitation gives. Only a Member can come in narrowed by a permission set. */
+export type InviteGift =
+  | { readonly role: 'admin' }
+  | { readonly role: 'member'; readonly permissionSetId: string | null }
+
 export type InviteIssuer =
   | { readonly kind: 'local_operator' }
   | { readonly kind: 'admin'; readonly userId: string }
@@ -452,6 +515,7 @@ export type InviteStatus =
 export interface InviteRecord {
   readonly id: string
   readonly role: MemberRole
+  readonly permissionSet: EntryPermissionSet | null
   readonly issuer: InviteIssuer
   readonly expiresAtMs: number
   readonly status: InviteStatus
@@ -459,7 +523,7 @@ export interface InviteRecord {
 
 export interface IssuedInvite {
   readonly id: string
-  readonly role: InviteRole
+  readonly role: MemberRole
   readonly expiresAtMs: number
   readonly link: string
 }
@@ -502,7 +566,7 @@ export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
         status = { kind: 'unrecognised' }
     }
 
-    out.push({ id, role, issuer, expiresAtMs, status })
+    out.push({ id, role, permissionSet: decodeEntryPermissionSet(row.permission_set), issuer, expiresAtMs, status })
   }
   return out
 }
@@ -510,19 +574,22 @@ export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
 export function decodeIssuedInvite(raw: unknown): IssuedInvite {
   if (!isRecord(raw)) throw new Error('Invalid issued invite')
   const id = nonEmptyString(raw.invite_id)
-  const role: InviteRole | null = raw.role === 'member' || raw.role === 'admin' ? raw.role : null
   const expiresAtMs = safeTimestampMs(raw.expires_at_ms)
   const link = nonEmptyString(raw.link)
-  if (!id || !role || expiresAtMs === null || !link) throw new Error('Issued invite incomplete')
-  return { id, role, expiresAtMs, link }
+  if (!id || expiresAtMs === null || !link) throw new Error('Issued invite incomplete')
+  // The link is shown once, so a role this dashboard does not know must not hide it.
+  return { id, role: decodeMemberRole(raw.role), expiresAtMs, link }
 }
 
 export function listInvites(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<readonly InviteRecord[], ApiError>> {
   return apiGet<readonly InviteRecord[]>('/api/v1/auth/invites', { fetchImpl, signal, decode: decodeInvitesList })
 }
 
-export function issueInvite(role: InviteRole, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
-  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', { role }, { fetchImpl, decode: decodeIssuedInvite })
+export function issueInvite(gift: InviteGift, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
+  const body = gift.role === 'member' && gift.permissionSetId !== null
+    ? { role: gift.role, permission_set_id: gift.permissionSetId }
+    : { role: gift.role }
+  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', body, { fetchImpl, decode: decodeIssuedInvite })
 }
 
 export function revokeInvite(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
@@ -541,6 +608,7 @@ export type AllowlistStatus =
 export interface AllowlistEntry {
   readonly id: string
   readonly identity: ExternalIdentity
+  readonly permissionSet: EntryPermissionSet | null
   readonly registrar: string
   readonly status: AllowlistStatus
 }
@@ -581,6 +649,7 @@ export function decodeAllowlist(raw: unknown): readonly AllowlistEntry[] {
     out.push({
       id,
       identity: decodeExternalIdentity(row.identity),
+      permissionSet: decodeEntryPermissionSet(row.permission_set),
       registrar,
       status,
     })
@@ -601,8 +670,10 @@ export function listAllowlist(fetchImpl?: typeof fetch, signal?: AbortSignal): P
   return apiGet<readonly AllowlistEntry[]>('/api/v1/auth/allowlist', { fetchImpl, signal, decode: decodeAllowlist })
 }
 
+/** The server reads the members of the identity and then, when the person comes in narrowed, `permission_set_id`. */
 export function registerAllowlist(
   identity: RegistrableIdentity,
+  permissionSetId: string | null,
   fetchImpl?: typeof fetch,
 ): Promise<Result<RegisteredAllowlist, ApiError>> {
   let body: { provider: 'github'; user_id: number } | { provider: 'google'; sub: string }
@@ -613,10 +684,12 @@ export function registerAllowlist(
   } else {
     throw new Error(`Unsupported allowlist provider: ${String((identity as { provider?: unknown }).provider)}`)
   }
-  return apiMutate<RegisteredAllowlist>('POST', '/api/v1/auth/allowlist', body, {
-    fetchImpl,
-    decode: decodeRegisteredAllowlist,
-  })
+  return apiMutate<RegisteredAllowlist>(
+    'POST',
+    '/api/v1/auth/allowlist',
+    permissionSetId === null ? body : { ...body, permission_set_id: permissionSetId },
+    { fetchImpl, decode: decodeRegisteredAllowlist },
+  )
 }
 
 export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
@@ -638,8 +711,14 @@ export interface PermissionSetRecord {
   readonly permissions: readonly string[]
   readonly scope: PermissionSetScope
   readonly holders: readonly string[]
+  /** How many invitations and allowlist entries can still let somebody in with the set. They keep it from being
+   *  deleted, as its holders do. */
+  readonly openInvitations: number
+  readonly openRegistrations: number
   readonly createdAtMs: number
   readonly revisedAtMs: number
+  /** The last change of the set did not reach the record. The set keeps no permission until it is saved again. */
+  readonly revocationPending: boolean
 }
 
 /** `GET /api/v1/auth/permission-sets`: the sets, and the names a set can be made of. */
@@ -740,9 +819,19 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
     }
     const id = nonEmptyString(row.permission_set_id)
     const name = nonEmptyString(row.name)
+    const openInvitations = asCount(row.open_invitations)
+    const openRegistrations = asCount(row.open_registrations)
     const createdAtMs = safeTimestampMs(row.created_at_ms)
     const revisedAtMs = safeTimestampMs(row.revised_at_ms)
-    if (!id || !name || createdAtMs === null || revisedAtMs === null) {
+    if (
+      !id
+      || !name
+      || openInvitations === null
+      || openRegistrations === null
+      || createdAtMs === null
+      || revisedAtMs === null
+      || typeof row.revocation_pending !== 'boolean'
+    ) {
       throw new Error('Invalid permission set metadata')
     }
     if (seen.has(id)) throw new Error(`Duplicate permission_set_id: ${id}`)
@@ -756,8 +845,11 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
         allowedEffects: decodeReach(row.scope.allowed_effects),
       },
       holders: decodeStringList(row.holders, 'holders'),
+      openInvitations,
+      openRegistrations,
       createdAtMs,
       revisedAtMs,
+      revocationPending: row.revocation_pending,
     })
   }
   return {
@@ -894,7 +986,14 @@ export type ChangeThrough =
 
 export type AccessChange =
   | { readonly kind: 'mode_changed'; readonly mode: ChangeMode }
-  | { readonly kind: 'invite_issued'; readonly inviteId: string; readonly role: MemberRole; readonly expiresAtMs: number }
+  | {
+      readonly kind: 'invite_issued'
+      readonly inviteId: string
+      readonly role: MemberRole
+      readonly expiresAtMs: number
+      /** The set the invitation puts on the person it lets in. */
+      readonly permissionSetId: string | null
+    }
   | { readonly kind: 'invite_revoked'; readonly inviteId: string }
   | { readonly kind: 'person_joined'; readonly userId: string; readonly identity: ExternalIdentity; readonly through: ChangeThrough }
   | { readonly kind: 'admin_granted'; readonly userId: string }
@@ -902,7 +1001,13 @@ export type AccessChange =
   | { readonly kind: 'person_disabled'; readonly userId: string }
   | { readonly kind: 'person_enabled'; readonly userId: string }
   | { readonly kind: 'person_deleted'; readonly userId: string; readonly identity: ExternalIdentity }
-  | { readonly kind: 'allowlist_registered'; readonly registrationId: string; readonly identity: ExternalIdentity }
+  | {
+      readonly kind: 'allowlist_registered'
+      readonly registrationId: string
+      readonly identity: ExternalIdentity
+      /** The set the entry puts on the person it lets in. */
+      readonly permissionSetId: string | null
+    }
   | { readonly kind: 'allowlist_removed'; readonly registrationId: string }
   | { readonly kind: 'permission_set_created'; readonly permissionSetId: string }
   | { readonly kind: 'permission_set_revised'; readonly permissionSetId: string }
@@ -999,6 +1104,11 @@ function decodeChangeThrough(raw: unknown): ChangeThrough {
   }
 }
 
+/** The set of an invitation or an allowlist entry. The server names it only when there is one. */
+function decodeChangePermissionSet(raw: Record<string, unknown>, kind: string): string | null {
+  return raw.permission_set_id === undefined ? null : changeString(raw, 'permission_set_id', kind)
+}
+
 function decodeAccessChange(raw: unknown): AccessChange {
   if (!isRecord(raw)) throw new Error('Invalid change object')
   const kind = nonEmptyString(raw.kind)
@@ -1014,6 +1124,7 @@ function decodeAccessChange(raw: unknown): AccessChange {
         inviteId: changeString(raw, 'invite_id', kind),
         role: decodeMemberRole(raw.role),
         expiresAtMs,
+        permissionSetId: decodeChangePermissionSet(raw, kind),
       }
     }
     case 'invite_revoked':
@@ -1044,6 +1155,7 @@ function decodeAccessChange(raw: unknown): AccessChange {
         kind: 'allowlist_registered',
         registrationId: changeString(raw, 'registration_id', kind),
         identity: decodeExternalIdentity(raw.identity),
+        permissionSetId: decodeChangePermissionSet(raw, kind),
       }
     case 'allowlist_removed':
       return { kind: 'allowlist_removed', registrationId: changeString(raw, 'registration_id', kind) }

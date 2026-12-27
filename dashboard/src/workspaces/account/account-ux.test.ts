@@ -13,6 +13,7 @@ import {
 import { wireEntry, wirePage, HUMAN_AUTHOR, LOCAL_OPERATOR_AUTHOR } from './changes.test-fixture'
 import { ChangesTab } from './changes-tab'
 import { MembersTab } from './members-tab'
+import { wireAccess, wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import { PermissionSetsTab } from './permission-sets-tab'
 
 function jsonResp(body: unknown, status = 200): Response {
@@ -22,71 +23,22 @@ function jsonResp(body: unknown, status = 200): Response {
   })
 }
 
-const MEMBERS_FIXTURE = {
-  members: [
-    {
-      user_id: 'u-admin-1',
-      identity: { provider: 'google', sub: 'google-alice-1' },
-      role: 'admin',
-      status: 'active',
-      held: [],
-    },
-    {
-      user_id: 'u-member-2',
-      identity: { provider: 'github', user_id: 2042 },
-      role: 'member',
-      status: 'active',
-      held: [],
-    },
-    {
-      user_id: 'u-member-3',
-      identity: { provider: 'google', sub: 'google-carol-3' },
-      role: 'member',
-      status: 'disabled',
-      held: [],
-    },
-  ],
-}
+const MEMBERS_FIXTURE = wireMembers(
+  wireMember('u-admin-1', { role: 'admin' }),
+  wireMember('u-member-2'),
+  wireMember('u-member-3', { status: 'disabled' }),
+)
 
-const PERMISSION_SETS_FIXTURE = {
-  member_permissions: ['CanReadState', 'CanAddTask'],
-  effects: ['read_state', 'use_tool'],
-  permission_sets: [
-    {
-      permission_set_id: 'ps-ro',
-      name: '읽기만',
-      permissions: ['CanReadState'],
-      scope: { runtimes: 'all', allowed_effects: ['read_state'] },
-      holders: ['u-member-2'],
-      created_at_ms: 1_700_000_000_000,
-      revised_at_ms: 1_700_000_000_000,
-    },
-    {
-      permission_set_id: 'ps-claude',
-      name: 'Claude 제한',
-      permissions: ['CanReadState', 'CanAddTask'],
-      scope: { runtimes: ['rt-claude-1'], allowed_effects: 'all' },
-      holders: ['u-member-3'],
-      created_at_ms: 1_700_000_000_000,
-      revised_at_ms: 1_700_000_000_000,
-    },
-  ],
-}
+const PERMISSION_SETS_FIXTURE = wirePermissionSets(
+  wirePermissionSet('ps-ro', { name: '읽기만', holders: ['u-member-2'] }),
+  wirePermissionSet('ps-claude', {
+    name: 'Claude 제한',
+    scope: { runtimes: ['rt-claude-1'], allowed_effects: 'all' },
+    holders: ['u-member-3'],
+  }),
+)
 
-const ACCESS_FIXTURE = {
-  user_id: 'u-admin-1',
-  role: 'admin',
-  status: 'active',
-  held: [],
-  acts: true,
-  permission_set: null,
-  permissions: [
-    { name: 'CanReadState', held: true, tools: ['masc_status'] },
-  ],
-  runtimes: [],
-  keepers: [],
-  open_pats: 0,
-}
+const ACCESS_FIXTURE = wireAccess({ user_id: 'u-admin-1', role: 'admin' })
 
 describe('Account keyboard helpers', () => {
   it('steps nav indices cleanly with clamping and handles empty lists', () => {

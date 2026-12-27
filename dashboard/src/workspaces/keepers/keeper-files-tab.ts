@@ -12,9 +12,10 @@
  * while it runs, so opening files does not ask, and a file no server covers
  * is not asked about at all.
  *
- * Reads: see keeper-files-api.ts and keeper-code-outline.ts. The tree,
- * file and children reads are open to a session that reads the workspace;
- * the language server's questions are the operator's.
+ * Reads: see keeper-files-api.ts and keeper-code-outline.ts. The server
+ * reads the tree and a file for an Admin and for the owner of a person's
+ * Keeper, and tells anybody else that there is none; the language server's
+ * questions are the operator's.
  */
 
 import { html } from '../../lib/html'
@@ -37,9 +38,11 @@ import {
   type SharedStorageSummary,
 } from '../shared-storage'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
+import { isPersonKeeperOwner } from './keeper-access'
 import {
   FILE_ABSENT_TEXT,
   TREE_ABSENT_TEXT,
+  TREE_NOT_YOURS_TEXT,
   answerFailureText,
   answerKey,
   fileFailureText,
@@ -59,6 +62,7 @@ import {
   type NameAsk,
   type NameQuestion,
 } from './keeper-files-api'
+import { readKeeperRosterSources } from './keeper-roster-read'
 import './keeper-code-outline.css'
 import './keeper-files.css'
 
@@ -81,6 +85,17 @@ export function fileLines(content: string): readonly string[] {
   return content.replace(/\r\n/g, '\n').split('\n')
 }
 
+/** Whether the roster says that the Keeper is somebody else's, so that a 404 is the server's refusal and reading again
+ *  brings the same. */
+function filesAreSomebodyElses(keeperName: string): boolean {
+  const session = authSession.value
+  const { roster } = readKeeperRosterSources()
+  const row = roster.kind === 'value' ? roster.data.rows.find((keeper) => keeper.name === keeperName) : undefined
+  const ownership = row?.ownership
+  if (ownership === undefined || ownership.kind === 'unknown') return false
+  return !canAccessAdmin(session) && !isPersonKeeperOwner(ownership, session)
+}
+
 function TreeLevel(props: {
   readonly keeper: string
   readonly dir: string
@@ -97,7 +112,10 @@ function TreeLevel(props: {
       return html`<p className="kp-files-note" role="status">읽는 중…</p>`
     case 'absent':
       // A 404: the Keeper's workspace is not there (a missing directory
-      // under it answers an empty level instead).
+      // under it answers an empty level instead), or not for this person.
+      if (filesAreSomebodyElses(props.keeper)) {
+        return html`<p className="kp-files-note" data-testid="files-tree-not-yours">${TREE_NOT_YOURS_TEXT}</p>`
+      }
       return html`
         <div className="kp-files-note" role="alert" data-testid="files-tree-absent">
           <span>${TREE_ABSENT_TEXT}</span>

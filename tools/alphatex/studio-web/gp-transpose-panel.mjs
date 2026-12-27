@@ -2,7 +2,9 @@ import { tunings } from '../studio-sheet.mjs'
 import { pitchOf, stringName } from './ascii-tab-values.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { integer } from './gp-tree.mjs'
-import { planFingering, planTransposition, planTuning } from './gp-transpose.mjs'
+import { planFingering, planTuning } from './gp-transpose.mjs'
+import { intervalQualities } from './gp-transpose-keys.mjs'
+import { planScoreShift } from './gp-transpose-score.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
 
 const name = midi => stringName(midi, true)
@@ -43,8 +45,15 @@ function button(area, key, title, action) {
   return node
 }
 
-function summary({ pitches, positions, sample }) {
+function summary({ pitches, positions, sample, staves, first, last, chords, keys, harmony }) {
   let text = '음높이 ' + pitches + '개 · 운지 ' + positions + '개 변경'
+  if (staves) {
+    const span = first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)
+    text = span + '마디 · 보표 ' + staves + '개 · ' + text
+    if (chords) text += ' · 코드 ' + chords + '곳'
+    if (keys) text += ' · 조표 ' + keys + '마디'
+    if (harmony) text += ' · 작곡 설정 ' + harmony + '마디'
+  }
   if (sample) {
     text += ' · ' + (sample.bar + 1) + '마디 ' + name(sample.before) + ' → ' + name(sample.after)
     if (sample.string) text += ' (' + sample.string + '번 줄 ' + sample.fret + '프렛)'
@@ -93,6 +102,71 @@ function readString(input, index) {
   return pitch
 }
 
+const qualities = { perfect: '완전', major: '장', minor: '단', augmented: '증', diminished: '감' }
+
+function transposeOptions(area, span) {
+  const scope = field(area, 'transposeScope', '대상', [
+    ['staff', '현재 보표'], ['track', '현재 트랙'], ['score', '전체 트랙 · 타악기 제외'],
+  ])
+  const range = field(area, 'transposeRange', '구간', [['selected', span + '마디'], ['all', '모든 마디']])
+  const method = field(area, 'transposeMode', '방식', [
+    ['semitones', '반음 수'], ['interval', '음정'], ['degrees', '조표 안에서 이동'],
+  ])
+  const steps = number(area, 'semitones', '반음 수', 1, -127, 127)
+  const direction = field(area, 'transposeDirection', '방향', [['1', '위로'], ['-1', '아래로']])
+  const size = field(area, 'transposeNumber', '음정', Array.from({ length: 15 }, (_, i) => [i + 1, i + 1 + '도']))
+  size.value = '3'
+  const quality = field(area, 'transposeQuality', '종류', [])
+  const option = (key, title) => {
+    const input = field(area, key, title)
+    input.type = 'checkbox'
+    return input
+  }
+  const chords = option('transposeChords', '코드와 운지표')
+  const keys = option('transposeKeys', '조표')
+  const harmony = option('transposeHarmony', '작곡 설정의 조와 코드')
+  const hint = add(area, 'small')
+  function visible(input, show) {
+    input.disabled = input.parentElement.hidden = !show
+    if (!show && input.type === 'checkbox') input.checked = false
+  }
+  function update() {
+    const semitones = method.value === 'semitones'
+    const degrees = method.value === 'degrees'
+    visible(steps, semitones)
+    visible(direction, !semitones)
+    visible(size, !semitones)
+    size.options[0].disabled = degrees
+    if (degrees && size.value === '1') size.value = '2'
+    visible(quality, method.value === 'interval')
+    const choice = quality.value
+    quality.replaceChildren()
+    const allowed = intervalQualities(Number(size.value))
+    for (const id of allowed) add(quality, 'option', qualities[id]).value = id
+    quality.value = allowed.includes(choice) ? choice : allowed[0]
+    visible(chords, !degrees)
+    visible(keys, !degrees && scope.value === 'score')
+    visible(harmony, !keys.disabled)
+    const help = semitones ? '내릴 때는 음수를 입력하세요. ' : ''
+    hint.textContent = degrees
+      ? '마디마다 장조나 자연단음계를 따릅니다. 조표 밖의 음이 있으면 멈춥니다. 코드와 조표는 유지합니다.'
+      : help + (keys.disabled ? '조표와 작곡 설정은 전체 트랙을 고르면 옮길 수 있습니다.' : '체크한 항목만 음표와 함께 옮깁니다.')
+  }
+  scope.onchange = method.onchange = size.onchange = update
+  update()
+  return () => {
+    const interval = { kind: method.value }
+    if (method.value === 'semitones') interval.value = steps.valueAsNumber
+    else {
+      interval.direction = Number(direction.value)
+      interval.number = Number(size.value)
+      if (method.value === 'interval') interval.quality = quality.value
+    }
+    return { scope: scope.value, range: range.value, interval,
+      chords: chords.checked, keys: keys.checked, harmony: harmony.checked }
+  }
+}
+
 export function transposeTools({ host, tree, score, pos, apply }) {
   let staff, instrument
   try {
@@ -109,12 +183,10 @@ export function transposeTools({ host, tree, score, pos, apply }) {
   const { first, last } = selectedBars(pos)
   const span = first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)
   add(host, 'p', staff.track.name + ' · ' + (pos.staff + 1) + '번 보표 · 모든 성부')
-  const area = section(host, span + '마디 이조')
-  const steps = number(area, 'semitones', '반음 수', 1, -127, 127)
-  add(area, 'small', '내릴 때는 음수를 입력하세요. 한 옥타브는 12반음입니다.')
+  const area = section(host, '이조')
+  const options = transposeOptions(area, span)
   const transpose = actions(area, 'transpose', '구간 이조', () =>
-    planTransposition(tree, score, pos, steps.valueAsNumber), apply)
-  add(area, 'small', '조표와 코드 이름, 다이어그램은 그대로 둡니다.')
+    planScoreShift(tree, score, pos, options()), apply)
   if (!instrument) return
 
   const waiting = add(area, 'small', '먼저 조율을 적용하거나 원래대로 돌리세요.')

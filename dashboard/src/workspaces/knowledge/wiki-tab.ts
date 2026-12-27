@@ -927,6 +927,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 </span>
               </div>
               <div className="kn-body-sm">${casConflict.message}</div>
+              ${creatingNew && html`
+                <div className="kn-body-sm">다시 저장하면 기존 문서의 출처 유형을 유지합니다.</div>
+              `}
               <div className="kn-sub-id">
                 Diff (- 서버 최신본 / + 내 로컬 초안):
               </div>
@@ -988,12 +991,16 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               />
             </div>
             <div className="kn-field">
-              <label htmlFor="wiki-source" className="kn-field-label">출처 (source)</label>
+              <label htmlFor="wiki-source" className="kn-field-label">출처 유형 (처음 만들 때만 선택)</label>
               <select
                 id="wiki-source"
                 className="kn-select"
+                disabled=${!creatingNew || saving}
                 value=${editSource}
-                onChange=${(e: SyntheticEvent) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                  const source = WIKI_SOURCES.find((item) => item === e.currentTarget.value)
+                  if (creatingNew && !saving && source) updateActiveDraft({ source })
+                }}
               >
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>

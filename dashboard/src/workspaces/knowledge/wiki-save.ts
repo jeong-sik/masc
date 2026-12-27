@@ -39,7 +39,9 @@ export function prepareWikiSave(
       slug,
       title,
       summary,
-      source: wikiSourceInput(draft.source),
+      // The server requires a source on creation and keeps it on updates,
+      // including a retry after another writer created the same slug.
+      ...(base === null ? { source: wikiSourceInput(draft.source) } : {}),
       tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
       body: draft.body,
       note: draft.note.trim() || 'dashboard edit',

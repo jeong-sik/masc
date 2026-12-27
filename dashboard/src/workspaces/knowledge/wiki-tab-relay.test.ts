@@ -981,6 +981,9 @@ describe('WikiTab Relay index', () => {
     const title = container.querySelector<HTMLInputElement>('#wiki-title')!
     const summary = container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!
     const body = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
+    const source = container.querySelector<HTMLSelectElement>('#wiki-source')!
+    expect(source.disabled).toBe(false)
+    fireEvent.change(source, { target: { value: 'research' } })
     act(() => {
       slug.value = 'page-001'
       slug.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1010,7 +1013,7 @@ describe('WikiTab Relay index', () => {
     await settle()
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
     expect(saveInputs).toMatchObject([{
-      slug: 'page-001', title: 'Created locally', summary: 'Local summary', body: 'Local body',
+      slug: 'page-001', title: 'Created locally', summary: 'Local summary', body: 'Local body', source: 'RESEARCH',
       expectedSha256: null, expectedRevision: null,
     }])
 
@@ -1021,6 +1024,7 @@ describe('WikiTab Relay index', () => {
 
     expect(saveInputs).toHaveLength(2)
     expect(saveInputs[1]).toMatchObject({ expectedSha256: 'sha-server-3', expectedRevision: 3 })
+    expect(saveInputs[1]).not.toHaveProperty('source')
     expect(detailCalls).toBe(0)
     expect(container.querySelector('textarea[aria-label="Markdown 본문 편집기"]')).toBeNull()
   })

@@ -503,9 +503,7 @@ describe('WikiTab body links', () => {
     act(() => {
       setInput(container.querySelector<HTMLInputElement>('#wiki-title')!, 'Edited Title B')
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!, 'Edited Summary B')
-      const sourceSelect = container.querySelector<HTMLSelectElement>('#wiki-source')!
-      sourceSelect.value = 'research'
-      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.disabled).toBe(true)
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')!, 'ops, cas')
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')!, 'switch tab note')
       setInput(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!, 'Edited body of page B')
@@ -532,7 +530,7 @@ describe('WikiTab body links', () => {
 
     expect(container.querySelector<HTMLInputElement>('#wiki-title')?.value).toBe('Edited Title B')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')?.value).toBe('Edited Summary B')
-    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('research')
+    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('observation')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')?.value).toBe('ops, cas')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('switch tab note')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
@@ -546,10 +544,10 @@ describe('WikiTab body links', () => {
     act(() => saveBtn!.click())
     await settle()
 
+    expect(capturedPutBody).not.toHaveProperty('source')
     expect(capturedPutBody).toMatchObject({
       title: 'Edited Title B',
       summary: 'Edited Summary B',
-      source: 'RESEARCH',
       tags: ['ops', 'cas'],
       body: 'Edited body of page B',
       note: 'switch tab note',

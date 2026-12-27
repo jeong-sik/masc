@@ -94,8 +94,10 @@ let error_to_string = function
     Printf.sprintf "%s was already granted %S" keeper reason
   | Invalid_gift { from_keeper; to_keeper; amount_milli } ->
     Printf.sprintf "invalid gift of %d milli-Candle from %s to %s" amount_milli from_keeper to_keeper
-  | Duplicate_gift { from_keeper; to_keeper; reason } ->
-    Printf.sprintf "%s already gifted %S to %s" from_keeper reason to_keeper
+  (* The giver wrote the reason to the receiver, and this text also reaches
+     readers of neither. *)
+  | Duplicate_gift { from_keeper; to_keeper; reason = (_ : string) } ->
+    Printf.sprintf "%s already gave this gift to %s" from_keeper to_keeper
   | Unowned_gift { keeper; item } ->
     Printf.sprintf "%s does not own %s" keeper (Keeper_portrait_item.id item)
   | Already_owned { keeper; item } ->

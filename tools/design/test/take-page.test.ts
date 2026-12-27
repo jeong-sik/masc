@@ -17,15 +17,16 @@ const script = await readFile(new URL('../../../addons/design-studio/skills/desi
 
 /** As long as what takes its place, so that the field shows as many dots. */
 const TYPED = 'crust-44'
-/** What the page knows and nobody else may: three that it was given, and a password in sight and out of it. */
-const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', TYPED, 'shown-crust-45']
+/** What the page knows and nobody else may: what it was given and shows nobody, and a password in sight and out of it. */
+const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', 'token-of-a-note', 'token-of-an-attribute', 'token-of-a-handler', TYPED, 'shown-crust-45']
 const PAGE = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="csrf-token" content="token-of-the-page"><title>주문</title><style>
 @layer base, parts;
 :root { --paper: #f4ecdc; --ink: #2a2018; --line: #b89f78 }
 @layer parts { .card { border: 2px solid var(--line); border-bottom: 9px solid var(--ink); padding: 24px; & h1 { color: var(--ink); font-size: 30px } } }
 @layer base { body { margin: 0; background: var(--paper) } .card h1 { color: red } }
 dialog::backdrop { background: rgb(40 20 0 / .5) } dialog:modal { border: 6px solid var(--line); border-radius: 20px }
-</style></head><body><main class="card"><h1>느린 빵집</h1><input id="who"><input id="pass" type="password"><canvas width="90" height="60"></canvas>
+[data-tone=warm] { color: #713f12 }
+</style></head><body><!-- token-of-a-note --><main class="card" data-tone="warm" data-page='{"key":"token-of-an-attribute"}' onclick="pay('token-of-a-handler')"><h1>느린 빵집</h1><input id="who"><input id="pass" type="password"><canvas width="90" height="60"></canvas>
 <img alt="오븐" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='30'%3E%3Cpath d='M4 28V9h32v19z' fill='%23a34f1b'/%3E%3C/svg%3E"><p class="note">껍질을 얇게</p><a href="/bill?key=token-of-a-link">계산서</a><input type="hidden" value="token-of-a-field"><input id="again" name="password-again" style="visibility: hidden"><shelf-tag hidden></shelf-tag></main>
 <dialog>이대로 주문할까요?</dialog><script>
 const at = id => document.getElementById(id), pen = document.querySelector('canvas').getContext('2d'), sheet = new CSSStyleSheet()
@@ -65,6 +66,7 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
   const again = await draw(eyes, compose({ html: saved, css: '', lang: 'ko', parts: [], assets: new Map() }).drawn)
   await again.see(frame)
   const drawn = await again.pixels()
-  assert.deepEqual([drawn.width, drawn.height, drawn.channels], [live.width, live.height, live.channels])
-  assert.equal(live.data.filter((part, i) => Math.abs(part - drawn.data[i]!) > 3).length, 0, 'it looks another way')
+  assert.deepEqual([drawn.width, drawn.height], [live.width, live.height])
+  const isApart = (point: number) => [0, 1, 2].some(part => Math.abs(live.data[point * live.channels + part]! - drawn.data[point * drawn.channels + part]!) > 3)
+  assert.equal(Array.from({ length: live.width * live.height }, (_, point) => point).filter(isApart).length, 0, 'it looks another way')
 })

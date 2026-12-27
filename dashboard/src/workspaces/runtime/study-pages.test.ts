@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { resourceCache } from '../../core/resource-cache'
+import { observedLoading, resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -160,8 +160,11 @@ it('stops before another private call when the operator changes during a page re
       return json(page(payload, 'v1', 0, split))
     })
   vi.stubGlobal('fetch', request)
+  const key = studyCacheKey(target)
+  const visible = resourceCache.observeKeepingLastValue(key)
   await loadStudy(target, 'manual')
-  expect(resourceCache.peek(studyCacheKey(target)).kind).not.toBe('value')
+  expect(resourceCache.peek(key)).toEqual(observedLoading())
+  expect(visible.peek()).toEqual(observedLoading())
   expect(request).toHaveBeenCalledTimes(2)
 })
 

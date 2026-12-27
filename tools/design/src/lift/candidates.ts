@@ -89,6 +89,7 @@ export function candidates(pixels: Pixels): Candidates {
       const spot = seen(kind, counts, clear), reads = contrast(spot.colour, ground.colour)
       return reads >= READABLE ? [{ ...spot, on: ground.hex, contrast: reads, much }] : []
     }).sort((a, b) => b.much * (b.contrast - 1) - a.much * (a.contrast - 1)).slice(0, INKS)),
+    // Of areas alone. Thin letters on a screenshot can have fringes that are more vivid than any accent, as those of Windows do.
     accents: unlike(
       found.filter(({ kind, even }) => even >= SPECK && kind !== grounds[0]?.kind).map(({ lab, kind, covers }) => ({ lab, covers, ...seen(kind, even[kind]!) }))
         .filter(({ colour }) => colour.c >= COLOURED).sort((a, b) => b.colour.c - a.colour.c), MOST),

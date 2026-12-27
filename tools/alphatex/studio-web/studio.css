@@ -7,6 +7,10 @@
 @import './backing-track.css';
 @import './score-print.css';
 @import './gp-editor.css';
+@import './gp-palette.css';
+@import './gp-transport.css';
+@import './gp-overview.css';
+@import './gp-workspace.css';
 @import './gp-chord.css';
 @import './gp-scale.css';
 @import './gp-mixer.css';

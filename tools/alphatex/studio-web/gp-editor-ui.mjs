@@ -8,12 +8,25 @@ export function shell(host) {
     <header>
       <strong>GP 기보</strong><h3 data-gp="title"></h3><small data-gp="dirty"></small>
       <div class="ms-gp-actions">
+      <div class="ms-gp-panels" role="group" aria-label="악보 주위 도구">
+        <button data-gp="showPalette" aria-label="편집 팔레트" title="편집 팔레트">
+          <svg viewBox="0 0 24 20" aria-hidden="true"><rect x="2" y="2" width="20" height="16" rx="2"/><path d="M5 5h4v10H5z"/></svg>
+        </button>
+        <button data-gp="showOverview" aria-label="전체 트랙 보기" title="전체 트랙 보기">
+          <svg viewBox="0 0 24 20" aria-hidden="true"><rect x="2" y="2" width="20" height="16" rx="2"/><path d="M5 11h14v4H5z"/></svg>
+        </button>
+        <button data-gp="showInspector" aria-label="설정 패널" title="설정 패널">
+          <svg viewBox="0 0 24 20" aria-hidden="true"><rect x="2" y="2" width="20" height="16" rx="2"/><path d="M15 5h4v10h-4z"/></svg>
+        </button>
+      </div>
       <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
       <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
       <button data-gp="commands" title="악보 명령 검색과 단축키 설정 (?)" aria-haspopup="dialog" aria-keyshortcuts="Control+E Meta+E">명령</button>
       <select data-gp="zoom" aria-label="악보 확대율"></select>
       <button data-gp="focus" aria-pressed="false">악보만</button>
-      <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
+      <button data-gp="play">처음부터 재생</button>
+      <div class="ms-gp-transport" data-gp="transport"></div>
+      <button data-gp="repeat">마디 반복</button>
       <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
         <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option>
@@ -41,19 +54,26 @@ export function shell(host) {
       <select data-gp="profile" aria-label="표기"><option value="score-tab">오선보 + TAB</option>
         <option value="score">오선보</option><option value="tab">TAB</option></select>
     </div>
-    <div class="ms-gp-main">
-      <div class="ms-gp-page">
-        <section data-gp="scales" aria-label="현재 마디의 음계도" hidden></section>
-        <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+    <div class="ms-gp-workspace">
+     <div class="ms-gp-main">
+      <div class="ms-gp-score-area">
+        <section class="ms-gp-palette" data-gp="palette" aria-label="편집 팔레트" hidden></section>
+        <div class="ms-gp-page">
+          <section data-gp="scales" aria-label="현재 마디의 음계도" hidden></section>
+          <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+        </div>
       </div>
       <div data-gp="divider"></div>
-      <aside>
+      <aside data-gp="inspector">
         <nav data-gp="tabs" aria-label="기보 도구"></nav>
         <section data-gp="tools"></section>
         <section data-gp="compose" aria-label="마디별 작곡 도우미" hidden></section>
         <section data-gp="mix" aria-label="믹서와 마스터링" hidden></section>
         <section data-gp="practice" aria-label="선택 구간 연습" hidden></section>
       </aside>
+     </div>
+     <div data-gp="overviewDivider" hidden></div>
+     <section class="ms-gp-overview" data-gp="overview" aria-label="전체 트랙과 마디" hidden></section>
     </div>
     <footer><span data-gp="message" role="status"></span><span data-gp="caution"></span></footer>`
   host.append(dialog)

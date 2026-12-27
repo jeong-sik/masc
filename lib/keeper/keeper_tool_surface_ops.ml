@@ -197,8 +197,7 @@ let execute_keeper_up ?judged_keeper ctx args : tool_result =
   match
     let* prepared_args =
       match judged_keeper with
-      | Some k ->
-        Ok (Keeper_tool_access.with_judged_keeper_arg ~argument:"name" ~keeper_name:k args)
+      | Some (_ : Keeper_id.Keeper_name.t) -> Ok args
       | None -> prepare_keeper_up_identity ctx args
     in
     let result = Turn.handle_keeper_up ?judged_keeper ctx prepared_args in
@@ -910,12 +909,7 @@ let handle_keeper_msg ?continuation_channel ~submitter ctx message : tool_result
   | Error error -> tool_result_of_handler_error error
 ;;
 
-let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
-  let args =
-    match judged_keeper with
-    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
-    | None -> args
-  in
+let handle_keeper_delegate ?invocation_ref ~submitter ctx args =
   match
     let* request =
       Keeper_invocation_contract.request_of_json args
@@ -1291,12 +1285,7 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
        Ok data
 ;;
 
-let keeper_delegate_status_body ?judged_keeper ~(config : Workspace.config) ~caller args =
-  let args =
-    match judged_keeper with
-    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
-    | None -> args
-  in
+let keeper_delegate_status_body ~(config : Workspace.config) ~caller args =
   match operation_reference_arg args with
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok reference ->
@@ -1367,12 +1356,7 @@ let keeper_delegate_status_many_body
   | _ -> rejected "operations lookup requires exactly an operations list"
 ;;
 
-let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~caller args =
-  let args =
-    match judged_keeper with
-    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
-    | None -> args
-  in
+let keeper_delegate_cancel_body ~(config : Workspace.config) ~caller args =
   match operation_reference_arg args with
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok (keeper_name, operation_id) ->

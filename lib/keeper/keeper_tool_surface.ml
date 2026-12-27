@@ -775,7 +775,6 @@ let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : too
              ~tool_name:name
              (Keeper_tool_surface_ops.handle_keeper_delegate
                 ?invocation_ref
-                ?judged_keeper
                 ~submitter:(Keeper_tool_surface_ops.Named_caller ctx.agent_name)
                 ctx
                 args))
@@ -792,7 +791,7 @@ let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : too
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_status_body
-                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
+                ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_status_many ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -802,7 +801,7 @@ let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : too
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
+                ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_targets ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -957,7 +956,6 @@ let () =
             (tool_result_with_tool_name
                ~tool_name:name
                (Keeper_tool_surface_ops.keeper_delegate_status_body
-                  ?judged_keeper
                   ~config
                   ~caller:agent_name
                   args))
@@ -975,7 +973,6 @@ let () =
             (tool_result_with_tool_name
                ~tool_name:name
                (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                  ?judged_keeper
                   ~config
                   ~caller:agent_name
                   args))
@@ -1047,7 +1044,6 @@ let () =
           with_eio_context (fun ctx ->
             Some
               (Keeper_tool_surface_ops.handle_keeper_delegate
-                 ?judged_keeper
                  ~submitter:(Keeper_tool_surface_ops.Own_turn turn_caller)
                  ctx
                  args))

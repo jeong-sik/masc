@@ -61,24 +61,6 @@ let assoc_bool_true key args =
   | String_assoc.Duplicate -> false
 ;;
 
-let with_judged_keeper_arg ~argument ~keeper_name args =
-  let value = `String (Keeper_id.Keeper_name.to_string keeper_name) in
-  match args with
-  | `Assoc fields ->
-    let rec replace acc found = function
-      | [] -> `Assoc (List.rev acc)
-      | (k, v) :: rest ->
-        if String.equal k argument
-        then
-          if found
-          then replace acc true rest
-          else replace ((k, value) :: acc) true rest
-        else replace ((k, v) :: acc) found rest
-    in
-    replace [] false fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args
-;;
-
 let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
   match lookup_unique_field argument args with
   | String_assoc.Duplicate ->

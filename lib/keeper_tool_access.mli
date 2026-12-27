@@ -33,16 +33,6 @@ val judge_tool_call
   -> args:Yojson.Safe.t
   -> names_keeper_decision
 
-(** Replace [argument] in a JSON object [args] with the canonical string of
-    [keeper_name] when [argument] is already present, dropping any duplicate
-    entries for [argument]. Absent keys and non-object values are returned
-    unchanged. *)
-val with_judged_keeper_arg
-  :  argument:string
-  -> keeper_name:Keeper_id.Keeper_name.t
-  -> Yojson.Safe.t
-  -> Yojson.Safe.t
-
 (** Policy refusal result for an unauthorized Keeper tool call. *)
 val policy_refusal
   :  tool_name:string

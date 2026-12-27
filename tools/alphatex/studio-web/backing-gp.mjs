@@ -1,4 +1,5 @@
 import { scorePerformance } from '../score-performance.mjs'
+import { alignmentOf } from './backing-track-grid.mjs'
 import { packGp, sameBytes, unpackGp } from './backing-gp-archive.mjs'
 import { gpClock, readMarkers, writtenPoints } from './backing-gp-points.mjs'
 import { attr, child, children, field, one, textOf } from './gp-tree.mjs'
@@ -144,7 +145,7 @@ function attach(bundle, slot, sample, name) {
   return path
 }
 
-export function embedBacking(sourceBytes, { engine, zip, bars, markers, bytes, name }) {
+export function embedBacking(sourceBytes, { engine, zip, bars, markers, bytes, name, duration }) {
   if (!(bytes instanceof Uint8Array) || !bytes.length || !container(bytes))
     throw new Error('GP에 넣을 수 있는 MPEG, M4A, WAV, FLAC, AIFF 또는 OGG 반주를 고르세요.')
   if (typeof name !== 'string' || !name.trim() || /[\\/\p{Cc}\p{Cs}]|\]\]>/u.test(name))
@@ -155,7 +156,7 @@ export function embedBacking(sourceBytes, { engine, zip, bars, markers, bytes, n
   const score = readScore(sourceBytes, engine)
   if (score.backingTrack || score.masterBars.some(bar => bar.syncPoints?.length))
     throw new Error('기존 GP 반주와 동기화점을 유지하려면 반주가 없는 원본을 고르세요.')
-  const points = writtenPoints(score, bars, markers)
+  const points = writtenPoints(score, bars, markers, duration)
   const played = scorePerformance(engine, { score, settings }, { preserveSilentTracks: true }).bars
   if (played.length !== bars.length || played.some(({ index, tick, end }, i) =>
     index !== bars[i].index || tick !== bars[i].tick || end !== bars[i].end))
@@ -170,5 +171,6 @@ export function embedBacking(sourceBytes, { engine, zip, bars, markers, bytes, n
   if (actual.length !== points.length || actual.some(({ bar, seconds }, i) =>
     bar !== markers[i].bar || Math.round(seconds * gpClock) !== points[i].frame))
     throw new Error('다시 연 GP의 반주 동기화점이 달라 저장을 중단했습니다.')
+  alignmentOf({ timing: { bars: played }, maxTick: played.at(-1).end }, actual, duration)
   return copy
 }

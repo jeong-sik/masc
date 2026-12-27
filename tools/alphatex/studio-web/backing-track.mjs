@@ -236,8 +236,10 @@ export function backingTrack(ui, { player, adjust, state, fail, archive }) {
     const { song } = state()
     const deps = await archive()
     if (!current() || song !== state().song) return
-    const { bytes, markers, name } = recording
-    const copy = embedBacking(deps.source, { engine: deps.engine, zip: deps.zip, bars: song.bars, markers, bytes, name })
+    const { bytes, markers, name, duration } = recording
+    const copy = embedBacking(deps.source, {
+      engine: deps.engine, zip: deps.zip, bars: song.bars, markers, bytes, name, duration,
+    })
     downloadBlob(new Blob([copy], { type: 'application/octet-stream' }), song.title + '-반주.gp')
   })
   field('point').onsubmit = event => {

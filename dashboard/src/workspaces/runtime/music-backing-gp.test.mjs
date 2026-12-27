@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { embedBacking, embeddedAudio, embeddedBacking } from '../../../../tools/alphatex/studio-web/backing-gp.mjs'
+import { alignmentOf } from '../../../../tools/alphatex/studio-web/backing-track-grid.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { append, attr, child, children, field, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
@@ -15,8 +16,7 @@ const events = root => children(one(one(root, 'MasterTrack'), 'Automations'), 'A
 const syncs = root => events(root).filter(event => textOf(event, 'Type') === 'SyncPoint')
 
 // A short mono PCM pulse. The recording's clock differs from GPIF's.
-function pulse() {
-  const rate = 8000, length = rate * 2
+function pulse(rate = 8000, length = rate * 2) {
   const bytes = new Uint8Array(44 + length)
   const view = new DataView(bytes.buffer)
   const tag = (offset, label) => bytes.set(zip.strToU8(label), offset)
@@ -48,7 +48,7 @@ function fixture() {
   const source = write(score)
   const { bars } = open(source).performance()
   const markers = [-0.1234, 0.312, 0.615, 1.107, 1.451].map((seconds, i) => ({ bar: i + 1, seconds }))
-  const options = { engine, zip, bars, markers, bytes: pulse(), name: '시작 & 끝.wav' }
+  const options = { engine, zip, bars, markers, bytes: pulse(), duration: 2, name: '시작 & 끝.wav' }
   return { source, options, bars, markers }
 }
 
@@ -91,7 +91,7 @@ it('keeps a stored third-party attachment readable after adding audio', () => {
   const input = zip.zipSync({ ...zip.unzipSync(source), [name]: [data, { level: 0 }] })
   const result = embedBacking(input, options)
   const stored = zip.unzipSync(result, { filter: entry => entry.name === name && entry.compression === 0 })
-  expect(stored[name]).toEqual(data)
+  expect([...stored[name]]).toEqual([...data])
   expect(embeddedAudio(raw(result)).bytes).toEqual(options.bytes)
 })
 
@@ -136,8 +136,10 @@ it('keeps unrelated GPIF, assets, tempo and the original bytes while embedding a
   const extracted = embeddedBacking(score, bars)
   expect(extracted.bytes).toEqual(audio)
   expect(extracted.markers.map(m => m.bar)).toEqual(markers.map(m => m.bar))
-  for (const [i, actual] of extracted.markers.entries())
-    expect(Math.abs(actual.seconds - markers[i].seconds)).toBeLessThanOrEqual(0.5 / 44100)
+  // The five fixture times are exact multiples of 1/10000 second.
+  // In particular 0.615 s lands halfway between frames 27121 and 27122.
+  expect(extracted.markers.map(point => Math.round(point.seconds * 44100)))
+    .toEqual([-5442, 13759, 27122, 48819, 63989])
   // Taking the new nodes back out must leave all original nodes intact,
   // including the unknown CDATA and tempo automation between two beats.
   const saved = readXml(files).documentElement
@@ -262,6 +264,26 @@ it('counts both new audio and enlarged GPIF against the decoder limit and reject
   }
   expect(() => embedBacking(source, { ...options, zip: damaged })).toThrow(/첨부/)
   expect(source).toEqual(before)
+})
+
+it('keeps the last point inside the decoded 48 kHz file after conversion to GP frames', () => {
+  const { source, options, bars } = fixture()
+  const duration = 48001 / 48000, bytes = pulse(48000, 48001)
+  const clock = { timing: { bars }, maxTick: bars.at(-1).end }
+  const markers = [{ bar: 1, seconds: -0.25 }, { bar: 2, seconds: duration }]
+  expect(Math.round(duration * 44100) / 44100).toBeGreaterThan(duration)
+  const copy = embedBacking(source, { ...options, markers, duration, bytes })
+  const restored = embeddedBacking(raw(copy), bars)
+  expect(restored.markers[1].seconds).toBe(1)
+  expect(alignmentOf(clock, restored.markers, duration)[1]).toEqual({ tick: bars[1].tick, seconds: 1 })
+  const last = [{ bar: 1, seconds: 1.999999 }]
+  const nearEnd = embedBacking(source, { ...options, markers: last })
+  const first = embeddedBacking(raw(nearEnd), bars).markers[0]
+  expect(first.seconds).toBe((2 * 44100 - 1) / 44100)
+  for (const times of [[duration], [0, duration + 1 / 48000], [1, duration]]) {
+    const invalid = times.map((seconds, index) => ({ bar: index + 1, seconds }))
+    expect(() => embedBacking(source, { ...options, markers: invalid, duration, bytes })).toThrow()
+  }
 })
 
 it('requires a saved start at zero to reopen as an explicit sync point', () => {

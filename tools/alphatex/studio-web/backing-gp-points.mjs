@@ -45,7 +45,14 @@ export function readMarkers(score, bars) {
       if (!Number.isSafeInteger(value?.barOccurence) || !written[index][value.barOccurence])
         throw new Error((index + 1) + '마디에 연주 순서와 맞지 않는 반복 차수의 동기화점이 있습니다.')
       if (!Number.isFinite(value.millisecondOffset)) throw new Error('반주 동기화 시각을 읽을 수 없습니다.')
-      markers.push({ bar: written[index][value.barOccurence], seconds: value.millisecondOffset / 1000 })
+      const seconds = value.millisecondOffset / 1000
+      // The decoder subtracts two millisecond offsets. Restore the exact
+      // frame when that operation alone put a boundary past the last sample.
+      // Preserve fractional frame offsets from other GP writers.
+      const nearest = Math.round(seconds * gpClock) / gpClock
+      const precision = 4 * Number.EPSILON * Math.max(1, Math.abs(seconds), Math.abs(markers[0]?.seconds ?? 0))
+      markers.push({ bar: written[index][value.barOccurence],
+        seconds: Math.abs(nearest - seconds) <= precision ? nearest : seconds })
     }
   }
   markers.sort((a, b) => a.bar - b.bar)
@@ -53,15 +60,23 @@ export function readMarkers(score, bars) {
   return markers
 }
 
-export function writtenPoints(score, bars, markers) {
+export function writtenPoints(score, bars, markers, duration) {
   const { played } = visits(score, bars)
   check(markers, bars.length)
-  let previous
-  const start = Math.round(markers[0].seconds * gpClock)
-  if (start < -maxPadding || start > maxPadding + 1)
-    throw new Error('첫 마디 시각이 GP의 시작 여백 범위를 넘습니다.')
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('반주 파일의 길이를 확인하세요.')
+  let previous, start
   return markers.map(({ bar, seconds }) => {
-    const frame = Math.round(seconds * gpClock)
+    // The first bar needs a playable frame. A later bar can mark the
+    // exclusive end. Choose the nearest frame inside that same interval.
+    const outside = t => bar === 1 ? t >= duration : t > duration
+    if (outside(seconds)) throw new Error('반주 파일 안의 시각을 입력하세요.')
+    const rounded = Math.round(seconds * gpClock)
+    const frame = outside(rounded / gpClock) ? rounded - 1 : rounded
+    if (bar === 1) {
+      start = frame
+      if (start < -maxPadding || start > maxPadding + 1)
+        throw new Error('첫 마디 시각이 GP의 시작 여백 범위를 넘습니다.')
+    }
     if (!Number.isSafeInteger(frame) || !Number.isSafeInteger(frame - start) ||
         previous !== undefined && frame <= previous)
       throw new Error('GP의 오디오 프레임으로 구분할 수 없는 동기화점입니다. 시각을 조절하세요.')

@@ -533,12 +533,8 @@ type post_request =
       interrupt_token : string option;
     }
   (* Wave 4 Layer 2: HITL Gate Policy/Rules/Modes/Retry/Recovery & Stateless MCP Executor *)
-  | Post_gate_resolution_policy of {
+  | Post_gate_approve_always of {
       id : string;
-      approved : bool;
-      reason : string option;
-      remember_rule : bool;
-      rule_expires_at : float option;
       expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_gate_mode of { external_lane : bool; mode : Wire_gate.gate_mode }

@@ -131,15 +131,12 @@ val decode_gate_snapshot : Yojson.Safe.t -> (gate_snapshot, string) result
 (** Decode a GraphQL [Query.dashboardGate] response via
     {!Planning_graphql_normalize} and {!Dashboard_gate_graphql_j}. *)
 
-val encode_gate_resolution_with_policy :
+val encode_gate_approve_always :
   id:string ->
-  approved:bool ->
-  reason:string option ->
-  remember_rule:bool ->
-  ?rule_expires_at:float ->
   ?expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
+(** Approve one request and save the rule that approves its like from now on. *)
 
 val encode_gate_mode : mode:gate_mode -> Yojson.Safe.t
 val encode_gate_rule_delete : id:string -> Yojson.Safe.t

@@ -246,7 +246,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_discord_reply _
   | Cmd.Post_keeper_operator_note _
   | Cmd.Post_keeper_run_next _
-  | Cmd.Post_gate_resolution_policy _
+  | Cmd.Post_gate_approve_always _
   | Cmd.Post_gate_mode _
   | Cmd.Post_gate_rule_delete _
   | Cmd.Post_gate_retry _

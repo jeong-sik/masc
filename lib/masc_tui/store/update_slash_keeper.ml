@@ -378,16 +378,7 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req =
-                Cmd.Post_gate_resolution_policy
-                  {
-                    id;
-                    approved = true;
-                    reason = None;
-                    remember_rule = true;
-                    rule_expires_at = None;
-                    expected_workspace = ws_opt;
-                  };
+              req = Cmd.Post_gate_approve_always { id; expected_workspace = ws_opt };
             };
         ] )
   | Slash.Gate_retry id -> (

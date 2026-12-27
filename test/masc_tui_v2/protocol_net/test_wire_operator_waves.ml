@@ -417,13 +417,10 @@ let test_wave4_layer2_wire_codecs () =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let res_body =
-    Wire_gate.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
-      ~reason:None ~remember_rule:true ~rule_expires_at:1800000000.0
-      ~expected_workspace:ws ()
+    Wire_gate.encode_gate_approve_always ~id:"appr-1" ~expected_workspace:ws ()
   in
   Alcotest.(check bool) "remember_rule encoded" true
     (Wire_common.has_field res_body "remember_rule"
-     && Wire_common.has_field res_body "rule_expires_at"
      && Wire_common.has_field res_body "expected_workspace");
   let retry_body = Wire_gate.encode_gate_retry ~expected_workspace:ws rm in
   Alcotest.(check bool) "retry closed fields" true

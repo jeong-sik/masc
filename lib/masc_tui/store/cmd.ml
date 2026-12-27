@@ -510,12 +510,8 @@ type post_request =
       request_id : string;
       interrupt_token : string option;
     }
-  | Post_gate_resolution_policy of {
+  | Post_gate_approve_always of {
       id : string;
-      approved : bool;
-      reason : string option;
-      remember_rule : bool;
-      rule_expires_at : float option;
       expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_gate_mode of { external_lane : bool; mode : Wire_gate.gate_mode }
@@ -1064,7 +1060,7 @@ let post_request_path = function
   | Post_keeper_operator_note { keeper; _ } ->
       Wire_keeper_control.keeper_operator_note_path ~keeper
   | Post_keeper_run_next _ -> Wire_keeper_control.keeper_run_next_path
-  | Post_gate_resolution_policy _ -> Wire_gate.gate_resolve_path
+  | Post_gate_approve_always _ -> Wire_gate.gate_resolve_path
   | Post_gate_mode { external_lane = false; _ } -> Wire_gate.gate_mode_path
   | Post_gate_mode { external_lane = true; _ } ->
       Wire_gate.gate_external_mode_path
@@ -1116,7 +1112,7 @@ let mcp_tool_name_of_post_request = function
   | Post_preset_restore _
   | Post_preset_delete _
   | Post_hitl_late_approval_restore
-  | Post_gate_resolution_policy _
+  | Post_gate_approve_always _
   | Post_gate_mode _
   | Post_gate_rule_delete _
   | Post_gate_retry _
@@ -1406,11 +1402,8 @@ let post_request_body = function
   | Post_keeper_run_next { keeper; request_id; interrupt_token } ->
       Wire_keeper_control.encode_keeper_run_next_body ~keeper ~request_id
         ?interrupt_token ()
-  | Post_gate_resolution_policy
-      { id; approved; reason; remember_rule; rule_expires_at; expected_workspace }
-    ->
-      Wire_gate.encode_gate_resolution_with_policy ~id ~approved ~reason
-        ~remember_rule ?rule_expires_at ?expected_workspace ()
+  | Post_gate_approve_always { id; expected_workspace } ->
+      Wire_gate.encode_gate_approve_always ~id ?expected_workspace ()
   | Post_gate_mode { mode; _ } -> Wire_gate.encode_gate_mode ~mode
   | Post_gate_rule_delete { id } -> Wire_gate.encode_gate_rule_delete ~id
   | Post_gate_retry { meta; expected_workspace } ->
@@ -1717,7 +1710,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_discord_reply _
   | Post_keeper_operator_note _
   | Post_keeper_run_next _
-  | Post_gate_resolution_policy _
+  | Post_gate_approve_always _
   | Post_gate_mode _
   | Post_gate_rule_delete _
   | Post_gate_retry _
@@ -1778,7 +1771,7 @@ let wait_for_post : post_request -> post_wait = function
 let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_tool_approval { approval_id; _ } ->
       Some (Answer_guard.Tool_approval approval_id)
-  | Post_gate_resolution { id; _ } | Post_gate_resolution_policy { id; _ } ->
+  | Post_gate_resolution { id; _ } | Post_gate_approve_always { id; _ } ->
       Some (Answer_guard.Gate id)
   | Post_ask_answer { ask_id; _ } ->
       Some (Answer_guard.Question { ask_id; addon = None })

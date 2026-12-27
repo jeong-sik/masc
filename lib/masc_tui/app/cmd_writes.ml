@@ -101,15 +101,8 @@ let post t ~epoch (req : Cmd.post_request) =
            result = send ();
          })
   in
-  let gate_decided ~id ~approved ~rule_saved =
-    let decided = decided ~attention_id:("gate:" ^ id) ~target_id:id in
-    if not approved then
-      decided Decision_gate_rejected (Say.make ~ko:"게이트 거절됨" ~en:"Gate rejected")
-    else if rule_saved then
-      decided Decision_gate_approved
-        (Say.make ~ko:"게이트 승인 + Always-Approve 규칙 저장됨"
-           ~en:"Gate approved + Always-Approve rule saved")
-    else decided Decision_gate_approved (Say.make ~ko:"게이트 승인됨" ~en:"Gate approved")
+  let gate_decided ~id decision_kind label =
+    decided ~attention_id:("gate:" ^ id) ~target_id:id decision_kind label
   in
   let gate_changed reread label =
     say (Reply_gate_mutation { label; reread; result = ack () })
@@ -141,7 +134,10 @@ let post t ~epoch (req : Cmd.post_request) =
       let attention_id = "tool:" ^ approval_id in
       let result = read Wire_approvals.decode_tool_approval_outcome in
       say (Reply_tool_approval { keeper; approval_id; attention_id; decision; result })
-  | Post_gate_resolution { id; approved; _ } -> gate_decided ~id ~approved ~rule_saved:false
+  | Post_gate_resolution { id; approved = true; _ } ->
+      gate_decided ~id Decision_gate_approved (Say.make ~ko:"게이트 승인됨" ~en:"Gate approved")
+  | Post_gate_resolution { id; approved = false; _ } ->
+      gate_decided ~id Decision_gate_rejected (Say.make ~ko:"게이트 거절됨" ~en:"Gate rejected")
   | Post_goal_transition { goal_id; action; _ } -> (
       let label = Say.make ~ko:"목표 상태 변경됨" ~en:"Goal transitioned" in
       match action with
@@ -407,8 +403,10 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_keeper_operator_note_saved { keeper; modal_submission_id; result })
   | Post_keeper_run_next { keeper; request_id; _ } ->
       say (Reply_keeper_run_next { keeper; request_id; result = ack () })
-  | Post_gate_resolution_policy { id; approved; remember_rule; _ } ->
-      gate_decided ~id ~approved ~rule_saved:remember_rule
+  | Post_gate_approve_always { id; _ } ->
+      gate_decided ~id Decision_gate_approved
+        (Say.make ~ko:"게이트 승인 + Always-Approve 규칙 저장됨"
+           ~en:"Gate approved + Always-Approve rule saved")
   | Post_gate_mode { external_lane; mode } ->
       let mode = Wire_gate.gate_mode_to_string mode in
       gate_changed Gate_requests

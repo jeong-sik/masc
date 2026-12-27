@@ -535,35 +535,15 @@ let decode_gate_snapshot json =
       hitl;
     }
 
-let encode_gate_resolution_with_policy ~id ~approved ~reason ~remember_rule
-    ?rule_expires_at ?expected_workspace () =
-  let base =
-    [
-      ("id", `String id);
-      ("decision", `String (if approved then "approve" else "reject"));
-    ]
-  in
-  let reason_f =
-    match reason with
-    | Some r when not (String.equal (String.trim r) "") ->
-        [ ("reason", `String (String.trim r)) ]
-    | Some _ | None -> []
-  in
-  let rule_f =
-    if not remember_rule then []
-    else
-      [ ("remember_rule", `Bool true) ]
-      @
-      match rule_expires_at with
-      | Some ts when Float.is_finite ts -> [ ("rule_expires_at", `Float ts) ]
-      | Some _ | None -> []
-  in
+let encode_gate_approve_always ~id ?expected_workspace () =
   let ws_f =
     match expected_workspace with
     | Some ws -> [ ("expected_workspace", encode_expected_workspace ws) ]
     | None -> []
   in
-  `Assoc (base @ reason_f @ rule_f @ ws_f)
+  `Assoc
+    ([ ("id", `String id); ("decision", `String "approve"); ("remember_rule", `Bool true) ]
+     @ ws_f)
 
 let encode_gate_mode ~mode = `Assoc [ ("mode", `String (gate_mode_to_string mode)) ]
 

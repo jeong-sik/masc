@@ -350,15 +350,13 @@ let suites =
                    cmds_del);
               let _, cmds_always = run_slash m1 "/gate approve-always appr-1" in
               Alcotest.(check bool)
-                "/gate approve-always emits Post_gate_resolution_policy remember_rule=true"
+                "/gate approve-always approves and saves the rule"
                 true
                 (List.exists
                    (function
                      | Cmd.Http_post
                          {
-                           req =
-                             Cmd.Post_gate_resolution_policy
-                               { id = "appr-1"; approved = true; remember_rule = true; _ };
+                           req = Cmd.Post_gate_approve_always { id = "appr-1"; _ };
                            _;
                          } ->
                          true

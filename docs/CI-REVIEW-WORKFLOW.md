@@ -152,17 +152,21 @@ Run full stack regression manually when the combined changes warrant it.
 Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
 run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
-After a restack, two runs can check the same PR merge ref, merge commit and
-comparison base. For each optional job (OCaml suites and dashboard), the
-second run checks whether the first run has queued, started or passed that
-job. The `changes` summary links the first run. A skipped copy is named
-`dashboard (duplicate)` so the merge sweep still sees the real `dashboard`
-result if it fails later. The required checks keep their own results.
+After a restack, two runs can check the same PR merge ref and merge commit.
+At the top of the stack, the first attempts of these `synchronize` runs queue
+only their `changes` jobs together. Either run can select its tests first.
+Each run keeps its own required checks.
+
+Once one `changes` job succeeds, the other can use an OCaml suite or dashboard
+job queued, running or successful for the same comparison base. A job reporting
+a failed suite selection cannot stand in for a test. The `changes` summary
+links the run doing the work. A skipped copy has a separate name so the merge
+sweep still sees the real `dashboard` result if it fails later.
 
 The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
-are checked again. If both runs select work before either job exists, both
-run the tests. If the first job is cancelled or fails after the lookup, rerun
-all jobs of the second run to run its tests independently. Manual dispatch
+are checked again. If GitHub has yet to list a test, both runs can start it.
+If a reused job is cancelled or fails after the lookup, rerun all jobs of
+the run that skipped it to run its tests independently. Manual dispatch
 and reruns always run the selected checks themselves.
 
 Only manual dispatch accepts an empty `suite`. On a PR, an empty selection

@@ -39,19 +39,27 @@ def job(status: str = "completed", conclusion: str | None = "success",
             "run_attempt": attempt, "status": status, "conclusion": conclusion}
 
 
+def selected(conclusion: str = "success") -> dict[str, object]:
+    lookup = {"name": "Check for duplicate optional tests", "status": "completed", "conclusion": conclusion}
+    return {**job(name="changes"), "steps": [lookup]}
+
+
 def coverage(runs: list[dict[str, object]], run_number: int, jobs: list[dict[str, object]],
-             *, incomplete: bool = False, more_runs: bool = False) -> dict[str, str | None]:
+             *, incomplete: bool = False, more_runs: bool = False, peer: int = 7,
+             selections: list[dict[str, object]] | None = None) -> dict[str, str | None]:
     args = [str(SCRIPT), "--merge", MERGE, "--run-number", str(run_number),
             "--repo", REPO, "--ref", REF, "--since", SINCE]
     page = json.dumps({"workflow_runs": runs, "total_count": len(runs) + int(more_runs)})
-    response = json.dumps({"jobs": jobs, "total_count": len(jobs) + int(incomplete)})
+    changes = [selected()] if selections is None else selections
+    records = changes + jobs
+    response = json.dumps({"jobs": records, "total_count": len(records) + int(incomplete)})
     output = StringIO()
     with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(page)),
           patch("subprocess.check_output", return_value=response) as read, redirect_stdout(output)):
         runpy.run_path(str(SCRIPT), run_name="__main__")
     if read.called:
         read.assert_called_once_with(
-            ["gh", "api", f"repos/{REPO}/actions/runs/107/jobs?filter=latest&per_page=100"], text=True)
+            ["gh", "api", f"repos/{REPO}/actions/runs/{100 + peer}/jobs?filter=latest&per_page=100"], text=True)
     return json.loads(output.getvalue())
 
 
@@ -118,8 +126,39 @@ class FirstRunTests(unittest.TestCase):
             with self.subTest(status=first["status"]):
                 self.assertEqual(answer([run(8), first], 8), first["html_url"])
 
-    def test_the_first_run_tests_whatever_came_after_it(self):
-        self.assertEqual(answer([run(8, "completed", "success"), run(7)], 7), "")
+    def test_later_dispatch_can_finish_selecting_first(self) -> None:
+        runs = [run(8), run(7)]
+        tests = [job("queued", None), job("in_progress", None, name="dashboard")]
+        selecting = [job("in_progress", None, name="changes")]
+        self.assertEqual(coverage(runs, 8, [], selections=selecting),
+                         {"ocaml": None, "dashboard": None})
+        self.assertEqual(coverage(runs, 7, tests, peer=8),
+                         {"ocaml": run(8)["html_url"], "dashboard": run(8)["html_url"]})
+
+    def test_a_peer_must_have_finished_its_own_selection(self) -> None:
+        tests = [job("queued", None), job("queued", None, name="dashboard")]
+        done = selected()
+        for selections in ([], [done, done], [job(name="changes", attempt=2)],
+                           [job("in_progress", None, name="changes")],
+                           [job(name="changes", conclusion="failure")]):
+            with self.subTest(selections=selections):
+                self.assertEqual(coverage([run(8), run(7)], 7, tests, peer=8, selections=selections),
+                                 {"ocaml": None, "dashboard": None})
+
+    def test_queued_failure_report_cannot_replace_a_real_test(self) -> None:
+        tests = [job("queued", None), job(name="dashboard")]
+        for selection in (selected("skipped"), selected("failure"), job(name="changes")):
+            with self.subTest(selection=selection):
+                self.assertEqual(coverage([run(8)], 7, tests, peer=8, selections=[selection]),
+                                 {"ocaml": None, "dashboard": run(8)["html_url"]})
+
+    def test_missing_and_unsettled_jobs_do_not_cover_a_reversed_pair(self) -> None:
+        for state in ("pending", "waiting"):
+            with self.subTest(state=state):
+                jobs = [job(state, None), job(state, None, name="dashboard")]
+                self.assertEqual(coverage([run(8)], 7, jobs, peer=8),
+                                 {"ocaml": None, "dashboard": None})
+        self.assertEqual(coverage([run(8)], 7, [], peer=8), {"ocaml": None, "dashboard": None})
 
     def test_a_first_run_that_ended_without_success_leaves_nothing_to_rely_on(self):
         for conclusion in ("failure", "cancelled", "timed_out", "startup_failure"):

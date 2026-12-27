@@ -173,6 +173,11 @@ let desk db =
   let full = Database.snapshot db (fun file ->
     Editors.mine file config ~actor:editor ~outputs ~current:true ~at:now ~heartbeat:None) in
   Alcotest.(check bool) "the general report reads the production calendar" true (Result.is_error full);
+  let live = ok (Database.snapshot db (fun file ->
+    let open Result.Syntax in
+    let* ctx = Radio_store.Clock.inspect file config (Radio_recipient_cases.main config) ~at:now in
+    Radio_store.Programme_page.live file ctx ~current:true ~actor:editor ~rights:None)) in
+  Alcotest.(check string) "the live page does not load that calendar" "Morning" (text "title" live.show);
   let assignments actor = ok (Database.snapshot db (fun file ->
     Editors.assignments file config ~actor ~outputs ~current:true ~at:now)) in
   let before = changes db in
@@ -207,3 +212,74 @@ let later_shift db =
   let ctx = Radio_assignment_cases.context db config now in
   Radio_assignment_cases.decision "the next programme can still ask" Radio_store.Recipients.Deliver
     (Editors.check db ctx notice ~outputs ~current:true ~heartbeat:None)
+
+(* The panel guest sol is free now but will be on a different microphone
+   when Later starts. Both shows start together. Only main has an editor. *)
+let programme db =
+  let module Page = Radio_store.Programme_page in
+  let config = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+participants = { hosts = ["rin", "sol"], panelists = ["yun", "sol", "min"], newsroom = ["editor", "other"] }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [
+  { start_hour = 0, end_hour = 1, title = "Morning", host = "rin", panelists = ["sol"] },
+  { start_hour = 2, end_hour = 3, title = "Later", host = "rin", panelists = ["sol", "yun"], music_editor = "editor" }
+]
+[[channels]]
+id = "second"
+name = "Second"
+shows = [ { start_hour = 2, end_hour = 3, title = "Elsewhere", host = "sol" } ]
+|}) in
+  let main = Radio_recipient_cases.main config in
+  let second = List.find_opt (fun (ch : Config.channel) -> ch.id = "second") config.channels
+    |> require "second channel" in
+  request db config Editors.Music_research;
+  deliver db (next db);
+  save ~author:editor db config next_start (in_progress ());
+  let before = changes db in
+  let view channel at read = ok (Database.snapshot db (fun file ->
+    let open Result.Syntax in
+    let* ctx = Radio_store.Clock.inspect file config channel ~at in
+    read file ctx)) in
+  let live ?(current = true) at actor =
+    view main at (Page.live ~current ~actor ~rights:None) in
+  let upcoming channel actor =
+    view channel now (Page.next ~current:true ~actor ~rights:None ~outputs ~heartbeat:None) in
+  let hidden key row = Alcotest.(check bool) key false (List.mem_assoc key (Json.to_assoc row)) in
+  let has_copy row =
+    let note = Json.member "preparation" row in
+    Alcotest.(check string) "the assigned team's copy" "Opening note" (text "body" note);
+    Alcotest.(check string) "the actual editor" "editor" (text "author" note) in
+  let job = "my_music_assignment" in
+  let host = Some "rin" and invited = Some "yun" and busy = Some "sol" in
+  Alcotest.(check (list string)) "free before the other show" [ "sol" ] (live now host).available;
+  let next_show, work = upcoming main editor in
+  let assigned = Json.member job next_show in
+  suggested assigned "brief" next_start;
+  Alcotest.(check string) "still working" "working" (text "state" assigned);
+  Alcotest.(check bool) "the actual private task" true (work.research = [ assigned ]);
+  let side, side_work = upcoming second editor in
+  Alcotest.(check int) "simultaneous start" next_start (number "start" side);
+  Alcotest.(check bool) "the editor still has the main task" true (side_work.research = work.research);
+  hidden job side;
+  hidden "preparation" side;
+  Alcotest.(check (list string)) "free at the upcoming start" [ "yun" ]
+    (Json.member "panelists" next_show |> Json.to_list |> List.map Json.to_string);
+  let start = float_of_int next_start in
+  List.iter (fun actor ->
+    let upcoming, _ = upcoming main actor in
+    let current = live start actor in
+    hidden job upcoming;
+    hidden job current.show;
+    has_copy upcoming;
+    has_copy current.show) [ host; invited; other; None ];
+  List.iter (fun actor ->
+    let upcoming, _ = upcoming main actor in
+    hidden job upcoming;
+    hidden "preparation" upcoming;
+    hidden "preparation" (live start actor).show) [ busy; Some "min" ];
+  hidden "preparation" (live (start -. 1.) host).show;
+  hidden "preparation" (live ~current:false start host).show;
+  Alcotest.(check (list int)) "the page leaves assignments untouched" before (changes db)

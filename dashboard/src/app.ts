@@ -822,8 +822,7 @@ export function App(): ReactElement {
       if (mod && !event.altKey && !event.shiftKey && lower === 't') {
         if (commandPaletteOpen.peek()) return
         if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
-        event.preventDefault()
-        toggleQueueContextOverlay()
+        if (toggleQueueContextOverlay()) event.preventDefault()
         return
       }
 

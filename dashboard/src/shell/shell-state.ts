@@ -322,10 +322,12 @@ export function openInspectDrawer(payload: WorkspaceInspectPayload): void {
   activeOverlay.value = { kind: 'inspect', payload, epoch: currentSessionEpoch() }
 }
 
-export function toggleQueueContextOverlay(): void {
+/** A denied shortcut remains available to the browser. */
+export function toggleQueueContextOverlay(): boolean {
   const cur = activeOverlay.peek()
-  if (cur?.kind !== 'queue_context' && !canAccessMemberWorkspace(authSession.peek())) return
+  if (cur?.kind !== 'queue_context' && !canAccessMemberWorkspace(authSession.peek())) return false
   activeOverlay.value = cur?.kind === 'queue_context' ? null : { kind: 'queue_context' }
+  return true
 }
 
 export function toggleIncidentsOverlay(): void {

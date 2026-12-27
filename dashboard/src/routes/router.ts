@@ -1,9 +1,8 @@
 /**
  * Declarative Proposal A+ Router & RBAC Route Manifest.
  *
- * - 6 L0 Trunks: `pulse`, `work`, `knowledge`, `keepers`, `runtime`, `infra`.
- * - 2 Rail Footer Anchors: `settings` (Admin-only), `account` (Public).
- * - Two levels: a workspace and its L1 sub-tabs.
+ * - The workspace manifest supplies both the rail and the mobile navigation.
+ * - A workspace and its subtabs can have different access requirements.
  * - Declarative RBAC (`public | member | admin`) aligned with `Auth_gate.decide`
  *   so non-Admin `multi_account` Workers never trigger speculative 403 fetches.
  * - Syncs canonical slash paths via URL hash (`#/work/goals`, `#/keepers/grimja/chat`)
@@ -245,9 +244,7 @@ export function isSubtabActive(tab: L1SubTab, subroute: string): boolean {
 }
 
 /**
- * Navigation Manifest:
- * 6 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`, `6 Models`)
- * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
+ * Workspace order, keyboard shortcuts and placement on both screen sizes.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {

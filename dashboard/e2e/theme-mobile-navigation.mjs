@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { ROUTE } from '../src/routes/paths.ts'
+import { boardArticleSelector } from './theme-routes.mjs'
 
 // A tab can have enough room for a finger while its last letter lands on the
 // neighbouring tab. Measure the printed lines and hit-test both edges.
@@ -53,7 +54,7 @@ export async function checkLargeMenu(page, capture) {
     }), 'Each item must be readable and reachable in the sheet')
   }
   assert(await menu.evaluate(el => el.scrollWidth <= el.clientWidth))
-  await capture(page, 'large-more-tools')
+  if (await menu.evaluate(el => el.scrollHeight > el.clientHeight)) await capture(page, 'large-more-tools')
   await page.keyboard.press('Escape')
   await trigger.and(page.locator(':focus')).waitFor()
   // Tap the last letter, where the next button used to start.
@@ -69,6 +70,10 @@ export async function checkLargeMenu(page, capture) {
   await page.touchscreen.tap(...point)
   await link.and(page.locator('[aria-current=page]')).waitFor()
   assert.equal(new URL(page.url()).hash, '#' + ROUTE.knowledgeBoard)
+  // On a phone the list is visible first and the selected article is behind it.
+  const board = page.locator('.ap-main:not([aria-busy])')
+  await board.locator(boardArticleSelector).waitFor({ state: 'attached' })
+  await board.locator('button.kn-board-row').first().waitFor()
   await checkPhoneTabs(page, 'large-active-knowledge')
   await capture(page, 'large-knowledge')
   console.info('Phone menu', JSON.stringify({ count, point, path: new URL(page.url()).hash }))

@@ -27,7 +27,8 @@ know the screen that they use, and see at once when whoever drew the new one nev
    at the screenshot that came with the request. Take it as full as it is on an ordinary day. With no rows in it,
    a list is the same in every draft, and nobody can say which one reads better.
 2. If you cannot get at it, because there is no address, it wants a sign-in or you have no browser, say so
-   before you draw, and ask for the page as a file or for a screenshot. Do not make up what you could not see.
+   before you draw, and ask for the address, the sign-in or a screenshot. An HTML file cannot be attached to a
+   chat. Do not make up what you could not see.
 3. Bring its page in: `design_import` with `"from": "page"`. The draft that comes of it is the screen as it is,
    and its colours, letters and sizes have names in a foundation. Hold its picture against the screen, and read
    what did not come along. The next family of its list draws for a font that does not come by its name, such as

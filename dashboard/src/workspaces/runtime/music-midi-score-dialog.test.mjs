@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as engine from '@coderline/alphatab'
+import { exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { openMidiScore } from '../../../../tools/alphatex/studio-web/midi-score.mjs'
+import { midiScoreFile } from '../../../../tools/alphatex/studio-web/midi-score-source.mjs'
+
+function track(channel, pitch, tick) {
+  return [
+    { kind: 'channel', bytes: [0x90 + channel, pitch, 95], tick },
+    { kind: 'channel', bytes: [0x80 + channel, pitch, 0], tick: tick + 480 },
+    { kind: 'meta', type: 0x2f, data: [], tick: 1920 },
+  ]
+}
+const input = () => exportMidiSource(midiSourceFromTracks([track(0, 64, 17), track(1, 55, 0)], { ppq: 480 }))
+const attacks = async result => midiSourcePattern(importMidiSource(await result)).notes.map(n => [n.pitch, n.start])
+
+function fixture() {
+  const host = document.createElement('section')
+  document.body.append(host)
+  const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, value() { this.setAttribute('open', '') },
+  })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.useFakeTimers()
+  const take = input(), song = midiScoreFile(take, 'Play.mid').read()
+  const play = vi.fn(make => make()), stop = vi.fn(), close = vi.fn()
+  const edit = vi.fn(), closed = vi.fn(), command = vi.fn()
+  const bridge = {
+    signal: new AbortController().signal, notationEngine: engine,
+    command, createPlayer: () => ({ play, stop, close }),
+    drawScore(paper, score, index) { paper.textContent = score.tracks[index].name; return new Map() },
+  }
+  const dialog = openMidiScore(host, { bridge, current: () => song, edit, closed })
+  onTestFinished(() => {
+    dialog.destroy()
+    host.remove()
+    if (modal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', modal)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const ui = key => host.querySelector('[data-midi="' + key + '"]')
+  const change = (key, value) => {
+    ui(key).value = String(value)
+    ui(key).dispatchEvent(new Event('change'))
+  }
+  const frame = () => vi.advanceTimersToNextFrame()
+  const upload = arrayBuffer => {
+    Object.defineProperty(ui('file'), 'files', { configurable: true, value: [{ name: 'Local.mid', arrayBuffer }] })
+    ui('file').dispatchEvent(new Event('change'))
+  }
+  return { host, ui, change, upload, frame, play, close, stop, command, closed, edit, song, take }
+}
+
+it('disables stale copies immediately and compares the selected input lane with the rounded GP', async () => {
+  const { host, ui, change, frame, play, stop, close, command, edit, song, take } = fixture()
+  expect(song.tracks.map(t => t.index)).toEqual([1, 0])
+  const lanes = host.querySelectorAll('[data-midi-choose]')
+  expect([...lanes].map(el => el.dataset.midiChoose)).toEqual(['track-0-0', 'track-1-1'])
+  expect(lanes[0].getAttribute('aria-pressed')).toBe('true')
+  frame()
+  expect(ui('status').getAttribute('role')).toBe('alert')
+  expect(ui('edit').disabled).toBe(true)
+  change('grid', 16)
+  frame()
+  expect(ui('download').disabled, ui('status').textContent).toBe(false)
+  expect(ui('changed').textContent).toContain('17 + 480 → 0 + 960')
+  ui('original').click()
+  expect(await attacks(play.mock.results.at(-1).value)).toEqual([[64, 17]])
+  ui('converted').click()
+  expect(await attacks(play.mock.results.at(-1).value)).toEqual([[64, 0]])
+  ui('edit').click()
+  expect(edit).toHaveBeenCalledTimes(1)
+  const { bytes, position } = edit.mock.calls[0][0]
+  expect(position.track).toBe(0)
+  expect(engine.importer.ScoreLoader.loadScoreFromBytes(bytes).tracks).toHaveLength(2)
+  ui('converted').click()
+  stop.mockClear()
+  change('grid', 0)
+  expect(stop).toHaveBeenCalled()
+  expect(ui('edit').disabled).toBe(true)
+  expect(ui('converted').disabled).toBe(true)
+  expect(ui('changed').textContent).toBe('')
+  frame()
+  expect(ui('paper').childNodes).toHaveLength(0)
+  ui('close').click()
+  expect(close).toHaveBeenCalledOnce()
+  expect(Array.from(exportMidiSource(song.midi))).toEqual(Array.from(take))
+  expect(command).not.toHaveBeenCalled()
+})
+
+it('merges destinations on the current preview, applies rhythm to all and restores the other track on deselection', () => {
+  const { host, ui, change, edit, frame } = fixture()
+  change('grid', 8)
+  ui('same').click()
+  const to = host.querySelector('[data-midi-destination="track-1-1"]')
+  to.value = 'track-0-0'
+  to.dispatchEvent(new Event('change'))
+  change('staff', 'tab')
+  change('tuning', 'Drop D')
+  frame()
+  expect(ui('status').getAttribute('role'), ui('status').textContent).toBe('status')
+  ui('edit').click()
+  const score = engine.importer.ScoreLoader.loadScoreFromBytes(edit.mock.calls[0][0].bytes)
+  expect(score.tracks).toHaveLength(1)
+  expect(score.tracks[0].staves[0].tuning.at(-1)).toBe(38)
+  expect(score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(2)
+  host.querySelector('[data-midi-source="track-0-0"]').click()
+  frame()
+  expect(ui('grid').value).toBe('8')
+  expect(ui('staff').value).toBe('auto')
+  expect(to.value).toBe('track-1-1')
+  ui('none').click()
+  expect(ui('edit').disabled).toBe(true)
+  ui('all').click()
+  frame()
+  expect(ui('edit').disabled).toBe(false)
+})
+
+it('ignores slow reads after opening the project again or closing the dialog', async () => {
+  const { ui, upload, host, frame, closed, command, take } = fixture()
+  const first = Promise.withResolvers()
+  upload(() => first.promise)
+  ui('project').click()
+  first.resolve(take.buffer)
+  await first.promise
+  frame()
+  expect(ui('title').textContent).toBe('Play')
+  const last = Promise.withResolvers()
+  upload(() => last.promise)
+  ui('close').click()
+  last.resolve(take.buffer)
+  await last.promise
+  frame()
+  expect(host.childElementCount).toBe(0)
+  expect(closed).toHaveBeenCalledOnce()
+  expect(command).not.toHaveBeenCalled()
+})

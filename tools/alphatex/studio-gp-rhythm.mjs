@@ -1,32 +1,44 @@
 // alphaTab's performance clock is the same one as the sequencer. An
 // imported file can use another PPQ. Convert exactly at the boundary.
-import { constants } from 'node:buffer'
 import { barAt, barSpan, meterSegments } from './meter-bars.mjs'
-import { PPQ } from './sequencer-project.mjs'
+import { meterBytes } from './midi-source.mjs'
+import { ticksPerQuarter as PPQ } from './score-performance.mjs'
 import { writtenKeyChanges } from './studio-web/score-numbered.mjs'
 
 const endOf = n => n.tick + n.duration
 const whole = PPQ * 4
 const denominators = [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
-export function gpTimeline(song) {
+function writtenTrack(track, at) {
+  const choice = track.transcription
+  if (choice !== undefined && (!choice || !['auto', 'treble', 'bass', 'tab'].includes(choice.staff) ||
+      typeof choice.dotted !== 'boolean' || typeof choice.triplets !== 'boolean' || typeof choice.voices !== 'boolean'))
+    throw new Error(track.name + ' 트랙의 보표와 리듬 설정을 확인하세요.')
+  const notes = track.notes.map(note => {
+    if (!Number.isInteger(note.pitch) || note.pitch < 0 || note.pitch > 127)
+      throw new Error(track.name + ' 트랙의 MIDI 음높이는 0부터 127까지의 정수여야 합니다.')
+    if (note.duration <= 0) throw new Error(track.name + ' 트랙의 길이가 없는 음을 늘리거나 지우세요.')
+    return { ...note, id: note.id ?? Symbol(), tick: at(note.tick, track.name), duration: at(note.duration, track.name) }
+  }).sort((a, b) => a.tick - b.tick || b.duration - a.duration || a.pitch - b.pitch)
+  return { ...track, notes }
+}
+
+export function gpTimeline(song, maxLength) {
+  if (!Number.isSafeInteger(song.ppq) || song.ppq <= 0) throw new Error('MIDI의 4분음표당 틱 수를 확인하세요.')
   function at(tick, where) {
     const scaled = tick * PPQ
     if (!Number.isSafeInteger(scaled) || !Number.isInteger(scaled / song.ppq) || tick < 0)
       throw new Error(where + '의 ' + tick + '틱 위치를 GP에 정확히 쓸 수 없습니다. MIDI로 내보내세요.')
     return scaled / song.ppq
   }
-  const tracks = [...song.tracks, ...song.parts].map(track => ({
-    ...track,
-    notes: track.notes.map(note => {
-      if (note.duration <= 0) throw new Error(track.name + ' 트랙의 길이가 없는 음을 늘리거나 지우세요.')
-      return { ...note, id: note.id ?? Symbol(), tick: at(note.tick, track.name), duration: at(note.duration, track.name) }
-    }).sort((a, b) => a.tick - b.tick || b.duration - a.duration || a.pitch - b.pitch),
-  }))
+  const tracks = [...song.tracks, ...song.parts].map(track => writtenTrack(track, at))
   if (!tracks.length) throw new Error('악보로 내보낼 트랙이 없습니다.')
   const meters = meterSegments(song.meters.map(m => ({ ...m, tick: at(m.tick, '박자표') })))
-  for (const meter of meters) if (!denominators.includes(meter.denominator))
-    throw new Error('GP로 쓸 수 없는 박자입니다. 박자표의 분모를 확인하세요.')
+  for (const meter of meters) {
+    if (!denominators.includes(meter.denominator)) throw new Error('GP로 쓸 수 없는 박자입니다. 박자표의 분모를 확인하세요.')
+    // Reject impossible MIDI numerators before allocating a rhythm for the entire measure.
+    meterBytes(meter)
+  }
   const tempos = new Map(song.tempos.map(t => [at(t.tick, '빠르기'), t.bpm]))
   const sections = new Map(song.sheet?.sections.map(s => [at(s.startTick, '구간'), s]))
   let through = Math.max(1, Math.ceil(Math.max(song.ticks, song.sheet?.endTick ?? 0) * PPQ / song.ppq))
@@ -36,7 +48,7 @@ export function gpTimeline(song) {
   // requires these XML elements at each bar, before the beat content.
   const count = barAt(through - 1, meters, PPQ).bar
   const minimumBar = '<Bar><Voices></Voices><Clef></Clef></Bar><Voice><Beats></Beats></Voice><Beat><Rhythm/></Beat>'
-  if (!Number.isSafeInteger(through) || count * tracks.length * minimumBar.length > constants.MAX_STRING_LENGTH)
+  if (!Number.isSafeInteger(through) || !Number.isSafeInteger(maxLength) || count * tracks.length * minimumBar.length > maxLength)
     throw new Error('빈 마디를 포함한 악보가 한 GP 문서에 들어가지 않습니다. 곡을 나눠 주세요.')
 
   const keys = writtenKeyChanges(song, through * song.ppq / PPQ)
@@ -68,7 +80,7 @@ export function gpTimeline(song) {
 
 // Each quarter, dot or triplet must resolve to an integer number of ticks
 // in the GP engine. Fractional durations would be truncated per beat.
-const values = denominators.flatMap(duration => {
+const allValues = denominators.flatMap(duration => {
   const ticks = whole / duration
   return [
     { ticks, duration },
@@ -78,12 +90,16 @@ const values = denominators.flatMap(duration => {
   ]
 }).filter(value => Number.isInteger(value.ticks)).sort((a, b) => b.ticks - a.ticks)
 const gcd = (a, b) => b ? gcd(b, a % b) : a
-const unit = values.map(value => value.ticks).reduce(gcd)
-const single = new Map(values.map(value => [value.ticks, value]))
 
 // Prefer a single value, then the fewest ties. A greedy division can leave
 // an unwriteable tail, even when a different pair fits the same passage.
-export function gpDurations() {
+export function gpDurations({ dotted = true, triplets = true } = {}) {
+  const values = allValues.filter(value => (dotted || !value.dots) && (triplets || !value.tupletNumerator))
+  // With dots disabled, prefer an eighth tied to a sixteenth over two
+  // unrelated triplets of the same combined length.
+  if (!dotted && triplets) values.sort((a, b) => (a.tupletNumerator ?? 0) - (b.tupletNumerator ?? 0))
+  const unit = values.map(value => value.ticks).reduce(gcd)
+  const single = new Map(values.map(value => [value.ticks, value]))
   const best = [{ count: 0 }]
   return (ticks, where) => {
     if (single.has(ticks)) return [single.get(ticks)]
@@ -112,18 +128,25 @@ export function gpDurations() {
   }
 }
 
-// GP resolves a tied percussion hit by its index in the preceding chord.
-// Keep hits that release separately in independent voices, up to GP's four.
-// String and pitched notes are instead addressed by string and pitch.
+// With no import choices, only percussion is split. GP locates a tied
+// drum hit by its chord index, a fretted note by string and a key by pitch.
+// Keys of one pitch need separate voices to keep independent ties.
 const gpVoices = 4
-export function voicesFor(track, drums) {
-  if (!drums) return [track.notes]
+export function voicesFor(track, drums, stringed) {
+  if (!(track.transcription?.voices ?? drums)) return [track.notes]
   const voices = [[]]
   for (const note of track.notes) {
-    const chord = voices.find(v => v.at(-1)?.tick === note.tick && v.at(-1).duration === note.duration)
+    const chord = voices.find(v => {
+      const last = v.at(-1)
+      // writtenTrack sorts equal spans by pitch, so repeated keys are adjacent.
+      return last?.tick === note.tick && last.duration === note.duration &&
+        (drums || stringed || last.pitch !== note.pitch)
+    })
     let voice = chord ?? voices.find(v => !v.length || endOf(v.at(-1)) <= note.tick)
     if (!voice) {
-      if (voices.length === gpVoices) throw new Error(track.name + ' 트랙에서 길이가 다른 드럼 음이 네 성부를 넘어 겹칩니다.')
+      if (voices.length === gpVoices)
+        throw new Error(track.name + ' 트랙의 ' + note.tick + '틱에서 네 성부를 초과합니다. 트랙을 나눠 주세요.',
+          { cause: { kind: 'voices', track: track.id, tick: note.tick } })
       voices.push(voice = [])
     }
     voice.push(note)

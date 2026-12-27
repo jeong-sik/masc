@@ -960,6 +960,61 @@ let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
        | _ -> fail "the not-final request must show as waiting");
       check int "each request was asked once" 2 !(state.resolutions))
 
+let test_rechecking_a_wait_does_not_hide_its_neighbours () =
+  let pending, release = Eio.Promise.create () and inside, signal = Eio.Promise.create () in
+  let checking, check_started = Eio.Promise.create () and checked, finish_check = Eio.Promise.create () in
+  let first = 2_000_000_000. and later = 2_000_000_150. in
+  let make_runner state : Exact.runner =
+    fun ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ request ->
+      incr state.resolutions;
+      match !(state.mode) with
+      | Off -> Error (Exact.Every_slot_held { until = first })
+      | Answer _ ->
+        match request.request_id with
+        | "a" | "d" -> Ok answered
+        | "b" ->
+          Eio.Promise.resolve check_started ();
+          Eio.Promise.await checked;
+          Error (Exact.Every_slot_held { until = later })
+        | "c" -> Ok (fun ~validate ->
+            Eio.Promise.resolve signal ();
+            Eio.Promise.await pending;
+            answered ~validate)
+        | _ -> fail "unexpected request" in
+  let waits config =
+    member "waiting" (host_requests config) |> Yojson.Safe.Util.to_list
+    |> List.map (fun row ->
+      text "request_id" row, Yojson.Safe.Util.to_number (member "until" (member "reason" row))) in
+  let ids = [ "a"; "broken"; "b"; "c"; "d" ] in
+  with_installation ~make_runner ~mode:Off ~listing:(List.map exact ids)
+    (fun clock config worker state _root ->
+      await clock (fun () -> cycles config >= 1);
+      let check_waits = check (list (pair string (float 0.))) in
+      check_waits "all requests held" (List.map (fun id -> id, first) ids) (waits config);
+      (* A malformed retained link fails before resolving a runner. *)
+      let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
+      Lane_addon_store.save_host_result (Lane_addon_instance.manager config).store
+        ~instance_id:instance.instance_id ~request_id:"broken" (`Assoc []) |> unwrap;
+      state.mode := Answer `Null;
+      publish_lane_change ();
+      Eio.Promise.await checking;
+      let resolving = waits config in
+      Eio.Promise.resolve finish_check ();
+      Eio.Promise.await inside;
+      let during = waits config in
+      Eio.Promise.resolve release ();
+      check_waits "the failed restore no longer waits, the availability check still does"
+        [ "b", first; "c", first; "d", first ] resolving;
+      check_waits "delivered a and running c no longer wait, b has a new time and d is untouched"
+        [ "b", later; "d", first ] during;
+      await clock (fun () -> cycles config >= 2);
+      check_waits "only the new hold remains" [ "b", later ] (waits config);
+      let issue = member "issue" (host_requests config) in
+      check (pair string string) "the same cycle reports just the failed restore"
+        ("result_delivery_failed", "broken") (text "kind" issue, text "request_id" issue);
+      check (list string) "only the three available requests were delivered once"
+        [ "a"; "c"; "d" ] (List.map (text "request_id") !(worker.delivered) |> List.sort String.compare))
+
 let test_requests_of_two_pages_run_side_by_side () =
   let entered = ref 0 in
   let together, reached = Eio.Promise.create () and released, release = Eio.Promise.create () in
@@ -2974,6 +3029,8 @@ let () =
             test_a_paged_listing_is_read_to_an_empty_page
         ; test_case "a one-answer worker is asked without a cursor" `Quick
             test_a_one_answer_worker_is_asked_without_a_cursor
+        ; test_case "a retry replaces just its previous wait before the cycle finishes" `Quick
+            test_rechecking_a_wait_does_not_hide_its_neighbours
         ; test_case "a waiting request does not take the turn of the next page" `Quick
             test_a_waiting_request_does_not_take_the_turn_of_the_next_page
         ; test_case "requests of two pages run side by side" `Quick

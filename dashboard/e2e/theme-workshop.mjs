@@ -14,6 +14,16 @@ const reader = {
 const workshop = { ...progress, detail: '날개를 접기 전과 후의 공기 흐름을 그렸습니다.', journal: { ...progress.journal, suggested: true } }
 
 const patch = 'studio-review'
+const deadline = Date.UTC(2030, 11, 7, 16, 30) / 1000
+const retry = deadline + 7200
+const request = 'gallery-illustration'
+const waiting = {
+  ...run, subject_id: 'r2',
+  fields: { run: 'r2', topic: '씨앗은 어떻게 바람을 타고 날까요?', dry: false, publication: null,
+    workshop: { schema: progress.schema, step: 'review', kind: 'waiting', headline: '그림 판독 결과를 기다려요',
+      detail: '첫 독자의 답을 기다려요.', host_request: { request_id: request, deadline },
+      delivery: { ...progress.delivery, review: 'pending', upload: 'pending' } } },
+}
 
 export function workshopConnections(id) {
   return id === instance.instance_id ? [
@@ -28,14 +38,16 @@ export function workshopConnections(id) {
 
 export function workshopRack() {
   const worker = {
-    ...instance, configuration: { id: instance.instance_id, revision: 'sample' }, action_schema: schema, binding: { sources: [] }, visibility: { kind: 'shared' },
+    ...instance, rows_count: 3,
+    host_requests: { waiting: [{ request_id: request, reason: { reason: 'every_slot_held', until: retry } }] },
+    configuration: { id: instance.instance_id, revision: 'sample' }, action_schema: schema, binding: { sources: [] }, visibility: { kind: 'shared' },
     package: {
       outputs: {}, exported_tools: [], contributions: ['observe', 'act'],
       refresh_policy: 'every_hint', model_access: 'disabled',
     },
   }
-  const rows = [options, { ...run, fields: { ...run.fields, workshop } }].map(row => ({
-    ...row, id: row.lane_id, observed_at: Date.now() / 1000,
+  const rows = [options, waiting, { ...run, fields: { ...run.fields, workshop } }].map(row => ({
+    ...row, id: row.subject_id ?? row.lane_id, observed_at: Date.now() / 1000,
   }))
   return { worker, rows, coverage }
 }
@@ -157,6 +169,18 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     await confirmation.getByRole('button', { name: '돌아가서 수정' }).click()
     assert.equal(await audience.inputValue(), '처음 관찰하는 사람')
     await panel.getByRole('button', { name: /진행 상황/ }).click()
+    const hold = panel.locator('.lw-host-wait[data-risk]')
+    await hold.scrollIntoViewIfNeeded()
+    const queue = page.locator('.la-host-status')
+    assert(!await queue.isVisible(), 'The same wait appears above the question editor')
+    const times = await hold.locator('time').evaluateAll(nodes => nodes.map(node => node.dateTime))
+    assert.deepEqual(times, [retry, deadline].map(t => new Date(t * 1000).toISOString()))
+    assert.equal(await hold.getByRole('link').getAttribute('href'), '#' + ROUTE.models)
+    assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Waiting details exceed the workshop')
+    console.info('workshop reader delay', size, times)
+    await capture(page, size + '-workshop-wait')
+    await panel.locator('.lw-recent > details > summary').click()
+    await panel.locator('.lw-run-summary').click()
     await panel.locator('.lw-journal summary').click()
     const useSuggestion = panel.getByRole('button', { name: '제안으로 수정 요청 쓰기' })
     const form = panel.getByRole('region', { name: '수정 요청' })
@@ -188,6 +212,8 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
     await impact.waitFor()
     await logs.waitFor()
+    await queue.waitFor()
+    assert.equal(await queue.locator('summary time').getAttribute('datetime'), new Date(retry * 1000).toISOString())
     await checkConnections(page, size, impact, fixtures)
     await capture(page, size + '-workshop-connections')
     assert.equal(await editor.inputValue(), final)

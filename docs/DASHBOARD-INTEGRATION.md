@@ -56,6 +56,7 @@ status: reference
 - [Patchbay](guides/patchbay-walkthrough.md) provides multi-model panel deliberation presets and cable wiring.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
   - lane add-on instances and connected browser-lane clients
+  - A waiting `masc.lane.workshop.v1` row can include `host_request` with the exact `request_id` sent to the host and an optional `deadline` in Unix seconds. Use the current part and attempt, and drop the field when the request ends. The dashboard matches a single run and a single wait on the same live instance. A recording or delivery failure with a request ID excludes only that request. A failed listing suspends these matches. For `every_slot_held`, the host's `until` is the earliest permitted retry in Unix seconds. An absent wait says nothing about whether the model answered.
 - `GET /api/v1/operator/digest`
   - operations read model
 - GraphQL `gateConnectors`, `GET /api/v1/gate/connector/status?name=<connector>`

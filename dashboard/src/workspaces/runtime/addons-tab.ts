@@ -1193,8 +1193,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
   const workshopCatalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
+  const observedRuns = selectionMatches && workshopVisible && selectedInstance && !rackError
+    ? workshopRuns(selectedInstance.instance_id, rows, !workshopUnavailable && observedWorkshop(selectedInstance.instance_id, payload?.coverage)
+      ? selectedInstance : undefined)
+    : []
   const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
-    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
+    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, observedRuns)
     : undefined
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
@@ -1545,6 +1549,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // Keep the question and open decisions first. Without a working settings panel,
   // the installation information must still be available where it normally is.
   const inWorkshopSettings = workshopVisible && !!guide
+  // A second queue above the editor moves the field whenever a model resumes.
+  // Keep unmatched waits and host failures visible, even with an older worker.
+  const waits = selectedInstance?.host_requests?.waiting
+  const queueInSettings = inWorkshopSettings && !selectedInstance?.host_requests?.issue
+    && Array.isArray(waits) && waits.length > 0
+    && observedRuns.filter(run => run.progress.modelWait).length === waits.length
+  const queue = !rackError && selectedInstance && html`
+    <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />`
   const installationInfo = html`
     ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
       <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
@@ -1566,6 +1578,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         opened=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
         ${guide}
         ${inWorkshopSettings && installationInfo}
+        ${queueInSettings && queue}
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
@@ -2047,7 +2060,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
+          ${!queueInSettings && queue}
       `}
       ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
       ${study?.kind === 'study' && selectedInstance && html`

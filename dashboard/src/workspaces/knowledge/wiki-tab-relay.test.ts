@@ -797,6 +797,7 @@ describe('WikiTab Relay index', () => {
   it.each([
     { first: 'edit', next: 'continue', expectedRevision: 2, expectedSha256: 'sha-written' },
     { first: 'create', next: 'continue', expectedRevision: 1, expectedSha256: 'sha-written' },
+    { first: 'create', next: 'return before reply', expectedRevision: 1, expectedSha256: 'sha-written' },
     { first: 'edit', next: 'reopen', expectedRevision: 1, expectedSha256: 'sha-page-001' },
     { first: 'edit', next: 'after refusal', expectedRevision: 1, expectedSha256: 'sha-page-001' },
     { first: 'create', next: 'change address', expectedRevision: null, expectedSha256: null },
@@ -870,10 +871,19 @@ describe('WikiTab Relay index', () => {
     }
     if (next === 'change address') fill('Slug', slug)
     fill(body, 'Keep the follow-up edit')
+    if (next === 'return before reply') {
+      act(() => { render(null, { container }) })
+      await mount()
+      expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    }
     finish()
     await settle()
     expect(inputs).toHaveLength(1)
     expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    if (creating && next !== 'change address') {
+      expect(form.queryByTestId('doc-tab-__new__')).toBeNull()
+      expect(form.getByTestId('doc-tab-page-001').getAttribute('aria-selected')).toBe('true')
+    }
     click('저장')
     await settle()
     expect(inputs).toHaveLength(2)

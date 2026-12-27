@@ -66,6 +66,7 @@ import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import {
+  acceptWikiSave,
   forgetWikiDrafts,
   newWikiPageDraft,
   updateNewWikiPageDraft,
@@ -140,8 +141,7 @@ function createDraftFromPage(page: WikiPageData, summary: string, source: WikiSo
     tags: page.frontmatter.tags.join(', '),
     body: page.body_markdown,
     note: '',
-    expectedSha: page.sha256,
-    expectedRev: page.frontmatter.revision,
+    base: { kind: 'saved', sha256: page.sha256, revision: page.frontmatter.revision },
     casConflict: null,
     changed: false,
   }
@@ -156,8 +156,7 @@ function createEmptyNewPageDraft(): WikiDraftState {
     tags: '',
     body: '',
     note: 'create page',
-    expectedSha: null,
-    expectedRev: null,
+    base: { kind: 'new' },
     casConflict: null,
     changed: false,
   }
@@ -267,7 +266,21 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const draftsBySlugRef = useRef(draftsBySlug)
   draftsBySlugRef.current = draftsBySlug
   const newPageDraftRef = useRef(newPageDraft)
-  newPageDraftRef.current = newPageDraft
+  // A save can finish after the editor has been unmounted and reopened.
+  // Follow the new draft into its saved page only if that tab is still open.
+  useLayoutEffect(() => {
+    const previous = newPageDraftRef.current
+    newPageDraftRef.current = newPageDraft
+    if (!previous || newPageDraft) return
+    const slug = previous.slug.trim()
+    if (!draftsBySlug.has(slug)) return
+    if (newPageOpen) {
+      setCreatingNew(false)
+      setSelectedSlug(slug)
+    } else {
+      setOpenSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]))
+    }
+  }, [newPageDraft, draftsBySlug, newPageOpen])
 
   const activeDraft: WikiDraftState | null = creatingNew
     ? newPageDraft
@@ -295,11 +308,10 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const editTags = activeDraft?.tags ?? ''
   const editBody = activeDraft?.body ?? ''
   const editNote = activeDraft?.note ?? ''
-  const expectedSha = activeDraft?.expectedSha ?? null
-  const expectedRev = activeDraft?.expectedRev ?? null
+  const editBase = activeDraft?.base
   const casConflict = activeDraft?.casConflict ?? null
 
-  const updateActiveDraft = useCallback((patch: Partial<WikiDraftState>) => {
+  const updateActiveDraft = useCallback((patch: Partial<Omit<WikiDraftState, 'base'>>) => {
     if (creatingNewRef.current) {
       updateNewWikiPageDraft((prev) => (prev ? { ...prev, ...patch, changed: true } : prev))
       return
@@ -548,7 +560,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
     }
-    const prepared = prepareWikiSave(draft, wasCreatingNew, overrideCas)
+    const prepared = prepareWikiSave(draft, overrideCas)
     if (prepared.kind === 'missing') {
       if (prepared.field === 'body' && editorViewMode === 'preview') setEditorViewMode('write')
       setSaveFeedback({ ...prepared, draft })
@@ -629,21 +641,18 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           // between, and a failed read leaves it null.
           const savedSlug = result.slug
           const stillOnThisDraft = onSubmittedDraft()
+          acceptWikiSave(draft, result)
           if (stillOnThisDraft) {
             resetUploadUi()
             setSaveFeedback(null)
           }
           if (wasCreatingNew) {
-            updateNewWikiPageDraft((prev) => (prev === draft ? null : prev))
             if (stillOnThisDraft) {
               setCreatingNew(false)
               setSelectedSlug(savedSlug)
             } else if (mountedRef.current) {
               setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
             }
-          } else if (draftSlugKey) {
-            updateWikiDraft(draftSlugKey, (prev) => (prev === draft ? null : prev))
-            if (stillOnThisDraft) setSelectedSlug(savedSlug)
           }
           const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`
           if (result.warnings.length || result.missingMediaRefs.length) {
@@ -879,9 +888,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               <h2 className="kn-heading-tight">
                 ${creatingNew ? '새 Wiki 페이지 작성' : `편집: ${editSlug}`}
               </h2>
-              ${!creatingNew && expectedSha && html`
+              ${editBase?.kind === 'saved' && html`
                 <div className="mono kn-sub-id">
-                  리비전 잠금: rev ${expectedRev ?? '없음'} · sha256 ${expectedSha.slice(0, 12)}…
+                  리비전 잠금: rev ${editBase.revision} · sha256 ${editBase.sha256.slice(0, 12)}…
                 </div>
               `}
             </div>

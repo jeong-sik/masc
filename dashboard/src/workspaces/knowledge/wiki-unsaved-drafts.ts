@@ -9,7 +9,7 @@
  * either while one holds a change, as it does for the settings drafts.
  */
 
-import { signal } from '@preact/signals-react'
+import { batch, signal } from '@preact/signals-react'
 import { holdUnsaved } from '../../core/unsaved'
 import type { WikiPageData, WikiSource } from './types'
 
@@ -29,8 +29,11 @@ export interface WikiDraftState {
   readonly tags: string
   readonly body: string
   readonly note: string
-  readonly expectedSha: string | null
-  readonly expectedRev: number | null
+  /** Edits share this object until a save commits. Reopening starts a new
+   * base even if the page still has exactly the same revision and hash. */
+  readonly base:
+    | { readonly kind: 'new' }
+    | { readonly kind: 'saved'; readonly revision: number; readonly sha256: string }
   readonly casConflict: CasConflictState | null
   /** False until something is typed: an editor only opened has nothing to lose. */
   readonly changed: boolean
@@ -73,6 +76,30 @@ export function updateNewWikiPageDraft(
   update: (current: WikiDraftState | null) => WikiDraftState | null,
 ): void {
   newPage.value = update(newPage.peek())
+}
+
+/** Commit metadata belongs to the write. A later page read may already
+ * include someone else's changes, which this editor has never seen. */
+export function acceptWikiSave(
+  submitted: WikiDraftState,
+  { slug, revision, sha256 }: { readonly slug: string; readonly revision: number; readonly sha256: string },
+): void {
+  const creating = submitted.base.kind === 'new'
+  const current = creating ? newPage.peek() : drafts.peek().get(slug)
+  if (!current || current.base !== submitted.base || current.slug.trim() !== slug) return
+  if (current === submitted) {
+    if (creating) newPage.value = null
+    else updateWikiDraft(slug, () => null)
+    return
+  }
+  // Never replace an independently opened editor with the new page draft.
+  if (creating && drafts.peek().has(slug)) return
+  batch(() => {
+    if (creating) newPage.value = null
+    updateWikiDraft(slug, () => ({
+      ...current, slug, base: { kind: 'saved', revision, sha256 }, casConflict: null,
+    }))
+  })
 }
 
 export function forgetWikiDrafts(): void {

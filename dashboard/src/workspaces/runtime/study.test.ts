@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { observerHeaders } from '../../../fixtures/observer/headers'
 import { decodeLaneAddonAsksResponse } from '../../api/addon-asks'
 import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames } from '../../core/observer'
+import { observerConnected, resetObserverStateForTests, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
@@ -14,7 +13,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyControl, studyInstallation } from './study-control'
 import type { LaneAddonInstanceRow } from './types'
 import { loadStudy } from './study-results'
-import { address, rows } from './study.test-fixture'
+import { address, rows, studyEvents } from './study.test-fixture'
 import { openQuestion, progressOf, studyWindow } from './study-session'
 
 const base = { mode: 'single', free_text: { allowed: true } }
@@ -91,13 +90,7 @@ describe('an operator in another workspace tab', () => {
 
   it('announces a new round without taking focus, resumes a draft and follows a late grade', async () => {
     open = []
-    let stream!: ReadableStreamDefaultController<Uint8Array>
-    const events = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
-    const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(events, { headers: observerHeaders }) })
-    const notice = (fields: Record<string, string>) => {
-      const data = JSON.stringify({ type: 'workspace_dataset_changed', ...fields })
-      stream.enqueue(new TextEncoder().encode(`data: ${data}\n\n`))
-    }
+    const { notice, close } = studyEvents()
     try {
       await waitFor(() => expect(observerConnected.value).toBe(true))
       const view = render(html`<input aria-label="진행 중인 작업" /><${StudyHost} />`)
@@ -107,12 +100,12 @@ describe('an operator in another workspace tab', () => {
       outside.focus()
       // The installation has a saved question while its worker is starting.
       open = [{ ...quiz, study: undefined }]
-      const changedAsks = { dataset: 'dashboard_observation', topic: 'installation_asks' }
-      notice(changedAsks)
+      const changedAsks = { dataset: 'dashboard_observation', topic: 'installation_asks' } as const
+      await notice(changedAsks)
       await view.findByRole('button', { name: '답하기' })
       let finish!: (response: Response) => void
       nextList = new Promise<Response>(resolve => { finish = resolve })
-      notice(changedAsks)
+      await notice(changedAsks)
       const checking = await view.findByRole('button', { name: '질문 확인 중…' })
       expect(checking instanceof HTMLButtonElement && checking.disabled).toBe(true)
       fireEvent.click(checking)
@@ -127,12 +120,7 @@ describe('an operator in another workspace tab', () => {
       // The proposed answer must still be available without reopening the rack.
       const inboxReads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url) === '/api/v1/lane-addons/asks').length
       const before = inboxReads()
-      await act(async () => {
-        await new Promise<void>(resolve => {
-          const stop = subscribeObserverFrames(() => { stop(); resolve() })
-          notice({ dataset: 'lane_addons', instance_id: 'other-worker' })
-        })
-      })
+      await notice({ dataset: 'lane_addons', instance_id: 'other-worker' })
       expect(inboxReads()).toBe(before)
       expect(start.hasAttribute('disabled')).toBe(false)
       fireEvent.click(start)
@@ -147,11 +135,11 @@ describe('an operator in another workspace tab', () => {
       expect(sent).toEqual([])
       // Changes in who can see a question take effect even if nobody answered.
       open = []
-      notice({ dataset: 'lane_addon_declarations' })
+      await notice({ dataset: 'lane_addon_declarations' })
       await waitFor(() => expect(inboxPendingCount.value).toBe(count))
       expect(view.queryByRole('button', { name: '이어 풀기' })).toBeNull()
       open = [quiz]
-      notice({ dataset: 'lane_addon_declarations' })
+      await notice({ dataset: 'lane_addon_declarations' })
       fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
       const resumed = within(await view.findByRole('dialog'))
       expect(resumed.getByRole<HTMLTextAreaElement>('textbox').value).toBe(' facts, I think ')
@@ -167,7 +155,7 @@ describe('an operator in another workspace tab', () => {
       ] }])
       expect(inboxPendingCount.value).toBe(count)
       graded = true
-      notice({ dataset: 'lane_addons', instance_id: 'live-7' })
+      await notice({ dataset: 'lane_addons', instance_id: 'live-7' })
       const total = await view.findByText('누적 정답')
       expect(total.nextElementSibling?.textContent).toBe('2 / 5')
       expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 2')
@@ -184,8 +172,7 @@ describe('an operator in another workspace tab', () => {
       expect(view.getAllByRole('progressbar').map(p => p.getAttribute('max'))).toEqual(['5', '5', '5', '5'])
       expect(sent).toHaveLength(1)
     } finally {
-      stream.close()
-      await observer
+      await close()
     }
   })
 
@@ -330,7 +317,7 @@ describe('an operator in another workspace tab', () => {
     expect(document.activeElement).toBe(text)
     fireEvent.input(text, { target: { value: '근거' } })
     const other = { ...question, declaration_id: 'second' }
-    finish(json({ asks: [other, question] }))
+    await act(async () => { finish(json({ asks: [other, question] })) })
     await waitFor(() => expect(send.disabled).toBe(false))
     expect(text.value).toBe('근거')
     expect(document.activeElement).toBe(text)

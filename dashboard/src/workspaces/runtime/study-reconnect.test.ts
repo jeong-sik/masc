@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
+import { observerConnected, resetObserverStateForTests, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyDialog } from './study-dialog'
 import { studyCacheKey } from './study-results'
 import { openFeedback } from './study-session'
-import { address, rows } from './study.test-fixture'
+import { address, rows, studyEvents } from './study.test-fixture'
 
 const target = { address, declarationId: 'reading', title: '복습', askId: 's01-ask' }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
@@ -73,9 +72,7 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
 })
 
 it('reconciles the specific answer after a declaration change and releases its snapshot on close', async () => {
-  let changes!: ReadableStreamDefaultController<Uint8Array>
-  const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
-  const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+  const { notice, close } = studyEvents()
   const fetcher = vi.fn()
     .mockResolvedValueOnce(snapshot('live-7'))
     .mockResolvedValueOnce(json({ instances: [], rows: [] }))
@@ -89,7 +86,7 @@ it('reconciles the specific answer after a declaration change and releases its s
     const total = await view.findByText('누적 정답')
     expect(total.nextElementSibling?.textContent).toBe('2 / 5')
     const key = studyCacheKey(target)
-    changes.enqueue(new TextEncoder().encode('data: {"type":"workspace_dataset_changed","dataset":"lane_addon_declarations"}\n\n'))
+    await notice({ dataset: 'lane_addon_declarations' })
     await waitFor(() => expect(resourceCache.peek(key)).toMatchObject({
       kind: 'value', data: { address: { instance_id: 'new' }, results: { measures: { score: { n: 2, d: 5 } } } },
     }))
@@ -102,8 +99,7 @@ it('reconciles the specific answer after a declaration change and releases its s
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
     expect(resourceCache.observeKeepingLastValue(key).value.kind).toBe('loading')
   } finally {
-    changes.close()
-    await observer
+    await close()
   }
 })
 
@@ -113,13 +109,8 @@ it.each([
 ])('finds a new worker after a gap with ask $askId, including a notice during lookup', async ({ askId, duringLookup }) => {
   const current = { ...target, askId }
   openFeedback(current)
-  let changes!: ReadableStreamDefaultController<Uint8Array>
-  const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
-  const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
-  const notice = (instance_id: string) => {
-    const data = JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'lane_addons', instance_id })
-    changes.enqueue(new TextEncoder().encode(`data: ${data}\n\n`))
-  }
+  const { notice, close } = studyEvents()
+  const observed = (instance_id: string) => notice({ dataset: 'lane_addons', instance_id })
   const lookup = '/api/v1/lane-addons/asks?declaration_id=reading' + (askId === null ? '' : '&ask_id=s01-ask')
   const result = { declaration_id: target.declarationId, ask_id: askId, resolution: askId === null ? null : { state: 'answered' } }
   let finish!: () => void
@@ -139,14 +130,18 @@ it.each([
     const view = render(html`<${StudyDialog} />`)
     const total = await view.findByText('누적 정답')
     expect(total.nextElementSibling?.textContent).toBe('2 / 5')
-    notice('unrelated')
-    notice('live-7')
+    await observed('unrelated')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await observed('live-7')
     await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toBe(lookup))
-    if (duringLookup) notice('new')
-    finish()
+    if (duringLookup) {
+      await observed('new')
+      expect(fetcher).toHaveBeenCalledTimes(3)
+    }
+    await act(async () => { finish() })
     if (!duringLookup) {
       await view.findByRole('alert')
-      notice('new')
+      await observed('new')
     }
     await waitFor(() => expect(resourceCache.peek(studyCacheKey(current))).toMatchObject({
       kind: 'value', data: { address: { instance_id: 'new' }, results: { measures: { score: { n: 2, d: 5 } } } },
@@ -159,7 +154,6 @@ it.each([
     ])
     expect(fetcher.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
   } finally {
-    changes.close()
-    await observer
+    await close()
   }
 })

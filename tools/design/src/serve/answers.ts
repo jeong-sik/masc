@@ -37,6 +37,13 @@ type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
+/** The sheet of the parts has marks of its own. */
+const isMark = (text: string, frame: string): boolean => (frameOf(frame).parts ? readMark(text) !== undefined : MARKED.test(text))
+/** Why a mark is no place at this frame, where it is one at another. */
+function elsewhere(text: string, frame: string): string | undefined {
+  if (frameOf(frame).parts) return MARKED.test(text) ? `"${text}" is an element of the page; at ${frame} name a part, such as act-button or act-button:hover` : undefined
+  return readMark(text) && `"${text}" is in a part that stands by itself, as at the frame parts; at ${frame} name the place where the page has it, such as e12/e3`
+}
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
@@ -104,10 +111,10 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const ways = [state, stress, moments, cases].filter(Boolean).length, { parts: isOfParts } = frameOf(frame)
       if (ways > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
       if (isOfParts && ways) return refuse('no_place', `at ${frame} each part stands in every state that it has; name one in at, such as act-button:hover, or look at a page`)
-      const odd = (cases ?? []).find(one => one.at !== undefined && !MARKED.test(one.at))?.at
-      if (odd !== undefined) return refuse('no_place', `"${odd}" is not the mark of an element; write one such as e12`)
-      const isMark = (text: string) => (isOfParts ? readMark(text) !== undefined : MARKED.test(text))
-      const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || isMark(place) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
+      const odd = (cases ?? []).flatMap(one => one.at ?? []).find(text => !isMark(text, frame))
+      const why = odd === undefined ? place && elsewhere(place, frame) : elsewhere(odd, frame) ?? `"${odd}" is not the mark of an element; write one such as e12`
+      if (why) return refuse('no_place', why)
+      const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || isMark(place, frame) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
       if (state) {
         const came = await hand.during(job, frameOf(frame), { state, at, scale })
         if (!('tried' in came)) return refuse('no_place', ...told, tellNothing(state, frame, at, came))

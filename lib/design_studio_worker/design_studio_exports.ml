@@ -156,7 +156,7 @@ let most_moments = 12
 let most_cases = 6
 
 let mark = checked Address.mark_of_text text
-let place = checked Address.place_of_text text
+let place = checked (fun text -> Ok (Address.place_of_text text)) text
 let state = one_of (List.map (fun state -> Protocol.state_text state, state)
                       [ Protocol.Hover; Focus; Pressed; Open; Checked; Disabled; Wrong ])
 let stress = one_of (List.map (fun stress -> Protocol.stress_text stress, stress)

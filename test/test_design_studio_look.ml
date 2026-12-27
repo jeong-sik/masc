@@ -27,34 +27,25 @@ let one_thing_at_a_time ~sw folder =
         (List.filter (fun key -> get key question <> `Null) [ "state"; "stress"; "moments"; "cases" ]);
       is "as it came" true (get key question = value)) [ hover; empty; moments; cases [ [ hover; at ]; [ empty ] ] ]
 
-(* Whoever wrote the page knows its classes, and learns the marks from an answer. *)
-let a_place_is_a_mark_or_a_selector ~sw folder =
+(* Only the engine knows what is there, and at which frame. *)
+let a_place_goes_out_as_it_came ~sw folder =
   let run = two_drafts ~sw folder in
-  let at place = look run [ "slow-bread/1" ] [ "at", string place ] in
-  List.iter (fun place ->
-      is place false (at place).refused;
-      texts "the engine is asked for what was written" [ place ] [ text_of (get "at" (last run.played).question) ])
-    [ "e1"; "e1/e2"; ".price > b" ];
-  is "what stands in the text of a part has no place on the page" true (at "bread-row/e2").refused
-
-(* The engine finds a row of a table only where a page asks for its part. *)
-let an_element_of_a_part_is_read ~sw folder =
-  let run = start ~sw folder in
-  let parts = "parts", `Assoc [ "bread-row", string "<tr><td>{bread}</td></tr>" ] in
-  ignore (does run "design_draw" (parts :: first) : told);
+  let asked key told = if told.refused then Alcotest.fail told.text else text_of (get key (last run.played).question) in
   let read mark = call run "design_read" [ "of", string ("slow-bread/1#" ^ mark) ] in
-  is "a part that is not there" true (read "bread-day/e2").refused;
-  is "is not asked for" false (asks run "element");
-  has (read "bread-row/e2").text "<h1>빵</h1>";
-  let asked key = text_of (get key (last run.played).question) in
-  texts "the part stands on a page of its own" [ "<bread-row></bread-row>"; "e1/e2" ]
-    [ ok (Bytes.get run.kit.kept (asked "sheet")); asked "mark" ];
-  is "a picture shows it only at a place of the page" true (look run [ "slow-bread/1#bread-row/e2" ] []).refused
+  let see at = asked "at" (look run [ "slow-bread/1" ] [ "frame", string "parts"; "at", string at ]) in
+  let marks = [ "e12"; "e12/e3"; "bread-row"; "bread-row/e2"; "bread-row:2:hover/e2/e1"; "e5@bread-row:open" ] in
+  texts "to be read" marks (List.map (fun mark -> asked "mark" (read mark)) marks);
+  (* Whoever wrote a page knows its classes, and looks by a selector too. *)
+  let places = ".price" :: "main > em" :: marks in
+  texts "to be seen" places (List.map see places);
+  let heard = List.length run.played.heard in
+  List.iter (fun text -> is text true (read text).refused)
+    [ "bread row"; "e12:hover"; "bread-row:"; "bread-row/x"; "e5@e6"; "e1@e2@bread-row"; ".price" ];
+  Alcotest.(check int) "nothing else goes out" heard (List.length run.played.heard)
 
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_look" [
     "a look", [
       test "asks for one thing at a time" one_thing_at_a_time;
-      test "shows a mark, or what a selector finds" a_place_is_a_mark_or_a_selector;
-      test "goes inside a part" an_element_of_a_part_is_read ] ]
+      test "finds a place" a_place_goes_out_as_it_came ] ]

@@ -1,4 +1,5 @@
 // The markup of one element, as somebody wrote it.
+import { few } from '../few.ts'
 import { type Element, elements } from '../nodes.ts'
 import { rowsOf } from '../parts/rows.ts'
 import { readMark } from '../parts/sheet.ts'
@@ -14,7 +15,8 @@ export function elementAt(sheet: string, parts: readonly Text[], mark: string): 
   if (shown) {
     const { given, part, kind, inner } = shown
     if (given !== undefined) return elementAt(sheet, parts, given + inner)
-    const row = rowsOf(pageOf(sheet), parts.map(({ name, text }) => ({ name, html: text }))).rows.find(r => r.part === part && r.kind === kind) ?? refuse('no_place', `there is no ${mark} among the parts`)
+    if (!parts.some(p => p.name === part)) refuse('no_place', `there is no part ${part}${parts.length ? `; there is ${few(parts.map(p => p.name))}` : ''}`)
+    const row = rowsOf(pageOf(sheet), parts.map(({ name, text }) => ({ name, html: text }))).rows.find(r => r.part === part && r.kind === kind) ?? refuse('no_place', `the page has no use of ${part} that would be its kind ${kind}`)
     return row.at === undefined ? elementAt(`<${part}></${part}>`, parts, `e1${inner}`) : elementAt(sheet, parts, row.at + inner)
   }
   if (isBlank(sheet)) refuse('no_place', NO_PAGE)

@@ -29,10 +29,13 @@ test('every line is answered, also one that asks nothing', async t => {
 test('an element is read where it was written, in the page or in the part that draws it', async t => {
   const { ask, told, hello, kept } = await start(t)
   await hello()
-  const sheet = await kept.put(PAGE), parts = [{ name: 'day-card', text: await kept.put(CARD) }]
+  const sheet = await kept.put(PAGE), parts = [{ name: 'day-card', text: await kept.put(CARD) }, { name: 'day-row', text: await kept.put('<tr><td>{day}</td></tr>') }]
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3' }), { text: '<day-card day="목">60개</day-card>' })
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3/e2' }), { text: '<h2>{day}</h2>', in: 'day-card' })
-  for (const mark of ['e9', 'e3/e9', 'e2/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
+  // Of a part that stands by itself the page has a use, or none.
+  assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'day-card:hover' }), { text: '<day-card day="목">60개</day-card>' })
+  assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'day-row/e2' }), { text: '<td>{day}</td>', in: 'day-row' })
+  for (const mark of ['e9', 'e3/e9', 'e2/e1', 'day-card:7', 'day-bar/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
 })
 
 test('an answer holds no half of a letter, whatever it was cut out of', async t => {

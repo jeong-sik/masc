@@ -66,6 +66,18 @@ test('an element is named by a selector as well as by its mark, and the answer h
   assert.deepEqual(refused, ['no_place', 'no_place', 'no_place'])
 })
 
+test('on the sheet of its parts a selector finds a place once for all states, and a mark of one kind of frame is not looked for at the other', { ...drawing, timeout: 300_000 }, async t => {
+  const { hello, ask, told, draft, kept } = await start(t)
+  await hello()
+  const parts = [{ name: 'act-button', text: await kept.put('<style>.act:hover { background: navy }</style><button class="act">Order <b class="price">4</b></button>') }]
+  const look = { ask: 'look', draft: { ...(await draft('<act-button></act-button>')), parts }, scale: 1 } as const
+  const marksIn = (say: readonly string[]) => [...new Set(say.join(' ').match(/\bact-button[\w:/]*/g))]
+  assert.deepEqual(marksIn((await told({ ...look, frame: 'parts', at: 'b.price' })).say), ['act-button/e2'])
+  const refused: (string | false)[] = []
+  for (const [frame, at] of [['390', 'act-button:hover'], ['parts', 'e1']] as const) { const none = await ask({ ...look, frame, at }); refused.push('no' in none && none.no.why) }
+  assert.deepEqual(refused, ['no_place', 'no_place'])
+})
+
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
 const LOAF = '#b5532a'
 

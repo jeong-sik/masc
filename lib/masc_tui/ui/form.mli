@@ -54,8 +54,6 @@ type validator =
       lower : Shared_types.Config_field_kind.bound option;
       upper : Shared_types.Config_field_kind.bound option;
     }
-  | Min_length of int
-  | Max_length of int
   | Custom of (field_value -> Say.t option)
 
 type field = {

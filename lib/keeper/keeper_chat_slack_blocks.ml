@@ -38,24 +38,6 @@ let image_block ~url ~caption =
           ; ("alt_text", `String alt_text)
           ])
 
-let code_block_json ~source ~caption =
-  let language = Option.value caption ~default:"code" in
-  let body =
-    Printf.sprintf "```%s\n%s\n```" (Keeper_chat_slack_text.redact language) (Keeper_chat_slack_text.redact source)
-    |> Keeper_chat_slack_text.truncate_block_text
-  in
-  `Assoc
-    [ ("type", `String "section")
-    ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
-    ]
-
-let mermaid_block_json ~source =
-  let body = Printf.sprintf "```mermaid\n%s\n```" (Keeper_chat_slack_text.redact source) |> Keeper_chat_slack_text.truncate_block_text in
-  `Assoc
-    [ ("type", `String "section")
-    ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
-    ]
-
 let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
   let body =
     Keeper_chat_blocks.status_kind_connector_text kind
@@ -87,35 +69,6 @@ let mention_block_json user_ids =
 
 (* ── Content → Slack blocks ──────────────────────────────────────── *)
 
-let slack_block_of_chat_block = function
-  | Keeper_chat_blocks.Image { src; cap; mime_type = _ } ->
-      Option.bind (Keeper_chat_slack_text.redacted_http_url_opt src) (fun url ->
-        image_block ~url ~caption:cap)
-  | Keeper_chat_blocks.Link { url; title; meta = _ } ->
-      Option.map
-        (fun url -> link_block_json ~url ~title ~description:None)
-        (Keeper_chat_slack_text.redacted_http_url_opt url)
-  | Keeper_chat_blocks.Code { cap; html; source } ->
-    let source =
-      match source with
-      | Some source -> source
-      | None -> html
-    in
-    if String.trim source = "" then None else Some (code_block_json ~source ~caption:cap)
-  | Keeper_chat_blocks.Mermaid { source; caption = _ } -> Some (mermaid_block_json ~source)
-  | Keeper_chat_blocks.Text _
-  | Keeper_chat_blocks.Heading _
-  | Keeper_chat_blocks.Unordered_list _
-  | Keeper_chat_blocks.Callout _
-  | Keeper_chat_blocks.Table _
-  | Keeper_chat_blocks.Chart _
-  | Keeper_chat_blocks.Svg _
-  | Keeper_chat_blocks.Voice _
-  | Keeper_chat_blocks.Attach _
-  | Keeper_chat_blocks.Status _
-  | Keeper_chat_blocks.Trace _
-  | Keeper_chat_blocks.Thinking _ -> None
-
 (* The images a reply's text names, as blocks of their own: a markdown block
    or chunk shows the link, not the picture. *)
 let media_blocks_of_text ?base_url ?(expand_images = true) text =
@@ -124,10 +77,12 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
     text
     |> Keeper_chat_blocks.parse_text_to_blocks
     |> List.filter_map (function
-      | Keeper_chat_blocks.Image { src; _ } as block ->
+      | Keeper_chat_blocks.Image { src; cap; mime_type = _ } ->
         (match Reply_media.extract_local_media_token_from_url ?base_url src with
          | Some _ -> None
-         | None -> slack_block_of_chat_block block)
+         | None ->
+           Option.bind (Keeper_chat_slack_text.redacted_http_url_opt src) (fun url ->
+             image_block ~url ~caption:cap))
       | Keeper_chat_blocks.Text _
       | Keeper_chat_blocks.Heading _
       | Keeper_chat_blocks.Unordered_list _

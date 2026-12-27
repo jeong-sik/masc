@@ -922,7 +922,7 @@ let test_form_secret_and_validation () =
       ~label:(Say.make ~ko:"API 키" ~en:"API Key")
       ~provenance:(Form.Prov_env "ELEVENLABS_API_KEY")
       ~reload_scope:Form.Hot_reload
-      ~validators:[ Form.Required; Form.Min_length 8 ]
+      ~validators:[ Form.Required ]
       (Form.secret_val "secret-token-xyz")
   in
   let f_bool =

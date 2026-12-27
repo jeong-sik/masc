@@ -43,8 +43,6 @@ type validator =
       lower : Shared_types.Config_field_kind.bound option;
       upper : Shared_types.Config_field_kind.bound option;
     }
-  | Min_length of int
-  | Max_length of int
   | Custom of (field_value -> Say.t option)
 
 type field = {
@@ -298,22 +296,6 @@ let check_validator value = function
       | Enum_val _
       | Secret_val _ ->
           None)
-  | Min_length min_len -> (
-      match string_content_of value with
-      | Some s when String.length s < min_len ->
-          Some
-            (Say.make
-               ~ko:(Printf.sprintf "최소 %d자 이상 입력하세요" min_len)
-               ~en:(Printf.sprintf "Minimum length is %d" min_len))
-      | Some _ | None -> None)
-  | Max_length max_len -> (
-      match string_content_of value with
-      | Some s when String.length s > max_len ->
-          Some
-            (Say.make
-               ~ko:(Printf.sprintf "최대 %d자 이하로 입력하세요" max_len)
-               ~en:(Printf.sprintf "Maximum length is %d" max_len))
-      | Some _ | None -> None)
   | Custom fn -> fn value
 
 let validate_field (f : field) =

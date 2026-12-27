@@ -37,11 +37,16 @@ export function seatsFor(width: number, page: number, count: number): number {
 /** The width of one place. Drafts beside each other touch; a draft alone has the whole width. */
 export const paneFor = (width: number, page: number, seats: number) => (seats === 1 ? width : Math.min(width / seats, page))
 
-/** Explicit zoom choices on the stage: fit to pane, or fixed CSS-pixel ratios. */
-export const ZOOM_LEVELS = ['fit', 0.5, 1, 2] as const
-export type ZoomMode = (typeof ZOOM_LEVELS)[number]
+/** How large the pages are drawn: as their panes allow, or at so many screen pixels to one of the page. */
+export type ZoomMode = 'fit' | number
 
-const NUMERIC_ZOOMS = [0.5, 1, 2] as const
+/** The sizes that have a button. */
+const BUTTONS = [0.5, 1, 2]
+export const ZOOM_LEVELS: readonly ZoomMode[] = ['fit', ...BUTTONS]
+/** A pinch stops anywhere up to here. */
+const NEAREST = 8
+/** The sizes that a key goes to. It goes as near as a pinch, and there is no room for so many buttons. */
+const STEPS = [...BUTTONS, 4, NEAREST]
 const ZOOM_EPSILON = 0.01
 
 /** How large a page of this width is drawn: at real size, and smaller only when its pane is, unless zoomed explicitly. */
@@ -50,27 +55,23 @@ export function scaleFor(pane: number, page: number, zoom: ZoomMode = 'fit'): nu
   return pane < page * NEARLY ? pane / page : 1
 }
 
-/** Next larger zoom step, starting from either an explicit level or the current fit ratio. */
+/** The next larger step. `fitScale` is how large the pages are when they fit. */
 export function zoomIn(current: ZoomMode, fitScale: number): ZoomMode {
-  if (current === 'fit') {
-    for (const level of NUMERIC_ZOOMS) {
-      if (level > fitScale + ZOOM_EPSILON) return level
-    }
-    return NUMERIC_ZOOMS[NUMERIC_ZOOMS.length - 1]!
-  }
-  const index = NUMERIC_ZOOMS.indexOf(current)
-  return NUMERIC_ZOOMS[Math.min(NUMERIC_ZOOMS.length - 1, index + 1)]!
+  const scale = current === 'fit' ? fitScale : current
+  return STEPS.find(step => step > scale + ZOOM_EPSILON) ?? current
 }
 
-/** Next smaller zoom step, starting from either an explicit level or the current fit ratio. */
+/** The next smaller step. */
 export function zoomOut(current: ZoomMode, fitScale: number): ZoomMode {
-  if (current === 'fit') {
-    for (let i = NUMERIC_ZOOMS.length - 1; i >= 0; i--) {
-      const level = NUMERIC_ZOOMS[i]!
-      if (level < fitScale - ZOOM_EPSILON) return level
-    }
-    return 'fit'
-  }
-  const index = NUMERIC_ZOOMS.indexOf(current)
-  return NUMERIC_ZOOMS[Math.max(0, index - 1)]!
+  const scale = current === 'fit' ? fitScale : current
+  const smaller = STEPS.filter(step => step < scale - ZOOM_EPSILON)
+  return smaller.at(-1) ?? (fitScale < scale ? 'fit' : current)
+}
+
+/** So many times as large, for a pinch. Smaller than what fits is only what a button made so, and a pinch leads out of there. */
+export function zoomBy(current: ZoomMode, by: number, fitScale: number): ZoomMode {
+  const scale = current === 'fit' ? fitScale : current
+  const next = Math.min(NEAREST, scale * by)
+  if (scale < fitScale) return Math.max(scale, next)
+  return next > fitScale ? next : 'fit'
 }

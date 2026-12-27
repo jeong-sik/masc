@@ -815,7 +815,8 @@ let toggle_artifact_share ~now (m : Model.t) =
           let operation_id = Random_id.uuid_v7 () in
           let next_shared = not (Wire_artifacts.is_shared sharing) in
           let knowledge =
-            Knowledge_documents_store.invalidate_artifact_share ~id:art.id m.knowledge
+            Knowledge_documents_store.note_artifact_share_change ~id:art.id
+              (Knowledge_state.Share_pending m.epoch) m.knowledge
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make

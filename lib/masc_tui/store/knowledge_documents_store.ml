@@ -367,18 +367,37 @@ let invalidate_artifact_share ~id t =
       { t with Knowledge_state.active_artifact_detail = Observed.invalidate slot }
   | Some _ | None -> t
 
+(* The viewer can leave a publication and return while a write or an earlier
+   copy is still in flight. Retain only the ordering of the local writes, never
+   a second copy of their links or share flags. *)
+let note_artifact_share_change ~id change t =
+  let artifact_share_changes =
+    Knowledge_state.String_map.add id change t.Knowledge_state.artifact_share_changes
+  in
+  let next = { t with Knowledge_state.artifact_share_changes } in
+  match change with
+  | Knowledge_state.Share_pending _ -> invalidate_artifact_share ~id next
+  | Share_answered_at _ -> next
+
+let artifact_read_after_share ~id ~epoch ~requested_at t =
+  match Knowledge_state.String_map.find_opt id t.Knowledge_state.artifact_share_changes with
+  | None -> true
+  | Some (Knowledge_state.Share_pending sending) -> not (Epoch.equal sending epoch)
+  | Some (Share_answered_at at) -> Clock.Mono.compare requested_at at > 0
+
 let apply_artifact_share_result ~observed_at
     (res : Wire_artifacts.artifact_share_result) t =
   let slot = t.Knowledge_state.active_artifact_detail in
   match Observed.to_option slot with
-  | Some d when String.equal d.artifact.id res.id
-                && Option.is_none (newer_share d (Some res.current)) ->
+  | None -> Some t
+  | Some d when not (String.equal d.artifact.id res.id) -> Some t
+  | Some d when Option.is_some (newer_share d (Some res.current)) -> None
+  | Some d ->
       let active_artifact_detail =
         Observed.settle
           (Observed.answer ~observed_at { d with sharing = Some res.current }) slot
       in
       Some { t with Knowledge_state.active_artifact_detail }
-  | Some _ | None -> None
 
 let set_artifact_search query t =
   { t with Knowledge_state.artifact_search_query = query; artifact_search_match_idx = 0 }
@@ -1205,6 +1224,17 @@ let apply_artifact_detail ~observed_at (detail : Wire_artifacts.published_artifa
     active_artifact_detail_target = Some detail.artifact.id;
     pending_artifact_revision = None;
   }
+
+let apply_earlier_artifact_body ~observed_at
+    (detail : Wire_artifacts.published_artifact_detail) t =
+  (* A reader may have stepped to another revision during the write. Keep
+     that body, but never take sharing from a read that predates the reply. *)
+  let previous = artifact_detail_for_sharing detail.artifact t in
+  let sharing = Option.bind previous (fun d -> d.sharing) in
+  let next = apply_artifact_detail ~observed_at { detail with sharing } t in
+  match previous with
+  | Some _ -> next
+  | None -> invalidate_artifact_share ~id:detail.artifact.id next
 
 let mark_artifact_detail_failed ~target ~at ~reason ~retryable t =
   let target = Some target in

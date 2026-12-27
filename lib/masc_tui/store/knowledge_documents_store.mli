@@ -69,10 +69,13 @@ val clear_pending_artifact_revision : Knowledge_state.t -> Knowledge_state.t
 val is_json_artifact : Wire_artifacts.artifact_entry -> bool
 val matches_pending_artifact_revision :
   id:string -> revision:int -> Knowledge_state.t -> bool
-val invalidate_artifact_share : id:string -> Knowledge_state.t -> Knowledge_state.t
+val note_artifact_share_change :
+  id:string -> Knowledge_state.artifact_share_change -> Knowledge_state.t -> Knowledge_state.t
+val artifact_read_after_share :
+  id:string -> epoch:Epoch.t -> requested_at:Clock.Mono.t -> Knowledge_state.t -> bool
 val apply_artifact_share_result :
   observed_at:Clock.Mono.t -> Wire_artifacts.artifact_share_result -> Knowledge_state.t -> Knowledge_state.t option
-(** [None] if the active document changed or a later share is already known. *)
+(** [None] if superseded. A reply for another publication leaves the viewer alone. *)
 
 val set_artifact_search : string -> Knowledge_state.t -> Knowledge_state.t
 val step_artifact_search_match : delta:int -> match_count:int -> Knowledge_state.t -> Knowledge_state.t
@@ -102,6 +105,11 @@ val invalidate_artifacts : Knowledge_state.t -> Knowledge_state.t
 val apply_artifacts :
   ?freshness:Observed.freshness -> observed_at:Clock.Mono.t -> Wire_artifacts.artifact_entry list -> Knowledge_state.t -> Knowledge_state.t
 val apply_artifact_detail :
+  observed_at:Clock.Mono.t ->
+  Wire_artifacts.published_artifact_detail ->
+  Knowledge_state.t ->
+  Knowledge_state.t
+val apply_earlier_artifact_body :
   observed_at:Clock.Mono.t ->
   Wire_artifacts.published_artifact_detail ->
   Knowledge_state.t ->

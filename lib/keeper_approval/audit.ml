@@ -304,32 +304,12 @@ type written = {
   event_type : event;
 }
 
-type write_observer = { callback : written -> unit }
-let write_observers : write_observer list Atomic.t = Atomic.make []
-let write_notification_failures = Atomic.make 0
-let failed_write_notifications () = Atomic.get write_notification_failures
-
-let rec update_write_observers f =
-  let before = Atomic.get write_observers in
-  if not (Atomic.compare_and_set write_observers before (f before)) then
-    update_write_observers f
-;;
-
-let subscribe_written callback =
-  let observer = {callback} in
-  update_write_observers (fun before -> observer :: before);
-  fun () -> update_write_observers (List.filter (fun current -> current != observer))
-;;
+let write_subscribers : (written -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe_written callback = Subscriber_list.add write_subscribers callback
 
 let notify_written written =
-  (* cancel-guard-ok: this delivery follows the authoritative audit append.
-     A listener cannot replace its typed receipt, including with cancellation;
-     the writer's next suspension still observes its own cancellation. *)
-  List.iter (fun observer ->
-    match observer.callback written with
-    | () -> ()
-    | exception _ -> ignore (Atomic.fetch_and_add write_notification_failures 1))
-    (Atomic.get write_observers)
+  Subscriber_list.notify write_subscribers ~keeper_name:written.keeper_name
+    ~name:"approval audit writes" (fun callback -> callback written)
 ;;
 
 let append_jsonl = Atomic.make append_jsonl_durable

@@ -410,20 +410,8 @@ type publication =
   | Held
   | Stopped of uncertain
 
-type subscriber = { heard : publication -> unit }
-
-let subscribers : subscriber list Atomic.t = Atomic.make []
-
-let rec update_subscribers f =
-  let before = Atomic.get subscribers in
-  if not (Atomic.compare_and_set subscribers before (f before)) then update_subscribers f
-;;
-
-let subscribe heard =
-  let subscriber = { heard } in
-  update_subscribers (fun before -> subscriber :: before);
-  fun () -> update_subscribers (List.filter (fun current -> current != subscriber))
-;;
+let subscribers : (publication -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe heard = Subscriber_list.add subscribers heard
 
 (* Each subscriber hears a state the zone has published already, so what one
    raises is its own defect: it is logged and the commit goes on. A
@@ -431,8 +419,8 @@ let subscribe heard =
    the commit. *)
 let tell publication =
   List.iter
-    (fun subscriber ->
-      match subscriber.heard publication with
+    (fun heard ->
+      match heard publication with
       | () -> ()
       | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
         Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
@@ -440,7 +428,7 @@ let tell publication =
         Log.Auth.warn
           "a subscriber of the authorization zone raised on a published state: %s"
           (Printexc.to_string exn))
-    (Atomic.get subscribers)
+    (Subscriber_list.current subscribers)
 ;;
 
 (* Only the zone writes through [t.log], so [head] is the head of the published

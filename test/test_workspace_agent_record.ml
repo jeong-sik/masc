@@ -114,7 +114,6 @@ let test_signal_change_keeps_roster_contract_and_committed_record () =
     let changes = ref [] in
     let unsubscribe = Workspace_agent_record.subscribe_signal_changed (fun change ->
       changes := change :: !changes) in
-    let failures = Workspace_agent_record.signal_observer_failures () in
     let unsubscribe_bad = Workspace_agent_record.subscribe_signal_changed
         (fun _ -> raise (Failure "isolated observation failure")) in
     Fun.protect ~finally:(fun () -> unsubscribe (); unsubscribe_bad ()) (fun () ->
@@ -129,8 +128,6 @@ let test_signal_change_keeps_roster_contract_and_committed_record () =
            check string "writer root is canonical before the append"
              (Fs_compat.realpath_lenient (Workspace.masc_dir config)) change.canonical_masc_root
        | _ -> fail "one heartbeat owes one source observation");
-      check int "a bad listener cannot replace a committed write" (failures + 1)
-        (Workspace_agent_record.signal_observer_failures ());
       Workspace_agent_record.write config path ~previous:(Some heartbeat) heartbeat;
       check int "an identical reconcile is not a new signal" 1 (List.length !changes);
       unsubscribe ();

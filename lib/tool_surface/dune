@@ -20,6 +20,7 @@
   masc.string_util
   masc_core
   masc_log
+  masc.subscriber_list
   masc.tool_types
   masc.masc_tool_dispatch
   yojson

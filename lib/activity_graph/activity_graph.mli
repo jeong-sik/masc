@@ -13,8 +13,6 @@ val subscribe_written : (base_path:string -> unit) -> (unit -> unit)
     the raw workspace owner only. Callbacks must not block or yield, and
     cannot change the writer's result. The returned removal is idempotent. *)
 
-val failed_write_notifications : unit -> int
-
 val emit :
   Workspace_utils.config ->
   ?actor:entity_ref ->

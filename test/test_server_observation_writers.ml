@@ -45,9 +45,6 @@ let test_actual_commit_inputs_and_listener_failure () =
       let bad_tool = Keeper_tool_call_log.subscribe_written (fun _ -> raise Exit) in
       let bad_audit = Keeper_approval.Audit.subscribe_written (fun _ -> raise Exit) in
       Eio.Switch.on_release sw (fun () -> bad_gap (); bad_tool (); bad_audit ());
-      let gap_failures = Telemetry_coverage_gap.failed_notifications ()
-      and tool_failures = Keeper_tool_call_log.failed_write_notifications ()
-      and audit_failures = Keeper_approval.Audit.failed_write_notifications () in
       record_gap config.base_path;
       Keeper_tool_call_log.init ~base_path:config.base_path ();
       Keeper_tool_call_log.log_call ~keeper_name:"piano" ~tool_name:"test-tool"
@@ -68,9 +65,6 @@ let test_actual_commit_inputs_and_listener_failure () =
         (List.mem Input.Telemetry_gap !inputs
          && List.mem (Input.Keeper_tool_call {keeper = "piano"}) !inputs
          && List.mem (Input.Keeper_approval_audit {keeper = "piano"; event = Keeper_approval.Audit.Gate_allowed}) !inputs);
-      check int "gap notification failure is counted" (gap_failures + 1) (Telemetry_coverage_gap.failed_notifications ());
-      check int "tool notification failure is counted" (tool_failures + 1) (Keeper_tool_call_log.failed_write_notifications ());
-      check int "audit notification failure is counted" (audit_failures + 1) (Keeper_approval.Audit.failed_write_notifications ());
       check int "an unrelated workspace receives no input" 0 (List.length !other_inputs);
       let own_count = List.length !inputs in
       record_gap other_base;
@@ -81,7 +75,7 @@ let test_actual_commit_inputs_and_listener_failure () =
     check int "normal switch release removes the source listeners" count (List.length !inputs))
 ;;
 
-let test_actual_agent_and_log_inputs_preserve_writer_outcomes () =
+let test_actual_agent_inputs_preserve_writer_outcomes () =
   with_workspace (fun _env state ->
     let config = Mcp_server.workspace_config state in
     let other_config = Workspace.default_config
@@ -100,11 +94,7 @@ let test_actual_agent_and_log_inputs_preserve_writer_outcomes () =
       Input.subscribe ~sw ~base_path:config.base_path (fun input -> own := input :: !own);
       Input.subscribe ~sw ~base_path:other_config.base_path (fun input -> other := input :: !other);
       let bad_agent = Workspace_agent_record.subscribe_signal_changed (fun _ -> raise Exit) in
-      let bad_log = Log.Ring.subscribe_published (fun change ->
-        if String.equal change.entry.module_name "FailingRingObserver" then raise Exit) in
-      Eio.Switch.on_release sw (fun () -> bad_agent (); bad_log ());
-      let failed_agents = Workspace_agent_record.signal_observer_failures ()
-      and failed_logs = Log.Ring.failed_publication_notifications () in
+      Eio.Switch.on_release sw bad_agent;
       write config ~previous:None first;
       check bool "actual agent write reaches its original workspace" true
         (List.mem (Input.Workspace_agent_signal {agent = "source-agent"}) !own);
@@ -119,15 +109,7 @@ let test_actual_agent_and_log_inputs_preserve_writer_outcomes () =
       check bool "the foreign write retains its own exact source identity" true
         (List.mem (Input.Workspace_agent_signal {agent = "foreign-agent"}) !other);
       write config ~previous:(Some first) first;
-      check int "an unchanged record creates no writer notification" own_count (List.length !own);
-      Log.emit Log.Info ~module_name:"UnrelatedLog" "unrelated source";
-      check int "unrelated process logging is not a source input" own_count (List.length !own);
-      Log.emit Log.Error
-        ~module_name:"FailingRingObserver" "original process selection source";
-      check int "agent observer failures are counted without changing either write"
-        (failed_agents + 2) (Workspace_agent_record.signal_observer_failures ());
-      check int "ring observer failure is counted without changing the log operation"
-        (failed_logs + 1) (Log.Ring.failed_publication_notifications ()));
+      check int "an unchanged record creates no writer notification" own_count (List.length !own));
     let count = List.length !own in
     write config ~previous:(Some first) (agent "source-agent" "2026-11-05T01:05:00Z");
     check int "normal release removes actual source subscriptions" count (List.length !own))
@@ -174,8 +156,8 @@ let () =
     [ "writers",
       [ test_case "actual commits preserve writer outcomes" `Quick
           test_actual_commit_inputs_and_listener_failure
-      ; test_case "actual agent and log inputs preserve original writer outcomes" `Quick
-          test_actual_agent_and_log_inputs_preserve_writer_outcomes
+      ; test_case "actual agent inputs preserve original writer outcomes" `Quick
+          test_actual_agent_inputs_preserve_writer_outcomes
       ; test_case "async tool commit preserves its workspace owner" `Quick
           test_async_tool_commit_keeps_its_store_owner ] ]
 ;;

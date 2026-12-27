@@ -23,9 +23,6 @@ val take : t -> bool
 
 val subscribe : (base_path:string -> keeper:string -> unit) -> unit -> unit
 (** The writer calls each subscriber on its own fiber, before the write
-    returns: a subscriber must not block or yield. Returns the removal, which
-    may be called more than once. *)
-
-val failed_notifications : unit -> int
-(** How many subscriber calls raised. A subscriber that raises neither undoes
-    the write nor keeps the others from being told. *)
+    returns: a subscriber must not block or yield. One that raises is logged,
+    and neither undoes the write nor keeps the others from being told. Returns
+    the removal, which may be called more than once. *)

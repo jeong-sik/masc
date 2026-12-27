@@ -49,6 +49,7 @@
   masc.masc_types
   uri
   masc.masc_log
+  masc.subscriber_list
   masc.secret_patterns
   masc_eio_context
   ; [lsp.servers] names languages the language-server client knows; the

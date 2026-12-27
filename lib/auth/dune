@@ -30,6 +30,7 @@
   ptime
   masc.fs_compat
   masc.masc_log
+  masc.subscriber_list
   masc.masc_process
   masc.masc_tool_dispatch
   masc.secret_patterns

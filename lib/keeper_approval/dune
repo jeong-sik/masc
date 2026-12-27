@@ -20,6 +20,7 @@
   masc.otel_metric_store
   masc_core
   masc_log
+  masc.subscriber_list
   unix
   yojson
   masc.json_encode

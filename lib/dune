@@ -270,6 +270,7 @@
   masc.sse_wire
   masc_schedule
   masc.lockfree_atomic
+  masc.subscriber_list
   masc.run_registry_core
   masc.json_field
   masc.jsonl_writer

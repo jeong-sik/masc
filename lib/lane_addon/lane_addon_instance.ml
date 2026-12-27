@@ -17,21 +17,16 @@ let notify_tool_change (package : package) =
 type owner_event = Export_inventory_changed | Configuration_observed
   | Exact_result_delivered of { installation_id:string; instance_id:string; request_id:string }
 type owner_subscription = { root:string; package_id:string; signal:owner_event -> unit }
-let owner_subscriptions_mutex=Stdlib.Mutex.create ()
-let owner_subscriptions : owner_subscription list ref=ref []
+let owner_subscriptions : owner_subscription Subscriber_list.t=Subscriber_list.create ()
 let store_directory config = Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config)
 
 let subscribe_owner_events ~config ~package_id signal =
   let root=Lane_addon_store.of_config config |> Lane_addon_store.root in
-  let subscription={root;package_id;signal} in
-  Stdlib.Mutex.protect owner_subscriptions_mutex (fun () ->
-    owner_subscriptions:=subscription :: !owner_subscriptions);
-  fun () -> Stdlib.Mutex.protect owner_subscriptions_mutex (fun () ->
-    owner_subscriptions:=List.filter (fun current -> current != subscription) !owner_subscriptions)
+  Subscriber_list.add owner_subscriptions {root;package_id;signal}
 let publish_owner_event ~root ~package_id event =
   Eio.Fiber.check ();
-  let subscriptions=Stdlib.Mutex.protect owner_subscriptions_mutex (fun () ->
-    List.filter (fun subscription -> subscription.root=root && subscription.package_id=package_id) !owner_subscriptions) in
+  let subscriptions=List.filter (fun subscription -> subscription.root=root && subscription.package_id=package_id)
+    (Subscriber_list.current owner_subscriptions) in
   List.iter (fun subscription ->
     Eio.Fiber.check ();
     try subscription.signal event with

@@ -10,26 +10,13 @@ let install_rows_changed_observer observer = Atomic.set rows_changed_observer ob
 let report_roster_changed config = (Atomic.get rows_changed_observer) config
 
 type signal_change = { canonical_masc_root : string; agent_name : string }
-type signal_listener = { notify : signal_change -> unit }
 
-let signal_listeners : signal_listener list Atomic.t = Atomic.make []
-let signal_failures = Atomic.make 0
-let signal_observer_failures () = Atomic.get signal_failures
-
-let subscribe_signal_changed notify =
-  let listener = { notify } in
-  Lockfree_atomic.update signal_listeners (fun listeners -> listener :: listeners);
-  fun () -> Lockfree_atomic.update signal_listeners
-    (List.filter (fun current -> current != listener))
-;;
+let signal_subscribers : (signal_change -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe_signal_changed callback = Subscriber_list.add signal_subscribers callback
 
 let notify_signal change =
-  List.iter (fun listener ->
-    try listener.notify change with
-    (* cancel-guard-ok: this non-yielding after-write observer cannot replace
-       an authoritative/uncertain write outcome with a listener exception. *)
-    | _ -> ignore (Atomic.fetch_and_add signal_failures 1))
-    (Atomic.get signal_listeners)
+  Subscriber_list.notify signal_subscribers ~name:"agent record writes" (fun callback ->
+    callback change)
 ;;
 
 (* The row the Clients roster draws for one record: listed unless Inactive,

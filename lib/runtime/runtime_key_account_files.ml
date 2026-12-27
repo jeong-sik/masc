@@ -21,20 +21,8 @@ type make_error =
   | Home_not_made of string
   | Key_not_written of Runtime_api_key_file.write_error
 
-type subscriber = { written : unit -> unit }
-
-let subscribers : subscriber list Atomic.t = Atomic.make []
-
-let rec update_subscribers f =
-  let before = Atomic.get subscribers in
-  if not (Atomic.compare_and_set subscribers before (f before)) then update_subscribers f
-;;
-
-let subscribe_written written =
-  let subscriber = { written } in
-  update_subscribers (fun before -> subscriber :: before);
-  fun () -> update_subscribers (List.filter (fun current -> current != subscriber))
-;;
+let subscribers : (unit -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe_written written = Subscriber_list.add subscribers written
 
 (* Each subscriber hears of a change that is on disk already, so what one
    raises is its own defect: it is logged and the call answers as it would
@@ -42,14 +30,14 @@ let subscribe_written written =
    answer of the call. *)
 let tell_written () =
   List.iter
-    (fun subscriber ->
-      match subscriber.written () with
+    (fun written ->
+      match written () with
       | () -> ()
       | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
         Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
       | exception exn ->
         Log.Runtime.warn "a subscriber of the key files raised on a key change: %s" (Printexc.to_string exn))
-    (Atomic.get subscribers)
+    (Subscriber_list.current subscribers)
 ;;
 
 (* [change] writes a key file or removes the folder of the keys. The

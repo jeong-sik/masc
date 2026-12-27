@@ -511,9 +511,9 @@ let record_slack_message ~base_path ~keeper_name =
       urgency = Mention; content_preview = text secret; content_ref = None;
       received_at = 1.; metadata = []; attachments = None } in
   (* Recording the original also links its activity receipt to this event. *)
-  match Attention.record ~base_path item with
-  | `Recorded -> text "[REDACTED]"
-  | `Duplicate _ | `Error _ -> fail "could not record the Slack message"
+  match Attention.record_original ~base_path item with
+  | Ok (`Recorded _) -> text "[REDACTED]"
+  | Ok (`Duplicate _) | Error _ -> fail "could not record the Slack message"
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with

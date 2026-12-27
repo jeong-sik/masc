@@ -344,6 +344,81 @@ let pipe_hints_split_github_device_flow () =
     ]
     !hints
 
+let device_code_context_bounded_window () =
+  (* Real multi-line prompt with blank lines still extracts the device code. *)
+  check (list hint_testable) "multi-line device prompt with blank lines extracts code"
+    [ S.Auth_url { url = "https://auth.openai.com/codex/device" }
+    ; S.Device_code
+        { code = "A1B2-C3D4E"; verification_uri = Some "https://auth.openai.com/codex/device" }
+    ]
+    (S.extract_auth_hints
+       "Open https://auth.openai.com/codex/device\n\n2. Enter this one-time code:\n\n   A1B2-C3D4E\n");
+  (* An unrelated docs URL or generic banner must not arm device-code capture. *)
+  check (list hint_testable) "unrelated docs URL does not turn HTTP-4000/EXIT-CODE/UTF8-JSON into device codes"
+    [ S.Auth_url { url = "https://docs.example.com/cli/setup" } ]
+    (S.extract_auth_hints
+       "Welcome to Claude Code\n\
+        Press Enter to continue\n\
+        Docs: https://docs.example.com/cli/setup\n\
+        Error code: HTTP-4000\n\
+        Exit code: EXIT-CODE\n\
+        Status: AUTH-CODE UTF8-JSON RATE-LIMIT\n");
+  (* After capturing a device code, the context window clears immediately. *)
+  check (list hint_testable) "device context clears after capturing the device code"
+    [ S.Auth_url { url = "https://github.com/login/device" }
+    ; S.Device_code
+        { code = "WDJB-MJHT"; verification_uri = Some "https://github.com/login/device" }
+    ]
+    (S.extract_auth_hints
+       "Visit https://github.com/login/device\n\
+        Enter code: WDJB-MJHT\n\
+        Status: HTTP-4000 EXIT-CODE AUTH-CODE UTF8-JSON RATE-LIMIT\n");
+  (* After exceeding the bounded line window with unrelated non-empty lines, context expires. *)
+  check (list hint_testable) "device context expires after unrelated non-empty lines"
+    [ S.Auth_url { url = "https://github.com/login/device" } ]
+    (S.extract_auth_hints
+       "Visit https://github.com/login/device\n\
+        line 1\n\
+        line 2\n\
+        line 3\n\
+        line 4\n\
+        line 5\n\
+        line 6\n\
+        Status: HTTP-4000 EXIT-CODE UTF8-JSON\n")
+
+let pipe_hints_bounded_context_no_spurious_codes () =
+  let hints = ref [] in
+  let emitter = S.Pipe_hints.create ~on_auth_hint:(fun h -> hints := !hints @ [ h ]) in
+  S.Pipe_hints.feed emitter S.Stdout
+    "Welcome to Claude Code\n\
+     Press Enter to open the login page\n\
+     Help: https://docs.example.com/auth\n\
+     Diagnostics: HTTP-4000 EXIT-CODE AUTH-CODE UTF8-JSON RATE-LIMIT\n";
+  S.Pipe_hints.feed emitter S.Stdout
+    "1. Visit https://auth.openai.com/codex/device\n\n\
+     2. Enter this one-time code:\n\n\
+        A1B2-C3D4E\n";
+  S.Pipe_hints.feed emitter S.Stderr
+    "Polling failed: HTTP-4000 EXIT-CODE UTF8-JSON RATE-LIMIT\n";
+  S.Pipe_hints.feed emitter S.Stdout
+    "Retry via https://github.com/login/device\n\
+     waiting 1\n\
+     waiting 2\n\
+     waiting 3\n\
+     waiting 4\n\
+     waiting 5\n\
+     waiting 6\n\
+     Final status: HTTP-4000 EXIT-CODE UTF8-JSON\n";
+  S.Pipe_hints.flush emitter;
+  check (list hint_testable) "Pipe_hints extracts real device code only and ignores later error tokens"
+    [ S.Auth_url { url = "https://docs.example.com/auth" }
+    ; S.Auth_url { url = "https://auth.openai.com/codex/device" }
+    ; S.Device_code
+        { code = "A1B2-C3D4E"; verification_uri = Some "https://auth.openai.com/codex/device" }
+    ; S.Auth_url { url = "https://github.com/login/device" }
+    ]
+    !hints
+
 let () = run "setup-login-session" ["ownership", [test_case "scope and physical account locks" `Quick isolated_scope];
   "process lifetime", [test_case "normal exit" `Quick normal_exit;
     test_case "terminal screen" `Quick terminal_screen;
@@ -354,6 +429,10 @@ let () = run "setup-login-session" ["ownership", [test_case "scope and physical 
   "auth hints", [
     test_case "ANSI stripping and structured extraction" `Quick auth_hint_extraction;
     test_case "Pipe_hints reassembles split stderr/stdout chunks" `Quick pipe_hints_split_github_device_flow;
+    test_case "device code context window clears after capture and unrelated lines" `Quick
+      device_code_context_bounded_window;
+    test_case "Pipe_hints bounded device context ignores error tokens" `Quick
+      pipe_hints_bounded_context_no_spurious_codes;
     test_case "piped multi-chunk device code preserves context" `Quick piped_auth_hints_multiline_device_code;
     test_case "piped chunk reassembly and deduplication" `Quick piped_auth_hints_dedup_and_chunk_reassembly;
     test_case "terminal redraws deduplicated per session" `Quick terminal_auth_hints_dedup_across_redraws;

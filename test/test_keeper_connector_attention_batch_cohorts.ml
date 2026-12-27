@@ -685,10 +685,10 @@ let test_verifying_slack_does_not_own_the_next_turn () =
       ; urgency = A.Ambient; content_preview = event_id; content_ref = None
       ; received_at = arrived_at; metadata = []; attachments = None }
     in
-    (match A.record ~base_path item with
-     | `Recorded -> ()
-     | `Duplicate _ -> fail "unexpected duplicate Slack attention"
-     | `Error detail -> fail detail);
+    (match A.record_original ~base_path item with
+     | Ok (`Recorded _) -> ()
+     | Ok (`Duplicate _) -> fail "unexpected duplicate Slack attention"
+     | Error detail -> fail detail);
     enqueue_exn ~base_path keeper_name
       Q.{ post_id = event_id; urgency = Low; arrived_at; payload = Connector_attention { event_id; channel } }
   in

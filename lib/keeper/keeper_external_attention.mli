@@ -147,23 +147,21 @@ val event_of_json : Yojson.Safe.t -> (event, string) result
 
 (** {1 Store operations} *)
 
-type record_result =
-  [ `Recorded
-  | `Duplicate of item
-  | `Error of string
-  ]
-
 val dedup_window_bytes : int
-(** Size of the recent-tail window [record] scans for duplicate
-    [event_id]s. The scan starts at the beginning of the row crossing this
-    window, if any, and does not include earlier rows. Exposed for tests that
-    need to size input past the window. *)
+(** Size of the recent-tail window {!load_recent_events} reads. The scan starts
+    at the beginning of the row crossing this window, if any, and does not
+    include earlier rows. Exposed for tests that size input past the tail
+    window. *)
 
-val record :
+val record_original :
   ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
-  base_path:string -> item ->
-  record_result
-(** [slack_activity_team_id] labels the Slack activity receipt. If omitted,
+  base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
+(** Find the earliest event with this ID or append the new observation in
+    one locked transaction. The complete log must decode. A damaged row or
+    unfinished tail blocks admission. Sync the existing row on replay and
+    return the stored observation including the original routing facts.
+
+    [slack_activity_team_id] labels the Slack activity receipt. If omitted,
     the activity uses the item's workspace when known. [activity_text] is the
     message as written, before the gateway added a line per file for the
     Keeper; it defaults to [content_preview]. The item's routing identity and
@@ -173,24 +171,10 @@ val record :
     secrets when that differs from [content_preview], for
     {!activity_channel} and {!activity_text}. When supplied, [authored_text]
     is the text before display-only material is added. Its redacted
-    mention IDs are recorded once for the original event.
-
-    Appends [Recorded item] unless [event_id] already appears within the
-    last {!dedup_window_bytes} of the log or in the one row crossing its
-    start. The scan and append share one admission lock with strict readers.
-    A new item's persisted [received_at]
-    is sampled under that lock, replacing the caller's ingress timestamp;
-    duplicate admission preserves the stored item and samples no new time.
-    An event outside the bounded window can be appended again.
-    Use {!record_original} when the observation drives a delivery. *)
-
-val record_original :
-  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
-  base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
-(** Find the earliest event with this ID or append the new observation in
-    one locked transaction. The complete log must decode. A damaged row or
-    unfinished tail blocks admission. Sync the existing row on replay and
-    return the stored observation including the original routing facts. *)
+    mention IDs are recorded once for the original event. A new item's
+    persisted [received_at] is sampled under the admission lock, replacing
+    the caller's ingress timestamp; duplicate admission preserves the stored
+    item and samples no new time. *)
 
 val confirm_original :
   base_path:string -> keeper_name:string -> event_id:string -> (item option, string) result
@@ -198,9 +182,9 @@ val confirm_original :
     For replays whose current payload would be a control or empty input. *)
 
 val activity_channel : item -> External_activity.channel option
-(** The server or workspace {!record} gave the item's activity row. A reader
-    compares it with a row to tell that the row is this item's. [None] for a
-    surface without an activity row. *)
+(** The server or workspace {!record_original} gave the item's activity row. A
+    reader compares it with a row to tell that the row is this item's. [None]
+    for a surface without an activity row. *)
 
 val authored_mentions : item -> Keeper_identity.Keeper_id.t list
 (** The original writer's mentions, excluding generated captions and files.
@@ -281,16 +265,8 @@ val recorded_items_by_event_ids :
     (first [Recorded] match per id, same semantics as looking each id up
     individually). An id with no [Recorded] entry is simply absent from
     the result; the returned pairs preserve [event_ids]' order. Calling
-    [load_events] once per id here is the same O(file)-per-call trap the
-    [dedup_window_bytes] comment above documents for [record]'s dedup
-    scan — this is the read-side counterpart, for the turn-batched
-    Connector_attention intake (N companions must not cost N full-file
-    reads). *)
-
-val recent_recorded_item :
-  base_path:string -> keeper_name:string -> event_id:string -> (item option, string) result
-(** Read within the same byte window as ingress duplicate detection. An item
-    outside the window supplies no proof to the hot request path. *)
+    [load_events] once per id would cost O(N * file) reads; this resolves
+    the whole turn-batched Connector_attention intake in one scan. *)
 
 val store_read_error : base_path:string -> keeper_name:string -> string option
 (** [Some detail] when the store exists and this build cannot decode it, [None]
@@ -309,7 +285,9 @@ val store_read_errors :
     rows. Single-store calls use {!store_read_error} directly. *)
 
 module For_testing : sig
-  val record_with_clock : now:(unit -> float) -> base_path:string -> item -> record_result
+  val record_with_clock :
+    now:(unit -> float) -> base_path:string -> item ->
+    ([ `Recorded of item | `Duplicate of item ], string) result
 end
 
 val dirname : string

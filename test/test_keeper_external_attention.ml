@@ -128,11 +128,13 @@ let test_mentions_are_admitted_once () =
   in
   let ambiguous = { first with metadata = first.metadata @ first.metadata } in
   Alcotest.(check (list string)) "ambiguous mention records" [] (names ambiguous);
-  Alcotest.(check bool) "record authored and visible text together" true
-    (A.record ~base_path ~authored_text:"안녕 @alpha @alpha" first = `Recorded);
-  (match A.record ~base_path ~authored_text:"@someone_else" message with
-   | `Duplicate _ -> ()
-   | `Recorded | `Error _ -> Alcotest.fail "expected duplicate acknowledgement");
+  (match A.record_original ~base_path ~authored_text:"안녕 @alpha @alpha" first with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> Alcotest.fail "first event was already present"
+   | Error detail -> Alcotest.fail detail);
+  (match A.record_original ~base_path ~authored_text:"@someone_else" message with
+   | Ok (`Duplicate _) -> ()
+   | Ok (`Recorded _) | Error _ -> Alcotest.fail "expected duplicate acknowledgement");
   match A.recorded_items_by_event_ids ~base_path ~keeper_name:message.keeper_name
           ~event_ids:[message.event_id] with
   | Ok [_, original] ->
@@ -144,7 +146,10 @@ let test_mentions_are_admitted_once () =
 let test_discord_ambient_activity () =
   with_temp_base "discord-ambient-activity" @@ fun base_path ->
   let message = item ~external_message:(external_message "msg-1") ~urgency:A.Ambient () in
-  Alcotest.(check bool) "message retained" true (A.record ~base_path message = `Recorded);
+  (match A.record_original ~base_path message with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> Alcotest.fail "ambient message was already present"
+   | Error detail -> Alcotest.fail detail);
   let module Activity = Masc.External_activity in
   let readers = Option.to_list (Activity.keeper message.keeper_name) in
   match Activity.page ~base_path ~readers ~before:None with
@@ -176,9 +181,9 @@ let test_account_requires_matching_origin () =
   Alcotest.(check bool) "older observation cannot supply original proof" true
     (Option.is_none (A.original_message_account older));
   (match record ~base_path att with
-   | `Recorded -> ()
-   | `Duplicate _ -> Alcotest.fail "the first account evidence was already recorded"
-   | `Error detail -> Alcotest.fail detail);
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> Alcotest.fail "the first account evidence was already recorded"
+   | Error detail -> Alcotest.fail detail);
   (match A.load_events_result ~base_path ~keeper_name:att.keeper_name with
    | Ok events ->
      let accounts = List.map (fun (A.Recorded row) -> A.original_message_account row) events in
@@ -191,9 +196,9 @@ let test_account_requires_matching_origin () =
     (fun (reason, row) ->
       Alcotest.(check bool) (reason ^ " rejected by decoder") true
         (Result.is_error (A.item_of_json (A.item_to_json row)));
-      match A.record ~base_path row with
-      | `Error _ -> ()
-      | _ -> Alcotest.failf "%s accepted by writer" reason)
+      match A.record_original ~base_path row with
+      | Error _ -> ()
+      | Ok (`Recorded _ | `Duplicate _) -> Alcotest.failf "%s accepted by writer" reason)
     [ "different actor", mismatched_actor
     ; "missing original message", { att with external_message = None }
     ; "different message surface", { att with external_message = Some wrong_surface }
@@ -363,57 +368,6 @@ let test_unsupported_account_does_not_hide_stored_observations () =
     (Result.is_error (A.load_events_result ~base_path ~keeper_name:first.keeper_name))
 ;;
 
-(* F943: [record] dedups against a bounded recent tail, not the whole
-   (unbounded) store. A duplicate inside the window is still suppressed;
-   one pushed past the window is re-appended (rare, harmless). This pins
-   both halves of that contract and, by recording past the window
-   without parsing the whole file each time, exercises the O(window)
-   path. *)
-let test_record_dedup_window_bounded () =
-  with_temp_base "keeper-external-attention-window" @@ fun base_path ->
-  let keeper_name = "windowkeeper" in
-  let mk i =
-    item ~keeper_name
-      ~dedupe_key:(Printf.sprintf "discord:chan-1:msg-%d" i)
-      ()
-  in
-  let record_exn it =
-    match record ~base_path it with
-    | `Recorded -> ()
-    | `Duplicate _ -> Alcotest.fail "unexpected duplicate while filling"
-    | `Error d -> Alcotest.failf "record failed: %s" d
-  in
-  (* The oldest event, then enough distinct fillers to push it out of the
-     dedup window. Size the count from the measured per-event byte cost
-     so the test self-adjusts if the window or item shape changes. *)
-  let first = mk 0 in
-  record_exn first;
-  let line_bytes =
-    String.length (Yojson.Safe.to_string (A.event_to_json (A.Recorded first)))
-    + 1 (* newline *)
-  in
-  let fillers = (A.dedup_window_bytes / line_bytes) + 64 in
-  let last_filler = ref first in
-  for i = 1 to fillers do
-    let it = mk i in
-    record_exn it;
-    last_filler := it
-  done;
-  (* The oldest event has scrolled past the window: re-recording it is a
-     fresh append, not a duplicate. *)
-  (match record ~base_path first with
-   | `Recorded -> ()
-   | `Duplicate _ ->
-       Alcotest.fail "event older than the dedup window was treated as duplicate"
-   | `Error d -> Alcotest.failf "record failed: %s" d);
-  (* A recent event is still inside the window and is deduped. *)
-  match record ~base_path !last_filler with
-  | `Duplicate dup ->
-      Alcotest.(check string) "recent duplicate still caught"
-        !last_filler.A.event_id dup.A.event_id
-  | `Recorded -> Alcotest.fail "recent duplicate inside window was re-recorded"
-  | `Error d -> Alcotest.failf "record failed: %s" d
-
 let test_record_dedupes_and_reads_pending () =
   with_temp_base "keeper-external-attention-record" @@ fun base_path ->
   let actor_id = "900000000000000001" in
@@ -426,17 +380,17 @@ let test_record_dedupes_and_reads_pending () =
   Alcotest.(check bool) "replay has valid account evidence" true (Option.is_some account);
   let replay = { att with actor = { att.actor with account } } in
   (match record ~base_path att with
-  | `Recorded -> ()
-  | `Duplicate _ -> Alcotest.fail "first record was duplicate"
-  | `Error detail -> Alcotest.failf "record failed: %s" detail);
+  | Ok (`Recorded _) -> ()
+  | Ok (`Duplicate _) -> Alcotest.fail "first record was duplicate"
+  | Error detail -> Alcotest.failf "record failed: %s" detail);
   (match record ~base_path replay with
-  | `Duplicate duplicate ->
+  | Ok (`Duplicate duplicate) ->
       Alcotest.(check string) "duplicate event id" att.A.event_id
         duplicate.A.event_id;
       Alcotest.(check bool) "replay keeps first admission without account proof" true
         (Option.is_none duplicate.actor.account)
-  | `Recorded -> Alcotest.fail "duplicate record appended again"
-  | `Error detail -> Alcotest.failf "duplicate record failed: %s" detail);
+  | Ok (`Recorded _) -> Alcotest.fail "duplicate record appended again"
+  | Error detail -> Alcotest.failf "duplicate record failed: %s" detail);
   Alcotest.(check int) "one physical recorded event" 1
     (List.length (A.load_events ~base_path ~keeper_name:att.A.keeper_name));
   (match A.load_events_result ~base_path ~keeper_name:att.A.keeper_name with
@@ -459,7 +413,7 @@ let test_record_dedupes_and_reads_pending () =
   | recorded ->
       Alcotest.failf "expected 1 recorded item, got %d" (List.length recorded)
 
-let test_large_row_dedupes_and_is_recent () =
+let test_large_row_and_past_tail_confirm_original () =
   with_temp_base "keeper-external-attention-large-row" @@ fun base_path ->
   let keeper_name = "large-row" in
   let older = item ~keeper_name ~dedupe_key:"large:older" () in
@@ -469,27 +423,36 @@ let test_large_row_dedupes_and_is_recent () =
   List.iter
     (fun item ->
       match record ~base_path item with
-      | `Recorded -> ()
-      | `Duplicate _ -> Alcotest.fail "first admission was a duplicate"
-      | `Error detail -> Alcotest.fail detail)
+      | Ok (`Recorded _) -> ()
+      | Ok (`Duplicate _) -> Alcotest.fail "first admission was a duplicate"
+      | Error detail -> Alcotest.fail detail)
     [ older; large; newer ];
-  let recent item = A.recent_recorded_item ~base_path ~keeper_name ~event_id:item.A.event_id in
-  (match recent large with
+  let confirm item = A.confirm_original ~base_path ~keeper_name ~event_id:item.A.event_id in
+  (match confirm large with
    | Ok (Some recorded) ->
-     Alcotest.(check string) "complete recent content" preview recorded.A.content_preview
-   | Ok None -> Alcotest.fail "large row missing from recent lookup"
+     Alcotest.(check string) "complete large content" preview recorded.A.content_preview
+   | Ok None -> Alcotest.fail "large row missing from full-history lookup"
    | Error detail -> Alcotest.fail detail);
-  (match recent older with
-   | Ok None -> ()
-   | Ok (Some _) -> Alcotest.fail "read extended beyond the crossing row"
+  (match confirm older with
+   | Ok (Some recorded) ->
+     Alcotest.(check string) "older row past tail window still confirmed"
+       older.A.event_id recorded.A.event_id
+   | Ok None -> Alcotest.fail "older row past tail window was dropped"
    | Error detail -> Alcotest.fail detail);
-  (match record ~base_path large with
-   | `Duplicate recorded ->
-     Alcotest.(check string) "duplicate event id" large.A.event_id recorded.A.event_id
-   | `Recorded -> Alcotest.fail "large duplicate was appended again"
-   | `Error detail -> Alcotest.fail detail);
+  List.iter
+    (fun item ->
+      match record ~base_path item with
+      | Ok (`Duplicate recorded) ->
+        Alcotest.(check string) "duplicate event id" item.A.event_id recorded.A.event_id
+      | Ok (`Recorded _) -> Alcotest.fail "duplicate was appended again"
+      | Error detail -> Alcotest.fail detail)
+    [ older; large ];
   Alcotest.(check int) "physical rows" 3
-    (List.length (A.load_events ~base_path ~keeper_name))
+    (List.length (A.load_events ~base_path ~keeper_name));
+  let path = A.attention_path ~base_path ~keeper_name in
+  write_file path (Fs_compat.load_file path ^ "{\"event\":");
+  Alcotest.(check bool) "confirm_original propagates incomplete final row as Error" true
+    (Result.is_error (confirm older))
 ;;
 
 let test_strict_reader_rejects_torn_tail () =
@@ -603,10 +566,10 @@ let test_admission_refuses_an_incomplete_log () =
   match A.For_testing.record_with_clock
           ~now:(fun () -> Alcotest.fail "torn log sampled admission time")
           ~base_path incoming with
-  | `Error _ ->
+  | Error _ ->
     Alcotest.(check string) "torn log is unchanged" "{\"event\":"
       (Fs_compat.load_file path)
-  | `Recorded | `Duplicate _ -> Alcotest.fail "torn log accepted admission"
+  | Ok (`Recorded _ | `Duplicate _) -> Alcotest.fail "torn log accepted admission"
 ;;
 
 (* The production strict reader must wait across admission's timestamp-to-
@@ -633,8 +596,8 @@ let test_strict_reader_waits_for_admission () =
            20.0
          in
          (match A.For_testing.record_with_clock ~now ~base_path incoming with
-          | `Recorded -> Unix._exit 0
-          | `Duplicate _ | `Error _ -> Unix._exit 3)
+          | Ok (`Recorded _) -> Unix._exit 0
+          | Ok (`Duplicate _) | Error _ -> Unix._exit 3)
        with _ -> Unix._exit 2)
     | pid -> pid
   in
@@ -773,10 +736,8 @@ let () =
             test_admission_refuses_an_incomplete_log;
           Alcotest.test_case "record dedupes and reads pending" `Quick
             test_record_dedupes_and_reads_pending;
-          Alcotest.test_case "record dedup window is bounded (F943)" `Quick
-            test_record_dedup_window_bounded;
-          Alcotest.test_case "large row dedupes and is recent" `Quick
-            test_large_row_dedupes_and_is_recent;
+          Alcotest.test_case "large row and past-tail confirm_original" `Quick
+            test_large_row_and_past_tail_confirm_original;
           Alcotest.test_case "inventory rechecks store contents and incomplete tails" `Quick
             test_store_read_errors_rechecks_bytes_and_tail;
           Alcotest.test_case "strict reader rejects torn final row" `Quick

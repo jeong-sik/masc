@@ -1141,10 +1141,10 @@ let push_attention_outside_tail ~base_dir (original : Keeper_external_attention.
         String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x'
     }
   in
-  (match Keeper_external_attention.record ~base_path:base_dir filler with
-   | `Recorded -> ()
-   | `Duplicate _ -> fail "the filler was already recorded"
-   | `Error detail -> fail detail)
+  (match Keeper_external_attention.record_original ~base_path:base_dir filler with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> fail "the filler was already recorded"
+   | Error detail -> fail detail)
 ;;
 
 let queued_for_luna ~base_dir =

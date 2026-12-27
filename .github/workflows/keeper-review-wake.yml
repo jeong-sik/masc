@@ -21,7 +21,11 @@ permissions: {}
 
 jobs:
   wake:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    # An empty list has no recipient. The sender still wakes every listed PR.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.pull_requests[0].number
     # macOS, because the Linux queue is the one the pull request checks fill:
     # on 2026-12-26 this 4-second job waited 33 minutes there (median, 56 jobs).
     runs-on: macos-26

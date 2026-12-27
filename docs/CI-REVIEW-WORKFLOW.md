@@ -32,11 +32,16 @@ file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 every `test_radio_*_in_ocaml.py`); a native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
-does not change the source checkout. `rocq-proofs`
-verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
-`lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the
-workflow/decision script change, and skips on other PRs; a native
-stack runs it once, at its top. When `schema.graphql` or `scripts/ci/hive-cli/`
+does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
+when a PR changes proof inputs, extracted `lib/**/*_laws.ml(i)`,
+`scripts/ci/tests/test_rocq_*.py`, the workflow or its selector.
+A native stack runs this check at the top. If the only proof inputs edited
+are existing Markdown documents under `proofs/`, an ordinary PR skips the
+prover after checking that both trees have regular files with mode 100644.
+Additions, deletions, moves, links and release branches keep the check.
+The top PR also checks the target branch of the whole stack. A missing
+stack target name keeps the proof check for documentation edits.
+When `schema.graphql` or `scripts/ci/hive-cli/`
 changed on a same-repository pull request, the non-required
 `graphql-schema-check` job compares `schema.graphql` against the published
 schema with Hive `schema:check` (skipped on forks; a native stack runs it once,

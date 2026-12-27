@@ -9,7 +9,7 @@ import {
   type PatchbayCable,
   type PatchbayPatch,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { SILENT_PULSE_NOTE } from './patchbay-rack-helpers'
 import { traceCablePulse, traceSignalFlow, type SignalWave } from './patchbay-signal-flow'
 import type { WalkthroughProgress, WalkthroughPulseRequest } from './patchbay-walkthrough'

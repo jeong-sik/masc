@@ -2,7 +2,7 @@
 
 import type { Observed } from '../../../core/resource-cache'
 import type { FlowRead } from '../lanes-flows-view'
-import type { PatchbaySnapshot } from '../patchbay-model'
+import type { PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { momentOf } from './look-parts'
 
 export interface Trouble {

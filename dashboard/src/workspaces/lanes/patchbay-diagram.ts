@@ -12,9 +12,9 @@
  */
 
 import { parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
-import type { ChannelNames } from './patchbay-channel-filter'
+import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import type { ChannelNamesForCable } from './patchbay-slack-channels'
-import { hasGate } from './patchbay-gate'
+import { hasGate } from '../../patchbay/patchbay-gate'
 import {
   humanFilterLabel,
   humanGateLabel,
@@ -25,7 +25,7 @@ import {
   type PatchbayPlacedModule,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { diagramLinks, type DiagramCable } from './patchbay-diagram-links'
 import { cableGateExpr } from './patchbay-rack-status'
 import { slotKey, stageCardName } from './patchbay-stage-model'

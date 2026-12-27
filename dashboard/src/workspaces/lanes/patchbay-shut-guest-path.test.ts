@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
-import type { PatchbayShutGuestPath, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayShutGuestPath, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 const snapshot = (shutGuestPaths: readonly PatchbayShutGuestPath[]): PatchbaySnapshot => ({
   groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [], shutGuestPaths, templates: [],

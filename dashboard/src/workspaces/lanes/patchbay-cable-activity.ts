@@ -2,7 +2,7 @@
  * newest delivery moving forward says the engine dispatched on that cable. A
  * read can cover many events, so we cannot infer counts or downstream edges. */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { cableSignature, extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { cableSignature, extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { PULSE_HOP_DURATION_MS, type SignalWave } from './patchbay-signal-flow'
 
 // Projection only. Keep the editor's immutable draft and its in-flight save

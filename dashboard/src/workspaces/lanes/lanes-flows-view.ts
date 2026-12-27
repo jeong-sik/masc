@@ -14,7 +14,7 @@ import { buildFlowList, type FlowList, type FlowRow, type FlowStation } from './
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
-import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
+import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText } from './patchbay-queued-rows'
 import { unreadQueuesText } from '../../lib/patchbay-delivery'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'

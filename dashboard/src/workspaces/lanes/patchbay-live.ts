@@ -18,8 +18,8 @@ import { markViewSynced } from '../../core/observer'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import type { PatchbaySnapshot } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 /**
  * What a caller with its own reasons to read asks of the reader. Each ask

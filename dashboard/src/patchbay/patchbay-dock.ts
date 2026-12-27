@@ -18,10 +18,10 @@ import type {
   PatchbayDockQuery,
   PatchbayDockSubjectInput,
   PatchbayDockTargetInput,
-} from '../../__generated__/PatchbayDockQuery.graphql'
-import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
-import type { PatchbayRelayPatch_patch$key } from '../../__generated__/PatchbayRelayPatch_patch.graphql'
-import { err, ok, type Result } from '../../lib/result'
+} from '../__generated__/PatchbayDockQuery.graphql'
+import type { PatchbayDockTargetsQuery } from '../__generated__/PatchbayDockTargetsQuery.graphql'
+import type { PatchbayRelayPatch_patch$key } from '../__generated__/PatchbayRelayPatch_patch.graphql'
+import { err, ok, type Result } from '../lib/result'
 import type { PatchbayPatch } from './patchbay-model'
 
 /** A module the operator can add from the rack. The server supplies its setup questions. */

@@ -11,7 +11,7 @@ import {
   storageFailureMessage,
   type BayPort,
 } from './patchbay-rack-helpers'
-import { createEmptyPatch, type PatchbayCable, type PatchbayGroup, type PatchbayTemplate } from './patchbay-model'
+import { createEmptyPatch, type PatchbayCable, type PatchbayGroup, type PatchbayTemplate } from '../../patchbay/patchbay-model'
 
 function cable(fromJack: string, toJack: string): PatchbayCable {
   return {

@@ -1,7 +1,7 @@
 /** The groups the rack draws: the workspace's own, with the ones a preset or a walkthrough needs beside them. */
 
 import { useMemo } from 'react'
-import type { PatchbayGroup, PatchbayPatch } from './patchbay-model'
+import type { PatchbayGroup, PatchbayPatch } from '../../patchbay/patchbay-model'
 import { buildPresetPreviewGroups } from './patchbay-presets'
 import type { RackSandbox } from './patchbay-rack-sandbox'
 import { buildWalkthroughSandboxGroups, missingWalkthroughGroupIds } from './patchbay-walkthrough'

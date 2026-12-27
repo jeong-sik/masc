@@ -4,9 +4,9 @@ import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
-import { channelFilterLabel } from './patchbay-channel-filter'
+import { channelFilterLabel } from '../../patchbay/patchbay-channel-filter'
 import type { ChannelNamesForCable } from './patchbay-slack-channels'
-import { effectFilterLabel } from './patchbay-effect-filter'
+import { effectFilterLabel } from '../../patchbay/patchbay-effect-filter'
 import {
   bringsOwnerMentions,
   cableFlowStateLabel,
@@ -15,7 +15,7 @@ import {
   type CableFlowState,
   type FlowSummaryChip,
   type PatchbayCable,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { circledIndex, VISIBLE_FLOW_CHIPS_DEFAULT } from './patchbay-rack-helpers'
 import {
   chipBlockedReasons,

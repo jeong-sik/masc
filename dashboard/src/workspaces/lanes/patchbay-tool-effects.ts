@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import './patchbay-connector-filter.css'
-import { EFFECT_FILTER_PREFIX, effectFilterLabel, parseEffectFilter } from './patchbay-effect-filter'
+import { EFFECT_FILTER_PREFIX, effectFilterLabel, parseEffectFilter } from '../../patchbay/patchbay-effect-filter'
 
 interface Props {
   readonly value: string

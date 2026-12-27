@@ -5,8 +5,8 @@ import type { PopoverMenuControls } from '../../components/primitives/popover-me
 import { html } from '../../lib/html'
 import type { AiCover } from './patchbay-ai-cover'
 import { LaneHeadPopover, LaneHeadTile } from './lane-head-tile'
-import { LANE_ARCHETYPE_META, type LaneArchetype, type ResolvedPatchIdentity } from './lane-identity'
-import { patchOwnerLabel, patchRequiresOperatorAuthority, type PatchbayPatch } from './patchbay-model'
+import { LANE_ARCHETYPE_META, type ResolvedPatchIdentity } from './lane-identity'
+import { patchOwnerLabel, patchRequiresOperatorAuthority, type LaneArchetype, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { RackMenu, type OpenMenu } from './patchbay-rack-menus'
 import {

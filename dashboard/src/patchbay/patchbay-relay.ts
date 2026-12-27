@@ -1,5 +1,5 @@
 /**
- * Typed Relay GraphQL transport boundary for `PatchbayRack`.
+ * Typed Relay GraphQL transport boundary for the rack and Add-ons.
  *
  * Uses compiled Relay artifacts (`Query.patchbay`, `Query.patchbayDraft` and
  * the closed-sum `Mutation` operations) over `core/relay-environment.ts` (`GET /graphql` with ETag 304
@@ -8,40 +8,40 @@
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
-import { fetchCablePassages } from '../../api/patchbay-cable-passages'
-import type { PatchbayRelayCancelCheckRunMutation } from '../../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
-import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
-import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
-import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
-import type { PatchbayRelayDeletePatchMutation } from '../../__generated__/PatchbayRelayDeletePatchMutation.graphql'
-import type { PatchbayRelayDraftQuery } from '../../__generated__/PatchbayRelayDraftQuery.graphql'
+import { fetchCablePassages } from '../api/patchbay-cable-passages'
+import type { PatchbayRelayCancelCheckRunMutation } from '../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
+import type { PatchbayDockQuery } from '../__generated__/PatchbayDockQuery.graphql'
+import type { PatchbayDockTargetsQuery } from '../__generated__/PatchbayDockTargetsQuery.graphql'
+import type { PatchbayRelayDeleteKeeperGroupMutation } from '../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
+import type { PatchbayRelayDeletePatchMutation } from '../__generated__/PatchbayRelayDeletePatchMutation.graphql'
+import type { PatchbayRelayDraftQuery } from '../__generated__/PatchbayRelayDraftQuery.graphql'
 import type {
   PatchbayLaneArchetype,
   PatchbayRelayGenerateLaneCoverMutation,
-} from '../../__generated__/PatchbayRelayGenerateLaneCoverMutation.graphql'
+} from '../__generated__/PatchbayRelayGenerateLaneCoverMutation.graphql'
 import patchbayGroupFragment, {
   type PatchbayRelayGroup_group$data,
   type PatchbayRelayGroup_group$key,
-} from '../../__generated__/PatchbayRelayGroup_group.graphql'
+} from '../__generated__/PatchbayRelayGroup_group.graphql'
 import patchbayPatchFragment, {
   type PatchbayRelayPatch_patch$data,
   type PatchbayRelayPatch_patch$key,
-} from '../../__generated__/PatchbayRelayPatch_patch.graphql'
+} from '../__generated__/PatchbayRelayPatch_patch.graphql'
 import type {
   PatchbayRelayQuery,
   PatchbayTemplateCategory as RelayTemplateCategory,
   PatchbayTemplateOutputBinding as RelayTemplateOutputBinding,
-} from '../../__generated__/PatchbayRelayQuery.graphql'
-import type { PatchbayRelayReseatQuery } from '../../__generated__/PatchbayRelayReseatQuery.graphql'
-import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
-import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
-import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
-import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../../api/patchbay-environment'
-import { setKeeperGroup } from '../../api/patchbay-relay'
-import { decodeCablePassages, type ReadCablePassages } from './patchbay-cable-passages'
+} from '../__generated__/PatchbayRelayQuery.graphql'
+import type { PatchbayRelayReseatQuery } from '../__generated__/PatchbayRelayReseatQuery.graphql'
+import type { PatchbayRelaySaveKeeperGroupMutation } from '../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
+import type { PatchbayRelaySavePatchMutation } from '../__generated__/PatchbayRelaySavePatchMutation.graphql'
+import { fetchRelayQuery } from '../core/relay-environment'
+import type { ApiError } from '../core/transport'
+import { err, ok, type Result } from '../lib/result'
+import { splitInJack, splitOutJack, type JackParts } from '../lib/patchbay-address'
+import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../api/patchbay-environment'
+import { setKeeperGroup } from '../api/patchbay-relay'
+import { decodeCablePassages, type ReadCablePassages } from './cable-passages'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -89,7 +89,7 @@ import type {
   PatchbayUtilityKind,
   PatchbayWakeMode,
 } from './patchbay-model'
-import { decodeUndeliveredReason } from '../../lib/patchbay-delivery'
+import { decodeUndeliveredReason } from '../lib/patchbay-delivery'
 import { decodeWalkRefusal, type WalkRefusal } from './patchbay-walk-law'
 
 export type SavePatchOutcome =
@@ -810,7 +810,7 @@ function mapWakeMode(raw: string): PatchbayWakeMode {
   throw new Error(`Unknown PatchbayWakeMode: ${raw}`)
 }
 
-function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null {
+function mapLaneArchetype(raw: PatchbayRelayPatch_patch$data['archetype']): LaneArchetype | null {
   if (raw === null || raw === undefined) return null
   switch (raw) {
     case 'GOAL':
@@ -821,8 +821,10 @@ function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null 
       return 'watch'
     case 'SOLO':
       return 'solo'
-    default:
-      throw new Error(`Unknown PatchbayLaneArchetype: ${raw}`)
+    default: {
+      const unlisted: '%future added value' = raw
+      throw new Error(`Unknown PatchbayLaneArchetype: ${unlisted}`)
+    }
   }
 }
 

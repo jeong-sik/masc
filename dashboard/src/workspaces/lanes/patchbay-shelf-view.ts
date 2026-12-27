@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from 'react'
 import { moduleAddrKey } from '../../lib/patchbay-address'
-import type { PatchbayCategoryFilter } from './patchbay-model'
+import type { PatchbayCategoryFilter } from '../../patchbay/patchbay-model'
 
 /** How many members a group's 합동 jack asks for until the reader changes it. */
 const DEFAULT_QUORUM = 2

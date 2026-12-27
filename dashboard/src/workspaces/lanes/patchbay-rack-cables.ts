@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { cablesWithActivity } from './patchbay-cable-activity'
-import { cableSignature, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { cableSignature, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import type { RackDraft } from './patchbay-rack-draft'
 import { NO_CABLES } from './patchbay-rack-helpers'

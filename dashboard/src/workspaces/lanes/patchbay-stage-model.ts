@@ -17,7 +17,7 @@ import {
   type PatchbayPlacedModule,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 /** One jack of a card that at least one cable uses. */
 export interface StageSocket {

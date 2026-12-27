@@ -27,7 +27,7 @@ import {
   type PatchbayPatch,
   type PatchbayTemplate,
   type PatchbayToolPort,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 // One empty list each, so a rack with nothing read yet keeps handing its memos the same value.
 export const NO_PATCHES: readonly PatchbayPatch[] = []

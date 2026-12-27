@@ -25,8 +25,8 @@ import {
   type PatchbayCheckRunProgress,
   type PatchbayCheckRuns,
   type PatchbayGroupCheck,
-} from './patchbay-model'
-import type { CancelCheckRunOutcome } from './patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import type { CancelCheckRunOutcome } from '../../patchbay/patchbay-relay'
 import './patchbay-group-checks.css'
 
 /** The leading characters of a harness address shown on the card. The full address is in the tooltip. */

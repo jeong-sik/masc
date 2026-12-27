@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createEmptyPatch, type PatchbayCable, type PatchbayGroup } from '../lanes/patchbay-model'
+import { createEmptyPatch, type PatchbayCable, type PatchbayGroup } from '../../patchbay/patchbay-model'
 import { connectionSummary } from './addon-setup'
 
 const target = { installationId: 'workshop', runId: 'primary' }

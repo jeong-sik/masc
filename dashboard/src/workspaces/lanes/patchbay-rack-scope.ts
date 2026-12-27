@@ -7,8 +7,8 @@
  */
 
 import { parseModuleAddr } from '../../lib/patchbay-address'
-import { gateLeaves } from './patchbay-gate'
-import { extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { gateLeaves } from '../../patchbay/patchbay-gate'
+import { extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 
 export type RackMode = 'view' | 'edit'
 

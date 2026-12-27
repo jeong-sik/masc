@@ -13,7 +13,7 @@ import {
   type PatchbayTemplateCard,
   type PatchbayTemplateCategory,
   type PatchbayTemplateGroup,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { wiredGroupIds } from './patchbay-rack-scope'
 
 export interface PatchbayPresetCategoryMeta {

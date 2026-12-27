@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { CableStrip } from './patchbay-cable-strip'
-import { parseEffectFilter } from './patchbay-effect-filter'
+import { parseEffectFilter } from '../../patchbay/patchbay-effect-filter'
 import { Judges } from './patchbay-judges'
 import {
   canConnectJacks,
@@ -15,7 +15,7 @@ import {
   renderPatchToml,
   type PatchbayCable,
   type PatchbayJudge,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { traceCablePulse } from './patchbay-signal-flow'
 
 // A Keeper's tool call goes to a judge the patch declares before it runs.

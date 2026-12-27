@@ -8,9 +8,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { markViewSynced } from '../../core/observer'
 import { usePatchbayLiveReread } from './patchbay-live'
-import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 /** What a read was asked for: by the reader, for a free patch id, or to take an edit back. Null when no one asked. */
 type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch }

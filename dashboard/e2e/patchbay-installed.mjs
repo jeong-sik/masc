@@ -390,13 +390,29 @@ try {
           const sending = form.locator('[data-testid=attachment-chip][data-status=uploading]')
           await sending.waitFor()
           await p.waitForFunction(() => !!globalThis.__delay.signal)
-          const preview = await sending.locator('img').getAttribute('src')
-          assert.ok(preview.startsWith('blob:'))
-          const readable = () => p.evaluate(async url => {
-            try { return (await fetch(url)).ok } catch { return false }
-          }, preview)
-          assert.equal(await readable(), true)
-          assert.equal(await send.isDisabled(), true)
+          step('pending-preview-' + label)
+          // A displayed image and a fetch use different browser policies.
+          // Observe decoding, then the real release of that exact object URL.
+          proof.preview = await sending.locator('img').evaluate(async image => {
+            await image.decode()
+            const url = image.currentSrc
+            const original = URL.revokeObjectURL
+            const state = globalThis.__delay
+            state.revoked = 0
+            state.restore = () => { URL.revokeObjectURL = original }
+            URL.revokeObjectURL = value => {
+              original.call(URL, value)
+              if (value === url) state.revoked++
+            }
+            const result = { local: url.startsWith('blob:'), width: image.naturalWidth, height: image.naturalHeight }
+            try { result.fetchAllowed = (await fetch(url)).ok } catch { result.fetchAllowed = false }
+            return result
+          })
+          assert.equal(proof.preview.local, true)
+          assert.deepEqual([proof.preview.width, proof.preview.height], [1, 1])
+          step('blocked-' + label)
+          proof.blocked = await send.isDisabled()
+          assert.equal(proof.blocked, true)
           await form.evaluate(el => el.requestSubmit())
           proof.waiting = await geometry()
           const close = p.locator('.kn-board-filter-bar').getByRole('button', { name: /^(새 글 )?닫기$/ })
@@ -405,8 +421,8 @@ try {
           step('abort-' + label)
           await p.waitForFunction(() => globalThis.__delay.signal.aborted)
           proof.aborted = true
-          proof.previewRevoked = !await readable()
-          assert.equal(proof.previewRevoked, true)
+          proof.revocations = await p.evaluate(() => globalThis.__delay.revoked)
+          assert.equal(proof.revocations, 1)
           await create.click()
           const expectReopened = async () => {
             assert.equal(await title.inputValue(), savedTitle)
@@ -428,8 +444,9 @@ try {
               id, attachment_id: id, sha256: hash, url: '/api/v1/attachments/' + id,
               mime_type: file.type, kind: 'image', bytes: file.size, filename: file.name, origin: 'user_upload',
             } }, { status: 201 }))
-            delete globalThis.__delay
             await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+            globalThis.__delay.restore()
+            delete globalThis.__delay
           })
           step('after-late-answer-' + label)
           await expectReopened()

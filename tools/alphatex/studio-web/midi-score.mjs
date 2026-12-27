@@ -141,13 +141,14 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     })
   }
   function load(song, frameClock) {
+    // Reading the track settings can still fail after the file was decoded.
+    const nextControls = scoreControls(ui, song, convert)
     source = song
-    ui.lines.replaceChildren()
+    controls = nextControls
     ui.title.textContent = song.title
     const timing = frameClock ? ' · 프레임 시각을 일정한 박으로 변환' : ''
     ui.info.textContent = '4분음표당 ' + song.ppq + '틱' + timing
     ui.settings.hidden = false
-    controls = scoreControls(ui, source, convert)
     controls.update()
   }
   // Decode before replacing the controls. The file picker cannot restore
@@ -167,7 +168,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.pattern.options[0].disabled = true
     ui.pattern.value = ''
     offerRecovery()
-    status(source ? '새 패턴을 고를 때까지 기존 트랙과 설정을 쓸 수 있습니다.' : '채보할 패턴을 하나 선택하세요.')
+    status(source ? '새 패턴을 고르거나 이전 트랙을 눌러 악보를 다시 만드세요.' : '채보할 패턴을 하나 선택하세요.')
     let selected = ''
     ui.pattern.onchange = () => {
       const value = ui.pattern.value

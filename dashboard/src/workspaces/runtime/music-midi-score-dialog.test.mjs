@@ -32,7 +32,8 @@ function fixture({ withProject = true } = {}) {
     command, createPlayer: () => ({ play, stop, close }),
     drawScore(paper, score, index) { paper.textContent = score.tracks[index].name; return new Map() },
   }
-  const dialog = openMidiScore(host, { bridge, current: withProject ? () => song : undefined, edit, closed })
+  const current = vi.fn(() => song)
+  const dialog = openMidiScore(host, { bridge, current: withProject ? current : undefined, edit, closed })
   onTestFinished(() => {
     dialog.destroy()
     host.remove()
@@ -51,7 +52,7 @@ function fixture({ withProject = true } = {}) {
     Object.defineProperty(ui('file'), 'files', { configurable: true, value: [{ name: 'Local.mid', arrayBuffer }] })
     ui('file').dispatchEvent(new Event('change'))
   }
-  return { host, ui, change, upload, frame, play, close, stop, command, closed, edit, song, take }
+  return { host, ui, change, upload, frame, play, close, stop, command, closed, edit, song, take, current }
 }
 
 it('disables stale copies immediately and compares the selected input lane with the rounded GP', async () => {
@@ -164,6 +165,27 @@ it.each(['read', 'parse'])('keeps the last input and track choices after a %s fa
   const score = engine.importer.ScoreLoader.loadScoreFromBytes(copy.bytes)
   expect(score.tracks).toHaveLength(1)
   expect(score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(2)
+})
+
+it('keeps the local take and its controls together if the project cannot supply track settings', async () => {
+  const { host, ui, take, current, song, upload, change, edit, frame } = fixture()
+  upload(async () => take.buffer)
+  await Promise.resolve()
+  change('grid', 16)
+  frame()
+  expect(ui('edit').disabled).toBe(false)
+  current.mockReturnValueOnce({ ...song, tracks: [{ ...song.tracks[0], notes: null }] })
+  ui('project').click()
+  expect(ui('status').getAttribute('role')).toBe('alert')
+  expect(ui('title').textContent).toBe('Local')
+  expect(ui('download').disabled).toBe(true)
+  host.querySelector('[data-midi-choose="track-0-0"]').click()
+  frame()
+  ui('edit').click()
+  expect(edit).toHaveBeenCalledOnce()
+  const copy = edit.mock.calls[0][0]
+  expect(copy.title).toBe('Local')
+  expect(engine.importer.ScoreLoader.loadScoreFromBytes(copy.bytes).tracks).toHaveLength(2)
 })
 
 it('offers no previous settings after the first read fails', async () => {

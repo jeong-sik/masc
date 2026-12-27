@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import type { PictureId } from '../../lib/picture-names'
-import { pictureChoice } from '../../lib/user-prefs'
+import { useShellArtwork } from '../../lib/workspace-picture'
 import './study-guide.css'
 
 type Pose = 'invite' | 'ask' | 'answer' | 'skip' | 'waiting' | 'review' | 'done'
@@ -105,10 +105,15 @@ function expression(pose: Pose, pixel: boolean) {
     </g>`
 }
 
+export function StudyLandscape() {
+  const artwork = useShellArtwork()
+  return artwork && html`<span className="study-landscape" data-illustration=${artwork} aria-hidden="true"></span>`
+}
+
 // The invitation and the open question coexist. No ids, live regions,
 // interactive children or per-frame React state are needed by the drawing.
 export function StudyGuide({ pose }: { pose: Pose }) {
-  const { artwork } = pictureChoice()
+  const artwork = useShellArtwork()
   if (!artwork) return null
   const pixel = artwork === 'btop' || artwork === 'samguk'
   return html`

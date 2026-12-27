@@ -13,7 +13,7 @@ import { addonSettingsPath, entityPath, ROUTE } from '../../routes/paths'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
-import { StudyGuide } from './study-guide'
+import { StudyGuide, StudyLandscape } from './study-guide'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, waitingForStudyWorker, type StudySnapshot, type StudyTarget } from './study-results'
 import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
@@ -179,6 +179,7 @@ export function StudyDialog() {
     <${DialogOverlay} labelledBy=${label} initialFocusRef=${titleRef} overlayClass="study-overlay" panelClass="study-panel ap-card" onClose=${closeStudy}>
       <header className="study-line">
         <h2 id=${label} ref=${titleRef} tabIndex=${-1} className="ap-card-title">${title}${panel.kind === 'feedback' ? ' · 풀이' : ''}</h2>
+        ${(panel.kind === 'feedback' || panel.ask.study) && html`<${StudyLandscape} />`}
         <button type="button" className="btn-ghost" onClick=${closeStudy}>닫기</button>
       </header>
       ${panel.kind === 'question'

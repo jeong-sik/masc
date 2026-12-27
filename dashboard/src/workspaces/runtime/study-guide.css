@@ -25,7 +25,7 @@
 .study-guide[data-picture="btop"] {
   --guide-ink: var(--bg-1);
   --guide-leaf: var(--ok-fg);
-  --guide-wax: color-mix(in oklch, var(--ok-fg), white);
+  --guide-wax: color-mix(in oklch, var(--ok-fg), var(--fg-1));
   --guide-blush: var(--ok-fg);
 }
 .study-guide:is([data-picture="ink"], [data-picture="news"]) {
@@ -40,6 +40,26 @@
 }
 .study-guide[data-picture="quiet"] { --guide-flame: var(--ok-fg); }
 .study-guide[data-picture="dusk"] { --guide-flame: var(--focus); }
+
+/* Only the space left by the title and close button belongs to the picture. */
+.study-panel > header:has(> .study-landscape) {
+  flex-wrap: nowrap;
+  & h2 { min-width: 0; }
+  & button { flex: none; }
+}
+.study-landscape {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 14rem;
+  height: 2rem;
+  margin-inline: auto;
+  background: var(--look-panorama) center / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 22% 78%, transparent);
+  pointer-events: none;
+}
+@media (prefers-reduced-transparency: reduce), print {
+  .study-landscape { display: none; }
+}
 
 /* The title and the picture share a line. The second line still has the
    entire width for the first topic when a phone is only 320px across. */

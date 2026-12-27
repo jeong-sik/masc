@@ -99,6 +99,8 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   quotas: { ko: '사용량 · 한도', en: 'Usage & Quotas' },
   tools: { ko: '도구', en: 'Tools' },
   sandboxes: { ko: '인프라', en: 'Infra' },
+  models: { ko: '모델 순서 · 계정', en: 'Model Orders & Accounts' },
+  'model-answers': { ko: '모델 답', en: 'Model Answers' },
   'account-profile': { ko: '내 계정', en: 'My Account' },
   'account-members': { ko: '접근 관리', en: 'Access Control' },
 } as const satisfies Record<string, BilingualCopy>)

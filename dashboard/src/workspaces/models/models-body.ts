@@ -1,10 +1,9 @@
 /** What the Models screen shows once it has the settings, and what it says when a part of them is not to be had. */
 
 import { useState, type ReactNode } from 'react'
-import { NAV_TRUNK_COPY, resolveCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { SettingsLink } from '../settings/settings-link'
 import { Accounts } from './accounts'
 import { Blocked } from './blocked'
 import { ConnectWindow } from './connect/connect-window'
@@ -23,7 +22,7 @@ import { Ways } from './undo-bar'
 import { say } from './words'
 
 export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<typeof useFocusKept>; readonly children?: ReactNode }) {
-  return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${resolveCopy(NAV_TRUNK_COPY.models)}</h1>${children}</header>`
+  return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${resolveCopy(NAV_SUBTAB_COPY.models)}</h1>${children}</header>`
 }
 
 function goTo(title: string) {
@@ -63,7 +62,6 @@ export function Body({ linkedJob, linkedAccount }: {
         <div className="mdl-leads">
           ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
           <${Jumps} />
-          ${mayChange && html`<${SettingsLink} page="answers" className="mdl-link" />`}
         </div>
       </div>
       <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>

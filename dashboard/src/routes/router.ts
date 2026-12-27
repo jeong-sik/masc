@@ -342,7 +342,10 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultPath: ROUTE.models,
     access: 'admin',
     defaultProvenance: 'SYNCED',
-    subtabs: [],
+    subtabs: [
+      { id: 'models', labelCopy: NAV_SUBTAB_COPY.models, path: ROUTE.models, access: 'admin', defaultProvenance: 'SYNCED' },
+      { id: 'answers', labelCopy: NAV_SUBTAB_COPY['model-answers'], path: ROUTE.modelAnswers, access: 'admin', defaultProvenance: 'SYNCED' },
+    ],
   },
   {
     id: 'settings',
@@ -554,6 +557,15 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
   return KEEPER_ENTITY_TABS.find((tab) => tab === value) ?? 'chat'
 }
 
+/** The settings page that stands under the Models menu. Its address under the settings opens it there. */
+const MODEL_ANSWERS = 'answers'
+
+function modelsRoute(screen: string | undefined, query: Record<string, string>): ResolvedRoute {
+  const { subtabs } = WORKSPACE_NAV_BY_ID.models
+  const { id, path, access, defaultProvenance = 'SYNCED' } = subtabs.find((tab) => tab.id === screen) ?? subtabs[0]!
+  return { path, workspace: 'models', subroute: id, query, access, defaultProvenance }
+}
+
 export function resolveRoute(rawInput: string): ResolvedRoute {
   const { pathname, query } = normalizeRawInput(rawInput)
   const segments = pathname.split('/').filter(Boolean)
@@ -665,20 +677,15 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     }
   }
 
-  if (head === 'models') {
-    return {
-      path: ROUTE.models,
-      workspace: 'models',
-      subroute: 'models',
-      query,
-      access: 'admin',
-      defaultProvenance: 'SYNCED',
-    }
-  }
+  if (head === 'models') return modelsRoute(segments[1]?.toLowerCase(), query)
 
   if (head === 'settings') {
     const sub = segments[1]?.toLowerCase() || 'runtime'
     const named = sub === 'runtime' ? query.section?.toLowerCase() : sub
+    if (named === MODEL_ANSWERS) {
+      const { section: _section, ...rest } = query
+      return modelsRoute(MODEL_ANSWERS, sub === 'runtime' ? rest : query)
+    }
     const memberPage = SETTINGS_MEMBER_PAGES.find((page) => page.subroute === named)
     if (memberPage) {
       const { section: _section, ...rest } = query

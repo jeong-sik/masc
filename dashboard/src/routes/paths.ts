@@ -28,6 +28,7 @@ export const ROUTE = {
   infraDisk: '/observability/disk',
   infraLogs: '/observability/logs',
   models: '/models',
+  modelAnswers: '/models/answers',
   settings: '/settings',
   settingsConnectors: '/settings/connectors',
   sharedStorage: '/settings/storage',

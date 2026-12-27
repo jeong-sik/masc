@@ -60,7 +60,7 @@ describe('screen titles', () => {
     for (const { id, title } of SETTINGS_PAGES) {
       act(() => navigate(`${ROUTE.settings}?section=${id}`))
       await waitFor(() => {
-        const heading = container.querySelector('[data-testid="settings-workspace"] h2')?.textContent?.trim()
+        const heading = container.querySelector('[data-testid="settings-workspace"] :is(h1, h2)[tabindex="-1"]')?.textContent?.trim()
         expect([id, heading, document.title]).toEqual([id, title.en, `${title.en} · MASC`])
       }, { timeout: 15_000 })
     }

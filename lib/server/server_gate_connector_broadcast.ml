@@ -1,18 +1,7 @@
 let announce connector_id =
-  match
+  Sse_announcement.send ~event:Gate_connector_changed_event.event_type (fun () ->
     Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
-      (Gate_connector_changed_event.json ~connector:connector_id ~ts_unix:(Time_compat.now ()))
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "site", Gate_connector_changed_event.event_type ]
-      ();
-    Log.Server.warn "gate connector: broadcast %s for %s failed: %s"
-      Gate_connector_changed_event.event_type
-      connector_id (Printexc.to_string exn)
+      (Gate_connector_changed_event.json ~connector:connector_id ~ts_unix:(Time_compat.now ())))
 ;;
 
 let install ~sw =

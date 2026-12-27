@@ -69,27 +69,7 @@ let write_heartbeat_snapshot
         ])
     in
     Keeper_types_support.append_keeper_metrics ctx.config meta_current.name snapshot;
-    (try
-       let json =
-         `Assoc
-           [ "type", `String "keeper_heartbeat"
-           ; "name", `String meta_current.name
-           ; "ts_unix", `Float now_ts
-           ]
-       in
-       Option.iter
-         (fun about ->
-           Sse.broadcast ~about json;
-           Sse.broadcast_presence ~about json)
-         (Keeper_event_topic.of_keeper_name meta_current.name)
-     with
-     | Eio.Cancel.Cancelled _ as e -> raise e
-     | exn ->
-       Otel_metric_store.inc_counter
-         Keeper_metrics.(to_string SseBroadcastFailures)
-         ~labels:[("keeper", meta_current.name)]
-         ();
-       Log.Keeper.error "heartbeat SSE broadcast failed: %s" (Printexc.to_string exn));
+    Keeper_heartbeat_broadcast.send ~keeper_name:meta_current.name ~ts_unix:now_ts [];
     (try
        Keeper_registry_tool_usage_persistence.flush ~base_path:ctx.config.base_path meta_current.name
      with

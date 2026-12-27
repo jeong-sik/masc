@@ -58,6 +58,7 @@ let broadcast_resolved_turn_complete
     | Some { cost_usd = Some cost; _ } -> `Float cost
     | Some { cost_usd = None; _ } | None -> `Null
   in
+  Sse_announcement.send ~event:sse_turn_complete ~keeper_name (fun () ->
   Keeper_event_topic.of_keeper_name keeper_name
   |> Option.iter (fun about ->
   Sse.broadcast ~about
@@ -82,7 +83,7 @@ let broadcast_resolved_turn_complete
       ; key_total_turns, `Int total_turns
       ; "usage_resolution", Keeper_usage_resolution.to_json usage_resolution
       ; key_ts_unix, `Float (Time_compat.now ())
-      ]))
+      ])))
 ;;
 
 let trajectory_duration_ms duration_ms =
@@ -639,7 +640,7 @@ let make_hooks
              ~keeper_name:meta.name ~trajectory_acc:(Some acc) ~turn
              response.content
          | None -> ());
-        (try
+        Sse_announcement.send ~event:sse_turn_observation ~keeper_name:meta.name (fun () ->
            (* Cache observability rides this per-request event:
               [cache_read_tokens] is usage-reported (cloud providers),
               [cache_n]/[prompt_n] are wire timings (llama-server, Ollama) —
@@ -685,26 +686,7 @@ let make_hooks
                  (key_total_turns, `Int meta.runtime.usage.total_turns);
                  (key_keeper_turn_id, `Int keeper_turn_id);
                  (key_ts_unix, `Float (Unix.gettimeofday ()));
-               ]))
-         with
-         | Eio.Cancel.Cancelled _ as e -> raise e
-         | exn ->
-             (* P2 silent-failure fix: turn-complete event was previously
-                dropped without trace.  Dashboard's per-turn marker would
-                go missing intermittently and operators had no signal that
-                the broadcast itself failed.  PR-C (#11075) added a
-                broadcast-failures counter on the SSE side, but it only
-                catches per-client failures inside broadcast_impl —
-                exceptions thrown from Sse.broadcast at the call boundary
-                bypass that counter.  Logging here makes the loss visible
-                at the producer site. *)
-             Otel_metric_store.inc_counter
-               Keeper_metrics.(to_string LifecycleCallbackFailures)
-               ~labels:[(label_keeper, meta.name); (label_callback, callback_label_after_turn_sse_broadcast)]
-               ();
-             Log.Keeper.warn ~keeper_name:meta.name
-               "turn=%d sse_turn_observation broadcast failed: %s"
-               turn (Printexc.to_string exn));
+               ])));
         tool_call_count_ref := 0;
         Agent_core.Hooks.Continue
       | Agent_core.Hooks.AfterRestoredTurn { turn; response; tool_source_map } ->

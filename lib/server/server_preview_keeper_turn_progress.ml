@@ -22,18 +22,18 @@ let start ~engine_name ~wall ~elapsed_s =
 let send t (activity : Keeper_turn_preview.activity) ~elapsed =
   t.unsent <- false;
   t.sent_at <- Some elapsed;
-  Option.iter
-    (fun about ->
-      Sse.broadcast_to ~about
-        Sse.Observers
-        (`Assoc
+  Sse_announcement.send ~event:changed_event ~keeper_name:t.engine_name (fun () ->
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
             [ "type", `String changed_event
             ; "name", `String t.engine_name
             ; "ts_unix", `Float (t.wall ())
             ; "activity", Keeper_turn_preview.activity_to_json activity
             ; "text_tail", `String t.text_tail
             ]))
-    (Keeper_event_topic.of_keeper_name t.engine_name)
+      (Keeper_event_topic.of_keeper_name t.engine_name))
 ;;
 
 let observe t (event : Runtime_claude_stream_event.stream_event) =

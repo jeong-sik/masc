@@ -1,16 +1,34 @@
-(** SSE broadcast helpers for keeper lifecycle events: Observer broadcasts
-    with an Otel_metric_store counter and a log line on failure. No registry
-    state touched. *)
+(** SSE broadcast helpers for keeper lifecycle events. No registry state
+    touched. *)
 
+let phase_changed_event = "keeper_phase_changed"
+let composite_changed_event = "keeper_composite_changed"
+
+let phase_changed ~name ~prev_phase ~new_phase ~event ~ts_unix =
+  Sse_announcement.send ~event:phase_changed_event ~keeper_name:name (fun () ->
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about
+          (`Assoc
+            [ "type", `String phase_changed_event
+            ; "name", `String name
+            ; "prev_phase", `String (Keeper_state_machine.phase_to_string prev_phase)
+            ; "new_phase", `String (Keeper_state_machine.phase_to_string new_phase)
+            ; "event", `String (Keeper_state_machine.event_to_string event)
+            ; "ts_unix", `Float ts_unix
+            ]))
+      (Keeper_event_topic.of_keeper_name name))
+;;
+
+(* Signal-only freshness tick: name + timestamp. The authoritative read
+   model is the per-keeper composite HTTP endpoint; consumers must
+   re-fetch [/api/v1/keepers/:name/composite]. See
+   docs/SYSTEM-EVENT-AND-SNAPSHOT-INVENTORY.md §Read Model Rules. *)
 let composite_changed ~name ~ts_unix =
-  (* Signal-only freshness tick: name + timestamp. The authoritative read
-     model is the per-keeper composite HTTP endpoint; consumers must
-     re-fetch [/api/v1/keepers/:name/composite]. See
-     docs/SYSTEM-EVENT-AND-SNAPSHOT-INVENTORY.md §Read Model Rules. *)
-  try
+  Sse_announcement.send ~event:composite_changed_event ~keeper_name:name (fun () ->
     let json =
       `Assoc
-        [ "type", `String "keeper_composite_changed"
+        [ "type", `String composite_changed_event
         ; "name", `String name
         ; "ts_unix", `Float ts_unix
         ]
@@ -19,29 +37,5 @@ let composite_changed ~name ~ts_unix =
       (fun about ->
         Sse.broadcast_to ~about Sse.Observers json;
         Sse.broadcast_presence ~about json)
-      (Keeper_event_topic.of_keeper_name name)
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    (* Sse counts a failure to deliver to one client; an exception out of the
-       broadcast itself is counted and logged here. *)
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string LifecycleDispatchRejections)
-      ~labels:[ "keeper", name; "event", "broadcast_composite_failed" ]
-      ();
-    Log.Keeper.warn
-      "registry: broadcast_composite_changed name=%s failed: %s"
-      name
-      (Printexc.to_string exn)
-;;
-
-let record_phase_failure ~name exn =
-  Otel_metric_store.inc_counter
-    Keeper_metrics.(to_string SseBroadcastFailures)
-    ~labels:[ "keeper", name; "site", "phase_changed" ]
-    ();
-  Log.Keeper.warn
-    "registry: keeper_phase_changed broadcast failed name=%s err=%s"
-    name
-    (Printexc.to_string exn)
+      (Keeper_event_topic.of_keeper_name name))
 ;;

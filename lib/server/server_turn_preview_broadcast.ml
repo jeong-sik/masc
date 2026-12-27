@@ -28,31 +28,19 @@ let observation ~base_path ~keeper_name =
 ;;
 
 let announce ~base_path ~keeper_name =
-  match
+  let event = Keeper_turn_preview_signal.changed_event in
+  Sse_announcement.send ~event ~keeper_name (fun () ->
     observation ~base_path ~keeper_name
     |> Option.iter (fun observation ->
       Keeper_event_topic.of_keeper_name keeper_name
       |> Option.iter (fun about ->
-      Sse.broadcast_to ~about Sse.Observers
-        (`Assoc
-           [ "type", `String Keeper_turn_preview_signal.changed_event
-           ; "name", `String keeper_name
-           ; "ts_unix", `Float (Time_compat.now ())
-           ; "observation", observation
-           ])))
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "keeper", keeper_name; "site", Keeper_turn_preview_signal.changed_event ]
-      ();
-    Log.Server.warn
-      "turn preview broadcast: %s name=%s failed: %s"
-      Keeper_turn_preview_signal.changed_event
-      keeper_name
-      (Printexc.to_string exn)
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
+             [ "type", `String event
+             ; "name", `String keeper_name
+             ; "ts_unix", `Float (Time_compat.now ())
+             ; "observation", observation
+             ]))))
 ;;
 
 let install ~sw ~clock =

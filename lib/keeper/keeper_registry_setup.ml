@@ -1322,7 +1322,6 @@ let set_last_correlation_id ~base_path name cid =
 ;;
 
 let broadcast_composite_changed = Keeper_registry_broadcast.composite_changed
-let record_phase_broadcast_failure = Keeper_registry_broadcast.record_phase_failure
 
 let owns_turn_observation observation_token obs =
   match observation_token with

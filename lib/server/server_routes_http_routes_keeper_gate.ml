@@ -157,10 +157,11 @@ let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
        | Ok None -> Error Another_mode_in_force
        | Error detail -> Error (Mode_not_saved detail))
   in
-  Sse.broadcast
-    ~about:Sse_about.Workspace
-    (`Assoc
-        [ "type", `String (lane_event lane)
+  let event = lane_event lane in
+  Sse_announcement.send ~event (fun () ->
+    Sse.broadcast ~about:Sse_about.Workspace
+      (`Assoc
+        [ "type", `String event
         ; "mode", `String (Keeper_gate_mode.to_string mode)
         ; ( "previous_mode"
           , match change.previous with
@@ -168,7 +169,7 @@ let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
             | None -> `Null )
         ; "actor", `String actor
         ; "changed_at", `String change.changed_at
-        ]);
+        ]));
   Ok (change, recover_after ~config ~actor change)
 ;;
 

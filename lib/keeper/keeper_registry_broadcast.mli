@@ -11,14 +11,17 @@
     the new state. See docs/SYSTEM-EVENT-AND-SNAPSHOT-INVENTORY.md
     §Read Model Rules.
 
-    Broadcast exceptions are caught, counted on the
-    [keeper_lifecycle_dispatch_rejections] Otel_metric_store counter (with
-    the [broadcast_composite_failed] event label), and logged at WARN.
+    A broadcast that raises is counted and logged ({!Sse_announcement.send}).
     [Eio.Cancel.Cancelled] propagates so cancellation semantics are
     preserved. *)
 val composite_changed : name:string -> ts_unix:float -> unit
 
-(** Account for a [keeper_phase_changed] SSE broadcast failure: bump the
-    [keeper_sse_broadcast_failures] Otel_metric_store counter (site label
-    [phase_changed]) and log the exception at WARN. *)
-val record_phase_failure : name:string -> exn -> unit
+(** Broadcast [keeper_phase_changed]: the Keeper went from [prev_phase] to
+    [new_phase] on [event]. It fails as {!composite_changed} does. *)
+val phase_changed :
+  name:string ->
+  prev_phase:Keeper_state_machine.phase ->
+  new_phase:Keeper_state_machine.phase ->
+  event:Keeper_state_machine.event ->
+  ts_unix:float ->
+  unit

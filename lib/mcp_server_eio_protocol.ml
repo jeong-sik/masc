@@ -148,9 +148,13 @@ let () =
     notify_subscribed_sessions_for_uri
 ;;
 
+let tools_list_changed_event = "notifications/tools/list_changed"
+
+(* A lane add-on instance calls this between the steps of its lifecycle. *)
 let broadcast_tools_list_changed () =
-  let notification = jsonrpc_notification "notifications/tools/list_changed" in
-  Sse.broadcast ~about:Sse_about.Workspace notification;
+  let notification = jsonrpc_notification tools_list_changed_event in
+  Sse_announcement.send_from_writer ~event:tools_list_changed_event (fun () ->
+    Sse.broadcast ~about:Sse_about.Workspace notification);
   (* 2026-07-28 clients receive this on a subscriptions/listen stream instead
      of the GET endpoint, and only if they asked for toolsListChanged. Both go
      out: the older revisions this server still speaks read the SSE broadcast. *)

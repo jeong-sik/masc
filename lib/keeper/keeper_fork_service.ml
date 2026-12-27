@@ -32,13 +32,11 @@ let wake keeper expected =
 (* The journal is operator-only. A notification carries no ticket,
    conversation, count or receipt. Readers reauthorize the actual read. *)
 let publish ~instance ~keeper =
-  try
+  let event = "keeper_forks_changed" in
+  Sse_announcement.send ~event ~keeper_name:keeper (fun () ->
     Sse.broadcast_to ~about:Sse_about.Operators (Sse.Instance_observers instance)
-      (`Assoc ["type",`String "keeper_forks_changed"; "name",`String keeper;
-               "ts_unix",`Float (Time_compat.now ())])
-  with
-  | Eio.Cancel.Cancelled _ as exn when Eio.Fiber.is_cancelled () -> raise exn
-  | _ -> Log.Keeper.warn ~keeper_name:keeper "fork observer notification failed"
+      (`Assoc ["type",`String event; "name",`String keeper;
+               "ts_unix",`Float (Time_compat.now ())]))
 ;;
 
 type no_claim = |

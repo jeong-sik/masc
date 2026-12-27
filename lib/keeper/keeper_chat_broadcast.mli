@@ -21,8 +21,8 @@
     one. Known sensitive patterns are stripped from its message text.
 
     Exceptions from [Sse.broadcast_to] are counted on the
-    [keeper_sse_broadcast_failures] counter (site [chat_appended]) and
-    logged at WARN. {!Eio.Cancel.Cancelled} propagates. *)
+    [keeper_sse_broadcast_failures] counter and logged at WARN.
+    {!Eio.Cancel.Cancelled} propagates. *)
 val chat_appended :
   keeper_name:string ->
   ?connector:string ->

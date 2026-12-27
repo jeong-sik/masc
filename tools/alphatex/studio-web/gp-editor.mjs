@@ -423,7 +423,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         return
       }
       const beats = isBeatRange(pos) && !event.shiftKey
-      const part = beats && { c: 'copyBeats', x: 'cutBeats', v: 'pasteBeats' }[key]
+      const part = beats && { c: 'copyBeats', x: 'cutBeats', v: 'pasteBeats', d: 'doubleBeats' }[key]
       if (part) {
         event.preventDefault()
         if (!event.repeat && entry.commit()) passage.command(part)

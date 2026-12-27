@@ -505,7 +505,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
     await checkPassages(page, app, dialog, pick, action, control, directory, size,
-      async () => importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), '.gp'))))
+      async () => importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), 'gp'))))
     await checkMixer(page, app, dialog, pick, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })

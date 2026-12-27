@@ -41,6 +41,11 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
     const { start, end } = beatSpan({ ...pos, anchor: isBeatRange(pos) ? pos.anchor : pos.bar, anchorBeat: pos.anchorBeat ?? pos.beat })
     try {
       switch (name) {
+        case 'doubleBeats': {
+          const clip = copyBeats(archive.current, start, end)
+          apply(pasteBeats(clip, start), { bar: start.bar, beat: start.beat, note: 0 })
+          break
+        }
         case 'copyBeats':
         case 'cutBeats': {
           const clip = copyBeats(archive.current, start, end)
@@ -84,6 +89,7 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
         <button data-gp-action="chooseBeats">박 선택</button>
         <button data-gp-action="copyBeats">복사</button>
         <button data-gp-action="cutBeats">잘라내기</button>
+        <button data-gp-action="doubleBeats">선택 앞에 복제</button>
         <p>위의 ‘박 선택’ 모드에서 한 성부를 드래그하거나 Shift와 ← →로 고릅니다. 오려 낸 자리에는 쉼표가 남습니다.</p>
       </fieldset>
       <fieldset>
@@ -128,7 +134,7 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
       if (!exists(anchor, anchorBeat) || !exists(bar, beat)) return fail(new Error('이 성부에 있는 마디와 박 번호를 입력하세요.'))
       mode('beats', { anchor, anchorBeat, bar, beat, note: 0 })
     }
-    for (const name of ['copyBeats', 'cutBeats']) button(name).onclick = () => command(name)
+    for (const name of ['copyBeats', 'cutBeats', 'doubleBeats']) button(name).onclick = () => command(name)
     const paste = button('pasteBeats')
     paste.disabled = !hasCopy()
     paste.textContent = hasCopy() ? clipboard.beats.length + '개 박 붙여넣기' : '먼저 박을 복사하세요'

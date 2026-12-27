@@ -6,7 +6,7 @@ import { refuse } from '../expression.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Stays } from './choices.ts'
 import { type Drafted, draft } from './draft.ts'
-import type { Json, Tokens } from './dtcg.ts'
+import type { Json, Token, Tokens } from './dtcg.ts'
 import { calledIn, type Held, linesOfTokens, type Naming } from './lines-of-tokens.ts'
 import { grewBefore, type Ours } from './ours.ts'
 import { type Leave, type Part, partsOf, pathOf } from './parts.ts'
@@ -26,7 +26,7 @@ export interface Tree {
   readonly about: string | undefined
 }
 
-export interface Settled { readonly read: Foundation; readonly told: readonly Told[] }
+export interface Settled { readonly read: Foundation; readonly told: readonly Told[]; /** Those that have a line. */ readonly taken: readonly Token[] }
 
 export async function fromTree({ day, night, ours, nameOf, ruled, renamed, about }: Tree, name: string, browser: Browser): Promise<Settled> {
   const stay: Stays[] = [], leave: Leave = (what, why) => { stay.push({ what, sort: undefined, why }) }, light = partsOf(day, leave), dark = night && partsOf(night, leave)
@@ -38,6 +38,7 @@ export async function fromTree({ day, night, ours, nameOf, ruled, renamed, about
   // In CSS a full stop and a hyphen are the same.
   const isCalled = (is: string, rule = is) => cssName(rule) === cssName(is)
   return {
+    taken: kept.map(({ part }) => part.token),
     read: drafted.read,
     told: [
       ...tellAll(ours ? [] : kept.flatMap(({ line, part }) => (isCalled(line.name, ruled(part)) ? [] : [`${calledIn(part)} is ${line.name}`])), 'approximated', renamed),

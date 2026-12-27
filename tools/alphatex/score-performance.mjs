@@ -246,6 +246,48 @@ function concertKeys(score, bars, sounds) {
   return events
 }
 
+// A repeated section can begin between two program changes. Restore the
+// program and bank that were active at that written downbeat. An explicit
+// change on the downbeat itself must remain last at the same tick.
+function returnToSound(played, score, kinds) {
+  const jumps = played.bars.filter((bar, i, bars) => i && bar.index !== bars[i - 1].index + 1)
+  if (!jumps.length) return
+  for (const track of score.tracks) {
+    if (track.staves.some(s => s.isPercussion)) continue
+    const changes = []
+    for (const bar of track.staves[0].bars) {
+      for (const beat of bar.voices[0]?.beats ?? []) {
+        for (const event of beat.automations) {
+          if (event.type === kinds.Instrument || event.type === kinds.Bank)
+            changes.push({ bar: bar.index, offset: cueOffset(beat, event), kind: event.type, value: event.value })
+        }
+      }
+    }
+    if (!changes.some(c => c.bar || c.offset > 0)) continue
+    const { program, bank, primaryChannel: channel } = track.playbackInfo
+    const { controls } = played.tracks[track.index]
+    const ordered = changes.sort((a, b) => a.bar - b.bar || a.offset - b.offset)
+    const before = new Map()
+    let cursor = 0, currentProgram = program, currentBank = bank
+    for (const bar of score.masterBars) {
+      before.set(bar.index, { program: currentProgram, bank: currentBank })
+      while (cursor < ordered.length && ordered[cursor].bar === bar.index) {
+        const event = ordered[cursor++]
+        if (event.kind === kinds.Instrument) currentProgram = event.value
+        else currentBank = event.value
+      }
+    }
+    const restored = []
+    for (const { tick, index } of jumps) {
+      const start = before.get(index)
+      restored.push({ tick, channel, type: type.control, data: [0, start.bank >> 7] },
+        { tick, channel, type: type.control, data: [32, start.bank & 127] },
+        { tick, channel, type: type.program, data: [start.program] })
+    }
+    played.tracks[track.index].controls = restored.concat(controls)
+  }
+}
+
 function automate(played, score, mix) {
   const tempos = tempoPoints(score)
   const ramps = tempos.some(p => p.linear)
@@ -276,6 +318,7 @@ export function scorePerformance(alphaTab, { score, settings }, {
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
   const played = performance(alphaTab, score, settings, !!onTabAttack)
+  returnToSound(played, score, alphaTab.model.AutomationType)
   automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])

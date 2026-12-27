@@ -58,6 +58,18 @@ it('reopens changes at their written positions and applies them on each visit, i
   }
 })
 
+it('restores the previous program when the second pass starts partway through a sound', () => {
+  const a = editor()
+  a.edit(setMeasure({ ...at, bar: 1 }, { start: true }))
+  a.edit(setMeasure({ ...at, bar: 2 }, { times: 2 }))
+  a.edit(editSound(0, null, { bar: 0, position: 0.5, value: 30 }))
+  a.edit(editSound(0, null, { bar: 1, position: 0.5, value: 41 }))
+  const result = reopen(a).performance()
+  const changes = programs(events(result.bytes))
+  expect(result.bars.filter(bar => bar.index === 1).map(bar =>
+    changes.findLast(([tick]) => tick <= bar.tick)?.[1])).toEqual([30, 30])
+})
+
 it('honors progressive tempo without changing the time signature or copying stale values into the next pass', () => {
   const a = editor()
   a.edit(setAutomation(at, 'Tempo', 0, 80, true, '2'))

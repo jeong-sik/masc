@@ -188,7 +188,10 @@ export function routeResponse(url, init, instance) {
     case '/api/v1/auth/sessions':
       return Response.json({ recorded_since_ms: now - hourMs, sessions: [session] })
     case '/api/v1/auth/members':
-      return Response.json({ members: [{ ...person, held: [], status: 'active' }] })
+      return Response.json({ recorded_since_ms: now - hourMs, members: [{
+        ...person, held: [], status: 'active', joined_at_ms: now - hourMs,
+        joined_through: { kind: 'invitation', invite_id: 'example-invite' }, let_in_by: null, last_used_at_ms: now,
+      }] })
     case '/api/v1/auth/pats':
       return Response.json({ recorded_since_ms: now - hourMs, pats: [{
         pat_id: 'example-pat', name: 'preview', scope: { runtimes: 'all', channels: ['direct'], allowed_effects: ['read_state'] },
@@ -197,15 +200,16 @@ export function routeResponse(url, init, instance) {
     case '/api/v1/auth/credentials':
       return Response.json({
         recorded_since_ms: now - hourMs, people: [person], sessions: [{ ...session, user_id: person.user_id }],
-        pats: [], service_credentials: [], player_credentials: [],
+        pats: [], service_credentials: [], player_credentials: [], slack_guests: [],
       })
     case '/api/v1/auth/invites':
       return Response.json({ invites: [{
-        invite_id: 'example-invite', role: 'member', issuer: { kind: 'local_operator' }, expires_at_ms: now + hourMs, status: 'open',
+        invite_id: 'example-invite', role: 'member', permission_set: null, issuer: { kind: 'local_operator' }, expires_at_ms: now + hourMs, status: 'open',
       }] })
     case '/api/v1/auth/allowlist':
       return Response.json({ registrations: [{
-        registration_id: 'example-registration', identity: { provider: 'github', user_id: 42 }, registrar: person.user_id, status: 'open',
+        registration_id: 'example-registration', identity: { provider: 'github', user_id: 42 }, permission_set: null,
+        registrar: person.user_id, status: 'open',
       }] })
     case '/api/v1/auth/slack-links': return Response.json({ slack_links: [], connect: true })
     case '/api/v1/auth/changes':

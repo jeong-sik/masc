@@ -194,10 +194,10 @@ function PermissionSetForm({
         </strong>
         <div className="ap-acct-actions">
           <button type="button" className="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
-            프리셋: 읽기만
+            읽기만으로 채우기
           </button>
           <button type="button" className="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
-            프리셋: 구성원 기본
+            구성원 기본으로 채우기
           </button>
         </div>
       </div>

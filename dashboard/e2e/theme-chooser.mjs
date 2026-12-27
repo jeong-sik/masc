@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { COLOR_THEMES, PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
+import { raw, themes } from '../design-system/tokens/source.ts'
+import { COLOR_THEMES, PICTURE_THEMES, THEME_PRESETS, THEMES, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { waitForColours } from './theme-inspection.mjs'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
@@ -104,27 +105,60 @@ export async function checkNarrowChooser(page, capture) {
   await dialog.waitFor({ state: 'detached' })
 }
 
+async function readCard(page, card) {
+  // The choice under the pointer disappears on selection. Move away
+  // from the card under it before comparing its resting colour.
+  await page.locator('.dl-trigger').hover()
+  await waitForColours(page.locator('.ap-topbar'))
+  await waitForColours(card)
+  return card.evaluate(el => {
+    if (el.matches(':hover')) throw new Error('The saved card is still hovered')
+    const root = document.documentElement
+    const style = getComputedStyle(el)
+    const illustrated = [style, getComputedStyle(document.querySelector('.ap-stage'), '::before'),
+      getComputedStyle(document.querySelector('.ap-topbar-left'), '::after')].some(surface =>
+      surface.display !== 'none' && surface.backgroundImage && surface.backgroundImage !== 'none')
+    return {
+      preset: root.dataset.themePreset, picture: root.dataset.dashboardLook ?? null, illustrated,
+      text: style.color, panel: style.backgroundColor,
+      header: getComputedStyle(document.querySelector('.ap-topbar')).backgroundColor,
+    }
+  })
+}
+
+// Compare the rendered colours to the design source. Reading the page's
+// own CSS variables as the reference would also accept a stale palette.
+async function checkUnillustrated(page, current, tokens) {
+  const text = tokens.find(t => t.name === 'fg-1').value
+  const panel = tokens.find(t => t.name === 'bg-1').value
+  const reference = await page.evaluate(({ text, panel }) => {
+    const probe = document.createElement('span')
+    probe.style.color = text
+    probe.style.backgroundColor = panel
+    document.body.append(probe)
+    try {
+      const style = getComputedStyle(probe)
+      return { text: style.color, panel: style.backgroundColor }
+    } finally { probe.remove() }
+  }, { text, panel })
+  assert.equal(current.picture, null)
+  assert.equal(current.illustrated, false)
+  assert.equal(current.text, reference.text)
+  assert.equal(current.panel, reference.panel)
+  assert.equal(current.header, reference.panel)
+}
+
+export async function checkDefaultCard(page) {
+  const current = await readCard(page, page.getByTestId('lanes-spotlight-card-dawn'))
+  assert.equal(current.preset, 'dark')
+  await checkUnillustrated(page, current, raw)
+  return current
+}
+
 // A theme query would save the selection again on every load. Read the
 // rendered card as well as the picker's own choice on an unqualified URL.
-export async function checkSavedThemes(page, choose, card) {
+export async function checkSavedThemes(page, choose, card, captureContrast) {
   const dialog = page.locator('[role=dialog].dl-gallery')
-  const read = async () => {
-    // The choice under the pointer disappears on selection. Move away
-    // from the card under it before comparing its resting colour.
-    await page.locator('.dl-trigger').hover()
-    await waitForColours(card)
-    return card.evaluate(el => {
-      if (el.matches(':hover')) throw new Error('The saved card is still hovered')
-      const root = document.documentElement
-      const style = getComputedStyle(el)
-      return {
-        preset: root.dataset.themePreset,
-        picture: root.dataset.dashboardLook ?? null,
-        text: style.color, panel: style.backgroundColor,
-        header: getComputedStyle(document.querySelector('.ap-topbar')).backgroundColor,
-      }
-    })
-  }
   const results = []
   for (const id of THEME_PRESETS) {
     await choose(id)
@@ -134,13 +168,13 @@ export async function checkSavedThemes(page, choose, card) {
         await page.locator('html[data-theme-preset="' + colorScheme + '"]').waitFor()
       }
     }
-    const before = await read()
+    const before = await readCard(page, card)
     assert.equal(before.preset, id === 'system' ? 'light' : id)
     assert.equal(before.picture, isPictureTheme(id) ? id : null)
     assert(!new URL(page.url()).searchParams.has('theme'))
     await page.reload()
     await card.waitFor()
-    const restored = await read()
+    const restored = await readCard(page, card)
     assert.deepEqual(restored, before, 'Restore the same painted surfaces after choosing ' + id)
     await page.locator('.dl-trigger').click()
     await checkFocus(dialog, id)
@@ -151,22 +185,29 @@ export async function checkSavedThemes(page, choose, card) {
   }
   // Read an existing choice on a fresh document with just the system
   // contrast changed. Its stored preset must survive both reloads.
-  const saved = results.findLast(row => row.picture)
-  assert(saved)
-  const { id, ...paint } = saved
-  if (id !== results.at(-1).id) await choose(id)
-  for (const contrast of ['more', 'no-preference']) {
-    await page.emulateMedia({ contrast })
-    await page.reload()
-    await card.waitFor()
-    const current = await read()
-    const high = contrast === 'more'
-    assert.equal(await page.evaluate(() => matchMedia('(prefers-contrast: more)').matches), high)
-    assert.equal(current.preset, saved.preset)
-    assert.equal(current.picture, high ? null : saved.picture)
-    if (!high) assert.deepEqual(current, paint)
+  for (const mode of ['dark', 'light']) {
+    const theme = themes.find(entry => entry.id === 'high-contrast-' + mode)
+    assert(theme)
+    const saved = results.findLast(row => row.picture && THEMES[row.id].scheme === theme.mode)
+    assert(saved)
+    const { id, ...paint } = saved
+    assert(paint.illustrated, 'Expect the selected picture before enabling high contrast')
+    await choose(id)
+    for (const contrast of ['more', 'no-preference']) {
+      await page.emulateMedia({ contrast })
+      await page.reload()
+      await card.waitFor()
+      const current = await readCard(page, card)
+      const high = contrast === 'more'
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-contrast: more)').matches), high)
+      assert.equal(current.preset, saved.preset)
+      if (high) {
+        await checkUnillustrated(page, current, theme.tokens)
+        await captureContrast(mode)
+      } else assert.deepEqual(current, paint)
+    }
+    console.info('Only system contrast changed across both reloads', theme.mode, id)
   }
-  console.info('Only system contrast changed across both reloads', id)
   return results
 }
 

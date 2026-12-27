@@ -48,7 +48,7 @@ test('a family that Google Fonts does not serve comes from its maker, is worn by
   const { cuts } = await fonts.wear({ stack: STACK, weight: 700, italic: false, letters: [...LETTERS].join('') }, LETTERS, [])
   assert.deepEqual(cuts.map(c => c.family), ['Pretendard Variable'])
   const { values } = decided('foundation a\ntype\n  text.face = "Pretendard Variable", "Pretendard", sans-serif')
-  const { files, lost } = await fontsOf(`<style data-from="fonts">${face(cuts[0]!, cuts[0]!.data)}</style>`, 'page.html', values, fonts)
+  const { files, lost } = await fontsOf([`<style data-from="fonts">${face(cuts[0]!, cuts[0]!.data)}</style>`], 'page.html', values, fonts)
   assert.deepEqual(lost, [])
   const [whole, licence] = files.map(([, data]) => data)
   assert.equal(whole?.toString('latin1', 0, 4), 'wOF2')

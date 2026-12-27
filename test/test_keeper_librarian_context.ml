@@ -445,7 +445,7 @@ let test_exact_source_retraction_preserves_and_reconsiders () =
    with
    | Error
        (Context.Retract_snapshot_conflict
-          { observed_snapshot_sha256 = Some observed; _ }) ->
+          { observed_snapshot_sha256 = observed; _ }) ->
      check string "context conflict reports the locked snapshot hash"
        second_snapshot_sha256 observed
    | Error _ | Ok _ -> fail "wrong context hash did not fail closed");

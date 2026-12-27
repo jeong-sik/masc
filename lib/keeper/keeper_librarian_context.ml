@@ -4,16 +4,12 @@ type pocket = { id : string; merge_contexts : string list; sources : string list
 type snapshot = { generation : string; revision : int; execution_basis : string option; sources : source list; pockets : pocket list }
 type version = string * int
 type retract_sources_error =
-  | Retract_sources_empty
-  | Retract_source_reference_empty of { index : int }
-  | Retract_source_reference_duplicate of string
   | Retract_snapshot_not_found
-  | Retract_snapshot_sha256_invalid
   | Retract_snapshot_conflict of
       { expected_version : version
-      ; observed_version : version option
+      ; observed_version : version
       ; expected_snapshot_sha256 : string
-      ; observed_snapshot_sha256 : string option
+      ; observed_snapshot_sha256 : string
       }
   | Retract_source_not_found of string
   | Retract_sources_persistence_failed of string
@@ -302,95 +298,77 @@ let retract_sources
       ~expected_snapshot_sha256
       ~source_references
   =
-  let rec validate index seen = function
-    | [] -> Ok seen
-    | reference :: rest ->
-      if String.equal reference "" || not (String.equal reference (String.trim reference))
-      then Error (Retract_source_reference_empty { index })
-      else if Set_util.StringSet.mem reference seen
-      then Error (Retract_source_reference_duplicate reference)
-      else
-        validate
-          (index + 1)
-          (Set_util.StringSet.add reference seen)
-          rest
-  in
-  if not (String_util.is_lowercase_sha256_hex expected_snapshot_sha256)
-  then Error Retract_snapshot_sha256_invalid
-  else match source_references with
-  | [] -> Error Retract_sources_empty
-  | _ :: _ ->
-    let* removed = validate 0 Set_util.StringSet.empty source_references in
-    let file = path ~keepers_dir ~keeper_id in
-    File_lock_eio.with_lock file (fun () ->
-      let* current =
-        load_with_snapshot_sha256 file
-        |> Result.map_error (fun detail ->
-             Retract_sources_persistence_failed (describe_error detail))
+  let removed = Set_util.StringSet.of_list source_references in
+  let file = path ~keepers_dir ~keeper_id in
+  File_lock_eio.with_lock file (fun () ->
+    let* current =
+      load_with_snapshot_sha256 file
+      |> Result.map_error (fun detail ->
+           Retract_sources_persistence_failed (describe_error detail))
+    in
+    match current with
+    | None -> Error Retract_snapshot_not_found
+    | Some (snapshot, observed_snapshot_sha256)
+      when
+        version snapshot <> expected_version
+        || not
+             (String.equal
+                observed_snapshot_sha256
+                expected_snapshot_sha256) ->
+      Error
+        (Retract_snapshot_conflict
+           { expected_version
+           ; observed_version = version snapshot
+           ; expected_snapshot_sha256
+           ; observed_snapshot_sha256
+           })
+    | Some (snapshot, _) ->
+      let* () =
+        match
+          List.find_opt
+            (fun reference ->
+               not
+                 (List.exists
+                    (fun (source : source) ->
+                       String.equal source.reference reference)
+                    snapshot.sources))
+            source_references
+        with
+        | None -> Ok ()
+        | Some reference -> Error (Retract_source_not_found reference)
       in
-      match current with
-      | None -> Error Retract_snapshot_not_found
-      | Some (snapshot, observed_snapshot_sha256)
-        when
-          version snapshot <> expected_version
-          || not
-               (String.equal
-                  observed_snapshot_sha256
-                  expected_snapshot_sha256) ->
-        Error
-          (Retract_snapshot_conflict
-             { expected_version
-             ; observed_version = Some (version snapshot)
-             ; expected_snapshot_sha256
-             ; observed_snapshot_sha256 = Some observed_snapshot_sha256
-             })
-      | Some (snapshot, _) ->
-        let* () =
-          match
-            List.find_opt
-              (fun reference ->
-                 not
-                   (List.exists
-                      (fun (source : source) ->
-                         String.equal source.reference reference)
-                      snapshot.sources))
-              source_references
-          with
-          | None -> Ok ()
-          | Some reference -> Error (Retract_source_not_found reference)
-        in
-        let sources =
-          List.filter
-            (fun (source : source) ->
-               not (Set_util.StringSet.mem source.reference removed))
-            snapshot.sources
-        in
-        let pockets =
-          retain_untouched_pockets
-            ~excluded_ids:[]
-            ~same_progress:true
-            ~retain_reference:(fun reference ->
-              not (Set_util.StringSet.mem reference removed))
-            snapshot.pockets
-        in
-        let* pockets =
-          validate_partition ~sources pockets
-          |> Result.map_error (fun detail ->
-               Retract_sources_persistence_failed detail)
-        in
-        let next =
-          { snapshot with
-            revision = snapshot.revision + 1
-          ; sources
-          ; pockets
-          }
-        in
-        let* () =
-          Fs_compat.save_file_atomic file (snapshot_bytes next)
-          |> Result.map_error (fun detail ->
-               Retract_sources_persistence_failed detail)
-        in
-        Ok next)
+      let sources =
+        List.filter
+          (fun (source : source) ->
+             not (Set_util.StringSet.mem source.reference removed))
+          snapshot.sources
+      in
+      let pockets =
+        retain_untouched_pockets
+          ~excluded_ids:[]
+          ~same_progress:true
+          ~retain_reference:(fun reference ->
+            not (Set_util.StringSet.mem reference removed))
+          snapshot.pockets
+      in
+      let* pockets =
+        validate_partition ~sources pockets
+        |> Result.map_error (fun detail ->
+             Retract_sources_persistence_failed detail)
+      in
+      let next =
+        { snapshot with
+          revision = snapshot.revision + 1
+        ; sources
+        ; pockets
+        }
+      in
+      let* () =
+        Fs_compat.save_file_atomic file (snapshot_bytes next)
+        |> Result.map_error (fun detail ->
+             Retract_sources_persistence_failed detail)
+      in
+      Ok next)
 
 let render (input : input) =
   match input.previous with

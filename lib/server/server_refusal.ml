@@ -169,11 +169,7 @@ module Code = struct
   [@@deriving enumerate]
 
   type memory_cleanup =
-    | Duplicate_source_reference
-    | Empty_source_references
-    | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
-    | Invalid_source_reference
     | Memory_claim_rests_on_fact
     | Memory_fact_not_current
     | Memory_unwritable
@@ -501,11 +497,7 @@ module Code = struct
     | Status_conflict -> "status_conflict"
 
   let memory_cleanup_to_string = function
-    | Duplicate_source_reference -> "duplicate_source_reference"
-    | Empty_source_references -> "empty_source_references"
-    | Invalid_expected_snapshot_sha256 -> "invalid_expected_snapshot_sha256"
     | Invalid_keeper_name -> "invalid_keeper_name"
-    | Invalid_source_reference -> "invalid_source_reference"
     | Memory_claim_rests_on_fact -> "memory_claim_rests_on_fact"
     | Memory_fact_not_current -> "memory_fact_not_current"
     | Memory_unwritable -> "memory_unwritable"
@@ -812,11 +804,7 @@ module Code = struct
     | Queue_unavailable -> `Service_unavailable
 
   let memory_cleanup_default_status : memory_cleanup -> Httpun.Status.t = function
-    | Duplicate_source_reference
-    | Empty_source_references
-    | Invalid_expected_snapshot_sha256
-    | Invalid_keeper_name
-    | Invalid_source_reference -> `Bad_request
+    | Invalid_keeper_name -> `Bad_request
     | Working_context_not_found -> `Not_found
     | Memory_claim_rests_on_fact
     | Memory_fact_not_current

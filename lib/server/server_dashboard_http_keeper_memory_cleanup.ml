@@ -596,26 +596,10 @@ let handle_working_context state ~actor request reqd keeper_name body =
                  , `String "unavailable_after_publish_failure" )
                ; "recall_projection_error", `String publish_error
                ]))
-     | Error Context.Retract_sources_empty ->
-       respond_error request reqd ~status:`Bad_request
-         ~code:Server_refusal.Code.(Memory_cleanup Empty_source_references)
-         "source_references must be non-empty"
-     | Error (Context.Retract_source_reference_empty { index }) ->
-       respond_error request reqd ~status:`Bad_request
-         ~code:Server_refusal.Code.(Memory_cleanup Invalid_source_reference)
-         (Printf.sprintf "source_references[%d] is empty or untrimmed" index)
-     | Error (Context.Retract_source_reference_duplicate reference) ->
-       respond_error request reqd ~status:`Bad_request
-         ~code:Server_refusal.Code.(Memory_cleanup Duplicate_source_reference)
-         ("duplicate source reference: " ^ reference)
      | Error Context.Retract_snapshot_not_found ->
        respond_error request reqd ~status:`Not_found
          ~code:Server_refusal.Code.(Memory_cleanup Working_context_not_found)
          "working context snapshot not found"
-     | Error Context.Retract_snapshot_sha256_invalid ->
-       respond_error request reqd ~status:`Bad_request
-         ~code:Server_refusal.Code.(Memory_cleanup Invalid_expected_snapshot_sha256)
-         "expected_snapshot_sha256 is invalid"
      | Error
          (Context.Retract_snapshot_conflict
             { expected_version
@@ -624,11 +608,7 @@ let handle_working_context state ~actor request reqd keeper_name body =
             ; observed_snapshot_sha256
             }) ->
        let expected_generation, expected_revision = expected_version in
-       let observed_generation, observed_revision =
-         match observed_version with
-         | None -> `Null, `Null
-         | Some (generation, revision) -> `String generation, `Int revision
-       in
+       let observed_generation, observed_revision = observed_version in
        Server_no_store.json
          request
          reqd
@@ -639,12 +619,9 @@ let handle_working_context state ~actor request reqd keeper_name body =
             ; "expected_generation", `String expected_generation
             ; "expected_revision", `Int expected_revision
             ; "expected_snapshot_sha256", `String expected_snapshot_sha256
-            ; "observed_generation", observed_generation
-            ; "observed_revision", observed_revision
-            ; ( "observed_snapshot_sha256"
-              , match observed_snapshot_sha256 with
-                | None -> `Null
-                | Some value -> `String value )
+            ; "observed_generation", `String observed_generation
+            ; "observed_revision", `Int observed_revision
+            ; "observed_snapshot_sha256", `String observed_snapshot_sha256
             ])
      | Error (Context.Retract_source_not_found reference) ->
        respond_error request reqd ~status:`Conflict

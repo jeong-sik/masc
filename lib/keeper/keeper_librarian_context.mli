@@ -5,16 +5,12 @@ type pocket = { id : string; merge_contexts : string list; sources : string list
 type snapshot = { generation : string; revision : int; execution_basis : string option; sources : source list; pockets : pocket list }
 type version = string * int
 type retract_sources_error =
-  | Retract_sources_empty
-  | Retract_source_reference_empty of { index : int }
-  | Retract_source_reference_duplicate of string
   | Retract_snapshot_not_found
-  | Retract_snapshot_sha256_invalid
   | Retract_snapshot_conflict of
       { expected_version : version
-      ; observed_version : version option
+      ; observed_version : version
       ; expected_snapshot_sha256 : string
-      ; observed_snapshot_sha256 : string option
+      ; observed_snapshot_sha256 : string
       }
   | Retract_source_not_found of string
   | Retract_sources_persistence_failed of string
@@ -93,7 +89,7 @@ val settle_empty_if :
 val retract_sources : keepers_dir:string -> keeper_id:string -> expected_version:version ->
   expected_snapshot_sha256:string ->
   source_references:string list -> (snapshot, retract_sources_error) result
-(** Remove a non-empty set of exact source references under the working-context
+(** Remove the sources of these exact references under the working-context
     file lock and generation+revision+exact-byte SHA-256 CAS. Every reference
     must exist or the snapshot is unchanged. Pockets untouched by the removed
     references are preserved; a pocket that loses some sources becomes

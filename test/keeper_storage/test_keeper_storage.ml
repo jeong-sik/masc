@@ -275,7 +275,67 @@ let test_transfer ~base_path ~root ~path =
     (Sys.file_exists (Filename.concat root "keeper-exchange"))
 ;;
 
-let test_concurrent ~base_path ~root:_ ~path =
+let recovery_lock_path registry =
+  let stat = Unix.stat registry in
+  Filename.concat Filename.dir_sep
+    (Printf.sprintf "keeper-exchange-recovery:%d:%d" stat.st_dev stat.st_ino)
+;;
+
+(* Pause the first recovery record between exclusive creation and writing
+   its contents. A second writer must not inspect that empty record. *)
+let overlap_publications ~fs ~registry first second =
+  let lock_path = recovery_lock_path registry in
+  let started, signal = Eio.Promise.create () in
+  let resume, release = Eio.Promise.create () in
+  let writing name =
+    if not (Eio.Promise.is_resolved started)
+       && Option.is_some (Uuidm.of_string (Filename.basename name))
+    then (
+      Eio.Promise.resolve signal ();
+      Eio.Promise.await resume)
+  in
+  Fun.protect ~finally:(fun () -> Fs_compat.set_fs fs) @@ fun () ->
+  Fs_compat.set_fs (Backend_store_fixture.observe_fs ~writing fs);
+  Eio.Switch.run @@ fun sw ->
+  let left = Eio.Fiber.fork_promise ~sw first in
+  let right =
+    Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) @@ fun () ->
+    Eio.Fiber.first
+      (fun () -> Eio.Promise.await started)
+      (fun () ->
+        ignore (transferred (Eio.Promise.await_exn left));
+        Alcotest.fail "first writer never opened a recovery record");
+    let right = Eio.Fiber.fork_promise ~sw second in
+    while not (Eio.Promise.is_resolved right)
+          && File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
+      Eio.Fiber.yield ()
+    done;
+    right
+  in
+  ignore (transferred (Eio.Promise.await_exn left));
+  ignore (transferred (Eio.Promise.await_exn right))
+;;
+
+let check_recovery ~fs path =
+  Eio.Switch.run @@ fun sw ->
+  Eio.Path.with_open_dir Eio.Path.(fs / path) @@ fun registry_root ->
+  let registry = match Recovery.open_registry ~sw ~fs ~registry_root with
+    | Ok registry -> registry
+    | Error _ -> Alcotest.fail "could not reopen storage recovery"
+  in
+  let check recovery =
+    List.iter (fun area ->
+      match Recovery.record_names recovery ~area with
+      | Ok names -> Alcotest.(check (list string)) "no recovery residue" [] names
+      | Error _ -> Alcotest.fail "could not inspect the exchange records")
+      Recovery.[Active; Owned; Forensic]
+  in
+  match Recovery.with_lane ~registry ~owner:"exchange" check with
+  | Ok (Lane_released ()) -> ()
+  | Ok (Lane_release_failed _) | Error _ -> Alcotest.fail "could not settle storage recovery"
+;;
+
+let test_concurrent fs ~base_path ~root ~path =
   let a = grant "alpha" Read_write and b = grant "beta" Read_write in
   ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a; b]);
   let writer g = share ~base_path ~directory:[] g in
@@ -288,7 +348,12 @@ let test_concurrent ~base_path ~root:_ ~path =
   in
   Unix.mkdir (Filename.concat path "nested") 0o700;
   let nested = share ~base_path ~directory:["nested"] b in
-  both (put first "track" "top") (put nested "track" "nested");
+  let registry = Filename.concat root Storage.registry_dirname in
+  overlap_publications ~fs ~registry (put first "track" "top") (put nested "track" "nested");
+  let receive which = transferred (Exchange.receive which ~name:"track" ~max_bytes:64) in
+  Alcotest.(check string) "top-level payload" "top" (receive first);
+  Alcotest.(check string) "nested payload" "nested" (receive nested);
+  check_recovery ~fs registry;
   both (put first "left" "first") (put second "right" "second");
   both (put first "same" "same") (put second "same" "same");
   let name = "competing" in
@@ -343,16 +408,8 @@ let test_hidden_stage ~base_path ~root:_ ~path =
     [stage; String.uppercase_ascii stage]
 ;;
 
-let test_moving_parent ~base_path ~root:_ ~path =
-  let writer = grant "writer" Read_write in
-  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
-  let sub = Filename.concat path "sub" in
-  Unix.mkdir sub 0o700;
-  let folder = share ~base_path ~directory:["sub"] writer in
+let check_moving_parent ~base_path ~sub ~lock_path folder =
   let send () = Exchange.send folder ~name:"take" ~content:"new" in
-  let st = Unix.stat sub in
-  let lock_path = Filename.concat Filename.dir_sep
-      (Printf.sprintf "keeper-storage:%d:%d" st.st_dev st.st_ino) in
   let move outside = Unix.rename sub outside; Unix.mkdir sub 0o700 in
   Eio.Switch.run @@ fun sw ->
   let outside = Filename.concat base_path "moved" in
@@ -365,7 +422,8 @@ let test_moving_parent ~base_path ~root:_ ~path =
     move outside;
     pending
   in
-  Alcotest.(check bool) "refuse the stale parent" true (Result.is_error (Eio.Promise.await_exn pending));
+  Alcotest.(check bool) "refuse the stale parent" true
+    (Eio.Promise.await_exn pending = Error Exchange.Unavailable);
   List.iter (fun dir ->
     Alcotest.(check bool) "neither directory received the file" false
       (Sys.file_exists (Filename.concat dir "take"))) [sub; outside];
@@ -374,6 +432,26 @@ let test_moving_parent ~base_path ~root:_ ~path =
   let outcome = Recovery.with_replace_dispatch_fault fault send in
   Alcotest.(check bool) "a detached publication is not success" true
     (outcome = Error Exchange.Publication_uncertain)
+;;
+
+let test_moving_parent ~base_path ~root:_ ~path =
+  let writer = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
+  let sub = Filename.concat path "sub" in
+  Unix.mkdir sub 0o700;
+  let st = Unix.stat sub in
+  let lock_path = Filename.concat Filename.dir_sep
+      (Printf.sprintf "keeper-storage:%d:%d" st.st_dev st.st_ino) in
+  check_moving_parent ~base_path ~sub ~lock_path (share ~base_path ~directory:["sub"] writer)
+;;
+
+let test_moving_private_outbox ~base_path ~root ~path:_ =
+  let keeper = "writer" in
+  let folder = transferred
+      (Exchange.select ~base_path ~keeper ~uid:None ~access:Read_write Private) in
+  let room = Filename.concat (Filename.concat root Exchange.dirname) keeper in
+  let sub = Filename.concat room "from-keeper" in
+  check_moving_parent ~base_path ~sub ~lock_path:(recovery_lock_path room) folder
 ;;
 
 let test_failed_sync ~base_path ~root:_ ~path =
@@ -1010,9 +1088,11 @@ let () =
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests
       ; Alcotest.test_case "two Keepers share bytes and preserve conflicts" `Quick (with_workspace fs test_transfer)
-      ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs test_concurrent)
+      ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs (test_concurrent fs))
       ; Alcotest.test_case "unpublished payloads remain private" `Quick (with_workspace fs test_hidden_stage)
       ; Alcotest.test_case "a synced directory moves during publication" `Quick (with_workspace fs test_moving_parent)
+      ; Alcotest.test_case "private outbox moves while queued or after creation" `Quick
+          (with_workspace fs test_moving_private_outbox)
       ; Alcotest.test_case "failure after creation" `Quick (with_workspace fs test_failed_sync)
       ; Alcotest.test_case "confine names and pin the selected directory" `Quick (with_workspace fs test_no_escape)
       ; Alcotest.test_case "leave the settings of git to the host" `Quick

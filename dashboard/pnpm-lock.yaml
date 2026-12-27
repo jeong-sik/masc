@@ -185,13 +185,18 @@ overrides:
   lodash-es: ^4.18.1
   ws: '>=8.23.0'
 
+patchedDependencies:
+  '@coderline/alphatab@1.9.0':
+    hash: cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9
+    path: ../tools/alphatex/alphatab-fifths.patch
+
 importers:
 
   .:
     dependencies:
       '@coderline/alphatab':
         specifier: 1.9.0
-        version: 1.9.0
+        version: 1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)
       '@cp949/wasm-media-encoders':
         specifier: 1.2.0
         version: 1.2.0
@@ -2053,7 +2058,7 @@ snapshots:
     dependencies:
       css-tree: 3.2.1
 
-  '@coderline/alphatab@1.9.0': {}
+  '@coderline/alphatab@1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)': {}
 
   '@cp949/wasm-media-encoders@1.2.0': {}
 

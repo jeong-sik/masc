@@ -181,6 +181,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@coderline/alphatab@1.9.0':
+    hash: cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9
+    path: alphatab-fifths.patch
+
 importers:
 
   .:
@@ -190,7 +195,7 @@ importers:
         version: 3.5.147
       '@coderline/alphatab':
         specifier: 1.9.0
-        version: 1.9.0
+        version: 1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
@@ -574,7 +579,7 @@ snapshots:
       '@coderline/alphaskia-macos': 3.5.147
       '@coderline/alphaskia-windows': 3.5.147
 
-  '@coderline/alphatab@1.9.0': {}
+  '@coderline/alphatab@1.9.0(patch_hash=cff4b3e995cfded673ad0c3d87a66292e89e895d0090c8d145c82a6fe590f8a9)': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

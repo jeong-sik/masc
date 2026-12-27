@@ -3,6 +3,7 @@ import { anotherBar } from './gp-rhythm.mjs'
 import { applyTrackPlan, trackPlan } from './gp-track-order.mjs'
 import { midiConnections, trackName } from './gp-track.mjs'
 import { drumChannel } from './harmony.mjs'
+import { copyStrip } from './gp-mix-edit.mjs'
 
 // GP8 exposes four MIDI ports. Preserve a separate effects channel where
 // the source has one. A drum kit always uses channel 10 on its own port.
@@ -65,6 +66,7 @@ export function copyTrack(pos, { name, empty }) {
     const original = plan[pos.track]
     if (!original || typeof empty !== 'boolean') throw new Error('복제할 트랙을 확인하세요.')
     const entry = createPart(tree, score, staff.track, part, name, empty)
+    if (!empty) copyStrip(tree, original.id, entry.id)
     plan.push({ ...entry, view: original.view, bars: ids => original.bars(ids).map(id => anotherBar(tree, id, empty)) })
     return applyTrackPlan(tree, score, views, plan)
   }

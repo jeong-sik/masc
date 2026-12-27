@@ -1,0 +1,21 @@
+From MascRadioAircheck Require Import RadioAircheckLaws.
+
+Print Assumptions a_cut_recording_does_not_count.
+Print Assumptions a_line_must_have_ended.
+Print Assumptions only_the_presenters_own_voice.
+Print Assumptions a_missing_start_never_identifies_a_shift.
+Print Assumptions a_missing_end_never_identifies_a_shift.
+Print Assumptions an_archive_uses_both_recorded_boundaries.
+Print Assumptions the_lower_boundary_belongs_to_the_previous_shift.
+Print Assumptions closed_turns_only.
+Print Assumptions another_programme_closes_the_live_comparison.
+Print Assumptions a_later_interruption_preserves_the_archive.
+Print Assumptions one_introduction_has_one_later_song.
+Print Assumptions the_feedback_stays_with_its_author.
+Print Assumptions a_personal_report_needs_the_completed_host.
+Print Assumptions no_review_while_still_on_air.
+Print Assumptions the_operator_only_sees_the_shared_report.
+Print Assumptions a_prior_booking_is_not_a_recording.
+Print Assumptions a_revision_is_for_an_aired_line.
+Print Assumptions a_retry_keeps_the_original_revision.
+Print Assumptions a_missing_line_cannot_be_revised.

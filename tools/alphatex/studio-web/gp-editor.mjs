@@ -8,6 +8,7 @@ import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
 import { pendingLyrics } from './gp-lyrics-panel.mjs'
+import { pendingDiagrams } from './gp-diagram-drafts.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -339,11 +340,15 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dialog.remove()
     closed()
   }
+  function hasDrafts() {
+    const { tree } = archive.current
+    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree)
+  }
   function leave() {
     if (pending) return
-    const drafts = pendingLyrics(ui.tools, archive.current.tree)
+    const drafts = hasDrafts()
     if (drafts || archive.dirty) {
-      const details = drafts ? '배치하지 않은 가사 초안과 저장하지 않은 편집을 닫을까요?' : '저장하지 않은 GP 기보 편집을 닫을까요?'
+      const details = drafts ? '적용하지 않은 초안과 저장하지 않은 편집을 버리고 닫을까요?' : '저장하지 않은 GP 기보 편집을 닫을까요?'
       if (!window.confirm(details)) return
     }
     dispose()
@@ -484,5 +489,5 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     report('마디나 음표를 선택하세요. TAB에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다.')
   } catch (error) { dispose(); throw error }
   return { destroy: dispose, repaint: surface.repaint,
-    dirty: () => archive.dirty || pending || pendingLyrics(ui.tools, archive.current.tree) }
+    dirty: () => archive.dirty || pending || hasDrafts() }
 }

@@ -23,9 +23,11 @@ let tar files =
 let packed ?(story = []) ?(version = "1.0.0") design files =
   let lost = `Assoc [
       "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
+  let size (path, bytes) =
+    path, `Assoc [ "sha256", string (Bytes.name bytes); "bytes", `Int (String.length bytes) ] in
   let about = `Assoc [
       "name", string design; "version", string version; "story", `List (List.map string story);
-      "files", `Assoc []; "lost", `List [ lost ] ] in
+      "files", `Assoc (List.map size files); "lost", `List [ lost ] ] in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
 

@@ -43,17 +43,25 @@ let within folder (path, bytes) =
 
 let list = "release.json"
 
+let size = Shape.(closed (let+ (_ : string) = need "sha256" text and+ bytes = need "bytes" count in bytes))
+
 let about = Shape.(closed (
     let+ (_ : string) = need "name" text and+ (_ : string) = need "version" text
-    and+ story = need "story" (many any_text) and+ (_ : Yojson.Safe.t) = need "files" anything
+    and+ story = need "story" (many any_text) and+ sizes = need "files" (by_name size)
     and+ lost = need "lost" (many Loss.shape) in
-    story, lost))
+    story, sizes, lost))
+
+(* A release stays as it is. One that lacks a file would lack it for ever. *)
+let is_there files (path, size) = match List.assoc_opt path files with
+  | Some bytes when String.length bytes = size -> Ok ()
+  | Some _ | None -> Error (Printf.sprintf "it has no %s of %d bytes, and its %s names one" path size list)
 
 let read ~design tar =
   let* files = entries tar ~at:0 [] in
   let* files = Masc_result_list.map (within design) files in
   let* text = Option.to_result (List.assoc_opt list files) ~none:("it has no " ^ list) in
-  let+ story, lost = match Yojson.Safe.from_string text with
+  let* story, sizes, lost = match Yojson.Safe.from_string text with
     | json -> Shape.read about list json
     | exception Yojson.Json_error why -> Error (Printf.sprintf "%s is not JSON: %s" list why) in
+  let+ () = Masc_result_list.iter (is_there files) sizes in
   { story; lost; files }

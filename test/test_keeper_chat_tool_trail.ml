@@ -191,50 +191,61 @@ let tool_end id =
   Events.Tool_call_end { occurrence = occurrence id; tool_call_id = Some id }
 ;;
 
+let ran id =
+  Events.Tool_result_ready
+    { occurrence = occurrence id
+    ; tool_call_id = Some id
+    ; execution_id = Ids.Execution_id.of_string ("exec-" ^ id)
+    ; is_error = None
+    }
+;;
+
+let check_executed description expected t =
+  Alcotest.(check (list (pair string string)))
+    description
+    expected
+    (List.map
+       (fun (call : Masc.Keeper_chat_types.tool_call) -> call.call_name, call.args)
+       (Trail.executed_calls t))
+;;
+
 let test_no_tools_renders_nothing () =
   let t = trail_of [ Events.Text_delta {text="answered from memory"; response=Server_text} ] in
-  Alcotest.(check int) "no calls" 0 (Trail.call_count t);
   Alcotest.(check (option string)) "no block" None (Trail.render t)
 ;;
 
 let test_channel_drops_arguments () =
   let t = Trail.for_channel () in
-  let emit = Trail.on_event t in
-  emit (tool_start "a" "Read");
-  emit (tool_args "a" {|{"file_path":"/internal/document"}|});
-  Alcotest.(check (option string)) "a channel receives no path"
-    (Some "└ Read") (Trail.render t);
-  emit (tool_snapshot "a" {|{"command":"private command"}|});
-  Alcotest.(check (option string)) "snapshots cannot change channel titles"
+  List.iter (Trail.on_event t)
+    [ tool_start "a" "Read"
+    ; tool_args "a" {|{"file_path":"/internal/document"}|}
+    ; tool_snapshot "a" {|{"command":"private command"}|}
+    ; ran "a"
+    ];
+  check_executed "a channel trail keeps no argument" [ "Read", "" ] t;
+  Alcotest.(check (option string)) "the call is shown by its name"
     (Some "Read") (Trail.label t (occurrence "a"))
 ;;
 
 let test_argument_deltas_accumulate () =
-  let t =
-    trail_of
-      [ tool_start "c1" "Read"
-      ; tool_args "c1" {|{"file_pa|}
-      ; tool_args "c1" {|th":"lib/a.ml"}|}
-      ]
-  in
-  Alcotest.(check (option string))
-    "deltas join into one argument object"
-    (Some "└ Read lib/a.ml")
-    (Trail.render t)
+  trail_of
+    [ tool_start "c1" "Read"
+    ; tool_args "c1" {|{"file_pa|}
+    ; tool_args "c1" {|th":"lib/a.ml"}|}
+    ; ran "c1"
+    ]
+  |> check_executed "deltas join into one argument object"
+       [ "Read", {|{"file_path":"lib/a.ml"}|} ]
 ;;
 
 let test_snapshot_replaces_deltas () =
   (* The provider sends a snapshot instead of its deltas, not in addition. *)
-  let t =
-    trail_of
-      [ tool_start "c1" "Read"; tool_args "c1" {|{"file_path":"wr|}
-      ; tool_snapshot "c1" {|{"file_path":"lib/right.ml"}|}
-      ]
-  in
-  Alcotest.(check (option string))
-    "the snapshot wins"
-    (Some "└ Read lib/right.ml")
-    (Trail.render t)
+  trail_of
+    [ tool_start "c1" "Read"; tool_args "c1" {|{"file_path":"wr|}
+    ; tool_snapshot "c1" {|{"file_path":"lib/right.ml"}|}
+    ; ran "c1"
+    ]
+  |> check_executed "the snapshot wins" [ "Read", {|{"file_path":"lib/right.ml"}|} ]
 ;;
 
 let test_interleaved_fragments_and_replacements () =
@@ -253,31 +264,29 @@ let test_interleaved_fragments_and_replacements () =
   emit (tool_args "c1" {|.ml"}|});
   emit (tool_end "c1");
   emit (tool_args "c1" "");
-  let check expected =
-    Alcotest.(check (option string)) "each occurrence keeps its own arguments"
-      (Some expected) (Trail.render t)
+  emit (ran "c1");
+  emit (ran "c2");
+  let check read_args =
+    check_executed "each occurrence keeps its own arguments"
+      [ "Read", read_args; "Execute", {|{"argv":["pwd"]}|} ] t
   in
-  check "├ Read    lib/한글.ml\n└ Execute pwd";
+  check {|{"file_path":"lib/한글.ml"}|};
   (* A snapshot discards every earlier fragment, and later deltas extend it. *)
   emit (tool_snapshot "c1" {|{"file_path":"lib/|});
   emit (tool_start "c1" "Read");
   emit (tool_args "c1" {|after.ml"}|});
-  check "├ Read    lib/after.ml\n└ Execute pwd";
+  check {|{"file_path":"lib/after.ml"}|};
   emit (tool_snapshot "c1" "");
-  check "├ Read\n└ Execute pwd";
+  check "";
   emit (tool_args "c1" {|{"file_path":"lib/final.ml"}|});
-  check "├ Read    lib/final.ml\n└ Execute pwd"
+  check {|{"file_path":"lib/final.ml"}|}
 ;;
 
-let test_a_shortened_row_keeps_no_password () =
-  let t = Trail.create () in
-  Trail.on_event t (tool_start "c1" "Execute");
-  Trail.on_event t
-    (tool_args "c1"
-       {|{"command":"cd /srv/work && git clone --depth 1 https://deploy:fixture-pw@github.com/example-org/service.git"}|});
-  Alcotest.(check (option string)) "the URL is redacted before the row is cut"
-    (Some "└ Execute …/example-org/service.git")
-    (Trail.render t)
+let test_a_shortened_subject_keeps_no_password () =
+  Alcotest.(check (option string)) "the URL is redacted before the subject is cut"
+    (Some "…/example-org/service.git")
+    (Trail.tool_subject ~redact_text:Masc.Observability_redact.redact_text
+       ~args:{|{"command":"cd /srv/work && git clone --depth 1 https://deploy:fixture-pw@github.com/example-org/service.git"}|})
 ;;
 
 let test_admission_keeps_occurrence_correlation () =
@@ -295,64 +304,46 @@ let test_admission_keeps_occurrence_correlation () =
   Trail.on_event t
     (Events.Tool_call_args { occurrence; tool_call_id = Some "call-a";
                              delta = {|{"file_path":"lib/a.ml"}|} });
+  Trail.on_event t
+    (Events.Tool_result_ready
+       { occurrence; tool_call_id = Some "call-a";
+         execution_id = Ids.Execution_id.of_string "exec-a"; is_error = None });
   admit occurrence (Some "other-call") "Wrong";
   admit {occurrence with provider_message_id = Some "other-message"} (Some "call-a") "Wrong";
-  Alcotest.(check (option string)) "conflicting correlation cannot rename the call"
-    (Some "└ Read lib/a.ml") (Trail.render t);
+  check_executed "conflicting correlation cannot rename the call"
+    [ "Read", {|{"file_path":"lib/a.ml"}|} ] t;
   admit occurrence (Some "call-a") "Resolved";
   admit occurrence (Some "call-a") "Other";
-  Alcotest.(check (option string)) "the admitted name and arguments stay together"
-    (Some "└ Resolved lib/a.ml") (Trail.render t)
+  check_executed "the admitted name and arguments stay together"
+    [ "Resolved", {|{"file_path":"lib/a.ml"}|} ] t
 ;;
 
 let test_fragment_for_unknown_id_is_dropped () =
   let t = trail_of [ tool_args "never-opened" {|{"file_path":"lib/a.ml"}|} ] in
-  Alcotest.(check int) "no call opened" 0 (Trail.call_count t);
   Alcotest.(check (option string)) "nothing to render" None (Trail.render t)
 ;;
 
 let test_repeated_start_is_one_call () =
   let t = trail_of [ tool_start "c1" "Read"; tool_start "c1" "Read" ] in
-  Alcotest.(check int) "same id is the same call" 1 (Trail.call_count t)
+  Alcotest.(check (option string)) "same id is the same call" (Some "└ Read") (Trail.render t)
 ;;
 
 let test_rows_keep_call_order_and_branch () =
-  let t =
-    trail_of
-      [ tool_start "c1" "Read"
-      ; tool_snapshot "c1" {|{"file_path":"lib/a.ml"}|}
-      ; tool_start "c2" "Execute"
-      ; tool_snapshot "c2" {|{"argv":["git","status"]}|}
-      ]
-  in
+  let t = trail_of [ tool_start "c1" "Read"; tool_start "c2" "Execute" ] in
   Alcotest.(check (option string))
     "rows follow the order the calls opened, last one closing the branch"
-    (Some "├ Read    lib/a.ml\n└ Execute git status")
+    (Some "├ Read\n└ Execute")
     (Trail.render t)
 ;;
 
 let test_rows_past_the_cap_become_a_count () =
-  let events =
-    List.concat_map
-      (fun i ->
-        let id = Printf.sprintf "c%d" i in
-        [ tool_start id "Read"; tool_snapshot id (Printf.sprintf {|{"file_path":"lib/%d.ml"}|} i) ])
-      (List.init 5 Fun.id)
-  in
+  let events = List.init 5 (fun i -> tool_start (Printf.sprintf "c%d" i) "Read") in
   match Trail.render ~max_rows:2 (trail_of events) with
   | None -> Alcotest.fail "five calls should render"
   | Some rendered ->
     let lines = String.split_on_char '\n' rendered in
     Alcotest.(check int) "two rows and the count" 3 (List.length lines);
     Alcotest.(check string) "the count names what it left out" "└ 그 외 3개" (List.nth lines 2)
-;;
-
-let test_call_without_arguments_still_gets_a_row () =
-  let t = trail_of [ tool_start "c1" "keeper_context_status" ] in
-  Alcotest.(check (option string))
-    "a call with no arguments is still work the reader should see"
-    (Some "└ keeper_context_status")
-    (Trail.render t)
 ;;
 
 (* Each run numbers its occurrences from the first, so the journal of a request
@@ -425,6 +416,8 @@ let () =
         ; Alcotest.test_case "empty value" `Quick test_subject_empty_value
         ; Alcotest.test_case "partial json" `Quick test_subject_partial_json
         ; Alcotest.test_case "long path keeps its tail" `Quick test_subject_keeps_path_tail
+        ; Alcotest.test_case "a cut subject keeps no password" `Quick
+            test_a_shortened_subject_keeps_no_password
         ] )
     ; ( "trail"
       , [ Alcotest.test_case "no tools" `Quick test_no_tools_renders_nothing
@@ -440,9 +433,6 @@ let () =
         ; Alcotest.test_case "executed calls of two runs" `Quick test_executed_calls_of_two_runs
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
-        ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row
-        ; Alcotest.test_case "a cut row keeps no password" `Quick
-            test_a_shortened_row_keeps_no_password
         ] )
     ]
 ;;

@@ -13,8 +13,9 @@
     {!Keeper_chat_failure_projection} reads the calls that ran from the journal
     of a request that was cut ({!executed_calls}).
 
-    Channel trails never retain tool inputs. Only explicit operator
-    projections may name a call by one argument ({!tool_subject}). *)
+    What a channel is shown of a call is its name. The question an operator is
+    asked before a tool runs names the call by one argument
+    ({!tool_subject}). *)
 
 type t
 
@@ -37,10 +38,6 @@ val on_event : t -> Keeper_chat_events.keeper_chat_event -> unit
     repeat. An event for an occurrence that never opened is dropped: a row with
     no tool name would say less than no row. *)
 
-val call_count : t -> int
-(** How many calls opened this turn, including ones whose arguments never
-    arrived. *)
-
 val executed_calls : t -> Keeper_chat_types.tool_call list
 (** The calls that ran, each with the execution its result named, in the order
     they opened. On a trail made by {!create} they are the tool rows of the
@@ -53,12 +50,12 @@ val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t optio
     call is meant. *)
 
 val render : ?max_rows:int -> t -> string option
-(** The turn's calls as one text block, or [None] when the turn called no tools.
+(** The names of the turn's calls as one text block, a row each, or [None] when
+    the turn called no tools.
 
     Rows past [max_rows] (default 8) are replaced by a count, because the block
     rides along with a reply that a channel may already be close to truncating
-    and the reply is the part the reader asked for. Argument text is redacted
-    through {!Observability_redact.redact_text} before it is rendered. *)
+    and the reply is the part the reader asked for. *)
 
 val fenced : ?max_rows:int -> t -> string option
 (** {!render} inside a code fence, or [None] when the turn called no tools.
@@ -66,10 +63,8 @@ val fenced : ?max_rows:int -> t -> string option
     message starts inside the fence. *)
 
 val label : t -> Keeper_chat_events.tool_stream_occurrence -> string option
-(** The call that opened at [occurrence] as one line: its name, then [" · "]
-    and its {!tool_subject} redacted through
-    {!Observability_redact.redact_text} once the arguments name one. [None]
-    when no call opened there. Slack titles a task card with it. *)
+(** The name of the call that opened at [occurrence], or [None] when no call
+    opened there. Slack titles a task card with it. *)
 
 val tool_subject :
   redact_text:(string -> string) -> args:string -> string option

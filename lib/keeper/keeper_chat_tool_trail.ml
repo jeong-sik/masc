@@ -6,10 +6,6 @@ let subject_max_bytes = 72
    is the part the reader asked for. *)
 let default_max_rows = 8
 
-(* Past this the padding costs more room than the alignment buys: a name like
-   masc_keeper_delegate_status would indent every other row behind it. *)
-let name_pad_max = 16
-
 type call_view =
   { name : string
   ; args_base : string
@@ -144,7 +140,6 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
 ;;
 
 let calls t = List.rev t.rev_order
-let call_count t = List.length t.rev_order
 
 let executed_calls t =
   List.filter_map
@@ -325,17 +320,6 @@ let tool_subject ~redact_text ~args =
 
 (* --- Rendering ------------------------------------------------------------ *)
 
-let call_subject view =
-  tool_subject
-    ~redact_text:Observability_redact.redact_text
-    ~args:(args_text view)
-;;
-
-let pad_to width s =
-  let len = String.length s in
-  if len >= width then s else s ^ String.make (width - len) ' '
-;;
-
 let render ?(max_rows = default_max_rows) t =
   match calls t with
   | [] -> None
@@ -343,22 +327,10 @@ let render ?(max_rows = default_max_rows) t =
     let total = List.length all in
     let shown = if total <= max_rows then all else List.filteri (fun i _ -> i < max_rows) all in
     let hidden = total - List.length shown in
-    let name_width =
-      List.fold_left (fun acc call -> max acc (String.length call.view.name)) 0 shown
-      |> min name_pad_max
-    in
     let last_row = List.length shown - 1 in
     let row index call =
       let branch = if index = last_row && hidden = 0 then "└" else "├" in
-      let view = call.view in
-      match call_subject view with
-      | None -> Printf.sprintf "%s %s" branch view.name
-      | Some subject ->
-        Printf.sprintf
-          "%s %s %s"
-          branch
-          (pad_to name_width view.name)
-          subject
+      Printf.sprintf "%s %s" branch call.view.name
     in
     let rows = List.mapi row shown in
     let rows = if hidden > 0 then rows @ [ Printf.sprintf "└ 그 외 %d개" hidden ] else rows in
@@ -371,12 +343,7 @@ let fenced ?max_rows t =
 
 let label t occurrence =
   Option.map
-    (fun call ->
-       let view = call.view in
-       match call_subject view with
-       | None -> view.name
-       | Some subject ->
-         Printf.sprintf "%s · %s" view.name subject)
+    (fun call -> call.view.name)
     (Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence))
 ;;
 

@@ -1226,11 +1226,16 @@ describe('ArtifactsTab external sharing', () => {
     expect(view.container.querySelector('.kn-detail-pad .kn-section-head .kn-row-meta')?.textContent).toContain('rev 1')
   })
 
-  it.each([false, true])('keeps a change pending across revisions when sharing starts at %s', async (shared) => {
+  it.each([
+    { shared: false, leaveTab: false, changedAgain: false },
+    { shared: true, leaveTab: false, changedAgain: false },
+    { shared: true, leaveTab: true, changedAgain: false },
+    { shared: true, leaveTab: true, changedAgain: true },
+  ])('keeps an unanswered change across navigation ($shared, $leaveTab, $changedAgain)', async ({ shared, leaveTab, changedAgain }) => {
     const artId = `artifact-${'9'.repeat(32)}`
     const older = revisionOf(artId, 1, OLDER_SHA)
     const newest = revisionOf(artId, 2, NEWEST_SHA)
-    const server = { shared, version: 0, posts: 0 }
+    const server = { shared, version: 3, posts: 0 }
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
     const document = (selected: typeof older) => ({
@@ -1258,19 +1263,33 @@ describe('ArtifactsTab external sharing', () => {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         server.posts += 1
         await hold
-        server.shared = sent.shared as boolean
-        server.version += 1
-        return appliedShare(artId, sent, server.version)
+        if (!changedAgain) {
+          server.shared = sent.shared as boolean
+          server.version = 4
+        }
+        return appliedShare(artId, sent, 4)
       }
       return new Response(null, { status: 404 })
     }))
     resetRouterForTests(`/knowledge/artifacts/${artId}?revision=1`)
 
-    const view = render(tab(artId))
+    let view = render(tab(artId))
     fireEvent.click(await waitFor(() => view.getByTestId('artifact-share-toggle')))
     await waitFor(() => expect(server.posts).toBe(1))
 
-    fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
+    if (leaveTab) {
+      view.unmount()
+      if (changedAgain) {
+        // The revoke reached the server, and somebody shared the document again
+        // before this reader received the revoke reply.
+        server.shared = true
+        server.version = 5
+      }
+      resetRouterForTests(`/knowledge/artifacts/${artId}?revision=2`)
+      view = render(tab(artId))
+    } else {
+      fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
+    }
     await waitFor(() => expect(view.container.textContent).toContain('revision 2'))
     const toggle = view.getByTestId('artifact-share-toggle')
     expect(pressed(toggle)).toBe(String(shared))
@@ -1280,9 +1299,15 @@ describe('ArtifactsTab external sharing', () => {
     expect(server.posts).toBe(1)
     release()
 
-    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe(String(!shared)))
-    expect(view.queryByTestId('artifact-share-copy') !== null).toBe(!shared)
-    expect(server.shared).toBe(!shared)
+    const final = changedAgain || !shared
+    await waitFor(() => {
+      const ready = view.getByTestId('artifact-share-toggle') as HTMLButtonElement
+      expect(ready.disabled).toBe(false)
+      expect(pressed(ready)).toBe(String(final))
+    })
+    expect(view.queryByTestId('artifact-share-copy') !== null).toBe(final)
+    expect(server.shared).toBe(final)
+    expect(server.posts).toBe(1)
   })
 
   it.each([200, 503])('keeps revocation when an older read finishes after HTTP %s', async (status) => {

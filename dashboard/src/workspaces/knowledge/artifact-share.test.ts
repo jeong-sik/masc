@@ -130,14 +130,11 @@ function ControlHost(props: {
   readonly onReread: (artifactId: string) => void
 }) {
   const [share, setShare] = useState(props.initial)
-  const [busy, setBusy] = useState(false)
   return html`
     <${ArtifactShareControl}
       artifactId=${ID}
       latestShown=${props.latestShown}
       share=${share}
-      busy=${busy}
-      onBusy=${(_id: string, next: boolean) => setBusy(next)}
       canManage=${props.canManage}
       onShare=${(artifactId: string, next: ArtifactShareState) => { props.onShare(artifactId, next); setShare(next) }}
       onReread=${props.onReread}

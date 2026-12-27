@@ -91,6 +91,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { ReadState } from '../../components/common/read-state'
 import { ArtifactShareControl } from './artifact-share'
 import { documentShare, latestShare } from './artifact-share-state'
+import { followShareRequests, reportShare, rereadShare } from './artifact-share-requests'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
@@ -226,17 +227,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const linkedArtifactAbsent = list !== null && listObs.kind === 'value' && !listObs.stale && selectedId !== null
     && selectedId === (props.entityId ?? null) && !artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
-  const shareAnswerCount = useRef(0)
-  const [busyShares, setBusyShares] = useState<ReadonlySet<string>>(() => new Set())
-  const setShareBusy = useCallback((artifactId: string, busy: boolean) => {
-    const key = `${epoch}:${artifactId}`
-    setBusyShares(held => {
-      const next = new Set(held)
-      if (busy) next.add(key)
-      else next.delete(key)
-      return next
-    })
-  }, [epoch])
+  const lastShareAnswer = useRef<{ id: string; share: ArtifactShareState } | null>(null)
   const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
@@ -337,7 +328,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
-    const before = shareAnswerCount.current
+    const before = lastShareAnswer.current
     setDocError(null)
     const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
     if (signal?.aborted) return
@@ -391,10 +382,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const incoming = documentShare(id, res.value)
     // A read already in flight cannot settle an uncertain change. A later
     // read or the control's recheck can, even at the previous version.
-    const predatesAnswer = before !== shareAnswerCount.current
+    const answer = lastShareAnswer.current
+    const intervening = answer?.id === id && before !== answer ? answer : null
     setDoc((previous) => {
-      const held = previous?.artifact.id === id ? previous.share : 'unknown'
-      const share = predatesAnswer && held === 'unknown' ? held : latestShare(held, incoming)
+      const held = previous?.artifact.id === id ? previous.share : intervening?.share ?? 'unknown'
+      const share = intervening && held === 'unknown' ? held : latestShare(held, incoming)
       return { artifact, content, revisions, share }
     })
   }, [])
@@ -417,11 +409,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // so the document keeps it when the draft editor takes the control's place and gives it back later.
   const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
     if (shownRef.current.id !== artifactId) return
-    shareAnswerCount.current += 1
+    lastShareAnswer.current = { id: artifactId, share }
     setDoc((current) => current !== null && current.artifact.id === artifactId
       ? { ...current, share: latestShare(current.share, share) }
       : current)
   }, [])
+
+  useLayoutEffect(() => followShareRequests({ epoch, receive: adoptShare, reread: rereadShown }),
+    [epoch, adoptShare, rereadShown])
 
   useEffect(() => {
     shownRef.current = { id: selectedId, revision: selectedRevision }
@@ -1111,11 +1106,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   artifactId=${doc.artifact.id}
                   latestShown=${latestShownRevision(doc)}
                   share=${doc.share}
-                  busy=${busyShares.has(`${epoch}:${doc.artifact.id}`)}
-                  onBusy=${setShareBusy}
                   canManage=${canManageArtifacts}
-                  onShare=${adoptShare}
-                  onReread=${rereadShown}
+                  onShare=${reportShare}
+                  onReread=${rereadShare}
                 />
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button

@@ -227,6 +227,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     && selectedId === (props.entityId ?? null) && !artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
   const shareAnswerCount = useRef(0)
+  const [busyShares, setBusyShares] = useState<ReadonlySet<string>>(() => new Set())
+  const setShareBusy = useCallback((artifactId: string, busy: boolean) => {
+    const key = `${epoch}:${artifactId}`
+    setBusyShares(held => {
+      const next = new Set(held)
+      if (busy) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [epoch])
   const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
@@ -1104,6 +1114,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   artifactId=${doc.artifact.id}
                   latestShown=${latestShownRevision(doc)}
                   share=${doc.share}
+                  busy=${busyShares.has(`${epoch}:${doc.artifact.id}`)}
+                  onBusy=${setShareBusy}
                   canManage=${canManageArtifacts}
                   onShare=${adoptShare}
                   onReread=${rereadShown}

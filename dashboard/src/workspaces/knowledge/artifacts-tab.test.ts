@@ -1226,11 +1226,11 @@ describe('ArtifactsTab external sharing', () => {
     expect(view.container.querySelector('.kn-detail-pad .kn-section-head .kn-row-meta')?.textContent).toContain('rev 1')
   })
 
-  it('shows what the server holds when the reader opens another revision while the change is on its way', async () => {
+  it.each([false, true])('keeps a change pending across revisions when sharing starts at %s', async (shared) => {
     const artId = `artifact-${'9'.repeat(32)}`
     const older = revisionOf(artId, 1, OLDER_SHA)
     const newest = revisionOf(artId, 2, NEWEST_SHA)
-    const server = { shared: false, version: 0, posts: 0 }
+    const server = { shared, version: 0, posts: 0 }
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
     const document = (selected: typeof older) => ({
@@ -1271,14 +1271,59 @@ describe('ArtifactsTab external sharing', () => {
     await waitFor(() => expect(server.posts).toBe(1))
 
     fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
-    // The other revision is read before the change lands, so the page first says "off".
-    await waitFor(() => expect(view.getByTestId('artifact-share-toggle').textContent).toContain('외부 공유 켜기'))
-    expect(view.container.textContent).toContain('revision 2')
+    await waitFor(() => expect(view.container.textContent).toContain('revision 2'))
+    const toggle = view.getByTestId('artifact-share-toggle')
+    expect(pressed(toggle)).toBe(String(shared))
+    expect((toggle as HTMLButtonElement).disabled).toBe(true)
+    if (shared) expect((view.getByTestId('artifact-share-copy') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(toggle)
+    expect(server.posts).toBe(1)
     release()
 
-    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('true'))
-    expect(view.queryByTestId('artifact-share-badge')).not.toBeNull()
-    expect(server.shared).toBe(true)
+    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe(String(!shared)))
+    expect(view.queryByTestId('artifact-share-copy') !== null).toBe(!shared)
+    expect(server.shared).toBe(!shared)
+  })
+
+  it('can refresh the body without restoring a link revoked during that read', async () => {
+    const id = `artifact-${'4'.repeat(32)}`
+    const doc = revisionOf(id, 1, NEWEST_SHA)
+    const before = { shared: true, version: 3 }
+    let reads = 0
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [doc] }))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const bound = typeof parseGqlVariables(url).expectedBasePath === 'string'
+        const late = !bound && ++reads > 1
+        if (late) await hold
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          ...documentOf(doc, late ? 'updated content' : 'first content', [doc], before),
+          share_url: `https://reports.example.test/shared/artifacts/${id}`, workspaceMatched: bound,
+        }))
+      }
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
+      if (url.endsWith('/api/v1/published-artifact-shares')) {
+        const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return appliedShare(id, sent, before.version + 1)
+      }
+      return new Response(null, { status: 404 })
+    }))
+    resetRouterForTests(`/knowledge/artifacts/${id}`)
+    const view = render(tab(id))
+    await view.findByTestId('artifact-share-copy')
+    act(() => rereadMountedViews())
+    await waitFor(() => expect(reads).toBe(2))
+    fireEvent.click(view.getByTestId('artifact-share-toggle'))
+    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false'))
+    release()
+    await waitFor(() => expect(view.container.textContent).toContain('updated content'))
+    expect(view.queryByTestId('artifact-share-copy')).toBeNull()
+    expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false')
   })
 
   it('keeps the document now open when a re-read of the one the reader left comes back late', async () => {

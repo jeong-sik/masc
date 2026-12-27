@@ -96,7 +96,7 @@ export function shiftedTonic(name, step) {
   return standard
 }
 
-function matchesPart(staff, bar, { key, fifths }) {
+export function matchesPart(staff, bar, { key, fifths }) {
   const shift = staff.displayTranspositionPitch % octave
   if (!Number.isInteger(shift) || !signatureFor(key.scale, bar.keySignature) ||
       bar.keySignatureType !== Number(key.scale === 'minor')) return false

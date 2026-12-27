@@ -101,6 +101,36 @@ let what_cannot_be_read_does_not_go_out ~sw folder =
   ignore (does run "design_release" (release []) : told);
   texts "the next one is the first" [ "slow-bread@1.0.0" ] (out run)
 
+let a_lost_first_commit_never_reuses_its_number ~sw folder =
+  let run = start ~sw folder in
+  ignore (does run "design_draw" first : told);
+  let design = "slow-bread" in
+  (* End the transaction after the name file is written. Store.write's
+     final COMMIT fails, but opening the store again must find the number. *)
+  let failed = Store.write run.kit.store (fun db ->
+      let draft = match ok (Drafts.find db ~design 1) with
+        | Some draft -> draft
+        | None -> Alcotest.fail "the first draft is missing" in
+      let version = match ok (Releases.next db run.kit.names run.kit.kept draft) with
+        | Releases.Goes_out plan -> plan.version
+        | Releases.There_already _ -> Alcotest.fail "nothing has gone out" in
+      let last = ok (Names.last run.kit.names design) in
+      ok (Names.give_out run.kit.names design { last with version = Some version });
+      ok (Store.add db "ROLLBACK" []);
+      Ok ()) in
+  is "commit failed" true (Result.is_error failed);
+  let reopened = start ~sw folder in
+  let last = ok (Names.last reopened.kit.names design) in
+  Alcotest.(check (option string)) "reservation survived" (Some "1.0.0") (Option.map Address.version last.version);
+  texts "nothing was published" [] (out reopened);
+  let retry run = the_files (does run "design_release" (release [])) in
+  let name, contents = retry reopened in
+  Alcotest.(check string) "no earlier release to compare with" "file:///slow-bread-2.0.0.tar" name;
+  let again = start ~sw folder in
+  is "the same request returns the same tar" true (retry again = (name, contents));
+  is "nothing is packed twice" true (carried again = []);
+  texts "one release" [ "slow-bread@2.0.0" ] (out again)
+
 let a_slow_one_goes_out_once ~sw folder =
   let run = two_drafts ~sw folder in
   holding "carry" run;
@@ -126,4 +156,5 @@ let () =
       test "goes out by every Keeper once somebody chose it" every_keeper_gives_out_what_was_chosen;
       test "goes out with its font" nothing_goes_out_without_its_font;
       test "goes out when its files can be read" what_cannot_be_read_does_not_go_out;
+      test "skips the first reservation after a lost commit" a_lost_first_commit_never_reuses_its_number;
       test "goes out once" a_slow_one_goes_out_once ] ]

@@ -9,6 +9,24 @@ const changed = row => !sameRow(row, neutralDrum)
 const sameMix = (a, b) => a.mono === b.mono && a.rows.length === b.rows.length &&
   a.rows.every(row => b.rows.some(other => row.key === other.key && sameRow(row, other)))
 
+// Rebase only controls the musician moved. An undo can restore a different
+// volume on the same drum while a pending pan edit still belongs to it.
+function draftMix(saved, draft) {
+  if (!draft || sameMix(saved, draft.base)) return draft?.value ?? saved
+  const { base, value } = draft
+  const byKey = mix => new Map(mix.rows.map(row => [row.key, row]))
+  const before = byKey(base), after = byKey(value), current = byKey(saved)
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const prior = before.get(key) ?? neutralDrum, next = after.get(key) ?? neutralDrum
+    const row = { key, ...neutralDrum, ...current.get(key) }
+    for (const field of Object.keys(neutralDrum))
+      if (prior[field] !== next[field]) row[field] = next[field]
+    if (changed(row)) current.set(key, row)
+    else current.delete(key)
+  }
+  return { mono: value.mono === base.mono ? saved.mono : value.mono, rows: [...current.values()] }
+}
+
 export function pendingDrumMix(host, tree) {
   const parts = drafts.get(host)
   return !!parts && tree.order.some(id => parts.has(tree.parts.get(id)))
@@ -129,7 +147,9 @@ export function drumMixTools({ host, tree, score, pos, apply, engine }) {
   const saved = { mono: stored.mono, rows: stored.rows.filter(changed) }
   const parts = drafts.get(host) ?? new WeakMap()
   drafts.set(host, parts)
-  const initial = parts.get(part)?.value ?? saved
+  const previous = parts.get(part)
+  const initial = draftMix(saved, previous)
+  const rebased = previous && !sameMix(previous.base, saved)
   let kit, selected
   try {
     kit = kitFor(track, engine)
@@ -176,16 +196,15 @@ export function drumMixTools({ host, tree, score, pos, apply, engine }) {
     if (!host.contains(form)) return
     const rows = strips.map(strip => strip.read()).filter(changed)
     const next = { mono: mono.checked, rows }
-    const base = parts.get(part)?.base ?? saved
     if (sameMix(next, saved)) parts.delete(part)
-    else parts.set(part, { base, value: next })
+    else parts.set(part, { base: saved, value: next })
     revert.disabled = !parts.has(part)
     status.classList.remove('is-error')
     const strip = drumStrips(rows)
     const silent = kit.keys.size && ![...kit.keys].some(key => strip(key)?.volume > 0)
-    const message = !parts.has(part) ? '' : sameMix(base, saved)
+    const message = !parts.has(part) ? '' : !rebased
       ? '믹스 적용을 눌러 변경 사항을 저장하세요.'
-      : '초안을 만든 뒤 믹스가 달라졌습니다. 적용할 값을 다시 확인하세요.'
+      : '믹스가 바뀌어 초안에서 조절한 항목만 가져왔습니다. 적용할 값을 확인하세요.'
     status.textContent = (silent ? '모든 드럼이 꺼져 있습니다. 독주와 음소거, 음량을 확인하세요. ' : '') + message
   }
 

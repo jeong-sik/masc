@@ -72,8 +72,15 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const packed = { ...files, ...views, [path]: xml }
     if (mix.length) packed[mixPath] = encoder.encode(JSON.stringify(mix))
     else delete packed[mixPath]
+    const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
+    if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
+    // alphaTab inflates every entry, even ones it doesn't use. Its decoder
+    // requires both branches of a distance tree. Tiny JSON records can
+    // legitimately have only one distance code, so store them verbatim.
+    const settings = packed[mixPath]
+    if (settings) packed[mixPath] = [settings, { level: 0 }]
     const bytes = zip.zipSync(packed)
-    return snapshot(bytes, tree, id, views, packed[mixPath])
+    return snapshot(bytes, tree, id, views, settings)
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),

@@ -40,6 +40,8 @@ keep area(glaze) <= 4%                                             because cobal
   weights and line heights under `type`. Only `screen` stands above the headings.
 - A name is made of small letters, digits and hyphens, with dots between its parts. `title.size` is
   `var(--title-size)` in the page. A name may be used before the line that decides it.
+- Under `type`, fonts are listed as in CSS, and need no quotes: `Pretendard, Noto Sans KR, sans-serif`. One
+  word in small letters that stands alone is the name of a line, as in `text.face = title.face`.
 - `| dark: value` is the value on a dark screen, drawn with the frame `1440 dark`. A value that is
   made of names which change in the dark changes with them, as `ink` and `glaze` do above.
 - `because` ends the line and holds the reason.

@@ -2,7 +2,7 @@
 // hold, and how a foundation writes it.
 import { type Colour, cut, fromHex, fromRgb, toHex } from '../colour.ts'
 import { plain } from '../css.ts'
-import { Refusal, refuse, type Span, type Unit, type Value } from '../expression.ts'
+import { GENERIC, Refusal, refuse, type Span, type Unit, type Value } from '../expression.ts'
 import { deep, parted, type Term, termsOf } from '../syntax.ts'
 import { type Come, type Comes, withParts } from './ask.ts'
 import type { Sort } from './decides.ts'
@@ -91,7 +91,6 @@ const WEIGHTS: Readonly<Record<string, number>> = { normal: 400, bold: 700 }
 
 // -- Faces, curves and shadows. --
 
-export const GENERIC: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong'])
 /** Words that take a value from elsewhere. */
 const TAKEN_ON = /^(?:inherit|initial|unset|revert|revert-layer)$/i
 

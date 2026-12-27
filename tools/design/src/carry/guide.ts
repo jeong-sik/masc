@@ -31,7 +31,7 @@ export const HEADINGS: readonly (readonly [heading: string, facets: readonly Fac
 ]
 export const told = (value: Value): string => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
 /** Without what can be written one way or the other, such as .2 and 0.2. */
-export const bare = (text: string): string => text.replace(/["\s]|\b0(?=\.)/g, '')
+export const bare = (text: string): string => text.replace(/["'\s]|\b0(?=\.)/g, '')
 /** The end of a sentence, with the reason that its author gave. */
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 

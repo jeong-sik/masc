@@ -36,7 +36,7 @@ interface Request {
   }
 }
 type State = 'sending' | 'queued' | 'running' | 'unverified' | 'unknown' | 'confirmed' | 'rejected'
-interface Ticket { owner: string; request: Request; state: State; sources: readonly RevisionSource[] }
+interface Ticket { owner: string; request: Request; state: State; askKey: string | undefined; sources: readonly RevisionSource[] }
 interface Draft {
   operation: Operation
   sequence: number
@@ -76,6 +76,7 @@ const messages: Record<State, string> = {
 interface Props {
   target: QuestionTarget
   run: string
+  askKey?: string
   subject: string
   controls?: Controls
   sameScope: boolean
@@ -106,6 +107,13 @@ export function followUpPending(target: Address, run: string, seq: number) {
   const ticket = receipts.value.get(ticketId(target, run, seq))
   return !!ticket && ticket.state !== 'rejected'
 }
+/** The shell can reopen the same question while the workshop is unmounted. */
+export function decisionPending(askKey: string): boolean {
+  for (const ticket of receipts.value.values()) {
+    if (ticket.askKey === askKey && ticket.state !== 'rejected') return true
+  }
+  return false
+}
 export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
   const identity = requestKey(target)
@@ -127,7 +135,7 @@ export function WorkshopFollowUp(props: Props) {
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+function Actions({ target, run, askKey, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
   const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
   const originalSequence = ticket?.request.action.expected_seq
   const previous = originalSequence !== undefined && originalSequence < controls.sequence
@@ -178,7 +186,10 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
     const saved = receipts.peek().get(key)
     if (state !== 'sending' && saved?.request !== request) return
     const map = new Map(receipts.peek())
-    map.set(key, { owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [] })
+    map.set(key, {
+      owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [],
+      askKey: saved ? saved.askKey : askKey,
+    })
     receipts.value = map
   }
   function available(op: Operation) {

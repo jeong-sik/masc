@@ -29,6 +29,7 @@ function statusLabel({ step, kind, delivery }: Progress) {
 
 interface Decision {
   readonly run: WorkshopRun
+  readonly askKey: string
   readonly anchor: string
 }
 type Decisions = ReadonlyMap<string, Decision>
@@ -49,7 +50,8 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
         || !['recommended', 'alternative'].every(id => q.choices.some(c => c.choiceId === id))) continue
     }
     if (run && ask.declaration_id === installation) {
-      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(addonAskKey(ask)) })
+      const askKey = addonAskKey(ask)
+      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(askKey) })
     }
   }
   return decisions
@@ -78,6 +80,7 @@ interface WorkshopTarget extends QuestionTarget {
 }
 function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget; run: string; subject: string; progress: Progress }) {
   const { journal, controls, brief, plans, awaiting } = progress
+  const decision = progress.askId ? target.decisions?.get(progress.askId) : undefined
   const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
   return html`
@@ -98,7 +101,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
-      journal=${journal} suggested=${progress.suggested} />
+      askKey=${decision?.run.id === run ? decision.askKey : undefined} journal=${journal} suggested=${progress.suggested} />
   `
 }
 

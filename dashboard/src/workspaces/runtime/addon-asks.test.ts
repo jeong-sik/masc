@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, sessionEpoch } from '../../core'
 import { html } from '../../lib/html'
 import { effectiveHitlSourceStatus, inboxPendingCount, pendingAddonAsks, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -11,7 +11,10 @@ import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/la
 import { AddonsTab } from './addons-tab'
 import { StudyHost } from '../../shell/study-host'
 import { currentQuestion, studyWindow } from './study-session'
-import { readLaneAddonAsks } from './addon-asks-read'
+import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
+import { DecisionPreview, workshopDecisions } from './addon-workshop'
+import { workshopOffer, workshopRuns } from './addon-workshop-model'
+import { instance, progress, run, schema } from './addon-workshop.test-fixture'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
 const question = (id: string, fields: Record<string, unknown> = {}) => ({
@@ -266,6 +269,54 @@ it('shares a draft and one submission with the dialog even when the account chan
   expect(studyWindow.peek()).toBeNull()
   await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox').value).toBe(''))
   expect(answered).toHaveLength(1)
+})
+
+it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with the dialog for just that installation (%s)', async state => {
+  asks = [ask('guide', '검토할 글', [question('act')]), ask('other', '다른 글', [question('act')])]
+  const view = openTab()
+  const [first, other] = await view.findAllByTestId('lane-addon-ask')
+  if (!first || !other) throw new Error('Expected both installations')
+  const card = within(first)
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '검토한 초안' } })
+  const observed = addonAsks.peek()
+  if (observed.kind !== 'value') throw new Error('Expected open questions')
+  const waiting = { ...run, fields: { ...run.fields, publication: null,
+    workshop: { ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' } } } }
+  const decisions = workshopDecisions('guide', observed.data.asks, workshopRuns('studio', [waiting]))
+  const decision = decisions.get('round-1')
+  if (!decision) throw new Error('Expected a matching workshop run')
+  const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), enabled: true, decisions, refresh: vi.fn() }
+  const fetch = globalThis.fetch
+  let finish!: () => void
+  globalThis.fetch = async (input, init) => {
+    if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+    const request = JSON.parse(String(init.body))
+    return new Promise<Response>(resolve => {
+      finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
+    })
+  }
+  const preview = render(html`<${DecisionPreview} target=${target} run=${decision.run} />`)
+  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
+  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
+  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
+  fireEvent.click(revision.getByRole('button', { name: /비용·제출 범위/ }))
+  const action = { name: '질문 응답 제출' }
+  expect(card.queryByRole('button', action)).toBeNull()
+  expect(within(other).getByRole('button', action)).toBeDefined()
+  preview.unmount()
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.queryByRole('button', action)).toBeNull()
+  await act(async () => { finish() })
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+  if (state === 'failed_before_effect') {
+    fireEvent.click(await dialog.findByRole('button', action))
+    await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
+  } else {
+    expect(dialog.queryByRole('button', action)).toBeNull()
+    expect(answered).toEqual([])
+  }
 })
 
 it('forgets what one session put down when another takes over', async () => {

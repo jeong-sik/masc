@@ -4,6 +4,8 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
 import { currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
+import { addonAskKey } from './addon-asks-read'
+import { decisionPending } from './addon-workshop-followup'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskPlace, LaneAddonAskRow } from './types'
 
@@ -17,6 +19,8 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
   onRecorded?: (notice: string | null) => void
 }) {
   const { draft, sending, error } = progressOf(ask)
+  const key = addonAskKey(ask)
+  const available = canAnswer && !decisionPending(key)
   const answered = answersOf(ask.questions, draft)
   const onAnswer = (id: string, change: Partial<AskAnswerDraft>) => putAnswer(ask, id, change)
   return html`
@@ -39,18 +43,18 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
       <${AskQuestionEditor}
         questions=${ask.questions}
         draft=${draft}
-        locked=${!canAnswer || sending}
+        locked=${!available || sending}
         choiceOrWords=${true}
         onAnswer=${onAnswer}
       />
       ${error && html`<div className="ap-error" role="alert">Add-on 질문 응답 실패 · ${error}</div>`}
-      ${canAnswer && html`
+      ${available && html`
         <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>
           <button
             type="button"
             className="btn-primary"
             disabled=${sending || !currentQuestion(ask) || answered.kind === 'missing'}
-            onClick=${() => void sendRound(ask, onRecorded)}
+            onClick=${() => { if (!decisionPending(key)) void sendRound(ask, onRecorded) }}
           >
             질문 응답 제출
           </button>

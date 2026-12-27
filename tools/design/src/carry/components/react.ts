@@ -153,7 +153,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (!inside.length) return tag ? `<${start} />` : '<></>'
       const line = `<${start}>${inside.join('')}</${tag}>`
       if (line.length <= WIDTH && !line.includes('\n') && !(inside.length > 1 && inside.every(i => i.startsWith('<')))) return line
-      const lines = inside.map(i => (/^[<{]/.test(i) ? i : i.replace(/^ | $/g, SPACE)))
+      // Words with a space at an end stay one text, as in the page. A browser rounds the place of each text, and what stands in two can be drawn a hair elsewhere.
+      const lines = inside.map(i => (/^[<{]/.test(i) || !/^ | $/.test(i) ? i : `{${quoted(i)}}`))
       return `<${start}>\n${indented(lines.join('\n'), '  ')}\n</${tag}>`
     }
     const only = (inside: readonly string[]) => (inside.length === 1 && inside[0]!.startsWith('<') ? inside[0]! : open('', [], inside))

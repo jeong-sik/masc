@@ -130,6 +130,12 @@ test('white space between tags is left out of a component only where no style of
   assert.equal(hours('<style>p.c { white-space: pre-line }</style><p class="c">x</p><a-foot></a-foot>'), 'Thu 10 to 6 Fri 10 to 8')
 })
 
+test('words beside an element are one text in a component, as in the page', () => {
+  // A browser rounds the place of each text, so one in two pieces is drawn a hair elsewhere. These need more than one line of code.
+  const WORDS = ' is baked in the night and sold out by nine, on every day but Monday, when the oven is cold and nobody is here. '
+  assert.equal(run(made({ 'a-note': `<p><b>Rye</b>${WORDS}<b>Fig</b></p>` }).react, 'ANote', {}).inside[1], WORDS)
+})
+
 test('nothing that would run is in a component, and it is told', () => {
   const { elements, lost, react } = made({
     'run-ner': '<a href="{to}" title="{only}" onclick="stop()">go</a><script>stop()</script>', 'out-er': '<p><run-ner to="#a" only="one" onclick="stop()"></run-ner></p>',

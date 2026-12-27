@@ -118,6 +118,7 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Ma_keeper_assign_form _
         | Nav.Ma_keeper_turn_form _
         | Nav.Board_comment _
+        | Nav.Board_author_form _
         | Nav.Github_token_form _
         | Nav.Code_finder_form
         | Nav.Code_search_form

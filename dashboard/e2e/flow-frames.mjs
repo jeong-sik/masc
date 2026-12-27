@@ -49,7 +49,7 @@ export async function checkFlowFrames(browser, base) {
   const initial = { width: 1304, height: 730 }
   const resized = { width: 1040, height: 620 }
   const opaque = new Set(['glass', 'ink'])
-  const ambient = new Set(['quiet'])
+  const ambient = new Set(['quiet', 'dusk'])
   // The first page supplies the same ordered catalogue used by the picker.
   let views
   for (let index = 0; !views || index < views.length; index++) {

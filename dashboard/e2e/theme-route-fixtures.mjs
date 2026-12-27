@@ -1,5 +1,6 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
+import { skillCatalog } from './theme-skill-editor.mjs'
 import { readJournal, workshopConnections, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -98,8 +99,7 @@ export function routeQuery(request) {
     case 'UsageKeepersCostsQuery': return data({ keeperCosts: { keepers: [] } })
     case 'ToolsTabDashboardToolsQuery': return data({ dashboardTools: { tools: [] } })
     case 'ToolsTabMcpClientsQuery': return data({ mcpClients: { clients: [], generatedAt: iso, readFailures: [] } })
-    case 'ToolsTabSkillsQuery':
-      return data({ skills: { __typename: 'SkillCatalogReady', rejections: [], snapshotRevision: 'preview', surfaces: [] } })
+    case 'SkillsTabQuery': return data(skillCatalog(0))
     case 'ToolQualityQuery':
       return data({ toolQuality: {
         byKeeper: [], byRuntime: [], byTool: [], deferred: 0, failure: 0, failureCategories: [],

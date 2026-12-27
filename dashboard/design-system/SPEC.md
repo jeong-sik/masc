@@ -345,6 +345,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `Knowledge` | `Wiki` / `Wiki` | — | `member` |
 | `Knowledge` | `산출물` / `Artifacts` | — | `member` |
 | `Knowledge` | `공유 기억` / `Shared Memory` | — | `member` |
+| `Knowledge` | `스킬` / `Skills` | — | `member` |
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
 | `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량 · 비용` / `Usage & Cost`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
 | `Observability` | `도구` / `Tools` | — | `member` |

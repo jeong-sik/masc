@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<de8b645fac9487eb82e48c8b8cfdaeaf>>
- * @relayHash 6ffad6b6145e444c86b1e24d12c6c356
+ * @generated SignedSource<<494dd8547284c5113c1af6c73a3bfc3e>>
+ * @relayHash a23111bcd9f2597a4068c0872b4d5e1f
  * @lightSyntaxTransform
  */
 
@@ -8,13 +8,13 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 064d60eb217e510c3d7bf2c837defe8a0b684547ca85457e5ba0b6351a5e8b3a
+// @relayRequestID e2d25c7784e3ddbb6fdf4744c2121d1bb9b948d53f621f20a93aa23817422c81
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SkillCatalogUnreadyState = "INVALID_WORKSPACE" | "NOT_REGISTERED" | "UNINITIALIZED" | "%future added value";
 export type SkillRejectionKind = "DOCUMENT_REJECTED" | "DOCUMENT_UNREADABLE" | "EXACT_IDENTITY_DUPLICATE" | "INVALID_PACKAGE_ID" | "%future added value";
-export type ToolsTabSkillsQuery$variables = Record<PropertyKey, never>;
-export type ToolsTabSkillsQuery$data = {
+export type SkillsTabQuery$variables = Record<PropertyKey, never>;
+export type SkillsTabQuery$data = {
   readonly skills: {
     readonly __typename: "SkillCatalogReady";
     readonly rejections: ReadonlyArray<{
@@ -60,9 +60,9 @@ export type ToolsTabSkillsQuery$data = {
     readonly __typename: "%other";
   };
 };
-export type ToolsTabSkillsQuery = {
-  response: ToolsTabSkillsQuery$data;
-  variables: ToolsTabSkillsQuery$variables;
+export type SkillsTabQuery = {
+  response: SkillsTabQuery$data;
+  variables: SkillsTabQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -241,7 +241,7 @@ return {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
-    "name": "ToolsTabSkillsQuery",
+    "name": "SkillsTabQuery",
     "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -250,20 +250,20 @@ return {
   "operation": {
     "argumentDefinitions": [],
     "kind": "Operation",
-    "name": "ToolsTabSkillsQuery",
+    "name": "SkillsTabQuery",
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "6ffad6b6145e444c86b1e24d12c6c356",
-    "id": "064d60eb217e510c3d7bf2c837defe8a0b684547ca85457e5ba0b6351a5e8b3a",
+    "cacheID": "a23111bcd9f2597a4068c0872b4d5e1f",
+    "id": "e2d25c7784e3ddbb6fdf4744c2121d1bb9b948d53f621f20a93aa23817422c81",
     "metadata": {},
-    "name": "ToolsTabSkillsQuery",
+    "name": "SkillsTabQuery",
     "operationKind": "query",
-    "text": "query ToolsTabSkillsQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n        diagnostics\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
+    "text": "query SkillsTabQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n        diagnostics\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4dd0f8ae048385396ae7497f068feaba";
+(node as any).hash = "4f2400228bb4427e7545d82c7bef322a";
 
 export default node;

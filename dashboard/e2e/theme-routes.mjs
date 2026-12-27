@@ -28,6 +28,7 @@ const targets = {
   [ROUTE.knowledgeWiki]: '.kn-wiki-filters summary',
   [ROUTE.knowledgeArtifacts]: '.kn-filter-bar input[type="search"][data-shortcut-search="true"]',
   [ROUTE.knowledgeMemory]: '.wm-reading .wc-controls button[aria-pressed=true]',
+  [ROUTE.knowledgeSkills]: '[data-testid=knowledge-skills-tab] button[data-skill-key]',
   [ROUTE.pulse]: '.pulse-kpi-value[data-absent=false]',
   [ROUTE.runtimeQuotas]: '[data-testid=quotas-view-now] [data-testid=quotas-overview]',
   [ROUTE.runtimeQuotasLimits]: '[data-testid=quotas-view-limits] [data-testid=quotas-overview]',
@@ -465,7 +466,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await reason.waitFor({ ...wait, state: 'hidden' })
   }
   if (path === ROUTE.keepers) await checkKeeperLimits(page, screenshot, wait)
-  if (path === ROUTE.runtimeTools) await checkSkillEditor(page, main, screenshot, wait)
+  if (path === ROUTE.knowledgeSkills) await checkSkillEditor(page, main, screenshot, wait)
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',

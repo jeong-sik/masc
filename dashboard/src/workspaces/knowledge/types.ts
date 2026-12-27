@@ -16,11 +16,11 @@ import { asFiniteNumber, asNonEmptyString, asSafeInt, asString } from '../../lib
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory'
+export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory' | 'skills'
 
 export function normalizeKnowledgeSubroute(raw: string): KnowledgeSubroute {
   const s = raw.trim().toLowerCase()
-  if (s === 'wiki' || s === 'artifacts' || s === 'memory' || s === 'board') return s
+  if (s === 'wiki' || s === 'artifacts' || s === 'memory' || s === 'skills' || s === 'board') return s
   return 'board'
 }
 

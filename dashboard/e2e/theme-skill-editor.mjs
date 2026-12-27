@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 
+const name = 'daily-check'
+const identity = { source_id: 'project-agents', package_id: name, name }
+const document = body => `---\nname: ${name}\ndescription: 아침 업무 점검\n---\n\n${body}\n`
+const sources = [
+  document('어제 남은 할 일을 읽습니다.'),
+  document('어제 남은 할 일을 먼저 확인합니다.\n담당자별로 나눠 적습니다.'),
+  document('어제 남은 할 일을 먼저 확인합니다.\n담당자와 마감일을 적습니다.'),
+]
+const versions = ['a1', 'b2', 'c3'].map(pair => pair.repeat(32))
+
+/** The list as it stands after the given number of saves. */
+export const skillCatalog = saves => ({ skills: {
+  __typename: 'SkillCatalogReady', snapshotRevision: versions[saves], rejections: [],
+  surfaces: [{
+    __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(sources[saves]),
+    reference: {
+      identity: { sourceId: identity.source_id, packageId: name, name },
+      contentRevision: versions[saves],
+    },
+  }],
+} })
+
 // Keep the catalog one write behind while the editor receives both saves.
 export async function checkSkillEditor(page, main, screenshot, wait) {
-  const name = 'daily-check'
-  const identity = { source_id: 'project-agents', package_id: name, name }
-  const document = body => `---\nname: ${name}\ndescription: 아침 업무 점검\n---\n\n${body}\n`
-  const sources = [
-    document('어제 남은 할 일을 읽습니다.'),
-    document('어제 남은 할 일을 먼저 확인합니다.\n담당자별로 나눠 적습니다.'),
-    document('어제 남은 할 일을 먼저 확인합니다.\n담당자와 마감일을 적습니다.'),
-  ]
-  const versions = ['a1', 'b2', 'c3'].map(pair => pair.repeat(32))
   const reference = index => ({ identity, content_revision: versions[index] })
   const history = index => `.masc/skill-history/${versions[index]}.md`
   const reads = []
@@ -21,18 +34,8 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
   const edit = url => url.pathname === '/api/v1/skills/editor/save'
   const catalog = route => {
     const request = route.request()
-    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'ToolsTabSkillsQuery') return route.fallback()
-    const index = Math.max(0, writes.length - 1)
-    return route.fulfill({ json: { data: { skills: {
-      __typename: 'SkillCatalogReady', snapshotRevision: versions[index], rejections: [],
-      surfaces: [{
-        __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(sources[index]),
-        reference: {
-          identity: { sourceId: identity.source_id, packageId: name, name },
-          contentRevision: versions[index],
-        },
-      }],
-    } } } })
+    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'SkillsTabQuery') return route.fallback()
+    return route.fulfill({ json: { data: skillCatalog(Math.max(0, writes.length - 1)) } })
   }
   const read = route => {
     reads.push(route.request().postDataJSON())
@@ -54,8 +57,7 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
   await page.route(view, read)
   await page.route(edit, save)
   try {
-    const panel = main.getByTestId('runtime-tools-tab')
-    await panel.getByRole('tab', { name: '스킬', exact: true }).click(wait)
+    const panel = main.getByTestId('knowledge-skills-tab')
     await panel.locator('button[data-skill-key]').filter({ hasText: name }).click(wait)
     await panel.getByRole('button', { name: '원문', exact: true }).click(wait)
     const editor = panel.getByRole('textbox', { name: 'SKILL.md 원문' })

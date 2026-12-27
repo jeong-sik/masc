@@ -14,6 +14,15 @@ let require label = function
 let expect label holds = if not holds then failwith label
 let report label = Printf.printf "Firecracker PASS %s\n%!" label
 
+let host_socket endpoint =
+  match Remote.transport endpoint with
+  | Remote.Microvm { delivery=Remote.Agent_socket {host_socket; connection=Firecracker_vsock; _}; _ } ->
+    host_socket
+  | Remote.Microvm { delivery=Remote.Agent_socket {connection=Published_socket; _}; _ }
+  | Remote.Microvm { delivery=Remote.Exec_per_request _; _ }
+  | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
+;;
+
 let command ?stdin_content ?(exit = 0) endpoint argv =
   let receipt = ref None in
   let run = Remote.runner ~on_receipt:(fun r -> receipt := Some r) ~timeout_sec endpoint in

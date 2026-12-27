@@ -151,6 +151,27 @@ let test_a_listener_holds_only_the_last_valid_rules () =
     (fresh.rules = [] && fresh.freshness = Egress_proxy_net.Fresh && !warnings = 1)
 ;;
 
+let test_a_turn_can_defer_only_with_the_right_listener () =
+  let module Backend = Masc.Keeper_microvm_backend in
+  let tcp = Some { Lane.address = Tcp 50123; auth = "fixture" } in
+  let accepts backend mode endpoint = Lane.matches ~backend:(Some backend) ~mode endpoint in
+  check bool "an Apple gateway can stay on its lane" true
+    (accepts Backend.Apple_container Network_policy tcp);
+  List.iter (fun backend ->
+    check bool "no other backend can inherit the Apple proxy" false
+      (accepts backend Network_policy tcp))
+    [ Backend.Firecracker; Backend.Microsandbox; Backend.Nerdctl_kata ];
+  List.iter (fun backend ->
+    check bool "a policy listener must start before the change can apply" false
+      (accepts backend Network_policy None);
+    List.iter (fun mode ->
+      check bool "removing policy requires stopping the open listener" false
+        (accepts backend mode tcp);
+      check bool "no listener needed" true (accepts backend mode None))
+      Keeper_types_profile_sandbox.[Network_none; Network_inherit])
+    Backend.all
+;;
+
 let () =
   run "egress_lane_config_pinning"
     [ ( "pinning"
@@ -160,6 +181,8 @@ let () =
             test_a_vanished_file_fails_rather_than_finding_another
         ; test_case "another workspace never answers" `Quick
             test_another_workspace_never_answers
+        ; test_case "a turn can defer only with the right listener" `Quick
+            test_a_turn_can_defer_only_with_the_right_listener
         ; test_case "a listener holds only the last valid rules" `Quick
             test_a_listener_holds_only_the_last_valid_rules
         ; test_case "an edit reaches the next read from a fiber" `Quick

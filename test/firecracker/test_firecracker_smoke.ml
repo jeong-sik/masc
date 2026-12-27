@@ -71,14 +71,9 @@ let interactive endpoint =
     | Remote.Payload_finished _ | Remote.Dispatch_failed _ -> failwith "lost interactive exit"
 
 let disconnect_agent endpoint =
-  match Remote.transport endpoint with
-  | Remote.Microvm { delivery=Remote.Agent_socket {host_socket; connection=Firecracker_vsock; _}; _ } ->
-    (* This is the disposable fixture's socket. Leave its VMM and API live
-       while making the old relay unreachable. *)
-    Unix.rename host_socket (host_socket ^ ".detached")
-  | Remote.Microvm { delivery=Remote.Agent_socket {connection=Published_socket; _}; _ }
-  | Remote.Microvm { delivery=Remote.Exec_per_request _; _ }
-  | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
+  (* Leave the disposable VMM and API live while detaching its relay. *)
+  let socket = host_socket endpoint in
+  Unix.rename socket (socket ^ ".detached")
 ;;
 
 (* These are the Keeper tool handlers, including path translation, command

@@ -119,10 +119,14 @@ let with_proxy ~base_path ~net ~clock ~slot upstream use =
     | None -> failwith "missing Firecracker policy transport" in
   Egress.with_listener ~net ~transport ~slot @@ fun endpoint socket ->
   let path = match endpoint.address, Eio.Net.listening_addr socket with
-    | Vsock path, `Unix actual when path = actual -> path
+    | Vsock {path; _}, `Unix actual when path = actual -> path
     | (Tcp _ | Vsock _), (`Unix _ | `Tcp _) -> failwith "expected a private vsock proxy" in
   let on_event (event : Proxy.event) =
     expect "request credited to another Keeper" (event.keeper_name = keeper_name);
+    (match event.rules_in_force with
+     | Some { freshness = Proxy.Fresh; _ } -> ()
+     | Some { freshness = Proxy.Serving_last_good; _ } | None ->
+       failwith "connection was not judged against the current Keeper allowlist");
     Queue.add event.outcome events in
   Eio.Fiber.first
     (fun () ->
@@ -156,6 +160,38 @@ let admitted guest events ~port =
     failwith "the proxy did not admit the fixture destination"
 ;;
 
+(* Retained turns and readers do not call launcher ensure. The listener
+   can remain registered while the guest link is broken or misdirected. *)
+let check_route_loss ~net ~guest ~path ~resume ~attach =
+  let link = Printf.sprintf "%s_%d" (host_socket guest) Exec_ssh_protocol.Relay.policy_port in
+  expect "guest route does not name its listener" (Unix.readlink link = path);
+  let refused () =
+    expect "resumed through a missing or mismatched proxy" (Result.is_error (resume ()));
+    expect "reader attached with a broken proxy" (Result.is_error (attach ()))
+  in
+  let restored () =
+    expect "restoring the route lost the running generation"
+      (Remote.same_endpoint guest (require "restored route" (resume ()))) in
+  let detach name f =
+    let saved = name ^ ".detached" in
+    Unix.rename name saved;
+    Fun.protect ~finally:(fun () -> Unix.rename saved name) f;
+    restored ()
+  in
+  detach link (fun () ->
+    refused ();
+    Egress.with_listener ~net ~transport:Guest_vsock ~slot:(Atomic.make None)
+    @@ fun other _ ->
+    match other.address with
+    | Vsock destination -> Unix.symlink destination.path link; refused ()
+    | Tcp _ -> failwith "expected another policy socket");
+  detach path (fun () ->
+    Eio.Switch.run @@ fun sw ->
+    ignore (Eio.Net.listen ~sw ~backlog:1 net (`Unix path));
+    refused ());
+  report "missing and swapped links, replaced socket inode and restored original route"
+;;
+
 let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta)
     ~image ~start ~stop =
   let base_path = config.base_path in
@@ -179,6 +215,7 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
   let previous, path = proxy Public_only @@ fun path events ->
     let guest = require "production policy" (resume ()) in
     check_closed_network guest;
+    check_route_loss ~net ~guest ~path ~resume ~attach;
     denied guest events ~host:loopback ~port Tunnel 403;
     ignore (command guest ["sh"; "-ec"; "printf policy > network-proof"]);
     report "policy guest has only loopback, production proxy refuses an allowlisted private address";

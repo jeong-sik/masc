@@ -47,12 +47,11 @@ export const clampsIn = (text: string, terms: readonly Term[]): string[][] =>
 const LEAST = 200, MOST = 3000
 /** Widths that are one to whoever wrote them: the numbers in a clamp() are cut to a few digits. */
 const SAME = 1
-/** What the digits that a browser leaves out make of a width, in hundredths of a px. */
-const LEFT_OUT = 0.02
 /** The two widths that all lengths grow between, where every clamp() says the same ones. Then each is the same on every screen as it was. */
 export async function endsOf(browser: Browser, clamps: readonly (readonly string[])[]): Promise<Span | undefined> {
   if (!clamps.length) return undefined
-  const { narrow, wide } = USUAL_SCREEN, at = await askedAt(browser, clamps.flat(), [narrow, TABLET, wide]), px = (text: string, width: number) => parseFloat(at(width)(text).length ?? '')
+  const asked = async (...widths: number[]) => { const at = await askedAt(browser, clamps.flat(), widths); return (text: string, width: number) => parseFloat(at(width)(text).length ?? '') }
+  const { narrow, wide } = USUAL_SCREEN, px = await asked(narrow, TABLET, wide)
   const ends = clamps.map(([low = '', by = '', high = '']) => {
     const first = px(by, narrow), each = (px(by, wide) - first) / (wide - narrow), begins = [low, high].map(end => narrow + (px(end, narrow) - first) / each)
     const isLine = Math.abs(first + each * (TABLET - narrow) - px(by, TABLET)) < CLOSE, isStill = [low, high].every(end => px(end, narrow) === px(end, wide))
@@ -61,8 +60,14 @@ export async function endsOf(browser: Browser, clamps: readonly (readonly string
   const all = ends.filter(one => one !== undefined), [first] = all
   if (!first || all.length < ends.length || !all.every(one => Math.abs(one.from - first.from) < SAME && Math.abs(one.to - first.to) < SAME)) return undefined
   // Outside of its own two widths each stands still. So on the outermost of them all have come to the very numbers that somebody wrote.
-  const from = Math.floor(Math.min(...all.map(one => one.from)) * 100 + LEFT_OUT) / 100, to = Math.ceil(Math.max(...all.map(one => one.to)) * 100 - LEFT_OUT) / 100
-  return from >= LEAST && from < to && to <= MOST ? { ...USUAL_SCREEN, narrow: from, wide: to } : undefined
+  const from = Math.min(...all.map(one => one.from)), to = Math.max(...all.map(one => one.to))
+  if (!(from >= LEAST && from < to && to <= MOST)) return undefined
+  // The browser says six digits of a length, which leaves a width open by some hundredths of a px. So the nearest whole one is tried.
+  const there = await asked(Math.round(from), Math.round(to))
+  /** Whether every length has come to its end on a screen of this width, and one of them only just. */
+  const isEnd = (width: number) => Math.min(...clamps.map(([low = '', by = '', high = '']) => Math.max(there(low, width) - there(by, width), there(by, width) - there(high, width)))) === 0
+  const endAt = (width: number, outwards: (n: number) => number) => (isEnd(Math.round(width)) ? Math.round(width) : outwards(width * 100) / 100)
+  return { ...USUAL_SCREEN, narrow: endAt(from, Math.floor), wide: endAt(to, Math.ceil) }
 }
 /** The two widths that style sheets are read between: those of their lengths, or the usual ones. */
 export async function screenOf(browser: Browser, said: readonly Statement[]): Promise<Span> {

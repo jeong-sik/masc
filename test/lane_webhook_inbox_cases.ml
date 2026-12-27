@@ -56,6 +56,23 @@ let query_column path statement =
     if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
     List.rev !rows)
 
+let query_plan_details path statement =
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+    let rows = ref [] in
+    let rc = Sqlite3.exec db ~cb:(fun row _ ->
+      if Array.length row >= 4 then
+        match row.(3) with
+        | Some detail -> rows := detail :: !rows
+        | None -> ()) ("EXPLAIN QUERY PLAN " ^ statement) in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+    List.rev !rows)
+
+let query_int path statement =
+  match query_column path statement with
+  | [Some value] -> int_of_string value
+  | _ -> fail ("expected single integer from " ^ statement)
+
 let unnamed_arrivals_are_new_events () = with_inbox (fun ~base_path:_ config ->
   let first, a = stored (admit config (S.Sender Unnamed)) in
   let second, b = stored (admit config (S.Sender Unnamed)) in
@@ -244,6 +261,10 @@ let other_formats_are_refused () =
       (Result.is_error (S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
          ~event_id:("webhook:" ^ String.make 64 'a')));
     check bool "nothing in it is handed on" true (Result.is_error (S.drain ~config ~accept:(fun _ -> Ok ())));
+    check bool "pruning refuses the earlier format" true
+      (match S.prune_settled ~config ~retention_days:1 with
+       | Error (S.Other_format found) -> Int64.equal found version
+       | Ok _ | Error (S.Conflicting_delivery | Storage_error _) -> false);
     check string "the file is left as it was" before (bytes ());
     match preflight ~base_path with
     | Ok { D.rows = 1; refused = 1; first_refusal = Some detail } ->
@@ -363,14 +384,14 @@ let arrivals_are_stored_while_the_inbox_is_read () = with_inbox (fun ~base_path 
 
 (* Settled rows as an inbox in use holds them. A prune looks only at their age
    and state. *)
-let fill config ~count ~at =
+let fill ?(body_expr = "x'7b7d'") config ~count ~at =
   sql (S.database_path config) (Printf.sprintf
     {|WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<%d)
       INSERT INTO observations(event,run,installation,binding,output,authority,configuration,
         principal,protocol,body,body_digest,revision,receipt,at,test_signal,accepted)
       SELECT hex(randomblob(16)),'run','installation','receive','received','authority','configuration',
-        'principal','masc_v1',x'7b7d','digest',hex(randomblob(16)),hex(randomblob(16)),%.1f,0,1 FROM n|}
-    count at)
+        'principal','masc_v1',%s,'digest',hex(randomblob(16)),hex(randomblob(16)),%.1f,0,1 FROM n|}
+    count body_expr at)
 
 let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
@@ -402,11 +423,75 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
       done;
       let old_when_stored = Eio.Fiber.fork_promise ~sw (fun () -> arrive "meanwhile"; rows old) in
       read_step "COMMIT";
-      check int "the arrival waited for the first step only" 1_000
+      (* Step 1 prunes 500 expired rows directly via settled_observations_at,
+         leaving 700 of the 1,200 expired rows when the arrival commits. *)
+      check int "the arrival waited for the first step only" 700
         (Eio.Promise.await_exn old_when_stored);
       let removed = Eio.Promise.await_exn prune in
       check (pair int int) "every old row is removed" (1_200, 0) (removed, rows old))));
   check int "and no other row is" 602 (rows "1"))
+
+let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  let day = Masc_time_constants.days_to_seconds 1 in
+  let now = Time_compat.now () in
+  ignore (stored (admit ~observed_at:now config (S.Sender (Named "fresh"))));
+  let has_settled_index () =
+    query_column path
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='settled_observations_at'"
+  in
+  check (list (option string)) "fresh inbox creates settled_observations_at"
+    [Some "settled_observations_at"] (has_settled_index ());
+  let plan = query_plan_details path
+    (Printf.sprintf
+       "SELECT sequence, event, at FROM observations \
+        WHERE accepted=1 AND at < %.1f AND sequence<=100 \
+        ORDER BY at ASC, sequence ASC LIMIT 500"
+       (now -. day)) in
+  check bool "prune query uses settled_observations_at index" true
+    (List.exists (fun line -> String_util.contains_substring line "settled_observations_at") plan);
+  (* Simulate a pre-upgrade format-4 inbox without settled_observations_at. *)
+  sql path "DROP INDEX settled_observations_at";
+  check (list (option string)) "index removed for upgrade simulation" [] (has_settled_index ());
+  let version_before = query_int path "PRAGMA user_version" in
+  fill config ~count:5 ~at:(now -. (2. *. day));
+  check int "upgrade prune removes expired rows" 5
+    (stored (S.prune_settled ~config ~retention_days:1));
+  check (list (option string)) "existing format-4 inbox gains settled_observations_at"
+    [Some "settled_observations_at"] (has_settled_index ());
+  check int "user_version stays unchanged across index upgrade" version_before
+    (query_int path "PRAGMA user_version");
+  check int "second prune is idempotent" 0
+    (stored (S.prune_settled ~config ~retention_days:1)))
+
+let prune_settled_reclaims_more_than_64_freed_pages () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  let day = Masc_time_constants.days_to_seconds 1 in
+  let now = Time_compat.now () in
+  ignore (stored (admit ~observed_at:now ~handoff:S.Keep config (S.Sender (Named "keep-fresh"))));
+  (* 32 rows x 32 KiB = 1 MiB (> 64 pages at both 4 KiB and 8 KiB page sizes). *)
+  fill ~body_expr:"randomblob(32768)" config ~count:32 ~at:(now -. (2. *. day));
+  let pages_before = query_int path "PRAGMA page_count" in
+  let bytes_before = (Unix.stat path).Unix.st_size in
+  check int "expired heavy rows are pruned" 32
+    (stored (S.prune_settled ~config ~retention_days:1));
+  let freelist_after = query_int path "PRAGMA freelist_count" in
+  let pages_after = query_int path "PRAGMA page_count" in
+  let bytes_after = (Unix.stat path).Unix.st_size in
+  check int "all freed pages are reclaimed in one prune" 0 freelist_after;
+  check bool "more than 64 pages are reclaimed" true (pages_before - pages_after > 64);
+  check bool "database file actually shrinks on disk" true (bytes_after < bytes_before);
+  (* Leftover freelist pages are still reclaimed even when 0 rows expire. *)
+  fill ~body_expr:"randomblob(32768)" config ~count:32 ~at:(now -. (day /. 2.));
+  sql path (Printf.sprintf "DELETE FROM observations WHERE at < %.1f" (now -. 60.));
+  check bool "manual delete left more than 64 freelist pages" true
+    (query_int path "PRAGMA freelist_count" > 64);
+  check int "no expired rows deleted" 0
+    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "leftover freelist pages are reclaimed on zero-delete prune" 0
+    (query_int path "PRAGMA freelist_count");
+  check int "fresh kept observation survives" 1
+    (query_int path "SELECT count(*) FROM observations"))
 
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
@@ -430,4 +515,8 @@ let cases = [
     arrivals_are_stored_while_old_rows_are_pruned;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
+  test_case "settled_observations_at index is created on fresh and existing format-4 inboxes" `Quick
+    settled_index_created_on_fresh_and_existing_dbs;
+  test_case "pruning reclaims more than 64 freed pages and drains leftover freelist" `Quick
+    prune_settled_reclaims_more_than_64_freed_pages;
 ]

@@ -15,6 +15,10 @@ val statement : error:(operation:string -> detail:string -> 'e) ->
   on_cleanup:(operation:string -> detail:string -> unit) ->
   Sqlite3.db -> operation:string -> string ->
   (Sqlite3.stmt -> ('a, 'e) result) -> ('a, 'e) result
+(** Prepares [sql], passes the statement to [f], and finalizes it.
+    [on_cleanup] reports cleanup-only finalize failures; it is not called when
+    [Sqlite3.finalize] repeats the same error code that a failing body already
+    surfaced. *)
 val bind : error:(operation:string -> detail:string -> 'e) ->
   Sqlite3.db -> Sqlite3.stmt -> Sqlite3.Data.t list -> (unit, 'e) result
 val with_database : ?open_writer:(string -> Sqlite3.db) -> label:string -> before_open:(unit -> (unit, 'e) result) ->

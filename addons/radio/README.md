@@ -3301,17 +3301,21 @@ compares them with its own package. The add-on's readings show
 `different` or `unseen`, with the seconds since the last report. Code reads
 `unreadable` while the worker cannot read its own package to compare.
 
-The readings above them name the radio itself. **Radio, next to this MASC**
-compares the published radio with the radio source this MASC was built with:
+**Radio, next to this MASC** compares the published radio with the committed
+radio files at the revision used to build MASC. It ignores uncommitted edits.
 
-- `same`: the installed MASC and the station hold the same radio.
-- `older`: this MASC came with a later radio. Publish the radio to use it.
-- `newer`: the radio was published from a commit later than this MASC.
-- `different`: they differ, and the publisher's checkout was too shallow to
-  say which is later.
-- `unknown`: one of the two has no record. The package was published before
-  records existed, the worker runs from a checkout, the station runs apart
-  from MASC (`--station-socket`), or MASC was built without Git.
+- `same` means the two sets of radio files match.
+- `older` means the published radio files last changed earlier.
+- `newer` means the published radio files last changed later.
+- `different` means the files differ but the two changes share a timestamp
+  or a shallow checkout lacks the date of one of them.
+- `unknown` means one record is missing or unreadable. This includes a
+  worker run from a checkout, a station running apart from MASC
+  (`--station-socket`), and builds without Git such as the Linux release.
+
+Dates describe the last radio change on each branch. A release version bump
+does not change that date. A change applied separately on a release branch
+can have a new date, so check the commits before deciding what to publish.
 
 **Radio published** is when this package was first written, in the host's
 time zone, and **Last radio change** is the last commit that changed it.

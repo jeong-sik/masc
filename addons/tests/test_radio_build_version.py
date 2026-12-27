@@ -37,10 +37,11 @@ class ReadingTests(unittest.TestCase):
         self.record()
         self.assertEqual(self.version(f"{SOURCE}@{CHANGED + 999}"), "same")
         self.assertEqual(self.version(f"{SOURCE}@{CHANGED - 999}"), "same")
-        # A MASC built at the package's own last change or later holds that change.
-        self.assertEqual(self.version(f"{OTHER}@{CHANGED}"), "older")
+        self.assertEqual(self.version(f"{OTHER}@{CHANGED}"), "different")
         self.assertEqual(self.version(f"{OTHER}@{CHANGED + 1}"), "older")
         self.assertEqual(self.version(f"{OTHER}@{CHANGED - 1}"), "newer")
+        self.assertEqual(self.version(f"{SOURCE}@unknown"), "same")
+        self.assertEqual(self.version(f"{OTHER}@unknown"), "different")
 
     def test_a_missing_or_malformed_name_reads_unknown_and_never_same(self):
         self.record()
@@ -94,8 +95,20 @@ class PublishedRecordTests(unittest.TestCase):
         publication.PublishTests.setUp(self)
 
     def name(self) -> str:
-        return subprocess.check_output(["sh", "scripts/lib/radio-source-id.sh", "."],
-                                       cwd=self.repo, env=self.env, text=True).strip()
+        record = subprocess.check_output(["sh", "scripts/lib/radio-source-id.sh", "."],
+                                         cwd=self.repo, env=self.env, text=True)
+        return json.loads(record)["source"]
+
+    def stamp(self) -> str:
+        # Dune runs the generator below the repository root.
+        build = self.repo / "_build/default/lib"
+        build.mkdir(parents=True, exist_ok=True)
+        script = self.repo / "scripts/lib/radio-source-id.sh"
+        generated = subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
+        match = re.fullmatch(r'let stamp : string option = Some "([^"]+)"\n', generated)
+        if match is None:
+            self.fail(generated)
+        return match[1]
 
     def commit(self, path: str, message: str) -> str:
         file = self.repo / path
@@ -115,9 +128,7 @@ class PublishedRecordTests(unittest.TestCase):
         package, record = self.published()
         self.assertEqual((record["source"], record["commit"]), (self.name(), first))
         self.assertEqual(record["changed_at"], int(self.git("show", "-s", "--format=%ct", first)))
-        generated = subprocess.check_output(["sh", "scripts/lib/radio-source-id.sh", "--ocaml"],
-                                            cwd=self.repo, env=self.env, text=True)
-        self.assertEqual(re.findall(r'\Alet id : string option = Some "(\w+)"\n\Z', generated), [record["source"]])
+        self.assertEqual(self.stamp(), f"{record['source']}@{record['changed_at']}")
 
         # What the package does not ship leaves the package and its name as they were.
         self.commit("addons/radio/README.md", "Describe the radio")
@@ -133,6 +144,19 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertNotEqual(record["source"], before["source"])
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
 
+    def test_an_unrelated_release_commit_cannot_reverse_the_order(self) -> None:
+        split = self.git("rev-parse", "HEAD")
+        initial = int(self.git("show", "-s", "--format=%ct", split))
+        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{initial + 1} +0000"}
+        self.commit("addons/radio/worker.py", "Update the radio on main")
+        package, _ = self.published()
+        self.git("switch", "-qc", "release", split)
+        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{initial + 2} +0000"}
+        self.git("commit", "--allow-empty", "-qm", "Bump the release version")
+        self.assertGreater(int(self.git("show", "-s", "--format=%ct")), initial + 1)
+        found = readings(package, {MASC_SOURCE: self.stamp()})
+        self.assertEqual(found["radio_version"], "newer")
+
     def test_a_shallow_publisher_names_the_change_only_when_it_holds_it(self):
         self.commit("elsewhere.txt", "Change something else first")
         changed = self.commit("addons/radio/worker.py", "Change the radio")
@@ -147,16 +171,19 @@ class PublishedRecordTests(unittest.TestCase):
                                 str(self.repo)], check=True, env=self.env)
                 self.command[2] = str(self.repo / "scripts/install-radio.py")
                 self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
-                _, record = self.published()
+                package, record = self.published()
                 self.assertEqual((record["source"], record["commit"]), (name, commit))
                 self.assertEqual(record["changed_at"] is None, commit is None)
+                stamp = self.stamp()
+                self.assertEqual(stamp, f"{name}@{record['changed_at'] if commit else 'unknown'}")
+                self.assertEqual(readings(package, {MASC_SOURCE: stamp})["radio_version"], "same")
         self.repo = full
 
     def test_no_checkout_names_no_source(self):
         script = str(self.repo / "scripts/lib/radio-source-id.sh")
         env = {**self.env, "GIT_CEILING_DIRECTORIES": str(self.base)}
         generated = subprocess.check_output(["sh", script, "--ocaml"], cwd=self.workspace, env=env, text=True)
-        self.assertEqual(generated, "let id : string option = None\n")
+        self.assertEqual(generated, "let stamp : string option = None\n")
         asked = subprocess.run(["sh", script, "."], cwd=self.workspace, env=env, capture_output=True, text=True)
         self.assertNotEqual(asked.returncode, 0)
         self.assertEqual(asked.stdout, "")

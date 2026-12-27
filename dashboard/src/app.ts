@@ -58,7 +58,7 @@ import {
   type ResolvedRoute,
   type RouteGuardDecision,
 } from './routes/router'
-import { resolveCopy } from './lib/copy'
+import { NAV_ACCESS_COPY, resolveCopy, type BilingualCopy } from './lib/copy'
 import { screenName } from './routes/screen-name'
 import { workspaceEntry } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
@@ -631,7 +631,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="대기열 · 컨텍스트"
+          title=${resolveCopy(DRAWER_NAMES[overlay.kind])}
           onClose=${closeActiveOverlay}
         >
           <${LazyQueueContextOverlayBody} />
@@ -645,7 +645,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="장애 이력"
+          title=${resolveCopy(DRAWER_NAMES[overlay.kind])}
           onClose=${closeActiveOverlay}
         >
           <${LazyIncidentsOverlayBody} />
@@ -659,8 +659,8 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="알림"
-          subtitle="Board · Task 판정 · 질문 답변 · 예약"
+          title=${resolveCopy(DRAWER_NAMES[overlay.kind])}
+          subtitle=${resolveCopy({ ko: 'Board · Task 판정 · 질문 답변 · 예약', en: 'Board · Task decisions · Answers · Schedules' })}
           onClose=${closeActiveOverlay}
         >
           <${LazyNotificationsOverlayBody} />
@@ -695,18 +695,18 @@ function QuickPeekHost(): ReactElement | null {
 }
 
 /** What a drawer is called when it cannot be shown. The list of incidents outlives the account: no title of a record. */
-const DRAWER_NAMES: Readonly<Record<NonNullable<ShellOverlay>['kind'], string>> = {
-  queue_context: '대기열과 컨텍스트',
-  incidents: '장애 기록',
-  notifications: '알림',
-  inspect: '자세히 보기',
+const DRAWER_NAMES: Readonly<Record<NonNullable<ShellOverlay>['kind'], BilingualCopy>> = {
+  queue_context: NAV_ACCESS_COPY.queueContext,
+  incidents: NAV_ACCESS_COPY.incidents,
+  notifications: NAV_ACCESS_COPY.notifications,
+  inspect: { ko: '자세히 보기', en: 'Details' },
 }
 
 function QuickPeekPart(): ReactElement | null {
   const overlay = currentShellOverlay.value
   if (overlay === null) return null
   return html`
-    <${ShellPart} name=${DRAWER_NAMES[overlay.kind]} onFail=${closeActiveOverlay}>
+    <${ShellPart} name=${resolveCopy(DRAWER_NAMES[overlay.kind])} onFail=${closeActiveOverlay}>
       <${QuickPeekHost} />
     <//>
   `

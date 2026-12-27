@@ -31,6 +31,7 @@ import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type Keeper
 import { fetchRelayQuery, fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { addonAsks, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../workspaces/runtime/types'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
@@ -323,6 +324,7 @@ export function openInspectDrawer(payload: WorkspaceInspectPayload): void {
 
 export function toggleQueueContextOverlay(): void {
   const cur = activeOverlay.peek()
+  if (cur?.kind !== 'queue_context' && !canAccessMemberWorkspace(authSession.peek())) return
   activeOverlay.value = cur?.kind === 'queue_context' ? null : { kind: 'queue_context' }
 }
 
@@ -1248,7 +1250,9 @@ export function uncheckedHitlStatusLabel(state: HitlUncheckedSource['state']): s
 
 export function formatInboxPendingCount(count: number, unchecked: boolean): string {
   if (!unchecked) return String(count)
-  return count > 0 ? `${count}건 표시 · 일부 미확인` : '일부 미확인'
+  return resolveCopy(count > 0
+    ? { ko: `${count}건 표시 · 일부 미확인`, en: `${count} shown · some sources unchecked` }
+    : { ko: '일부 미확인', en: 'Some sources unchecked' })
 }
 
 export function formatInboxBadge(pending: number, unchecked: boolean): string | null {
@@ -1266,6 +1270,25 @@ export const inboxPendingCount = computed<number>(
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )
+
+export interface InboxNavigationBadge {
+  readonly text: string
+  readonly summary: string
+  readonly label: string
+}
+
+/** The rail, the phone and both Inbox links share one count. Do not show
+ * a cached count when the current session cannot read the inbox. */
+export const inboxNavigationBadge = computed<InboxNavigationBadge | null>(() => {
+  if (!canAccessMemberWorkspace(authSession.value)) return null
+  const pending = inboxPendingCount.value
+  const unchecked = inboxUncheckedSources.value.length > 0
+  const text = formatInboxBadge(pending, unchecked)
+  if (text === null) return null
+  const summary = unchecked ? formatInboxPendingCount(pending, true)
+    : resolveCopy({ ko: `${pending}건 대기 중`, en: `${pending} pending` })
+  return { text, summary, label: `${resolveCopy(NAV_SUBTAB_COPY.inbox)} ${summary}` }
+})
 
 export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'addon_asks', 'gate', 'planning', 'verification']
 /** The read behind each list, as the server's notices name it. */
@@ -1980,6 +2003,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
   const unsubAuth = authSession.subscribe((session) => {
     if (!canAccessMemberWorkspace(session)) {
       batch(() => {
+        if (activeOverlay.peek()?.kind === 'queue_context') activeOverlay.value = null
         pendingApprovals.value = []
         pendingAsks.value = []
         resourceCache.clearKey(LANE_ADDON_ASKS_KEY)

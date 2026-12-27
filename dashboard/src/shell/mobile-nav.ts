@@ -1,5 +1,5 @@
 /**
- * Mobile Navigation (the phone layout): 4-Tab Bottom Bar + `More` Sheet.
+ * Mobile navigation with primary workspaces and a More sheet.
  *
  * - Primary tabs and the More button retain their 44px touch targets.
  * - More includes the operator timeline alongside the remaining workspaces.
@@ -9,30 +9,27 @@ import { html } from '../lib/html'
 import {
   type ReactElement,
   useEffect,
+  useId,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../lib/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, tCommon } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
-  WORKSPACE_NAV_BY_ID,
+  WORKSPACE_NAV,
   currentRoute,
+  inboxTab,
   isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
-import { ROUTE } from '../routes/paths'
-import type { WorkspaceId } from '../workspaces/types'
 import { ConnectorTimelineLink } from './connector-timeline-link'
-import { ShellIcon, type ShellIconName } from './icons'
+import { ShellIcon } from './icons'
 import {
-  formatInboxBadge,
-  formatInboxPendingCount,
-  inboxPendingCount,
-  inboxUncheckedSources,
+  inboxNavigationBadge,
   mobileMoreOpen,
   toggleIncidentsOverlay,
   toggleNotificationsOverlay,
@@ -42,22 +39,17 @@ import {
 import { formatNotificationBadge } from './notifications/model'
 import { unreadNotificationCount } from './notifications/store'
 
-const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['lanes', 'work', 'keepers', 'knowledge']
-// The badge on Work counts Inbox, so on a phone that tab opens what it counts.
-const MOBILE_TAB_PATH: Readonly<Partial<Record<WorkspaceId, string>>> = { work: ROUTE.workInbox }
-const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'models', 'settings', 'account']
+const tabs = WORKSPACE_NAV.filter(item => item.mobile === 'tab')
+const moreItems = WORKSPACE_NAV.filter(item => item.mobile === 'more')
 
 export function MobileNav(): ReactElement {
   const route = currentRoute.value
   const session = authSession.value
   const lang = currentUiLang()
+  const more = resolveCopy(NAV_ACCESS_COPY.more, lang)
+  const heading = useId()
   const moreOpen = mobileMoreOpen.value
-  const pending = inboxPendingCount.value
-  const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
-  const workBadge = formatInboxBadge(pending, pendingUnchecked)
-  const workBadgeLabel = pendingUnchecked
-    ? `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${formatInboxPendingCount(pending, true)}`
-    : `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${pending}건 대기 중`
+  const inbox = inboxNavigationBadge.value
   const unreadInc = unreadIncidentCount.value
   const unreadNotif = unreadNotificationCount.value
   const sheetRef = useRef<HTMLDivElement>(null)
@@ -85,7 +77,7 @@ export function MobileNav(): ReactElement {
   }, [moreOpen])
 
   const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
-  const inMore = timelineActive || MOBILE_MORE_WORKSPACES.includes(route.workspace)
+  const inMore = timelineActive || moreItems.some(item => item.id === route.workspace)
 
   return html`
     ${moreOpen && html`
@@ -99,15 +91,15 @@ export function MobileNav(): ReactElement {
         className="ap-more-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="더 보기 메뉴"
+        aria-labelledby=${heading}
         data-testid="mobile-more-sheet"
       >
         <div className="ap-more-head">
-          <strong>More</strong>
+          <strong id=${heading}>${more}</strong>
           <button
             type="button"
             className="btn-ghost ap-touch-target"
-            aria-label="닫기"
+            aria-label=${tCommon('close', lang)}
             onClick=${() => { mobileMoreOpen.value = false }}
           >
             <${ShellIcon} name="x" size=${16} />
@@ -115,8 +107,8 @@ export function MobileNav(): ReactElement {
         </div>
 
         <div className="ap-more-grid">
-          ${MOBILE_MORE_WORKSPACES.map((id) => {
-            const def = WORKSPACE_NAV_BY_ID[id]
+          ${moreItems.map(def => {
+            const { id } = def
             const locked = isRouteLockedForSession(def.access, session)
             const active = route.workspace === id
             return html`
@@ -124,13 +116,14 @@ export function MobileNav(): ReactElement {
                 key=${id}
                 type="button"
                 className=${`ap-more-item ap-touch-target${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
+                aria-current=${active ? 'page' : undefined}
                 data-rbac-locked=${locked ? 'true' : undefined}
                 onClick=${() => {
                   mobileMoreOpen.value = false
                   navigate(def.defaultPath)
                 }}
               >
-                <${ShellIcon} name=${id as ShellIconName} size=${16} />
+                <${ShellIcon} name=${id} size=${16} />
                 <span>${resolveCopy(def.labelCopy, lang)}</span>
                 ${locked && html`<${ShellIcon} name="lock" size=${12} />`}
               </button>
@@ -149,19 +142,21 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name="bell" size=${16} />
-            <span>알림 ${unreadNotif > 0 ? html`(<span className="tnum">${formatNotificationBadge(unreadNotif)}</span>)` : ''}</span>
+            <span>${resolveCopy(NAV_ACCESS_COPY.notifications, lang)} ${unreadNotif > 0 ? html`(<span className="tnum">${formatNotificationBadge(unreadNotif)}</span>)` : ''}</span>
           </button>
-          <button
-            type="button"
-            className="ap-more-item ap-touch-target"
-            onClick=${() => {
-              mobileMoreOpen.value = false
-              toggleQueueContextOverlay()
-            }}
-          >
-            <${ShellIcon} name="layers" size=${16} />
-            <span>대기열 · 컨텍스트</span>
-          </button>
+          ${canAccessMemberWorkspace(session) && html`
+            <button
+              type="button"
+              className="ap-more-item ap-touch-target"
+              onClick=${() => {
+                mobileMoreOpen.value = false
+                toggleQueueContextOverlay()
+              }}
+            >
+              <${ShellIcon} name="layers" size=${16} />
+              <span>${resolveCopy(NAV_ACCESS_COPY.queueContext, lang)}</span>
+            </button>
+          `}
           <button
             type="button"
             className="ap-more-item ap-touch-target"
@@ -171,7 +166,7 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name="alert" size=${16} />
-            <span>장애 이력 ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
+            <span>${resolveCopy(NAV_ACCESS_COPY.incidents, lang)} ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
           </button>
         </div>
       </div>
@@ -179,23 +174,24 @@ export function MobileNav(): ReactElement {
 
     <nav
       className="ap-mobile-bar"
-      aria-label="모바일 탐색"
+      aria-label=${resolveCopy(NAV_ACCESS_COPY.mobile, lang)}
       aria-keyshortcuts="ArrowLeft ArrowRight Home End"
       data-testid="mobile-nav-bar"
       onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, '.ap-mobile-tab', 'horizontal')}
     >
-      ${MOBILE_PRIMARY_TABS.map((id) => {
-        const def = WORKSPACE_NAV_BY_ID[id]
-        const path = MOBILE_TAB_PATH[id] ?? def.defaultPath
+      ${tabs.map(def => {
+        const { id } = def
+        const destination = inboxTab(def)
+        const path = destination?.path ?? def.defaultPath
         const active = route.workspace === id && !timelineActive
-        const badge = id === 'work' ? workBadge : null
+        const badge = destination ? inbox : null
         return html`
           <a
             key=${id}
             href=${`#${path}`}
             className=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
             aria-current=${active ? 'page' : undefined}
-            aria-label=${badge !== null ? `${resolveCopy(def.labelCopy, lang)} (${workBadgeLabel})` : undefined}
+            aria-label=${badge !== null ? `${resolveCopy(def.labelCopy, lang)} (${badge.label})` : undefined}
             data-mobile-nav-id=${id}
             onClick=${(event: ReactMouseEvent) => {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -204,10 +200,10 @@ export function MobileNav(): ReactElement {
               navigate(path)
             }}
           >
-            <${ShellIcon} name=${id as ShellIconName} size=${18} />
-            <span>${resolveCopy(def.shortLabelCopy, lang)}</span>
+            <${ShellIcon} name=${id} size=${18} />
+            <span className="ap-mobile-label">${resolveCopy(def.shortLabelCopy, lang)}</span>
             ${badge !== null && html`
-              <span className="ap-mobile-count tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
+              <span className="ap-mobile-count tnum" aria-hidden="true" title=${badge.label}>${badge.text}</span>
             `}
           </a>
         `
@@ -215,13 +211,20 @@ export function MobileNav(): ReactElement {
       <button
         type="button"
         className=${`ap-mobile-tab ap-touch-target${moreOpen || inMore ? ' is-active' : ''}`}
+        aria-haspopup="dialog"
         aria-expanded=${moreOpen ? 'true' : 'false'}
-        aria-label=${unreadInc > 0 ? `더 보기 (읽지 않은 장애 ${unreadInc}건)` : '더 보기'}
+        aria-label=${unreadInc > 0 ? resolveCopy({
+          ko: `${more} (읽지 않은 장애 ${unreadInc}건)`,
+          en: `${more} (${unreadInc} unread ${unreadInc === 1 ? 'incident' : 'incidents'})`,
+        }, lang) : more}
         data-testid="mobile-more-trigger"
-        onClick=${() => { mobileMoreOpen.value = !moreOpen }}
+        onClick=${(event: ReactMouseEvent<HTMLButtonElement>) => {
+          event.currentTarget.focus({ preventScroll: true })
+          mobileMoreOpen.value = !moreOpen
+        }}
       >
         <${ShellIcon} name="more" size=${18} />
-        <span>더 보기</span>
+        <span className="ap-mobile-label">${more}</span>
         ${unreadInc > 0 && html`<span className="ap-mobile-count tnum" aria-hidden="true">${unreadInc}</span>`}
       </button>
     </nav>

@@ -7,6 +7,7 @@ import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
 import { checkPictureGallery, checkToolBookmark, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
 import { checkScaledPictures } from './theme-scaled-pictures.mjs'
+import { checkPhoneTabs } from './theme-mobile-navigation.mjs'
 import { checkNarrowComposer } from './keeper-chat-reading.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
@@ -147,6 +148,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     for (const preset of [...PICTURE_THEMES, 'dark']) {
       await visit(ROUTE.keepers, row)
       await choose(preset)
+      await checkPhoneTabs(page, preset)
       await page.locator(row).tap()
       await page.locator('[data-keeper-pane=detail] .kp-chat-feed .kp-msg').first().waitFor()
       assert.equal(await page.evaluate(() => location.hash), '#' + address)

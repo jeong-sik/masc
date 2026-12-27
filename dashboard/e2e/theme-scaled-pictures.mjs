@@ -3,6 +3,7 @@ import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { checkButton } from './theme-inspection.mjs'
 import { checkPictureGallery, openPictureGallery } from './theme-chat-pictures.mjs'
 import { checkNarrowComposer } from './keeper-chat-reading.mjs'
+import { checkLargeMenu, checkPhoneTabs } from './theme-mobile-navigation.mjs'
 
 // The button can fit while the last letter of a name wraps on its own.
 // Measure words in the actual typeface, including the user's text scale.
@@ -62,12 +63,15 @@ export async function checkScaledPictures(page, visit, capture) {
   }
   await page.emulateMedia({ forcedColors: 'none', colorScheme: 'light' })
   await settings()
+  await checkPhoneTabs(page, 'large-ko')
   await account.getByRole('radio', { name: 'English' }).tap()
   await page.locator('html[lang=en]').waitFor()
   const options = account.locator('.dl-options')
   await options.locator('.dl-pictures button').first().scrollIntoViewIfNeeded()
   await capture(page, 'large-account-pictures')
   await checkNames(options, 'account')
+  await checkPhoneTabs(page, 'large-en')
+  await checkLargeMenu(page, capture)
   await open()
   const dialog = await openPictureGallery(page, opener, true)
   const buttons = dialog.locator('.dl-pictures button')

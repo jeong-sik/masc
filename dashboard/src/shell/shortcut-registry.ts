@@ -3,7 +3,7 @@
  * keys, and some that work inside one panel only (image zoom, wiki save) are not listed.
  */
 
-import { type BilingualCopy, type UiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, type BilingualCopy, type UiLang, resolveCopy } from '../lib/copy'
 import type { WorkspaceId } from '../workspaces/types'
 
 export type ShortcutGroupId =
@@ -112,7 +112,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-queue-ctx',
     group: 'actions',
     keys: ['⌘T'],
-    label: { ko: '대기열 · 컨텍스트', en: 'Queue & Context' },
+    label: NAV_ACCESS_COPY.queueContext,
     description: {
       ko: '대기열과 컨텍스트 빠른 보기 드로어를 엽니다 (Ctrl+T 포함).',
       en: 'Toggle the Queue & Context quick-peek drawer (or Ctrl+T).',
@@ -123,7 +123,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-incidents',
     group: 'actions',
     keys: ['i'],
-    label: { ko: '장애 이력', en: 'Incidents drawer' },
+    label: NAV_ACCESS_COPY.incidents,
     description: {
       ko: '읽기 전용 과거 장애 이력 드로어를 열고 닫습니다.',
       en: 'Toggle the read-only historical incidents drawer.',

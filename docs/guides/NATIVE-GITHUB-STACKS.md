@@ -112,6 +112,14 @@ selection. When two runs share a merge checkout, a skipped duplicate does
 not stand in for an unfinished or failed job. The worker withdraws an
 existing reservation if it cannot verify these results.
 
+A push by someone with write access can leave [GitHub Auto-merge](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request#about-auto-merge)
+enabled on a standalone PR. GitHub can merge the new head as soon as
+required reviews and checks pass, even while other selected tests are
+running. The worker can withdraw the reservation only when it processes
+the [`synchronize` event](../../.github/workflows/approval-merge-request.yml)
+or next checks the PR. To wait for every selected test, switch the PR to
+Draft before pushing and mark it Ready once those tests pass.
+
 An event that arrives before the tests finish can leave the PR waiting
 for the next sweep. An intentional failure of an advisory check still
 allows the human merge path under the repository rules. This worker

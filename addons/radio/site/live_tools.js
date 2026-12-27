@@ -8,6 +8,20 @@
     !/[\p{C}]/u.test(value);
   const invalid = { status: "invalid_arguments" };
 
+  async function context(channel, signal) {
+    try {
+      const reply = await fetch("/live/context?ch=" + encodeURIComponent(channel), {
+        signal, credentials: "same-origin", cache: "no-store",
+      });
+      if (!reply.ok) return { status: "station_unavailable" };
+      const facts = await reply.json();
+      if (signal.aborted || facts?.channel !== channel) return { status: "channel_changed" };
+      return { facts };
+    } catch {
+      return { status: "station_unavailable" };
+    }
+  }
+
   function listener({ channel, signal, onContext, onDraft, send, onUsage, onError }) {
     const pending = new Map();
     const completed = new Set();
@@ -32,17 +46,10 @@
           break;
         default: return { status: "unknown_tool" };
       }
-      let facts;
-      try {
-        const reply = await fetch("/live/context?ch=" + encodeURIComponent(channel), {
-          signal, credentials: "same-origin", cache: "no-store",
-        });
-        if (!reply.ok) return { status: "station_unavailable" };
-        facts = await reply.json();
-      } catch {
-        return { status: "station_unavailable" };
-      }
-      if (signal.aborted || facts?.channel !== channel) return { status: "channel_changed" };
+      const result = await context(channel, signal);
+      if (signal.aborted) return { status: "channel_changed" };
+      if (!result.facts) return result;
+      const { facts } = result;
       onContext(facts);
       if (call.name === "radio_air") return facts;
       if (facts.requests_open !== true) return { status: "requests_closed" };
@@ -103,5 +110,5 @@
     };
   }
 
-  window.RadioLiveTools = { listener };
+  window.RadioLiveTools = { listener, context };
 })();

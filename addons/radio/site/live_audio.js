@@ -1,29 +1,8 @@
 /* Media belongs to this tab. Never attach the station player to the call. */
 (function () {
   "use strict";
-  const ICE_WAIT_MS = 10_000;
   const CONNECT_WAIT_MS = 35_000;
   const CLOSE_WAIT_MS = 5_000;
-
-  function gathered(pc, signal) {
-    if (pc.iceGatheringState === "complete") return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(cancel, ICE_WAIT_MS);
-      function finish() {
-        clearTimeout(timeout);
-        pc.removeEventListener("icegatheringstatechange", ready);
-        signal.removeEventListener("abort", cancel);
-      }
-      function cancel() { finish(); reject(new Error("ice")); }
-      function ready() {
-        if (pc.iceGatheringState === "complete") { finish(); resolve(); }
-      }
-      pc.addEventListener("icegatheringstatechange", ready);
-      signal.addEventListener("abort", cancel, { once: true });
-      if (signal.aborted) cancel();
-      else ready();
-    });
-  }
 
   function open({ mode, opening, channel, onStatus, onLine, onUsage, onContext, onDraft, onEnd }) {
     const controller = new AbortController();
@@ -70,7 +49,7 @@
             } catch { peer.waiting = false; }
           }
         }
-        if (audio) void audio.close().catch(() => { problem ||= "audio"; });
+        if (audio) void window.RadioLivePeer.closeAudio(audio).catch(() => { problem ||= "audio"; });
         onStatus("closing");
         closingTimer = setTimeout(finish, CLOSE_WAIT_MS);
       }
@@ -91,10 +70,9 @@
     }
 
     function prepare(role) {
-      const pc = new RTCPeerConnection();
-      const events = pc.createDataChannel("oai-events");
       const bridge = studio ? audio.createMediaStreamDestination() : null;
       const outgoing = bridge ? bridge.stream : microphone;
+      const { pc, events } = window.RadioLivePeer.sender(outgoing);
       function send(command) {
         if (signal.aborted) return;
         events.send(JSON.stringify({ ...command, event_id: crypto.randomUUID() }));
@@ -104,7 +82,6 @@
         posted: false, started: false, closed: false, waiting: false, finalUsage: false,
       };
       peers.set(role, peer);
-      pc.addTrack(outgoing.getAudioTracks()[0], outgoing);
 
       const receive = studio ? null : window.RadioLiveTools.listener({
         channel, signal, send, onContext, onDraft, onError: () => stop("tool"),
@@ -182,14 +159,13 @@
 
     async function connect([role, peer]) {
       const { pc } = peer;
-      await pc.setLocalDescription(await pc.createOffer());
-      await gathered(pc, signal);
+      const offer = await window.RadioLivePeer.offer(pc, signal);
       if (signal.aborted) return;
       peer.posted = true;
       const response = await fetch("/live/session", {
         method: "POST", signal, credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, role, sdp: pc.localDescription.sdp }),
+        body: JSON.stringify({ channel, role, sdp: offer.sdp }),
       });
       if (!response.ok) {
         stop(response.status === 503 ? "configuration" : "offer");

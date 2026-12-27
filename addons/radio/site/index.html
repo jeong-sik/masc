@@ -61,6 +61,7 @@
             </div>
             <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
             <div class="listen-bar">
+              <button type="button" id="preview-open" class="btn-secondary" aria-haspopup="dialog" hidden>Free preview</button>
               <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" hidden>Talk to the station</button>
               <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
                 <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
@@ -314,6 +315,57 @@
     </div>
   </main>
 
+  <dialog id="preview-room" aria-labelledby="preview-title" aria-describedby="preview-about">
+    <div class="call-head">
+      <div><small id="preview-channel"></small><h2 id="preview-title"></h2></div>
+      <button type="button" id="preview-dismiss" class="btn-secondary"></button>
+    </div>
+    <p id="preview-about"></p>
+    <div class="call-modes">
+      <button type="button" id="preview-listener" aria-controls="preview-songs"></button>
+      <button type="button" id="preview-studio" aria-controls="preview-script"></button>
+      <button type="button" id="preview-device" aria-controls="preview-check"></button>
+    </div>
+    <div id="preview-songs">
+      <div class="call-head">
+        <strong id="preview-programme"></strong>
+        <button type="button" class="preview-link" id="preview-refresh"></button>
+      </div>
+      <div class="preview-picks">
+        <button type="button" id="preview-now"><small id="preview-now-label"></small><span id="preview-current"></span></button>
+        <button type="button" id="preview-last"><small id="preview-last-label"></small><span id="preview-previous"></span></button>
+      </div>
+      <label><span id="preview-query-label"></span><input id="preview-query" autocomplete="off" maxlength="160"></label>
+      <label><span id="preview-note-label"></span><textarea id="preview-note" autocomplete="off" rows="2" maxlength="240"></textarea></label>
+      <button type="button" class="btn-primary preview-action" id="preview-apply"></button>
+      <p id="preview-handoff" class="preview-caption" role="status"></p>
+    </div>
+    <div id="preview-script" hidden>
+      <p id="preview-example" class="preview-caption"></p>
+      <label><span id="preview-host-label"></span><textarea id="preview-host" rows="2" maxlength="160" autocomplete="off"></textarea></label>
+      <label><span id="preview-panel-label"></span><textarea id="preview-panel" rows="2" maxlength="160" autocomplete="off"></textarea></label>
+      <div class="call-controls">
+        <button type="button" class="btn-secondary" id="preview-next"></button>
+        <button type="button" class="btn-primary" id="preview-read"></button>
+      </div>
+      <output id="preview-line" aria-live="polite" hidden></output>
+      <p id="preview-voice" class="preview-caption" role="status"></p>
+    </div>
+    <div id="preview-check" hidden>
+      <dl>
+        <div><dt id="preview-config-label"></dt><dd id="preview-config"></dd></div>
+        <div><dt id="preview-mic-label"></dt><dd id="preview-mic"></dd></div>
+        <div><dt id="preview-audio-label"></dt><dd id="preview-audio-result" role="status"></dd></div>
+        <div><dt>WebRTC</dt><dd id="preview-result" role="status"></dd></div>
+      </dl>
+      <p id="preview-limit" class="preview-caption"></p>
+      <div class="call-controls">
+        <button type="button" class="btn-secondary" id="preview-audio" aria-describedby="preview-audio-result"></button>
+        <button type="button" class="btn-primary" id="preview-run" aria-describedby="preview-limit preview-result"></button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="live-room" aria-labelledby="live-title" aria-describedby="live-about">
     <div class="call-head">
       <div><small id="live-channel"></small><h2 id="live-title"></h2></div>
@@ -378,7 +430,9 @@
   <script src="/replay.js" defer></script>
   <script src="/notes.js" defer></script>
   <script src="/live_tools.js" defer></script>
+  <script src="/live_peer.js" defer></script>
   <script src="/live_audio.js" defer></script>
+  <script src="/live_preview.js" defer></script>
   <script src="/live_room.js" defer></script>
   <script src="/request_receipts.js" defer></script>
   <script src="/app.js" defer></script>

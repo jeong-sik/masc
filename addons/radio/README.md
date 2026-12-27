@@ -813,8 +813,34 @@ and consent. A new receipt and independent review are required. Listener request
 On the Mac running the station, open its loopback receiver in a browser.
 Use the numeric `http://127.0.0.1:<local-port>` mirror when the primary
 origin is a public address. Keep this mirror private to the operator.
-The public receiver does not offer calls. A station without the file below
-works as usual. No new service, ESP32 board or frontend API key is needed.
+The public receiver and proxied requests do not offer the preview or
+calls. No new service, ESP32 board or frontend API key is needed.
+
+### Try the receiver without a key
+
+On the direct Python receiver, pick a channel and open **Free preview**.
+The preview never opens the microphone or sends a Live offer.
+
+- **Songs** reads the station clock. Choose the current or previous song,
+  edit the title and message, then select **Review in request form**. Review
+  or replace an existing draft there. Only **Send request** submits it.
+  Use **Refresh** to check the channel again. A failed lookup or a reading
+  prevents moving a draft.
+- **Rehearse** lets you edit a host line and a guest line. Step through them
+  or choose **Listen on device**. The receiver uses only built-in voices
+  for its language, reusing one voice if that is all the browser offers.
+  Listening pauses this tab's radio. Hiding the tab stops the voices.
+- **Device** reports whether the private settings file is missing, unreadable
+  or parsed. **Check audio** sends a generated signal through the browser's
+  audio stream and reads it back without a speaker or network connection.
+  **Check connection** creates two WebRTC peers in the same tab. macOS may
+  ask for local network access during address discovery. Success requires a
+  data round trip and incoming silent audio packets in both directions.
+  Stopping the check, switching panels or leaving the page releases the
+  connections. Neither check tests microphone permission, speaker output,
+  external routing or account access.
+
+### Enable paid calls
 
 To opt in, save `openai-live.toml` in the station's external `--data-dir`.
 Use a private file owned by the worker account with mode `0600`. The file
@@ -825,7 +851,7 @@ private key. Keep the file outside source control, published packages and
 browser storage. Reload the local page after changing it. Remove it to
 disable new calls. End existing calls in the browser.
 
-1. Choose the channel and **Talk to the station**. Opening the panel does
+1. Choose the channel and **Voice call · Paid**. Opening the panel does
    not request microphone access or start a paid call.
 2. Choose **Listener** and start a call. Use headphones. This tab stops
    playing the station while talking. The microphone goes to OpenAI. Ask
@@ -893,7 +919,7 @@ returns 404 (`receipt_not_found`) without creating anything.
 
 ### Voice sessions and costs
 
-The start buttons use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
+The start buttons inside **Voice call · Paid** use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
 sessions. Voice time accumulates per session. Listener tools can incur
 additional Responses charges. Muting the mic keeps the session open.
 Stop the call before leaving the tab. Hiding the tab ends the call too.

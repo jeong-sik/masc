@@ -1879,7 +1879,15 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(radio_web.live_voice, "exchange") as exchange:
             await request(404)
-            self.assertEqual((await self.client.get("/live/context?ch=main")).status, 404)
+            context_url = "/live/context?ch=main"
+            station = await (await self.client.get("/station")).json()
+            self.assertEqual(station["capabilities"]["live_voice"], "preview")
+            self.assertEqual((await self.client.get(context_url)).status, 200)
+            for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP"):
+                forwarded = {header: "192.0.2.2"}
+                station = await (await self.client.get("/station", headers=forwarded)).json()
+                self.assertNotIn("live_voice", station["capabilities"])
+                self.assertEqual((await self.client.get(context_url, headers=forwarded)).status, 404)
             file, _ = self._enable_voice_calls()
             await request(403, origin={"Origin": "https://other.example"})
             await request(404, origin={**headers, "X-Forwarded-For": "192.0.2.2"})
@@ -1895,11 +1903,15 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(public)) as client:
                 station = await (await client.get("/station", headers={"Host": public_host})).json()
                 self.assertNotIn("live_voice", station["capabilities"])
+                self.assertEqual((await client.get(context_url, headers={"Host": public_host})).status, 404)
                 response = await client.post("/live/session", json=offer,
                                              headers={"Origin": f"https://{public_host}", "Host": public_host})
                 self.assertEqual(response.status, 404)
             file.chmod(0o644)
             await request(503)
+            station = await (await self.client.get("/station")).json()
+            self.assertEqual(station["capabilities"]["live_voice"], "configuration")
+            self.assertEqual((await self.client.get(context_url)).status, 200)
             file.unlink()
             await request(404)
             exchange.assert_not_awaited()
@@ -1970,8 +1982,6 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.list_listener_requests(channel="main"), [])
 
     async def test_live_context_distinguishes_separate_plays_and_omits_the_queue(self):
-        self._enable_voice_calls()
-
         async def context(channel: str) -> dict[str, object]:
             reply = await self.client.get(f"/live/context?ch={channel}")
             self.assertEqual(reply.status, 200)

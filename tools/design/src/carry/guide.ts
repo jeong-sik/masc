@@ -4,7 +4,7 @@
 import { toHex } from '../colour.ts'
 import { cssName, describe } from '../css.ts'
 import type { Value } from '../expression.ts'
-import type { Facet } from '../foundation.ts'
+import type { Definition, Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
@@ -14,6 +14,8 @@ import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeed
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
+/** Whoever reads such a file again knows it for one of ours by this sentence. */
+export const OPENING = 'A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided.'
 
 /** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
 const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
@@ -23,25 +25,30 @@ function code(text: string): string {
   return /^`|`$/.test(line) ? `${fence} ${line} ${fence}` : `${fence}${line}${fence}`
 }
 
-const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[] = [
+export const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[] = [
   ['Colors', ['colour']], ['Typography', ['type', 'scale']], ['Layout', ['space']], ['Shapes', ['shape']], ['Motion & Micro-interaction', ['motion']],
 ]
-const told = (value: Value) => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
+export const told = (value: Value): string => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
 /** Without what can be written one way or the other, such as .2 and 0.2. */
-const bare = (text: string) => text.replace(/["\s]|\b0(?=\.)/g, '')
+export const bare = (text: string): string => text.replace(/["\s]|\b0(?=\.)/g, '')
 /** The end of a sentence, with the reason that its author gave. */
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
 function decisions(decided: Decided, isPage: boolean): string[] {
   const { read, values } = decided, { narrow, wide } = screenOf(values), dark = read.definitions.some(d => hasDark(decided, d.name))
-  const line = (name: string, made: string, comes: string, dark: string | undefined, reason: string | undefined) =>
-    `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
+  const line = (d: Definition): string => {
+    const comes = (dark: boolean) => told(valueOf(decided, d.name, dark))
+    const made = (dark: boolean) => { const text = writtenOf(d, dark), is = comes(dark); return `${code(text)}${bare(is) === bare(text) ? '' : `, which is ${code(is)}`}` }
+    // What only follows others into the dark comes to something else there, and nobody decided that.
+    const dark = d.dark ? `, and in the dark ${made(true)}` : hasDark(decided, d.name) ? `, and ${code(comes(true))} in the dark` : ''
+    return `- ${code(cssName(d.name))} is ${made(false)}${dark}${because(d.because)}`
+  }
   return [
     '## How to read what was decided',
-    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
-      return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []
+      return some.length ? [`## ${heading}`, some.map(line).join('\n')] : []
     }),
     ...(read.promises.length ? ['## Promises', `${isPage ? 'The drawings were' : 'No page was'} measured against these${isPage ? '' : ' yet'}. A change that breaks one undoes a decision.`, read.promises.map(p => `- ${code(p.text)}${because(p.because)}`).join('\n')] : []),
   ]

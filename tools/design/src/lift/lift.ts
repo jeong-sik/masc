@@ -4,10 +4,11 @@ import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
 import type { Answers, Lift } from '../protocol.ts'
 import { answerOf, type Lifted } from './account.ts'
+import { fromDesignMd } from './design-md.ts'
 import { fromTokens } from './tokens.ts'
 
 /** What is read so far. A question can name others, too. */
-const READ = ['tokens'] as const
+const READ = ['tokens', 'design.md'] as const
 export type From = (typeof READ)[number]
 export const isRead = (from: Lift['from']): from is From => READ.some(one => one === from)
 
@@ -19,6 +20,7 @@ function textOf(bytes: Uint8Array): string {
 function readAs(from: From, text: string, name: string, browser: Browser): Promise<Lifted> {
   switch (from) {
     case 'tokens': return fromTokens(text, name, browser)
+    case 'design.md': return fromDesignMd(text, name, browser)
   }
 }
 

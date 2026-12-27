@@ -45,6 +45,17 @@ export function writtenBars(score) {
 export const offsetIn = (bar, position) =>
   Math.min(bar.end - bar.tick - 1, Math.round((bar.end - bar.tick) * position))
 
+export function valueAt(lane, pos) {
+  const { points, bars, base } = lane
+  const index = points.findLastIndex(p => byTime(p, pos) <= 0)
+  if (index < 0) return base
+  const previous = points[index], next = points[index + 1]
+  if (!previous.linear || !next) return previous.value
+  const tick = p => bars[p.bar].tick + offsetIn(bars[p.bar], p.position)
+  const until = tick(next) - tick(previous)
+  return previous.value + (until ? Math.trunc((next.value - previous.value) * (tick(pos) - tick(previous)) / until) : 0)
+}
+
 // Emit a value only when the controller changes. Arrive at the exact
 // endpoint, even for a descending ramp shorter than the number of values.
 export function stepped(points, bars) {

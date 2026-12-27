@@ -6,8 +6,8 @@
  *   the flow chart and the list of changes each read their own part of that one answer.
  * - World Briefing + Claims `DataTable`.
  * - Memories that contradict each other, side by side.
- * - How the job that picks what a Keeper remembers stands for each Keeper (`memory-job-state.ts`), which an address
- *   opens with `?section=writers` (`MEMORY_JOB_PATH`).
+ * - How the job that picks what a Keeper remembers stands for each Keeper (`memory-job-state.ts`), alone on the
+ *   screen at `?section=writers` (`MEMORY_JOB_PATH`).
  */
 
 import { graphql, useFragment } from 'react-relay'
@@ -56,7 +56,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
-import { MEMORY_SECTION_QUERY } from '../../routes/paths'
+import { MEMORY_JOB_PATH, MEMORY_SECTION_QUERY, ROUTE } from '../../routes/paths'
 import { jobWords } from '../models/words'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import { normalizeCategory, prepareWorldRelationGraph, type WorldMemoryEdge } from './memory-graph-model'
@@ -107,7 +107,7 @@ import { unixSecondsToDate } from '../../lib/format-time'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import { toggled } from '../settings/toggled'
 
-type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff' | 'writers'
+type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff'
 
 /** The change itself stays in the Relay store (`world-memory-change.ts`). */
 interface PickedChange extends WorldMemoryChangeRef {
@@ -538,9 +538,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
   const { route } = props
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
-  const opensMemoryJob = memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
-  const [diveEpoch, setDiveEpoch] = useState<number | null>(opensMemoryJob ? epoch : null)
-  const diving = canReadMember && diveEpoch === epoch
+  /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
+  const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
+  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
+  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
@@ -559,7 +560,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const replyContextRef = useRef<HTMLElement>(null)
   const activeReplyLink = canReadMember && replyContext?.epoch === epoch && replyContext.link === routeLink
     ? replyContext.link : null
-  const [section, setSection] = useState<MemorySection>(opensMemoryJob ? 'writers' : 'claims')
+  const [section, setSection] = useState<MemorySection>('claims')
   const [claimQuery, setClaimQuery] = useState('')
   const memoryRootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(memoryRootRef)
@@ -1020,6 +1021,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     firstSearch?.setAttribute('data-shortcut-search', 'true')
   }, [diving, visibleSection])
 
+  const failingJobs = world?.writers?.errorCount ?? 0
   // On the way down: a press on the linked change itself comes after this, and is waited for. The map tells of
   // its moves itself: a drag is a press only when it ends, and a wheel never is.
   const goOn = () => { if (awaitedLinkChange.current) awaitedLinkChange.current = { waiting: false } }
@@ -1034,7 +1036,22 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </p>
       `}
 
-      <div ref=${readingRegion} hidden=${diving}>
+      ${showsMemoryJob && html`
+        <div className="wm-dive-bar"><a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← ${resolveCopy(NAV_SUBTAB_COPY.memory)}</a></div>
+        ${world && html`
+          <${MemoryJobState} key=${epoch} writers=${world.writers} onActed=${() => {
+            resourceCache.invalidateTopic('memory')
+            return rereadWithRequests('manual')
+          }} />
+        `}
+      `}
+      ${!showsMemoryJob && failingJobs > 0 && html`
+        <p className="kn-notice kn-notice--err">
+          <a href=${`#${MEMORY_JOB_PATH}`}>기억 정리에 오류가 난 Keeper ${failingJobs}명 보기 →</a>
+        </p>
+      `}
+
+      <div ref=${readingRegion} hidden=${diving || showsMemoryJob}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
           chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}
           currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
@@ -1044,6 +1061,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       ${diving && html`
       <div className="wm-dive-bar">
         <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+        ${world && html`<a className="btn-ghost" href=${`#${MEMORY_JOB_PATH}`}>${resolveCopy(jobWords('librarian_memory').name)} →</a>`}
         <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       </div>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
@@ -1184,9 +1202,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
             바뀐 기억 · ${period}
           </button>
-          ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
-            ${resolveCopy(jobWords('librarian_memory').name)} ${world.writers && html`<span className="kn-count">${world.writers.keepers.length}</span>`}
-          </button>`}
         </div>
 
         <div className="ap-tab-body" ...${sectionTabs.panel}>
@@ -1267,22 +1282,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <${WorldMemoryDiffChanges} diff=${diff} period=${period} kind=${diffKind} onKind=${setDiffKind}
             brushRange=${brushRange} onClearBrush=${() => setBrushRange(null)} />
         `}
-
-        ${world && visibleSection === 'writers' && html`
-          <${MemoryJobState} key=${epoch} writers=${world.writers} onActed=${() => {
-            resourceCache.invalidateTopic('memory')
-            return rereadWithRequests('manual')
-          }} />
-        `}
         </div>
       `}
       <${ReadState}
         reads=${[
           { label: '공유 기억', observation: worldObs, late: worldLate },
-          {
+          ...(showsMemoryJob ? [] : [{
             label: `${period} 변경 기록`, observation: diffObs, late: diffLate,
             retained: diffObs.kind !== 'value' && diffOpening.kind === 'readable',
-          },
+          }]),
         ]}
         onReread=${() => rereadWithRequests('manual')}
       />

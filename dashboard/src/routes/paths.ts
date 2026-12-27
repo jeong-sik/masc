@@ -66,7 +66,7 @@ export function jobRunsPath(job: string): string {
   return `${ROUTE.jobRuns}?job=${encodeURIComponent(job)}`
 }
 
-/** The shared memory screen, open at one of its lists. */
+/** What the shared memory screen shows in place of the memories. */
 export const MEMORY_SECTION_QUERY = 'section'
 
 /** How the job that picks what a Keeper remembers stands for each Keeper. */

@@ -9,6 +9,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
@@ -771,11 +772,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     }), fakeWorldLog())
 
     await renderDive(container)
-    const writersTab = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((button) => button.textContent?.includes('기억 정리'))
-    await vi.waitFor(() => expect(writersTab()).toBeDefined())
-    writersTab()!.click()
-
+    act(() => { navigate(MEMORY_JOB_PATH) })
     const writers = () => container.querySelector('section[aria-label="기억 정리"]')
     await vi.waitFor(() => expect(writers()?.textContent).toContain('atlas'))
     expect(writers()!.querySelector('tbody button')).toBeNull()

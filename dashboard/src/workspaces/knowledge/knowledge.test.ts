@@ -28,6 +28,8 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { memoryActAnswer } from '../../test-support/memory-act'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -282,6 +284,7 @@ describe('workspaces/knowledge', () => {
     resetTimeWindowForTests('24h')
     resetAuthStateForTests()
     resetObserverStateForTests()
+    resetRouterForTests()
   })
 
   it('Artifacts reads a published document for a signed-in worker member', async () => {
@@ -887,10 +890,7 @@ describe('workspaces/knowledge', () => {
     for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
     // The memory job of each Keeper: trying again and taking the file as it is fire exact POST /api/v1/keepers/sangsu/memory/act
-    const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('기억 정리'),
-    ) as HTMLButtonElement
-    writersTab.click()
+    act(() => { navigate(MEMORY_JOB_PATH) })
     await flushUi(2)
 
     const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다시 시도') as HTMLButtonElement

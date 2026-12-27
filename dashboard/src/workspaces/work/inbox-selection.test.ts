@@ -33,6 +33,7 @@ const gateReceipt = (
 /** The server: the tools and the gates that wait, longest first, how it answers a read and a decision, and what was decided. */
 let tools: string[]
 let gates: string[]
+let decisionRoutes: Map<string, string | null>
 let gateReads: number
 let answerRead: (rows: unknown) => Response | Promise<Response>
 let answerDecision: (url: string, body: Record<string, unknown>) => Response | Promise<Response>
@@ -107,6 +108,7 @@ beforeEach(() => {
   clock = stillClock()
   tools = ['build', 'test', 'deploy']
   gates = []
+  decisionRoutes = new Map()
   gateReads = 0
   answerRead = json
   answerDecision = (url, body) => url === '/api/v1/dashboard/gate/resolve'
@@ -115,7 +117,7 @@ beforeEach(() => {
   decided = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (['/api/v1/keepers/tool-approval', '/api/v1/dashboard/gate/resolve', '/api/v1/dashboard/gate/mode'].includes(url)) {
+    if (['/api/v1/keepers/tool-approval', '/api/v1/dashboard/gate/resolve', '/api/v1/dashboard/gate/mode', '/api/v1/keepers/patchbay-review'].includes(url)) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       decided.push(body.approval_id ?? body)
       return answerDecision(url, body)
@@ -135,6 +137,7 @@ beforeEach(() => {
             __typename: 'DashboardGateApprovalQueueReady',
             items: gates.map((id, place) => gqlDashboardGatePendingItem({
               approvalId: id, keeperName: 'sangsu', toolName: id, sequence: place + 1, waitingSec: 100 - place,
+              decisionRoute: decisionRoutes.has(id) ? decisionRoutes.get(id) : 'DASHBOARD_GATE',
             })),
           },
         }),
@@ -406,6 +409,28 @@ it('leaves the caret in the reason being written when its request ends elsewhere
   expect(alertText()).toContain('already gone')
   expect(document.activeElement).toBe(reason)
   expect(reason).toMatchObject({ value: '받는 사람이', readOnly: true, disabled: false })
+})
+
+it('a personal Keeper review has its own route and grants no other decisions', async () => {
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  tools = []
+  gates = ['outside_text', 'deploy']
+  decisionRoutes.set('outside_text', 'KEEPER_REVIEW')
+  decisionRoutes.set('deploy', null)
+  const paths: string[] = []
+  answerDecision = (url, body) => {
+    paths.push(url)
+    gates = ['deploy']
+    return gateReceipt(body.id, body.decision)
+  }
+  await openInbox()
+  expect(approve()?.disabled).toBe(false)
+  expect(within(detail()).queryByRole('checkbox')).toBeNull()
+  await press(approve())
+  expect(paths).toEqual(['/api/v1/keepers/patchbay-review'])
+  expect(decided).toEqual([expect.objectContaining({ id: 'outside_text', decision: 'approve', remember_rule: false })])
+  expect(heading()).toBe('deploy')
+  expect(approve()?.disabled).toBe(true)
 })
 
 it('keeps the reason for a rejection with its request, and asks for one where it is missing', async () => {

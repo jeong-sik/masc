@@ -117,17 +117,26 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const first = await source.locator('img.db-page').getAttribute('src')
   await press('참고 화면 변경')
   const transfer = size === 'phone' ? 'paste' : 'drop'
-  await board.getByRole('group', { name: '참고 화면 가져오기' }).evaluate((area, { transfer, bytes }) => {
-    const data = new DataTransfer()
-    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'example.png', { type: 'image/png' })
+  const editor = board.getByRole('group', { name: '참고 화면 가져오기' })
+  const filename = 'example.png'
+  const received = await editor.evaluate((area, { transfer, filename, bytes }) => {
+    const init = { bubbles: true, cancelable: true }
+    const event = transfer === 'paste'
+      ? new ClipboardEvent('paste', { ...init, clipboardData: new DataTransfer() })
+      : new DragEvent('drop', { ...init, dataTransfer: new DataTransfer() })
+    // Firefox creates its own clipboard for a constructed paste event.
+    // Fill the store the listener will read, even when it differs from the initializer.
+    const data = transfer === 'paste' ? event.clipboardData : event.dataTransfer
+    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], filename, { type: 'image/png' })
     data.items.add(file)
-    area.dispatchEvent(transfer === 'paste'
-      ? new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
-      : new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
-  }, { transfer, bytes: reference.bytes.toString('base64') })
+    area.dispatchEvent(event)
+    return event.defaultPrevented
+  }, { transfer, filename, bytes: reference.bytes.toString('base64') })
+  assert(received, transfer + ' should be handled by the reference editor')
+  await editor.getByText(filename, { exact: true }).waitFor()
   await press('가져오기')
-  await board.getByRole('group', { name: '참고 화면 가져오기' }).waitFor({ state: 'detached' })
-  const replacement = source.getByRole('img', { name: 'example.png' })
+  await editor.waitFor({ state: 'detached' })
+  const replacement = source.getByRole('img', { name: filename, exact: true })
   await replacement.evaluate(image => image.decode())
   assert.notEqual(await replacement.getAttribute('src'), first, transfer + ' must replace the preview')
   assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)

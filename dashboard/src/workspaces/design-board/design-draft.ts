@@ -1,6 +1,6 @@
-/** One draft of a story, beside the one that it was made from, and what the engine found in it. */
+/** A draft beside its parent or another version of the same design. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -37,9 +37,17 @@ function Findings({ draft: { faults, promises, report } }: { draft: Draft }) {
     </div>`
 }
 
-function Beside({ board, design, draft }: { board: Board; design: Design; draft: Draft }) {
+// A release may only have added a record of the choice. Show its drawing once.
+function versionName(design: Design, draft: number): string {
+  const versions = design.releases.filter(one => one.draft === draft).map(one => one.version)
+  return [`시안 ${draft}`, ...versions].join(' · ')
+}
+
+function Beside({ board, design, draft, before, compare }: {
+  board: Board; design: Design; draft: Draft; before: Draft | undefined; compare: (n: number | null) => void
+}) {
   const { installationId, shelf } = board
-  const before = design.drafts.find(({ n }) => n === draft.from)
+  const alternatives = design.drafts.filter(one => one.n !== draft.n && (one.shots.length > 0 || one.n === before?.n))
   const drafts = before === undefined ? [draft] : [before, draft]
   const lot = {
     design: design.design, order: drafts.map(({ n }) => n), shown: Object.fromEntries(drafts.map(({ n, shots }) => [n, shots])),
@@ -58,7 +66,18 @@ function Beside({ board, design, draft }: { board: Board; design: Design; draft:
   }
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
-      <h1>시안 ${draft.n}</h1>
+      <div className="db-versions">
+        <h1>${versionName(design, draft.n)}</h1>
+        ${alternatives.length > 0 && html`
+          <label>비교
+            <select aria-label="비교할 버전" value=${before?.n ?? ''}
+              onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) =>
+                compare(currentTarget.value === '' ? null : Number(currentTarget.value))}>
+              <option value="">이 시안만 보기</option>
+              ${alternatives.map(one => html`<option key=${one.n} value=${one.n}>${versionName(design, one.n)}</option>`)}
+            </select>
+          </label>`}
+      </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
       <p>${draft.who} · ${formatRelativeTime(draft.at)}</p>
@@ -83,15 +102,18 @@ function Beside({ board, design, draft }: { board: Board; design: Design; draft:
 
 export function DesignDraft({ board, design: name, draft: number }: { board: Board; design: string; draft: number }) {
   const { store, installationId } = board
+  const [compared, compare] = useState<number | null>()
   useEffect(() => store.watchDesign(name), [store, name])
   const known = store.design(name).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
   const draft = drafts.find(({ n }) => n === number)
-  // The one that it was made from may lie on a later page of the reading. The stage opens for both, or for this one alone.
-  const both = draft?.from === null || drafts.some(({ n }) => n === draft?.from)
+  const other = compared === undefined ? draft?.from : compared
+  const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
-  if (known.kind === 'known' && draft !== undefined && (both || known.whole || trouble !== undefined)) {
-    return html`<${Beside} board=${board} design=${known.value} draft=${draft} />`
+  if (known.kind === 'known' && draft !== undefined && (other === null || before || known.whole || trouble !== undefined)) {
+    // Each set of sheets has its own scroll stops, held seam and keyboard positions.
+    return html`<${Beside} key=${before?.n ?? 'alone'} board=${board} design=${known.value}
+      draft=${draft} before=${before} compare=${compare} />`
   }
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)
   return html`

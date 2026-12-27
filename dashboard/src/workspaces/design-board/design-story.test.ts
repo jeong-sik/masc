@@ -78,6 +78,32 @@ it('says of a release who had chosen its draft when it went out, whatever was ch
     .toEqual(['어느 쪽이 가게 앞 같으세요?', '1.0.0', '시안 2', '시안 1'])
   expect(story.children[0]?.textContent).toContain('이 색으로 합시다')
   expect(story.children[1]?.textContent).toContain('고른 사람 없음')
+  const target = `#${designDraftLink(board, 'slow-bread', 2)}`
+  expect(screen.getByRole('link', { name: '시안 2 비교' }).getAttribute('href')).toBe(target)
+  cleanup()
+  openQuestion()
+  // The first position in this round was draft 2, which was also exported.
+  expect((await screen.findByRole('link', { name: '고른 시안 열기' })).getAttribute('href')).toBe(target)
+})
+
+it('compares independent drafts by their pictures even when two releases used the same draft', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  const first = { version: '1.0.0', draft: 2, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar: 'a'.repeat(64), bytes: 10 }
+  bread.releases = [{ ...first, version: '1.0.1', at: START + 100, tar: 'b'.repeat(64) }, first]
+  bread.pins = [{ id: 7, draft: 2, frame: '390', x: 12, y: 14, say: '이 위치', at: START + 80 }]
+  openAt(designDraftLink(board, 'slow-bread', 1))
+  const compare = await screen.findByRole('combobox', { name: '비교할 버전' })
+  expect(screen.getAllByRole('figure')).toHaveLength(1)
+  const option = screen.getByRole<HTMLOptionElement>('option', { name: /1\.0\.1.*1\.0\.0/ })
+  fireEvent.change(compare, { target: { value: option.value } })
+  const pin = await screen.findByRole('button', { name: '남긴 말: 이 위치' })
+  expect(pin.closest('figure')?.dataset.draft).toBe('2')
+  expect(screen.getAllByRole('figure').map(pane => pane.dataset.draft)).toEqual(['2', '1'])
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } })
+  expect(screen.getAllByRole('figure').map(pane => pane.dataset.draft)).toEqual(['1'])
+  expect(bread.pins).toHaveLength(1)
+  expect(bread.rounds).toHaveLength(0)
 })
 
 it('shows only remarks confirmed by the studio in the story', async () => {

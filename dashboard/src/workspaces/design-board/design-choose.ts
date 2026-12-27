@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
-import { designBoardPath, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
 import { nameOf } from './design-frames'
@@ -84,6 +84,8 @@ function Question({ board, round }: { board: Board; round: Round }) {
         />`}
       ${!pointing && !open && html`
         <${DesignSaid} round=${round} said=${said} told=${handIn.kind === 'recorded' ? handIn.told : null} left=${marks.words.trim()}>
+          ${said?.which?.kind === 'this' && html`
+            <a className="db-key" href=${`#${designDraftLink(installationId, round.design, said.which.draft)}`}>고른 시안 열기</a>`}
           ${next !== undefined && html`<a className="db-key" href=${`#${designQuestionLink(installationId, next)}`}>다음 물음</a>`}
           <a className="db-key db-soft" href=${`#${designBoardPath(installationId)}`}>볼 것</a>
         <//>`}

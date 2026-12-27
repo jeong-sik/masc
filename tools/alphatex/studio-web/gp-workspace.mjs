@@ -6,11 +6,15 @@ const paletteWidth = 1100
 const overviewWidth = 960
 const overviewHeight = 650
 const compactHeight = 570
-const sizes = { size: '--gp-overview-height', heightLabel: '전체 트랙', initial: 0.22, minimum: 78, remaining: 280 }
+const sizes = { size: '--gp-overview-height', heightLabel: '전체 트랙', minimum: 90, remaining: 280 }
 
 export function workspacePanels(dialog, ui, { commit, exitFocus, changed }) {
-  const removeTools = panelDivider(ui.divider)
-  const removeOverview = panelDivider(ui.overviewDivider, sizes)
+  const removeTools = panelDivider(ui.divider, {
+    initial: () => ui.overview.hidden || ui.palette.hidden ? 0.5 : 0.34,
+  })
+  const removeOverview = panelDivider(ui.overviewDivider, {
+    ...sizes, initial: () => dialog.hasAttribute('data-touch') ? 0.25 : 0.22,
+  })
   const controls = { palette: ui.showPalette, overview: ui.showOverview, inspector: ui.showInspector }
   const choices = new Map()
   let reading = false, disposed = false
@@ -33,6 +37,11 @@ export function workspacePanels(dialog, ui, { commit, exitFocus, changed }) {
   function layout() {
     if (disposed) return
     const width = dialog.clientWidth, height = dialog.clientHeight
+    const { minWidth } = dialog.ownerDocument.defaultView.getComputedStyle(ui.showOverview)
+    const touch = parseFloat(minWidth)
+    dialog.toggleAttribute('data-touch', touch >= 40)
+    if (touch >= 40) dialog.style.setProperty('--gp-touch', minWidth)
+    else dialog.style.removeProperty('--gp-touch')
     const initial = {
       palette: width >= paletteWidth && height >= compactHeight,
       overview: width >= overviewWidth && height >= overviewHeight,

@@ -32,32 +32,31 @@ let fields metadata =
       |> Result.map_error (fun _ -> "ambiguous Slack message admission")
     in
     match List.assoc_opt "registration" fields with
-    | None | Some `Null -> Ok (Some (fields, None))
+    | Some `Null -> Ok (fields, None)
     | Some (`String value) when Option.is_some (Authz_record.Hash.of_hex value) ->
-      Ok (Some (fields, Some value))
-    | Some _ -> invalid
+      Ok (fields, Some value)
+    | None | Some _ -> invalid
   in
   match List.filter (fun (name, _) -> String.equal name key) metadata with
-  | [] -> Ok None
   | [ _, encoded ] ->
     (match Yojson.Safe.from_string encoded with
      | `Assoc fields -> read fields
      | _ | exception Yojson.Json_error _ -> invalid)
-  | _ :: _ :: _ -> invalid
+  | [] | _ :: _ :: _ -> invalid
 ;;
 
 let writer (item : Keeper_external_attention.item) =
   match item.conversation.surface, item.external_message with
   | Surface_ref.Slack _, Some _ ->
     (match fields item.metadata with
-     | Ok (Some (fields, _)) ->
+     | Ok (fields, _) ->
        let team_id =
          match List.assoc_opt "sender_team_id" fields with
          | Some (`String team_id) -> Some team_id
          | Some _ | None -> None
        in
        Outside_text_writer.slack_writer ~team_id ~user_id:item.actor.actor_id ~bot_id:None
-     | Ok None | Error _ -> Outside_text_laws.Unknown_writer)
+     | Error _ -> Outside_text_laws.Unknown_writer)
   | Surface_ref.Slack _, None
   | ( Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
     | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ), (Some _ | None) ->

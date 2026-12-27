@@ -74,8 +74,5 @@ let private_follow_up (app : gateway_app) ~sender_team_id ~user_id what =
 
 (* The verified socket's workspace is independent of the sender's own.
    A wrapper can omit its team, but cannot redirect this installation. *)
-let receiver_team (app : gateway_app) ~event_team_id ~gateway_team_id =
-  let agrees = Option.fold ~none:true ~some:(String.equal app.team_id) in
-  if agrees event_team_id && agrees gateway_team_id && not (String.equal app.team_id "")
-  then Some app.team_id
-  else None
+let receiver_team (app : gateway_app) ~event_team_id =
+  if Option.for_all (String.equal app.team_id) event_team_id then Some app.team_id else None

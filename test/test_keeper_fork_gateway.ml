@@ -23,26 +23,6 @@ let parked ~sw lab =
     hooks |> require)
 ;;
 
-let without_team lab ~channel_id ~message =
-  let thread_ts = Some message and user_id="789" in
-  let continuation_channel = require (Channel.slack ~team_id:None ~channel_id ~thread_ts
-      ~user_id ~sender_team_id:None) in
-  let delivery : Gate_keeper_backend.connector_delivery =
-    { continuation_channel; fork_candidate=None; workspace_id=None; attachments=[]; mention_source = Gate_keeper_backend.Message_body
-    ; surface=Surface_ref.Slack {team_id=None;channel_id;channel_name=None;thread_ts}
-    ; conversation_id=Some (Keeper_fork_channel.slack_conversation_id ~channel_id)
-    ; external_message_id=Some message } in
-  Gate_keeper_backend.accept_connector ~delivery ~clock:(Option.get (Eio_context.get_clock_opt ()))
-    ~config:lab.config ~channel:"slack" ~channel_user_id:user_id ~channel_user_name:"Host"
-    ~channel_workspace_id:"" ~keeper_name:keeper ~idempotency_key:(D.legacy_slack_operation ~message)
-    ~metadata:[] ~content:"When is the show?"
-;;
-
-let refuse = function
-  | Gate_protocol.Keeper_error_result _ -> true
-  | Reply _ | Unavailable_result -> false
-;;
-
 let settle lab ~confirmed =
   let db = lab.database and now = Unix.gettimeofday in
   let current = require_db (S.claim ~uid:(Keeper_id.Uid.to_string lab.uid) db
@@ -67,9 +47,8 @@ let ingress () =
   let discord = D.Discord {parent=None;binding=Exact} in
   let first = address (slack "1.0") "1.0" in
   let second = address discord "111" in
-  let id = D.legacy_slack_operation ~message:first.message in
-  let submit ?operation ?metadata ?eligible address =
-    submit ?operation ?metadata ?eligible lab ~address ~content:message |> request in
+  let submit ?metadata ?eligible address =
+    submit ?metadata ?eligible lab ~address ~content:message |> request in
   let fork request = check "journal-backed receipt" (source request="keeper_fork");
     field "fork_id" request in
   let ordinary request = check "ordinary receipt" (source request="keeper_chat_operation");
@@ -86,14 +65,11 @@ let ingress () =
         && not (List.mem_assoc "delivery_state" claimed.metadata)
         && List.filter (fun (key,_) -> key="status_source") claimed.metadata=
            ["status_source","keeper_chat_operation"]);
-    let early = submit ~operation:id first in
+    let early = submit first in
     let original = fork early in
-    check "wire key remains the original Slack id" (early.request_id=id && early.status=Queued);
-    let repeated = submit first in
-    check "canonical retry acknowledges the current key and the original fork"
-      (repeated.request_id=D.operation first && fork repeated=original);
-    check "loss of team identity cannot create another turn for a fork"
-      (refuse (without_team lab ~channel_id:first.channel ~message:first.message));
+    check "the request keeps the message's own id"
+      (early.request_id=D.operation first && early.status=Queued);
+    check "a retry finds the original fork" (fork (submit first)=original);
     let other = submit second in
     check "Discord owns a separate fork" (fork other <> original);
     let pending = require_db (S.pending_for lab.database ~keeper) in
@@ -109,19 +85,11 @@ let ingress () =
     ignore (ordinary (submit ~eligible:false manual));
     ignore (ordinary (submit manual));
     let late = address (slack "4.0") "4.0" in
-    ignore (ordinary (submit ~operation:(D.legacy_slack_operation ~message:"4.0") ~eligible:false late));
-    let migrated = submit late in
-    check "new native intake stores a scoped id even for a legacy wire key"
-      (migrated.request_id=D.operation late && ordinary migrated=D.operation late);
-    check "loss of team identity also cannot bypass a scoped ordinary turn"
-      (refuse (without_team lab ~channel_id:late.channel ~message:late.message));
     let sibling = address ~channel:"654" (slack "4.0") "4.0" in
-    let old = D.legacy_slack_operation ~message:"4.0" in
-    let independent = submit ~operation:old ~eligible:false sibling in
-    check "same timestamp in two channels still creates two distinct ordinary turns"
-      (independent.request_id=old && ordinary independent=D.operation sibling &&
-       ordinary (submit sibling)<>ordinary migrated);
-    ignore (ordinary (request (without_team lab ~channel_id:"111" ~message:"5.0")));
+    check "same timestamp in two channels creates two distinct ordinary turns"
+      (ordinary (submit ~eligible:false late)=D.operation late
+       && ordinary (submit ~eligible:false sibling)=D.operation sibling
+       && D.operation late<>D.operation sibling);
     original in
   check "recovery without the scheduler" (fork (submit ~eligible:false first)=original);
   settle lab ~confirmed:true;

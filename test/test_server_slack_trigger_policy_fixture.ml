@@ -5,11 +5,6 @@ open Masc
    test sees another's. *)
 let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
 
-(* A message without files: the Keeper reads what was written. *)
-let record_external_attention ~content =
-  Server_slack_original_messages.record_external_attention ~admission:[]
-    ~activity_team_id:None ~content ~authored_text:content ~text:content ~files:[]
-
 let with_temp_base f =
   let base_path =
     Filename.concat
@@ -99,6 +94,15 @@ let queued_receipt ~channel ~keeper_name ~idempotency_key =
 (* luna's own Slack app: every event it receives is luna's. *)
 let luna_app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "T123"; bot_token = "xoxb-test" }
 
+(* A message without files, as luna's app records it from someone whose event
+   named no workspace: the Keeper reads what was written. *)
+let record_external_attention ~content =
+  Server_slack_original_messages.record_external_attention ~app:luna_app
+    ~admission:
+      { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
+      ; viewing_context = None }
+    ~content ~authored_text:content ~text:content ~files:[]
+
 (* The names of the conversations these tests write in. The gateway asks
    Slack for a channel's name only when none is written down, so with these
    written down no test reaches Slack. Each name differs from its id, so a
@@ -126,7 +130,7 @@ let with_luna_app f =
 
 let ambient_admit ?(app = luna_app) env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~app ?team_id ingress
+  fun event -> Server_slack_event_intake.submit_ambient_event ~app ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")
@@ -154,11 +158,11 @@ let thread_lanes env sw base ~dispatched =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let reply event =
-    Server_slack_event_intake.submit_thread_message ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
+    Server_slack_event_intake.submit_thread_message ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
       ~bot_user_id:"UBOT" ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock
       ~base_dir:base event in
   let mention event =
-    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~bot_user_id:"UBOT"
       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
   reply, mention
 

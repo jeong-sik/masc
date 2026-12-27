@@ -25,10 +25,10 @@ val key : string
 
 val fields :
   (string * string) list ->
-  (((string * Yojson.Safe.t) list * string option) option, string) result
-(** Decode the single private admission record. The registration is absent
-    on legacy rows and in the test operator environment. Never use an
-    unregistered row to establish a registered app's thread. *)
+  ((string * Yojson.Safe.t) list * string option, string) result
+(** Decode the single private admission record. The registration is [None]
+    in the test operator environment. Never use an unregistered row to
+    establish a registered app's thread. *)
 
 val writer : Keeper_external_attention.item -> Outside_text_writer.identity
 (** The Slack account that wrote the message, by the writer's own workspace as

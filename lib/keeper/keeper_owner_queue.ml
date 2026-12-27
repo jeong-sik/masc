@@ -20,11 +20,8 @@ let persist_turn (a : Actor.t) ~operation_id ~source ~input =
 
 (* Both stores have a single intake writer, this mailbox. Neither the
    journal lookup nor the commit calls back into the Owner. *)
-let submit_channel (a : Actor.t) ~operation_id ~source ~input origin =
+let submit_channel (a : Actor.t) ~operation_id ~source ~input ~offer =
   let open Result.Syntax in
-  let native, offer = match origin with
-    | `Native offer -> true, offer
-    | `Ordinary -> false, None in
   let* () = Store.recover a in
   let base_path = a.owner.base_path in
   let busy = Handle.busy a.owner in
@@ -33,8 +30,7 @@ let submit_channel (a : Actor.t) ~operation_id ~source ~input origin =
       ~busy ~offer ~operation_id ~source ~input store) in
   match route with
   | Keeper_fork_admission.Journal_fault detail -> Error (Keeper_owner_error.Store_fenced detail)
-  | Queue scoped ->
-    let operation_id = Keeper_fork_laws.new_turn_key native operation_id scoped in
+  | Queue ->
     let+ accepted = persist_turn a ~operation_id ~source ~input in
     Keeper_operation_inventory.Ordinary_turn accepted
   | Existing operation ->
@@ -51,12 +47,11 @@ let submit_turn a ~operation_id ~source ~input =
   if not (Keeper_fork_dialogue.is_channel_operation (Operation_id.to_string operation_id)) then
     persist_turn a ~operation_id ~source ~input
   else
-    (* A generic producer must get an operation with its own exact id.
-       Only the native connector can acknowledge an earlier Slack alias. *)
-    match submit_channel a ~operation_id ~source ~input `Ordinary with
-    | Ok (Keeper_operation_inventory.Ordinary_turn acceptance)
-      when Operation_id.equal acceptance.operation.operation_id operation_id -> Ok acceptance
-    | Ok (Keeper_operation_inventory.Ordinary_turn _ | Keeper_operation_inventory.Channel_fork _) ->
+    (* A generic producer must get an operation. Only the native connector
+       can acknowledge a fork. *)
+    match submit_channel a ~operation_id ~source ~input ~offer:None with
+    | Ok (Keeper_operation_inventory.Ordinary_turn acceptance) -> Ok acceptance
+    | Ok (Keeper_operation_inventory.Channel_fork _) ->
       Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Idempotency_conflict operation_id))
     | Error _ as error -> error
 ;;
@@ -67,7 +62,7 @@ let submit a ~operation_id ~source ~input =
 
 let submit_connector a ~operation_id ~source ~input ~offer ~answer =
   let response = Actor.unless_leaving a (fun () ->
-    submit_channel a ~operation_id ~source ~input (`Native offer)) in
+    submit_channel a ~operation_id ~source ~input ~offer) in
   answer response;
   match response with
   | Ok (Keeper_operation_inventory.Ordinary_turn _) -> Slot.start_next_turn a

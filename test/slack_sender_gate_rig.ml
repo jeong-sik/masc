@@ -251,40 +251,40 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     { fixture
     ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =
-        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
+        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore
           ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; reinstalled =
-        Server_slack_event_intake.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
+        Server_slack_event_intake.submit_event ~app:host_app ~context_cache ~deliver:ignore
           ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
-        Server_slack_event_intake.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
+        Server_slack_event_intake.submit_event ~app:other_app ~context_cache ~deliver:ignore
           ~approval_registry:other_approvals ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; other_approvals
     ; own_app =
-        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
+        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
+        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; with_bot =
-        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache
           ~bot_user_id:own_bot ~deliver:mark ~user_directory
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
-        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        Server_slack_event_intake.submit_ambient_event ~app:own_app_gateway ~team_id:team
+        Server_slack_event_intake.submit_ambient_event ~app:own_app_gateway
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->
-          Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
+          Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore
             ~user_directory ~bot_user_id:own_bot ~post_ephemeral ~reaction_reads:reads ingress
             ~dispatch_for_delivery ~clock ~base_dir)
     ; open_home

@@ -2,7 +2,7 @@
 
 val submit_event :
   app:Server_slack_gateway_app.gateway_app -> ?prior_join:string option ->
-  ?deliver:(unit -> unit) -> ?team_id:string -> ?user_directory:Slack_user_directory.t ->
+  ?deliver:(unit -> unit) -> ?user_directory:Slack_user_directory.t ->
   ?bot_user_id:string -> context_cache:Slack_context_cache.t ->
   ?approval_registry:Masc.Keeper_tool_approval_registry.t ->
   ?approval_late_store:Masc.Keeper_late_approval.t ->
@@ -16,7 +16,7 @@ val submit_event :
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
 
 val submit_ambient_event :
-  app:Server_slack_gateway_app.gateway_app -> ?team_id:string ->
+  app:Server_slack_gateway_app.gateway_app ->
   ?user_directory:Slack_user_directory.t -> ?bot_user_id:string ->
   Connector_ingress_lane.t ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
@@ -27,7 +27,7 @@ val submit_ambient_event :
     observational event are ignored. *)
 
 val submit_thread_message :
-  app:Server_slack_gateway_app.gateway_app -> ?deliver:(unit -> unit) -> ?team_id:string ->
+  app:Server_slack_gateway_app.gateway_app -> ?deliver:(unit -> unit) ->
   ?user_directory:Slack_user_directory.t -> ?bot_user_id:string ->
   context_cache:Slack_context_cache.t ->
   ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->

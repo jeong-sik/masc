@@ -52,7 +52,7 @@ let test_a_name_seen_once_is_remembered () =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
       let submit ~sender_team_id ~user_name ~ts =
-        Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:luna_app.team_id ~deliver:(fun () -> ())
+        Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
           ingress ~dispatch_for_delivery:(fun _ -> dispatch)
           ~clock:(Eio.Stdenv.clock env)
           ~base_dir:(Env_config_core.base_path ())
@@ -99,7 +99,6 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
       Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
-        ~team_id:"T123"
         ~deliver:(fun () -> ())
         ingress
         ~dispatch_for_delivery:(fun _ -> dispatch)
@@ -517,7 +516,7 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   in
   let app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit ~channel_id ~conversation ~ts =
-    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Slack_gateway_state.Message_create
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
@@ -563,7 +562,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   in
   let app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit event =
-    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
     |> expect_ingress
   in
@@ -888,8 +887,8 @@ let test_a_dropped_mention_still_joins_its_thread () =
 let test_a_joined_thread_is_read_back_from_the_attention_log () =
   with_luna_app @@ fun env sw base ->
   let record ?thread_ts ~route ~urgency ts =
-    record_external_attention ~base_dir:base ~keeper_name:"luna"
-      ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
+    record_external_attention ~base_dir:base
+      ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
       ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
       ~mentions_bot:true ~route ~urgency
     |> expect_value |> ignore in
@@ -936,7 +935,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let triggered ?bot_user_id event =
-    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
       ~user_directory:directory ?bot_user_id ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event
     |> expect_ingress in
@@ -981,7 +980,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     check string "wire rendering leaves table data intact" expected (List.hd !delivered))
     ["message", "1710000010.000005"; "app_mention", "1710000010.000006"];
   let record_ambient event = expect_ingress
-    (Server_slack_event_intake.submit_ambient_event ~app:luna_app ~team_id:"T123" ~user_directory:directory
+    (Server_slack_event_intake.submit_ambient_event ~app:luna_app ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base event) in
@@ -1002,9 +1001,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
    app is its own channel. The app is one Keeper's, so every DM with it is
    that Keeper's: the message starts a turn without a mention, and its
    attention row says it was addressed to the Keeper. Driven through
-   [submit_event], the handler that picks the urgency. The workspace is the
-   one the event's own wrapper names; no [auth.test] team is passed, as
-   after a failed startup call. *)
+   [submit_event], the handler that picks the urgency. *)
 let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts ()
   : Gw.slack_event =
   Gw.Message_create { channel_id; thread_ts = None; user_id = "U123"
@@ -1037,9 +1034,9 @@ let check_activity_team ~base_path ~keeper ~team_id ~room =
       let open Yojson.Safe.Util in
       match External_activity_message.enrich_page ~base_path page |> member "entries" |> to_list with
       | [row] ->
-          check string "the event's workspace is visible" team_id (row |> member "tenant_id" |> to_string);
+          check string "the app's workspace is visible" team_id (row |> member "tenant_id" |> to_string);
           let message = member "message" row in
-          check (pair string string) "the row shows its own message whatever workspace the gateway knew"
+          check (pair string string) "the row shows its own message"
             ("operator", "오늘 일정 알려줘")
             (message |> member "author" |> to_string, message |> member "text" |> to_string);
           check bool "no DM or channel address in activity" true
@@ -1047,18 +1044,6 @@ let check_activity_team ~base_path ~keeper ~team_id ~room =
           check (option string) "the conversation shows by its written-down name" (Some room)
             (row |> member "label" |> to_string_option)
       | _ -> fail "expected a single Slack receipt"
-
-let test_ambient_workspace_does_not_rewrite_attention () =
-  with_luna_app @@ fun env sw base ->
-  let event = direct_message ~conversation:Gw.Public_channel ~channel_id:"C123"
-    ~team_id:"T111" ~ts:"1710000099.000001" () in
-  expect_ingress (ambient_admit env sw base ~team_id:"T222" event);
-  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T111" ~room:"general";
-  match Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna" with
-  | [Keeper_external_attention.Recorded
-       {conversation = {surface = Slack {team_id; _}; _}; _}] ->
-      check (option string) "durable gateway identity is unchanged" (Some "T222") team_id
-  | _ -> fail "expected one stored Slack item"
 
 let test_a_direct_message_reaches_the_apps_keeper () =
   with_luna_app @@ fun env sw base ->
@@ -1188,11 +1173,11 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   let envelope event : Gw.delivery = { envelope_id = Some "slack-dm"; event } in
   let dispatch_for_delivery delivery = Gate_keeper_backend.accept_connector ~delivery ~clock ~config in
   let triggered ~dispatch_for_delivery event =
-    Server_slack_event_intake.submit_event ~app:luna_app ~context_cache ~team_id:"T123" ~deliver:ignore ingress
+    Server_slack_event_intake.submit_event ~app:luna_app ~context_cache ~deliver:ignore ingress
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let ambient ?(app = luna_app) event =
-    Server_slack_event_intake.submit_ambient_event ~app ~team_id:"T123" ingress
+    Server_slack_event_intake.submit_ambient_event ~app ingress
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let socket = Slack_socket_client.For_testing.deliver in
@@ -1348,7 +1333,7 @@ let ignored label = function
 
 let test_a_call_of_the_owner_follows_its_cable () =
   with_control_owner @@ fun env sw base ->
-  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  let ambient = ambient_admit env sw base in
   let root = "1710000500.000001" in
   ignored "no cable" (ambient (call_of_the_owner root));
   wire_owner_calls base ~enabled:false "C123";
@@ -1363,7 +1348,7 @@ let test_a_call_of_the_owner_follows_its_cable () =
   (* An open cable is not sufficient. A post on a displaced socket must
      leave the wake available to the current socket for the same event. *)
   let displaced (app : Server_slack_gateway_app.gateway_app) =
-    match ambient_admit ~app env sw base ~team_id:app.team_id (call_of_the_owner root) with
+    match ambient_admit ~app env sw base (call_of_the_owner root) with
     | Ok (Gw.Intentionally_ignored _) -> ()
     | Ok Gw.Durable_accepted -> fail "an old socket woke the owner"
     | Error (Gw.Retryable_refusal detail) -> fail detail
@@ -1425,7 +1410,7 @@ let test_a_call_of_the_owner_follows_its_cable () =
 
 let test_a_call_of_the_owner_waits_for_readable_patches () =
   with_control_owner @@ fun env sw base ->
-  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  let ambient = ambient_admit env sw base in
   wire_owner_calls base "any";
   write_file (Filename.concat (Filename.dirname (calls_patch base)) "broken.toml") "[[cables]\n";
   (match ambient (call_of_the_owner "1710000510.000001") with
@@ -1438,7 +1423,7 @@ let test_a_call_of_the_owner_waits_for_readable_patches () =
 (* The turn reads the cable again: the post waited in the queue. *)
 let test_a_waiting_call_of_the_owner_checks_its_cable_again () =
   with_control_owner @@ fun env sw base ->
-  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  let ambient = ambient_admit env sw base in
   wire_owner_calls base "C123";
   expect_ingress (ambient (call_of_the_owner "1710000520.000001"));
   let stimulus =
@@ -1536,8 +1521,6 @@ let suites =
             test_a_channel_name_belongs_to_the_receiving_workspace
       ; test_case "own bot mention reads as its Keeper" `Quick
             test_own_bot_mention_reads_as_its_keeper
-      ; test_case "ambient receipt uses the event workspace without changing the route" `Quick
-            test_ambient_workspace_does_not_rewrite_attention
       ; test_case "a DM reaches the app's Keeper" `Quick
             test_a_direct_message_reaches_the_apps_keeper
       ; test_case "a DM recovered from the ambient lane stays a DM" `Quick

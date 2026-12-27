@@ -40,7 +40,7 @@ let workspace_moved =
 (* One app's socket. Its events reach the receiving sites with this app's
    Keeper, bot and token (RFC a-keeper-has-its-own-slack-app §3.3). *)
 let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
-    ~app ~(identity : Slack_socket_client.identity) ~app_token ?initial ?team_id ?user_directory () =
+    ~app ~(identity : Slack_socket_client.identity) ~app_token ?initial ?user_directory () =
   let bot_user_id = Some identity.bot.Slack_app.bot_user_id in
   let with_config submit ev =
     let config = Mcp_server.workspace_config state in
@@ -63,15 +63,15 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
     ~on_event:
       (Server_slack_controls.after_question_ack ~app ~clock ~bot_user_id
          (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-            Server_slack_event_intake.submit_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
+            Server_slack_event_intake.submit_event ~app ?user_directory ?bot_user_id ~context_cache ingress
               ~dispatch_for_delivery ~clock ~base_dir ev)))
     ~on_ambient:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         Server_slack_event_intake.submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ingress
+         Server_slack_event_intake.submit_ambient_event ~app ?user_directory ?bot_user_id ingress
            ~dispatch_for_delivery ~clock ~base_dir ev))
     ~on_thread_message:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         Server_slack_event_intake.submit_thread_message ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
+         Server_slack_event_intake.submit_thread_message ~app ?user_directory ?bot_user_id ~context_cache ingress
            ~dispatch_for_delivery ~clock ~base_dir ev))
     ()
 
@@ -214,7 +214,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:{ keeper_name; Server_slack_gateway_app.team_id = bot.team_id; Server_slack_gateway_app.bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }
-          ~app_token:tokens.app_token ?initial ~team_id:bot.team_id
+          ~app_token:tokens.app_token ?initial
           ~user_directory:(Server_slack_names.user_directory_of ~clock ~bot_token:tokens.bot_token) ()
       end
   with

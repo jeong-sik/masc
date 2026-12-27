@@ -486,7 +486,7 @@ let webhook_diagnostics () =
 let continuation_tenants () =
   in_workspace @@ fun base_path _ ->
   let continuation = Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
-    ~direct_messages_team_id:"T123" ~team_id:(Some "T456")
+    ~direct_messages_team_id:"T123" ~team_id:(Some "T123")
     ~channel_id:"D1" ~thread_ts:None ~user_id:"U1" |> Result.get_ok in
   let put service channel_id at interaction =
     let channel = External_activity_capture.post_channel service ~channel_id (Some continuation) in
@@ -497,7 +497,7 @@ let continuation_tenants () =
   put `Slack "D2" 3. (Post Confirmed);
   put `Discord "D1" 4. (Post Confirmed);
   let rows = entries (read ~base_path ~readers:[keeper] None) in
-  check (list (option string)) "only the matching provider and channel get the DM workspace"
+  check (list (option string)) "only the matching provider and channel get the workspace"
     [None; None; Some "T123"; Some "T123"]
     (List.map (fun row -> Yojson.Safe.Util.(row |> member "tenant_id" |> to_string_option)) rows);
   check bool "no DM address recorded" true

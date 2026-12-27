@@ -794,71 +794,92 @@ describe('WikiTab Relay index', () => {
     expect(saveCalls).toBe(1)
   })
 
-  it('preserves a draft recreated for the same slug while an earlier save is in flight', async () => {
-    let completeSave!: () => void
-    const saveResponse = new Promise<Response>((resolve) => {
-      completeSave = () => resolve(jsonResponse({
-        data: {
-          saveWikiPage: {
-            __typename: 'SaveWikiPageSuccess',
-            action: 'UPDATED',
-            slug: 'page-001',
-            revision: 2,
-            sha256: 'sha-page-001-2',
-            warnings: [],
-            missingMediaRefs: [],
-            savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
-          },
-        },
-      }))
-    })
-    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+  it.each([
+    { first: 'edit', next: 'continue', expectedRevision: 2, expectedSha256: 'sha-written' },
+    { first: 'create', next: 'continue', expectedRevision: 1, expectedSha256: 'sha-written' },
+    { first: 'edit', next: 'reopen', expectedRevision: 1, expectedSha256: 'sha-page-001' },
+    { first: 'edit', next: 'after refusal', expectedRevision: 1, expectedSha256: 'sha-page-001' },
+    { first: 'create', next: 'change address', expectedRevision: null, expectedSha256: null },
+  ])('checks the next Wiki save after $first while typing ($next)', async ({
+    first, next, expectedRevision, expectedSha256,
+  }) => {
+    const creating = first === 'create'
+    const revision = creating ? 1 : 2
+    const slug = next === 'change address' ? 'page-002' : 'page-001'
+    const later = wikiDetail('page-001', { revision: revision + 1, sha256: 'sha-other-author' })
+    const inputs: unknown[] = []
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    let saved = false
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
       if (call?.op === 'WikiTabIndexQuery') {
-        return Promise.resolve(jsonResponse({
-          data: { wikiIndex: indexPayload([wikiPage(1)], false) },
-        }))
+        const pages = saved ? [later] : creating ? [] : [wikiPage(1)]
+        return jsonResponse({ data: { wikiIndex: indexPayload(pages, false) } })
       }
       if (call?.op === 'WikiPageDetailQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
+        return jsonResponse({ data: { wikiPage: saved ? later : wikiDetail('page-001') } })
       }
-      if (call?.op === 'WikiTabSaveMutation') return saveResponse
-      return Promise.resolve(jsonResponse({ data: {} }))
-    }) as typeof fetch
+      if (call?.op !== 'WikiTabSaveMutation') return jsonResponse({ data: {} })
+      inputs.push(call.variables.input)
+      if (inputs.length === 1) {
+        await pending
+        if (next === 'after refusal') {
+          return jsonResponse({ data: { saveWikiPage: {
+            __typename: 'SaveWikiPageValidationFailure', field: 'tags', message: 'bad tag',
+          } } })
+        }
+        saved = true
+        // Another author wrote between our commit and the server's readback.
+        return jsonResponse({ data: { saveWikiPage: {
+          ...savedEdit, action: creating ? 'CREATED' : 'UPDATED', revision,
+          sha256: 'sha-written', savedPage: later,
+        } } })
+      }
+      return jsonResponse({ data: { saveWikiPage: {
+        __typename: 'SaveWikiPageConflict', message: 'changed by someone else',
+        currentPage: next === 'change address' ? wikiDetail(slug) : later,
+      } } })
+    }
 
     await mount()
-    const editButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === '편집')!
-    act(() => editButton().click())
+    const form = within(container)
+    const click = (name: string | RegExp) => fireEvent.click(form.getByRole('button', { name }))
+    const fill = (name: string, value: string) => fireEvent.input(form.getByLabelText(name), { target: { value } })
+    const body = 'Markdown 본문 편집기'
+    if (creating) {
+      click(/새 페이지/)
+      fill('Slug', 'page-001')
+      fill('제목', 'First page')
+      fill('페이지 요약', 'Initial inspection')
+    } else {
+      click('편집')
+    }
+    fill(body, 'First submitted body')
+    click('저장')
     await settle()
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
-    act(() => {
-      textarea.value = 'First submitted body'
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await settle()
-    const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === '저장')!
-    act(() => save.click())
-    await settle()
+    expect(inputs).toMatchObject([{
+      slug: 'page-001', body: 'First submitted body',
+      expectedRevision: creating ? null : 1, expectedSha256: creating ? null : 'sha-page-001',
+    }])
 
-    const cancel = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === '취소')!
-    act(() => cancel.click())
+    if (next === 'reopen') {
+      click('취소')
+      await settle()
+      click('편집')
+    }
+    if (next === 'change address') fill('Slug', slug)
+    fill(body, 'Keep the follow-up edit')
+    finish()
     await settle()
-    act(() => editButton().click())
+    expect(inputs).toHaveLength(1)
+    expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    click('저장')
     await settle()
-    const recreated = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
-    act(() => {
-      recreated.value = 'Recreated draft must survive'
-      recreated.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await settle()
-    completeSave()
-    await settle()
-
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
-      .toBe('Recreated draft must survive')
+    expect(inputs).toHaveLength(2)
+    expect(inputs[1]).toMatchObject({ slug, body: 'Keep the follow-up edit', expectedRevision, expectedSha256 })
+    expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
+    expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
   })
 
   it('focuses missing Wiki fields on save and opens the editor when the preview hides the empty body', async () => {

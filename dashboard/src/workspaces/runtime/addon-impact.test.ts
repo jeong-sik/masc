@@ -61,9 +61,14 @@ function open(answer: (id: string) => Promise<Response>) {
     follow: (id: string) => rerender(view(id)) }
 }
 
-it('follows only the selected installation, ignoring a late response after a switch or a broken link', async () => {
+function pendingRead() {
   let finish!: (response: Response) => void
   const waiting = new Promise<Response>(resolve => { finish = resolve })
+  return { waiting, finish }
+}
+
+it('follows only the selected installation, ignoring a late response after a switch or a broken link', async () => {
+  const { waiting, finish } = pendingRead()
   const { requested, select, follow } = open(async id => id === first ? waiting : Response.json(reply(id)))
   await waitFor(() => expect(requested).toEqual([first]))
   select(second)
@@ -94,33 +99,41 @@ it.each(['installation_id', 'source_revision', 'desired_revision'])('does not sh
   expect(requested).toEqual([first, first])
 })
 
-it('drops a cancelled schedule when another screen edits it', async () => {
+it('keeps the focused patch during a schedule reread, then removes the cancelled schedule and inserts a patch', async () => {
   const listeners = new Set<observer.ObserverListener>()
   vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   })
   const schedule = { kind: 'consumer', name: 'nightly-export', detail: '예약', effect: 'dependent' }
-  let active = true
-  const { requested } = open(async id => Response.json({
-    ...reply(id), items: active ? [schedule] : [patch('remaining-route')],
-  }))
+  const { waiting, finish } = pendingRead()
+  const kept = patch('remaining-route')
+  let rereading = false
+  const { requested } = open(async id => rereading ? waiting
+    : Response.json({ ...reply(id), items: [schedule, kept] }))
   const impact = within(await screen.findByTestId('addon-impact'))
-  await impact.findByText(schedule.name)
-  active = false
+  const link = await impact.findByRole('link', { name: kept.name })
+  link.focus()
+  rereading = true
   const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'scheduled_automation' }
   act(() => {
     for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
   })
-  await impact.findByRole('link', { name: 'remaining-route' })
+  await waitFor(() => expect(requested).toEqual([first, first]))
+  expect(impact.getByText(schedule.name)).toBeTruthy()
+  expect(document.activeElement).toBe(link)
+  await act(async () => finish(Response.json({ ...reply(first), items: [patch('added'), kept] })))
+  await impact.findByRole('link', { name: 'added' })
+  expect(document.activeElement).toBe(impact.getByRole('link', { name: kept.name }))
   expect(impact.queryByText(schedule.name)).toBeNull()
   expect(requested).toEqual([first, first])
 })
 
 it('reads changed connections when a peer is reconfigured, without repeating the read for worker observations', async () => {
-  let patchId = 'saved-before'
-  const { requested } = open(async id => Response.json({ ...reply(id), items: [patch(patchId)] }))
-  await screen.findByRole('link', { name: patchId })
+  let next: Promise<Response> | null = null
+  const { requested } = open(async id => next ?? Response.json(reply(id)))
+  const link = await screen.findByRole('link', { name: 'route-' + first })
+  link.focus()
   const snapshot = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
   if (snapshot?.kind !== 'value' || !snapshot.data.configuration) throw new Error('Missing rack data')
   const payload = snapshot.data
@@ -132,12 +145,43 @@ it('reads changed connections when a peer is reconfigured, without repeating the
   }
   await frame({ ...payload, rows: [{ lane_id: 'another/reading', fields: { activity: 9 } }] })
   expect(requested).toEqual([first])
-  patchId = 'saved-after'
+  const peer = pendingRead()
+  next = peer.waiting
   const config = snapshot.data.configuration
   const declarations = config.declarations.map(d => d.id === second ? { ...d, source_revision: 'other-file' } : d)
   await frame({ ...payload, configuration: { ...config, declarations } })
-  await screen.findByRole('link', { name: patchId })
   expect(requested).toEqual([first, first])
+  expect(document.activeElement).toBe(link)
+  await act(async () => peer.finish(Response.json({ ...reply(first), items: [patch('saved-after')] })))
+  await screen.findByRole('link', { name: 'saved-after' })
+  expect(link.isConnected).toBe(false)
+
+  // The same installation name with a new revision is a different target.
+  const replacement = pendingRead()
+  next = replacement.waiting
+  const edited = declarations.map(d => d.id === first ? { ...d, source_revision: 'edited' } : d)
+  await frame({ ...payload, configuration: { ...config, declarations: edited } })
+  const impact = within(screen.getByTestId('addon-impact'))
+  expect(impact.queryByRole('link')).toBeNull()
+  await act(async () => replacement.finish(Response.json(reply(first))))
+  await impact.findByRole('status')
+  expect(impact.queryByRole('link')).toBeNull()
+})
+
+it('clears the last connections on a refused refresh and can recover', async () => {
+  let refused = false
+  open(async id => refused
+    ? Response.json({ error: 'forbidden' }, { status: 403 })
+    : Response.json(reply(id)))
+  const impact = within(await screen.findByTestId('addon-impact'))
+  await impact.findByRole('link')
+  refused = true
+  fireEvent.click(impact.getByRole('button'))
+  await impact.findByRole('status')
+  expect(impact.queryByRole('link')).toBeNull()
+  refused = false
+  fireEvent.click(impact.getByRole('button'))
+  expect((await impact.findByRole('link')).getAttribute('href')).toBe('#' + patchbayPath('route-' + first))
 })
 
 it('links a declared page only while the current worker, applied revision and observed URL agree', async () => {

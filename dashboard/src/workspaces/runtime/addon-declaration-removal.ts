@@ -63,7 +63,7 @@ function RemovalImpact({ target, wiring, controls }: {
   readonly wiring?: string | null
   readonly controls: (checking: boolean) => ReactNode
 }) {
-  const read = useInstallationImpact(target, wiring)
+  const read = useInstallationImpact('remove', target, wiring)
   return html`
     <div className="la-topline">
       ${read.loading && html`<span role="status">현재 연결을 확인하고 있습니다.</span>`}

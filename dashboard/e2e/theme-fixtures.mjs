@@ -138,9 +138,11 @@ async function query(url, init) {
   }
 }
 
-async function answer(request, response, missing) {
+async function answer(request, response, missing, observers, held) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
+  const pending = held.get(request.url)
+  if (pending) await pending
   const json = value => {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(value))
@@ -229,7 +231,11 @@ async function answer(request, response, missing) {
       // The complete route tour outlives the observer's first idle period.
       const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
       const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
-      response.once('close', () => clearInterval(timer))
+      if (path === '/api/v1/auth/events') observers.add(response)
+      response.once('close', () => {
+        clearInterval(timer)
+        observers.delete(response)
+      })
       return
     }
   }
@@ -244,8 +250,10 @@ async function answer(request, response, missing) {
 
 export async function themeFixtures() {
   const missing = new Set()
+  const observers = new Set()
+  const held = new Map()
   const server = createServer((req, res) => {
-    answer(req, res, missing).catch(error => {
+    answer(req, res, missing, observers, held).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -255,6 +263,18 @@ export async function themeFixtures() {
   await once(server, 'listening')
   return {
     missing,
+    hold(path) {
+      const { promise, resolve } = Promise.withResolvers()
+      held.set(path, promise)
+      return () => {
+        held.delete(path)
+        resolve()
+      }
+    },
+    notify(data) {
+      if (!observers.size) throw new Error('No dashboard observer connected')
+      for (const stream of observers) stream.write(`data: ${JSON.stringify(data)}\n\n`)
+    },
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {
       server.close()

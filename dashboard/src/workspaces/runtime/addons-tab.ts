@@ -1487,11 +1487,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const serving = linkedWorker && isServingWorker(selectedInstance)
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
-  // A peer can start or stop reading this installation, including across browser runs.
-  // An observation matters only when it changes the advertised page.
+  // Replace the panel when the installation or its live page changes. A peer
+  // edit or an explicit reread only invalidates the connections inside it.
+  const installationKey = [epoch, target, inspected?.instance_id, inspected?.applied_revision, selectedInstance?.incarnation, pages]
   const impactKey = target && configuration && JSON.stringify([
-    epoch, target, impactRead, configuration.complete,
-    inspected?.instance_id, inspected?.applied_revision, selectedInstance?.incarnation, pages,
+    ...installationKey, impactRead, configuration.complete,
     configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
   ])
   const historyMatches = showPast && selectedInstance?.runtime_presence === 'retained'
@@ -1580,7 +1580,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
     `}
     ${detailVisible && target && html`
-      <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
+      <${InstalledChanges} key=${JSON.stringify(installationKey)} target=${target} wiring=${impactKey}
+        serving=${serving} pages=${pages} />
     `}
     ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
   `

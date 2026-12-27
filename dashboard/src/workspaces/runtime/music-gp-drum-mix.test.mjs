@@ -11,7 +11,7 @@ import { performanceSelection } from '../../../../tools/alphatex/studio-web/gp-p
 import { editPitch, noteAt } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { moveTrack, removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
-import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { field, gpPlace, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const deps = { engine, zip }
 const at = { track: 0, staff: 0, voice: 0, bar: 0, beat: 0, note: 0, anchor: 0 }
@@ -62,9 +62,19 @@ it('mixes played MIDI keys across GP articulations and preserves automation in p
   score.edit(editMix(null, { ...point, kind: 'volume', position: 0.25, value: 90 }))
   score.edit(editMix(null, { ...point, kind: 'pan', position: 0.5, value: 96 }))
 
+  const source = score.current.bytes.slice()
   const { editor, host, change, action, pending, apply } = mount(saved(score))
   const original = heard(editor)
-  expect(noteAt(editor.current.score, last).percussionArticulation).toBe(91)
+  function checkSnare({ current: { tree, score } }) {
+    const kit = score.tracks[0].percussionArticulations
+    const hit = kit[noteAt(score, { ...at, beat: 1 }).percussionArticulation]
+    const rim = kit[noteAt(score, last).percussionArticulation]
+    expect(textOf(gpPlace(tree, score, last).head, 'InstrumentArticulation')).toBe('91')
+    expect(hit).toMatchObject({ id: 38, outputMidiNumber: 38 })
+    expect(rim).toMatchObject({ id: 91, outputMidiNumber: 38 })
+    expect(rim.noteHeadDefault).not.toBe(hit.noteHeadDefault)
+  }
+  checkSnare(editor)
   expect(original.notes.find(n => n.start === 2880).pitch).toBe(38)
   expect([...host.querySelectorAll('[data-gp-drum-key]')].map(row => Number(row.dataset.gpDrumKey))).toEqual([36, 38, 42])
   change('drumVolume-36', 50)
@@ -78,6 +88,8 @@ it('mixes played MIDI keys across GP articulations and preserves automation in p
   expect(pending()).toBe(false)
   expect(document.activeElement).toBe(action('drumMix'))
   const copy = saved(editor), song = heard(copy)
+  checkSnare(copy)
+  expect(score.current.bytes).toEqual(source)
   expect(heard(copy, true).notes).toEqual(song.notes)
   expect(ports(song).size).toBe(3)
   expect(song.diagnostics).toEqual([])

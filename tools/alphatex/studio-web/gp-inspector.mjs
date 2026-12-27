@@ -10,6 +10,7 @@ import { trackTools } from './gp-track-panel.mjs'
 import { transposeTools } from './gp-transpose-panel.mjs'
 import { performanceTools } from './gp-performance-panel.mjs'
 import { drumMixTools } from './gp-drum-mix.mjs'
+import { drumOptions } from './gp-drum-notation.mjs'
 import { interpretationTools } from './gp-interpretation-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
@@ -110,9 +111,8 @@ function pitchTools({ host, place, score, pos, apply, stringCursor }) {
       element(area, 'p', '이 드럼의 악기 목록이 비어 있습니다.')
       return
     }
-    const key = box(area, 'drum', '타악기', note?.percussionArticulation ?? 0,
-      Object.fromEntries(voices.map((a, i) => [i, a.elementType + ' · ' + a.outputMidiNumber])))
-    read = () => ({ articulation: number(key) })
+    const key = box(area, 'drum', '타악기', note?.percussionArticulation ?? 0, drumOptions(place.part, staff.track))
+    read = () => ({ articulation: number(key), drumTrack: staff.track })
   } else if (staff.isStringed) {
     const string = box(area, 'string', '줄', note ? staff.tuning.length + 1 - note.string : stringCursor ?? 1,
       Object.fromEntries(staff.tuning.map((_, i) => [i + 1, (i + 1) + '번 줄'])))

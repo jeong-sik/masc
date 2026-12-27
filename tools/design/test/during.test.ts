@@ -14,7 +14,7 @@ import { type Job, openHand } from '../src/studio.ts'
 import { tellStates } from '../src/tell-states.ts'
 import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
-import { browser as program, drawing, start } from './program.ts'
+import { browser as program, drawing, noFonts, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 800, height: 500, fixed: false, dark: false }, INK = '#222'
 
@@ -90,7 +90,7 @@ const sheetOf = (styles: string, body: string): string => `<style>* { box-sizing
   input:not([type]), [type="email"] { padding: 12px; border: 2px solid ${INK}; background: #fff } ${styles}</style><body style="margin:60px 20px 20px;background:#fff;color:${INK};font:18px/1.5 sans-serif">${body}`
 
 const during = (eyes: Browser, html: string, state: State, at?: string, foundation?: Job['foundation']) =>
-  openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) }).during({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { state, at, scale: 1 })
+  openHand(eyes, noFonts).during({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { state, at, scale: 1 })
 async function triedOn(...asked: Parameters<typeof during>): Promise<States> {
   const came = await during(...asked)
   return 'tried' in came ? came : assert.fail(`nothing was tried: ${JSON.stringify(came)}`)

@@ -73,7 +73,7 @@ test('a font that is not the known file, or whose licence is not, is told and no
 })
 
 test('a font that came with the draft draws, also where another name of its family stands before it in the list', async () => {
-  const asked: string[] = [], base: FontStore = { wear: async ({ stack }) => { asked.push(...stack); return { cuts: [], unfetched: [], lacking: [] } } }
+  const asked: string[] = [], base: FontStore = { wear: async ({ stack }) => { asked.push(...stack); return { cuts: [], unfetched: [], lacking: [], unheld: [] } } }
   const own = withCustomFonts(base, [{ family: 'Pretendard', type: 'font/ttf', data: lettered('A가') }])
   const { cuts } = await own.wear({ stack: [...STACK, 'Noto Sans KR'], weight: 400, italic: false, letters: [...LETTERS].join('') }, LETTERS, [])
   // The next family of the list is still there for 漢, which the font does not have.

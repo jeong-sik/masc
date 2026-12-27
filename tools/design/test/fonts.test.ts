@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { families } from '../src/faces.ts'
 import { openFetcher, styleOf } from '../src/fetch.ts'
-import { openFonts, styleFor, weightFor } from '../src/fonts.ts'
+import { openFonts, styleFor, unheldIn, weightFor } from '../src/fonts.ts'
 import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
 import { openFont } from '../src/sfnt.ts'
@@ -146,6 +146,16 @@ test('an empty list item fetches the font of its Hangul number', async t => {
   assert.ok(list.letters.has('가'))
   assert.deepEqual(await fetcher.bring(list), [])
   assert.deepEqual(await fonts.find(family, style), openFont(file))
+})
+
+test('letters that no font of a list has are told, and none of them while one of its fonts did not come', () => {
+  const used = { stack: ['Pretendard', 'IBM Plex Sans KR', 'sans-serif'], weight: 400, italic: false, letters: '' }
+  const cuts = [{ family: 'IBM Plex Sans KR', weight: '400', italic: false, stretch: undefined, level: undefined, data: Buffer.alloc(0) }], unfetched = [{ family: 'Noto Serif KR', why: 'busy' }]
+  // Nobody misses a space, a joiner of words or an emoji from the font of a text.
+  assert.deepEqual(unheldIn(used, [...'初→\u00a0\u2060\u{1f35e}'], { cuts, unfetched: [] }), [{ first: 'Pretendard', last: 'IBM Plex Sans KR', letters: '初→' }])
+  assert.deepEqual(unheldIn(used, ['初'], { cuts, unfetched }), [])
+  // A page that brings no font along is set in whatever the machine has, and that is told of its fonts.
+  assert.deepEqual(unheldIn(used, ['初'], { cuts: [], unfetched: [] }), [])
 })
 
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {

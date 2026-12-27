@@ -129,7 +129,9 @@ shim 이 서버와 다른 릴리즈에서 나온 것이면 서버는 `remote_shi
 남기고 계속 돈다. 그 줄에는 이 호스트에서 바꿀 파일 경로가 적혀 있다
 (`<base>/.masc/microvm/shim/masc-exec-shim` 과 옆의 `.sha256`). 바꾸는 방법은 아래
 "shim 받기"다. SSH 엔드포인트용 `masc-exec-ssh-bootstrap` 은 게스트에 쓰지 않는다.
-게스트는 이 디렉터리를 마운트로 읽고, 요청마다 마운트된 shim 이 새로 실행된다.
+Firecracker는 부팅할 때 이 디렉터리에서 shim을 읽어 세대별 읽기 전용 디스크에
+넣는다. 새 버전 적용에는 게스트 재기동이 필요하다.
+컨테이너 기반 게스트는 디렉터리를 마운트하고 요청마다 그 shim을 실행한다.
 Apple 게스트에서는 게스트 agent 가 요청마다 그 경로의 shim 을 띄우고
 (`Keeper_sandbox_remote.Agent_socket`, `Keeper_sandbox_remote.carrier` 의 `Guest_agent`),
 `nerdctl_kata`·`microsandbox` 게스트에서는 서버가 요청마다 exec 로 띄운다
@@ -211,8 +213,8 @@ install -m 755 ~/masc-shim/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
 grep ' masc-exec-shim-linux-arm64$' ~/masc-shim/SHA256SUMS > "$shim_dir/masc-exec-shim.sha256"
 ```
 
-Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서는 서버가
-요청마다 게스트 안에서 shim을 실행한다. 두 백엔드 모두 서버와 같은 소스에서
+Apple Container와 Firecracker의 게스트 agent는 이 디렉터리에서 가져온 shim이다. Kata에서는 서버가
+요청마다 게스트 안에서 shim을 실행한다. 세 백엔드 모두 서버와 같은 소스에서
 빌드한 shim이 필요하다. 서버와 shim 은 `lib/build_commit/probe-commit.sh` 가 만든 같은 모듈
 (`Source_identity`)을 링크하고, 두 바이너리에는
 `MASC_SOURCE_IDENTITY=<commit>/clean;` 또는
@@ -222,7 +224,7 @@ Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서
 값이 없으면 `microvm_shim_other_source` 로 거절한다. 게스트 agent 의 hello 도 같은
 값을 싣고, 서버는 다르면 그 agent 를 쓰지 않는다. 이 값이 생기기 전에 빌드한
 shim(0.73.1 이하 릴리즈, 이 변경 전 checkout 빌드)은 값이 없다.
-거절은 멈추거나 지울 게스트가 있는 백엔드(Apple `container`, nerdctl·Kata,
+거절은 멈추거나 지울 게스트가 있는 백엔드(Apple `container`, Firecracker, nerdctl·Kata,
 microsandbox) 모두에서 그 게스트를 건드리기 전에 난다.
 릴리즈 서버는 같은 태그의 자산이 맞는다(`scripts/install.sh --version vX.Y.Z
 --force --base-path <workspace>`). checkout 으로 빌드한 서버는 어떤 릴리즈 자산과도 맞지 않으니, 같은

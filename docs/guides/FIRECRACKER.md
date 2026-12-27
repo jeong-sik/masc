@@ -29,6 +29,7 @@ python3 -m zipapp tools/firecracker -p '/usr/bin/env -S python3 -I' \
   -o "$HOME/.local/bin/masc-firecracker"
 export PATH="$HOME/.local/bin:/usr/sbin:$PATH"
 masc-firecracker check
+masc sandbox-catalog --backend firecracker
 ```
 
 `{"ready": true}`는 호스트의 실행 조건을 확인했다는 뜻이다.
@@ -40,19 +41,28 @@ masc-firecracker check
 
 ## 이미지 설치
 
+`base`에는 MASC 서버와 같은 절대 경로를 쓴다. 끝의 슬래시는 제외한다.
+새 작업 공간이라면 먼저 `masc init`으로 설정 디렉터리를 만든다.
+
+```bash
+base="$HOME/masc-workspace"
+masc init --base-path "$base" --config-only
+workspace=$(printf %s "$base" | md5sum | cut -d' ' -f1)
+store="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker"
+```
+
 서버와 같은 소스에서 빌드한 Linux용 `masc-exec-shim`을
 [shim 설치 절차](../MICROVM-REMOTE-RUNBOOK.md#shim-받기)에 따라
 `<base>/.masc/microvm/shim/`에 둔다. 실행 파일과 호스트의 빌드 출처가
 다르면 게스트를 시작할 수 없다. 릴리스 바이너리는 함께 받은 SHA-256
 파일도 설치한다. 게스트의 CPU 아키텍처에 맞춰 설치한다.
 
-아래는 일반적인 `base` 이미지 예다. `kernel`과 `base`는 실제 절대 경로로
+아래는 일반적인 `base` 이미지 예다. `kernel`은 실제 절대 경로로
 바꾼다. 루트 파일시스템은 한 번만 만든다. 준비 단계에서만 rootless
 Podman을 사용한다. 이미 펼쳐 놓은 Linux 디렉터리가 있다면 두 Podman
 단계 대신 `sh scripts/firecracker/build-rootfs.sh --tree /path/to/root-tree "$rootfs"`를 실행한다.
 
 ```bash
-base="$HOME/masc-workspace"
 kernel="$HOME/images/vmlinux"
 rootfs="$HOME/images/keeper-v1.ext4"
 ref=keeper-fc:v1
@@ -72,7 +82,11 @@ masc sandbox-image promote --base-path "$base" --runtime firecracker base "$ref"
 커널과 루트 디스크는 한 태그로 복사한다. 같은 태그는 덮어쓸 수 없다.
 `masc-firecracker image list`로 태그를 확인한다.
 업데이트할 때는 새 태그를 가져와 `promote`한다. 되돌리려면 이전 태그를
-다시 지정한다. `masc setup`의 Firecracker 검사 전에 이 단계를 마친다.
+다시 지정한다. 처음 설치할 때는 여기까지 마친 뒤 다음 설정 명령을 실행한다.
+
+```bash
+masc setup --base-path "$base" --sandbox-profile microvm --microvm-backend firecracker
+```
 
 ## Keeper 선언과 확인
 
@@ -96,7 +110,7 @@ instructions = "Inspect the assigned files and report the result."
 게스트를 쓸 첫 턴에 부팅한다. `Execute`로 `pwd`와 `id -u`를 실행한다.
 작업 경로는 `/masc-work/linux-worker`이고 UID는 MASC 계정의 UID다.
 `printf 'hello\n' > proof.txt`를 실행한 뒤 `Read`로 같은 파일을 읽는다.
-Keeper를 중지했다가 다시 시작한다. 이전 파일은 남고 `/tmp`는 비어 있어야 한다.
+Keeper를 일시정지했다가 다시 시작한다. 이전 파일은 남고 `/tmp`는 비어 있어야 한다.
 정지한 게스트를 읽기 요청만으로 부팅하지 않는다.
 
 게스트는 세 디스크를 쓴다.
@@ -115,6 +129,10 @@ Keeper를 중지했다가 다시 시작한다. 이전 파일은 남고 `/tmp`는
 부팅한다. 일시 정지와 재기동은 작업 디스크를 보존한다.
 Keeper 해산 시에는 게스트를 제거한 뒤 소유권과 사용 여부를 확인해
 작업 디스크까지 지운다. 필요한 파일은 해산 전에 백업한다.
+정리 중 오류가 나도 해산은 끝날 수 있다. 로그와
+`$store/volumes/$workspace/linux-worker.ext4`의 잔존 여부를 확인한다.
+백엔드 자체를 바꾸기 전에는 Keeper를 일시정지하고 이전 게스트가
+내려갔는지 확인한다.
 
 ## 네트워크를 쓰는 경우
 
@@ -122,11 +140,8 @@ Keeper 해산 시에는 게스트를 제거한 뒤 소유권과 사용 여부를
 `inherit`를 쓰려면 운영자가 [TAP과 라우팅](https://github.com/firecracker-microvm/firecracker/blob/main/docs/network-setup.md)을 먼저 준비한다.
 일반 사용자로 열 수 있는 전용 TAP 하나와 겹치지 않는 IPv4 주소가
 Keeper마다 필요하다. MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
-워크스페이스 경로는 서버에 넘긴 절대 경로를 사용한다. 끝의 슬래시는 제외한다.
 
 ```bash
-store="$HOME/.local/share/masc/firecracker"
-workspace=$(printf %s "$base" | md5sum | cut -d' ' -f1)
 mkdir -p "$store/networks/$workspace"
 ```
 
@@ -147,7 +162,7 @@ TAP, 게이트웨이, DNS가 잘못되면 해당 설정과 호스트 경로를 �
 ## 상태 확인과 장애 진단
 
 ```bash
-masc-firecracker list --workspace "$workspace"
+masc-firecracker list --workspace "$workspace" --keeper linux-worker
 # 위 출력에서 해당 게스트의 id를 guest에 지정한다.
 masc-firecracker inspect --workspace "$workspace" "$guest"
 masc-firecracker logs --workspace "$workspace" --tail 30 "$guest"

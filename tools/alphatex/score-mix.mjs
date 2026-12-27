@@ -129,9 +129,35 @@ export function stripAt(track, kind) {
   return channelValue(kind === 'volume' ? info.volume : info.balance)
 }
 
+// GPIF and alphaTab use fractions of the complete time signature, even
+// for a pickup. Studio's graph, mix file and interpolation use fractions
+// of the music actually written. Both start at the first written tick.
+export function gpifOffset(master, ratio) {
+  return ratio * master.calculateDuration(false)
+}
+
+function barPosition(master, ratio) {
+  return master.isAnacrusis ? gpifOffset(master, ratio) / master.calculateDuration() : ratio
+}
+
+export function gpifPosition(master, position) {
+  // Keep invalid editor input out of range even when the pickup is short.
+  if (!Number.isFinite(position) || position < 0 || position >= 1) return NaN
+  return master.isAnacrusis ? position * master.calculateDuration() / master.calculateDuration(false) : position
+}
+
+export function fromGpifPoints(score, points) {
+  return points.map(p => {
+    const position = barPosition(score.masterBars[p.bar], p.position)
+    if (!Number.isFinite(position) || position < 0 || position >= 1)
+      throw new Error((p.bar + 1) + '마디의 변화 지점이 기보 길이를 벗어납니다.')
+    return { ...p, position }
+  })
+}
+
 export function tempoPoints(score) {
   return score.masterBars.flatMap((master, bar) => master.tempoAutomations.map(p => ({
-    bar, position: p.ratioPosition, value: p.value, linear: p.isLinear,
+    bar, position: barPosition(master, p.ratioPosition), value: p.value, linear: p.isLinear,
   }))).sort(byTime)
 }
 
@@ -142,16 +168,17 @@ export function tempoSteps(points, bars) {
   return steps(points, bars, true)
 }
 
-// GPIF changes are all attached to the first beat by alphaTab 1.8.4.
+// GPIF changes are all attached to the first beat by alphaTab.
 // Other importers attach an event to its own beat. Keep the latter's
 // playback start so its swing and grace notes retain their original timing.
 export function cueOffset(beat, automation) {
-  const position = automation.ratioPosition
-  if (beat.index !== 0 || !position) return beat.playbackStart
-  const length = beat.voice.bar.masterBar.calculateDuration()
-  if (position < 0 && beat.graceType && beat.playbackStart < 0) return beat.playbackStart
-  if (position < 0 || position >= 1) throw new Error('악기 변경 위치가 마디 밖에 있습니다.')
-  return Math.min(length - 1, Math.round(position * length))
+  if (beat.index !== 0 || automation.ratioPosition === 0) return beat.playbackStart
+  const master = beat.voice.bar.masterBar, length = master.calculateDuration()
+  const offset = gpifOffset(master, automation.ratioPosition)
+  if (offset < 0 && beat.graceType && beat.playbackStart < 0) return beat.playbackStart
+  if (!Number.isFinite(offset) || offset < 0 || offset >= length || automation.ratioPosition >= 1)
+    throw new Error('악기 변경 위치가 마디 밖에 있습니다.')
+  return Math.min(length - 1, Math.round(offset))
 }
 
 export function mixLanes(rows, bars) {

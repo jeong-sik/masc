@@ -3,7 +3,7 @@ import { attr, child, field, gpPlace, integer, property, refs, setProperty, text
 const spelling = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
 const offsets = { '8va': -12, '8vb': 12, '15ma': -24, '15mb': 24 }
 
-function pitchProperty(head, name, pitch) {
+export function pitchProperty(head, name, pitch) {
   const value = setProperty(head, name, 'Pitch', '')
   const text = spelling[(pitch % 12 + 12) % 12]
   field(value, 'Step', text[0])

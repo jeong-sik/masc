@@ -74,7 +74,7 @@ function locate(ui, score, request) {
   const voice = bounded(request.voice, measure.voices)
   const beats = measure.voices[voice]?.beats ?? []
   const beat = bounded(request.beat, beats), heads = beats[beat]?.notes ?? []
-  const note = bounded(request.note, heads)
+  const note = request.note === -1 && heads.length ? -1 : bounded(request.note, heads)
   options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
   options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
   ui.staff.hidden = part.staves.length === 1
@@ -165,7 +165,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (!playing?.repeat) ui.repeat.textContent = pos.bar !== pos.anchor ? '구간 반복' : '마디 반복'
     beatCount(ui.meter, archive.current.score, pos)
     if (page === 'range') return selection.draw(ui.tools)
-    gpInspector(ui.tools, page, archive.current, pos, apply)
+    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip })
   }
   function select(change = {}, redraw = false) {
     if (pending) return

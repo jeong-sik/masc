@@ -35,9 +35,10 @@ export function openGpPrint(host, source) {
   }
   function hint() {
     const notes = []
-    if (options.profile === 'tab' && options.tracks.some(i => score.tracks[i].staves.some(s => !s.isStringed || s.isPercussion)))
+    if (options.tracks.some(i => options.profiles[i] === 'tab' &&
+        score.tracks[i].staves.some(s => !s.isStringed || s.isPercussion)))
       notes.push('줄이 없는 악기와 타악기는 오선보로 표시합니다.')
-    if (options.profile === 'numbered' && options.tracks.some(i => score.tracks[i].staves.some(s => s.isPercussion)))
+    if (options.tracks.some(i => options.profiles[i] === 'numbered' && score.tracks[i].staves.some(s => s.isPercussion)))
       notes.push('타악기는 오선보로 표시합니다.')
     if (book.reduced) notes.push('용지를 넘는 단은 모든 파트를 함께 줄였습니다.')
     return notes.join(' ')

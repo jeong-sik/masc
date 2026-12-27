@@ -29,13 +29,19 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
           <button data-gp-print="all">총보</button>
         </div>
         <div class="ms-print-tracks" data-gp-print="tracks"></div>
-        <label>보표<select data-gp-print="profile">
+        <label>공통 보표<select data-gp-print="profile">
           <option value="source">악보에 저장된 표기</option>
           <option value="score-tab">오선보 + TAB</option>
           <option value="score">오선보</option>
           <option value="tab">TAB</option>
           <option value="numbered">숫자보</option>
           <option value="slash">리듬 슬래시</option>
+        </select></label>
+        <label>트랙 이름<select data-gp-print="trackNames">
+          <option value="source">악보에 저장된 표시</option>
+          <option value="first">첫 단에만</option>
+          <option value="all">모든 단에</option>
+          <option value="hidden">숨기기</option>
         </select></label>
         <div class="ms-print-options">
           <label>시작 마디<input data-gp-print="first" type="number" min="1" value="1" required></label>
@@ -155,17 +161,35 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
   for (const [id, { label }] of printFonts) addOption(ui.font, id, label)
   for (const [key, name] of Object.entries(tokens)) addOption(ui.token, '%' + key + '%', name + ' · %' + key + '%')
   const visible = new Set(tracks ?? [track])
-  const boxes = score.tracks.map((part, i) => {
+  const parts = score.tracks.map((part, i) => {
+    const row = document.createElement('div')
+    row.className = 'ms-print-options'
     const label = document.createElement('label')
     const box = document.createElement('input')
     box.type = 'checkbox'
     box.checked = visible.has(i)
     label.append(box, (i + 1) + ' · ' + part.name)
-    ui.tracks.append(label)
-    return box
+    const select = document.createElement('select')
+    select.dataset.gpPrintProfile = String(i)
+    select.setAttribute('aria-label', (i + 1) + ' · ' + part.name + ' 인쇄 보표')
+    select.disabled = !box.checked
+    addOption(select, '', '공통')
+    const fretted = part.staves.some(s => s.isStringed && !s.isPercussion)
+    for (const option of ui.profile.options) {
+      if (!fretted && (option.value === 'score-tab' || option.value === 'tab')) continue
+      if (option.value === 'numbered' && part.staves.every(s => s.isPercussion)) continue
+      addOption(select, option.value, option.textContent)
+    }
+    box.onchange = () => { select.disabled = !box.checked }
+    row.append(label, select)
+    ui.tracks.append(row)
+    return { box, select }
   })
   function choose(predicate) {
-    boxes.forEach((box, i) => { box.checked = predicate(i) })
+    parts.forEach(({ box, select }, i) => {
+      box.checked = predicate(i)
+      select.disabled = !box.checked
+    })
     arrange()
   }
   ui.current.onclick = () => choose(i => track === i)
@@ -197,7 +221,8 @@ export function controls(dialog, { score, track, tracks, profile = 'source', tit
       top: ui.marginTop.valueAsNumber, bottom: ui.marginBottom.valueAsNumber,
     } : undefined
     return {
-      title: ui.title.value.trim(), profile: ui.profile.value, tracks: boxes.flatMap((box, i) => box.checked ? [i] : []),
+      title: ui.title.value.trim(), profile: ui.profile.value, tracks: parts.flatMap(({ box }, i) => box.checked ? [i] : []),
+      profiles: parts.map(({ select }) => select.value || ui.profile.value), trackNames: ui.trackNames.value,
       first: ui.first.valueAsNumber, last: ui.last.valueAsNumber, staff: Number(ui.staff.value),
       paper: ui.paper.value, orientation: ui.orientation.value, margin: ui.margin.valueAsNumber, margins,
       layout: ui.layout.value === 'custom' ? ui.barsPerRow.value : ui.layout.value,

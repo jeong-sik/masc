@@ -49,6 +49,7 @@ import { ROUTE } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 import { isImeComposing } from '../../lib/keyboard'
 import { pictureChoice } from '../../lib/user-prefs'
+import { useDisplayedPicture } from '../../lib/workspace-picture'
 import { ChatPictureControls, type ChatPictureChoice } from './keeper-chat-picture'
 import { personalLandmark } from './personal-chat-landmarks'
 import { useChatLandmark } from './use-chat-landmark'
@@ -409,6 +410,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const conversations = conversation?.conversations ?? []
   const turns = conversation?.turns ?? []
   const picture = pictureChoice(props.picture.requested)
+  useDisplayedPicture(picture.artwork)
   const { mark, shortcuts } = useChatLandmark(picture.selected, id => personalLandmark(id, loading ? null : {
     turns, sending: sendingMessage !== null, ephemeral: ephemeralReply !== null,
   }))

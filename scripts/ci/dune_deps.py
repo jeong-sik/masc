@@ -18,7 +18,8 @@ import re
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from io import BytesIO
+from typing import TypeAlias
 
 Sexp: TypeAlias = "str | list[Sexp]"
 
@@ -57,10 +58,6 @@ class _Delimiter:
 _LPAREN = _Delimiter("(")
 _RPAREN = _Delimiter(")")
 _Token: TypeAlias = "str | _Delimiter"
-
-
-class _ByteReader(Protocol):
-    def read(self, size: int = -1, /) -> bytes: ...
 
 
 def skip_dir(dirname: str) -> bool:
@@ -545,67 +542,35 @@ def _prefetch_missing_blobs(git_dir: str, shas: Sequence[str]) -> None:
         )
 
 
-def _read_exact(stream: _ByteReader, size: int) -> bytes:
-    chunks: list[bytes] = []
-    remaining = size
-    while remaining > 0:
-        chunk = stream.read(remaining)
-        if not chunk:
-            raise RuntimeError(f"unexpected EOF reading git blob ({remaining} bytes short)")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
-
-
 def _read_git_blobs(git_dir: str, shas: Sequence[str]) -> dict[str, str]:
     unique_shas = list(dict.fromkeys(shas))
     if not unique_shas:
         return {}
     _prefetch_missing_blobs(git_dir, unique_shas)
-    payload = "".join(f"{sha}\n" for sha in unique_shas).encode("ascii")
-    proc = subprocess.Popen(
+    # cat-file can fill stdout before it reads the last request. Let run()
+    # drain replies while it sends the IDs. Only Dune declarations are read.
+    batch = subprocess.run(
         ["git", "-C", git_dir, "cat-file", "--batch"],
-        stdin=subprocess.PIPE,
+        input="".join(f"{sha}\n" for sha in unique_shas).encode("ascii"),
         stdout=subprocess.PIPE,
+        check=True,
     )
-    assert proc.stdin is not None and proc.stdout is not None
+    stream = BytesIO(batch.stdout)
     texts: dict[str, str] = {}
-    completed = False
-    try:
-        proc.stdin.write(payload)
-        proc.stdin.close()
-        for expected_sha in unique_shas:
-            header = proc.stdout.readline()
-            if not header or not header.endswith(b"\n"):
-                raise RuntimeError(f"unexpected git cat-file header for {expected_sha}: {header!r}")
-            parts = header[:-1].split(b" ")
-            if len(parts) != 3 or parts[0] != expected_sha.encode("ascii") or parts[1] != b"blob":
-                raise RuntimeError(f"unexpected git cat-file header for {expected_sha}: {header!r}")
-            size = int(parts[2])
-            if size < 0:
-                raise RuntimeError(f"negative git blob size for {expected_sha}: {size}")
-            body = _read_exact(proc.stdout, size)
-            trailing = _read_exact(proc.stdout, 1)
-            if trailing != b"\n":
-                raise RuntimeError(f"missing trailing LF after git blob {expected_sha}")
-            texts[expected_sha] = body.decode("utf-8")
-        if proc.stdout.read(1):
-            raise RuntimeError("unexpected trailing bytes from git cat-file --batch")
-        completed = True
-    finally:
-        for stream in (proc.stdin, proc.stdout):
-            try:
-                stream.close()
-            except OSError:
-                pass
-        if not completed:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"git cat-file --batch exited with status {rc}")
+    for sha in unique_shas:
+        header = stream.readline()
+        parts = header.removesuffix(b"\n").split(b" ")
+        if not header.endswith(b"\n") or len(parts) != 3 or parts[:2] != [sha.encode("ascii"), b"blob"]:
+            raise RuntimeError(f"unexpected git cat-file header for {sha}: {header!r}")
+        size = int(parts[2])
+        if size < 0:
+            raise RuntimeError(f"negative git blob size for {sha}: {size}")
+        body = stream.read(size)
+        if len(body) != size or stream.read(1) != b"\n":
+            raise RuntimeError(f"incomplete git blob for {sha}")
+        texts[sha] = body.decode("utf-8")
+    if stream.read(1):
+        raise RuntimeError("unexpected trailing bytes from git cat-file --batch")
     return texts
 
 

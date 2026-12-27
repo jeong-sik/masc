@@ -287,7 +287,7 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   assert.equal(get("req-query").value, "A request");
   assert.equal(get("req-note").value, " one  two ");
   assert.equal(get("request-submit").disabled, false);
-  assert.equal(env.document.activeElement, get("request-submit"));
+  assert.equal(env.document.activeElement, get("req-feedback"));
 });
 
 test("a mismatched receipt releases that ID but needs a separate action to send again", async () => {

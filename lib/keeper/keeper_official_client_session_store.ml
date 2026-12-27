@@ -464,9 +464,7 @@ let settlement_opt_to_yojson = function
 let settlement_of_yojson = function
   | `Assoc [ "session_id", `String session_id; "turn_id", `String turn_id ]
   | `Assoc [ "turn_id", `String turn_id; "session_id", `String session_id ] ->
-    let settlement = { session_id; turn_id } in
-    let* () = validate_settlement settlement in
-    Ok settlement
+    Ok { session_id; turn_id }
   | _ -> Error "official-client settlement fields are not exact"
 ;;
 
@@ -550,11 +548,7 @@ let recovery_resolution_record_of_yojson = function
        ; "resolved_by", `String resolved_by ] ->
        let* failure = recovery_failure_of_string failure in
        let* resolution = recovery_resolution_of_yojson resolution_json in
-       let record =
-         { recovery_id; failure; resolution; resolved_by; resolved_at }
-       in
-       let* () = validate_recovery_resolution_record record in
-       Ok record
+       Ok { recovery_id; failure; resolution; resolved_by; resolved_at }
      | _ -> Error "official-client recovery resolution record fields are not exact")
   | _ -> Error "official-client recovery resolution record must be a JSON object"
 ;;
@@ -584,9 +578,7 @@ let transient_release_record_of_yojson = function
      | [ "failure", `String failure; "owner_epoch", `String owner_epoch
        ; "released_at", `Float released_at ] ->
        let* failure = transient_failure_of_string failure in
-       let record = { failure; owner_epoch; released_at } in
-       let* () = validate_transient_release_record record in
-       Ok record
+       Ok { failure; owner_epoch; released_at }
      | _ -> Error "official-client transient release fields are not exact")
   | _ -> Error "official-client transient release must be a JSON object"
 ;;
@@ -702,7 +694,6 @@ let phase_of_yojson = function
          ; required_at
          }
        in
-       let* () = validate_recovery recovery in
        Ok (Recovery_required recovery)
      | [ "kind", `String "settled"; "session_id", `String session_id
        ; "turn_id", `String turn_id ] ->
@@ -1532,7 +1523,6 @@ module For_testing = struct
 end
 
 let transition ~base_path ~keeper_name ~expected next =
-  let* () = validate next in
   with_store_lock ~base_path ~keeper_name (fun directory ->
     let* current =
       load_path (Filename.concat directory filename)
@@ -2090,7 +2080,6 @@ let require_recovery ~base_path ~keeper_name ~expected ~failure ~detail
     ; required_at
     }
   in
-  let* () = validate_recovery recovery in
   transition
     ~base_path
     ~keeper_name

@@ -378,60 +378,6 @@ let test_insert_and_update_reject_expiry_before_reachable_due () =
    | Error err -> fail (store_error_to_string err))
 ;;
 
-let test_reschedule_due_recurring_advances_only_matching_recurring_rows () =
-  with_workspace
-  @@ fun config ->
-  let recurring =
-    make_request ~schedule_id:"loop-1"
-      ~recurrence:(Interval { interval_sec = 60 })
-      ()
-  in
-  let one_shot = make_request ~schedule_id:"once-1" () in
-  ignore (insert_ok config recurring);
-  ignore (insert_ok config one_shot);
-  (match refresh_due config ~now:201.0 with
-   | Ok (_, changed) -> check int "both due" 2 changed
-   | Error err -> fail (store_error_to_string err));
-  (match
-     reschedule_due_recurring config ~now:201.0
-       ~schedule_ids:[ "loop-1"; "once-1"; "missing" ]
-   with
-   | Error err -> fail (store_error_to_string err)
-   | Ok (_, changed) -> check int "one rescheduled" 1 changed);
-  match
-    get_schedule config ~schedule_id:"loop-1",
-    get_schedule config ~schedule_id:"once-1"
-  with
-  | Some loop, Some once ->
-    check_status "loop scheduled" Scheduled loop.status;
-    check (float 0.001) "loop next due" 260.0 loop.due_at;
-    check_status "one-shot left due" Due once.status
-  | _ -> fail "schedules missing"
-;;
-
-let test_reschedule_due_cron_advances_to_next_match () =
-  with_workspace
-  @@ fun config ->
-  let cron =
-    make_request ~schedule_id:"cron-1"
-      ~recurrence:(Cron { expression = "0 9 * * 1-5"; timezone = "UTC" })
-      ()
-  in
-  let cron = { cron with due_at = 32400.0 } in
-  ignore (insert_ok config cron);
-  (match refresh_due config ~now:32401.0 with
-   | Ok (_, changed) -> check int "cron due" 1 changed
-   | Error err -> fail (store_error_to_string err));
-  (match reschedule_due_recurring config ~now:32401.0 ~schedule_ids:[ "cron-1" ] with
-   | Error err -> fail (store_error_to_string err)
-   | Ok (_, changed) -> check int "cron rescheduled" 1 changed);
-  match get_schedule config ~schedule_id:"cron-1" with
-  | Some stored ->
-    check_status "cron scheduled" Scheduled stored.status;
-    check (float 0.001) "cron next due" 118800.0 stored.due_at
-  | None -> fail "cron schedule missing"
-;;
-
 let test_repeated_clock_wakes_once () =
   with_workspace @@ fun config ->
   let schedule_id = "new-york-fold" in
@@ -467,34 +413,17 @@ let test_repeated_clock_wakes_once () =
 let with_missing_region f =
   with_workspace @@ fun config ->
   let stored = insert_ok config (make_request ~schedule_id:"regional" ()) in
-  let interval = insert_ok config
-      (make_request ~schedule_id:"elapsed" ~recurrence:(Interval { interval_sec = 60 }) ()) in
   let state = read_state config in
   let recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "Missing/Zone" } in
   (* Move a previously admitted schedule to a host without its zone file. *)
   write_attempt_fixture config
-    { state with version = state.version + 1; schedules = [ { stored with recurrence }; interval ] };
+    { state with version = state.version + 1; schedules = [ { stored with recurrence } ] };
   ignore (store_ok "mark due" (refresh_due config ~now:201.));
-  f config stored.schedule_id interval.schedule_id
-;;
-
-let test_unavailable_region_does_not_count_as_rescheduled () =
-  with_missing_region @@ fun config regional elapsed ->
-  let advance ids = store_ok "advance after signal"
-      (reschedule_due_recurring config ~now:203. ~schedule_ids:ids) in
-  let _, advanced = advance [ regional ] in
-  check int "a stop is not a new occurrence" 0 advanced;
-  check_status "a stop without any advance is committed" Failed
-    (current_candidate config ~schedule_id:regional).status;
-  let _, advanced = advance [ regional; elapsed ] in
-  check int "the unrelated interval still runs" 1 advanced;
-  let next = current_candidate config ~schedule_id:elapsed in
-  check_status "next occurrence is scheduled" Scheduled next.status;
-  check (float 0.) "next interval keeps the original anchor" 260. next.due_at
+  f config stored.schedule_id
 ;;
 
 let test_accepted_wake_survives_missing_region () =
-  with_missing_region @@ fun config schedule_id _ ->
+  with_missing_region @@ fun config schedule_id ->
   let started = store_ok "start" (start_request config ~now:202. ~schedule_id) in
   let detail = `Assoc [ "delivered", `Bool true ] in
   let accept finished_at = store_ok "accept despite the missing next clock"
@@ -1700,13 +1629,7 @@ let suites =
             test_refresh_due_expires_scheduled_and_due
       ; test_case "insert and update reject expiry before reachable due" `Quick
             test_insert_and_update_reject_expiry_before_reachable_due
-      ; test_case "reschedule due recurring rows" `Quick
-            test_reschedule_due_recurring_advances_only_matching_recurring_rows
-      ; test_case "reschedule due cron rows" `Quick
-            test_reschedule_due_cron_advances_to_next_match
       ; test_case "a repeated wall time has one wake" `Quick test_repeated_clock_wakes_once
-      ; test_case "an unreadable region stops without counting a new occurrence" `Quick
-            test_unavailable_region_does_not_count_as_rescheduled
       ; test_case "a missing region does not overwrite an accepted wake" `Quick
             test_accepted_wake_survives_missing_region
       ; test_case "start and accept persist wake record" `Quick

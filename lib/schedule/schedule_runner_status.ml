@@ -1,7 +1,5 @@
 type tick_counts =
   { due_changed : int
-  ; emitted : int
-  ; rescheduled : int
   ; dispatch_succeeded : int
   ; dispatch_failed : int
   ; dispatch_unsupported : int
@@ -64,8 +62,6 @@ type held_occurrence =
 
 let zero_counts : tick_counts =
   { due_changed = 0
-  ; emitted = 0
-  ; rescheduled = 0
   ; dispatch_succeeded = 0
   ; dispatch_failed = 0
   ; dispatch_unsupported = 0
@@ -81,8 +77,6 @@ let zero_counts : tick_counts =
 
 let add_counts (left : tick_counts) (right : tick_counts) : tick_counts =
   { due_changed = left.due_changed + right.due_changed
-  ; emitted = left.emitted + right.emitted
-  ; rescheduled = left.rescheduled + right.rescheduled
   ; dispatch_succeeded = left.dispatch_succeeded + right.dispatch_succeeded
   ; dispatch_failed = left.dispatch_failed + right.dispatch_failed
   ; dispatch_unsupported = left.dispatch_unsupported + right.dispatch_unsupported
@@ -151,8 +145,6 @@ let tick_counts_of_result
       result.dispatches
   in
   { due_changed = result.due_changed
-  ; emitted = List.length result.emitted
-  ; rescheduled = result.rescheduled
   ; dispatch_succeeded
   ; dispatch_failed
   ; dispatch_unsupported
@@ -254,8 +246,6 @@ let last_success_at snapshot =
 let counts_json (counts : tick_counts) =
     `Assoc
       [ "due_changed", `Int counts.due_changed
-      ; "emitted", `Int counts.emitted
-      ; "rescheduled", `Int counts.rescheduled
       ; "dispatch_succeeded", `Int counts.dispatch_succeeded
       ; "dispatch_failed", `Int counts.dispatch_failed
       ; "dispatch_unsupported", `Int counts.dispatch_unsupported

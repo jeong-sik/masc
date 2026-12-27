@@ -556,13 +556,6 @@ let next_due_after ~now request =
   | Unchanged | Repetition_stopped _ -> None
 ;;
 
-let reschedule_after_due_signal ~now (request : schedule_request) =
-  match request.status with
-  | Due -> reschedule_recurring ~now request
-  | Scheduled | Running | Succeeded | Failed | Cancelled | Expired ->
-    Unchanged
-;;
-
 let wake_settlement_kind_to_string = function
   | Accepted -> "accepted"
   | Schedule_rejected -> "schedule_rejected"

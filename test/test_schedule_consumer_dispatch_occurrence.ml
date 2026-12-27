@@ -287,7 +287,6 @@ let test_interval_retry ~nested () =
   check string "the enclosing post identifies this occurrence" id selection.source.post_id;
   let retry = tick_ok config ~now:202. in
   check int "the current occurrence is never held as a predecessor" 0 (List.length retry.held);
-  check int "no second signal" 0 (List.length retry.emitted);
   check bool "selection survived the retry" true
     (selection = pending_selection_exn ~base_path ~keeper_name);
   let result = match retry.dispatches with [result] -> result | _ -> fail "expected one retry" in
@@ -298,7 +297,7 @@ let test_interval_retry ~nested () =
     check (float 0.001) "next due" 260. advanced.due_at;
     let next = tick_ok config ~now:261. in
     check int "the following occurrence still waits" 1 (List.length next.held);
-    check int "nothing fired past the old source" 0 (List.length next.emitted))
+    check int "nothing fired past the old source" 0 (List.length next.dispatches))
   else
     check bool "a contradictory id must reach the retryable failure path" true
       (result.status = Schedule_runner.Dispatch_failed)

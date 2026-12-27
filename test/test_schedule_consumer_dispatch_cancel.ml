@@ -120,12 +120,7 @@ let test_reused_schedule_id_does_not_match_pruned_terminal_receipt () =
   let base_path = config.Workspace_utils.base_path in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let first = create_named_keeper_wake_schedule config ~schedule_id:"reused-id" ~keeper_name in
-  let first_tick = tick_ok config ~now:201.0 in
-  let first_signal =
-    match first_tick.emitted with
-    | [ signal ] -> signal
-    | signals -> failf "expected one first signal, got %d" (List.length signals)
-  in
+  let first_occurrence = single_occurrence_id (tick_ok config ~now:201.0) in
   let first_selection = pending_selection_exn ~base_path ~keeper_name in
   (match
      Keeper_registry_event_queue.terminalize_pending_turn_completed_result
@@ -164,16 +159,9 @@ let test_reused_schedule_id_does_not_match_pruned_terminal_receipt () =
   in
   check bool "schedule recreation gets a new durable instance" false
     (String.equal first.schedule_instance_id second.schedule_instance_id);
-  let second_tick = tick_ok config ~now:201.0 in
-  let second_signal =
-    match second_tick.emitted with
-    | [ signal ] -> signal
-    | signals -> failf "expected one second signal, got %d" (List.length signals)
-  in
+  let second_occurrence = single_occurrence_id (tick_ok config ~now:201.0) in
   check bool "recreated occurrence has a new identity" false
-    (String.equal
-       (Schedule_occurrence_id.to_string first_signal.occurrence_id)
-       (Schedule_occurrence_id.to_string second_signal.occurrence_id));
+    (String.equal first_occurrence second_occurrence);
   match
     find_wake
       (Schedule_store.read_state config)
@@ -1442,13 +1430,7 @@ let test_shutdown_join_waits_for_inflight_schedule_intake () =
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let request = create_keeper_wake_schedule config in
-  let signal =
-    match Schedule_runner.tick ~pending_settlements:[] config ~now:201.0
-      ~retention_days:Schedule_store.terminal_schedule_retention_days with
-    | Ok { emitted = [ signal ]; _ } -> signal
-    | Ok _ -> fail "expected one durable schedule signal"
-    | Error error -> fail (Schedule_runner.tick_failure_to_string error)
-  in
+  come_due config ~now:201.0;
   let running =
     match
       Schedule_store.start_due_candidate
@@ -1468,7 +1450,7 @@ let test_shutdown_join_waits_for_inflight_schedule_intake () =
          Server_schedule_consumers.consumer.dispatch
            config
            ~now:202.0
-           signal
+           (signal_of_request request)
            running
            ~commit_acceptance:(fun _detail ->
              Eio.Promise.resolve intake_started_u ();

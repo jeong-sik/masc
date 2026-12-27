@@ -2081,35 +2081,6 @@ let with_rescheduling config update =
   result
 ;;
 
-let reschedule_due_recurring config ~now ~schedule_ids =
-  let target_ids = Schedule_id_set.of_list schedule_ids in
-  with_rescheduling config (fun write_state ->
-    let* state = load_for_mutation config in
-    let schedules_rev, advanced, stopped =
-      List.fold_left
-        (fun (schedules, advanced, stopped) (request : schedule_request) ->
-          if not (Schedule_id_set.mem request.schedule_id target_ids)
-          then
-            request :: schedules, advanced, stopped
-          else
-            match Schedule_domain.reschedule_after_due_signal ~now request with
-            | Unchanged -> request :: schedules, advanced, stopped
-            | Rescheduled updated -> updated :: schedules, advanced + 1, stopped
-            | Repetition_stopped (updated, reason) ->
-              updated :: schedules, advanced, (updated.schedule_id, reason) :: stopped)
-        ([], 0, [])
-        state.schedules
-    in
-    if advanced = 0 && List.is_empty stopped then
-      Ok ((state, 0), [])
-    else (
-      let next_state =
-        bump_state state ~schedules:(List.rev schedules_rev) ~wakes:state.wakes
-      in
-      let* () = write_state config next_state in
-      Ok ((next_state, advanced), stopped)))
-;;
-
 let same_occurrence (left : schedule_request) (right : schedule_request) =
   String.equal left.schedule_id right.schedule_id
   && String.equal left.schedule_instance_id right.schedule_instance_id

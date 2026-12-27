@@ -1,22 +1,15 @@
-(** Due scanner, generic wake-signal feed, and optional consumer dispatch for
-    scheduled automation.
+(** Due scanner and consumer dispatch for scheduled automation.
 
-    This module refreshes due schedule state and emits durable generic schedule
-    signals. When a consumer is installed, dispatch remains consumer-opaque and
-    the store records only generic wake evidence. *)
+    This module refreshes due schedule state and hands what is due to a
+    consumer. Dispatch remains consumer-opaque and the store records only
+    generic wake evidence. *)
 
-type signal_kind =
-  | Due_candidate
-
+(** The due occurrence a consumer is given. *)
 type wake_signal =
   { occurrence_id : Schedule_occurrence_id.t
-  ; kind : signal_kind
   ; schedule_instance_id : string
   ; schedule_id : string
-  ; emitted_at : float
   ; due_at : float
-  ; payload_digest : string
-  ; payload : Yojson.Safe.t
   }
 
 (** Why work a target was offered has not begun. *)
@@ -74,18 +67,14 @@ val settlement_error_to_string : settlement_error -> string
 
 type tick_result =
   { due_changed : int
-  ; emitted : wake_signal list
-  ; rescheduled : int
   ; dispatches : dispatch_result list
   ; held : held list
       (** Due candidates the consumer held back this tick ([defer_wake]):
-          no signal was appended and nothing was dispatched, so they are not
-          dispatch results. A held occurrence keeps its identity from tick to
+          nothing was dispatched, so they are not dispatch results. A held occurrence keeps its identity from tick to
           tick for as long as it is held (#37912). *)
   ; held_at : float
       (** When this tick decided [held]: the clock right after it asked every
-          due candidate whether to hold, before it emitted or dispatched
-          anything. Dispatch can take seconds, so this is earlier than the
+          due candidate whether to hold, before it dispatched anything. Dispatch can take seconds, so this is earlier than the
           tick's finish (#38411). *)
   ; pending_settlements : pending_settlement list
   ; settlement_errors : settlement_error list
@@ -150,10 +139,10 @@ type consumer =
           already happened. Giving one [occurrence_id] again must not start it
           again. Every other answer is a pure judgment.
           Self-clock: [Some Previous_occurrence_unconsumed] leaves this due schedule unfired this tick — no
-          signal, no dispatch, no advance — because its target still holds the
+          dispatch, no advance — because its target still holds the
           previous, unconsumed occurrence. The current [occurrence_id] is a
           retry, not a new wake, and must remain eligible for reconciliation.
-          Emission then tracks consumption
+          Dispatch then tracks consumption
           rather than wall-clock, bounding a slow keeper to one pending
           occurrence per instance (#36213). *)
   ; may_have_begun : Workspace_utils.config -> Schedule_domain.schedule_request -> bool
@@ -165,7 +154,6 @@ type consumer =
 
 type runner_error =
   | Service_error of Schedule_service.service_error
-  | Signal_store_error of string
   | Tick_raised of string
 
 type tick_failure =
@@ -177,15 +165,7 @@ type tick_failure =
 val runner_error_to_string : runner_error -> string
 val tick_failure_to_string : tick_failure -> string
 
-val signal_kind_to_string : signal_kind -> string
 val dispatch_status_to_string : dispatch_status -> string
-
-val signals_dir : Workspace_utils.config -> string
-
-val signal_store : Workspace_utils.config -> Dated_jsonl.t
-(** The wake signal store under {!signals_dir}. *)
-
-val wake_signal_of_yojson : Yojson.Safe.t -> (wake_signal, string) result
 
 val occurrence_id : Schedule_domain.schedule_request -> Schedule_occurrence_id.t
 (** The occurrence the row stands at: its due time and payload as they are now.
@@ -205,16 +185,15 @@ val newly_held : previous:held list -> held list -> held list
     every tick that re-observes it (#37912). *)
 
 val tick :
-  ?consumer:consumer ->
+  consumer:consumer ->
   ?clock:(unit -> float) ->
   Workspace_utils.config ->
   pending_settlements:pending_settlement list ->
   now:float ->
   retention_days:int ->
   (tick_result, tick_failure) result
-(** Refresh due state and append at-most-once generic wake signals for newly
-    observable due work. A durable consumer acceptance completes that wake
-    occurrence immediately. Consumer payload rejection is terminal. A retryable
+(** Refresh due state and dispatch what is due to [consumer]. A durable
+    consumer acceptance completes that wake occurrence immediately. Consumer payload rejection is terminal. A retryable
     dispatch failure finishes only its current wake attempt and leaves the
     schedule [Due] for the next tick.
 
@@ -242,6 +221,3 @@ val tick :
 
     [retention_days] goes straight to {!Schedule_store.refresh_due}: how long a
     finished schedule stays in the ledger. *)
-
-val schedules_dirname : string
-(** The directory schedules sit in below [<base>/.masc]. *)

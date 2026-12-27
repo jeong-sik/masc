@@ -357,10 +357,33 @@ let find_wake
 ;;
 
 let single_occurrence_id (result : Schedule_runner.tick_result) =
-  match result.emitted with
-  | [ signal ] -> Schedule_occurrence_id.to_string signal.occurrence_id
-  | signals ->
-    failf "expected one emitted schedule occurrence, got %d" (List.length signals)
+  match result.dispatches with
+  | [ dispatch ] -> Schedule_occurrence_id.to_string dispatch.occurrence_id
+  | dispatches ->
+    failf "expected one dispatched schedule occurrence, got %d" (List.length dispatches)
+;;
+
+(* What the runner gives a consumer for [request], for a case that calls the
+   consumer itself. *)
+let signal_of_request (request : Schedule_domain.schedule_request)
+  : Schedule_runner.wake_signal
+  =
+  { occurrence_id = Schedule_runner.occurrence_id request
+  ; schedule_instance_id = request.schedule_instance_id
+  ; schedule_id = request.schedule_id
+  ; due_at = request.due_at
+  }
+;;
+
+(* Brings the one stored schedule due without dispatching it. *)
+let come_due config ~now =
+  match
+    Schedule_store.refresh_due config ~now
+      ~retention_days:Schedule_store.terminal_schedule_retention_days
+  with
+  | Ok (_, 1) -> ()
+  | Ok (_, changed) -> failf "expected one schedule to come due, got %d" changed
+  | Error error -> fail (Schedule_store.store_error_to_string error)
 ;;
 
 let pending_selection_exn ~base_path ~keeper_name =

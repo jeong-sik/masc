@@ -292,8 +292,6 @@ let test_mutations_refuse_stale_mirror () =
             ~author_id:"operator" ~author_kind:Human_operator ~body:"must not append"
             ~now:201.0 |> Result.map ignore)
       ; "due tick", (fun () -> refresh_due config ~now:201.0 |> Result.map ignore)
-      ; "reschedule", (fun () -> reschedule_due_recurring config ~now:201.0
-            ~schedule_ids:[request.schedule_id] |> Result.map ignore)
       ; "retire consumer", (fun () -> cancel_matching config ~should_cancel:(fun _ -> true))
       ; "startup recovery", (fun () -> recover_running_on_startup config ~now:201.0
             |> Result.map ignore)

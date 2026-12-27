@@ -1,3 +1,3 @@
 ### Added
 
-- Let a station editor consult tomorrow's programme plan and see missing briefs and current music assignments across channels, even after a notice has been received.
+- Add OCaml store queries for tomorrow's programme plan and an editor's unfinished assignments across channels. These queries preserve the work after a notification is received.

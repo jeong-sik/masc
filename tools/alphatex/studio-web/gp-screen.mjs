@@ -18,20 +18,29 @@ export function screenTracks(order, current, { parts, chosen }) {
 
 const identities = tree => tree.order.map(id => tree.parts.get(id))
 
-// Do not let a global TAB profile remove the piano or percussion part.
-// Only the display copy changes. The editor still writes to the original
-// part index even when there are hidden parts in front of it.
+// alphaTab filters the staff's own notation flags by the chosen profile.
+// A profile can be offered for the ensemble even when it skips one staff.
+export function showsStaff(staff, profile) {
+  if (profile === 'score') return staff.showStandardNotation
+  const tab = staff.isStringed && !staff.isPercussion && staff.showTablature
+  if (profile === 'tab') return tab
+  if (profile === 'score-tab') return tab || staff.showStandardNotation || staff.showNumbered || staff.showSlash
+  throw new Error('악보에 표시할 표기를 선택하세요.')
+}
+
 export function screenView(engine, current, index, profile, options) {
   const tracks = screenTracks(identities(current.tree), index, options)
   const horizontal = options.flow === 'row'
   let score = current.score
-  const mixed = profile === 'tab' && tracks.some(i => score.tracks[i].staves.some(s =>
-    s.isPercussion || !s.isStringed || !s.showTablature))
+  const mixed = tracks.some(i => score.tracks[i].staves.some(staff => !showsStaff(staff, profile)))
   if (mixed) {
+    // Keep the source flags and track indices, including hidden tracks.
+    // A staff that would disappear gets standard notation on the display copy.
     const converter = engine.model.JsonConverter
     score = converter.jsObjectToScore(converter.scoreToJsObject(score), new engine.Settings())
     for (const i of tracks) for (const staff of score.tracks[i].staves) {
-      staff.showTablature = staff.isStringed && !staff.isPercussion && staff.showTablature
+      if (profile === 'score-tab' && showsStaff(staff, profile)) continue
+      staff.showTablature = profile === 'tab' && showsStaff(staff, profile)
       staff.showStandardNotation = !staff.showTablature
       staff.showNumbered = staff.showSlash = false
     }

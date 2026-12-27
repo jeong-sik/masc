@@ -16,10 +16,11 @@ const open = () => openGpArchive(source, { engine, zip })
 const options = { follow: true, layout: 'auto', flow: 'page', zoom: 100, numbers: true,
   parts: 'picked', tabRhythm: 'Automatic' }
 
-function rendered(view) {
+function rendered(view, profile = 'tab') {
   const settings = new engine.Settings()
   Object.assign(settings.core, { engine: 'svg', useWorkers: false, includeNoteBounds: true, enableLazyLoading: false })
-  settings.display.staveProfile = engine.StaveProfile.Tab
+  const { Score, ScoreTab, Tab } = engine.StaveProfile
+  settings.display.staveProfile = { score: Score, 'score-tab': ScoreTab, tab: Tab }[profile]
   view.configure(settings)
   const renderer = new engine.rendering.ScoreRenderer(settings)
   renderer.width = 900
@@ -30,6 +31,74 @@ function rendered(view) {
     return { beats, rows, settings }
   } finally { renderer.destroy() }
 }
+
+const tabOnly = { showTablature: true, showStandardNotation: false }
+
+function tabEnsemble(indices = [0]) {
+  const { score } = open().current
+  for (const i of indices) Object.assign(score.tracks[i].staves[0], tabOnly)
+  return openGpArchive(new engine.exporter.Gp7Exporter().export(score), { engine, zip })
+}
+
+it('keeps a TAB-only guitar and piano selectable through profile changes without saving the screen notation', () => {
+  const archive = tabEnsemble(), snapshot = archive.current
+  const { score, tree } = snapshot, before = snapshot.bytes.slice()
+  const { ui } = shell(document.createElement('div'))
+  const shown = [0, 2], chosen = new Set(shown.map(i => tree.parts.get(tree.order[i])))
+  expect(score.tracks[0].staves[0]).toMatchObject(tabOnly)
+  const pos = { track: 0, staff: 0, bar: 1, beat: 0, note: 0, voice: 0, anchor: 0 }
+  for (const profile of ['score', 'score-tab', 'tab']) {
+    ui.profile.value = profile
+    const cursor = locate(ui, score, pos, () => shown)
+    expect(cursor).toEqual(pos)
+    expect(ui.profile.value).toBe(profile)
+    const view = screenView(engine, snapshot, cursor.track, profile, { ...options, chosen })
+    const { rows, beats } = rendered(view, profile)
+    const bars = new Map(rows.map((row, i) => [i, row.visualBounds]))
+    expect(new Set(beats.map(b => b.beat.voice.bar.staff.track.index))).toEqual(new Set(shown))
+    for (const track of shown) {
+      const beat = beats.find(b => b.beat.voice.bar.staff.track.index === track &&
+        b.beat.voice.bar.index === cursor.bar && b.notes?.length)
+      const head = beat.notes[0].noteHeadBounds
+      const hit = findSymbol(beats, bars, head.x + head.w / 2, head.y + head.h / 2, profile, cursor.voice)
+      expect(hit).toMatchObject({ track, staff: 0, bar: cursor.bar, beat: 0, note: 0 })
+      if (track === 0 && profile !== 'score') expect(hit.inputString).toBe(2)
+      else expect(hit.inputString).toBeUndefined()
+      expect(locate(ui, score, { ...cursor, ...hit }, () => view.tracks)).toEqual({ ...pos, track })
+      expect(ui.profile.value).toBe(profile)
+    }
+    expect(score.tracks[0].staves[0]).toMatchObject(tabOnly)
+  }
+  expect(archive.current).toBe(snapshot)
+  expect(archive.dirty).toBe(false)
+  expect(archive.canUndo).toBe(false)
+  expect(snapshot.bytes).toEqual(before)
+  archive.edit(removeTrack({ track: 1 }))
+  const reopened = openGpArchive(archive.current.bytes, { engine, zip })
+  expect(reopened.current.score.tracks[0].staves[0]).toMatchObject(tabOnly)
+})
+
+it('keeps the guitar TAB when a piano with a saved TAB flag needs standard notation', () => {
+  const { current } = tabEnsemble([0, 2])
+  const piano = current.score.tracks[2].staves[0]
+  expect(piano).toMatchObject({ ...tabOnly, isStringed: false })
+  const view = screenView(engine, current, 2, 'score-tab', { ...options, parts: 'all' })
+  const { beats } = rendered(view, 'score-tab')
+  expect(beats.some(b => b.beat.voice.bar.staff.track.index === 2 && b.notes?.length)).toBe(true)
+  expect(view.score.tracks[0].staves[0]).toMatchObject(tabOnly)
+  expect(piano).toMatchObject(tabOnly)
+})
+
+it('rejects a profile when none of the visible staves support it', () => {
+  const { score } = tabEnsemble().current
+  const { ui } = shell(document.createElement('div'))
+  for (const [track, profile] of [[0, 'score'], [2, 'tab']]) {
+    ui.profile.value = profile
+    expect(locate(ui, score, { track }).track).toBe(track)
+    expect(ui.profile.querySelector('[value="' + profile + '"]').disabled).toBe(true)
+    expect(ui.profile.value).toBe('score-tab')
+  }
+})
 
 it('finds the original piano note and a TAB string on a mixed score at two zoom levels', () => {
   const { current } = open()

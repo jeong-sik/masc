@@ -1,0 +1,50 @@
+# A change of something that exists begins with that thing
+
+People know the screen that they use. They see at once when whoever drew the new one never saw it, and then they take
+none of the drafts. So the first draft shows the thing as it is, and the others are edits of it.
+
+## Where to get it
+
+| What there is | What to do |
+|---|---|
+| A screen that runs, here or at an address | Take it as it stands: see below |
+| A page as a file | `design_import` with `"from": "page"`. Its styles have to stand in it |
+| A repository | Style sheets, tokens and themes give a foundation: `from` is `css`, `tokens`, `tailwind` or `design.md`. How its parts lie on a screen only the screen shows: find out where it runs |
+| A screenshot | Draw after it, and say so in `note` and to the person. Ask for the address or the file all the same |
+| None of these | Say so before you draw, and say what you need: an address, a sign-in, a file or a screenshot. Draw unseen only if the person wants that |
+
+## Take a screen that runs
+
+1. Open it in a browser space of your own: `masc_browser_act` with `open_space` and `open_tab`. A sign-in or a captcha is a
+   step for the person: `hand_off`, and `take_over` once they say that they are done. Never ask for a password.
+2. `masc_browser_interact` with `set_viewport`, 1440 by 900 or 390 by 844. Bring the screen to the state that is to
+   change, such as the open menu or the full list, and wait until nothing on it loads or moves.
+3. Look at it: `masc_browser_read` with `mode` `screenshot`. If it shows real people, their names, messages or numbers,
+   do not take it. Have it shown with test data first.
+4. Read `scripts/take-page.js` of this skill, and send all of it as the `source` of one step, word for word:
+   `"action": "workflow", "maxChars": 1, "steps": [{"method": "evaluate", "source": "..."}]`, with `clientId`, `tabId` and
+   `expectedUrl`. It saves the page as it stands now, with its styles, its pictures and what is typed into its fields.
+   It sends nothing anywhere, and leaves out what stands in fields for passwords. Read `about`: it names what is missing.
+5. `masc_browser_read` with `mode` `downloads`. The row of `page-1440.html` has a `sha256` under `artifact`. If it is still
+   `pending`, read once more.
+6. `keeper_artifact_transfer` twice: `materialize` with that `artifact` and a `path`, then `to_storage` with that `path` and
+   the `storage` that Design Studio reads. `storage_list` names those that you have.
+7. `design_import` with `"from": "page"` and the name of the file as `file`.
+
+## When something is in the way
+
+| What happens | What to do |
+|---|---|
+| The file has more than 1,048,576 `bytes` | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
+| `This installation has no shared folder` | The operator names one with `--folder` and gives you the same folder as a storage. Tell them. A page of a few hundred lines goes as `text`; for a larger one draw after the screenshot, and say so |
+| A part is missing or grey, and it matters | `about` says why: another origin, a shadow root, too large. A list that was scrolled begins at its top again. Draw that part after the screenshot |
+| Letters look different | Font files stay behind. Name the family in the foundation, or the nearest one that you have |
+| At the other width it looks wrong | A script lays it out for one width. Take it at each width, as a design of its own |
+
+## Then
+
+- Hold the picture of the import against the screenshot before you change anything. What differs there is not the
+  person's screen, and you would be asked about it.
+- Go on with `design_edit`. What nobody asked you to change stays as it is.
+- Put the first draft beside the new ones in `design_show`, so that the person sees what they would give up. Say in your
+  message which one is the screen of today.

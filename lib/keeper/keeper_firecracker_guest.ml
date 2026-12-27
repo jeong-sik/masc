@@ -25,6 +25,7 @@ type t =
   ; generation : string
   ; host_socket : string
   ; owner_pid : int
+  ; owner_alive : bool
   ; image : string
   ; revision : string
   ; memory_bytes : int
@@ -67,6 +68,9 @@ let decode ~base_path value =
   let* row = fields "row" value in
   let* name = string row "id" in
   let* generation = string row "generation" in
+  let* owner_alive = match List.assoc_opt "owner_alive" row with
+    | Some (`Bool value) -> Ok value
+    | Some _ | None -> invalid "owner liveness" in
   let* host_socket = string row "vsock" in
   let* () =
     if Filename.is_relative host_socket then invalid "vsock path" else Ok () in
@@ -101,7 +105,7 @@ let decode ~base_path value =
   if not (String.equal expected_name name
           && List.for_all matches (labels ~base_path ~keeper_name ~network_mode))
   then invalid "workspace, name or ownership"
-  else Ok { name; keeper_name; network_mode; generation; host_socket; owner_pid;
+  else Ok { name; keeper_name; network_mode; generation; host_socket; owner_pid; owner_alive;
             image; revision; memory_bytes; cpus; state }
 ;;
 
@@ -125,9 +129,9 @@ let failed status =
   Error ("Firecracker launcher " ^ Process_exit_text.short status)
 ;;
 
-let list ~base_path ~timeout_sec =
+let inventory ~base_path ~timeout_sec filter =
   let open Result.Syntax in
-  let* status, stdout = read ~timeout_sec ([command; "list"] @ workspace_args base_path) in
+  let* status, stdout = read ~timeout_sec ([command; "list"] @ workspace_args base_path @ filter) in
   match status with
   | Unix.WEXITED 0 ->
     let* entries = rows stdout in
@@ -141,23 +145,22 @@ let list ~base_path ~timeout_sec =
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failed status
 ;;
 
-let inspect ~base_path ~timeout_sec ~name =
+let list ~base_path ~timeout_sec = inventory ~base_path ~timeout_sec []
+
+let current ~base_path ~timeout_sec ~keeper_name =
   let open Result.Syntax in
-  let* status, stdout =
-    read ~timeout_sec ([command; "inspect"] @ workspace_args base_path @ [name]) in
-  match status with
-  | Unix.WEXITED 0 ->
-    let* entries = rows stdout in
-    (match entries with
-     | [entry] ->
-       let* guest = decode ~base_path entry in
-       if guest.name = name then Ok (Some guest) else invalid "inspect name"
-     | [] | _ :: _ :: _ -> invalid "inspect row count")
-  | Unix.WEXITED 1 ->
-    (* A failed process spawn must never serve as proof of absence. *)
-    let* guests = list ~base_path ~timeout_sec in
-    Ok (List.find_opt (fun guest -> String.equal guest.name name) guests)
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failed status
+  let* guests = inventory ~base_path ~timeout_sec ["--keeper"; keeper_name] in
+  match guests with
+  | [] -> Ok None
+  | [guest] when guest.keeper_name = keeper_name -> Ok (Some guest)
+  | [_] | _ :: _ :: _ -> invalid "Keeper inventory"
+
+let inspect ~base_path ~timeout_sec ~keeper_name ~name =
+  let open Result.Syntax in
+  let* observed = current ~base_path ~timeout_sec ~keeper_name in
+  match observed with
+  | Some guest when guest.name = name -> Ok observed
+  | Some _ | None -> Ok None
 ;;
 
 (* A controller mutation cannot be replayed through a fallback spawn. The
@@ -214,8 +217,8 @@ let delete ~timeout_sec ~base_path guest =
   let open Result.Syntax in
   let* _ = invoke ~timeout_sec ~stdin_content:""
       (["delete"; "--force"] @ workspace_args base_path
-       @ ["--owner-pid"; string_of_int (Unix.getpid ()); "--generation"; guest.generation; guest.name]) in
-  let* remaining = inspect ~timeout_sec ~base_path ~name:guest.name in
+       @ ["--keeper"; guest.keeper_name; "--owner-pid"; string_of_int (Unix.getpid ()); "--generation"; guest.generation; guest.name]) in
+  let* remaining = current ~timeout_sec ~base_path ~keeper_name:guest.keeper_name in
   match remaining with
   | None -> Ok ()
   | Some _ -> Error "Firecracker guest still present after removal"

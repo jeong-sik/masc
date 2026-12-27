@@ -91,7 +91,7 @@ let request (t : t) ~image ~(size : Size.t) ~container_name ~dns ~config_dir
 
 let check_guest ~container_name ~keeper_name ~image ~(size : Size.t) ~revision
     ~network_mode (guest : Guest.t) =
-  if guest.state = Guest.Running && guest.owner_pid = Unix.getpid ()
+  if guest.state = Guest.Running && guest.owner_alive && guest.owner_pid = Unix.getpid ()
      && guest.name = container_name && guest.keeper_name = keeper_name
      && guest.network_mode = network_mode && guest.image = image
      && guest.cpus = Size.cpus_count size.cpus
@@ -197,19 +197,23 @@ let resume ~timeout_sec (t : t) ~container_name =
   let restart launch =
     set_state t Not_started;
     start ~launch ~timeout_sec t in
-  let* observed = Guest.inspect ~base_path ~timeout_sec ~name:container_name
+  let* observed = Guest.current ~base_path ~timeout_sec ~keeper_name
     |> Result.map_error (fun detail -> Guest_state_unreadable detail) in
-  match observed with
-  | None | Some {state=Guest.Stopped; _} -> restart Guest.Reconcile
-  | Some ({state=Guest.Running; _} as guest) ->
-    match lookup ~base_path ~keeper_name with
-    | Some bound when bound.guest = guest && bound_to_turn t bound ->
-      (match probe ~timeout_sec t guest with
-       | Agent.Agent_answered -> Ok container_name
-       | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-       | Agent.Agent_unusable _ -> restart (Guest.Replace guest))
-    | Some _ | None ->
-      Error (Guest_ownership_unverified "Firecracker guest binding changed during this turn")
+  let stale = Error (Guest_ownership_unverified "Firecracker guest binding changed during this turn") in
+  match lookup ~base_path ~keeper_name with
+  | None -> stale
+  | Some bound when not (bound_to_turn t bound) -> stale
+  | Some bound ->
+    match observed with
+    | None -> restart Guest.Reconcile
+    | Some guest when guest.generation <> bound.guest.generation -> stale
+    | Some {state=Guest.Stopped; _} -> restart Guest.Reconcile
+    | Some ({state=Guest.Running; _} as guest) ->
+      if guest <> bound.guest then stale
+      else match probe ~timeout_sec t guest with
+        | Agent.Agent_answered -> Ok container_name
+        | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
+        | Agent.Agent_unusable _ -> restart (Guest.Replace guest)
 ;;
 
 (* Readers never boot. A stale route cannot use its old credential redaction
@@ -218,7 +222,7 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
     ~timeout_sec ~uid ~gid =
   let base_path = config.base_path in
   with_microvm_lifecycle_lock ~keeper_name ~operation:"firecracker_attach" (fun () ->
-    let* observed = Guest.inspect ~base_path ~timeout_sec ~name:container_name in
+    let* observed = Guest.inspect ~base_path ~timeout_sec ~keeper_name ~name:container_name in
     match observed, lookup ~base_path ~keeper_name with
     | None, _ | Some {state=Guest.Stopped; _}, _ ->
       forget ~base_path ~container_name;
@@ -242,9 +246,9 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
 ;;
 
 let stop ~base_path ~keeper_name ~timeout_sec =
-  let* guests = Guest.list ~base_path ~timeout_sec in
+  let* current = Guest.current ~base_path ~timeout_sec ~keeper_name in
   let* () =
-    match List.find_opt (fun (guest : Guest.t) -> guest.keeper_name = keeper_name) guests with
+    match current with
     | None -> Ok ()
     | Some guest ->
       let* () = Guest.delete ~base_path ~timeout_sec guest in
@@ -256,9 +260,9 @@ let stop ~base_path ~keeper_name ~timeout_sec =
   Ok ()
 ;;
 
-let sweep ~base_path ~timeout_sec ~is_pid_alive : Microvm.sweep_outcome =
+let sweep ~base_path ~timeout_sec : Microvm.sweep_outcome =
   let remove outcome (guest : Guest.t) =
-    if is_pid_alive guest.owner_pid then outcome
+    if guest.owner_alive then outcome
     else
       match Guest.delete ~base_path ~timeout_sec guest with
       | Ok () ->

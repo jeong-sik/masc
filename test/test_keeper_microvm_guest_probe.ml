@@ -272,6 +272,32 @@ let empty_listing = function
   | Backend.Nerdctl_kata -> ""
 ;;
 
+let running_listing ~base_path = function
+  | Backend.Firecracker ->
+    let keeper = "probe-reason-firecracker" in
+    let name = Turn.For_testing_microvm.microvm_container_name
+        ~config:(Workspace.default_config base_path) ~keeper_name:keeper
+        ~network_mode:Profile.Network_none in
+    let labels = `Assoc
+      [ "masc.mcp.base_path_hash", `String (Runtime.base_path_hash base_path)
+      ; "masc.mcp.component", `String "keeper-sandbox"
+      ; "masc.mcp.kind", `String "keeper-vm"
+      ; "masc.mcp.network", `String "none"
+      ; "masc.mcp.keeper", `String keeper
+      ; "masc.mcp.owner_pid", `String "1"
+      ; "masc.mcp.microvm_backend", `String "firecracker" ] in
+    Yojson.Safe.to_string (`List [`Assoc
+      [ "id", `String name; "generation", `String "first"; "owner_alive", `Bool true
+      ; "vsock", `String "/fixture/guest.sock"
+      ; "status", `Assoc ["state", `String "running"]
+      ; "configuration", `Assoc
+          [ "labels", labels; "image", `Assoc ["reference", `String "fixture:base"]
+          ; "identity_revision", `String "fixture"
+          ; "resources", `Assoc ["cpus", `Int 1; "memoryInBytes", `Int 536870912] ] ] ])
+  | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata) as backend ->
+    empty_listing backend
+;;
+
 (* This test binary's source identity: the server under test runs only a
    shim that declares it (RFC host-and-shim-share-one-build-identity). *)
 let this_source_declaration =
@@ -369,7 +395,7 @@ esac
       (Filename.quote listed_file)
       (Filename.quote (empty_listing backend))
       (Filename.quote (running_inspect backend))
-      (Filename.quote (empty_listing backend))
+      (Filename.quote (running_listing ~base_path:base backend))
       (Filename.quote listed_file));
   Unix.chmod cli 0o755;
   let previous_path = Sys.getenv "PATH" in

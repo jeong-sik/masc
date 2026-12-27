@@ -155,7 +155,7 @@ let sweep_abandoned_microvm_guests
     let other =
       if command_available Keeper_firecracker_guest.command then
         (Keeper_microvm_backend.Firecracker,
-         Keeper_turn_sandbox_runtime_firecracker.sweep ~base_path ~timeout_sec ~is_pid_alive)
+         Keeper_turn_sandbox_runtime_firecracker.sweep ~base_path ~timeout_sec)
         :: other
       else other in
     if not (command_available (Keeper_microvm_backend.cli_name backend)) then other, []

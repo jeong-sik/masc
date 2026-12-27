@@ -274,7 +274,7 @@ let microvm_guest_absence_reason ?timeout_sec ~(config : Workspace.config)
         | Keeper_microvm_backend.Firecracker ->
           let timeout_sec = Option.value timeout_sec
               ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
-          (match Keeper_firecracker_guest.inspect ~base_path:config.base_path
+          (match Keeper_firecracker_guest.inspect ~base_path:config.base_path ~keeper_name:meta.name
                    ~timeout_sec ~name:container_name with
            | Ok (Some {state=Stopped; _} | None) -> true
            | Ok (Some {state=Running; _}) | Error _ -> false)

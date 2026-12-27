@@ -1,8 +1,8 @@
 // All requests in this round stay in the gallery's isolated browser context.
 // Observation events travel through the same stream as the dashboard.
 import assert from 'node:assert/strict'
-import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
-import { waitForColours } from './theme-inspection.mjs'
+import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
+import { checkButton, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 
 const address = {
@@ -92,6 +92,18 @@ async function reachable(button) {
   }), 'Moving on must be possible without scrolling past the question')
 }
 
+async function checkSystemChange(page, step, picked) {
+  const backgrounds = new Set()
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme })
+    await page.locator(`html[data-theme-preset="${colorScheme}"]`).waitFor()
+    await checkButton(step)
+    assert.equal(await picked.getAttribute('aria-pressed'), 'true', 'Changing the system theme lost the selected answer')
+    backgrounds.add(await step.evaluate(el => getComputedStyle(el).backgroundColor))
+  }
+  assert.equal(backgrounds.size, 2, 'The current question follows the system theme without reopening')
+}
+
 export async function checkStudy({ page, mobile, choose, capture, notify }) {
   const size = mobile ? 'phone' : 'desktop'
   const at = Math.floor(Date.now() / 1000)
@@ -141,7 +153,9 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await reachable(start)
     await capture(page, size + '-study-invite')
     if (mobile) await page.setViewportSize(viewport)
-    for (const theme of ['dark', ...PICTURE_THEMES, 'palette']) {
+    // Fill the first answer on the default theme and resume it from every other preset.
+    const presets = ['dark', ...THEME_PRESETS.filter(id => id !== 'dark')]
+    for (const theme of [...presets, 'palette']) {
       const palette = theme === 'palette' ? await useGalleryPalette(page) : null
       if (!palette && theme !== 'dark') await choose(theme)
       await openRound()
@@ -183,8 +197,10 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
       assert.equal(await picked.getAttribute('aria-pressed'), 'true')
       await fits(panel)
       const step = panel.getByRole('radio', { checked: true })
-      await waitForColours(step)
-      if (palette) {
+      await checkButton(step)
+      if (theme === 'system') {
+        await checkSystemChange(page, step, picked)
+      } else if (palette) {
         const colours = await step.evaluate(el => {
           const css = getComputedStyle(el)
           const context = document.createElement('canvas').getContext('2d')
@@ -192,6 +208,10 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
           return [css.getPropertyValue('--brass-1').trim(), css.getPropertyValue('--cta-bg').trim(), context.fillStyle]
         })
         assert.deepEqual(colours, [palette.accent, palette.action, palette.action])
+      } else {
+        const root = page.locator('html')
+        assert.equal(await root.getAttribute('data-theme-preset'), theme)
+        assert.equal(await root.getAttribute('data-dashboard-look'), isPictureTheme(theme) ? theme : null)
       }
       await capture(page, size + '-study-' + theme)
       if (!palette) {
@@ -241,7 +261,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     assert.equal(page.url(), location)
     assert.equal(await filter.inputValue(), 'dawn')
     assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
-    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id })
+    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
   } finally {
     await page.unroute(onAsk)
     await page.unroute(onAnswer)

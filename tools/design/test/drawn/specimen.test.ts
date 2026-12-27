@@ -31,11 +31,17 @@ test('a specimen breaks no rule of the house and no promise of its foundation, a
   const browser = await startBrowser(program!)
   try {
     const hand = openHand(browser, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) }), found: string[] = [], told: string[] = []
-    for (const one of [...readdirSync(FOLDER).map(file => decided(readFileSync(new URL(file, FOLDER), 'utf8'))), kiln, crowded]) {
+    const foundations = readdirSync(FOLDER).map(file => decided(readFileSync(new URL(file, FOLDER), 'utf8')))
+    const cases = [...foundations, kiln, crowded].map(one => ({ one, lang: 'en' }))
+    // Long Korean reasons wrap under both English and Korean facet headings.
+    const clock = foundations.find(one => one.read.name === 'week-clock')
+    assert.ok(clock)
+    cases.push({ one: clock, lang: 'ko' })
+    for (const { one, lang } of cases) {
       const isDark = one.values.values().some(v => v.dark), frames = FRAMES.filter(f => isDark || !f.dark)
-      const made = await hand.make({ ...pageFor({ html: '' }, one, 'en'), lang: 'en', foundation: one, parts: [], assets: new Map(), frames })
+      const made = await hand.make({ ...pageFor({ html: '' }, one, lang), lang, foundation: one, parts: [], assets: new Map(), frames })
       const broken = made.bounds.flatMap(b => { const verdict = verdictOf(b, b.readings.filter(r => r.meant === undefined)); return verdict.kind === 'broken' ? verdict.by.map(r => r.say) : [] })
-      found.push(...[...lackingIn(made), ...broken].map(say => `${one.read.name}: ${say}`))
+      found.push(...[...lackingIn(made), ...broken].map(say => `${one.read.name} (${lang}): ${say}`))
       if (one === crowded) told.push(...made.crowded)
     }
     assert.deepEqual(found, [])

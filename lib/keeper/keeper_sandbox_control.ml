@@ -1259,14 +1259,11 @@ let live_status_json ?(include_preflight = true)
          | Remote_ssh -> "remote_ssh_container_listing_failed")
     | None ->
       let volume_waits =
-        match meta.sandbox_profile, meta.microvm_backend, containers with
-        | Micro_vm, Some Keeper_microvm_backend.Apple_container, [] ->
-          Keeper_microvm_volume_asking.waiting ~base_path:config.base_path ~keeper_name:meta.name
-        | ( (Micro_vm | Docker | Remote_ssh)
-          , ( Some
-                Keeper_microvm_backend.(Apple_container | Microsandbox | Nerdctl_kata)
-            | None )
-          , _ ) -> None
+        if List.is_empty containers
+           && Keeper_microvm_volume_asking.applies_to
+                ~profile:meta.sandbox_profile ~backend:meta.microvm_backend
+        then Keeper_microvm_volume_asking.waiting ~base_path:config.base_path ~keeper_name:meta.name
+        else None
       in
       (match volume_waits with
        | Some _ as reason -> reason

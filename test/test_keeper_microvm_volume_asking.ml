@@ -8,6 +8,20 @@ module Microvm = Masc.Keeper_sandbox_microvm
 module Record = Masc.Keeper_microvm_volume_record
 module Store = Masc.Keeper_ask_store
 
+let test_only_apple_guests_use_the_record () =
+  let module Backend = Masc.Keeper_microvm_backend in
+  let choices = None :: List.map Option.some Backend.all in
+  let runtime = Alcotest.testable
+      (fun fmt value -> Format.pp_print_string fmt (Backend.to_string value)) ( = ) in
+  let check name profile expected =
+    let accepted = List.filter (fun backend -> Asking.applies_to ~profile ~backend) choices in
+    Alcotest.(check (list (option runtime))) name expected accepted
+  in
+  check "Apple guests only" Micro_vm [ Some Backend.Apple_container ];
+  check "Docker ignores a leftover backend" Docker [];
+  check "SSH ignores a leftover backend" Remote_ssh []
+;;
+
 let keeper_name = "alice"
 let created_at = "2026-12-01T00:00:00Z"
 let earlier = "2026-11-01T00:00:00Z"
@@ -872,7 +886,9 @@ let test_staying_and_having_nothing_to_choose () =
 let () =
   Alcotest.run "keeper_microvm_volume_asking"
     [ ( "boot"
-      , [ Alcotest.test_case "nothing is asked when it is clear" `Quick
+      , [ Alcotest.test_case "only Apple guests use the record" `Quick
+            test_only_apple_guests_use_the_record
+        ; Alcotest.test_case "nothing is asked when it is clear" `Quick
             test_nothing_is_asked_when_it_is_clear
         ; Alcotest.test_case "starting empty" `Quick test_starting_empty
         ; Alcotest.test_case "staying holds until another workspace comes" `Quick

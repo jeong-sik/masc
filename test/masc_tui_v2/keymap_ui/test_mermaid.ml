@@ -426,6 +426,146 @@ let test_fan_out_edge_labels () =
   Alcotest.(check bool) "leaf-sibling TD graph fits cols=40 without needless widening" true
     (rows_fit 40 leaf_rows)
 
+let row_with needle rows =
+  match List.filter (contains needle) rows with
+  | [ row ] -> row
+  | found -> Alcotest.failf "%d rows say %s" (List.length found) needle
+
+(* A shape is drawn whole: its label stands one space inside both sides. *)
+let test_every_shape_keeps_its_sides () =
+  List.iter
+    (fun (source, left, right) ->
+      let row = row_with "x y" (render ("flowchart TD\n" ^ source)) in
+      Alcotest.(check bool) (source ^ " keeps its left side") true
+        (String.starts_with ~prefix:(left ^ " ") row);
+      Alcotest.(check bool) (source ^ " keeps its right side") true
+        (String.ends_with ~suffix:(" " ^ right) row))
+    [
+      ("A[x y]", "│", "│");
+      ("A(x y)", "│", "│");
+      ("A{x y}", "│", "│");
+      ("A{{x y}}", "‹", "›");
+      ("A([x y])", "(", ")");
+      ("A((x y))", "(", ")");
+      ("A>x y]", "›", "│");
+      ("A[(x y)]", "║", "║");
+      ("A[[x y]]", "║", "║");
+    ];
+  Alcotest.(check bool) "a diamond marks its label once" true
+    (contains "│ ⟨x y⟩ │" (row_with "x y" (render "flowchart TD\nA{x y}")))
+
+let test_a_long_edge_keeps_its_stroke () =
+  let rows = render "flowchart TD\nA --> Middle\nMiddle --> C\nA -.-> C" in
+  Alcotest.(check bool) "a dotted edge is dotted beside the box it passes" true
+    (contains "┆" (row_with "Middle" rows))
+
+let test_a_subgraph_id_is_not_a_node () =
+  let g =
+    parsed
+      "flowchart TD\n\
+       subgraph outer\n\
+       subgraph inner\n\
+       A[first]\n\
+       end\n\
+       inner --> B[second]\n\
+       end\n\
+       outer --> C[third]"
+  in
+  Alcotest.(check (list string)) "only the nodes the source declares" [ "first"; "second"; "third" ]
+    (List.map (fun (n : Mermaid.node) -> n.label) g.nodes);
+  Alcotest.(check (list (list node_id))) "and none among the members" [ [ Mermaid.Named "B" ] ]
+    (List.map (fun (group : Mermaid.group) -> group.group_nodes) g.groups)
+
+(* Whatever the links, each run joins two adjacent layers, each directed link
+   has one arrowhead, and every item stands in one layer. *)
+let test_layers_join_neighbours () =
+  let module Layers = Masc_tui_ui.Mermaid_layers in
+  let link (from_box, to_box, directed) =
+    let id box = Mermaid.Named (string_of_int box) in
+    {
+      Layers.from_box;
+      to_box;
+      edge =
+        {
+          Mermaid.from_id = id from_box;
+          to_id = id to_box;
+          directed;
+          style = Mermaid.Solid;
+          label = None;
+        };
+    }
+  in
+  List.iter
+    (fun (name, boxes, links) ->
+      let arranged = Layers.arrange ~boxes (List.map link links) in
+      let items = boxes + List.length arranged.passes in
+      let layer_of item =
+        match
+          Array.to_list arranged.layers
+          |> List.mapi (fun layer items -> if List.mem item items then [ layer ] else [])
+          |> List.concat
+        with
+        | [ layer ] -> layer
+        | layers -> Alcotest.failf "%s: item %d is in %d layers" name item (List.length layers)
+      in
+      let layers = Array.init items layer_of in
+      List.iter
+        (fun (segment : Layers.segment) ->
+          Alcotest.(check int) (name ^ ": a run joins adjacent layers")
+            (layers.(segment.upper) + 1)
+            layers.(segment.lower))
+        arranged.segments;
+      let arrows =
+        List.filter
+          (fun (segment : Layers.segment) ->
+            match segment.arrow with
+            | Layers.At_upper | Layers.At_lower -> true
+            | Layers.No_arrow -> false)
+          arranged.segments
+      in
+      Alcotest.(check int) (name ^ ": one arrowhead for each directed link")
+        (List.length (List.filter (fun (_, _, directed) -> directed) links))
+        (List.length arrows))
+    [
+      ("nothing", 0, []);
+      ("apart", 3, []);
+      ("a chain and a way past it", 4, [ (0, 1, true); (1, 2, true); (2, 3, true); (0, 3, true) ]);
+      ("a cycle", 3, [ (0, 1, true); (1, 2, true); (2, 0, true) ]);
+      ("two cycles that share a box", 4,
+       [ (0, 1, true); (1, 0, true); (1, 2, true); (2, 3, false); (3, 1, true) ]);
+      ("written from the bottom up", 4, [ (3, 2, true); (2, 1, true); (1, 0, false); (3, 0, true) ]);
+    ]
+
+let test_sequence_blocks_are_closed () =
+  let refused_on source =
+    match failure ("sequenceDiagram\n" ^ source) with
+    | Mermaid.Parse_error { line; _ } -> line
+    | Mermaid.Unsupported _ | Mermaid.Too_wide _ -> Alcotest.fail "expected Parse_error"
+  in
+  Alcotest.(check int) "a block without an end is named by its first line" 2
+    (refused_on "loop every day\nA->>B: hi");
+  Alcotest.(check int) "an end with no block to end" 5
+    (refused_on "loop every day\nA->>B: hi\nend\nend");
+  Alcotest.(check int) "an else with no block to divide" 3 (refused_on "A->>B: hi\nelse later");
+  let rows =
+    render "sequenceDiagram\npar first\nA->>B: one\nand second\nB->>A: two\nend"
+  in
+  Alcotest.(check bool) "a section says the word it was written with" true
+    (contains "and second" (row_with "second" rows))
+
+let test_a_box_of_participants_draws_nothing () =
+  Alcotest.(check (list string)) "with and without the box"
+    (render "sequenceDiagram\nparticipant A\nparticipant B\nA->>B: hi")
+    (render "sequenceDiagram\nbox Aqua\nparticipant A\nparticipant B\nend\nA->>B: hi")
+
+let test_a_second_note_takes_no_more_room () =
+  let widest rows =
+    List.fold_left (fun widest row -> max widest (Grapheme.display_width row)) 0 rows
+  in
+  let note = "Note over A: a note wider than its participant\n" in
+  let once = "sequenceDiagram\nparticipant A\nparticipant B\n" ^ note in
+  Alcotest.(check int) "as wide as with one" (widest (render once)) (widest (render (once ^ note)))
+
 let () =
   Alcotest.run "masc_tui_v2_mermaid"
     [
@@ -447,6 +587,19 @@ let () =
             `Quick test_render_adaptive_lr_to_td_fallback;
           Alcotest.test_case "a box label keeps its line breaks and other shapes read them as a space" `Quick
             test_box_labels_keep_line_breaks;
+          Alcotest.test_case "every shape keeps both of its sides" `Quick
+            test_every_shape_keeps_its_sides;
+          Alcotest.test_case "a long edge keeps its stroke past a box" `Quick
+            test_a_long_edge_keeps_its_stroke;
+          Alcotest.test_case "a subgraph's id names its box and no node" `Quick
+            test_a_subgraph_id_is_not_a_node;
+          Alcotest.test_case "layers join neighbours whatever the links" `Quick
+            test_layers_join_neighbours;
+          Alcotest.test_case "sequence blocks are read whole" `Quick test_sequence_blocks_are_closed;
+          Alcotest.test_case "a box of participants draws nothing" `Quick
+            test_a_box_of_participants_draws_nothing;
+          Alcotest.test_case "a second note takes no more room" `Quick
+            test_a_second_note_takes_no_more_room;
           Alcotest.test_case "fan-out edge labels route to destination branches without overlap"
             `Quick test_fan_out_edge_labels;
         ] );

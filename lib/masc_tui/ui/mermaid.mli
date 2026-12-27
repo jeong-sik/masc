@@ -25,174 +25,33 @@
     one token of letters, digits, [_] or non-ASCII text. A [note left of] or
     [note right of] a state, on one line or running to [end note], is read
     but its text is not drawn.
+    [subgraph] blocks are drawn as titled bounding boxes around their
+    members; [classDef], [class], [style] and [click] statements, and
+    [linkStyle] in a flowchart, are accepted and do not change the text
+    canvas.
     [sequenceDiagram] draws participants, lifelines, messages with their
-    text, notes and the framed blocks. A diagram of any other kind, or a
-    line this grammar cannot read, comes back as a {!failure} naming the
-    kind or the line, and the caller shows the source under that name. Nothing is guessed. [subgraph] blocks are
-    drawn as titled bounding boxes around their members;
-    [classDef], [class], [style] and [click] statements, and [linkStyle] in
-    a flowchart, are accepted and do not change the text canvas.
+    text, notes, and the blocks that frame them: [loop], [alt], [opt],
+    [par], [critical], [break] and [rect]. A [box] only groups participants
+    in a browser, so what it holds is drawn without a frame. [autonumber],
+    [activate], [deactivate] and [title] are accepted and change nothing.
 
-    Layout is layered: back edges are turned around so the rest is a DAG,
-    layers come from the longest path, an edge across several layers gets a
-    pass-through cell in each layer between, and each layer is ordered by
-    the barycenter of its neighbours in a fixed number of sweeps. Same
-    source, same width: same bytes. Width is measured in display cells. *)
+    A diagram of any other kind, or a line this grammar cannot read, comes
+    back as a {!failure} naming the kind or the line, and the caller shows
+    the source under that name. Nothing is guessed. Same source, same width:
+    same bytes. Width is measured in display cells.
 
-type direction =
-  | Top_down
-  | Bottom_up
-  | Left_right
-  | Right_left
+    {!Mermaid_grammar} reads the source into {!Mermaid_ast}.
+    {!Mermaid_graph} and {!Mermaid_sequence} each draw one kind of diagram
+    on a {!Mermaid_canvas}. *)
 
-type shape =
-  | Rect  (** [id[label]]; a [\<br/>] in the label starts a new row *)
-  | Round  (** [id(label)]; a [\<br/>] in the label starts a new row *)
-  | Diamond  (** [id{label}]; drawn as a box whose label wears ⟨ ⟩ *)
-  | Hexagon  (** [id{{label}}] *)
-  | Asymmetric  (** [id>label]] *)
-  | Database  (** [id[(label)]]; drawn as a cylinder box with ╓ ╖ ╙ ╜ corners and ║ sides *)
-  | Subroutine  (** [id[[label]]]; drawn as a double-line box with ╔ ╗ ╚ ╝ corners and ║ ═ borders *)
-  | Stadium  (** [id([label])]; drawn with rounded ends *)
-  | Circle  (** [id((label))]; approximated by a three-row elliptical outline *)
-  | Bar  (** a state diagram's [<<fork>>] or [<<join>>]; a thick line across the flow *)
-
-(** Where a state diagram's [[*]] was written: at the top of the diagram, or
-    inside the composite state of that id. Each has a start and an end of
-    its own. *)
-type scope =
-  | Top_level
-  | Inside of string
-
-(** What names a node. A state diagram's [[*]] names no state: it is where
-    its scope starts on the left of a transition, and where it ends on the
-    right. Those are nodes of their own, and none of them can meet a state
-    the source named. *)
-type node_id =
-  | Named of string  (** an id the source wrote *)
-  | Initial of scope  (** [[*] --> X] *)
-  | Final of scope  (** [X --> [*]] *)
-
-type node = {
-  id : node_id;
-  label : string;
-    (** A [Rect] or [Round] node keeps each [\<br/>] of its label as ['\n']
-        and is drawn one row per line. Every other shape, and an edge,
-        takes the break as a space and draws one row. *)
-  shape : shape;
-}
-
-type line_style =
-  | Solid
-  | Dotted
-  | Thick
-
-type edge = {
-  from_id : node_id;
-  to_id : node_id;
-  directed : bool;  (** [-->] against [---] *)
-  style : line_style;
-  label : string option;
-}
-
-(** A [subgraph … end]. Its members are laid out on their own and the
-    drawing is placed in the enclosing scope as one item, which makes a
-    nested subgraph the same thing one level down. An edge may name a
-    subgraph, and then it joins the box; an edge with one end inside a
-    subgraph and the other outside it is refused, because the box would be
-    drawn around a member the line already left.
-
-    [group_direction] is a [direction] statement inside the subgraph.
-    Mermaid ignores one at the top level, where the header has already
-    said which way the diagram reads, and so do we. *)
-type group = {
-  group_id : string;
-  group_label : string;  (** the title on the box, [group_id] when untitled *)
-  group_direction : direction option;
-  group_nodes : node_id list;  (** ids declared directly inside, source order *)
-  group_children : group list;
-}
-
-type graph = {
-  direction : direction;
-  nodes : node list;  (** every node of the diagram, in order of first appearance *)
-  edges : edge list;  (** in source order, one per source-target pair *)
-  groups : group list;  (** the subgraphs at the top level, source order *)
-}
-
-(** A sequence diagram: participants across the top, one lifeline each,
-    messages between them in source order. [participant X as Label] names
-    the box; a participant first seen in a message is enrolled there. Notes
-    sit over the lifelines they name; [loop], [alt]/[else], [opt], [par]/
-    [and], [critical]/[option], [break] and [rect] frame the rows they
-    hold; [box] groups are read and not drawn; [autonumber], [activate],
-    [deactivate] and [title] are accepted and change nothing here. *)
-type head =
-  | Head_arrow  (** [->], [->>], [-)] and their dotted forms *)
-  | Head_cross  (** [-x], [--x] *)
-
-type sequence_event =
-  | Message of {
-      m_from : string;
-      m_to : string;
-      m_text : string;
-      m_style : line_style;  (** [Solid] or [Dotted]; a message is never [Thick] *)
-      m_head : head;
-    }
-  | Note of {
-      n_over : string list;
-      n_text : string;
-    }
-  | Block_open of {
-      b_kind : string;  (** the keyword as written: [loop], [alt], … *)
-      b_label : string;
-    }
-  | Block_else of string
-  | Block_close
-
-(** A diagram participant. [alias] is what the box says. *)
-type participant = Mermaid_grammar.participant = {
-  pid : string;
-  alias : string;  (** what the box says *)
-}
-
-type sequence = {
-  participants : participant list;  (** in order of first appearance *)
-  events : sequence_event list;
-}
-
-type diagram =
-  | Graph of graph
-  | Sequence of sequence
-
-type failure =
-  | Unsupported of string
-      (** the diagram's first word: [sequenceDiagram], [classDiagram], … *)
-  | Parse_error of {
-      line : int;  (** 1-based, in the source as given *)
-      what : string;
-    }
-  | Too_wide of {
-      cells : int;
-      cols : int;
-      turning_it_fits : direction option;
-    }
-      (** the drawing needs [cells] columns and the caller has [cols].
-
-          [turning_it_fits] is the direction the same graph does fit in, when
-          there is one. A chain drawn across the pane can need several times
-          the columns it needs rows drawn down it, and the reader can only act
-          on that if the refusal says so. [None] when the other axis is no
-          better, and always [None] for a sequence diagram, which has one
-          shape. Nothing is redrawn: which way a graph reads is the author's. *)
-
-val direction_word : direction -> string
-(** The header word for a direction, so a message can name one as the source
-    writes it. [TD] for {!Top_down}, which a header may also spell [TB]. *)
+include module type of struct
+  include Mermaid_ast
+end
 
 val parse : string -> (diagram, failure) result
 (** The source of one fence, without the fence markers. Blank lines and
-    [%%] comment lines are skipped; [;] separates statements on one line. *)
+    [%%] comment lines are skipped; [;] separates statements on one line of
+    a graph. *)
 
 val render : cols:int -> string -> (string list, failure) result
 (** {!parse}, then lay out and draw. Each row is at most [cols] cells and

@@ -20,7 +20,8 @@ let reread_operator_note ~keeper (m : Model.t) =
   m, [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_operator_note { keeper; modal_prefill_id } }]
 
 let apply_operator_note_read ~now ~keeper ~modal_prefill_id ~requested_at result (m : Model.t) =
-  let context = Say.make ~ko:"운영자 노트 조회" ~en:"Operator note fetch" in
+  let context =
+    Say.concat ~sep:" " [ Say.Keeper.next_turn_words; Say.make ~ko:"조회" ~en:"fetch" ] in
   let source = Health.Source_keeper keeper in
   let owns_prefill =
     Option.is_some modal_prefill_id
@@ -68,7 +69,8 @@ let apply_operator_note_read ~now ~keeper ~modal_prefill_id ~requested_at result
         (finish_prefill ~text:"" ~error:(Some reason) { m with keeper_context })
 
 let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model.t) =
-  let context = Say.make ~ko:"운영자 노트 저장" ~en:"Operator note save" in
+  let context =
+    Say.concat ~sep:" " [ Say.Keeper.next_turn_words; Say.make ~ko:"저장" ~en:"save" ] in
   let source = Health.Source_keeper keeper in
   let owns_modal (modal : Model.inline_modal_state) =
     modal.submitting
@@ -107,8 +109,11 @@ let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model
            let m =
              if owned || Option.is_none modal_submission_id then
                Model.with_toast ~now ~level:Model.Toast_success
-                 (Say.make ~ko:("운영자 노트 저장됨: " ^ keeper)
-                    ~en:("Operator note saved: " ^ keeper)) m
+                 (Say.concat ~sep:" · "
+                    [ Say.Keeper.next_turn_words
+                    ; Say.literal keeper
+                    ; Say.make ~ko:"저장됨" ~en:"saved"
+                    ]) m
              else m
            in
            followup m

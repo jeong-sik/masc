@@ -170,8 +170,9 @@ composer dispatches navigation or overlay shortcuts (`1`–`6`, `,`, `I`, `?`,
 ### Inline Forms
 
 Use `Tab` to move between fields and `Enter` to submit. In text bodies such as
-Board posts, Wiki pages and operator notes, press `Shift+Enter` or `Ctrl+J` to
-insert a line break. Pasting multiple lines preserves their line breaks.
+Board posts, Wiki pages and words for a Keeper's next turn, press `Shift+Enter`
+or `Ctrl+J` to insert a line break. Pasting multiple lines preserves their line
+breaks.
 
 ### Mouse & Copy
 

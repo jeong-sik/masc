@@ -108,7 +108,7 @@ let write_operator_note (form : Form.t) ~keeper =
   let* () =
     Form.require
       (String.length text <= max_bytes)
-      (Printf.sprintf "Operator note exceeds %d-byte server cap" max_bytes)
+      (Printf.sprintf "The words exceed the server's limit of %d bytes" max_bytes)
   in
   let modal_submission_id, m =
     Model.modal_mark_submitting_with_id form.modal form.m

@@ -1,6 +1,7 @@
 import { beforeBeat, beatSpan, isBeatRange } from './gp-beat-selection.mjs'
 import { findSymbol, sameBeat, sameVoice, scoreGesture, stringCursor, symbolAddress as at } from './gp-gesture.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { beatPositions } from './gp-playhead.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
@@ -58,6 +59,7 @@ function marker(host, name) {
 export function previewSurface(host, render, select, { mode, moveString, string, plan }) {
   let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
   let markers = [], showString, targetString, activeStaff, view
+  let playhead, beatPosition, time, timeline
   function tabBox(pos, line) {
     for (const item of beats) {
       if (!sameBeat(at(item), pos)) continue
@@ -112,6 +114,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     view = plan(pos, profile)
     bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
     beats = points
+    beatPosition = beatPositions(beats)
     markers = []
     selectBar = marker(host, 'ms-gp-selected-bar')
     activeStaff = marker(host, 'ms-gp-active-staff')
@@ -120,15 +123,22 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     targetString(null)
     selectSymbol = marker(host, 'ms-gp-selected-note')
     sounding = marker(host, 'ms-gp-playing')
+    playhead = marker(host, 'ms-gp-playhead')
     highlight(pos)
-    sounding(bars.get(playing))
+    play(playing, time, timeline, true)
   }
-  function play(index) {
-    if (!bars || index === playing) return
+  function play(index, tick, lookup, repaint = false) {
+    if (!bars) return
+    const moved = index !== playing
     playing = index
+    time = tick
+    timeline = lookup
     const box = bars.get(index)
-    sounding(box)
-    if (view.follow) {
+    const line = beatPosition(view.cursor, box, index, position.track, tick, lookup)
+    playhead(line)
+    if (!moved && !repaint) return
+    sounding(view.cursor === 'none' ? null : box)
+    if (view.follow && box) {
       const active = beats.find(item => {
         const here = at(item)
         return here.bar === index && here.track === position.track && here.staff === position.staff
@@ -144,7 +154,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
       e.clientY - rect.top - host.clientTop + host.scrollTop, profile, position.voice)
   }
   const gesture = scoreGesture(host, {
-    hit, position: () => position, select, mode, moveString,
+    hit, position: () => position, select, mode, moveString, lastBar: () => current.masterBars.length - 1,
     hover: p => targetString(p ? tabBox(p, p.inputString) : null),
   })
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }

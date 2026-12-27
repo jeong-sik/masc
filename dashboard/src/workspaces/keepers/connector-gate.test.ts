@@ -13,6 +13,7 @@ import { useTimelineDecisions } from './connector-decision-read'
 
 const readers = new Set(['studio'])
 const request = {
+  decision_route: 'DASHBOARD_GATE', waits_for_person: true,
   id: 'gate-1', keeper_name: 'studio', tool_name: 'publish', input_hash: 'b'.repeat(64), sequence: 1,
   requested_at: 800, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
   exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
@@ -50,7 +51,7 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
       return new Response(gate, { headers: { 'Content-Type': 'application/json' } })
     }
     if (url.pathname.endsWith('/decisions')) return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
-    if (url.pathname === '/api/v1/dashboard/gate/resolve') return Response.json({
+    if (url.pathname === '/api/v1/dashboard/gate/resolve' || url.pathname === '/api/v1/keepers/patchbay-review') return Response.json({
       ok: true, id: request.id, decision: 'approve', rule_id: null, rule_expires_at: null,
       audit_receipts: [{ event: 'resolved', recorded: true }],
     })
@@ -289,6 +290,20 @@ describe('connector timeline Gate decisions', () => {
     await view.findByRole('alert')
     expect(view.getByRole('article', { name: request.id })).toBeTruthy()
     expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
+  })
+
+  it('keeps a queued model review and a read-only request out of the owner actions', async () => {
+    const pending = { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null }
+    const view = mountCards({ role: 'worker', personal: true, queue: [
+      { ...pending, decision_route: 'KEEPER_REVIEW' },
+      { ...pending, id: 'busy', waits_for_person: false, decision_route: 'KEEPER_REVIEW' },
+      { ...pending, id: 'readable', decision_route: null },
+    ] })
+    await view.findByRole('article', { name: request.id })
+    expect(view.getAllByRole('button', { name: '이번만 승인' })).toHaveLength(1)
+    fireEvent.click(within(view.getByRole('article', { name: request.id })).getByRole('button', { name: '이번만 승인' }))
+    await waitFor(() => expect(view.paths).toContain('/api/v1/keepers/patchbay-review'))
+    expect(view.paths).not.toContain('/api/v1/dashboard/gate/resolve')
   })
 
   it.each(['admin', 'worker'] as const)('keeps %s personal reads and refreshes scoped to the account', async role => {

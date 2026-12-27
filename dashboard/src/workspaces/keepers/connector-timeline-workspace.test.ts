@@ -69,7 +69,9 @@ const hook = {
 }
 
 const gateSnapshot = (queue: unknown[] = [], resolved: unknown[] = []) => ({
-  identity_operations: [], approval_queue: queue, recent_resolved: resolved,
+  identity_operations: [], approval_queue: queue.map(item =>
+    item && typeof item === 'object' ? { decision_route: 'DASHBOARD_GATE', waits_for_person: true, ...item } : item),
+  recent_resolved: resolved,
   recent_resolved_page: {
     returned: resolved.length, matched: resolved.length, limit: 20, window_minutes: 1440,
     truncated: false, scan_exhausted: false,

@@ -55,8 +55,18 @@ let startable_chat_runner (a : Actor.t) =
     else None
 ;;
 
-let failed_without_turn kind detail =
-  Runner.Operation_failed { kind; detail; issue = None; outcome_ref = None }
+(* Only the failure returned by this child can supply a turn and effect
+   evidence. An explanation of its earlier failure cannot tell Slack that
+   no answer was sent when switch teardown itself failed. *)
+let failed_on_exit ~returned kind detail =
+  let issue, outcome_ref =
+    match returned with
+    | Some (Runner.Operation_failed { issue; outcome_ref; _ }) ->
+      Connector_laws.teardown_issue issue, outcome_ref
+    | Some (Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_deferred)
+    | None -> None, None
+  in
+  Runner.Operation_failed { kind; detail; issue; outcome_ref }
 ;;
 
 (* What an exception that ended the chat child means for its operation.
@@ -70,7 +80,7 @@ let ended_by_exception ~returned = function
      | Some ((Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_deferred) as ended) ->
        ended, Runner.Child_returned
      | Some (Runner.Operation_failed _) | None ->
-       ( failed_without_turn Chat_operation.Interrupted_by_restart
+       ( failed_on_exit ~returned Chat_operation.Interrupted_by_restart
            "Keeper owner stopped the active turn"
        , Runner.Child_stopped_by_owner ))
   | exn when Keeper_registry_types.is_operator_interrupt exn ->
@@ -79,17 +89,17 @@ let ended_by_exception ~returned = function
        covers every delivery shape — bare, [Cancelled]-wrapped,
        and [Finally_raised]/[Multiple] combinations
        (#28868 review). None of them is an internal error. *)
-    ( failed_without_turn Chat_operation.Turn_cancelled
+    ( failed_on_exit ~returned Chat_operation.Turn_cancelled
         Keeper_registry_types.operator_interrupt_detail
     , Runner.Child_interrupted_by_operator )
   (* An operator's stop is one of the shapes above, so what is left
      came from a switch above the turn, which only the end of the
      server cancels. Nobody called the request off. *)
   | Eio.Cancel.Cancelled cause ->
-    ( failed_without_turn Chat_operation.Interrupted_by_restart (Printexc.to_string cause)
+    ( failed_on_exit ~returned Chat_operation.Interrupted_by_restart (Printexc.to_string cause)
     , Runner.Child_stopped_by_owner )
   | exn ->
-    ( failed_without_turn Chat_operation.Turn_exception (Printexc.to_string exn)
+    ( failed_on_exit ~returned Chat_operation.Turn_exception (Printexc.to_string exn)
     , Runner.Child_raised )
 ;;
 
@@ -138,7 +148,7 @@ let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =
         if (Handle.projection a.owner).Keeper_owner_reducer.stopping
         then (
           close_chat_claim a;
-          ( failed_without_turn Chat_operation.Interrupted_by_restart "Keeper owner is stopping"
+          ( failed_on_exit ~returned:None Chat_operation.Interrupted_by_restart "Keeper owner is stopping"
           , Runner.Child_stopped_by_owner ))
         else (
           (* Keep the stop handle through switch teardown, but

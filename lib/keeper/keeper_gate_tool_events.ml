@@ -110,7 +110,7 @@ let max_ring_size_for_testing = max_ring_size
 let ring_size_for_testing () =
   Stdlib.Mutex.protect ring_mu (fun () -> ring.count)
 
-let record_tool_skipped_with_append_for_testing ~append ~base_path ~tool_name ~reason_code =
+let record_tool_skipped_with_append_for_testing ~base_path ~append ~tool_name ~reason_code =
   record_tool_skipped_with_append
     ~append:(fun _event -> append ())
     ~base_path

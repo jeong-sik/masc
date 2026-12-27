@@ -45,8 +45,9 @@ let approval = testable (Fmt.of_to_string approval_to_string) ( = )
 
 let check_rejections expected =
   let counts reads_keeper =
-    Observed.tool_rejection_counts ~base_path:workspace ~reads_keeper
-      ~include_unattributed:false ~now_ts:(Unix.gettimeofday ()) ~window_minutes:60 ()
+    let events = Observed.read ~base_path:workspace ~reads_keeper
+        ~include_unattributed:false ~window_minutes:60 () in
+    events.tool_rejections
   in
   let rows = list (triple string string int) in
   check rows "the final decision is counted once for this Keeper" expected

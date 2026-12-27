@@ -4,7 +4,9 @@ import { h } from '../../lib/html'
 import { render, act, fireEvent, getByRole } from '@testing-library/react'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { tCommon } from '../../lib/copy'
-import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs } from '../../lib/user-prefs'
+import {
+  DEFAULT_USER_PREFS, activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs,
+} from '../../lib/user-prefs'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePanel } from './microphone-panel'
 import { ProfileSessionsTab } from './profile-tab'
@@ -112,10 +114,24 @@ describe('how this browser shows and hears, on the account profile', () => {
     expect(document.documentElement.dataset.lang).toBe('en')
     expect(document.documentElement.lang).toBe('en')
     expect(container.querySelector('[data-testid="reactive-copy-probe"]')?.textContent).toBe('Apply')
+    expect(getByRole(container, 'slider', { name: 'Interface size' })).toBe(scaleSlider)
+    const accents = getByRole(container, 'group', { name: 'Accent colour' })
+    expect(getByRole(accents, 'button', { name: 'Green', pressed: true })).toBe(jadeBtn)
+    const follow = getByRole(accents, 'button', { name: 'Theme default', pressed: false })
+    await act(async () => { fireEvent.click(follow) })
+    expect(userPrefs.value).toMatchObject({
+      theme: 'light', accent: DEFAULT_USER_PREFS.accent, language: 'en', uiScale: 1.2, contrast: 'high',
+    })
+    await act(async () => { choose('Contrast', 'Normal') })
+    await act(async () => { fireEvent.click(getByRole(accents, 'button', { name: 'Purple' })) })
+    await act(async () => { choose('Language', '한국어') })
+    expect(getByRole(container, 'button', { name: '보라', pressed: true }).getAttribute('data-accent-option')).toBe('iris')
+    expect(userPrefs.value).toMatchObject({ theme: 'light', accent: 'iris', language: 'ko', contrast: 'normal' })
+    await act(async () => { choose('언어', 'English') })
 
     // Reset button restores defaults
     await act(async () => {
-      fireEvent.click(getByRole(container, 'button', { name: '화면을 처음 값으로' }))
+      fireEvent.click(getByRole(container, 'button', { name: 'Reset appearance' }))
     })
     expect(userPrefs.value.theme).toBe('dark')
     expect(userPrefs.value.accent).toBe('brass')

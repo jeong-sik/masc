@@ -5,7 +5,7 @@ import { readArtifactFoundationTheme } from '../lib/artifact-theme-tokens'
 import { h } from '../lib/html'
 import {
   activeTheme, initUserPrefs, pictureChoice, resetUserPrefs, sanitizeUserPrefs, updateUserPrefs,
-  USER_PREFS_STORAGE_KEY, userPrefs,
+  DEFAULT_USER_PREFS, USER_PREFS_LIMITS, USER_PREFS_STORAGE_KEY, userPrefs,
 } from '../lib/user-prefs'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { AppearancePanel } from '../workspaces/account/appearance-panel'
@@ -34,6 +34,32 @@ describe('dashboard theme selection', () => {
     resetUserPrefs()
     dispose()
     vi.restoreAllMocks()
+  })
+
+  it('uses the same scale limits, density and language in commands and account controls', () => {
+    const { min, max, step } = USER_PREFS_LIMITS.uiScale
+    const session = makeSignedInSession({ role: 'admin' })
+    updateUserPrefs({ language: 'en', uiScale: max, density: 'compact', accent: 'jade' })
+    render(h(AppearancePanel, {}))
+    const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Interface size' })
+    const run = (id: string) => act(() => {
+      const command = buildPaletteCommands(session).find(c => c.id === id)!
+      command.run()
+    })
+    run('theme:zoom-in')
+    expect(Number(slider.value)).toBe(max)
+    run('theme:zoom-out')
+    expect(Number(slider.value)).toBeCloseTo(max - step)
+    fireEvent.input(slider, { target: { value: String(min) } })
+    run('theme:zoom-out')
+    expect(userPrefs.value.uiScale).toBe(min)
+    run('theme:zoom-reset')
+    expect(Number(slider.value)).toBe(DEFAULT_USER_PREFS.uiScale)
+    const spacing = within(screen.getByRole('radiogroup', { name: 'Spacing' }))
+    expect(spacing.getByRole('radio', { name: 'Compact', checked: true })).toBeTruthy()
+    run('theme:cycle-density')
+    expect(spacing.getByRole('radio', { name: 'Normal', checked: true })).toBeTruthy()
+    expect(userPrefs.value).toMatchObject({ language: 'en', accent: 'jade', density: 'normal' })
   })
 
   it.each(PICTURE_THEMES)('saves %s without changing the Lanes view or the working surface', theme => {

@@ -25,7 +25,8 @@ export type { ThemePreset }
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
 type ThemeId = 'dark' | 'light'
 type ContrastId = 'normal' | 'high'
-export type AccentId = 'brass' | 'steel' | 'jade' | 'rose' | 'iris'
+export const ACCENT_IDS = ['brass', 'steel', 'jade', 'rose', 'iris'] as const
+export type AccentId = typeof ACCENT_IDS[number]
 export type ContrastPref = 'auto' | 'normal' | 'high'
 export type DensityPref = 'compact' | 'normal' | 'comfortable'
 export type ChatLayoutPref = 'cozy' | 'compact'
@@ -63,14 +64,6 @@ export interface UserPrefs {
   readonly echoCancellation: boolean
   readonly autoGainControl: boolean
 }
-
-export const ACCENT_IDS: readonly AccentId[] = [
-  'brass',
-  'steel',
-  'jade',
-  'rose',
-  'iris',
-] as const
 
 export const CONTRAST_PREFS: readonly ContrastPref[] = ['auto', 'normal', 'high'] as const
 export const DENSITY_PREFS: readonly DensityPref[] = ['compact', 'normal', 'comfortable'] as const

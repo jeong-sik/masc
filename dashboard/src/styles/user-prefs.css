@@ -68,56 +68,71 @@
 
 /* ── OKLCH Accent Overrides ──────────────────────────────────────────── */
 
-:root[data-accent="steel"] {
+/* Keep the stored preference separate from the colour the current palette
+   supplies. Each preview uses the same declaration as the live selection. */
+:root[data-accent="brass"],
+[data-accent-option="brass"] .up-accent-dot {
+  --brass-1: var(--theme-accent);
+}
+
+:root[data-accent="steel"],
+[data-accent-option="steel"] .up-accent-dot {
   --brass-1: oklch(0.740 0.125 242);
   --brass-2: oklch(0.650 0.120 242);
   --brass-3: oklch(0.535 0.105 242);
   --focus: oklch(0.750 0.130 242);
 }
 
-:root[data-theme="light"][data-accent="steel"] {
+:root[data-theme="light"][data-accent="steel"],
+:root[data-theme="light"] [data-accent-option="steel"] .up-accent-dot {
   --brass-1: oklch(0.450 0.135 242);
   --brass-2: oklch(0.405 0.125 242);
   --brass-3: oklch(0.355 0.110 242);
   --focus: oklch(0.460 0.145 242);
 }
 
-:root[data-accent="jade"] {
+:root[data-accent="jade"],
+[data-accent-option="jade"] .up-accent-dot {
   --brass-1: oklch(0.750 0.135 155);
   --brass-2: oklch(0.660 0.125 155);
   --brass-3: oklch(0.545 0.110 155);
   --focus: oklch(0.750 0.135 155);
 }
 
-:root[data-theme="light"][data-accent="jade"] {
+:root[data-theme="light"][data-accent="jade"],
+:root[data-theme="light"] [data-accent-option="jade"] .up-accent-dot {
   --brass-1: oklch(0.430 0.130 155);
   --brass-2: oklch(0.385 0.120 155);
   --brass-3: oklch(0.340 0.105 155);
   --focus: oklch(0.430 0.135 155);
 }
 
-:root[data-accent="rose"] {
+:root[data-accent="rose"],
+[data-accent-option="rose"] .up-accent-dot {
   --brass-1: oklch(0.735 0.145 14);
   --brass-2: oklch(0.645 0.135 14);
   --brass-3: oklch(0.535 0.115 14);
   --focus: oklch(0.745 0.145 14);
 }
 
-:root[data-theme="light"][data-accent="rose"] {
+:root[data-theme="light"][data-accent="rose"],
+:root[data-theme="light"] [data-accent-option="rose"] .up-accent-dot {
   --brass-1: oklch(0.470 0.155 14);
   --brass-2: oklch(0.425 0.145 14);
   --brass-3: oklch(0.370 0.125 14);
   --focus: oklch(0.470 0.160 14);
 }
 
-:root[data-accent="iris"] {
+:root[data-accent="iris"],
+[data-accent-option="iris"] .up-accent-dot {
   --brass-1: oklch(0.735 0.140 292);
   --brass-2: oklch(0.645 0.130 292);
   --brass-3: oklch(0.535 0.115 292);
   --focus: oklch(0.745 0.145 292);
 }
 
-:root[data-theme="light"][data-accent="iris"] {
+:root[data-theme="light"][data-accent="iris"],
+:root[data-theme="light"] [data-accent-option="iris"] .up-accent-dot {
   --brass-1: oklch(0.460 0.150 292);
   --brass-2: oklch(0.415 0.140 292);
   --brass-3: oklch(0.365 0.120 292);
@@ -236,13 +251,31 @@
   }
 }
 
+.up-choices.ap-seg {
+  flex-wrap: wrap;
+}
+
+.up-choices .ap-seg-btn {
+  flex: 1 1 max-content;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .up-accent-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
 
+/* Preserve the selection when the system replaces or hides colour. */
+.up-accent-row [aria-pressed="true"] .up-accent-name {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .up-accent-dot {
+  background: var(--brass-1);
   width: 11px;
   height: 11px;
   border-radius: 50%;

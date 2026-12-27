@@ -119,9 +119,9 @@ function groupsOf(frames: readonly Framed[], order: Order): readonly (readonly G
     const things = [...new Map(flow.flat().map(f => [f.thing!.mark, f.thing!])).values()].sort((a, b) => placeIn(order, a.mark) - placeIn(order, b.mark))
     flow.forEach((all, i) => {
       const furthest = all.reduce((most, f) => Math.max(most, ...stepsOf(f.what).map(Math.abs)), 0)
-      // Which ones they are helps only where their author has to look for a reason.
+      // Which ones they are, and where, helps only where their author has to look for a reason.
       if (all.length) groups[i]!.push({
-        ...grouped(all), kind: 'place', key: rooted ? 'page place' : `${things[0]!.mark} place`, things, who: rooted ? `${things.length} elements` : '', always: '',
+        ...grouped(all), ...(rooted && { itself: [] }), kind: 'place', key: rooted ? 'page place' : `${things[0]!.mark} place`, things, who: rooted ? `${things.length} elements` : '', always: '',
         said: [did, `by up to ${px(furthest)}px`],
       })
     })

@@ -3,7 +3,7 @@
  * Add-on's. Both are `Keeper_ask` questions on the server, and both routes read the answer with
  * `Keeper_ask.submissions_of_json`.
  */
-import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -12,6 +12,10 @@ import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
 
+interface StudyLayout {
+  readonly guide: ReactNode
+}
+
 function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWords, study, onAnswer }: {
   question: AskQuestionItem
   answer: AskAnswerDraft
@@ -19,14 +23,14 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
   isOver: boolean
   missing: boolean
   choiceOrWords: boolean
-  study: boolean
+  study: StudyLayout | null
   onAnswer: (change: Partial<AskAnswerDraft>) => void
 }) {
   const promptId = useId()
   const inputId = useId()
   const { choiceIds, text, isSkipped } = answer
   const hasChoices = q.choices.length > 0
-  const alternate = study && hasChoices
+  const alternate = study !== null && hasChoices
   const [writing, setWriting] = useState(false)
   const words = useRef<HTMLTextAreaElement>(null)
   const offerWords = alternate && !writing && text.length === 0
@@ -46,7 +50,7 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
     `
   }
   // Study and phone layouts put the entire choice on one tappable row.
-  const asRows = study || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
+  const asRows = study !== null || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices && !study ? '선택' : null)
   const wordsLabel = alternate ? '보기 대신 직접 입력'
     : choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'
@@ -59,7 +63,8 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
           ${hasChoices && html`<span className="wk-badge" data-mode=${q.mode}>${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
         </span>
       </div>
-      <div id=${promptId}>
+      <div id=${promptId} className="wk-ask-prompt">
+        ${study?.guide}
         <${MarkdownContent} class="wk-prose" text=${q.prompt} />
       </div>
       ${hasChoices && (asRows
@@ -119,7 +124,7 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
  * two (`choiceOrWords`), and putting down one takes the other away.
  */
 export function AskQuestionEditor({
-  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, study = false, onAnswer,
+  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, study = null, onAnswer,
 }: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft
@@ -127,7 +132,7 @@ export function AskQuestionEditor({
   isOver?: boolean
   missing?: readonly string[]
   choiceOrWords?: boolean
-  study?: boolean
+  study?: StudyLayout
   onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
 }) {
   return questions.map((q) => html`

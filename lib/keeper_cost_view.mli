@@ -37,14 +37,11 @@ type keeper_row =
   { keeper_name : string
   ; total_cost_usd : float option
   ; cost_samples : sample_counts
-  ; total_input_tokens : int option
-  ; total_output_tokens : int option
   ; total_tokens : int option
   ; cache_hit_pct : float option
         (** Cache reads over input tokens in percent, between 0 and 100, from
             the samples that reported both with input tokens above 0. *)
   ; tokens_samples : sample_counts
-  ; p50_latency_ms : float option
   ; p95_latency_ms : float option
   ; sample_count : int  (** Turn rows in the window with a readable latency. *)
   ; metrics_read : metrics_read

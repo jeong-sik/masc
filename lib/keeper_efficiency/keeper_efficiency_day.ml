@@ -54,8 +54,8 @@ type t = {
 let empty = { by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
 
 (* ------------------------------------------------------------------ *)
-(* Sums. A row, a day, a month and the fleet are all [keeper_totals], and
-   [add] is how each is made of the ones below it. *)
+(* Sums. A row, a day and a month are all [keeper_totals], and [add] is how
+   each is made of the ones below it. *)
 
 let zero keeper : keeper_totals =
   { keeper
@@ -117,8 +117,6 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; tool_ms = add_float a.tool_ms b.tool_ms
   }
 ;;
-
-let total rows = List.fold_left add (zero "") rows
 
 let sum_keepers rows =
   List.fold_left

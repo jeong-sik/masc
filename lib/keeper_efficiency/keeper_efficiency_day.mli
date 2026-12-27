@@ -55,9 +55,6 @@ val gateway : t -> gateway_row list
 
     A sum that does not fit stops at the largest value. *)
 
-val total : keeper_totals list -> keeper_totals
-(** The sum of all, whatever Keeper each names. *)
-
 val sum_keepers : keeper_totals list -> keeper_totals list
 (** One entry per Keeper, sorted by name. *)
 

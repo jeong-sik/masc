@@ -945,59 +945,6 @@ type DashboardGateCableHandoverPatchesUnread {
   patchesUnread: Boolean!
 }
 
-type DashboardGateChannelDashboard {
-  dashboardThreadId: String!
-}
-
-type DashboardGateChannelDiscord {
-  guildId: String
-  channelId: String!
-  parentChannelId: String
-  threadId: String
-  replyToMessageId: String
-  userId: String!
-}
-
-type DashboardGateChannelGate {
-  channel: String!
-  workspaceId: String
-  conversationId: String
-  userId: String!
-}
-
-type DashboardGateChannelImessage {
-  chatIdentifier: String!
-  chatGuid: String
-  userId: String!
-}
-
-type DashboardGateChannelKeeper {
-  keeperName: String!
-  keeper: Keeper
-}
-
-type DashboardGateChannelSlack {
-  teamId: String
-  channelId: String!
-  threadTs: String
-  userId: String!
-  senderTeamId: String
-  directMessagesTeamId: String
-}
-
-type DashboardGateChannelTelegram {
-  botUserId: String!
-  chatId: String!
-  directMessagesTopicId: String
-  messageThreadId: Int
-  telegramReplyToMessageId: Int
-  userId: String!
-}
-
-type DashboardGateChannelUnrouted {
-  reason: String!
-}
-
 type DashboardGateContextSummary {
   summaryVersion: Int!
   generatedAt: Float!
@@ -1007,8 +954,6 @@ type DashboardGateContextSummary {
   judgment: DashboardGateAdvisoryJudgment!
   rationale: String!
 }
-
-union DashboardGateContinuationChannel = DashboardGateChannelDashboard | DashboardGateChannelDiscord | DashboardGateChannelGate | DashboardGateChannelImessage | DashboardGateChannelKeeper | DashboardGateChannelSlack | DashboardGateChannelTelegram | DashboardGateChannelUnrouted
 
 enum DashboardGateDecisionKind {
   APPROVE
@@ -1165,7 +1110,6 @@ type DashboardGatePendingApproval {
   goalId: String
   cableHandover: DashboardGateCableHandover
   origin: DashboardGateApprovalOrigin!
-  continuationChannel: DashboardGateContinuationChannel!
   inputJson: String!
   inputMasked: Boolean!
   originalInputJson: String
@@ -2751,9 +2695,6 @@ type KeeperCostRow {
   totalCostUsd: Float
   tokensSamples: KeeperCostSampleCounts!
   costSamples: KeeperCostSampleCounts!
-  totalInputTokens: Int
-  totalOutputTokens: Int
-  p50LatencyMs: Float
   p95LatencyMs: Float
   cacheHitPct: Float
 }
@@ -2779,23 +2720,11 @@ type KeeperEffectiveMetaError {
   message: String!
 }
 
-type KeeperEfficiencyFleet {
-  turnsTotal: Int!
-  callsPerTurn: Float!
-  toolSPerTurn: Float!
-  outputTokensPerTurn: Float!
-  inputTokensPerTurn: Float!
-  costUsdPerTurn: Float!
-  costComplete: Boolean!
-  cacheHitPct: Float
-}
-
 type KeeperEfficiencyMonth {
   month: String!
   windowKind: KeeperEfficiencyWindowKind!
   generatedAt: Float!
   daysCovered: Int!
-  fleet: KeeperEfficiencyFleet!
   keepers: [KeeperEfficiencyRow!]!
 }
 
@@ -4932,18 +4861,11 @@ type McpClient implements Node {
   keeper: Keeper
   keeperId: String
   status: AgentStatus!
-  source: McpClientSource!
   currentTask: String
   sessionBoundAt: String
   lastSeen: String
   capabilities: [String!]!
   keeperGroup: KeeperGroup
-}
-
-enum McpClientSource {
-  AGENT_RECORD
-  WORKSPACE_STATE
-  KEEPER_REGISTRY
 }
 
 type McpClientsSnapshot {

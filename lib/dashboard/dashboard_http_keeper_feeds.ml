@@ -10,7 +10,6 @@ type 'a reading =
 
 type token_counts =
   { input : int
-  ; output : int
   ; total : int
   }
 
@@ -34,7 +33,7 @@ let token_reading_of_row json =
        with
        | Some (`Int input), Some (`Int output), Some (`Int total)
          when input >= 0 && output >= 0 && total >= 0 ->
-           Reported { input; output; total }
+           Reported { input; total }
        | Some `Null, Some `Null, Some `Null -> Unreported
        | _ -> Unread)
   | Some _
@@ -71,8 +70,8 @@ let add_reading tally ~add reading =
   | Unread -> tally.unread_samples <- tally.unread_samples + 1
 
 (* A sum is known only when some sample reported a value. *)
-let reported_sum tally project =
-  if tally.reported_samples = 0 then None else Some (project tally.reported)
+let reported_sum tally =
+  if tally.reported_samples = 0 then None else Some tally.reported
 
 let sample_counts tally =
   { Keeper_cost_view.reported = tally.reported_samples
@@ -301,7 +300,7 @@ let keeper_costs_next_change ~base_path ~now =
 let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let window_sec = window_seconds window_minutes in
   let cost = empty_tally 0.0 in
-  let tokens = empty_tally { input = 0; output = 0; total = 0 } in
+  let tokens = empty_tally 0 in
   let paired_cache_read = ref 0 in
   let paired_cache_input = ref 0 in
   let paired_cache_samples = ref 0 in
@@ -327,11 +326,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                       Measured_samples.add latencies sample.latency_ms;
                       add_reading cost ~add:( +. ) sample.cost;
                       add_reading tokens
-                        ~add:(fun sum counts ->
-                          { input = sum.input + counts.input
-                          ; output = sum.output + counts.output
-                          ; total = sum.total + counts.total
-                          })
+                        ~add:(fun sum counts -> sum + counts.total)
                         sample.tokens;
                       (match sample.tokens, sample.cache_read with
                        | Reported { input; _ }, Reported read when input > 0 ->
@@ -361,14 +356,11 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
       else Some (Float.min 100.0 (Float.max 0.0 pct))
   in
   { Keeper_cost_view.keeper_name
-  ; total_cost_usd = reported_sum cost Fun.id
+  ; total_cost_usd = reported_sum cost
   ; cost_samples = sample_counts cost
-  ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
-  ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
-  ; total_tokens = reported_sum tokens (fun sum -> sum.total)
+  ; total_tokens = reported_sum tokens
   ; cache_hit_pct
   ; tokens_samples = sample_counts tokens
-  ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
   ; p95_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.tail) latency
   ; sample_count = !sample_count
   ; metrics_read
@@ -380,7 +372,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     reads ({!Dated_jsonl_kept_days}): the first read of a file reads it
     whole, later reads fold only the rows it gained. The window counts the
     turn rows at or after its start in the day files from the day it starts
-    in to today: p50/p95 latency and the cost and token sums. Cost and
+    in to today: p95 latency and the cost and token sums. Cost and
     tokens are summed only over samples that reported them;
     [cost_samples] and [tokens_samples] say how many samples reported the
     value, gave [null], or could not be read. A sum is [None] when no sample

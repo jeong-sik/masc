@@ -149,14 +149,8 @@ let test_only_current_turn_rows_count_as_cost_samples () =
   check_partition aggregate;
   check (option (float 0.0001)) "total cost excludes retired rows and heartbeat" (Some 0.5)
     aggregate.total_cost_usd;
-  check (option int) "input tokens include nested current schema" (Some 17)
-    aggregate.total_input_tokens;
-  check (option int) "output tokens include nested current schema" (Some 8)
-    aggregate.total_output_tokens;
   check (option int) "total tokens include nested current schema" (Some 25)
     aggregate.total_tokens;
-  check (option (float 0.0001)) "p50 latency excludes snapshots" (Some 100.0)
-    aggregate.p50_latency_ms;
   check (option (float 0.0001)) "p95 latency excludes snapshots" (Some 100.0)
     aggregate.p95_latency_ms;
   check int "every counted turn reported a cost" 2 aggregate.cost_samples.reported;
@@ -317,10 +311,6 @@ let test_unreported_tokens_are_counted_not_summed_as_zero () =
   check int "one turn reported tokens" 1 aggregate.tokens_samples.reported;
   check int "one turn did not report tokens" 1 aggregate.tokens_samples.unreported;
   check int "no token field was unreadable" 0 aggregate.tokens_samples.unread;
-  check (option int) "input sum covers only the reported turn" (Some 7)
-    aggregate.total_input_tokens;
-  check (option int) "output sum covers only the reported turn" (Some 3)
-    aggregate.total_output_tokens;
   check (option int) "total sum covers only the reported turn" (Some 10) aggregate.total_tokens
 
 let test_all_unreported_tokens_leave_totals_unknown () =
@@ -336,8 +326,6 @@ let test_all_unreported_tokens_leave_totals_unknown () =
   check_partition aggregate;
   check int "no turn reported tokens" 0 aggregate.tokens_samples.reported;
   check int "both turns left their tokens out" 2 aggregate.tokens_samples.unreported;
-  check (option int) "total input tokens is unknown" None aggregate.total_input_tokens;
-  check (option int) "total output tokens is unknown" None aggregate.total_output_tokens;
   check (option int) "total tokens is unknown" None aggregate.total_tokens
 
 (* The row-kind check already keeps only turn rows, so a turn that took 0 ms
@@ -355,8 +343,8 @@ let test_zero_latency_uncosted_turn_is_a_sample () =
   check_partition aggregate;
   check int "its cost is counted as unreported" 1 aggregate.cost_samples.unreported;
   check (option int) "its tokens add up" (Some 42) aggregate.total_tokens;
-  check (option (float 0.0001)) "its latency is in the percentiles" (Some 0.0)
-    aggregate.p50_latency_ms
+  check (option (float 0.0001)) "its latency is in the percentile" (Some 0.0)
+    aggregate.p95_latency_ms
 
 (* An integer [cost_usd] is a reported value. A row without the key is kept:
    its cost is counted as unread, and its tokens still add up. *)
@@ -571,7 +559,6 @@ let test_an_unreadable_store_is_a_failure () =
   check samples "no token sample is counted" nothing aggregate.tokens_samples;
   check (option (float 0.0001)) "the cost is unknown" None aggregate.total_cost_usd;
   check (option int) "the tokens are unknown" None aggregate.total_tokens;
-  check (option (float 0.0001)) "p50 is unknown" None aggregate.p50_latency_ms;
   check (option (float 0.0001)) "p95 is unknown" None aggregate.p95_latency_ms
 
 module Feeds = Dashboard_http_keeper_feeds
@@ -904,7 +891,8 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
       ~now_ts:(Time_compat.now () +. 1.0)
   in
   let unrep = row_of full "snap-unreported" in
-  check (option int) "unreported keeper input_tokens summed" (Some 2400) unrep.total_input_tokens;
+  check (option int) "a turn whose cache count is unknown still counts its tokens" (Some 2900)
+    unrep.total_tokens;
   check (option (float 0.0001)) "cache hit pct is unknown" None unrep.cache_hit_pct;
   let rep = row_of full "snap-reported" in
   check (option (float 0.0001)) "reported keeper cache_hit_pct = 75.0" (Some 75.0)

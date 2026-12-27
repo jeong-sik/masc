@@ -159,9 +159,7 @@ let month_tests =
           let quiet = keeper_row view "quiet-fixture" |> Option.get in
           check int "quiet-fixture turns" 1 quiet.KE.turns;
           check int "quiet-fixture calls" 2 quiet.KE.calls;
-          check int "quiet-fixture deferred" 1 quiet.KE.deferred;
-          check int "fleet turns_total" 3 view.KE.fleet.KE.turns_total;
-          near "fleet calls_per_turn" (4.0 /. 3.0) view.KE.fleet.KE.calls_per_turn) )
+          check int "quiet-fixture deferred" 1 quiet.KE.deferred) )
   ; ( "a cost of zero that the row names as reported is complete; an unreported one is not"
     , `Quick
     , fun () ->
@@ -231,11 +229,6 @@ let month_tests =
     , fun () ->
       with_masc_root (fun root ->
           let tools = tool_store root in
-          (* The fleet's rates divide by its turns, so there has to be one. *)
-          Dated_jsonl.append (costs_store root)
-            (CL.to_json
-               (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:1 ~output_tokens:1
-                  ~cost_usd:0.0 Resolved));
           Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:(-25.0) ());
           let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           let row = keeper_row view "polisher" |> Option.get in
@@ -247,11 +240,7 @@ let month_tests =
           in
           let row_overflow = keeper_row view_overflow "polisher" |> Option.get in
           check bool "overflowing tool_ms saturates to finite float" true
-            (Float.is_finite row_overflow.KE.tool_ms);
-          check int "the fleet has a turn to divide by" 1
-            view_overflow.KE.fleet.KE.turns_total;
-          check bool "the fleet's tool seconds per turn stay finite" true
-            (Float.is_finite view_overflow.KE.fleet.KE.tool_s_per_turn)) )
+            (Float.is_finite row_overflow.KE.tool_ms)) )
   ; ( "invalid month is an error; empty ledgers are an empty view"
     , `Quick
     , fun () ->
@@ -260,9 +249,8 @@ let month_tests =
             (Result.is_error (KE.read_month ~masc_root:root ~month:"2026-13"));
           let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           check int "empty view keepers" 0 (List.length view.KE.keepers);
-          check int "empty view days" 0 view.KE.days_covered;
-          check int "empty fleet turns" 0 view.KE.fleet.KE.turns_total) )
-  ; ( "read_month_for_reader filters keepers, fleet totals, and days_covered"
+          check int "empty view days" 0 view.KE.days_covered) )
+  ; ( "read_month_for_reader filters keepers and days_covered"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
@@ -298,7 +286,6 @@ let month_tests =
             [ Yojson.Safe.to_string (tool_row ~keeper:"keeper-hid" ~duration_ms:400.0 ()) ];
           let full = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check int "full days_covered" 2 full.KE.days_covered;
-          check int "full fleet turns_total" 3 full.KE.fleet.KE.turns_total;
           let scoped =
             KE.read_month_for_reader
               ~reads_keeper:(String.equal "keeper-vis")
@@ -308,17 +295,12 @@ let month_tests =
           check (list string) "scoped keepers" [ "keeper-vis" ]
             (List.map (fun (k : KE.keeper_month) -> k.KE.keeper) scoped.KE.keepers);
           check int "scoped days_covered ignores hidden-only day" 1 scoped.KE.days_covered;
-          check int "scoped fleet turns_total" 1 scoped.KE.fleet.KE.turns_total;
-          near "scoped fleet cost_usd_per_turn" 0.5 scoped.KE.fleet.KE.cost_usd_per_turn;
-          near "scoped fleet calls_per_turn" 1.0 scoped.KE.fleet.KE.calls_per_turn;
-          near "scoped fleet tool_s_per_turn" 0.2 scoped.KE.fleet.KE.tool_s_per_turn;
           let empty =
             KE.read_month_for_reader ~reads_keeper:(Fun.const false) ~masc_root:root ~month
             |> Result.get_ok
           in
           check int "empty reader keepers" 0 (List.length empty.KE.keepers);
-          check int "empty reader days_covered" 0 empty.KE.days_covered;
-          check int "empty reader fleet turns_total" 0 empty.KE.fleet.KE.turns_total) )
+          check int "empty reader days_covered" 0 empty.KE.days_covered) )
   ; ( "the counted record_kind is the ledger's own tool call"
     , `Quick
     , fun () ->
@@ -556,7 +538,7 @@ let counted_once_tests =
   ]
 
 let cache_and_window_tests =
-  [ ( "cache totals stay None for a keeper that reported none, and the fleet weighs reported pairs"
+  [ ( "cache totals stay None for a keeper that reported none"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
@@ -604,11 +586,7 @@ let cache_and_window_tests =
           check bool "retired cache_hit_pct stays None" true
             (Option.is_none retired_row.KE.cache_hit_pct);
           check bool "active cost is complete" true active_row.KE.cost_complete;
-          check bool "retired cost is incomplete" false retired_row.KE.cost_complete;
-          check bool "unpriced row makes fleet cost incomplete" false view.KE.fleet.KE.cost_complete;
-          check int "the fleet counts both keepers' turns" 4 view.KE.fleet.KE.turns_total;
-          near "the fleet weighs only the keeper that reported cache reads" 75.0
-            (Option.get view.KE.fleet.KE.cache_hit_pct)) )
+          check bool "retired cost is incomplete" false retired_row.KE.cost_complete) )
   ; ( "invalid cache_read pairs never inflate cache_hit_pct across cache reload"
     , `Quick
     , fun () ->
@@ -642,15 +620,13 @@ let cache_and_window_tests =
             check int (label ^ " cache_paired_input_tokens") 1000
               row.KE.cache_paired_input_tokens;
             near (label ^ " keeper cache_hit_pct stays 20.0") 20.0
-              (Option.get row.KE.cache_hit_pct);
-            near (label ^ " fleet cache_hit_pct stays 20.0") 20.0
-              (Option.get view.KE.fleet.KE.cache_hit_pct)
+              (Option.get row.KE.cache_hit_pct)
           in
           let view1 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "fresh" view1;
           let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "cached" view2) )
-  ; ( "resolved Usage_missing makes keeper and fleet cost incomplete"
+  ; ( "resolved Usage_missing makes the keeper's cost incomplete"
     , `Quick
     , fun () ->
         with_masc_root (fun root ->
@@ -667,29 +643,16 @@ let cache_and_window_tests =
                missing);
           let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           let row = keeper_row view "missing-keeper" |> Option.get in
-          check bool "missing usage keeper cost is incomplete" false row.KE.cost_complete;
-          check bool "missing usage fleet cost is incomplete" false view.KE.fleet.KE.cost_complete) )
+          check bool "missing usage keeper cost is incomplete" false row.KE.cost_complete) )
   ; ( "a past month is complete and the month of generated_at is in progress"
     , `Quick
     , fun () ->
         let nov_2026_unix = 1795254000.0 (* 2026-11-22 UTC *) in
-        let empty_fleet : KE.fleet =
-          { turns_total = 0
-          ; calls_per_turn = 0.0
-          ; tool_s_per_turn = 0.0
-          ; output_tokens_per_turn = 0.0
-          ; input_tokens_per_turn = 0.0
-          ; cost_usd_per_turn = 0.0
-          ; cost_complete = true
-          ; cache_hit_pct = None
-          }
-        in
         let past_view : KE.month_view =
           { month = "2026-10"
           ; generated_at = nov_2026_unix
           ; days_covered = 31
           ; keepers = []
-          ; fleet = empty_fleet
           }
         in
         check bool "the past month is complete" true

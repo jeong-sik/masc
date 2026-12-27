@@ -153,7 +153,6 @@ let test_mcp_clients_and_node_roundtrip () =
             keeperName
             keeperId
             status
-            source
             currentTask
             sessionBoundAt
             lastSeen
@@ -173,9 +172,6 @@ let test_mcp_clients_and_node_roundtrip () =
   Alcotest.(check (list string))
     "clients sorted ascending" [ "a-state-only"; "z-agent" ] names;
   let state_row = List.nth clients 0 in
-  Alcotest.(check string)
-    "state-only source" "WORKSPACE_STATE"
-    (state_row |> member "source" |> to_string);
   Alcotest.(check bool)
     "state-only sessionBoundAt null" true
     (state_row |> member "sessionBoundAt" = `Null);
@@ -188,7 +184,6 @@ let test_mcp_clients_and_node_roundtrip () =
   in
   Alcotest.(check string) "record id" expected_id (record_row |> member "id" |> to_string);
   Alcotest.(check string) "record status" "BUSY" (record_row |> member "status" |> to_string);
-  Alcotest.(check string) "record source" "AGENT_RECORD" (record_row |> member "source" |> to_string);
   Alcotest.(check string) "record keeperName" "mcp-fixture-keeper" (record_row |> member "keeperName" |> to_string);
   Alcotest.(check string) "record keeperId" "keeper-1" (record_row |> member "keeperId" |> to_string);
   Alcotest.(check string) "record currentTask" "task-42" (record_row |> member "currentTask" |> to_string);
@@ -208,7 +203,7 @@ let test_mcp_clients_and_node_roundtrip () =
           node(id: $id) {
             __typename
             id
-            ... on McpClient { name status source }
+            ... on McpClient { name status }
           }
         }|}
   in

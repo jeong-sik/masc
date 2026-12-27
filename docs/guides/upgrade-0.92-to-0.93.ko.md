@@ -180,8 +180,11 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 | `Keeper`의 `keeperId` | `name` |
 | `KeeperRosterReady`, `KeeperRosterDeclared`, `KeeperRosterUnreadable`의 `name` | 그 바깥 `Keeper`의 `name` |
 | `KeeperGroup`의 `groupId` | `patchbay`의 `groups`에 있는 `id` |
+| `keeperEfficiency`의 `fleet` | `keepers`를 더한 값 |
 
 `setupInventory`가 계정마다 주던 요금제 이름(`SetupAccountRead.plan`)은 대체 필드가 없습니다.
+승인을 기다리는 요청의 `continuationChannel`, `mcpClients`의 `source`, `keeperCosts`의 `totalInputTokens`,
+`totalOutputTokens`, `p50LatencyMs`도 그렇습니다.
 `dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
 읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
 설치별 로그 파일을 모두 읽으면 `0`입니다.

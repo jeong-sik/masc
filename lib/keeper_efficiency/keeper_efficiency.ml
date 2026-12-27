@@ -23,23 +23,11 @@ type keeper_month = Day.keeper_totals = {
   tool_ms : float;
 }
 
-type fleet = {
-  turns_total : int;
-  calls_per_turn : float;
-  tool_s_per_turn : float;
-  output_tokens_per_turn : float;
-  input_tokens_per_turn : float;
-  cost_usd_per_turn : float;
-  cost_complete : bool;
-  cache_hit_pct : float option;
-}
-
 type month_view = {
   month : string;
   generated_at : float;
   days_covered : int;
   keepers : keeper_month list;
-  fleet : fleet;
 }
 
 let month_of_unix_time time =
@@ -56,24 +44,6 @@ let window_kind_of_view (view : month_view) =
   if String.equal view.month (month_of_unix_time view.generated_at)
   then Month_mtd
   else Month_complete
-;;
-
-let milliseconds_per_second = 1000.0
-
-let fleet_of keepers =
-  let totals : keeper_month = Day.total keepers in
-  let per_turn amount =
-    if totals.turns = 0 then 0.0 else amount /. float_of_int totals.turns
-  in
-  { turns_total = totals.turns
-  ; calls_per_turn = per_turn (float_of_int totals.calls)
-  ; tool_s_per_turn = per_turn (totals.tool_ms /. milliseconds_per_second)
-  ; output_tokens_per_turn = per_turn (float_of_int totals.output_tokens)
-  ; input_tokens_per_turn = per_turn (float_of_int totals.input_tokens)
-  ; cost_usd_per_turn = per_turn totals.cost_usd
-  ; cost_complete = totals.cost_complete
-  ; cache_hit_pct = totals.cache_hit_pct
-  }
 ;;
 
 (* What each day holds, for the days that hold something. *)
@@ -98,7 +68,6 @@ let read_month_for_reader ~reads_keeper ~masc_root ~month =
   ; generated_at = Unix.time ()
   ; days_covered = List.length by_day
   ; keepers
-  ; fleet = fleet_of keepers
   }
 ;;
 

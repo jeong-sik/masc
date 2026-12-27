@@ -8,7 +8,6 @@ module Rules_types = Keeper_approval_queue_rules_types
 module Queue_result = Keeper_approval_queue_result
 module Audit = Keeper_approval.Audit
 module Origin = Keeper_approval_origin
-module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
@@ -241,50 +240,10 @@ type exact_attempt_status_kind =
   | Status_restart_quarantined
   | Status_completed
 
-type discord_channel =
-  { guild_id : string option
-  ; channel_id : string
-  ; parent_channel_id : string option
-  ; thread_id : string option
-  ; reply_to_message_id : string option
-  ; user_id : string
-  }
-
-type slack_channel =
-  { team_id : string option
-  ; channel_id : string
-  ; thread_ts : string option
-  ; user_id : string
-  ; sender_team_id : string option
-  ; direct_messages_team_id : string option
-  }
-
-type telegram_channel =
-  { bot_user_id : string
-  ; chat_id : string
-  ; direct_messages_topic_id : string option
-  ; message_thread_id : int option
-  ; reply_to_message_id : int option
-  ; user_id : string
-  }
-
-type imessage_channel =
-  { chat_identifier : string
-  ; chat_guid : string option
-  ; user_id : string
-  }
-
 type judge_asks =
   { patch_id : string
   ; judge_id : string
   ; note : string
-  }
-
-type gate_channel =
-  { channel : string
-  ; workspace_id : string option
-  ; conversation_id : string option
-  ; user_id : string
   }
 
 (* ── Pure projection helpers ─────────────────────────────────────────────── *)
@@ -1146,248 +1105,6 @@ let make_fields (type ctx)
         ]
   in
 
-  (* Continuation channel *)
-  let channel_dashboard_typ =
-    Schema.obj "DashboardGateChannelDashboard"
-      ~fields:
-        [ Schema.field "dashboardThreadId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (thread_id : string) -> thread_id)
-        ]
-  in
-  let channel_discord_typ =
-    Schema.obj "DashboardGateChannelDiscord"
-      ~fields:
-        [ Schema.field "guildId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.guild_id)
-        ; Schema.field "channelId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.channel_id)
-        ; Schema.field "parentChannelId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.parent_channel_id)
-        ; Schema.field "threadId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.thread_id)
-        ; Schema.field "replyToMessageId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.reply_to_message_id)
-        ; Schema.field "userId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : discord_channel) -> c.user_id)
-        ]
-  in
-  let channel_slack_typ =
-    Schema.obj "DashboardGateChannelSlack"
-      ~fields:
-        [ Schema.field "teamId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.team_id)
-        ; Schema.field "channelId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.channel_id)
-        ; Schema.field "threadTs"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.thread_ts)
-        ; Schema.field "userId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.user_id)
-        ; Schema.field "senderTeamId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.sender_team_id)
-        ; Schema.field "directMessagesTeamId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : slack_channel) -> c.direct_messages_team_id)
-        ]
-  in
-  let channel_telegram_typ =
-    Schema.obj "DashboardGateChannelTelegram"
-      ~fields:
-        [ Schema.field "botUserId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.bot_user_id)
-        ; Schema.field "chatId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.chat_id)
-        ; Schema.field "directMessagesTopicId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.direct_messages_topic_id)
-        ; Schema.field "messageThreadId"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.message_thread_id)
-        ; Schema.field "telegramReplyToMessageId"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.reply_to_message_id)
-        ; Schema.field "userId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : telegram_channel) -> c.user_id)
-        ]
-  in
-  let channel_imessage_typ =
-    Schema.obj "DashboardGateChannelImessage"
-      ~fields:
-        [ Schema.field "chatIdentifier"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : imessage_channel) -> c.chat_identifier)
-        ; Schema.field "chatGuid"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : imessage_channel) -> c.chat_guid)
-        ; Schema.field "userId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : imessage_channel) -> c.user_id)
-        ]
-  in
-  let channel_gate_typ =
-    Schema.obj "DashboardGateChannelGate"
-      ~fields:
-        [ Schema.field "channel"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : gate_channel) -> c.channel)
-        ; Schema.field "workspaceId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : gate_channel) -> c.workspace_id)
-        ; Schema.field "conversationId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : gate_channel) -> c.conversation_id)
-        ; Schema.field "userId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : gate_channel) -> c.user_id)
-        ]
-  in
-  let channel_keeper_typ =
-    Schema.obj "DashboardGateChannelKeeper"
-      ~fields:
-        [ Schema.field "keeperName"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (keeper_name : string) -> keeper_name)
-        ; Graphql_node_ref.keeper_field keeper Option.some
-        ]
-  in
-  let channel_unrouted_typ =
-    Schema.obj "DashboardGateChannelUnrouted"
-      ~fields:
-        [ Schema.field "reason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (reason : string) -> reason)
-        ]
-  in
-  let continuation_channel_typ :
-      (ctx, [ `DashboardGateContinuationChannel ]) Schema.abstract_typ =
-    Schema.union "DashboardGateContinuationChannel"
-  in
-  let ch_as_dashboard =
-    Schema.add_type continuation_channel_typ channel_dashboard_typ
-  in
-  let ch_as_discord =
-    Schema.add_type continuation_channel_typ channel_discord_typ
-  in
-  let ch_as_slack =
-    Schema.add_type continuation_channel_typ channel_slack_typ
-  in
-  let ch_as_telegram =
-    Schema.add_type continuation_channel_typ channel_telegram_typ
-  in
-  let ch_as_imessage =
-    Schema.add_type continuation_channel_typ channel_imessage_typ
-  in
-  let ch_as_gate =
-    Schema.add_type continuation_channel_typ channel_gate_typ
-  in
-  let ch_as_keeper =
-    Schema.add_type continuation_channel_typ channel_keeper_typ
-  in
-  let ch_as_unrouted =
-    Schema.add_type continuation_channel_typ channel_unrouted_typ
-  in
-  let wrap_channel = function
-    | Channel.Dashboard { thread_id } -> ch_as_dashboard thread_id
-    | Channel.Discord
-        { guild_id
-        ; channel_id
-        ; parent_channel_id
-        ; thread_id
-        ; reply_to_message_id
-        ; user_id
-        } ->
-      ch_as_discord
-        { guild_id
-        ; channel_id
-        ; parent_channel_id
-        ; thread_id
-        ; reply_to_message_id
-        ; user_id
-        }
-    | Channel.Slack
-        { team_id
-        ; channel_id
-        ; thread_ts
-        ; user_id
-        ; sender_team_id
-        ; direct_messages_team_id
-        ; registration = _
-        } ->
-      ch_as_slack
-        { team_id
-        ; channel_id
-        ; thread_ts
-        ; user_id
-        ; sender_team_id
-        ; direct_messages_team_id
-        }
-    | Channel.Telegram
-        { bot_user_id
-        ; chat_id
-        ; direct_messages_topic_id
-        ; message_thread_id
-        ; reply_to_message_id
-        ; user_id
-        } ->
-      ch_as_telegram
-        { bot_user_id = Int64.to_string bot_user_id
-        ; chat_id = Int64.to_string chat_id
-        ; direct_messages_topic_id =
-            Option.map Int64.to_string direct_messages_topic_id
-        ; message_thread_id
-        ; reply_to_message_id
-        ; user_id = Int64.to_string user_id
-        }
-    | Channel.Imessage { chat_identifier; chat_guid; user_id } ->
-      ch_as_imessage { chat_identifier; chat_guid; user_id }
-    | Channel.Gate { channel; workspace_id; conversation_id; user_id } ->
-      ch_as_gate { channel; workspace_id; conversation_id; user_id }
-    | Channel.Keeper { keeper_name } -> ch_as_keeper keeper_name
-    | Channel.Unrouted { reason } -> ch_as_unrouted reason
-  in
-
   (* Why a patch's tool cable left the call to a person *)
   let handover_patches_unread_typ =
     Schema.obj "DashboardGateCableHandoverPatchesUnread"
@@ -1502,11 +1219,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null approval_origin_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.entry.origin)
-        ; Schema.field "continuationChannel"
-            ~typ:(Schema.non_null continuation_channel_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : pending_item) ->
-              wrap_channel p.entry.continuation_channel)
         ; Schema.field "inputJson"
             ~doc:"The whole input, with its secret values masked."
             ~typ:(Schema.non_null Schema.string)

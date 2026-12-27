@@ -89,45 +89,6 @@ let keeper_efficiency_row_typ =
           ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.tool_ms)
       ]
 
-let keeper_efficiency_fleet_typ =
-  Schema.obj "KeeperEfficiencyFleet"
-    ~fields:
-      [ Schema.field "turnsTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.turns_total)
-      ; Schema.field "callsPerTurn"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.calls_per_turn)
-      ; Schema.field "toolSPerTurn"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.tool_s_per_turn)
-      ; Schema.field "outputTokensPerTurn"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
-            f.output_tokens_per_turn)
-      ; Schema.field "inputTokensPerTurn"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
-            f.input_tokens_per_turn)
-      ; Schema.field "costUsdPerTurn"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_usd_per_turn)
-      ; Schema.field "costComplete"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_complete)
-      ; Schema.field "cacheHitPct"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cache_hit_pct)
-      ]
-
 let keeper_efficiency_month_typ =
   Schema.obj "KeeperEfficiencyMonth"
     ~fields:
@@ -148,10 +109,6 @@ let keeper_efficiency_month_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.days_covered)
-      ; Schema.field "fleet"
-          ~typ:(Schema.non_null keeper_efficiency_fleet_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.fleet)
       ; Schema.field "keepers"
           ~typ:
             (Schema.non_null
@@ -228,15 +185,6 @@ let keeper_cost_row_typ =
           ~typ:(Schema.non_null keeper_cost_sample_counts_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cost_samples)
-      ; Schema.field "totalInputTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.total_input_tokens)
-      ; Schema.field "totalOutputTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.total_output_tokens)
-      ; Schema.field "p50LatencyMs" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.p50_latency_ms)
       ; Schema.field "p95LatencyMs" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
             r.p95_latency_ms)

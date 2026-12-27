@@ -22,22 +22,6 @@ let graphql_agent_status_name = function
   | Gas_listening -> "LISTENING"
   | Gas_inactive -> "INACTIVE"
 
-type graphql_mcp_client_source =
-  | Gmcs_agent_record
-  | Gmcs_workspace_state
-  | Gmcs_keeper_registry
-[@@deriving enumerate]
-
-let graphql_mcp_client_source_of = function
-  | Workspace.Agent_record -> Gmcs_agent_record
-  | Workspace.Workspace_state -> Gmcs_workspace_state
-  | Workspace.Keeper_registry -> Gmcs_keeper_registry
-
-let graphql_mcp_client_source_name = function
-  | Gmcs_agent_record -> "AGENT_RECORD"
-  | Gmcs_workspace_state -> "WORKSPACE_STATE"
-  | Gmcs_keeper_registry -> "KEEPER_REGISTRY"
-
 type mcp_clients_snapshot = {
   mcp_generated_at : string;
   mcp_clients : (Masc_domain.agent * Workspace.agent_source) list;
@@ -50,14 +34,6 @@ let agent_status_typ =
       (List.map
          (fun v -> Schema.enum_value (graphql_agent_status_name v) ~value:v)
          all_of_graphql_agent_status)
-
-let mcp_client_source_typ =
-  Schema.enum "McpClientSource"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
-         all_of_graphql_mcp_client_source)
 
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
@@ -93,11 +69,6 @@ let mcp_client_typ =
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
             graphql_agent_status_of a.status)
-      ; Schema.field "source"
-          ~typ:(Schema.non_null mcp_client_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_, (source : Workspace.agent_source)) ->
-            graphql_mcp_client_source_of source)
       ; Schema.field "currentTask"
           ~typ:Schema.string
           ~args:Arg.[]

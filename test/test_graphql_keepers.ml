@@ -1756,12 +1756,11 @@ let named_edges_query =
         keeperAsks { ... on KeeperAsksList { asks { %s } } }
         mcpClients { clients { %s } }
         dashboardGate {
-          approvalQueue { ... on DashboardGateApprovalQueueReady { items {
-            %s continuationChannel { ... on DashboardGateChannelKeeper { %s } } } } }
+          approvalQueue { ... on DashboardGateApprovalQueueReady { items { %s } } }
           approvalRules { ... on DashboardGateApprovalRulesReady { rules { %s } } }
           recentResolved { ... on DashboardGateRecentResolvedReady { items { %s } } }
         } }|}
-    edge edge edge edge edge edge edge
+    edge edge edge edge edge edge
 
 (* Every place of [named_edges_query], as (keeperName, keeper) by name. *)
 let named_edges json =
@@ -1779,7 +1778,6 @@ let named_edges json =
     ; ("KeeperAsk", data |> member "keeperAsks" |> member "asks" |> to_list)
     ; ("McpClient", data |> member "mcpClients" |> member "clients" |> to_list)
     ; ("DashboardGatePendingApproval", queue)
-    ; ("DashboardGateChannelKeeper", List.map (member "continuationChannel") queue)
     ; ( "DashboardGateApprovalRule"
       , gate |> member "approvalRules" |> member "rules" |> to_list )
     ; ( "DashboardGateResolvedApproval"

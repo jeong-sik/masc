@@ -2,8 +2,7 @@
 
     The TUI Keepers view answers "what did each Keeper do for the turns it
     consumed" from these numbers: tool calls per turn, tool seconds per turn,
-    output tokens per turn, failure share, and the same values as the
-    run-weighted fleet row for comparison.
+    output tokens per turn and failure share.
 
     Inputs are the two durable ledgers that already exist — the cost ledger
     ([Cost_ledger], [.masc/costs/]) and the Keeper tool-call ledger
@@ -57,20 +56,6 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     authoritative cost observation; partial or unpriced spend is not a
     complete total. *)
 
-type fleet = {
-  turns_total : int;
-  calls_per_turn : float;
-  tool_s_per_turn : float;
-  output_tokens_per_turn : float;
-  input_tokens_per_turn : float;
-  cost_usd_per_turn : float;
-  cost_complete : bool;
-  cache_hit_pct : float option;
-}
-(** Run-weighted fleet row: totals divided by the fleet's total turns.
-    [cache_hit_pct] is weighted over rows reporting cache reads and stays
-    [None] when unreported. *)
-
 type window_kind =
   | Month_mtd
   | Month_complete
@@ -83,7 +68,6 @@ type month_view = {
   generated_at : float;  (** Unix time of the aggregation that answered. *)
   days_covered : int;  (** Days of the month with at least one row. *)
   keepers : keeper_month list;  (** Sorted by keeper name. *)
-  fleet : fleet;
 }
 
 val window_kind_of_view : month_view -> window_kind
@@ -108,8 +92,8 @@ val read_month_for_reader :
   masc_root:string ->
   month:string ->
   (month_view, string) result
-(** As {!read_month}, keeping only Keepers admitted by [reads_keeper]. Both
-    [days_covered] and [fleet] are computed over visible Keepers alone. *)
+(** As {!read_month}, keeping only Keepers admitted by [reads_keeper].
+    [days_covered] counts the days of those Keepers alone. *)
 
 module Gateway_spend : sig
   type row = Keeper_efficiency_day.gateway_row =

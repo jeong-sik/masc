@@ -738,10 +738,6 @@ let test_pending_queue_and_unavailable () =
                   ... on DashboardGateOriginDirectOperation { operationId }
                 }
               }
-              continuationChannel {
-                __typename
-                ... on DashboardGateChannelDashboard { dashboardThreadId }
-              }
               summaryStatus {
                 __typename
                 ... on DashboardGateSummaryNotRequested { notRequested }
@@ -802,10 +798,6 @@ let test_pending_queue_and_unavailable () =
     "origin operationId"
     "op-gate-42"
     (item |> member "origin" |> member "source" |> member "operationId" |> to_string);
-  Alcotest.(check string)
-    "channel thread"
-    "thread-gate-1"
-    (item |> member "continuationChannel" |> member "dashboardThreadId" |> to_string);
   Alcotest.(check string)
     "summaryStatus"
     "DashboardGateSummaryNotRequested"

@@ -185,7 +185,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
   return html`
       <label>${kind === 'parts' ? '어떤 컴포넌트가 필요한가요?' : '어떤 화면이 필요한가요?'}
         <textarea className="db-words" rows="3" autoFocus value=${state.text}
-          placeholder=${kind === 'parts' ? '예) 설정 화면에 쓸 입력 칸과 드롭다운의 기본·눌림·오류 상태'
+          placeholder=${kind === 'parts' ? '예) 설정 화면에 쓸 입력 칸과 드롭다운의 평소·누름·틀림 상태'
             : '예) 오늘 경기의 장소와 중계 링크를 한눈에 볼 수 있는 모바일 화면'}
           onInput=${({ currentTarget }: ChangeEvent<HTMLTextAreaElement>) => write({ text: currentTarget.value })}></textarea>
       </label>

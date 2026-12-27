@@ -126,17 +126,17 @@ it('distinguishes case outcomes for the selected frame', async () => {
     if (action?.kind !== 'check_case') return undefined
     received.push(action)
     const state = action.case?.state
-    const result = state === 'hover' ? { kind: 'measured', lines: ['포인터를 올렸습니다.'], picture }
-      : state === 'focus' ? { kind: 'missing', lines: ['초점을 받을 요소가 없습니다.'] }
+    const result = state === 'hover' ? { kind: 'measured', lines: ['마우스를 올렸습니다.'], picture }
+      : state === 'focus' ? { kind: 'missing', lines: ['포커스를 받을 요소가 없습니다.'] }
       : { kind: 'failed', lines: ['이 검사를 완료하지 못했습니다.'] }
     return Promise.resolve(Response.json({ status: 'confirmed', result }))
   }
   openAt(designDraftLink(board, 'slow-bread', 2), design, new Map([[picture, { type: 'image/png', bytes }]]))
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
-  fireEvent.click(screen.getByRole('button', { name: '포인터 올림' }))
+  fireEvent.click(screen.getByRole('button', { name: '마우스 올림' }))
   await screen.findByText('검사 완료')
-  await screen.findByRole('img', { name: '포인터 올림' })
-  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  await screen.findByRole('img', { name: '마우스 올림' })
+  fireEvent.click(screen.getByRole('button', { name: '포커스' }))
   await screen.findByText('검사 결과 없음')
   fireEvent.click(screen.getByRole('button', { name: '누름' }))
   await screen.findByText('검사 실패')
@@ -159,19 +159,19 @@ it('keeps a late case result out of a different frame', async () => {
     if (action?.kind !== 'check_case') return undefined
     if (action.frame === '390') return new Promise<Response>(resolve => { finishOld = resolve })
     return Promise.resolve(Response.json({
-      status: 'confirmed', result: { kind: 'missing', lines: ['현재 화면에는 초점을 받을 요소가 없습니다.'] },
+      status: 'confirmed', result: { kind: 'missing', lines: ['현재 화면에는 포커스를 받을 요소가 없습니다.'] },
     }))
   }
   openAt(designDraftLink(board, 'slow-bread', 2), design)
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
-  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  fireEvent.click(screen.getByRole('button', { name: '포커스' }))
   await waitFor(() => expect(finishOld).toBeDefined())
   fireEvent.click(screen.getByRole('button', { name: '넓은 화면 1440' }))
-  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  fireEvent.click(screen.getByRole('button', { name: '포커스' }))
   await act(async () => finishOld?.(Response.json({
     status: 'confirmed', result: { kind: 'measured', lines: ['이전 화면의 검사 결과'], picture },
   })))
-  await screen.findByText('현재 화면에는 초점을 받을 요소가 없습니다.')
+  await screen.findByText('현재 화면에는 포커스를 받을 요소가 없습니다.')
   expect(screen.queryByText('이전 화면의 검사 결과')).toBeNull()
 })
 

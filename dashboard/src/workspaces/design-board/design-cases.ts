@@ -8,13 +8,13 @@ import type { Readings } from './design-line'
 import type { Shelf } from './design-pictures'
 
 const CASES = [
-  { label: '포인터 올림', input: { state: 'hover' } },
-  { label: '초점', input: { state: 'focus' } },
+  { label: '마우스 올림', input: { state: 'hover' } },
+  { label: '포커스', input: { state: 'focus' } },
   { label: '누름', input: { state: 'pressed' } },
-  { label: '열림', input: { state: 'open' } },
-  { label: '선택됨', input: { state: 'checked' } },
-  { label: '비활성', input: { state: 'disabled' } },
-  { label: '잘못된 입력', input: { state: 'wrong' } },
+  { label: '펼침', input: { state: 'open' } },
+  { label: '고름', input: { state: 'checked' } },
+  { label: '못 씀', input: { state: 'disabled' } },
+  { label: '틀림', input: { state: 'wrong' } },
   { label: '긴 문구', input: { stress: 'long' } },
   { label: '짧은 문구', input: { stress: 'short' } },
   { label: '빈 목록', input: { stress: 'empty' } },

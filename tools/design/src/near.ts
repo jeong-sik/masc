@@ -4,8 +4,10 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { compared, quoted } from './difference/say.ts'
 import { few } from './few.ts'
+import { spelled } from './spelled.ts'
 import { declarations } from './syntax.ts'
 import { isStyles, nodesOf } from './tree.ts'
+import type { Values } from './values.ts'
 
 interface Span { readonly from: number; readonly to: number }
 
@@ -19,7 +21,7 @@ const MOST_OFF = 1 / 3
 const ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' }
 const escaped = (sign: string) => ESCAPES[sign] ?? sign.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
 /** A text with the signs that do not show as a call can have them written: two texts that are apart by these alone would read the same. */
-export const said = (text: string): string => quoted(text, MOST).replace(/[^\S ]|\p{DI}/gu, escaped)
+export const said = (text: string, most = MOST): string => quoted(text, most).replace(/[^\S ]|\p{DI}/gu, escaped)
 
 /** What a letter that is the same takes off, so that of two stretches with as many changes the one with more of the text is taken. All of them together count less than one change. */
 const SAME = 2 ** -25
@@ -66,8 +68,15 @@ function stretch(text: string, sought: string): Span & { readonly off: number; r
  * What stands in a text where it is most like `old`, and both where they part,
  * as they are told. Nothing where another text is as near, such as one more
  * padding: neither of them is what somebody remembers.
+ *
+ * With the values of its names, a text that has them where `old` has the values
+ * comes before any that is like it by its letters. It is told to its end, since
+ * the next edit has to name all of it.
  */
-export function nearest(source: string, old: string): { readonly text: string; readonly has: string; readonly asks: string } | undefined {
+export function nearest(source: string, old: string, values?: Values): { readonly text: string; readonly has: string; readonly asks: string } | undefined {
+  const [same, another] = values ? spelled(source, old, values) : []
+  if (another !== undefined) return undefined
+  if (same !== undefined) return { text: same, has: said(same, Infinity), asks: said(old) }
   const sought = old.trim().slice(0, MOST_COMPARED / source.length), { from, to, off, isAlone } = stretch(source, sought)
   if (off >= MOST_OFF * sought.replace(/\s/g, '').length || (off && !isAlone)) return undefined
   // The space before it was asked for as well.

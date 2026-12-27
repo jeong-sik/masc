@@ -9,6 +9,7 @@ import { listed } from './difference/say.ts'
 import { nearest, places, said } from './near.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
+import type { Values } from './values.ts'
 
 interface Span { readonly from: number; readonly to: number }
 export interface Element extends Span {
@@ -104,7 +105,7 @@ const within = (inner: Span, outer: Span) => inner.from >= outer.from && inner.t
 /** A piece of a text that becomes another. `moved` is the element whose letters came here. */
 interface Change extends Span { readonly text: string; readonly moved?: Element }
 
-function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; readonly changes: readonly Change[] } {
+function changesOf(texts: Texts, edit: SheetEdit, values: Values | undefined): { readonly text: string; readonly changes: readonly Change[] } {
   const element = (name: string) => {
     const { text, e = refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } = find(texts, name)
     // The parser closes a form in a table where it opens, so there is no telling what a change of it would touch.
@@ -135,7 +136,7 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
   if (at < 0) {
     const [other] = [...texts].find(([, t]) => t.source.includes(edit.old)) ?? []
     if (other !== undefined) refuse(`${said(edit.old)} is not in ${where}; it is in ${called(other)}${other === SHEET ? `${places(texts.get(SHEET)!, edit.old)}: leave "in" out` : `: send "in":"${other}" with it`}`)
-    const near = nearest(scope, edit.old)
+    const near = nearest(scope, edit.old, values)
     refuse(near ? `${near.asks} is not in ${where}; nearest is ${near.has}${places(version, near.text, e)}` : `${said(edit.old)} is not in ${where}`)
   }
   if (scope.includes(edit.old, at + 1)) refuse(`${said(edit.old)} is in ${where} more than once${places(version, edit.old, e)}; name a smaller element or give more of the text`)
@@ -278,13 +279,15 @@ export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { 
  * its mark after the change, `was e12` for one that is gone, `<style>` for the
  * style sheets of the sheet, `<day-row>` for a part, and `<page>` for the page's
  * own markup, such as its body tag.
+ *
+ * `values` are those of the names in these texts, for what a refusal tells.
  */
-export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[]): Edited {
+export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[], values?: Values): Edited {
   const begin = (part: string | undefined, source: string): Version => { const text = textOf(source, part); return { ...text, part, left: elementsIn(text.tree, part) } }
   const begun = new Map([[SHEET, begin(undefined, sheet)], ...parts.map(({ name, text }) => [name, begin(name, text)] as const)]), texts = new Map(begun), moved = new Set<string>()
   for (const [i, one] of edits.entries()) {
     try {
-      const { text, changes } = changesOf(texts, one)
+      const { text, changes } = changesOf(texts, one, values)
       texts.set(text, applied(texts.get(text)!, changes))
       for (const c of changes) if (c.moved) moved.add(c.moved.mark)
     } catch (problem) {

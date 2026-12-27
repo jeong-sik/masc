@@ -25,7 +25,7 @@ import { frameOf, jobOf } from './draft.ts'
 import { edited } from './edits.ts'
 import { elementAt } from './element.ts'
 import { within } from './limits.ts'
-import { readChanges, readLines } from './lines.ts'
+import { readChanges, readLines, valuesIn } from './lines.ts'
 import { inspectAt, placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
 
@@ -64,9 +64,9 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const held = await texts(sheet, parts)
       return elementAt(held.sheet, held.parts, mark)
     },
-    async edit({ sheet, parts, edits }) {
+    async edit({ sheet, parts, edits, decided }) {
       const held = await texts(sheet, parts)
-      return edited(held.sheet, held.parts, edits)
+      return edited(held.sheet, held.parts, edits, decided && valuesIn(decided.foundation, decided.order))
     },
     async fonts({ draft }) {
       const { html, parts, foundation, fonts: customFonts = [] } = await jobOf(draft, [], bytes)

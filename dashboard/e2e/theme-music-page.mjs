@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
+import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
 import { checkPedalAndPulse } from './theme-music-pulse.mjs'
@@ -97,6 +98,8 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     const app = page.locator('.rt-music-studio .music-studio')
+    await checkMidiScore(page, app, directory)
+    assert.equal(imports.length, 0)
     const el = key => app.locator('[data-el="' + key + '"]')
     const tab = key => app.locator('[data-tab="' + key + '"]')
     const text = ['E','B','G','D','A','E'].map((label, index) =>

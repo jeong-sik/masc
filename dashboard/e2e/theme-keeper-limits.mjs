@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
-import { keeperPath } from '../src/routes/paths.ts'
+import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 
 const keeper = 'dawn'
 const target = `keeper:${keeper}`
@@ -82,6 +82,13 @@ export async function checkKeeperLimits(page, screenshot, wait) {
     } }])
     assert.deepEqual(await Promise.all([memory, pids, files, tmp].map(key => input(key).inputValue(wait))),
       ['', '96', '4096', '64m'])
+    // The phone replaces the dashboard header with the Keeper's own navigation.
+    // Leave the detail using its back link before restoring the dashboard theme.
+    if (await page.locator('.ap-shell').getAttribute('data-mobile') === 'true') {
+      await page.locator('[data-keeper-detail-nav]').getByRole('link', { name: 'Keeper 목록', exact: true }).tap(wait)
+      await page.locator(`[data-keeper-pane=list] .kp-roster-row[data-keeper="${keeper}"]`).waitFor(wait)
+      assert.equal(await page.evaluate(() => location.hash), '#' + ROUTE.keepers)
+    }
   } finally {
     await page.unroute(reads, read)
     await page.unroute(writes, write)

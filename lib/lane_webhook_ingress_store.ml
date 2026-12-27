@@ -414,45 +414,83 @@ let rec last_at_of = function
   | [ (_, _, at) ] -> Some at
   | _ :: (_ :: _ as rest) -> last_at_of rest
 
-(* Removes up to [rows_per_prune_step] expired settled rows up to [last],
-   seeking through [settled_observations_at] so recent rows and their body
-   overflow pages are not scanned. Returns [next_min_at = None] once all
-   expired rows up to [last] have been removed. *)
-let prune_step ~cutoff ~min_at ~last db =
-  let lower_bound, lower_bindings = match min_at with
-    | None -> "", []
-    | Some floor_at -> " AND at >= ?", [ Sqlite3.Data.FLOAT floor_at ] in
-  let select_sql =
-    "SELECT sequence, event, at FROM observations WHERE "
-    ^ settled_observation_predicate ^ lower_bound
-    ^ " AND sequence<=? ORDER BY at ASC, sequence ASC LIMIT ?" in
-  let select_bindings =
-    [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ]
-    @ lower_bindings
-    @ [ Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int rows_per_prune_step) ] in
-  let* rows = collect db ~operation:"find expired webhook observations" select_sql select_bindings
-    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1, Sqlite3.column_double st 2)) in
+let delete_batch db rows =
   match rows with
-  | [] -> Ok { removed = 0; next_min_at = None }
+  | [] -> Ok 0
   | _ :: _ ->
       let count = List.length rows in
       let places = String.concat "," (List.init count (fun _ -> "?")) in
-      let event_bindings = List.map (fun (_, event, _) -> text event) rows in
-      let seq_bindings = List.map (fun (seq, _, _) -> Sqlite3.Data.INT seq) rows in
+      let event_bindings = List.map (fun (_, event) -> text event) rows in
+      let seq_bindings = List.map (fun (seq, _) -> Sqlite3.Data.INT seq) rows in
       let* receivers = delete_count db ~operation:"prune settled webhook receivers"
         ("DELETE FROM keeper_receivers WHERE event IN (" ^ places ^ ")") event_bindings in
       let* redeliveries = delete_count db ~operation:"prune settled webhook redeliveries"
         ("DELETE FROM redeliveries WHERE event IN (" ^ places ^ ")") event_bindings in
       let+ observations = delete_count db ~operation:"prune settled webhook observations"
         ("DELETE FROM observations WHERE sequence IN (" ^ places ^ ")") seq_bindings in
-      let next_min_at =
-        if count < rows_per_prune_step then None else last_at_of rows in
-      { removed = receivers + redeliveries + observations; next_min_at }
+      receivers + redeliveries + observations
+
+(* Removes up to [rows_per_prune_step] expired settled rows up to [last],
+   seeking through [settled_observations_at] so recent rows and their body
+   overflow pages are not scanned. Keeps row [sequence = last] alive until the
+   final step so SQLite's rowid assignment never gives a concurrent arrival a
+   [sequence <= last] that a later step of this prune could delete. *)
+let prune_step_indexed ~cutoff ~min_at ~last db =
+  let lower_bound, lower_bindings = match min_at with
+    | None -> "", []
+    | Some floor_at -> " AND at >= ?", [ Sqlite3.Data.FLOAT floor_at ] in
+  let select_sql =
+    "SELECT sequence, event, at FROM observations WHERE "
+    ^ settled_observation_predicate ^ lower_bound
+    ^ " AND sequence<? ORDER BY at ASC, sequence ASC LIMIT ?" in
+  let select_bindings =
+    [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ]
+    @ lower_bindings
+    @ [ Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int rows_per_prune_step) ] in
+  let* rows = collect db ~operation:"find expired webhook observations" select_sql select_bindings
+    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1, Sqlite3.column_double st 2)) in
+  let count = List.length rows in
+  let base = List.map (fun (seq, event, _) -> seq, event) rows in
+  let* batch_rows =
+    if count < rows_per_prune_step then
+      let+ tail = choose db ~operation:"check final webhook observation"
+        ("SELECT sequence, event FROM observations WHERE sequence=? AND "
+         ^ settled_observation_predicate)
+        [ Sqlite3.Data.INT last; Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ]
+        (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1)) in
+      match tail with
+      | None -> base
+      | Some row -> row :: base
+    else Ok base in
+  let+ removed = delete_batch db batch_rows in
+  let next_min_at =
+    if count < rows_per_prune_step then None else last_at_of rows in
+  { removed; next_min_at }
+
+(* Fallback for existing format-4 databases without [settled_observations_at]:
+   walk [sequence] in bounded steps so arrivals interleave between commits
+   without ever taking a full-table DDL lock. [sequence = last] is only reached
+   on the final step, preserving the same concurrent-arrival boundary. *)
+let prune_step_by_sequence ~cutoff ~after ~last db =
+  let* step_end = choose db ~operation:"find the end of a webhook prune step"
+    "SELECT sequence FROM observations WHERE sequence>? AND sequence<? ORDER BY sequence LIMIT 1 OFFSET ?"
+    [ Sqlite3.Data.INT after; Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int (rows_per_prune_step - 1)) ]
+    (fun st -> Ok (Sqlite3.column_int64 st 0)) in
+  let upto = Option.value step_end ~default:last in
+  let* rows = collect db ~operation:"find expired webhook observations in step"
+    ("SELECT sequence, event FROM observations WHERE sequence>? AND sequence<=? AND "
+     ^ settled_observation_predicate)
+    [ Sqlite3.Data.INT after; Sqlite3.Data.INT upto;
+      Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ]
+    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1)) in
+  let+ removed = delete_batch db rows in
+  upto, removed
 
 (* An arrival's time is taken before it waits to be stored, and a clock can be
-   set back, so old rows may lie behind recent ones. The partial index
-   [settled_observations_at] orders every settled row by arrival time, so
-   every expired row up to the newest sequence at start is found directly. *)
+   set back, so old rows may lie behind recent ones. When the partial index
+   [settled_observations_at] is present, expired rows up to [last] are fetched
+   directly by arrival time; older format-4 databases without that index keep
+   walking [sequence] in bounded steps without taking a live DDL lock. *)
 let prune_settled ~config ~retention_days =
   if retention_days <= 0 then Ok 0
   else
@@ -465,14 +503,8 @@ let prune_settled ~config ~retention_days =
       match state with
       | None -> Ok 0
       | Some state ->
-          let* () =
-            if state.has_settled_index then Ok ()
-            else
-              with_db ~config ~mode:Prune ~missing:() (fun db ->
-                Sql.exec ~error:sql_error db ~operation:"index settled webhook observations"
-                  settled_observations_index_sql) in
-          match state.newest, state.has_removable with
-          | Some last, true ->
+          match state.newest, state.has_settled_index, state.has_removable with
+          | Some last, true, true ->
               let more_freelist = ref false in
               let rec walk ~min_at total =
                 let* batch = with_db ~config ~mode:Prune
@@ -480,7 +512,7 @@ let prune_settled ~config ~retention_days =
                   ~after_commit:(fun db batch ->
                     if Option.is_none batch.next_min_at then
                       run_post_prune_maintenance ~more_freelist db)
-                  (prune_step ~cutoff ~min_at ~last) in
+                  (prune_step_indexed ~cutoff ~min_at ~last) in
                 let total = total + batch.removed in
                 match batch.next_min_at with
                 | None -> Ok total
@@ -489,7 +521,22 @@ let prune_settled ~config ~retention_days =
               if !more_freelist then
                 reclaim_freelist ~config ~remaining:(max_incremental_vacuum_steps - 1);
               Ok total
-          | Some _, false | None, (true | false) ->
+          | Some last, false, (true | false) ->
+              let more_freelist = ref false in
+              let rec walk ~after total =
+                let* upto, removed = with_db ~config ~mode:Prune
+                  ~missing:(last, 0)
+                  ~after_commit:(fun db (upto, _) ->
+                    if Int64.equal upto last then
+                      run_post_prune_maintenance ~more_freelist db)
+                  (prune_step_by_sequence ~cutoff ~after ~last) in
+                let total = total + removed in
+                if Int64.equal upto last then Ok total else walk ~after:upto total in
+              let* total = walk ~after:0L 0 in
+              if !more_freelist then
+                reclaim_freelist ~config ~remaining:(max_incremental_vacuum_steps - 1);
+              Ok total
+          | Some _, true, false | None, (true | false), (true | false) ->
               if state.incremental_vacuum && Int64.compare state.freelist_count 0L > 0 then
                 reclaim_freelist ~config ~remaining:max_incremental_vacuum_steps;
               Ok 0

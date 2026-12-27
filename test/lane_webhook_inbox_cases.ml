@@ -431,7 +431,7 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
       check (pair int int) "every old row is removed" (1_200, 0) (removed, rows old))));
   check int "and no other row is" 602 (rows "1"))
 
-let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_path:_ config ->
+let settled_index_used_on_fresh_and_skipped_on_legacy_dbs () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
   let day = Masc_time_constants.days_to_seconds 1 in
   let now = Time_compat.now () in
@@ -445,24 +445,84 @@ let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_p
   let plan = query_plan_details path
     (Printf.sprintf
        "SELECT sequence, event, at FROM observations \
-        WHERE accepted=1 AND at < %.1f AND sequence<=100 \
+        WHERE accepted=1 AND at < %.1f AND sequence<100 \
         ORDER BY at ASC, sequence ASC LIMIT 500"
        (now -. day)) in
   check bool "prune query uses settled_observations_at index" true
     (List.exists (fun line -> String_util.contains_substring line "settled_observations_at") plan);
-  (* Simulate a pre-upgrade format-4 inbox without settled_observations_at. *)
+  (* Simulate an existing large format-4 inbox without settled_observations_at.
+     Live prune must fall back to bounded sequence chunks without taking a
+     full-table DDL write lock, while still reclaiming freed pages. *)
   sql path "DROP INDEX settled_observations_at";
-  check (list (option string)) "index removed for upgrade simulation" [] (has_settled_index ());
+  check (list (option string)) "index removed for existing-db simulation" [] (has_settled_index ());
   let version_before = query_int path "PRAGMA user_version" in
-  fill config ~count:5 ~at:(now -. (2. *. day));
-  check int "upgrade prune removes expired rows" 5
+  fill ~body_expr:"randomblob(32768)" config ~count:32 ~at:(now -. (2. *. day));
+  let pages_before = query_int path "PRAGMA page_count" in
+  check int "fallback prune removes expired rows" 32
     (stored (S.prune_settled ~config ~retention_days:1));
-  check (list (option string)) "existing format-4 inbox gains settled_observations_at"
-    [Some "settled_observations_at"] (has_settled_index ());
-  check int "user_version stays unchanged across index upgrade" version_before
+  check (list (option string)) "live prune does not create settled_observations_at"
+    [] (has_settled_index ());
+  check int "user_version stays unchanged" version_before
     (query_int path "PRAGMA user_version");
-  check int "second prune is idempotent" 0
+  check int "fallback prune reclaims all freed pages" 0
+    (query_int path "PRAGMA freelist_count");
+  check bool "fallback prune reclaims more than 64 pages" true
+    (pages_before - query_int path "PRAGMA page_count" > 64);
+  check int "fresh row survives fallback prune" 1
+    (query_int path "SELECT count(*) FROM observations");
+  check int "second prune is a no-op" 0
     (stored (S.prune_settled ~config ~retention_days:1)))
+
+(* Row [sequence = last] can have the earliest timestamp due to clock skew.
+   Keeping [sequence = last] alive until the final step prevents SQLite from
+   reusing a [sequence <= last] rowid for an arrival admitted mid-prune, even
+   when that concurrent arrival is [Keep] with an expired timestamp. *)
+let concurrent_expired_keep_arrival_survives_prune () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  let day = Masc_time_constants.days_to_seconds 1 in
+  let now = Time_compat.now () in
+  ignore (stored (admit ~observed_at:(now -. (2. *. day)) ~handoff:S.Keep
+                    config (S.Sender (Named "first-old"))));
+  fill config ~count:598 ~at:(now -. (2. *. day));
+  (* Highest sequence at prune start (600), with the earliest [at] in the table. *)
+  ignore (stored (admit ~observed_at:(now -. (3. *. day)) ~handoff:S.Keep
+                    config (S.Sender (Named "oldest-at-tail"))));
+  check int "tail row has sequence 600" 600 (query_int path "SELECT max(sequence) FROM observations");
+  let reader = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let read_step statement =
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec reader statement)) then fail (Sqlite3.errmsg reader) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
+    read_step "BEGIN; SELECT count(*) FROM observations";
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let prune = Eio.Fiber.fork_promise ~sw (fun () ->
+        stored (S.prune_settled ~config ~retention_days:1)) in
+      while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
+        Eio.Time.sleep env#clock 0.001
+      done;
+      let arrival = Eio.Fiber.fork_promise ~sw (fun () ->
+        let admitted =
+          stored (admit ~observed_at:(now -. (2. *. day)) ~handoff:S.Keep
+                    config (S.Sender (Named "meanwhile-expired-keep"))) in
+        let rows_while_pruning = query_int path "SELECT count(*) FROM observations" in
+        admitted, rows_while_pruning) in
+      (* Let [arrival] park on [writers] before releasing the reader so it
+         deterministically commits between step 1 and step 2. *)
+      Eio.Fiber.yield ();
+      read_step "COMMIT";
+      let (meanwhile_row, acceptance), rows_while_pruning = Eio.Promise.await_exn arrival in
+      check bool "concurrent arrival is retained" true (acceptance = S.Retained);
+      check int "concurrent arrival ran between step 1 and step 2" 101 rows_while_pruning;
+      let removed = Eio.Promise.await_exn prune in
+      check int "only the 600 pre-existing rows are pruned" 600 removed;
+      check int "the concurrent expired Keep arrival survives" 1
+        (query_int path "SELECT count(*) FROM observations");
+      check bool "concurrent arrival received sequence > 600" true
+        (query_int path
+           (Printf.sprintf "SELECT sequence FROM observations WHERE event='%s'" meanwhile_row.event_id)
+         > 600);
+      let stored_row, _ = read config meanwhile_row.event_id in
+      check string "concurrent arrival receipt stays readable"
+        meanwhile_row.receipt stored_row.S.receipt))))
 
 let prune_settled_reclaims_more_than_64_freed_pages () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
@@ -515,8 +575,10 @@ let cases = [
     arrivals_are_stored_while_old_rows_are_pruned;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
-  test_case "settled_observations_at index is created on fresh and existing format-4 inboxes" `Quick
-    settled_index_created_on_fresh_and_existing_dbs;
+  test_case "settled_observations_at is used on fresh inboxes and avoided via chunk fallback on existing ones" `Quick
+    settled_index_used_on_fresh_and_skipped_on_legacy_dbs;
+  test_case "a concurrent expired Keep arrival survives an in-flight indexed prune" `Quick
+    concurrent_expired_keep_arrival_survives_prune;
   test_case "pruning reclaims more than 64 freed pages and drains leftover freelist" `Quick
     prune_settled_reclaims_more_than_64_freed_pages;
 ]

@@ -16,6 +16,7 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - dashboard-drops
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -41,6 +42,81 @@ permissions:
   contents: read
 
 jobs:
+  dashboard-drops:
+    if: inputs.target == 'dashboard-drops'
+    name: Themes, personal and operator chat, Runtime without Lanes or workflow drawings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Verify PR inputs and inspect the original import graph
+        env:
+          EXPECTED_PARENT: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD^
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT"
+          git diff --exit-code HEAD^ HEAD -- .
+          corepack enable && corepack prepare "$(node -p "require('./package.json').packageManager")" --activate
+          pnpm install --frozen-lockfile
+          pnpm test design-system/workspace-dependencies.test.ts design-system/flow-views.test.ts
+      - name: Regenerate Relay from surviving workspaces
+        run: |
+          set -euo pipefail
+          mv src/workspaces/lanes "$RUNNER_TEMP/lanes"
+          mv src/flow-views "$RUNNER_TEMP/flow-views"
+          mv src/__generated__ "$RUNNER_TEMP/full"
+          test ! -e src/workspaces/lanes && test ! -e src/flow-views
+          pnpm relay
+          cat > tsconfig.survivors.json <<'EOF'
+          {
+            "extends": "./tsconfig.json",
+            "include": [
+              "src/vite-env.d.ts", "src/vitest.d.ts", "src/types",
+              "src/shell/theme-picker.test.ts", "src/shell/local-palettes.test.ts", "src/workspaces/account/appearance-panel.test.ts",
+              "src/workspaces/keepers/keepers-unchosen.test.ts", "src/workspaces/keepers/index.ts", "src/workspaces/keepers/keeper-roster.ts",
+              "src/workspaces/keepers/keeper-roster-read.ts", "src/workspaces/keepers/keeper-roster-moves.test.ts",
+              "src/workspaces/keepers/keepers.test.ts", "src/workspaces/keepers/keeper-chat-focus.test.ts", "src/workspaces/keepers/chat-landmarks.test.ts",
+              "src/workspaces/keepers/personal-keepers.test.ts", "src/workspaces/keepers/keeper-group-relay.test.ts",
+              "src/workspaces/runtime/index.ts", "src/workspaces/runtime/addons-tab.ts", "src/patchbay"
+            ]
+          }
+          EOF
+      - name: Check the real Keeper and Runtime entries and tests
+        run: pnpm exec tsc -p tsconfig.survivors.json
+      - name: Exercise theme selection and import, account settings, both kinds of chat, groups and Runtime
+        if: ${{ !cancelled() }}
+        run: |
+          test ! -e src/workspaces/lanes && test ! -e src/flow-views
+          pnpm test src/shell/{theme-picker,local-palettes}.test.ts src/workspaces/account/appearance-panel.test.ts src/workspaces/keepers/{keepers,keepers-unchosen,chat-landmarks,keeper-chat-focus,keeper-chat-history,keeper-chat-queue-strip,personal-keepers,keeper-group-relay,keeper-roster-moves,connector-patch-activity}.test.ts src/workspaces/runtime/{runtime,addon-installation-logs-rack,addon-patch-targets,addon-webhooks,addon-impact}.test.ts src/patchbay/
+
+      - name: Bundle theme styles, illustrations, and chat styles without either removed folder
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          test ! -e src/workspaces/lanes && test ! -e src/flow-views
+          node --input-type=module <<'JS'
+          import {build,createLogger} from 'vite'
+          const logger=createLogger('info')
+          logger.warn=logger.warnOnce=message=>{ throw Error(message) }
+          const result=await build({
+            configFile:false,customLogger:logger,
+            build:{write:false,assetsInlineLimit:0,rollupOptions:{input:{
+              themes:'src/styles/looks/index.css',chat:'src/workspaces/keepers/keepers.css',
+            }}},
+          })
+          console.info("Emitted styles and resources",result.output.length)
+          JS
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in Chromium

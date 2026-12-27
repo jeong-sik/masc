@@ -412,14 +412,7 @@ let test_machine_package_skills_follow_attachment () =
         let entry = skill published name in
         checked_read reader ("read-" ^ name)
           (Skill_reference.to_yojson (Snapshot.entry_reference entry)) entry.document.body) names;
-      (* A Keeper turn passes the host descriptors plus the tools its attached
-         workers export (keeper_run_tools_setup). of_snapshot uses them only as
-         a preparation cache key; it does not check Skill text against them. *)
-      let exports = (Keeper_lane_addon_runtime.snapshot ~config:fixture.config
-        ~keeper_name:"fixture-keeper").exports in
-      let descriptors = Keeper_tool_descriptor.all_descriptors ()
-        @ List.map Keeper_lane_addon_descriptor.create exports in
-      let catalog, diagnostics = Catalog.of_snapshot ~descriptors published in
+      let catalog, diagnostics = Catalog.of_snapshot published in
       check int "package instructions parse without diagnostics" 0 (List.length diagnostics);
       List.iter (fun name ->
         check bool "the catalog offers the package skill" true

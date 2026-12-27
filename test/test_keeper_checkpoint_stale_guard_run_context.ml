@@ -191,8 +191,7 @@ description: Keeper refusal fixture
           ~resume:Keeper_turn_resume.Admitted_input
           ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
           ~tool_authority:
-            (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
-               ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
+            (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name)
           ~runtime_id:"unconfigured-test-runtime" ()
       in
       (match settlement.Keeper_agent_run.result with
@@ -257,8 +256,7 @@ let test_checkpoint_read_error_stops_turn ~io_failure () =
       ~resume:Keeper_turn_resume.Admitted_input
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
-        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
-           ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
+        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name)
       ~runtime_id:"unconfigured-test-runtime" ()
   in
   let result = result.Keeper_agent_run.result in
@@ -313,8 +311,7 @@ let test_unreadable_constitution_stops_turn_and_the_next_tick_resumes () =
       ~resume:Keeper_turn_resume.Admitted_input
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
-        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
-           ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
+        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name)
       ~runtime_id:"unconfigured-test-runtime" ()
   in
   (match settlement.Keeper_agent_run.result with

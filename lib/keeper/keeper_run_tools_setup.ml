@@ -390,17 +390,7 @@ let prepare_agent_setup
      [keeper_receipt_wait] call in a run with no chat execution is refused
      ([Keeper_tool_receipt_wait.handle]). *)
   let tool_descriptors = tool_authority.Keeper_turn_tool_authority.descriptors in
-  let preparation =
-    Keeper_skill_preparation_runtime_observation.with_turn
-      ?preview
-      ~config ~keeper_name:meta.name
-      ~turn_ref:(Ids.Turn_ref.make
-        ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-        ~absolute_turn:keeper_turn_id)
-      ~phase:Keeper_skill_preparation_runtime_observation.Executable_setup (fun () ->
-    Keeper_turn_tool_authority.bind
-      ~descriptors:tool_descriptors ~snapshot:skill_snapshot (Some tool_authority))
-  in
+  let skill_catalog, skill_diagnostics = Keeper_skill_catalog.of_snapshot skill_snapshot in
   let snapshot_rev =
     Skill_catalog_snapshot.snapshot_revision_to_string
       (Skill_catalog_snapshot.snapshot_revision skill_snapshot)
@@ -414,7 +404,7 @@ let prepare_agent_setup
          (Yojson.Safe.to_string
             (Skill_catalog_snapshot.identity_to_yojson diagnostic.identity))
          (Keeper_skill_catalog.error_to_string diagnostic.error))
-    preparation.diagnostics;
+    skill_diagnostics;
   let masc_tools = Keeper_meta_contract.masc_tools meta in
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
@@ -423,8 +413,8 @@ let prepare_agent_setup
       ~tool_descriptors
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
       ~skill_names
-      ~global_skill_catalog:preparation.catalog
-      ~skill_inventory:preparation.inventory
+      ~global_skill_catalog:skill_catalog
+      ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
   in
   (* A deny entry that names nothing is refused where the profile is loaded
      ([Keeper_types_profile.unknown_deny_tools], kind [Unknown_deny_tool]), so
@@ -900,7 +890,7 @@ let prepare_agent_setup
     ~runtime_id_string
     ~config_root ~runtime_config_path
     ~trajectory
-    ~skill_projection_diagnostics:preparation.diagnostics
+    ~skill_projection_diagnostics:skill_diagnostics
     ?runtime_manifest_context ?runtime_manifest_append ()
   in
   (* The selected host installs one guard. Both share the same continuation,

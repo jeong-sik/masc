@@ -43,13 +43,14 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
     (profile : Keeper_types_profile.keeper_profile_defaults) =
   let snapshot = Keeper_agent_run.capture_skill_snapshot ~base_path:config.Workspace.base_path in
   let frozen = Keeper_turn_tool_authority.capture_with_exports
-      ~config ~keeper_name:meta.name ~snapshot ~exports in
+      ~config ~keeper_name:meta.name ~exports in
+  let global_skill_catalog, _ = Keeper_skill_catalog.of_snapshot snapshot in
   Surface.create_with_descriptors_policy
     ~masc_tools:(Keeper_meta_contract.masc_tools meta)
     ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
     ~tool_descriptors:frozen.descriptors ~tool_deny:profile.tool_deny
     ~skill_names:profile.skill_names
-    ~global_skill_catalog:frozen.preparation.catalog ~skill_inventory:frozen.preparation.inventory
+    ~global_skill_catalog ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
 ;;
 
 let admitted surface {origin;_} name =

@@ -376,7 +376,7 @@ let test_fleet_prompt_already_has_a_writer () =
           ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
           ~resume:Keeper_turn_resume.Admitted_input
           ~skill_snapshot:snapshot
-          ~tool_authority:(Keeper_turn_tool_authority.capture ~config ~keeper_name:name ~snapshot)
+          ~tool_authority:(Keeper_turn_tool_authority.capture ~config ~keeper_name:name)
           ~runtime_id:"unconfigured-test-runtime" ()
       with
       | exception Saw_prompt names -> check (list string) "writer before prompt" [ name ] names

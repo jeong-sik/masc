@@ -696,14 +696,14 @@ let test_update_edits_a_skill_outside_the_selection () =
          | Some snapshot -> snapshot
          | None -> fail "no snapshot after publish"
        in
-       let catalog, _ = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
+       let catalog, _ = Keeper_skill_catalog.of_snapshot snapshot in
        let surface =
          Keeper_capability_surface.create_with_descriptors
            ~tool_descriptors:descriptors
            ~tool_deny:[]
            ~skill_names:(Some [ "guide" ])
            ~global_skill_catalog:catalog
-           ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot)
+           ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
        in
        let names catalog =
          List.map

@@ -596,13 +596,10 @@ let run_keeper_cycle
                current_task,skill_snapshot)
                in
                let tool_authority =
-                 Keeper_skill_preparation_runtime_observation.with_turn
-                   ~preview
-                   ~config ~keeper_name:meta.name
-                   ~turn_ref:preparation_turn_ref
-                   ~phase:Keeper_skill_preparation_runtime_observation.Autonomous_turn_capture @@ fun () ->
-                 Keeper_turn_tool_authority.capture
-                   ~config ~keeper_name:meta.name ~snapshot:skill_snapshot
+                 Keeper_turn_preview.with_preparation ~writer:(Some preview)
+                   ~turn_ref:(Some preparation_turn_ref)
+                   ~phase:Keeper_turn_preview.Skill_preparation @@ fun () ->
+                 Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
                in
                let active_goal_summaries =
                  Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name

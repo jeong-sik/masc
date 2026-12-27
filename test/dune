@@ -4129,7 +4129,6 @@
   fs_compat
   masc
   masc.agent_core
-  masc.server
   masc.skill_config
   masc.skill_reference
   masc.skill_snapshot

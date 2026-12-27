@@ -66,25 +66,17 @@ let item_of_rejection (rejection : Skill_catalog_snapshot.rejection) =
     }
 ;;
 
-let of_prepared preparation =
-  let snapshot = Keeper_skill_catalog.prepared_snapshot preparation in
+let of_snapshot snapshot =
   let projected =
-    Keeper_skill_catalog.fold_prepared_entries
-      preparation
-      ~init:[]
-      ~f:(fun items entry projection ~effective ->
-        item_of_entry ~effective entry projection :: items)
-    |> List.rev
+    Keeper_skill_catalog.project_snapshot snapshot
+    |> List.map (fun (entry : Keeper_skill_catalog.projected_entry) ->
+      item_of_entry ~effective:entry.effective entry.snapshot_entry entry.projection)
   in
   let rejected = Skill_catalog_snapshot.rejections snapshot |> List.map item_of_rejection in
   { snapshot
   ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision snapshot
   ; items = projected @ rejected
   }
-;;
-
-let of_snapshot ?(descriptors = Keeper_tool_descriptor.all_descriptors ()) snapshot =
-  of_prepared (Keeper_skill_catalog.prepare_snapshot ~descriptors snapshot)
 ;;
 
 let snapshot_revision inventory = inventory.snapshot_revision

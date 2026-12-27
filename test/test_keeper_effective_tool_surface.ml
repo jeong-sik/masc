@@ -525,45 +525,6 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
        = Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported)
 ;;
 
-(* A projection with no captured turn prepares the catalog itself and records
-   one retained surface for it, under the snapshot it projected. *)
-let test_fresh_projection_reports_one_retained_surface () =
-  Eio_main.run @@ fun _ ->
-  let module O = Keeper_skill_preparation_observation in
-  let snapshot = skill_snapshot () in
-  let reports = ref [] in
-  (match
-     O.capture ~on_report:(fun report -> reports := report :: !reports) (fun () ->
-       project ~snapshot ~native_posture:Runtime_native_tools.Native_read ())
-   with
-   | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
-   | Ok surface ->
-     check bool "the global Skill reaches the surface" true
-       (List.exists
-          (Skill_reference.equal (reference_by_name snapshot "guide"))
-          surface.instruction_skills));
-  let report =
-    match !reports with
-    | [ report ] -> report
-    | _ -> fail "one surface report expected"
-  in
-  check bool "the projection reports a returned capture" true
-    (report.coverage = O.Fiber_capture && report.outcome = O.Returned);
-  let retained =
-    List.filter
-      (fun (sample : O.sample) -> sample.component = O.Retained_turn_surface)
-      report.samples
-  in
-  check int "one retained surface for the projection" 1 (List.length retained);
-  List.iter
-    (fun (sample : O.sample) ->
-       check bool "the retained surface names the projected snapshot" true
-         (sample.snapshot_revision = Skill_catalog_snapshot.snapshot_revision snapshot
-          && sample.outcome = O.Returned
-          && sample.decision = Some O.Reused))
-    retained
-;;
-
 let[@inline never] unowned_addon_generation tool =
   let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~package_id:"fixture"
       ~instance_id:"same-fixture-id" in
@@ -705,8 +666,6 @@ let () =
         ; test_case "approval covers every runnable spare" `Quick test_lane_approval_posture
         ; test_case "runtime capability suppression is explicit and empty" `Quick
             test_runtime_capability_suppression_is_explicit_and_empty
-        ; test_case "fresh projection reports one retained surface" `Quick
-            test_fresh_projection_reports_one_retained_surface
         ; test_case "masc_enabled false withholds all descriptors and skills" `Quick
             test_masc_disabled_withholds_all_tools_and_skills
         

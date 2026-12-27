@@ -184,11 +184,12 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
    우선순위대로 읽어 불변 스냅샷을 발행한다. `Agent_core.Skill_document.decode`가
    frontmatter 계약과 디렉터리 이름 일치를 검증하고, 위반 문서는 그 항목만 rejection으로
    격리한다. `SKILL.md`가 없는 디렉터리는 건너뛴다.
-2. **카탈로그 투영 (`Keeper_skill_catalog`)**: `Keeper_skill_catalog.prepare_snapshot`이
-   발행 스냅샷을 런타임 표면으로 한 번 투영한다. `Skill_catalog_snapshot_service`의 단일
-   스냅샷을 세 소비자가 공유한다.
-   - **턴 도구 표면 (`keeper_run_tools_setup`)**: 턴 시작 시 `Keeper_turn_tool_authority.capture`로
-     도구 descriptor와 카탈로그를 고정하고, `Keeper_capability_surface`가 `[keeper.skills].names`를
+2. **카탈로그 투영 (`Keeper_skill_catalog`)**: `Keeper_skill_catalog.of_snapshot`이
+   발행 스냅샷에서 이름으로 읽히는 Skill 목록을 만든다. 입력은 스냅샷 하나뿐이라 같은
+   스냅샷이면 늘 같은 목록이다. `Skill_catalog_snapshot_service`의 단일 스냅샷을 세
+   소비자가 공유한다.
+   - **턴 도구 표면 (`keeper_run_tools_setup`)**: 턴 시작 시 스냅샷과
+     `Keeper_turn_tool_authority.capture`의 도구 descriptor를 고정하고, `Keeper_capability_surface`가 `[keeper.skills].names`를
      적용해 `keeper_skill` 도구(`lib/keeper/keeper_instruction_skill.ml`)를 노출한다.
    - **프롬프트 (`keeper_unified_prompt`)**: 지명된 스킬 안내를 조합한다.
    - **대시보드 (`lib/skill_catalog_view.ml`, GraphQL `Query.skills`)**: shadow 항목과

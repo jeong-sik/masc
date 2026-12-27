@@ -87,13 +87,13 @@ let exact_reference snapshot ~source_id ~package_id ~name =
 ;;
 
 let skill_of_reference snapshot reference =
-  match Snapshot.resolve_reference snapshot reference with
-  | Error _ -> fail "fixture exact reference does not resolve"
-  | Ok entry ->
-    (match Masc.Keeper_skill_catalog.project_entry_or_fallback snapshot entry with
-     | Masc.Keeper_skill_catalog.Projected skill -> skill
-     | Masc.Keeper_skill_catalog.Entry_unavailable error ->
-       fail (Masc.Keeper_skill_catalog.error_to_string error))
+  let catalog, _ = Masc.Keeper_skill_catalog.all_entries_of_snapshot snapshot in
+  Masc.Keeper_skill_catalog.skills catalog
+  |> List.find_opt (fun (skill : Masc.Keeper_skill_catalog.skill) ->
+    Option.equal Reference.equal skill.reference (Some reference))
+  |> function
+  | Some skill -> skill
+  | None -> fail "fixture exact reference does not resolve to a Skill"
 ;;
 
 let instruction_skill reference (skill : Masc.Keeper_skill_catalog.skill) =
@@ -958,246 +958,6 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   check bool "cancelled advice does not publish a successful tool result" true (Option.is_none !captured)
 ;;
 
-let preparation_for_cache_scenario ~snapshot ~descriptors =
-  Masc.Keeper_turn_tool_authority.bind ~descriptors ~snapshot None
-;;
-
-let cache_scenario_snapshot name =
-  snapshot (config (source_row ~id:"only" ~path:"skills"))
-    [[name, document ~name ~description:"owned preparation" "BODY"]]
-;;
-
-let test_interleaved_preparation_keeps_each_exact_tool_binding () =
-  let frozen = cache_scenario_snapshot "interleaved" in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let original = preparation_for_cache_scenario ~snapshot:frozen ~descriptors in
-  let first, rest = match descriptors with
-    | first :: rest -> first, rest
-    | [] -> fail "the canonical Tool fixture is empty" in
-  let replacement = { first with description = first.description ^ " replacement object" } in
-  let replaced = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(replacement :: rest) in
-  check bool "equal Tool names and ids do not reuse a replaced authority object" false
-    (original == replaced);
-  let reordered = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(List.rev descriptors) in
-  check bool "descriptor ordering is part of the frozen binding" false (original == reordered);
-  let other = cache_scenario_snapshot "other" in
-  ignore (preparation_for_cache_scenario ~snapshot:other ~descriptors);
-  Gc.full_major ();
-  let restored = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(List.map Fun.id descriptors) in
-  check bool "a fresh list of the same owned Tools reuses the original full preparation" true
-    (restored == original);
-  check bool "the inventory and catalog share that exact preparation" true
-    (restored.inventory == original.inventory && restored.catalog == original.catalog);
-  check bool "the replacement binding survives independent interleaving too" true
-    (replaced == preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(replacement :: rest))
-;;
-
-let test_simultaneous_cold_preparation_is_shared () =
-  let frozen = cache_scenario_snapshot "parallel-cold" in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let ready = Semaphore.Counting.make 0 and start = Semaphore.Counting.make 0 in
-  let prepare () =
-    Semaphore.Counting.release ready;
-    Semaphore.Counting.acquire start;
-    preparation_for_cache_scenario ~snapshot:frozen ~descriptors in
-  let left = Domain.spawn prepare and right = Domain.spawn prepare in
-  Semaphore.Counting.acquire ready;
-  Semaphore.Counting.acquire ready;
-  Semaphore.Counting.release start;
-  Semaphore.Counting.release start;
-  let left = Domain.join left and right = Domain.join right in
-  check bool "both callers receive one complete immutable product" true (left == right);
-  check bool "the shared inventory belongs to the original frozen source" true
-    (Snapshot.snapshot_revision frozen = Masc.Keeper_skill_inventory.snapshot_revision left.inventory)
-;;
-
-let[@inline never] unowned_preparation_snapshot () =
-  let frozen = cache_scenario_snapshot "unowned-source" in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let preparation = preparation_for_cache_scenario ~snapshot:frozen ~descriptors in
-  let source = Weak.create 1 and product = Weak.create 1 in
-  Weak.set source 0 (Some frozen);
-  Weak.set product 0 (Some preparation);
-  source, product
-;;
-
-let[@inline never] unowned_preparation_descriptor frozen =
-  let canonical = match Masc.Keeper_tool_descriptor.all_descriptors () with
-    | first :: _ -> first
-    | [] -> fail "the canonical Tool fixture is empty" in
-  let descriptor = { canonical with description = canonical.description ^ " unowned object" } in
-  let preparation = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:[descriptor] in
-  let authority = Weak.create 1 and product = Weak.create 1 in
-  Weak.set authority 0 (Some descriptor);
-  Weak.set product 0 (Some preparation);
-  authority, product
-;;
-
-let test_preparation_cache_does_not_own_retired_inputs () =
-  let source, source_product = unowned_preparation_snapshot () in
-  let active_source = cache_scenario_snapshot "active-source" in
-  let descriptor, descriptor_product = unowned_preparation_descriptor active_source in
-  Gc.full_major ();
-  check bool "canonical Tools do not keep an unowned source alive" false (Weak.check source 0);
-  check bool "the derived product does not retain its own dead source key" false (Weak.check source_product 0);
-  check bool "an owned source does not keep an unowned Tool object alive" false (Weak.check descriptor 0);
-  check bool "the derived product does not retain its own dead Tool key" false (Weak.check descriptor_product 0);
-  check int "the independently owned source remains usable" 1 (List.length (Snapshot.entries active_source))
-;;
-
-let test_preparation_observes_actual_cold_and_reused_products () =
-  Eio_main.run @@ fun _ ->
-  let module O = Masc.Keeper_skill_preparation_observation in
-  let frozen = cache_scenario_snapshot "observed-products" in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let reports = ref [] in
-  let result = O.capture ~on_report:(fun report -> reports := report :: !reports) (fun () ->
-    let first = preparation_for_cache_scenario ~snapshot:frozen ~descriptors in
-    let again = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(List.map Fun.id descriptors) in
-    check bool "measurement retains actual product sharing" true (first == again);
-    "operation value") in
-  check string "measurement retains the operation value" "operation value" result;
-  let report = match !reports with [report] -> report | _ -> fail "one complete preparation report expected" in
-  check bool "actual fiber coverage" true (report.coverage = O.Fiber_capture);
-  let count component decision = List.filter (fun (sample : O.sample) ->
-      sample.component = component && sample.decision = Some decision) report.samples |> List.length in
-  check int "one actual projection construction" 1 (count O.Projection O.Constructed);
-  check int "one actual projection reuse" 1 (count O.Projection O.Reused);
-  check int "one actual full product construction" 1 (count O.Catalog_product O.Constructed);
-  check int "one actual full product reuse" 1 (count O.Catalog_product O.Reused);
-  check int "both retained surface uses are distinct from cache lookups" 2 (count O.Retained_turn_surface O.Reused);
-  List.iter (fun (sample : O.sample) ->
-    check bool "only this original source is sampled" true
-      (sample.snapshot_revision = Snapshot.snapshot_revision frozen);
-    check bool "sample completion is actual, within this capture" true
-      (match sample.finished_ns with Some finished -> sample.entered_ns <= finished && finished <= report.elapsed_ns | None -> false);
-    match sample.component with
-    | O.Retained_turn_surface ->
-      check bool "retained handles do not invent a lock acquisition" true (Option.is_none sample.lock_acquired_ns)
-    | O.Projection | O.Catalog_product ->
-      check bool "actual lookup and acquisition precede the decision" true
-        (match sample.lookup_finished_ns,sample.lock_acquired_ns,sample.decision_ns with
-         | Some lookup,Some acquired,Some decided -> sample.entered_ns <= lookup && lookup <= acquired && acquired <= decided
-         | _ -> false)) report.samples
-;;
-
-let test_preparation_capture_isolates_nested_work_and_preserves_cancellation () =
-  Eio_main.run @@ fun _ ->
-  let module O = Masc.Keeper_skill_preparation_observation in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let outer = cache_scenario_snapshot "outer-observation" and inner = cache_scenario_snapshot "inner-observation" in
-  let reports = ref [] in
-  let capture name operation = O.capture ~on_report:(fun report -> reports := (name,report)::!reports) operation in
-  (try
-    Eio.Cancel.sub (fun context ->
-      capture "outer" (fun () ->
-        ignore (preparation_for_cache_scenario ~snapshot:outer ~descriptors);
-        capture "inner" (fun () ->
-          ignore (preparation_for_cache_scenario ~snapshot:inner ~descriptors));
-        Eio.Cancel.cancel context Exit;
-        Eio.Fiber.yield ())
-    );
-    fail "caller cancellation was swallowed"
-   with Eio.Cancel.Cancelled _ -> ());
-  let outside = List.assoc "outer" !reports and inside = List.assoc "inner" !reports in
-  check bool "cancelled outer work is not reported as success" true (outside.outcome = O.Cancelled);
-  check bool "settled nested work keeps its own result" true (inside.outcome = O.Returned);
-  List.iter (fun (sample : O.sample) -> check bool "nested work cannot borrow outer clock or source" true
-    (sample.snapshot_revision = Snapshot.snapshot_revision inner)) inside.samples;
-  List.iter (fun (sample : O.sample) ->
-    check bool "original samples survive cancellation without nested attribution" true
-      (sample.snapshot_revision = Snapshot.snapshot_revision outer && sample.outcome = O.Returned)) outside.samples;
-  (match O.capture ~on_report:(fun report -> reports := ("error",report)::!reports)
-      (fun () -> failwith "fixture failure before cache access") with
-   | () -> fail "the raised preparation failure was swallowed"
-   | exception Failure _ -> ());
-  let error = List.assoc "error" !reports in
-  check bool "failure before cache access is not an empty successful preparation" true
-    (error.outcome = O.Raised && error.samples = []);
-  let left_entered,enter_left = Eio.Promise.create () and right_entered,enter_right = Eio.Promise.create () in
-  Eio.Fiber.both
-    (fun () -> capture "left" (fun () ->
-      ignore (preparation_for_cache_scenario ~snapshot:outer ~descriptors);
-      Eio.Promise.resolve enter_left ();
-      Eio.Promise.await right_entered))
-    (fun () -> capture "right" (fun () ->
-      ignore (preparation_for_cache_scenario ~snapshot:inner ~descriptors);
-      Eio.Promise.resolve enter_right ();
-      Eio.Promise.await left_entered));
-  List.iter (fun (name,source) ->
-    let report = List.assoc name !reports in
-    check bool "overlapping original work retains its own settled capture" true
-      (report.outcome = O.Returned && report.samples <> []);
-    List.iter (fun (sample : O.sample) ->
-      check bool "parallel work cannot borrow sibling source or clock scope" true
-        (sample.snapshot_revision = Snapshot.snapshot_revision source)) report.samples)
-    ["left",outer;"right",inner]
-;;
-
-let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
-  Eio_main.run @@ fun _ ->
-  Eio.Switch.run @@ fun sw ->
-  let module R = Masc.Keeper_skill_preparation_runtime_observation in
-  let module M = Masc.Keeper_runtime_manifest in
-  let root = Filename.temp_file "masc-preparation-observation-" "" in
-  Sys.remove root;
-  Fs_compat.mkdir_p root;
-  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree root);
-  let config = Masc.Workspace.default_config root in
-  let keeper_name = "observed" in
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"original-preparation-trace" ~absolute_turn:7 in
-  let owner = Masc.Keeper_interrupt_token.fresh () in
-  let preview = Masc.Keeper_turn_preview_owner.with_owner ~interrupt_token:owner ~observation:(Masc.Keeper_turn_preview_owner.create_turn_observation ()) (fun () ->
-    Masc.Keeper_turn_preview.reset ~base_path:root ~keeper_name ~execution_scope:None ~turn_ref:(Some turn_ref)
-      ~now:0. ~redaction:Masc.Keeper_secret_redaction.empty) in
-  let frozen = cache_scenario_snapshot "persisted-observation" in
-  let authority = R.with_turn ~preview ~config ~keeper_name ~turn_ref ~phase:R.Direct_turn_capture
-      (fun () ->
-        check bool "the actual capture publishes its active owned Skill scope" true
-          (match Masc.Keeper_turn_preview.current_for_turn ~base_path:root ~keeper_name ~interrupt_token:owner with
-           | Some {preparation=Some {phase=Skill_preparation;state=Preparation_active;turn_ref=Some observed;_};_} ->
-             Ids.Turn_ref.equal observed turn_ref
-           | Some _ | None -> false);
-        Masc.Keeper_turn_tool_authority.capture ~config ~keeper_name ~snapshot:frozen) in
-  ignore (R.with_turn ~preview ~config ~keeper_name ~turn_ref ~phase:R.Executable_setup
-    (fun () -> Masc.Keeper_turn_tool_authority.bind ~snapshot:frozen
-       ~descriptors:authority.Masc.Keeper_turn_tool_authority.descriptors (Some authority)));
-  check bool "the carried writer retains the producer's original identity" true
-    (Masc.Keeper_turn_preview.original_turn_ref preview = Some turn_ref);
-  let path = M.path_for_trace config ~keeper_name ~trace_id:(Ids.Turn_ref.trace_id turn_ref) in
-  let rows = In_channel.with_open_bin path In_channel.input_lines |> List.map (fun line ->
-    match M.decode_persisted_row (Yojson.Safe.from_string line) with
-    | Ok (M.Active_row row) -> row
-    | Ok (M.Unsupported_row _) | Error _ -> fail "actual preparation row did not decode") in
-  check int "one record per actual capture/setup boundary" 2 (List.length rows);
-  List.iter (fun (row : M.t) ->
-    check bool "original identity and event survive durable readback" true
-      (row.event = M.Skill_preparation_observed && row.trace_id = Ids.Turn_ref.trace_id turn_ref && row.keeper_turn_id = Some 7);
-    let public = M.public_to_json row in
-    check string "public observation retains the original turn reference"
-      (Ids.Turn_ref.to_string turn_ref)
-      Yojson.Safe.Util.(public |> member "decision" |> member "skill_preparation" |> member "turn_ref" |> to_string)) rows;
-  check bool "observations do not prove turn completion" false
-    (List.exists (fun (row : M.t) -> row.event = M.Turn_finished) rows);
-  let module Scan = Server_dashboard_http_keeper_runtime_manifest_scan in
-  let scan = List.fold_left Scan.update_runtime_manifest_scan
-      (Scan.make_runtime_manifest_scan ~path ~limit:(List.length rows)
-        ~scan_line_limit:(List.length rows) ~scan_scope:"test") rows in
-  check int "preparation records do not count as context injection" 0 scan.context_injected_count;
-  check int "the direct consumer retains actual preparation records" 2
-    (Hashtbl.find scan.event_counts "skill_preparation_observed");
-  let edges = Server_dashboard_http_keeper_runtime_lens_clock_edges.clock_edge_jsons scan in
-  check int "actual preparation clock edges survive the API projection" 2 (List.length edges);
-  List.iter (fun edge -> check bool "wall-clock row timestamps do not become measured edges" true
-    Yojson.Safe.Util.(member "started_at" edge = `Null && member "finished_at" edge = `Null)) edges;
-  let public = M.public_projection_of_decision (`Assoc ["skill_preparation",`Assoc
-      ["phase",`String "fixture";"document_body",`String "PRIVATE_BODY"
-      ;"samples",`List [`Assoc ["component",`String "projection";"tool_input",`String "PRIVATE_INPUT"]]]]) in
-  check bool "new public scope omits document text and Tool input" true
-    Yojson.Safe.Util.(member "skill_preparation" public |> fun payload ->
-      member "document_body" payload = `Null && member "tool_input" (payload |> member "samples" |> to_list |> List.hd) = `Null)
-;;
-
 (* A name no carried Skill holds reads nothing, and the refusal says why. The
    carried list alone cannot: it holds only what this turn can execute. The
    row comes from the frozen capability surface, which tells a Skill outside
@@ -1215,8 +975,8 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
         ; "review", document ~name:"review" ~description:"review" "REVIEW"
         ] ]
   in
-  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot ~descriptors single_snapshot in
-  let inventory = Masc.Keeper_skill_inventory.of_snapshot ~descriptors single_snapshot in
+  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot single_snapshot in
+  let inventory = Masc.Keeper_skill_inventory.of_snapshot single_snapshot in
   let surface ~skill_names ~catalog ~inventory () =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors
@@ -1302,15 +1062,12 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
       ; [ "review", document ~name:"review" ~description:"second" "SECOND" ]
       ]
   in
-  let preparation =
-    Masc.Keeper_skill_catalog.prepare_snapshot ~descriptors double_snapshot
-  in
-  let shadowed_catalog, _ = Masc.Keeper_skill_catalog.prepared_catalog preparation in
+  let shadowed_catalog, _ = Masc.Keeper_skill_catalog.of_snapshot double_snapshot in
   let shadowed =
     surface
       ~skill_names:None
       ~catalog:shadowed_catalog
-      ~inventory:(Masc.Keeper_skill_inventory.of_prepared preparation)
+      ~inventory:(Masc.Keeper_skill_inventory.of_snapshot double_snapshot)
       ()
   in
   let not_executable_row =
@@ -1355,13 +1112,13 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
         ] ]
   in
   let broken_catalog, _ =
-    Masc.Keeper_skill_catalog.of_snapshot ~descriptors broken_snapshot
+    Masc.Keeper_skill_catalog.of_snapshot broken_snapshot
   in
   let broken_surface =
     surface
       ~skill_names:(Some [ "guide"; "broken" ])
       ~catalog:broken_catalog
-      ~inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors broken_snapshot)
+      ~inventory:(Masc.Keeper_skill_inventory.of_snapshot broken_snapshot)
       ()
   in
   let broken = call (tool broken_surface) "broken" in
@@ -1404,8 +1161,8 @@ let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =
         ; "review", document ~name:"review" ~description:"review" "REVIEW"
         ] ]
   in
-  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot ~descriptors single_snapshot in
-  let inventory = Masc.Keeper_skill_inventory.of_snapshot ~descriptors single_snapshot in
+  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot single_snapshot in
+  let inventory = Masc.Keeper_skill_inventory.of_snapshot single_snapshot in
   let surface =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors
@@ -1470,18 +1227,6 @@ let () =
     [ ( "selection"
       , [ test_case "Keeper names filter the catalog exactly" `Quick
             test_keeper_name_selection_filters_the_catalog_exactly
-        ; test_case "interleaved preparation keeps each exact Tool binding" `Quick
-            test_interleaved_preparation_keeps_each_exact_tool_binding
-        ; test_case "simultaneous cold preparation is shared" `Quick
-            test_simultaneous_cold_preparation_is_shared
-        ; test_case "preparation cache does not own retired inputs" `Quick
-            test_preparation_cache_does_not_own_retired_inputs
-        ; test_case "preparation observes actual cold and reused products" `Quick
-            test_preparation_observes_actual_cold_and_reused_products
-        ; test_case "preparation capture isolates nested work and preserves cancellation" `Quick
-            test_preparation_capture_isolates_nested_work_and_preserves_cancellation
-        ; test_case "preparation manifest retains original turn and private boundaries" `Quick
-            test_preparation_manifest_retains_original_turn_and_private_boundaries
         ; test_case "exact ref consumer rejects name fallback" `Quick
             test_exact_reference_consumer_rejects_name_fallback
         ; test_case "instruction tool reads by name and refuses a written mismatch" `Quick

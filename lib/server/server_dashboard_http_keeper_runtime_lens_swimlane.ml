@@ -150,7 +150,7 @@ let lane_policies =
 let event_lane = function
   | Keeper_runtime_manifest.Turn_started
   | Keeper_runtime_manifest.Phase_gate_decided
-  | Keeper_runtime_manifest.Skill_preparation_observed | Keeper_runtime_manifest.Preparation_observed
+  | Keeper_runtime_manifest.Preparation_observed
   | Keeper_runtime_manifest.Pre_dispatch_blocked
   | Keeper_runtime_manifest.Receipt_appended
   | Keeper_runtime_manifest.Turn_finished -> Lane_keeper
@@ -197,7 +197,7 @@ let obligation ~checkpoint_owner (event : Keeper_runtime_manifest.event_kind) =
   | Turn_started | Phase_gate_decided | Runtime_routed | Runtime_execution_built
   | Runtime_completed | Runtime_failed | Pre_dispatch_blocked
   | Provider_lane_resolved | Context_injected | History_projection_observed
-  | Skill_preparation_observed | Preparation_observed | Event_bus_correlated
+  | Preparation_observed | Event_bus_correlated
   | Checkpoint_loaded | Receipt_appended | Turn_finished -> Owed
 
 let owed_events ~checkpoint_owner events =

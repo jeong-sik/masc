@@ -95,6 +95,34 @@ let test_kata_prerequisites () =
     ((probe linux [info] S.Nerdctl_kata).state <> S.Service_ready);
   check bool "Kata host check required" true
     ((probe linux [info; ["kata-runtime";"check";"--no-network-checks"],Ok ""] S.Nerdctl_kata).state = S.Service_ready)
+
+let test_firecracker_prerequisites () =
+  let host_check = ["masc-firecracker"; "check"] in
+  let ready = [host_check, Ok {|{"ready":true}|}] in
+  let state host replies = (probe host replies S.Firecracker).state in
+  check bool "unsupported on macOS even with a CLI" true
+    (match state mac ready with S.Unsupported_host _ -> true | _ -> false);
+  check bool "no other service can satisfy the host check" true
+    (match state linux (docker []) with S.Missing_prerequisite _ -> true | _ -> false);
+  List.iter (fun response ->
+      check bool "an unavailable or ambiguous KVM host is refused" true
+        (match state linux [host_check, response] with S.Probe_failed _ -> true | _ -> false))
+    [Error S.Command_failed; Ok "{}"; Ok {|{"ready":false}|}; Ok {|{"ready":true,"ready":false}|}];
+  List.iter (fun host ->
+      let open Yojson.Safe.Util in
+      let entry = probe host ready S.Firecracker in
+      check bool "host check succeeds without claiming guest verification" true
+        (entry.state = S.Service_ready && entry.guest_verification = S.Not_run);
+      let catalog = S.catalog_json ~host [entry] in
+      check bool "explicit selection only" true (member "recommended" catalog = `Null);
+      let row = match member "candidates" catalog |> to_list with
+        | [row] -> row | _ -> fail "expected the requested Firecracker candidate" in
+      check (list string) "setup selects the direct backend"
+        ["--sandbox-profile"; "microvm"; "--microvm-backend"; "firecracker"]
+        (member "setup_args" row |> to_list |> List.map to_string);
+      check bool "no proxy-enforced networking offered" false
+        (row |> member "capabilities" |> member "network_modes" |> to_list |> List.mem (`String "policy")))
+    [S.Linux S.Arm64; S.Linux S.X64]
 (* The wizard reaches a microVM backend only through the catalog row's
    setup_args, which name it outright: setup refuses a microvm profile that
    names none. *)
@@ -228,6 +256,7 @@ let () = run "sandbox readiness" ["selection",[
   test_case "OS recommendation" `Quick test_recommendation;
   test_case "a builder without a default kernel" `Quick test_an_apple_builder_without_a_default_kernel_is_not_ready;
   test_case "Kata prerequisites" `Quick test_kata_prerequisites;
+  test_case "Firecracker requires an explicit Linux KVM host check" `Quick test_firecracker_prerequisites;
   test_case "catalog rows name the backend for setup" `Quick test_catalog_rows_name_the_backend_for_setup;
   test_case "an Apple builder that cannot start is not ready" `Quick
     test_an_apple_builder_that_cannot_start_is_not_ready]]

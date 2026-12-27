@@ -43,6 +43,13 @@ let test_linux_install_is_explicit () =
   check bool "the reason is the catalog's sentence" true
     (String_util.contains_substring serialized "did not finish")
 let test_completion_never_means_ready () =
+  let firecracker = find "firecracker_host_setup" (actions (S.Linux S.Arm64) P.Other S.Firecracker) in
+  let open_guide = function
+    | ["xdg-open"; url] when url = firecracker.source_url -> Ok ()
+    | _ -> fail "an installation command ran in place of the Firecracker guide" in
+  check bool "the Firecracker guide leaves host setup pending" true
+    (P.execute ~run:open_guide firecracker = P.External_step_pending);
+  check bool "no Linux preparation on macOS" true (actions mac P.Other S.Firecracker = []);
   let action = find "apple_container_official_install" (actions mac P.Other S.Apple_container) in
   check bool "opening page remains pending" true
     (P.execute ~run:(fun _ -> Ok ()) action = P.External_step_pending);

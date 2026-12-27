@@ -5,6 +5,7 @@ import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
+import { checkPedalAndPulse } from './theme-music-pulse.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
@@ -176,6 +177,7 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert(!dry.subarray(44, span).equals(mixed.subarray(44, span)))
     assert(mixed.subarray(44).some(n => n !== 0))
     await checkAudioFiles(page, app, wave, gp, mixed, directory)
+    await checkPedalAndPulse(page, app, gp, wave, directory)
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { locate, shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { findSymbol } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
+import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { previewSurface } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
 import { removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { scoreScreen, screenTracks, screenView } from '../../../../tools/alphatex/studio-web/gp-screen.mjs'
@@ -33,6 +35,103 @@ function rendered(view, profile = 'tab') {
 }
 
 const tabOnly = { showTablature: true, showStandardNotation: false }
+
+const special = (notation, music) => openGpArchive(
+  '\\track "Guitar" \\staff {' + notation + '} \\instrument 25 ' + music, { engine, zip })
+const focused = { ...options, parts: 'active' }
+const position = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 1, anchor: 0 }
+
+it.each(['numbered', 'slash'])('selects each chord head alongside %s without changing the saved notation', notation => {
+  const archive = special(notation, ':4 (0.1 0.2) r r r')
+  const { score, bytes } = archive.current, before = bytes.slice()
+  const flag = notation === 'numbered' ? 'showNumbered' : 'showSlash'
+  const original = { [flag]: true, showStandardNotation: false, showTablature: false }
+  expect(score.tracks[0].staves[0]).toMatchObject(original)
+  const { ui, dialog } = shell(document.createElement('div'))
+  const screen = scoreScreen(ui, dialog, {
+    engine, current: () => archive.current, position: () => position, commit: () => true, reading() {},
+    fail(error) { throw error }, redraw() {},
+  })
+  const view = screen.plan(position, ui.profile.value)
+  expect(view.score.tracks[0].staves[0]).toMatchObject({ ...original, showStandardNotation: true })
+  const { beats, rows } = rendered(view, 'score-tab')
+  const bars = new Map(rows.map((row, i) => [i, row.visualBounds]))
+  const chord = beats.find(beat => beat.notes?.length === 2)
+  expect(chord).toBeDefined()
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  onTestFinished(() => vi.unstubAllGlobals())
+  const draw = (_host, copy, _track, _choice, visit) => {
+    expect(copy).toBe(view.score)
+    beats.forEach(visit)
+    return bars
+  }
+  const surface = previewSurface(ui.paper, draw, () => {}, { mode: () => 'bars', string: () => null, plan: screen.plan })
+  onTestFinished(surface.destroy)
+  surface.paint(score, position, ui.profile.value)
+  const marker = ui.paper.querySelector('.ms-gp-selected-note')
+  for (const { note, noteHeadBounds: box } of chord.notes) {
+    const hit = findSymbol(beats, bars, box.x + box.w / 2, box.y + box.h / 2, ui.profile.value, 0)
+    expect(hit).toEqual({ track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: note.index })
+    surface.highlight(locate(ui, score, hit))
+    expect(marker.hidden).toBe(false)
+    expect(parseFloat(marker.style.left)).toBeCloseTo(box.x)
+    expect(parseFloat(marker.style.top)).toBeCloseTo(box.y)
+  }
+  const { bars: visits, lookup } = archive.performance({ listen: true })
+  const selected = marker.style.top
+  surface.play(visits[0].index, visits[0].tick, lookup)
+  const playhead = ui.paper.querySelector('.ms-gp-playhead')
+  const first = beats.find(b => b.beat.index === 0 && Number.isFinite(b.onNotesX))
+  expect(playhead.hidden).toBe(false)
+  expect(parseFloat(playhead.style.left) + parseFloat(playhead.style.width) / 2).toBeCloseTo(first.onNotesX)
+  expect(marker.style.top).toBe(selected)
+  ui.zoom.value = '125'
+  ui.zoom.dispatchEvent(new Event('change'))
+  const enlarged = screen.plan(position, ui.profile.value)
+  expect(enlarged.score).toBe(view.score)
+  const settings = new engine.Settings()
+  const scale = settings.display.scale
+  enlarged.configure(settings)
+  expect(settings.display.scale).toBeCloseTo(scale * 1.25)
+  expect(score.tracks[0].staves[0]).toMatchObject(original)
+  expect(archive.current.bytes).toEqual(before)
+  expect(archive.canUndo).toBe(false)
+  archive.edit(editPitch(position, 'remove'))
+  // Once the extra head is gone the file notation alone suffices.
+  expect(screen.plan({ ...position, note: 0 }, ui.profile.value).score).toBe(archive.current.score)
+  const reopened = openGpArchive(archive.current.bytes, { engine, zip })
+  expect(reopened.current.score.tracks[0].staves[0]).toMatchObject(original)
+  archive.undo()
+  const restored = screen.plan(position, ui.profile.value)
+  expect(restored.score).not.toBe(view.score)
+  expect(restored.score.tracks[0].staves[0].showStandardNotation).toBe(true)
+  expect(archive.current.bytes).toEqual(before)
+})
+
+it.each(['numbered', 'slash'])('reveals a second voice in %s even in another bar', notation => {
+  const { current } = special(notation, '\\voice :1 r | r \\voice :1 r | :4 0.3 r r r')
+  const view = screenView(engine, current, 0, 'score-tab', focused)
+  const { beats, rows } = rendered(view, 'score-tab')
+  const second = beats.find(b => b.beat.voice.index === 1 && b.beat.voice.bar.index === 1 && b.notes?.length)
+  const box = second.notes[0].noteHeadBounds
+  const bars = new Map(rows.map((row, i) => [i, row.visualBounds]))
+  expect(findSymbol(beats, bars, box.x + box.w / 2, box.y + box.h / 2, 'score-tab', 1))
+    .toEqual({ track: 0, staff: 0, bar: 1, voice: 1, beat: 0, note: 0 })
+  expect(current.score.tracks[0].staves[0].showStandardNotation).toBe(false)
+})
+
+it('adds a guide only on a visible staff with no other way to select its notes', () => {
+  const { current } = special('numbered', ':4 0.1 r r r ' +
+    '\\track "Tab" \\staff {tabs slash} \\instrument 25 :4 (0.2 0.1) r r r ' +
+    '\\track "Chord" \\staff {slash} \\instrument 25 :4 (0.2 0.1) r r r')
+  for (const track of [0, 1]) {
+    const view = screenView(engine, current, track, 'score-tab', focused)
+    expect(view.score).toBe(current.score)
+  }
+  const all = screenView(engine, current, 0, 'score-tab', { ...options, parts: 'all' })
+  expect(all.score.tracks.map(track => track.staves[0].showStandardNotation)).toEqual([false, false, true])
+  expect(current.score.tracks.every(track => !track.staves[0].showStandardNotation)).toBe(true)
+})
 
 function tabEnsemble(indices = [0]) {
   const { score } = open().current
@@ -87,6 +186,16 @@ it('keeps the guitar TAB when a piano with a saved TAB flag needs standard notat
   expect(beats.some(b => b.beat.voice.bar.staff.track.index === 2 && b.notes?.length)).toBe(true)
   expect(view.score.tracks[0].staves[0]).toMatchObject(tabOnly)
   expect(piano).toMatchObject(tabOnly)
+})
+
+it('moves an empty string cursor onto a visible head when switching off TAB', () => {
+  const { score } = open().current
+  const { ui } = shell(document.createElement('div'))
+  const empty = locate(ui, score, { ...position, note: -1 })
+  expect(empty.note).toBe(-1)
+  ui.profile.value = 'score'
+  expect(locate(ui, score, empty)).toEqual({ ...position, note: 0 })
+  expect(ui.note.value).toBe('0')
 })
 
 it('rejects a profile when none of the visible staves support it', () => {

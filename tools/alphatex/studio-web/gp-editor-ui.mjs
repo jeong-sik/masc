@@ -1,4 +1,4 @@
-import { showsStaff } from './gp-screen.mjs'
+import { showsStaff, showsTab } from './gp-screen.mjs'
 
 export function shell(host) {
   const dialog = document.createElement('dialog')
@@ -112,7 +112,8 @@ export function locate(ui, score, request, visible = index => [index]) {
   const voice = bounded(request.voice, slots)
   const beats = measure.voices[voice]?.beats ?? []
   const beat = bounded(request.beat, beats), heads = beats[beat]?.notes ?? []
-  const note = request.note === -1 && heads.length ? -1 : bounded(request.note, heads)
+  const emptyString = request.note === -1 && heads.length && showsTab(stave, ui.profile.value)
+  const note = emptyString ? -1 : bounded(request.note, heads)
   options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
   options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
   ui.staff.hidden = part.staves.length === 1

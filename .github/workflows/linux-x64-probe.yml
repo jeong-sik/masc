@@ -60,7 +60,7 @@ jobs:
           CANDIDATE: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~3)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD~4)" = "$CANDIDATE"
           git diff --exit-code "$CANDIDATE" HEAD -- . ':!.github/workflows/linux-x64-probe.yml' ':!dashboard/e2e/receiver-rtc.mjs'
           git diff --name-only "$CANDIDATE" HEAD
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -126,10 +126,12 @@ jobs:
             apt-get download $(apt-get -s --no-install-recommends install pulseaudio pulseaudio-utils | awk '$1 == "Inst" {print $2}')
             for pkg in ./*.deb; do dpkg-deb -x "$pkg" root; done
             export PATH="$PWD/root/usr/bin:$PATH"
+            echo "$PWD/root/usr/bin" >> "$GITHUB_PATH"
             export LD_LIBRARY_PATH="$PWD/root/usr/lib/x86_64-linux-gnu:$PWD/root/usr/lib/x86_64-linux-gnu/pulseaudio"
             mods="$(dirname "$(find "$PWD/root" -name module-null-sink.so | head -1)")"
             test -f "$mods/module-native-protocol-unix.so"
             test -f "$mods/libprotocol-native.so"
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
             export LD_LIBRARY_PATH="$mods:$LD_LIBRARY_PATH"
             ldd "$mods/module-native-protocol-unix.so"
             modules=(-p "$mods")
@@ -153,7 +155,10 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/receiver/bin/python" - <<'PY'
-          import asyncio,os
+          import asyncio,os,ctypes,subprocess
+          if os.environ['RUNNER_OS']=='Linux':
+              ctypes.CDLL("libpulse.so.0")
+              subprocess.run(["pactl","list","short","sinks"],check=True)
           from unittest.mock import patch
           from test_radio_web import MultiChannelWebReceiverTests,radio_web
           async def exercise():

@@ -66,5 +66,6 @@ none.
 - Draw it to count and to measure. Sixty are sixty. SVG has `<pattern>` and `<use>` for that.
 - Large letters, a ruler, a table or a plan is a picture too, and often the stronger one. If you cannot draw a
   thing so that it convinces, let the words carry the page.
-- Photographs come from the person, by `pictures`. If the page depends on one, say which one you need, and
-  draw it so that it stands without the photograph until then.
+- Do not draw a photograph or a logo that exists. Its file comes in `pictures`: from what the subject has already, such
+  as its site, or from the person. If the page depends on one that you cannot get at, say which one you need, and draw
+  the page so that it stands without it until then.

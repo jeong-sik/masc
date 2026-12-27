@@ -12,11 +12,16 @@ type given_foundation =
   | Written of string
   | Worn of at_draft  (** The whole one of this draft. *)
 
-type picture_file = { called : string; file : string  (** In the shared folder. *) }
+(** A file that is there already. *)
+type a_file =
+  | Stored of string  (** What masc calls it. Its bytes come with the call. *)
+  | In_folder of string  (** Its path in the shared folder. *)
+
+type picture_file = { called : string; file : a_file }
 
 type font_file = {
   family : string;
-  file : string;  (** In the shared folder. *)
+  file : a_file;
   weight : string option;
   italic : bool;
 }
@@ -67,11 +72,6 @@ type show =
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; note : string }
-
-(** A file that is there already. *)
-type a_file =
-  | Stored of string  (** What masc calls it. Its bytes come with the call. *)
-  | In_folder of string  (** Its path in the shared folder. *)
 
 type given = Written_here of string | A_file of a_file
 

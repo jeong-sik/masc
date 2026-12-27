@@ -6,8 +6,9 @@ module Protocol = Design_studio_protocol
 
 type at_draft = { design : string; which : Address.which }
 type given_foundation = Written of string | Worn of at_draft
-type picture_file = { called : string; file : string }
-type font_file = { family : string; file : string; weight : string option; italic : bool }
+type a_file = Stored of string | In_folder of string
+type picture_file = { called : string; file : a_file }
+type font_file = { family : string; file : a_file; weight : string option; italic : bool }
 
 type draw = {
   design : string;
@@ -44,7 +45,6 @@ type show =
 
 type release = { draft : at_draft; note : string }
 
-type a_file = Stored of string | In_folder of string
 type given = Written_here of string | A_file of a_file
 
 type import = {

@@ -54,10 +54,10 @@ does any other family of Google Fonts.
   D2Coding a syllable is exactly as wide as two Latin letters, so columns of code stay in line also with Hangul in them.
 - Pretendard, SUIT, SUITE, Wanted Sans, D2Coding and Spoqa Han Sans Neo (100 300 400 500 700, about 2,600 syllables) are
   not in Google Fonts. masc brings them from their makers, so write their names and no link or `@font-face`.
-- To use a font that does not come by its name, such as that of a brand, place `.woff2`, `.ttf`, or `.otf` files in the
-  shared folder and pass them in `design_draw`'s `fonts` argument: `fonts: [{"family": "Rye Brand", "file": "RyeBrand.woff2"}]`
-  (add `"weight"` such as `"400"` or `"45 920"` and `"italic": true` when sending static weights). Up to 16 faces per
-  draft, at most 20 MB per file.
+- To use a font that does not come by its name, such as that of a brand, send its `.woff2`, `.ttf` or `.otf` file in
+  `design_draw`'s `fonts` argument: `fonts: [{"family": "Rye Brand", "artifact": "<sha256>"}]`, or `"file"` with its path
+  in the shared folder (add `"weight"` such as `"400"` or `"45 920"` and `"italic": true` when sending static weights).
+  Up to 16 faces per draft, at most 20 MB per file.
 - Custom families resolve before those that come by their name. Valid `.woff2` files are preserved directly; `.ttf` and `.otf` files are
   subsetted to the page's letters and packed to WOFF2. The report records each custom family's load status and the
   browser-used family so you can tell `loaded`, `partial_fallback` (missing non-Hangul glyphs), `partial_hangul_fallback`

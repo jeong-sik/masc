@@ -272,7 +272,7 @@ let test_a_mark_this_host_does_not_know () =
   (* No mark can stand on it, and no turn can offer the tool. *)
   check bool "an argument that is no schema" false (starts (`String "string"))
 
-let test_the_import_of_design_studio () =
+let test_the_files_of_design_studio () =
   let open Design_studio_worker in
   let exported = List.map (fun (export : Exports.t) -> export.name) Exports.all in
   let marked (tool : Mcp_protocol.Mcp_types.tool) =
@@ -283,7 +283,7 @@ let test_the_import_of_design_studio () =
     | Error why -> fail why
   in
   check (list (pair string string)) "this host reads the tools of the package that it carries"
-    [ "design_import", "artifact" ]
+    [ "design_draw", "pictures/*/artifact"; "design_draw", "fonts/*/artifact"; "design_import", "artifact" ]
     (List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) -> List.mem tool.name exported) Ports.all
      |> List.concat_map marked)
 
@@ -297,6 +297,6 @@ let () =
       ; test_case "the files of a list come with one call" `Quick test_the_files_of_a_list
       ; test_case "a package without a mark" `Quick test_a_package_without_a_mark
       ; test_case "a mark that this host does not know" `Quick test_a_mark_this_host_does_not_know
-      ; test_case "Design Studio marks the file of an import" `Quick test_the_import_of_design_studio
+      ; test_case "Design Studio marks the files that it takes" `Quick test_the_files_of_design_studio
       ]
     ]

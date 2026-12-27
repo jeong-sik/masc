@@ -97,13 +97,14 @@ function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: 
  * or an answer that the schema does not allow shows up in `faults`.
  */
 export function fakeBoard(posts: readonly FakePost[]) {
+  const subBoards = new Map<string, Fields>()
   const board = {
     posts: [...posts],
     /** The total the server gives this reader, including posts off this page. */
     credits: new Map<string, number>(),
     /** The Board's files that the server could not read whole. */
     unreadableSources: [] as readonly ('POSTS' | 'COMMENTS' | 'VOTES' | 'REACTIONS')[],
-    subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [] }),
+    subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [...subBoards.values()] }),
     /** Every write is refused with this. */
     refusal: null as string | null,
     unresolvedRecipients: [] as readonly string[],
@@ -220,6 +221,16 @@ export function fakeBoard(posts: readonly FakePost[]) {
       return [...counts].map(([name, count]) => ({ name, count }))
     },
     boardSubBoards: () => board.subBoards(),
+    createBoardSubBoard: ({ input }: Input) => write(input, () => {
+      const slug = String(input.slug).trim().toLowerCase()
+      if (subBoards.has(slug)) return { __typename: 'BoardWriteFailed', detail: 'address in use' }
+      const row = {
+        __typename: 'BoardSubBoard', id: nodeId('BoardSubBoard', slug), slug,
+        name: input.name, description: input.description, postCount: board.posts.filter(post => post.hearth === slug).length,
+      }
+      subBoards.set(slug, row)
+      return row
+    }),
     node: ({ id }: { id: string }) => entryById(id)?.node() ?? null,
     createBoardPost: ({ input }: Input) => write(input, () => {
       const post = fakePost(`p-new-${board.posts.length}`, {

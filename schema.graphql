@@ -380,6 +380,16 @@ type BoardSubBoard implements Node {
   postCount: Int!
 }
 
+enum BoardSubBoardAccess {
+  OPEN
+  MEMBERS_ONLY
+  OWNER_ONLY
+}
+
+type BoardSubBoardCreationUnconfirmed {
+  detail: String!
+}
+
 type BoardSubBoardsReady {
   subBoards: [BoardSubBoard!]!
 }
@@ -817,6 +827,16 @@ input CreateBoardPostInput {
 }
 
 union CreateBoardPostResult = BoardPostCreated | BoardPostCreationUnconfirmed | BoardWriteFailed
+
+input CreateBoardSubBoardInput {
+  access: BoardSubBoardAccess!
+  description: String
+  members: [String!]!
+  name: String!
+  slug: String!
+}
+
+union CreateBoardSubBoardResult = BoardSubBoard | BoardSubBoardCreationUnconfirmed | BoardWriteFailed
 
 union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
 
@@ -5330,6 +5350,7 @@ type Mutation {
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
   createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
+  createBoardSubBoard(input: CreateBoardSubBoardInput!): CreateBoardSubBoardResult!
   editBoardPost(input: EditBoardPostInput!): EditBoardPostResult!
   addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
   castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!

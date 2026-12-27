@@ -1757,6 +1757,99 @@ describe('files', () => {
   })
 })
 
+describe('making a sub-board', () => {
+  const operation = 'BoardSubBoardCreateMutation'
+  const form = () => list().getByRole('form', { name: '하위 게시판 만들기' })
+  const send = () => press(within(form()).getByRole('button', { name: '만들기' }))
+  const members = () => within(form()).getByLabelText('작성할 구성원 또는 Keeper의 ID')
+  const address = () => within(form()).getByLabelText<HTMLInputElement>('게시판 주소')
+
+  async function prepare(slug: string) {
+    openBoard([fakePost('p-1', { hearth: 'ops' })])
+    await screen.findByText('Body of p-1')
+    press(list().getByRole('button', { name: '하위 게시판 만들기' }))
+    write(within(form()).getByLabelText('게시판 이름'), '  Notes ')
+    write(address(), slug)
+    write(within(form()).getByLabelText('설명 (선택)'), ' Lab results ')
+  }
+
+  it('sends each writer once, then posts to the address returned by the server', async () => {
+    await prepare(' LAB ')
+    press(within(form()).getByRole('radio', { name: '나와 지정한 구성원' }))
+    write(members(), '  \n')
+    fireEvent.submit(form())
+    expect(board.variablesOf(operation)).toEqual([])
+    write(members(), ' keeper-a \n\nkeeper-b\nkeeper-a')
+    send()
+    const open = await list().findByRole('button', { name: '/lab 열기' })
+    expect(board.variablesOf(operation)).toEqual([{ input: {
+      slug: 'LAB', name: 'Notes', description: 'Lab results', access: 'MEMBERS_ONLY', members: ['keeper-a', 'keeper-b'],
+    } }])
+    expect(hearths().value).toBe('')
+    press(open)
+    await waitFor(() => expect(hearths().value).toBe('lab'))
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'First results')
+    write(list().getByPlaceholderText(/Markdown/), 'Measurements')
+    press(list().getByRole('button', { name: '게시' }))
+    await list().findByText('First results')
+    expect(board.posts[0]?.hearth).toBe('lab')
+  })
+
+  it('keeps the pending post destination, and gives one choice for a shared address', async () => {
+    await prepare('Ops')
+    press(within(form()).getByRole('radio', { name: '나와 지정한 구성원' }))
+    write(members(), 'not-a-writer')
+    press(within(form()).getByRole('radio', { name: '나만' }))
+    const release = hold(operation)
+    send()
+    fireEvent.submit(form())
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByLabelText('게시 위치'), 'in-progress')
+    await release()
+    await list().findByRole('button', { name: '/ops 열기' })
+    expect(board.variablesOf(operation)).toMatchObject([{ input: { access: 'OWNER_ONLY', members: [] } }])
+    await waitFor(() => expect(Array.from(hearths().options).filter(option => option.value === 'ops')
+      .map(option => option.text)).toEqual([expect.stringContaining('Notes')]))
+    expect(hearths().value).toBe('')
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('in-progress')
+  })
+
+  it('keeps a refused form and rereads once after an uncertain write without sending it again', async () => {
+    await prepare('ops')
+    board.refusal = 'address in use'
+    send()
+    await list().findByText(/address in use/)
+    expect(address().value).toBe('ops')
+    expect(board.variablesOf('BoardListQuery')).toHaveLength(1)
+    board.refusal = null
+    write(address(), 'lab')
+    board.instead.set(operation, () => Response.json({ data: {
+      createBoardSubBoard: { __typename: 'BoardSubBoardCreationUnconfirmed', detail: 'reply lost' },
+    } }))
+    send()
+    await list().findByText(/reply lost/)
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(address().value).toBe('lab')
+    expect(board.variablesOf(operation)).toMatchObject([
+      { input: { access: 'OPEN', slug: 'ops', members: [] } }, { input: { slug: 'lab' } },
+    ])
+  })
+
+  it('leaves an answer from the previous session out of the new one', async () => {
+    await prepare('lab')
+    const release = hold(operation)
+    send()
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    act(() => { bumpSessionEpoch() })
+    await screen.findByText('Body of p-1')
+    await release()
+    expect(list().queryByRole('button', { name: '/lab 열기' })).toBeNull()
+    expect(list().queryByRole('form', { name: '하위 게시판 만들기' })).toBeNull()
+  })
+})
+
 describe('a new post', () => {
   const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
   const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
@@ -2026,6 +2119,7 @@ describe('who may do what', () => {
     await screen.findByText('Says c-1')
     expect(post().queryByRole('button', { name: /추천|답글|고정|삭제|반응 추가|댓글 등록/ })).toBeNull()
     expect(list().queryByRole('button', { name: /새 글/ })).toBeNull()
+    expect(list().queryByRole('button', { name: '하위 게시판 만들기' })).toBeNull()
     cleanup()
 
     authSession.value = makePlayerSession()

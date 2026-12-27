@@ -114,7 +114,7 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
 **무JS 단일 파일 구현 원리**:
 1. 모든 화면을 `<section id="screen-<id>" class="ds-screen" [data-entry]>`로 한 문서 안에 넣는다. 공유 `foundation.css`, `ground.css`, `parts` 스타일, 서브셋 글꼴, `data:` 그림은 한 번만 싣는다.
 2. 화면별 작성자 `<style>`은 `@scope (#screen-<id>)`로 감싸 다른 화면 스타일과 섞이지 않게 막는다.
-3. 빌드 시 `data-go="<id>"` 속성이 붙은 링크·버튼을 `<a href="#screen-<id>">`로 변환한다.
+3. 독립 파일을 빌드할 때 `data-go="<id>"` 속성이 붙은 링크·버튼을 `<a href="#screen-<id>">`로 변환한다. 보드용 문서는 C5의 주소를 사용한다.
 4. 순수 CSS만으로 활성 화면을 전환한다.
    ```css
    .ds-screen { display: none; }
@@ -134,7 +134,9 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
 - **기본 화면 유지**: `DesignChoose`(`design-choose.ts`)와 `DesignDraft`(`design-draft.ts`)의 기본 비교 화면은 지금처럼 정적 WebP(`DesignStage`)다. 휴대폰 5분 선택(RFC §6)과 좌표 기반 `DesignPins`가 깨지지 않는다.
 - **화면 전환기**: 멀티스크린 시안은 `DesignFrames` 옆에 `DesignScreens` 선택기를 띄워 각 화면의 WebP를 같은 자리에서 넘겨 본다.
 - **선택적 「프로토타입 체험」 패널**:
-  - 사용자가 「프로토타입 체험」을 열면 보드가 `lane_operator`의 기존 조각 전송 길(`design_studio_operator.ml:92-93,122-129`, `Reads_only`, 원시 `768 KiB` 청크 · base64 인코딩 후 `1 MiB` + SHA-256 검증)로 `prototype.html` 바이트를 받아온다. MASC 본체에 새 HTTP 경로를 만들지 않는다(RFC §7).
+  - 같은 화면 목록과 전환 검증 결과에서 두 문서를 만든다. 독립 파일 `prototype.html`의 링크는 `#screen-<id>`, 보드용 문서의 링크는 `about:srcdoc#screen-<id>`다. 유효한 폼에서만 나타나는 이동 링크에도 출력별 주소를 적용한다. `srcdoc`에 상대 조각 주소를 쓰면 부모 문서의 기준 주소로 해석된다.
+  - 사용자가 「프로토타입 체험」을 열면 보드는 선택한 디자인·시안 리비전·렌더 결과에 대해 새 읽기 전용 `lane_operator` 동작으로 보드용 문서를 요청한다. 이 동작은 선택과 보관한 문서의 출처가 일치할 때만 바이트를 반환한다. 선택을 바꾼 뒤 도착한 이전 응답은 표시하지 않는다.
+  - 기존 `Picture` 동작은 그림과 발행 TAR를 읽는다. 보드용 HTML 동작은 청크 전송 형식(원시 768 KiB, base64 인코딩 후 1 MiB)과 수신 SHA-256 대조를 재사용한다. 별도 HTTP 경로는 필요 없다.
   - 받아온 HTML은 격리된 iframe 안에서만 띄운다.
     ```html
     <iframe sandbox="" srcdoc="..." title="인터랙티브 프로토타입"></iframe>
@@ -193,7 +195,7 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
 | `lib/design_studio_worker/design_studio_exports.ml:154-187` | `how` 형상에 `flow` 추가, `draw`·`edit`에 `screens` 추가 |
 | `lib/design_studio_worker/design_studio_look.ml:56-64` | `Protocol.how` 매치에 `In_flow` 분기 추가 |
 | `lib/design_studio_worker/design_studio_pieces.ml` | `screens`를 `A_screen` 조각으로 변환 |
-| `lib/design_studio_worker/design_studio_operator.ml:22-53` | `prototype` HTML 청크 읽기(기존 `Picture`와 동일 `Reads_only` 경로) |
+| `lib/design_studio_worker/design_studio_operator.ml:22-53` | 새 `Reads_only` 동작 `prototype`에서 선택과 출처를 확인한 뒤 보드용 HTML을 청크로 반환 |
 
 ### TypeScript 엔진·대시보드·문서 지점
 
@@ -225,7 +227,7 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
   3. 깨진 `data-go` 대상은 `DesignFlowsLaws`가 저장 전에 거절하고, `walls.test.ts`로 외부 네트워크 0건·스크립트 실행 0건을 확인한다.
 - **다음 PR로 미루는 이유**:
   - **PR 2 (`carry.ts` 무JS `prototype.html` + `DesignRecordsLaws` `A_screen`/`A_transition`)**: 릴리스 포맷과 SemVer 판 규칙을 독립 검증한다. 완료 기준에 (a) 무JS `prototype.html`에서 유효성 미달 시 마우스 클릭과 키보드 `Enter` 모두 이동이 차단되고, 유효성 통과 시 클릭과 `Enter` 모두 다음 화면으로 이동하며, 클릭·키보드 동치를 보장할 수 없는 전환은 `Loss(approximated)`에 기록됨을 확인하는 시험과, (b) 화면 삭제·화면 유지 중 공개 전환 삭제·전환 대상 변경(`Major`), 새 화면·새 전환 추가(`Minor`), 스타일만 변경(`Patch`) 5가지 SemVer 판정 단위 시험을 포함한다.
-  - **PR 3 (보드 `DesignScreens` 전환기 + `sandbox=""` 인터랙티브 미리보기)**: PR 2의 `prototype.html` 산출물 위에서 대시보드 E2E 시험(클릭·키보드 `Enter` 전환 및 `sandbox=""` 격리 확인 포함)과 함께 올린다.
+  - **PR 3 (보드 `DesignScreens` 전환기 + `sandbox=""` 인터랙티브 미리보기)**: C5에 따라 보드용 문서를 제공한다. 대시보드 E2E에서 첫 화면 → 다음 화면 → 첫 화면을 클릭과 키보드 `Enter`로 각각 확인한다. 진입 뒤 부모 주소와 문서 요청 수가 그대로이고, 매 단계 보이는 화면이 하나인지 확인한다. 필수 입력이 비어 있을 때는 클릭과 키보드로 이동할 수 없고, 올바르게 채운 뒤에는 두 방식 모두 동작해야 한다. 비교 대상을 바꾼 뒤 늦게 온 문서가 표시되지 않는 경우도 검증한다.
 
 ## 8. 위험과 아직 모르는 것
 

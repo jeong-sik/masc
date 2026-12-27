@@ -3,9 +3,6 @@
     in admission here: an eligible Keeper turn reaches the provider boundary,
     where an unavailable call fails explicitly and runtime fallback can run. *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 type keepalive_scheduling_decision = {
   turn_decision : Keeper_world_observation.keeper_cycle_decision;
   should_run_turn : bool;

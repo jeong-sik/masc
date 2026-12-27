@@ -1,7 +1,6 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module StringMap = Map.Make (String)
-open Graphql_goal_activity
 
 type graphql_agent_status =
   | Gas_active

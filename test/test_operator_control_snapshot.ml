@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 open Masc
 open Test_operator_control_support
 

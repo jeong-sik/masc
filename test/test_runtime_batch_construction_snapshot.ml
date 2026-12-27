@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 
 module Catalog = Llm_provider.Model_catalog
 module Declarations = Llm_provider.Catalog_snapshot

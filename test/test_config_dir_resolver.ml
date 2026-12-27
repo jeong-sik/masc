@@ -1,5 +1,3 @@
-module Lib = Masc
-
 open Alcotest
 
 let with_temp_dir prefix f =

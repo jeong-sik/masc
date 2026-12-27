@@ -1,8 +1,6 @@
 open Agent_core_test_deps
 open Llm_provider
 open Http_error
-open Http_client
-open Result.Syntax
 open Exact_output_measurement_transport
 
 let rules =

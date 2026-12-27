@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 open Alcotest
 
 let () = Mirage_crypto_rng_unix.use_default ()

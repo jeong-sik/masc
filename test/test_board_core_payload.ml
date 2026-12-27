@@ -5,7 +5,6 @@
     board_posts.jsonl. These tests verify the UTF-8-safe behavior. *)
 
 open Alcotest
-open Masc
 module BP = Masc_board_handlers.Board_core_payload
 
 let is_valid_utf8 s =

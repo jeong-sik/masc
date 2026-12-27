@@ -2,7 +2,6 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
-open Graphql_goal_activity
 module Tool_quality = Dashboard_http_tool_quality
 
 type response_status = [ `OK | `Bad_request ]

@@ -4,7 +4,6 @@
    and waits on the ring for the next entry. *)
 
 open Alcotest
-open Masc
 
 module Stream = Server_routes_http_routes_log_stream
 

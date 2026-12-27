@@ -1,8 +1,6 @@
 (** Input query helpers for keeper world observation. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 type current_task_observation =
   | No_current_task

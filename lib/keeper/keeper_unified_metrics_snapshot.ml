@@ -1,10 +1,7 @@
 (** Metrics snapshot append for unified keeper cycle, extracted from
     keeper_unified_metrics.ml. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
-open Keeper_context_runtime
 
 include Keeper_unified_metrics_support
 include Keeper_unified_metrics_json_support

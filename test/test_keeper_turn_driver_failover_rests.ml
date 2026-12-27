@@ -1259,8 +1259,6 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
    and preserves a direct chat [From_runtime_retry] checkpoint without
    busy-looping when a wider assignment sibling is serving. *)
 let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
-  let module Keeper_owner_error = Masc.Keeper_owner_error in
-  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
   let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "k3-wait-keeper" in

@@ -1,4 +1,3 @@
-open Alcotest
 open Test_runtime_per_keeper_routing_fixture
 
 module J = Yojson.Safe.Util

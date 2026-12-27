@@ -9,7 +9,6 @@
 open Alcotest
 
 module Mcp_eio = Masc.Mcp_server_eio
-module Mcp_server = Masc.Mcp_server
 
 let () = Mirage_crypto_rng_unix.use_default ()
 

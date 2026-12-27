@@ -1,7 +1,6 @@
 module Clip = Radio_bulletins_clip
 module Config = Radio_station.Config
 module Database = Radio_store.Database
-module Instant = Radio_store.Instant
 module Laws = Radio_news_laws
 module Reading = Radio_voices.Reading
 module Script = Radio_store.Script

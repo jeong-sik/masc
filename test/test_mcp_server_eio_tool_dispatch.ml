@@ -1,7 +1,6 @@
 module Mcp_eio = Masc.Mcp_server_eio
 module Mcp_server = Masc.Mcp_server
 module Tool_dispatch = Tool_dispatch
-module Tool_catalog = Tool_catalog
 module Tool_result = Tool_result
 
 let () = Mirage_crypto_rng_unix.use_default ()

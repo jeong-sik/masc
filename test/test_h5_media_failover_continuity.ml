@@ -18,9 +18,7 @@
 
 open Alcotest
 
-module Workspace = Masc.Workspace
 module Api_common = Llm_provider.Api_common
-module Capabilities = Llm_provider.Capabilities
 module Types = Agent_core.Types
 module Checkpoint = Agent_core.Checkpoint
 module Context = Agent_core.Context

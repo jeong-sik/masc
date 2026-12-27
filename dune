@@ -27,16 +27,17 @@
   ; require a Coq/Rocq toolchain.
   proofs))
 
-; Warning 32 (unused value declaration) is set here, once, for the whole
-; tree. It used to be decided per library: of 121 stanzas under lib/, 84
-; opted in and 37 did not, so an unreachable value in any of those 37
-; produced no signal at all, and a wrapper ladder could grow four rungs deep
-; before anyone could see it. Setting it centrally means the build stops the
-; moment a value loses its last caller, in the same edit that removed it.
+; Warnings are set here, once, for the whole tree. A library that sets its
+; own misses the ones added later, and nothing says so. A new library writes
+; no warning flags.
 ;
-; Warning 69 (unused record field) joins it for the same reason, one level
-; down: 32 stops a value that lost its last caller, 69 stops a field that lost
-; its last reader. A field that only ever meets polymorphic [=] or
+; 32 to 38 and 60 are the names nothing uses: values, opens, types, loop
+; indexes, constructors, exceptions and modules. The build stops the moment a
+; name loses its last use, in the same edit that removed it. 39 (a [rec] that
+; does not recurse) stays off, because Rocq's extraction writes one.
+;
+; Warning 69 (unused record field) joins them one level down: it stops a
+; field that lost its last reader. A field that only ever meets polymorphic [=] or
 ; [Hashtbl.hash] counts as unread, because neither names the field; the
 ; compiler cannot see that participation, so such records compare field by
 ; field.
@@ -64,25 +65,25 @@
 (env
  (dev
   (flags
-   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60)))
+   (:standard -w +4+27+32..38-39+60+69 -warn-error +a)))
  (release
   (flags
-   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60)))
+   (:standard -w +4+27+32..38-39+60+69 -warn-error +a)))
  (ci
   (flags
-   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60))
+   (:standard -w +4+27+32..38-39+60+69 -warn-error +a))
   (link_flags
    (:standard -ccopt -s))))
 
 ; Vendored packages are local copies of external sources. Keep the repository's
-; strict warning policy for MASC code, but do not turn vendor warnings 4, 27 and 69
-; into a project build error. The subdir stanza applies this override without editing
-; the vendored dune files or weakening warning 32 in the rest of the tree.
+; strict warning policy for MASC code, but do not turn vendor warnings about
+; fragile matches and unused names into a project build error. The subdir stanza
+; applies this override without editing the vendored dune files.
 (subdir vendor
  (env
-  (dev (flags (:standard -w -4-27-69)))
-  (release (flags (:standard -w -4-27-69)))
-  (ci (flags (:standard -w -4-27-69)))))
+  (dev (flags (:standard -w -4-27-33..38-60-69)))
+  (release (flags (:standard -w -4-27-33..38-60-69)))
+  (ci (flags (:standard -w -4-27-33..38-60-69)))))
 
 (install
  (package masc)

@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 
 let provider_config_for_binding config binding =
   Runtime_adapter.materialize_provider_binding

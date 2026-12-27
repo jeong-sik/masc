@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 (** Tests for Goal_store.
 
     - Issue #7690 regression: the previous delete used

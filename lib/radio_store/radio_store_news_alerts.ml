@@ -1,5 +1,4 @@
 module Clock = Radio_store_clock
-module Database = Radio_store_database
 module Fields = Radio_store_fields
 module Kinds = Radio_signals_laws
 module Laws = Radio_recipients_laws

@@ -1,7 +1,6 @@
 (** Message-scope helpers for keeper world observation. *)
 
 open Keeper_meta_contract
-open Keeper_types_profile
 
 val message_feed_targets : keeper_meta -> string list
 (** The names this Keeper answers to, as canonical ids:

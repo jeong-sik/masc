@@ -1,9 +1,6 @@
 (** See [keeper_world_observation_inputs.mli] for the contract. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
-open Keeper_context_runtime
 
 type current_task_observation =
   | No_current_task

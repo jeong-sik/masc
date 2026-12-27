@@ -1,5 +1,4 @@
 open Json_decode_fields
-open Wire_common
 open Result.Syntax
 
 type turn_slot = {

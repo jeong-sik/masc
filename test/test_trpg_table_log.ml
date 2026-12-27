@@ -7,7 +7,6 @@
 module T = Trpg_table
 module State = T.State
 module Json = Addon_records.Json
-module Turns = Trpg_turn_laws
 
 let message = Addon_records.Errors.message
 let ok what = function Ok value -> value | Error error -> Alcotest.failf "%s: %s" what (message error)

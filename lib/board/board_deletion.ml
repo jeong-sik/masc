@@ -1,4 +1,3 @@
-open Board_types
 open Board_core_persist
 open Result.Syntax
 

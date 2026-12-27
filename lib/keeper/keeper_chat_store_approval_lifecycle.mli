@@ -18,7 +18,6 @@
     the continuation has its row, and [approval_request_lifecycle] returns the
     request row. [approval_lifecycle_is_replay] sorts the phases.
     [Keeper_chat_store] includes this module. *)
-open Keeper_approval_lifecycle
 open Keeper_chat_types
 
 val append_approval_lifecycle_once :

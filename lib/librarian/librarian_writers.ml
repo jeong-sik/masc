@@ -1,4 +1,3 @@
-module Digest = Agent_core.Checkpoint_objects
 module Machine = Librarian_machine
 module Registry = Librarian_registry_laws
 module Writer = Librarian_writer

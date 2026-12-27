@@ -1,6 +1,4 @@
-open Runtime_config_projection
 open Runtime_schema
-open Runtime_config_error
 open Runtime_instance
 module Index = Runtime_declaration_index
 

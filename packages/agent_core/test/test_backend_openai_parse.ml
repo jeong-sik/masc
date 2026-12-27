@@ -1,7 +1,6 @@
 open Agent_core_test_deps
 open Llm_provider
 open Types
-open Result.Syntax
 open Backend_openai_parse
 
 let rules =

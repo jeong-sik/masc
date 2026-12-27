@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 
 module Surface = Server_dashboard_http_keeper_api_post.For_testing
 

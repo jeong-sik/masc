@@ -1,6 +1,5 @@
 open Agent_core_test_deps
 open Llm_provider
-open Types
 open Api_common
 
 let rules =

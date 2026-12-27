@@ -1,5 +1,3 @@
-open Wire_common
-
 let keeper_chat_stream_path = "/api/v1/keepers/chat/stream"
 
 type chat_origin =

@@ -7,7 +7,6 @@
    (#37674). These cases declare the same model once per protocol, and once
    per reasoning stance, and watch where each one lands. *)
 open Alcotest
-open Masc
 module EO = Agent_core.Exact_output
 module Resolver = Llm_provider.Exact_output_resolver
 module Plan = Llm_provider.Exact_output_plan

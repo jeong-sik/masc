@@ -1,6 +1,5 @@
 (* See the interface. *)
 
-open Authz_types
 open Authz_records
 
 type error =

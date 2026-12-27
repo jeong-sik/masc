@@ -1,5 +1,4 @@
 open Json_decode_fields
-open Wire_common
 open Result.Syntax
 
 let async_requests_path = Async_requests_graphql_query.get_path

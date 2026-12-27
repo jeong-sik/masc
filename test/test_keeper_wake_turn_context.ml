@@ -494,7 +494,6 @@ let artifact_reader ~base_path =
 ;;
 
 let test_failed_payloads_remain_retrievable () =
-  let open Masc in
   let module Actions = Masc.Keeper_own_recent_actions in
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs env#fs;

@@ -2,8 +2,6 @@ open Alcotest
 
 module Mcp_eio = Masc.Mcp_server_eio
 module Mcp_server = Masc.Mcp_server
-module Config = Masc.Config
-module Workspace = Masc.Workspace
 
 let temp_dir () =
   let dir = Filename.temp_file "test_tool_contract_truth_" "" in

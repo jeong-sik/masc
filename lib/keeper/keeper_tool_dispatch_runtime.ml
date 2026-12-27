@@ -2,8 +2,6 @@
 
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
-open Keeper_tool_shared_runtime
 include Keeper_tool_policy
 
 type executed_tool_result = Keeper_tool_execution.t

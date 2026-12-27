@@ -14,7 +14,6 @@
     external modules (Keeper_heartbeat_snapshot, Keeper_keepalive_signal,
     Eio, Otel_metric_store, Keeper_metrics, Log) directly. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 

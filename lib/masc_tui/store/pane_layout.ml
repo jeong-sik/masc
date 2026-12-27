@@ -1,5 +1,4 @@
 open Masc_tui_core
-open Masc_tui_protocol
 
 let full_inset_width m =
   let cols = max 0 m.Model.viewport.Model.cols in

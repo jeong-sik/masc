@@ -300,7 +300,6 @@ let test_an_invitation_that_is_refused () =
     | _ -> false)
 ;;
 
-module Adm = Authz_admission_event
 module People = Authz_principal_state
 module X = Authz_external_identity
 

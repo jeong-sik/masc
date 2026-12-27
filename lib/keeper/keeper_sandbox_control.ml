@@ -6,7 +6,6 @@
     but can target [turn] or [all] when an operator needs to clear abandoned
     turn containers before TTL cleanup. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 

@@ -1,5 +1,4 @@
 open Json_decode_fields
-open Wire_common
 open Result.Syntax
 
 let setup_inventory_read_path = Setup_inventory_graphql_query.get_path

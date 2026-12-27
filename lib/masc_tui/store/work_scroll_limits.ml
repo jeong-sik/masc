@@ -1,5 +1,4 @@
 open Masc_tui_core
-open Masc_tui_protocol
 
 (* What a table without a selected row hides below its last visible one. *)
 let rows_past_table ~bp ~inner ~columns count =

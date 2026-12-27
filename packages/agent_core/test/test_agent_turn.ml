@@ -1054,7 +1054,6 @@ let test_deferred_wire_surface_is_stable_across_loading () =
 ;;
 
 let test_deferred_surface_is_ignored_without_capability () =
-  let open Llm_provider in
   let always = deferred_fixture_tool "always" in
   let first = deferred_fixture_tool "first" in
   let tools = Tool_set.of_list [ always ] in

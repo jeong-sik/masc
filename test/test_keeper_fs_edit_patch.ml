@@ -11,7 +11,6 @@ module Keeper_file_change_evidence = Masc.Keeper_file_change_evidence
 module Keeper_tool_execution = Masc.Keeper_tool_execution
 module Keeper_registry = Masc.Keeper_registry
 module Keeper_tool_descriptor = Masc.Keeper_tool_descriptor
-module Keeper_types = Keeper_types
 module Keeper_alerting_path = Masc.Keeper_alerting_path
 module Fs_compat = Fs_compat
 module Json = Yojson.Safe.Util

@@ -3,7 +3,6 @@
    tests at 8b99be90f7c. *)
 
 open Operator_quiz_fake_host
-module R = Q.Parts.Response
 
 let check_strings = Alcotest.(check (list string))
 let check_string = Alcotest.(check string)

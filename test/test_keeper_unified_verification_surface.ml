@@ -1177,7 +1177,6 @@ let test_scheduled_request_survives_discovery_and_checkpoint () =
   Eio_main.run (fun _ ->
     Masc_test_deps.init_unified_tool_registry ();
     init_runtime_default_for_tests ();
-    let module Prompt = Masc.Keeper_unified_prompt in
     let module Context = Masc.Keeper_context_runtime in
     let prompt = build_prompt ~meta:minimal_meta
         { base_observation with

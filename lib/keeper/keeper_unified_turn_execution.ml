@@ -5,11 +5,8 @@
 
     @since God file decomposition *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
-open Keeper_context_runtime
-open Result.Syntax
 include Keeper_turn_helpers
 include Keeper_turn_runtime_budget
 include Keeper_unified_turn_types

@@ -5,9 +5,6 @@
 
     @since God file decomposition *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 
 (** What blocks a keeper's runtime, one per [Keeper_registry.failure_reason]
     arm ([Provider_runtime_error] splits on whether it carries a typed

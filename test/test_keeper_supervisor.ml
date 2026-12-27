@@ -6,10 +6,8 @@ open Alcotest
 module Sup = Masc.Keeper_supervisor
 module Keeper_meta_contract = Masc.Keeper_meta_contract
 module Keeper_meta_store = Masc.Keeper_meta_store
-module Keeper_meta_json_parse = Masc.Keeper_meta_json_parse
 module Keeper_types_profile = Masc.Keeper_types_profile
 module Keeper_owner_registry = Masc.Keeper_owner_registry
-module Workspace = Masc.Workspace
 module Reg = Masc.Keeper_registry
 module KT = Keeper_types
 module KR = Masc.Keeper_runtime
@@ -23,11 +21,7 @@ module Chat_operation = Masc.Keeper_owner.Chat_operation
 module Supervisor_launch = Masc.Keeper_supervisor_launch
 module Lane = Masc.Keeper_lane
 module Memory_lane = Masc.Keeper_memory_lane
-module Shutdown_finalize = Masc.Keeper_shutdown_finalize
-module Shutdown_store = Masc.Keeper_shutdown_store
 module Shutdown_types = Masc.Keeper_shutdown_types
-module Supervisor_cleanup = Masc.Keeper_supervisor_cleanup
-module Latched_reason = Keeper_latched_reason
 module Lifecycle_reservation = Masc.Keeper_lifecycle_reservation
 module Launch_transaction = Masc.Keeper_keepalive_launch_transaction
 

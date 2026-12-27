@@ -1,6 +1,5 @@
 (** Property-based tests for typed context overflow propagation. *)
 
-module UT = Masc.Keeper_unified_turn
 module KC = Masc.Keeper_context_core
 
 (* ── Generators ──────────────────────────────────────────── *)

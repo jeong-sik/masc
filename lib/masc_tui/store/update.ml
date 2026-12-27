@@ -972,7 +972,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
             Knowledge_memory_store.close_memory_diagram after.knowledge
         | Some
             { render =
-                Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _);
+                Diagram_rendered _ | Diagram_render_failed _;
               _ }
         | None -> after.knowledge
       in

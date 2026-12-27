@@ -1,6 +1,5 @@
 open Agent_core_test_deps
 open Llm_provider
-open Result.Syntax
 open Complete_stream_state
 
 let rules =

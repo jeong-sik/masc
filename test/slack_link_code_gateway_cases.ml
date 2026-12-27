@@ -5,7 +5,6 @@
    code is still control traffic and never becomes a conversation. *)
 
 open Alcotest
-open Masc
 module Rig = Slack_sender_gate_rig
 module Codes = Slack_account.Link_codes
 module Gw = Slack_gateway_state

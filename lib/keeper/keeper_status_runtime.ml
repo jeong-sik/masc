@@ -4,7 +4,6 @@
 
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 (* How long after creation a keeper with no recorded turn still reads as
    starting up rather than as never started ([classify_keeper_quiet_reason]). *)

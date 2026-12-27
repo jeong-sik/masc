@@ -1,5 +1,4 @@
 open Masc_tui_term
-open Masc_tui_ui
 
 let is_secret_token_char = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.' | '/' | '+' | '=' ->

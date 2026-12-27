@@ -127,7 +127,7 @@ let test_concurrent_tool_stop_orderings () =
 ;;
 
 let outer_protocol_drain_scenarios () =
-  let open Runtime_codex_turn in let open Runtime_codex_error in
+  let open Runtime_codex_turn in
   let stops : Runtime_codex_turn.host_stop list =
     [ Terminal_tool_boundary {tool_name="masc_probe";outcome=Terminal_completed}
     ; Terminal_tool_boundary {tool_name="masc_probe";outcome=Durable_stimulus_deferred} ]

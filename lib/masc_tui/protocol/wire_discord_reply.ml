@@ -1,5 +1,3 @@
-open Masc_tui_core
-
 open Json_decode_fields
 
 open Result.Syntax

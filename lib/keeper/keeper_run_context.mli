@@ -2,7 +2,6 @@
 
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 (** What an admitted turn knows about the history saved for its trace. *)
 type saved_history =

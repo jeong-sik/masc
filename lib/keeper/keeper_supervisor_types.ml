@@ -3,9 +3,6 @@
 
     See keeper_supervisor_types.mli for rationale and contract. *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 
 let supervisor_agent_name = "keeper-supervisor"
 

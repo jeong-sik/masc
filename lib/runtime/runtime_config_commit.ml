@@ -1,5 +1,4 @@
 open Runtime_config_projection
-open Runtime_config_error
 open Runtime_instance
 open Result.Syntax
 

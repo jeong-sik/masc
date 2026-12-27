@@ -1049,10 +1049,8 @@ type replay_contract =
   | Replay_every_turn
 
 type streaming_contract =
-  | Streaming_not_required
   | Delta_stream of string
   | Delta_reasoning_details_stream
-  | Template_stream
 
 let streaming_reasoning_to_string = function
   | Reasoning_dialect.No_streaming_reasoning -> "no_streaming_reasoning"
@@ -1176,7 +1174,6 @@ let check_frontier_model
          "preserve_always"
          (Reasoning_dialect.replay_policy_to_string dialect.replay_policy));
     (match streaming_contract with
-     | Streaming_not_required -> ()
      | Delta_stream field ->
        (match dialect.streaming with
         | Reasoning_dialect.Delta_field actual ->
@@ -1192,12 +1189,6 @@ let check_frontier_model
          string
          (label ^ " reasoning details stream")
          "delta_field_and_details:reasoning_content"
-         (streaming_reasoning_to_string dialect.streaming)
-     | Template_stream ->
-       check
-         string
-         (label ^ " template stream")
-         "template_parser"
          (streaming_reasoning_to_string dialect.streaming))
 ;;
 

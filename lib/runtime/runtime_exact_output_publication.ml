@@ -1,8 +1,6 @@
 open Runtime_config_projection
-open Runtime_schema
 open Runtime_config_error
 open Runtime_instance
-open Runtime_config_text
 
 (* An exact-output slot is a runtime binding a step made. Restating that binding
    elsewhere is how a slot came to point at a declaration nobody had written,

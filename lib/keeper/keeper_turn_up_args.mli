@@ -4,8 +4,6 @@
     single record so that create / update branches receive
     structured data instead of 60+ local bindings. *)
 
-open Keeper_types
-open Keeper_meta_contract
 open Keeper_types_profile
 
 (** The explicit [patch] is shared by repair, creation and update.

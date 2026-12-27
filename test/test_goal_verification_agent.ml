@@ -11,7 +11,6 @@
 
 open Alcotest
 open Masc
-open Workspace_types
 
 (* Exercise host publication against an actual replayed durable registry.
    The global registry is process-wide, as in the production bootstrap. *)

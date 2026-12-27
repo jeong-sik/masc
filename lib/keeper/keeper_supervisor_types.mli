@@ -6,9 +6,6 @@
     Keeper_supervisor so existing callers continue to use
     [Keeper_supervisor.supervision_cohort] etc. unchanged. *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 
 val supervisor_agent_name : string
 (** Agent identity used by supervisor-owned Workspace mutations. *)

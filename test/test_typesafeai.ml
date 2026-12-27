@@ -2,8 +2,6 @@
 
 module T = Masc.Typesafeai_types
 module C = Masc.Typesafeai_config
-module B = Masc.Typesafeai_board_attention
-module J = Masc.Keeper_board_attention_judgment
 
 let test_request_encoding () =
   let state = `Assoc [ "text", `String "Please review this pull request" ] in

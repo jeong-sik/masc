@@ -1,7 +1,5 @@
 open Agent_core_test_deps
 open Llm_provider
-open Complete_common
-open Complete_stream
 
 let rules =
   [ holds "OpenAI-compatible parser preserves a typed provider error" (fun () ->

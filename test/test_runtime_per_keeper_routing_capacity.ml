@@ -1,4 +1,3 @@
-open Alcotest
 open Masc
 open Test_runtime_per_keeper_routing_fixture
 

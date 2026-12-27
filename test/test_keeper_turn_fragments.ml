@@ -7,7 +7,6 @@ open Alcotest
 
 module Fragments = Masc.Keeper_turn_fragments
 module History = Masc.Keeper_context_core_history
-module Wire = Masc.Keeper_memory_os_types
 module Types = Agent_core.Types
 
 let keeper_name = "keeper"

@@ -1,4 +1,3 @@
-open Json_decode_fields
 open Wire_common
 open Result.Syntax
 

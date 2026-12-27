@@ -2,7 +2,6 @@ open Alcotest
 open Masc
 module Curator = Server_workspace_memory_curator
 module Ledger = Workspace_memory_ledger
-module Request = Workspace_memory_request
 module Log_store = Workspace_memory_log
 module Current = Keeper_memory_os_current
 module Types = Keeper_memory_os_types

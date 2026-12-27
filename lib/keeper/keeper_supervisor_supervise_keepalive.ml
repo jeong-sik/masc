@@ -25,11 +25,8 @@
       spawner (the body of which itself does not move; this sibling
       just forwards) *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_meta_store
 open Keeper_types_profile
-module Startup_helpers = Keeper_supervisor_startup_helpers
 
 let same_offline_generation
       ~(expected : Keeper_registry.registry_entry)

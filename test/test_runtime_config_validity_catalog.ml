@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 open Test_runtime_config_validity_fixture
 
 module Exact_output = Agent_core.Exact_output

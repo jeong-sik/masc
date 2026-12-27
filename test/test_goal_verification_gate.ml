@@ -21,7 +21,6 @@
 
 open Alcotest
 open Masc
-open Workspace_types
 
 (* The keeper.world frame prose this suite asserts ("증명 대기 중" in the Active
    Goals rows) moved out of the .ml sources into config/prompts/keeper.md as

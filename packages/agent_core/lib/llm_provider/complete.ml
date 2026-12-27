@@ -7,7 +7,6 @@
     @since 0.53.0  Streaming
     @since 0.54.0  Optional metrics hooks *)
 
-open Complete_common
 open Complete_sync
 open Complete_stream
 

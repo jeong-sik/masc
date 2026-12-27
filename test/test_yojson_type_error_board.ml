@@ -5,7 +5,6 @@
     etc. *)
 
 open Alcotest
-open Masc
 
 (* ---- Helpers ---- *)
 

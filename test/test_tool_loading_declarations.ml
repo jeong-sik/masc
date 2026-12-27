@@ -8,7 +8,6 @@
     nothing about their own cost. *)
 
 open Alcotest
-open Masc
 
 let loading = testable (fun ppf l -> Fmt.string ppf (Tool_definition_toml.loading_to_string l)) ( = )
 

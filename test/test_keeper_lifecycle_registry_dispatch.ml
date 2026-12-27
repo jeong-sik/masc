@@ -1,15 +1,10 @@
 open Alcotest
 
 module KEC = Masc.Keeper_context_runtime
-module Keeper_meta_contract = Masc.Keeper_meta_contract
-module Keeper_meta_json = Masc.Keeper_meta_json
-module Keeper_meta_json_parse = Masc.Keeper_meta_json_parse
-module KT = Keeper_types
 module KR = Masc.Keeper_registry
 module Invocation = Masc.Keeper_invocation_contract
 module Turn = Masc.Keeper_turn
 module KST = Keeper_state_machine
-module P = Masc.Otel_metric_store
 module Publication_scope = Masc.Keeper_publication_recovery_scope
 module Publication_availability =
   Masc.Keeper_publication_recovery_availability

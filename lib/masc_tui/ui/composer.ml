@@ -2,7 +2,6 @@ module Glyph = Masc_tui_core.Glyph
 module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say
 module Theme = Masc_tui_core.Theme
-module Attr = Masc_tui_term.Attr
 module Color = Masc_tui_term.Color
 module Style = Masc_tui_term.Style
 module Grapheme = Masc_tui_term.Grapheme

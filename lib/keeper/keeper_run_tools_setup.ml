@@ -3,9 +3,6 @@
 open Keeper_types
 open Keeper_meta_contract
 open Keeper_agent_tool_surface
-open Keeper_agent_result
-open Keeper_agent_error
-open Keeper_agent_prompt_metrics
 
 (* config/prompts/judge.md, slot effect hands the judge this bundle as its
    entire visible evidence, and [keeper_gate_causal_context.mli] declares that

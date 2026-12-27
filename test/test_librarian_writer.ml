@@ -7,14 +7,12 @@ open Alcotest
 module Writer = Masc.Librarian_writer
 module Machine = Masc.Librarian_machine
 module Store = Masc.Librarian_store
-module Log = Masc.Librarian_log
 module Direct = Masc.Librarian_direct
 module Effects = Masc.Librarian_effects
 module Envelope = Masc.Librarian_envelope
 module Types = Masc.Keeper_memory_os_types
 module Turn_log = Masc.Keeper_turn_log
 module Turn_store = Masc.Keeper_turn_log_store
-module Digest = Agent_core.Checkpoint_objects
 module Notifications = Masc.Keeper_memory_commit_notifications
 
 let keeper_id = "keeper-a"

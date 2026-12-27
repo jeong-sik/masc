@@ -1,5 +1,3 @@
-open Masc
-
 let test_empty_header () =
   let t = Server_timing.create () in
   Alcotest.(check string) "empty header value" "" (Server_timing.to_header_value t);

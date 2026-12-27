@@ -1,7 +1,6 @@
 module State = Trpg_state
 module Event = Trpg_event
 module Ruleset = Trpg_ruleset
-module Json = Addon_records.Json
 
 open Result.Syntax
 

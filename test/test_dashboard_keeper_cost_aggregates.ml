@@ -1,7 +1,6 @@
 open Alcotest
 
 module Workspace = Masc.Workspace
-module Keeper_types = Keeper_types
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_metrics_record = Masc.Keeper_metrics_record
 open Masc.Keeper_cost_view

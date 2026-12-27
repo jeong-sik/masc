@@ -1,7 +1,6 @@
 (* A separate process exits after Core settles the ToolResult but before the
    host saves the tool-result checkpoint. A returned Error would terminally
    abort the journal and would not represent this interruption. *)
-open Masc
 
 let model_id = "execution-restart-fixture"
 let agent_name = "execution-restart-agent"

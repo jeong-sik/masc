@@ -1,6 +1,5 @@
 open Alcotest
 module Activity = Masc.Keeper_memory_activity
-module Current = Masc.Keeper_memory_os_current
 module Memory = Masc.Keeper_memory_os_types
 module Effects = Masc.Librarian_effects
 module Log = Masc.Librarian_log

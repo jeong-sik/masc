@@ -1,6 +1,5 @@
 open Masc_tui_core
 open Json_decode_fields
-open Wire_common
 open Result.Syntax
 
 let runtime_accounts_path = Runtime_accounts_graphql_query.get_path

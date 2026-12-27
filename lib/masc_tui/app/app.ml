@@ -888,7 +888,7 @@ let visible_progress_interval (m : Model.t) =
   let diagram_is_rendering =
     match Memory_diagram.active_diagram m with
     | Some { render = Knowledge_state.Diagram_rendering _; _ } -> true
-    | Some { render = Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _); _ }
+    | Some { render = Diagram_rendered _ | Diagram_render_failed _; _ }
     | None -> false
   in
   if diagram_is_rendering && Option.is_none m.nav.overlay

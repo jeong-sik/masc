@@ -19,7 +19,6 @@
     Pure helper move — no callback injection, no parent-local
     dependencies. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 

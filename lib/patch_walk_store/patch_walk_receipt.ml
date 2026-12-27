@@ -3,7 +3,6 @@ module R = Patch_walk_receipt_record
 module E = Patch_walk_store_error
 module I = Patch_walk_incarnation
 module Io = Patch_walk_receipt_io
-module J = Patch_walk_store_json
 module K = Patch_walk_key
 module L = Patch_walk_laws
 module Lock = Patch_walk_store_lock

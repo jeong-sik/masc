@@ -2,7 +2,6 @@
     [Config_boot_overrides] decoding (no silent default substitution on
     malformed, negative, or non-finite inputs). *)
 
-open Masc
 module C = Env_config_core
 
 let with_env name value f =

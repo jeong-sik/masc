@@ -1,6 +1,5 @@
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 val keeper_model_tool_schemas : unit -> Masc_domain.tool_schema list
 

@@ -1,6 +1,5 @@
 open Alcotest
 open Masc
-open Test_runtime_acp_client_fixture
 
 let test_typed_tool_call_classification_and_schema_boundary () =
   let tmp = Filename.temp_dir "acp-schema-boundary-" "" in

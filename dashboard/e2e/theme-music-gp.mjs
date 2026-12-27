@@ -25,7 +25,6 @@ async function openGp(base) {
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
-  const heads = new Map()
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -40,7 +39,7 @@ async function openGp(base) {
         stop() {}, change() {}, move() {}, close() {},
       }
     },
-    drawScore(target, score, index, profile, visit) {
+    drawScore(target, score, index, profile, visit, fragment) {
       const settings = new engine.Settings()
       settings.core.engine = 'svg'
       settings.core.useWorkers = false
@@ -49,6 +48,7 @@ async function openGp(base) {
         profile === 'score' ? engine.StaveProfile.Score : engine.StaveProfile.ScoreTab
       settings.display.scale = 0.9
       settings.display.stretchForce = 0.9
+      if (visit) settings.display.justifyLastSystem = true
       const palette = getComputedStyle(target)
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
       for (const [role, variable] of Object.entries({
@@ -66,7 +66,10 @@ async function openGp(base) {
       const draw = event => {
         if (typeof event.renderResult !== 'string' || !event.renderResult.trim()) return
         const parsed = new DOMParser().parseFromString(event.renderResult, 'text/html')
-        for (const svg of parsed.querySelectorAll('svg')) target.append(svg)
+        for (const svg of parsed.querySelectorAll('svg')) {
+          fragment(event.x, event.y)
+          target.append(svg)
+        }
       }
       renderer.partialLayoutFinished.on(event => { if (event.id) renderer.renderResult(event.id) })
       renderer.partialRenderFinished.on(draw)
@@ -77,10 +80,7 @@ async function openGp(base) {
           const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
           if (!bounds) continue
           boxes.set(bar.index, bounds.visualBounds)
-          if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) {
-            visit(beat)
-            if (!bar.index && beat.notes?.length) heads.set(beat.beat.index, beat.notes[0].noteHeadBounds)
-          }
+          if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) visit(beat)
         }
         return boxes
       } finally { renderer.destroy() }
@@ -98,7 +98,7 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, heads }
+  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 export async function checkGpEditor(page, url, directory, size) {
@@ -113,17 +113,23 @@ export async function checkGpEditor(page, url, directory, size) {
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await dialog.locator('.ms-gp-selected-note').waitFor()
     for (const index of [1, 0]) {
-      const target = await app.evaluate(({ heads, host }, i) => {
-        const box = heads.get(i)
+      // Read the painted symbol, independently of the editor's hit boxes.
+      const target = await app.evaluate(({ blackHead, host }, i) => {
         const paper = host.querySelector('[data-gp=paper]')
-        paper.scrollTop = box.y - paper.clientHeight / 2
-        paper.scrollLeft = box.x - paper.clientWidth / 2
-        const rect = paper.getBoundingClientRect()
-        return { x: rect.left + box.x + box.w / 2 - paper.scrollLeft,
-          y: rect.top + box.y + box.h / 2 - paper.scrollTop }
+        const glyph = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === blackHead)[i]
+        glyph.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const x = glyph.getAttribute('text-anchor') === 'middle' ? 0 : glyph.getComputedTextLength() / 2
+        const point = new DOMPoint(x, 0).matrixTransform(glyph.getScreenCTM())
+        return { x: point.x, y: point.y }
       }, index)
       await page.mouse.click(target.x, target.y)
       assert.equal(await pick('beat').inputValue(), String(index))
+      const selected = await dialog.locator('.ms-gp-selected-note').boundingBox()
+      const painted = await app.evaluate(({ blackHead, host }, i) => {
+        const text = [...host.querySelectorAll('[data-gp=paper] g.at > text')].filter(el => el.textContent === blackHead)[i]
+        return text.getScreenCTM().f
+      }, index)
+      assert(painted >= selected.y && painted <= selected.y + selected.height)
     }
     await action('PalmMuted').click()
     assert.equal(await action('PalmMuted').getAttribute('aria-pressed'), 'true')

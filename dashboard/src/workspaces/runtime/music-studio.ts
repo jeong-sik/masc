@@ -168,6 +168,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             track: number,
             profile: ScoreProfileChoice,
             onBeat?: (bounds: rendering.BeatBounds) => void,
+            onFragment?: (x: number, y: number) => void,
           ) => {
             const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
             const svg = renderScoreToSvgChunks(
@@ -179,6 +180,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
               track,
               (index, box) => bars.set(index, box),
               onBeat,
+              onFragment,
             )
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars

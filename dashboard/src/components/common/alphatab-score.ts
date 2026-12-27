@@ -271,6 +271,7 @@ export function renderScoreToSvgChunks(
   trackIndex = 0,
   onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
   onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
+  onFragment?: (x: number, y: number) => void,
 ): readonly string[] {
   const settings = new alphaTab.Settings()
   settings.core.includeNoteBounds = Boolean(onBeat)
@@ -279,6 +280,7 @@ export function renderScoreToSvgChunks(
   settings.display.staveProfile = toAlphaTabStaveProfile(alphaTab, profile)
   settings.display.scale = 0.9
   settings.display.stretchForce = 0.9
+  if (onBeat) settings.display.justifyLastSystem = true
   applyAlphaTabPalette(alphaTab, settings, palette)
 
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
@@ -293,11 +295,13 @@ export function renderScoreToSvgChunks(
   })
   renderer.partialRenderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })
   renderer.renderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })

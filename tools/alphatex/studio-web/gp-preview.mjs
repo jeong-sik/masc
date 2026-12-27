@@ -1,5 +1,21 @@
 import { ticksPerQuarter } from '../score-performance.mjs'
 
+// Bounds are in page coordinates. Each SVG paints at its own origin, and
+// stacking integer-sized fragments drops the page inset and fractional rows.
+export function drawWrittenScore(host, render, score, track, profile, visit) {
+  const origins = []
+  const bars = render(host, score, track, profile, visit, (x, y) => origins.push({ x, y }))
+  const fragments = host.querySelectorAll(':scope > svg')
+  if (origins.length && origins.length !== fragments.length)
+    throw new Error('화면에 그린 악보와 선택할 수 있는 단의 수가 다릅니다.')
+  for (const [index, origin] of origins.entries()) {
+    Object.assign(fragments[index].style, {
+      position: 'absolute', top: origin.y + 'px', left: origin.x + 'px',
+    })
+  }
+  return bars
+}
+
 // The renderer reports coordinates in score space, independent of scrolling.
 // Use its actual note heads first. Chords in two voices can share a beat box.
 const sameBeat = (a, b) => a.bar === b.bar && a.staff === b.staff && a.voice === b.voice && a.beat === b.beat
@@ -78,7 +94,7 @@ export function previewSurface(host, render, select) {
     current = score
     profile = choice
     const points = []
-    bars = render(host, score, pos.track, profile, bounds => points.push(bounds))
+    bars = drawWrittenScore(host, render, score, pos.track, profile, bounds => points.push(bounds))
     beats = points
     selectBar = marker(host, 'ms-gp-selected-bar')
     selectSymbol = marker(host, 'ms-gp-selected-note')

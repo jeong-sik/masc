@@ -18,6 +18,7 @@ import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
 import { showGpEditor } from './gp-editor.mjs'
+import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -1156,7 +1157,7 @@ export function mountStudio(host, bridge) {
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
     if (score.tracks[index]) {
-      barBoxes = bridge.drawScore(ui.score, score, index, ui.profile.value)
+      barBoxes = drawWrittenScore(ui.score, bridge.drawScore, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)

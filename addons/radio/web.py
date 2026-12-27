@@ -33,6 +33,7 @@ from hub import BroadcastHub
 from media_vault import HEX64_RE
 from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
+import live_voice
 from models import (
     APPLE_SONG_RE,
     LiveConfig,
@@ -52,7 +53,6 @@ from models import (
     video_id,
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
-import live_voice
 import replay
 import song_notes
 from search import Gaps, TrackSearcher

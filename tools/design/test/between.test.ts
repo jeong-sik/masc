@@ -11,6 +11,22 @@ test('a condition of the screen or container tells after which width the page ch
   assert.deepEqual(turnsIn(['@media (min-width: 900px)', '@media (width >= 900px)', '@media (width < 900px)', '@media (900px > width)']), [899])
   assert.deepEqual(turnsIn(['@media (max-width: 40em)', '@media (width <= 640px)', '@media (width > 640px)']), [640])
   assert.deepEqual(turnsIn(['@media (400px <= width <= 700px) @supports (color: red)']), [399, 700])
+  assert.deepEqual(turnsIn(['@media (700px >= width >= 400px)', '@container (400px < width < 700px)']), [399, 400, 699, 700])
+  // Reversed range comparisons map each operator direction to a single turn (never both sides).
+  for (const [query, expected] of [
+    ['@media (900px > width)', [899]],
+    ['@media (900px <= width)', [899]],
+    ['@media (900px < width)', [900]],
+    ['@media (900px >= width)', [900]],
+    ['@container (900px > width)', [899]],
+    ['@container card (900px <= width)', [899]],
+    ['@container (900px < width)', [900]],
+    ['@container card (900px >= width)', [900]],
+    ['@container (600px > inline-size)', [599]],
+    ['@container (600px <= inline-size)', [599]],
+    ['@container (600px < inline-size)', [600]],
+    ['@container (600px >= inline-size)', [600]],
+  ] as const) assert.deepEqual(turnsIn([query]), expected, query)
   assert.deepEqual(turnsIn(['@container (min-width: 500px)', '@container card (width >= 600px)', '@container (600px <= width)', '@container (max-width: 40em)']), [499, 599, 640])
   assert.deepEqual(turnsIn(['@container card (400px <= width <= 700px)', '@container (inline-size >= 30rem)', '@container (max-inline-size: 520px)']), [399, 479, 520, 700])
   assert.deepEqual(turnsIn(['@media (min-width: 600px)', '@container (width >= 600px)']), [599])

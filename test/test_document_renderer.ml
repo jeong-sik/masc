@@ -480,6 +480,33 @@ let find_input path =
   | None -> Alcotest.fail ("missing image input: " ^ path)
 ;;
 
+let test_image_inputs_preserve_bytes_and_digest () =
+  let dockerfile = find_input "Dockerfile" in
+  let worker_py = find_input "worker.py" in
+  Alcotest.(check bool)
+    "Dockerfile starts without leading newline"
+    true
+    (String.starts_with ~prefix:"# MASC" dockerfile);
+  Alcotest.(check bool)
+    "worker.py starts without leading newline"
+    true
+    (String.starts_with ~prefix:"#!/usr/bin/env" worker_py);
+  Alcotest.(check int) "Dockerfile byte length" 2386 (String.length dockerfile);
+  Alcotest.(check string)
+    "Dockerfile sha256"
+    "e521ecb9cb75a8c1ae4eec48b7df9a98dcfe28bcb6ea80b905e7df215eacefff"
+    (Agent_core_sha256.hex dockerfile);
+  Alcotest.(check int) "worker.py byte length" 26491 (String.length worker_py);
+  Alcotest.(check string)
+    "worker.py sha256"
+    "6dda3c0b3825e844da4e86229954de0ff3fe7a9e2a0b2ac2de6fd1929855fb80"
+    (Agent_core_sha256.hex worker_py);
+  Alcotest.(check string)
+    "image digest matches embedded inputs without rebuild"
+    "8094bb91c431a645684279f2afabd410540a7906306a6a777607edd252382cb4"
+    Document_renderer_image.image_digest
+;;
+
 let test_worker_refusal_after_noisy_tool_output () =
   with_temp_base (fun dir ->
     let worker = Filename.concat dir "worker.py" in
@@ -855,6 +882,10 @@ let () =
         ] )
     ; ( "invariants"
       , [ Alcotest.test_case "closed rendition invariants and ETag" `Quick test_rendition_invariants_and_etag
+        ; Alcotest.test_case
+            "embedded image inputs preserve exact bytes and digest"
+            `Quick
+            test_image_inputs_preserve_bytes_and_digest
         ; Alcotest.test_case "worker refusal survives noisy tool output" `Quick test_worker_refusal_after_noisy_tool_output
         ; Alcotest.test_case
             "corrupt refusal persists per renderer key and short-circuits serial queue"

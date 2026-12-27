@@ -26,7 +26,7 @@ export function fresh(before: readonly Measured[], after: readonly Measured[], s
 }
 
 /** What is measured at one place, such as the smallest letters. All else is summed up over the page. */
-const AT_ONE_PLACE: ReadonlySet<Measure> = new Set(['smallest', 'lead', 'radius', 'nest', 'motion'])
+const AT_ONE_PLACE: ReadonlySet<Measure> = new Set(['smallest', 'touch', 'lead', 'radius', 'nest', 'motion'])
 
 /** What was measured where a promise is broken, by the text of the promise. */
 export type Broken = ReadonlyMap<string, string>

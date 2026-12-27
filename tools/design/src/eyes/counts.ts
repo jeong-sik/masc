@@ -1,9 +1,9 @@
 // How much of everything a drawing uses. A promise of the foundation is held
 // against these.
 import type { Measure } from '../foundation.ts'
-import { lengthOf } from '../frames.ts'
+import { isPhone, lengthOf } from '../frames.ts'
 import type { Frame } from './look.ts'
-import type { Facts, Line } from './page.ts'
+import type { Facts, Line, Pressed } from './page.ts'
 import type { Patch } from './palette.ts'
 
 export interface Counts {
@@ -16,6 +16,8 @@ export interface Counts {
   readonly shadows: number
   /** The size of the smallest letters; null when there are none. */
   readonly smallest: number | null
+  /** The shorter side of the smallest thing that is pressed; null when there is none, or no finger to press it. */
+  readonly touch: number | null
   /** Characters in a line of running text; null when there is none. */
   readonly line: number | null
   readonly lead: number | null
@@ -48,7 +50,9 @@ export function smallestIn<L extends Pick<Line, 'chars' | 'size'>>(lines: readon
   return words.filter(l => l.size === least)
 }
 
-export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'height' | 'fixed'>): Counts {
+export const shorterSide = ({ w, h }: Pick<Pressed, 'w' | 'h'>): number => Math.min(w, h)
+
+export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'pressed' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'width' | 'height' | 'fixed'>): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
 
@@ -78,6 +82,7 @@ export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'box
     radius: Math.max(0, ...corners),
     shadows: facts.boxes.filter(b => b.shadow).length,
     smallest: smallestIn(lines)[0]?.size ?? null,
+    touch: isPhone(frame) && facts.pressed.length ? Math.min(...facts.pressed.map(shorterSide)) : null,
     line: middle(running.map(b => { const full = b.rows.slice(0, -1); return Math.round(full.reduce((n, r) => n + r.chars, 0) / full.length) })),
     lead: middle(running.flatMap(b => (b.lead === null ? [] : [b.lead]))),
     edges: edges.sort((a, b) => a - b),
@@ -99,6 +104,7 @@ export function measured(counts: Counts, measure: Exclude<Measure, 'contrast' | 
     case 'radius': return counts.radius
     case 'shadows': return counts.shadows
     case 'smallest': return counts.smallest
+    case 'touch': return counts.touch
     case 'line': return counts.line
     case 'lead': return counts.lead
     case 'boxes': return counts.boxes

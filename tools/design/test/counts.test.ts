@@ -5,10 +5,10 @@ import { countsOf } from '../src/eyes/counts.ts'
 import { readFoundation } from '../src/foundation.ts'
 import { hold } from '../src/promises.ts'
 
-const NOTHING = { height: 0, lines: [], blocks: [], boxes: [], moves: [] }
+const NOTHING = { height: 0, lines: [], blocks: [], boxes: [], pressed: [], moves: [] }, PHONE = { width: 390, height: 844, fixed: false, dark: false }
 
 test('a page is as many screens long as it goes on, however much of it was drawn', () => {
-  const screens = (page: number, fixed = false) => countsOf({ ...NOTHING, height: page }, [], { height: 800, fixed }).screens
+  const screens = (page: number, fixed = false) => countsOf({ ...NOTHING, height: page }, [], { width: 390, height: 800, fixed }).screens
   assert.equal(screens(40_000), 50)
   assert.equal(screens(300), 1)
   // What runs out of a poster does not make it longer.
@@ -22,7 +22,7 @@ test('a promise about the smallest letters tells what is written in them', () =>
   const said = (least: string, ...lines: readonly ReturnType<typeof line>[]) => {
     const read = readFoundation(`foundation a\nscale\n  text.size = 16px\nkeep smallest >= ${least}`)
     assert.ok(read.ok)
-    const drawn = { frame: { width: 390, height: 844, fixed: false, dark: false }, tally: { total: 0, bins: [] }, counts: { ...countsOf(NOTHING, [], { height: 844, fixed: false }), smallest: 12 }, facts: { lines } }
+    const drawn = { frame: PHONE, tally: { total: 0, bins: [] }, counts: { ...countsOf(NOTHING, [], PHONE), smallest: 12 }, facts: { lines, pressed: [] } }
     return hold(read.value.promises, new Map(), [drawn])[0]!.readings[0]!.say
   }
   const kept = said('10px', line('e1', 0, '느린빵', 40), line('e2', 1, '빨래방에서 하는 영화제', 12), line('e2', 1, '토요일 저녁', 12), line('e3', 2, '→', 6), line('e4', 3, '문의 02-123', 12))
@@ -33,5 +33,5 @@ test('a promise about the smallest letters tells what is written in them', () =>
 })
 
 test('a drawing without words has no smallest letters', () => {
-  assert.equal(countsOf(NOTHING, [], { height: 800, fixed: false }).smallest, null)
+  assert.equal(countsOf(NOTHING, [], PHONE).smallest, null)
 })

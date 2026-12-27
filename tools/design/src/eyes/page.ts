@@ -9,6 +9,7 @@ import { inside } from './inside.ts'
 import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
+import { type Pressed, readPressed } from './pressed.ts'
 import { readSemanticA11y } from './semantic.ts'
 import { setting } from './setting.ts'
 import { readTooWide } from './too-wide.ts'
@@ -18,6 +19,7 @@ import { type Block, type Line, readWords, type Writing } from './words.ts'
 
 export type { Area, Control, Figure, Picture } from './boxes.ts'
 export type { Meeting } from './meetings.ts'
+export type { Pressed } from './pressed.ts'
 export type { Block, Line, Point, Writing } from './words.ts'
 
 export interface Facts extends Boxes {
@@ -40,6 +42,7 @@ export interface Facts extends Boxes {
   /** What stands in the fields of a form. */
   readonly typed: readonly Writing[]
   readonly meetings: readonly Meeting[]
+  readonly pressed: readonly Pressed[]
   /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
   readonly meant: Readonly<Record<string, readonly string[]>>
   /** Each of these as it is written, by the place. */
@@ -65,11 +68,11 @@ export function readPage(mark: string, lost: string, held: string): Facts {
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     spill, back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
-    ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
+    ...readBoxes(tools, words.lines, lost), pressed: readPressed(tools), unmoved: readUnmoved(tools),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: tools.marked(), meant: tools.meant,
     heldOpen: spill ? readHeldOpen(tools) : [], tooWide: spill ? readTooWide(tools) : [],
     a11y: readSemanticA11y(tools),
   }
 }
-readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide, readSemanticA11y]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readPressed, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide, readSemanticA11y]

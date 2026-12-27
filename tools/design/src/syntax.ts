@@ -31,7 +31,8 @@ const NUMBER = String.raw`[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?`
 /** In the order that they are tried. What is open at the end of the text ends there. */
 const KINDS = [
   ['space', String.raw`(?:\s|/\*[^]*?(?:\*/|$))+`],
-  ['string', String.raw`"(?:[^"\\\n]|\\[^])*"?|'(?:[^'\\\n]|\\[^])*'?`],
+  // Its plain letters are taken in one go, since each go takes some of the room that an expression has, and a string can hold a whole photograph.
+  ['string', String.raw`"(?:[^"\\\n]+|\\[^])*"?|'(?:[^'\\\n]+|\\[^])*'?`],
   ['url', String.raw`url\(\s*(?!["'\s])[^)]*\)?`],
   ['number', `${NUMBER}(?:%|${NAME})?`],
   ['at', `@${NAME}`],

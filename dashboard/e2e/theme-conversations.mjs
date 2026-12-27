@@ -156,18 +156,29 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     // record must leave the reader where they stopped.
     await page.setViewportSize({ width: viewport.width, height: 500 })
     const list = chat.locator('.kp-chat-list')
+    const reading = () => list.evaluate(el => ({
+      top: el.scrollTop,
+      height: el.clientHeight,
+      content: el.scrollHeight,
+      focus: document.activeElement?.className,
+      rows: [...el.querySelector('.kp-chat-feed').children].map(row => [
+        row.dataset.role ?? row.tagName, row.offsetTop, row.offsetHeight,
+      ]),
+    }))
+    console.info('Transcript after resizing', JSON.stringify(await reading()))
     const anchor = await list.evaluate(el => {
       el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
       return el.scrollTop
     })
     assert.ok(anchor > 0)
     for (const id of ['lodge', 'machine', 'quiet']) {
+      console.info('Transcript before selection', id, JSON.stringify(await reading()))
       await field.selectOption(id)
       await waitForPicture(id)
       await waitForColours(chat)
-      const position = await list.evaluate(el => el.scrollTop)
-      console.info('Reading position', id, anchor, position)
-      assert.equal(position, anchor)
+      const after = await reading()
+      console.info('Transcript after selection', id, anchor, JSON.stringify(after))
+      assert.equal(after.top, anchor)
     }
     await chat.locator('.kp-chat-jump').press('Enter')
     await chat.locator('[data-role=assistant][data-chat-landmark]:focus').waitFor()

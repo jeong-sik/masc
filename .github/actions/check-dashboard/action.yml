@@ -1,0 +1,92 @@
+name: Check the dashboard
+description: Check Relay, types, layout rules and lint, then run the tests reached by changed files.
+inputs:
+  since:
+    description: Full commit SHA to compare with the checked-out source
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # A two-tree diff works with a shallow checkout, including the top of a stack.
+    - name: Fetch the commit the dashboard changes are measured from
+      shell: bash
+      env:
+        SINCE: ${{ inputs.since }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$SINCE" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "Use a full lowercase commit SHA for the dashboard comparison" >&2
+          exit 1
+        fi
+        git fetch -q --no-tags --depth=1 origin "$SINCE"
+        test "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$SINCE"
+
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+
+    - name: Install dashboard dependencies
+      working-directory: dashboard
+      shell: bash
+      run: |
+        set -euo pipefail
+        corepack enable && corepack prepare pnpm@12.26.0 --activate
+        pnpm install --frozen-lockfile
+
+    - name: Validate Relay compiler artifacts against schema.graphql
+      working-directory: dashboard
+      shell: bash
+      run: pnpm relay:check
+
+    - name: Type-check the dashboard
+      working-directory: dashboard
+      shell: bash
+      run: pnpm typecheck
+
+    # tsc and vitest still compile and pass a module no entry imports.
+    - name: Check that every dashboard module is reachable from an entry
+      working-directory: dashboard
+      shell: bash
+      run: pnpm check:unreached
+
+    - name: Check that dashboard text under 11px takes an --fs token
+      working-directory: dashboard
+      shell: bash
+      run: pnpm check:text-sizes
+
+    - name: Check that dashboard phone rules read the shell's data-mobile mark
+      working-directory: dashboard
+      shell: bash
+      run: pnpm check:phone-media
+
+    # The default format retains help text for the rules in dashboard/lint/.
+    - name: Lint the dashboard
+      working-directory: dashboard
+      shell: bash
+      run: pnpm lint --format default
+
+    # A changed test file runs itself. A changed package.json or vitest
+    # config runs every test (vitest's forceRerunTriggers). A deleted file
+    # names nothing to run, so only added, copied, modified and renamed
+    # files are passed.
+    - name: Run the tests a changed dashboard file reaches
+      env:
+        SINCE: ${{ inputs.since }}
+      working-directory: dashboard
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Read into a file first: a failed diff inside <(...) would leave an
+        # empty list and pass, and set -e stops on it here instead.
+        list="$RUNNER_TEMP/dashboard-changed"
+        git diff -z --name-only --relative --diff-filter=ACMR "$SINCE" HEAD -- . > "$list"
+        mapfile -d '' -t changed < "$list"
+        printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
+        if [ "${#changed[@]}" -eq 0 ]; then
+          echo "No added or modified dashboard files for Vitest. Static checks completed."
+          exit 0
+        fi
+        pnpm exec vitest related --run --config vitest.config.ts \
+          --no-file-parallelism --maxWorkers=1 --passWithNoTests "${changed[@]}"

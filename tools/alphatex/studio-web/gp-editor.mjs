@@ -149,7 +149,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function updateInstrument() {
     if (!instruments || !active() || !pos) return
-    const visible = page === 'instrument' && !ui.inspector.hidden && !printing && !waveExport && !palette.opened && !pending
+    // A MIDI port can deliver messages while the editor is behind another
+    // modal. Moving focus into a different dialog also hands back the port.
+    const owner = dialog.ownerDocument.activeElement?.closest('dialog[open]')
+    const visible = (!owner || owner === dialog) && page === 'instrument' &&
+      !ui.inspector.hidden && !printing && !waveExport && !palette.opened && !pending
     instruments.update({ position: pos, visible, busy: !!entry.state().digits, playing: rehearsal.playing })
   }
   function inspect() {
@@ -335,6 +339,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (disposed) return
     disposed = true
     dialog.onclose = null
+    dialog.ownerDocument.removeEventListener('focusin', updateInstrument)
     entry.cancel()
     palette.destroy()
     instruments?.destroy()
@@ -519,6 +524,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
   }
   try {
+    dialog.ownerDocument.addEventListener('focusin', updateInstrument)
     dialog.showModal()
     panels.layout()
     select(writtenPosition(archive.current.score, position), true)

@@ -2,7 +2,8 @@
 // has none yet. The nearest name is told, so that the author can use it, and
 // none where every name stands for another colour.
 import { type Colour, distance, fromHex, fromRgb, toHex, toRgb } from './colour.ts'
-import type { Span } from './expression.ts'
+import { cssColour, cssName } from './css.ts'
+import type { Span, Value } from './expression.ts'
 import type { Written } from './eyes/styles.ts'
 import type { Values } from './values.ts'
 
@@ -52,10 +53,14 @@ export function nearestColour(wanted: Colour, named: readonly Named[], alike: nu
   return solid && { names: solid.names, share: wanted.a, same: solid.off < alike }
 }
 
+const colourIn = (value: Value | undefined): Colour[] => (value?.kind === 'colour' || value?.kind === 'shadow' ? [value.colour] : [])
+/** Names that are given one of their own values, as a part of a page needs that is shown by night in daylight. No name can stand in its place. */
+const givenAgain = (values: Values) => new Set([...values].flatMap(([name, { light, dark }]) => [light, dark].flatMap(colourIn).map(colour => `${cssName(name)} ${cssColour(colour)}`)))
+
 /** None where nothing has a name. */
 export function strays(written: readonly Written[], values: Values): Stray[] {
   if (!values.size) return []
-  const named = [...values].map(([name, settled]) => ({ name, ...settled }))
+  const named = [...values].map(([name, settled]) => ({ name, ...settled })), again = givenAgain(values)
   // A space can be as wide as letters are high, and is no name for them.
   const sizes = named.filter(n => n.facet === 'scale')
   // A name that grows with the screen is as far away as its farther end.
@@ -68,5 +73,5 @@ export function strays(written: readonly Written[], values: Values): Stray[] {
   const colours = named.flatMap(({ name, light, dark }) => [light, dark].flatMap(v => (v?.kind === 'colour' ? [{ name, colour: v.colour }] : [])))
   const near = (colour: Colour) => { const rgb = toRgb(colour); return colours.filter(c => distance(toRgb(c.colour), rgb) < NEAR_COLOUR) }
   const coloured = (colour: Colour | undefined) => colour && nearestColour(colour, near(colour), SAME_COLOUR)
-  return written.map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px', sizes) : w.sort === 'time' ? sized(inMs(w.value), 'ms', named) : undefined }))
+  return written.filter(w => !again.has(`${w.property} ${w.value}`)).map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px', sizes) : w.sort === 'time' ? sized(inMs(w.value), 'ms', named) : undefined }))
 }

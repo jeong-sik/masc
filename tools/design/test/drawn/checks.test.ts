@@ -54,6 +54,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['lines of one text that are set too tight', ['tight'], `<p style="width:20em;line-height:.5">${TEXT}</p>`],
   ['a heading in small capitals', [], heading('font-variant:small-caps', 'Slow Bread Bakery')],
   ['two lines that are broken by hand and set too tight', ['tight'], heading('line-height:.4', 'Half often<br>flour and salt')],
+  ['headings whose words can be shared out between two lines in two ways that are equally good', [], Array.from({ length: 12 }, (_, i) =>
+    heading(`font-size:${27 + i * 0.37}px;word-break:keep-all;text-wrap:balance`, '불 켜진 안쪽을 등지고 선 글자라 검다')).join('')],
   ['two parts of a word that touch in one line', [], heading('font-style:italic', 'Half <b>f</b><span style="margin-left:-.12em">lour</span>')],
   ['a box in the colour of the letters, with words of its own, over a text', ['covered'],
     under(`<i style="position:absolute;left:4em;top:0;width:9em;padding-left:1em;background:${DARK};color:${PALE}">words of its own</i>`)],

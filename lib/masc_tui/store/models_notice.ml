@@ -272,7 +272,7 @@ let is_about settings (panel : Models_panel.t)
   | Model { purpose = Add list; _ } ->
       let steps = Result.to_option (Models_edit.steps settings list) in
       is_it list (Option.map List.length steps)
-  | Model { purpose = New_order chosen; _ } ->
+  | Model { purpose = New_order { chosen; _ }; _ } ->
       (* Of an order with more models it matters which of them it is. *)
       (chosen = [] || Option.equal Int.equal step (Some (List.length chosen)))
       && Option.fold ~none:false

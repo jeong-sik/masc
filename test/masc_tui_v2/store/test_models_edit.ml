@@ -225,7 +225,7 @@ let test_everybody_goes_by_the_first_order () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
   let settings = { (on_no_order Fixture.settings) with orders = [] } in
   let first : Models_choice.chosen = { call = { spec; describe = None }; limit = None } in
-  let choice = Models_choice.start settings (New_order [ first ]) in
+  let choice = Models_choice.start settings (New_order { for_everybody = false; chosen = [ first ] }) in
   let edit =
     match Models_decision.decide settings choice with
     | Make { first; next } -> Models_decision.new_order settings ~first ~next ~for_everybody:false

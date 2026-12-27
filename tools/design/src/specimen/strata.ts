@@ -40,6 +40,7 @@ export function strata(facts: Facts, lang: string): string {
   /** Beside the names, and beside a block that takes so much of the width. */
   const beside = (block: number): Rooms => roomsOf(screens, ({ width }, i) => (i ? (width - (night || !block ? PHONE : 0)) * (1 - block) - PAD : night ? width - strip - PAD : width - side) - edges[i])
 
+  /** The strip, once behind all the names on a colour. They take its ink and not its ground, or each would stand in a box of its own that ends right below its letters. */
   const dusk = (on: Paint | undefined) => (night && on ? `<div class="dusk ${byNight(facts, on)}"></div>` : '')
 
   /** What is said on a colour, each beside its name. What is only named stands with the colour itself. */
@@ -89,7 +90,7 @@ export function strata(facts: Facts, lang: string): string {
 .open { padding: ${section.css} ${edge.css} } .night { padding: ${section.css} ${side}px }
 .row, .lit { position: relative; isolation: isolate; display: grid; grid-template-columns: subgrid; align-items: last baseline }
 .row { align-content: end; row-gap: ${gap.css}; padding-block: ${wide.css} ${gap.css} }
-.why { grid-column: 1 / 2; padding-inline: ${edge.css} ${night ? `${PAD}px` : edge.css} } .name { grid-column: -2 / -1; padding-inline: ${night ? `${PAD}px` : edge.css} }
+.why { grid-column: 1 / 2; padding-inline: ${edge.css} ${night ? `${PAD}px` : edge.css} } .name { grid-column: -2 / -1; padding-inline: ${night ? `${PAD}px` : edge.css}; background: none }
 .dusk { position: absolute; inset: 0 0 0 auto; z-index: -1; width: ${strip}px }
 .lit { grid-row: span 2; grid-template-rows: subgrid } .lit > .why, .lit > .name { grid-row: 1; padding-block: ${gap.css} }
 .block { grid-area: 2 / 1; align-self: stretch } .block.other { grid-column: 2 }

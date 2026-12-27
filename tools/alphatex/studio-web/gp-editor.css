@@ -91,7 +91,16 @@
 .ms-gp-editor button[aria-pressed=true] { color:var(--brass-1); background:var(--brass-soft); border-color:var(--brass-border) }
 .ms-gp-main > aside > section { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
 .ms-gp-main [data-gp=tools] { padding:10px }
-.ms-gp-main > aside > :is([data-gp=compose],[data-gp=mix],[data-gp=practice]) { background:var(--bg-1) }
+.ms-gp-main > aside > :is([data-gp=compose],[data-gp=instrument],[data-gp=mix],[data-gp=practice]) { background:var(--bg-1) }
+.ms-gp-main [data-gp-instrument=point] {
+  margin:0; padding:7px 11px; color:var(--fg-2); line-height:1.5;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.ms-gp-main [data-gp-instrument=point].is-error {color:var(--err-fg)}
+.ms-gp-main [data-gp=instrument] [hidden] {display:none}
+.ms-gp-main [data-gp=instrument] :is(input,select) {max-width:100%}
+.ms-gp-main [data-gp=instrument] :is([data-input=result],[data-input=point]) {min-width:0}
+.ms-gp-main [data-gp=instrument] [data-input=keys] {scroll-margin-block:12px}
 /* The inspector docks at the side on wide screens. */
 @container (width > 47rem) {
   .ms-gp-main:has(> aside > [data-gp=tools]:not([hidden])) {

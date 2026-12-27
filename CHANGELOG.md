@@ -714,9 +714,12 @@
   and keeps the real exit status after a failure (#62952).
 - The score viewer installer now says which Node.js version it needs and which
   one it found, instead of ending without a message on an older version (#62952).
-- In the terminal arrangement editor, a live MIDI route that cannot be used is
-  now refused by itself, with the reason in the status line, and the routes
-  already playing go on. The MIDI monitor line now follows every change (#62953).
+- In the terminal arrangement editor, a live MIDI route that you add or change
+  and that cannot be used is now refused by itself, with the reason in the
+  status line, and the routes already playing go on. The MIDI monitor line now
+  follows every change (#62953).
+- Removing a live MIDI route that is not there now says so. It used to answer
+  that the monitor was updated (#62953).
 - Adding or removing a live MIDI route while that keyboard is sending no
   longer stops the other live routes (#62953).
 - The shared-memory screen no longer says that there is no retrieval history when the server could not read all of it. (#62956)
@@ -1126,7 +1129,8 @@
   attach.
 - The shutdown cleanup limit now starts after the Keeper owners have stopped,
   so the registered shutdown hooks run instead of being skipped at most stops.
-  After a slow stop the cleanup gets less time, and the Board is still saved.
+  After a slow stop the cleanup gets less time, which leaves the Board the two
+  seconds it needs unless the Keepers alone took more than eight.
 - The hourly chat audit no longer reports an error for tool results that a
   server stop kept out of the journal while the conversation has them. Lost or
   doubled tool rows are still errors.

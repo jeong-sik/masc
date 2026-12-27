@@ -34,7 +34,8 @@ holds four kinds of alert.
   it calls are off. Or every step of it rests, has used up its limit or waits
   for a person at its account, or the last check found none that could answer.
   A job that is turned off raises no alert. Neither does a server that could
-  not load its model settings: it knows no job to look at.
+  not load its model settings, or could not set up its internal jobs from
+  them: the server's log says why.
 - `outside_mac_login`: official clients that keep their sign-in in the
   keychain, such as Claude Code, report that they are not signed in, and no
   open Mac login holds the server. macOS ties a process to the login it was

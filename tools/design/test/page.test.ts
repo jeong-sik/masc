@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fold } from '../src/board.ts'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
@@ -114,6 +115,24 @@ test('a page that ends within a point of a smaller picture has no colour there b
   // What is mixed in can be a single step of one channel, which a palette takes for the same colour.
   const coloursIn = ({ data, channels }: Pixels) => [...new Set(Array.from({ length: data.length / channels }, (_, i) => `#${Buffer.from(data.subarray(i * channels, i * channels + 3)).toString('hex')}`))]
   assert.deepEqual(pictures.map(coloursIn), [[LOAF], [LOAF], [LOAF]])
+})
+
+test('a page that is shown smaller has no light at its sides that the page itself does not have', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!), LONG = 2555, TALL = 1568
+  t.after(() => eyes.close())
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;height:${LONG}px;background:#000}</style>`)
+  try {
+    const { whole: { width, height } } = await page.see({ width: 1280, height: 800, fixed: false, dark: false })
+    // Drawn as high as this it is 785.5 points wide.
+    for (const [by, picture] of [['drawn', await page.picture(undefined, TALL / LONG)], ['folded', (await fold(eyes, { picture: await page.picture(), width, height })).picture]] as const) {
+      const sheet = await draw(eyes, `<!doctype html><style>body,img{display:block;margin:0}</style><img src="data:image/webp;base64,${picture.toString('base64')}">`)
+      try {
+        await sheet.see({ width: 1280, height: 800, fixed: false, dark: false })
+        const { data, channels } = await sheet.pixels(await sheet.run(() => ({ x: 0, y: 0, width: document.images[0]!.naturalWidth, height: document.images[0]!.naturalHeight })))
+        assert.ok(data.every((light, i) => i % channels === 3 || light < 30), `${by}, it has points that are not black`)
+      } finally { await sheet.close() }
+    }
+  } finally { await page.close() }
 })
 
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {

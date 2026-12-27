@@ -5,6 +5,7 @@
 import { inParts } from '../share.ts'
 import { boundOf, type Check, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import type { Lettered } from './ink.ts'
+import type { Placed } from './nodes.ts'
 import { few, goesOn } from './reading.ts'
 import { alike } from './whose.ts'
 
@@ -50,19 +51,19 @@ const pastIn = (words: readonly Lettered[], facts: Sight['facts']): Past[] => wo
   return wide === undefined || by > wide ? [] : [{ l, wide, by }]
 })
 
-interface Seam { readonly a: string; readonly b: string; readonly long: number }
-/** Two surfaces that would touch, but for one pixel of what is behind both of them. Where there are more, a line between the things of a row is meant. */
+type Marked = Pick<Placed, 'mark' | 'x' | 'y' | 'w' | 'h'>
+interface Seam { readonly a: Marked; readonly b: Marked; readonly long: number; readonly thick: number }
+/** Two surfaces that would touch, but for one pixel of what is behind both of them. Where others stand as close, a line between the things of a row is meant. */
 function seamsIn({ facts: { boxes, page }, nodes }: Sight): Seam[] {
-  const THICK = 4, LONG = 24, MOST = 0.9, ROUNDED = 0.2
+  const THICK = 4, LONG = 24, MOST = 0.9, ROUNDED = 0.2, MEANT = 2
   const by = new Map(boxes.map(b => [b.at, b]))
   const surfaces = nodes.flatMap(n => { const box = by.get(n.mark), fill = box?.fill ?? null; return fill !== null || n.behind || n.tag === 'img' ? [{ ...n, fill, cast: !!box?.shadow }] : [] })
   type Surface = (typeof surfaces)[number]
-  const plain = surfaces.filter(s => !s.cast && s.w >= THICK && s.h >= THICK)
-  /** A browser draws from one whole pixel to another. Places and sizes come in tenths, each rounded for itself, so two that touch can seem a little apart. */
-  const isOff = (a: Surface, b: Surface, down: boolean) => {
-    const from = down ? foot(a) : end(a), to = down ? b.y : b.x
-    return to - from > ROUNDED && Math.round(to) - Math.round(from) === 1
-  }
+  // The places of two that are turned overlap or touch where they themselves stand apart.
+  const plain = surfaces.filter(s => !s.cast && !s.turned && s.w >= THICK && s.h >= THICK)
+  const sides = (a: Surface, b: Surface, down: boolean): readonly [from: number, to: number] => (down ? [foot(a), b.y] : [end(a), b.x])
+  /** Places and sizes come in tenths, each rounded for itself. So two that touch can seem a little apart, and two that somebody set apart by two pixels a little closer. */
+  const isOff = (a: Surface, b: Surface, down: boolean) => { const [from, to] = sides(a, b, down); return to - from > ROUNDED && to - from < MEANT - ROUNDED }
   const between = (a: Surface, b: Surface, down: boolean): Seam[] => {
     const from = down ? Math.max(a.x, b.x) : Math.max(a.y, b.y), long = (down ? Math.min(end(a), end(b)) : Math.min(foot(a), foot(b))) - from
     if (long < LONG || long < MOST * (down ? Math.min(a.w, b.w) : Math.min(a.h, b.h))) return []
@@ -71,9 +72,11 @@ function seamsIn({ facts: { boxes, page }, nodes }: Sight): Seam[] {
     // A line that is drawn there is no ground.
     const gap: Area = down ? { x: from, y: foot(a), w: long, h: b.y - foot(a) } : { x: end(a), y: from, w: b.x - end(a), h: long }
     const isDrawn = boxes.some(o => o.at !== a.mark && o.at !== b.mark && !(holds(o, a) && holds(o, b)) && o.x < end(gap) && gap.x < end(o) && o.y < foot(gap) && gap.y < foot(o))
-    return isDrawn ? [] : [{ a: a.mark, b: b.mark, long: Math.round(long) }]
+    // A browser draws from one whole pixel to another.
+    const [first, last] = sides(a, b, down)
+    return isDrawn ? [] : [{ a, b, long: Math.round(long), thick: Math.round(last) - Math.round(first) }]
   }
-  return [true, false].flatMap(down => { const all = plain.flatMap(a => plain.filter(b => isOff(a, b, down)).flatMap(b => between(a, b, down))); return all.length === 1 ? all : [] })
+  return [true, false].flatMap(down => { const all = plain.flatMap(a => plain.filter(b => isOff(a, b, down)).flatMap(b => between(a, b, down))); return all.length === 1 ? all.filter(s => s.thick === 1) : [] })
 }
 
 export function measureBeside(sight: Sight, note: Notes): void {
@@ -102,6 +105,8 @@ export function measureBeside(sight: Sight, note: Notes): void {
   }
 
   const seams = seamsIn(sight)
-  for (const { a, b, long } of seams) note('seam', [1, 1], `${a} and ${b} nearly touch: a line of what is behind them shows between them, 1px thick and ${long}px long`, asked('seam', a, b), a)
+  /** With the first words that stand on it. */
+  const called = (it: Marked) => { const on = words.find(l => holds(it, l.ink)); return on ? `${it.mark} "${on.text}"` : it.mark }
+  for (const { a, b, long } of seams) note('seam', [1, 1], `${called(a)} and ${called(b)} nearly touch: a line of what is behind them shows between them, 1px thick and ${long}px long`, asked('seam', a.mark, b.mark), a.mark)
   if (nodes.length && !seams.length) note('seam', [0, 1], '', undefined)
 }

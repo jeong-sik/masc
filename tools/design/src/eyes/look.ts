@@ -101,7 +101,7 @@ export const QUALITY = 86
  * As much of a length as fills whole points of a picture. Chromium mixes a point that lies only partly on the page
  * with what is beyond, by another share from picture to picture. The page has no such colour, and no light that flashes there.
  */
-const filling = (px: number, scale: number): number => Math.max(1, Math.floor(px * scale)) / scale
+export const filling = (px: number, scale: number): number => Math.max(1, Math.floor(px * scale)) / scale
 
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
@@ -218,12 +218,13 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
     // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
     // `--blink-settings` then takes the place of the finger (crbug.com/581922008), and a phone would be measured with a finger
     // and drawn with a mouse. With `mainFrameClipsContent` off, as in browser.ts, all of a page is painted without being told.
-    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: !phone, clip: { ...clip, x: clip.x + left, scale } })
+    const { data } = await page.call('Page.captureScreenshot', {
+      ...format, captureBeyondViewport: !phone, clip: { x: clip.x + left, y: clip.y, width: filling(clip.width, scale), height: filling(clip.height, scale), scale },
+    })
     if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
-  const points = async (clip: Region, scale: number) =>
-    readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
+  const points = async (clip: Region, scale: number) => readPng(await shoot(clip, scale, { format: 'png', optimizeForSpeed: true }))
   const wear = async () => {
     await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, faces)
     // A font is read when words ask for it.

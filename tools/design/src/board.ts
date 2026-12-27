@@ -1,7 +1,7 @@
 // Pictures side by side in one. A long page is cut into columns, so that a
 // reader who sees only so many pixels sees more of the letters.
 import type { Browser } from './eyes/browser.ts'
-import type { Region } from './eyes/look.ts'
+import { filling, type Region } from './eyes/look.ts'
 import { putUp } from './eyes/put-up.ts'
 
 export interface Sized { readonly picture: Buffer; readonly width: number; readonly height: number }
@@ -28,8 +28,9 @@ const escaped = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt
 
 const shoot = (browser: Browser, html: string, width: number, height: number, scale: number): Promise<Sized> => putUp(browser, html, async page => {
   await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } })
-  return { picture: Buffer.from(String(data), 'base64'), width: Math.round(width * scale), height: Math.round(height * scale) }
+  const clip = { x: 0, y: 0, width: filling(width, scale), height: filling(height, scale), scale }
+  const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip })
+  return { picture: Buffer.from(String(data), 'base64'), width: Math.round(clip.width * scale), height: Math.round(clip.height * scale) }
 })
 
 /** One page, cut into the columns that show it largest. */

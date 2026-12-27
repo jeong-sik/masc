@@ -122,6 +122,17 @@ test('reads inline styles from MathML and forms with a control named style', dra
   }
 })
 
+test('a size within a drawing that is scaled is a unit of the drawing, and is not held against the names of the page', drawing, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const page = await draw(eyes, `<!doctype html><style>.letter { font-size: 104px } .month { font-size: 17px }</style>
+    <svg viewBox="0 0 400 100"><text class="letter" y="90">가</text><text class="month" y="90" style="font-size: 9px">Jan</text></svg><p class="month">January</p>`)
+  try {
+    // The month is written on the page as well.
+    assert.deepEqual((await page.styles()).filter(s => s.sort === 'size').map(s => s.value), ['17px'])
+  } finally { await page.close() }
+})
+
 test('no page and no frame in it runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
   const ear = await heard(), eyes = await startBrowser(browser!)
   t.after(async () => { ear.close(); await eyes.close() })

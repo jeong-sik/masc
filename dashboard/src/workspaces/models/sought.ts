@@ -5,7 +5,7 @@
 
 import { signal } from '@preact/signals-react'
 import { flushSync } from 'react-dom'
-import { ownSteps, serviceNamed, walksAnOrder, type ModelJob, type ModelMediaSeat, type ModelSettings, type ModelStep } from './model-types'
+import { ownSteps, patchesOf, serviceNamed, walksAnOrder, type ModelJob, type ModelMediaSeat, type ModelSettings, type ModelStep } from './model-types'
 import { jobWords, seatKindWords } from './words'
 
 export interface Sought {
@@ -52,7 +52,11 @@ const inEither = (looks: Sought, now: ModelSettings, isIn: (settings: ModelSetti
 /** `names` are those the order has had since the screen was opened. */
 export const isOrderFound = (looks: Sought, now: ModelSettings, names: readonly string[]): boolean =>
   inEither(looks, now, (settings) => settings.orders.some((order) => names.includes(order.name) && hasInList(
-    looks, settings, [order.name, ...settings.keepers.flatMap((keeper) => (keeper.order === order.name ? [keeper.name] : []))], order.steps,
+    looks, settings, [
+      order.name,
+      ...settings.keepers.flatMap((keeper) => (keeper.order === order.name ? [keeper.name] : [])),
+      ...patchesOf(settings, order.name).map(({ name }) => name),
+    ], order.steps,
   )))
 
 export const isAccountFound = (looks: Sought, now: ModelSettings, name: string): boolean =>

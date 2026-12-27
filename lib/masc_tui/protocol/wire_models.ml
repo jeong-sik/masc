@@ -145,6 +145,8 @@ type last_answer = {
   at : float;
 }
 
+type patch = { name : string; orders : string list; follows_default : bool }
+
 type keeper = {
   name : string;
   order : string option;
@@ -195,6 +197,7 @@ type t = {
   keepers : keeper list;
   jobs : job list;
   media : media list;
+  patches : patch list;
 }
 
 let all_efforts =

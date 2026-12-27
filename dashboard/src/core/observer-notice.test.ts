@@ -28,7 +28,7 @@ describe('the tables of notice names', () => {
 
 describe('readNotice', () => {
   it.each([
-    ['the patchbay dataset', dataset('patchbay'), ['patchbay', 'lane_addon_impact']],
+    ['the patchbay dataset', dataset('patchbay'), ['patchbay', 'lane_addon_impact', 'model_settings']],
     ['a schedule change', topic('scheduled_automation'), ['schedules', 'lane_addon_impact']],
     ['the Gate queue topic', topic('gate_queue'), ['gate_queue']],
     ['the Gate rules and modes topic', topic('gate_policy'), ['gate_policy']],

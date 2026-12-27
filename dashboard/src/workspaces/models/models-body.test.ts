@@ -82,7 +82,7 @@ it.each<[string, Edit, Partial<ModelSettings>?]>([
   ['a model that is replaced everywhere', replaceModel(first, terra, added, {})],
   ['the steps of an order', addSteps({ kind: 'order', name: 'main' }, [added])],
   ['an order nobody uses', removeOrder(first, 'old', null)],
-  ['an order that is gone', renameOrder('gone', 'back')],
+  ['an order that is gone', renameOrder(first, 'gone', 'back')],
   ['a new order', newOrder(first, { name: 'quick', drafts: [added], window: null, everybody: true })],
   ['an account of a service that is off', setAccount(makeAccount('b', 0, { enabled: false }), { kind: 'enabled', enabled: true })],
   ['what reads images', setSeat('reads_images', null, added)],
@@ -806,6 +806,23 @@ it('shows what has the words that are looked for, also of what is folded away, a
   expect([ordersInSight(), card('review').contains(document.activeElement)]).toEqual([['main', 'review'], true])
   expect(within(editor()).getByRole('radio', { name: 'high' }).getAttribute('aria-checked')).toBe('true')
   scrolled.mockRestore()
+})
+
+it('counts a patch among those that use an order, leads to it, and says when a removal leaves it without one', async () => {
+  const judged = { id: 'review-loop', name: 'Judge of tool calls', orders: ['old'], followsDefault: false }
+  server.begin(at('r1', { patches: [judged, { id: 'panel', name: 'Council', orders: [], followsDefault: true }] }))
+  open()
+  expect(ordersInSight()).toEqual(['main', 'review', 'old'])
+  const patchesOn = (order: string) => within(card(order)).queryAllByRole('link').map((link) => link.getAttribute('href'))
+  expect(['main', 'review', 'old'].map(patchesOn)).toEqual([['#/lanes?view=patchbay&patch=panel'], [], ['#/lanes?view=patchbay&patch=review-loop']])
+  await typeSought('judge')
+  expect(ordersInSight()).toEqual(['old'])
+
+  server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])], patches: [judged] }))
+  await press(within(card('old')).getByRole('button', { name: '「old」 순서 고치기' }))
+  await press(screen.getByRole('menuitem', { name: /^삭제/ }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'old' }]])
+  expect(notes().some((note) => note.includes(judged.name))).toBe(true)
 })
 
 it('opens the Keeper that has the words with Enter, though the card names others first', async () => {

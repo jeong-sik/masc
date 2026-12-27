@@ -1,11 +1,15 @@
-/** The Keepers that walk an order. One can be dragged to another order, or pressed to read why it is answered the way it is. */
+/**
+ * The Keepers that walk an order, and the patches that call it. A Keeper can be dragged to another order, or pressed to
+ * read why it is answered the way it is. A patch is changed where it is drawn, so its name leads there.
+ */
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import { dragged, dragProps, landed } from './dragging'
 import { KeeperReason } from './keeper-reason'
-import { haltOf, isStuck, walksAnOrder, type ModelKeeper } from './model-types'
+import { haltOf, isStuck, walksAnOrder, type ModelKeeper, type ModelPatch } from './model-types'
 import { modelsLine } from './models-read'
 import { useModels } from './models-view'
 import { OrderToggles } from './order-toggles'
@@ -63,10 +67,11 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
   `
 }
 
-export function OrderKeepers({ keepers, jobs, onNewOrder }: {
+export function OrderKeepers({ keepers, jobs, patches, onNewOrder }: {
   readonly keepers: readonly ModelKeeper[]
   /** How many internal jobs go by the same order. Each says so itself, so they are only counted here. */
   readonly jobs: number
+  readonly patches: readonly ModelPatch[]
   /** Opens the form of a new order that is for one Keeper alone. */
   readonly onNewOrder: (keeper: string) => void
 }) {
@@ -85,7 +90,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
     if (!isOut) landed.value = { ...arrived, focus: false }
   }, [arrived, lands, isOut])
 
-  if (keepers.length + jobs === 0) return null
+  if (keepers.length + jobs + patches.length === 0) return null
   // Read off what the server said: a Keeper on its way to this order has no next turn yet, and is not stuck for that.
   const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? walksAnOrder(keeper) : isStuck(keeper))).map(({ name }) => name))
   const looks = sought.value
@@ -100,6 +105,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
       <span className="mdl-keepers-count tnum">${say('쓰는 곳', 'Used by')}: ${[
         ...(keepers.length > 0 ? [`Keeper ${keepers.length}`] : []),
         ...(jobs > 0 ? [say(`내부 작업 ${jobs}`, `Internal jobs ${jobs}`)] : []),
+        ...(patches.length > 0 ? [say(`패치 ${patches.length}`, `Patches ${patches.length}`)] : []),
       ].join(' · ')}</span>
       ${listed.map((keeper) => html`
         <button
@@ -127,6 +133,13 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
           ${all ? say('접기', 'Show fewer') : say(`외 ${sorted.length - short}명`, `${sorted.length - short} more`)}
         </button>
       `}
+      ${patches.map(({ id, name }) => html`
+        <a
+          key=${`patch ${id}`} className="mdl-keeper" href=${`#${patchbayPath(id)}`}
+          aria-label=${say(`${name} 패치 열기`, `Open the patch ${name}`)}
+          data-found=${looks !== null && hasWords(looks, [name]) ? 'true' : undefined}
+        >${name} →</a>
+      `)}
     </div>
     ${opened && html`<${KeeperPanel} key=${opened.name} keeper=${opened} onNewOrder=${onNewOrder} onClose=${() => {
       setOpen(null)

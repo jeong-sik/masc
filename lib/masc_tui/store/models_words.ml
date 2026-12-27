@@ -158,6 +158,17 @@ let account settings name =
 
 let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」") names)
 
+let some_patches first rest =
+  match List.length rest with
+  | 0 ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」 패치" first)
+        ~en:(Printf.sprintf "the patch “%s”" first)
+  | more ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」 외 패치 %d개" first more)
+        ~en:(Printf.sprintf "the patch “%s” and %d more" first more)
+
 let spread_over_accounts =
   Say.make ~ko:"Keeper를 이 계정들에 분산 배정합니다." ~en:"Keepers are distributed across these accounts."
 

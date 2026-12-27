@@ -13,7 +13,13 @@ let line settings (row : Models_rows.t) =
   let called kind = Option.map (fun name -> { row; name; kind }) subject in
   match row with
   | Without_order | Unused_orders | Off_services | Quiet_jobs | Follows_default _ -> None
-  | Order _ -> called (Say.make ~ko:"순서" ~en:"Order")
+  | Order name ->
+      let calling (patch : Wire_models.patch) =
+        Say.make ~ko:("패치 " ^ patch.name) ~en:("Patch " ^ patch.name)
+      in
+      called
+        (Say.concat ~sep:" · "
+           (Say.make ~ko:"순서" ~en:"Order" :: List.map calling (Models_rows.patches settings name)))
   | Context_cap -> called (Say.make ~ko:"모든 순서" ~en:"Every order")
   | Service _ -> called (Say.make ~ko:"모델 계정" ~en:"Model accounts")
   | Account { service = name; _ } | Described { service = name; _ } -> called (service name)

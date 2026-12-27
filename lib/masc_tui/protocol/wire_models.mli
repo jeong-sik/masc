@@ -204,6 +204,13 @@ type last_answer = {
   at : float;
 }
 
+(** A patch that is on and whose seats or judges call orders. *)
+type patch = {
+  name : string;
+  orders : string list;  (** The orders it names. One of them may be gone. *)
+  follows_default : bool;  (** Whether it calls the default order as well. *)
+}
+
 type keeper = {
   name : string;
   order : string option;
@@ -289,6 +296,7 @@ type t = {
   keepers : keeper list;
   jobs : job list;
   media : media list;
+  patches : patch list;
 }
 
 val unread : t -> string option

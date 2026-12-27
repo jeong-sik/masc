@@ -64,6 +64,13 @@ val in_shown_order : Wire_models.t -> order list
 (** Default first, spare last, all others in file order, including orders
     that receive turns only from another order. *)
 
+val patches : Wire_models.t -> string -> patch list
+(** Those that call this order: they name it, or name none while it is the default one. *)
+
+val patches_naming : Wire_models.t -> string -> string list
+(** The names of those that have this order written in them. No change of the order
+    reaches them. *)
+
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 

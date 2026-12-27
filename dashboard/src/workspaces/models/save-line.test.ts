@@ -331,7 +331,7 @@ it('does not take a new name for taken back when somebody else has made an order
   const main = makeOrder('main', [sol, opus, glm])
   const { server, line } = begin()
   server.saves(makeExample({ revision: 'r2', orders: [main, makeOrder('fast', [opus])] }), ['back'])
-  await line.save(renameOrder('review', 'fast'))
+  await line.save(renameOrder(first, 'review', 'fast'))
   server.held.value = server.now = makeExample({ revision: 'r3', orders: [main, makeOrder('fast', [opus]), makeOrder('review', [glm])] })
   expect((await line.go('back')).kind).toBe('overtaken')
 })

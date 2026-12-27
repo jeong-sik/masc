@@ -13,6 +13,9 @@ val moved_keepers : string list -> Say.t
 val jobs : int -> Say.t
 (** [내부 작업 2개]. *)
 
+val patches : int -> Say.t
+(** [패치 2개]. *)
+
 val users : walkers:int -> followers:int -> Say.t option
 (** The Keepers and the jobs an order serves, as the subject of a sentence.
     [None] when there are none. *)

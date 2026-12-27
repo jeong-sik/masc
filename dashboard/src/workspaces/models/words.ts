@@ -206,6 +206,13 @@ export function listWords(names: readonly string[]): string {
   return `${named.join(', ')}${rest > 0 ? say(` 외 ${rest}곳`, ` and ${rest} more`) : ''}`
 }
 
+/** The patches with an order written in them, at least one. No change of the order reaches them. */
+export function patchesWords([first, ...rest]: readonly string[]): BilingualCopy {
+  return rest.length === 0
+    ? { ko: `「${first}」 패치`, en: `the patch “${first}”` }
+    : { ko: `「${first}」 외 패치 ${rest.length}개`, en: `the patch “${first}” and ${rest.length} more` }
+}
+
 const THOUSAND = 1_000
 const MILLION = 1_000_000
 

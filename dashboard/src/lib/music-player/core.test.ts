@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PlayerCore } from './core'
 import { readSmf } from './smf'
-import { instrumentsOf, songOf, TempoMap, type Song, type Wish } from './song'
+import { instrumentsOf, songOf, TempoMap, type Pulse, type Song, type Wish } from './song'
 import { Ear } from './test-support/ear'
 import { meter, midiFile, note, said, smallFont, type Said } from './test-support/files'
 import { random } from './test-support/random'
@@ -24,7 +24,11 @@ function songIn(end: number, events: readonly Said[], wish: Partial<Wish> = {}, 
 
 class Room {
   readonly ear = new Ear()
-  readonly core = new PlayerCore(this.ear, RATE)
+  private start = 0
+  readonly pulses: Array<{ at: number; song: number; value: Pulse }> = []
+  readonly core = new PlayerCore(this.ear, RATE, (song, offset, value) => {
+    this.pulses.push({ song, at: this.start + offset, value })
+  })
   readonly ended: number[] = []
   private readonly left = new Float32Array(QUANTUM)
   private readonly right = new Float32Array(QUANTUM)
@@ -37,6 +41,7 @@ class Room {
   }
 
   turn(): void {
+    this.start = this.ear.frame
     if (this.core.render(this.left, this.right, true) !== null) this.ended.push(this.ear.frame)
   }
 
@@ -73,6 +78,38 @@ function begun(room: Room): number {
 }
 
 describe('a song in the audio thread', () => {
+  it('shows each pulse at the frame of its click through two count-in bars, meter changes and a loop', () => {
+    const room = new Room()
+    const song = songIn(240, [meter(0, 3, 5), meter(120, 1, 5)], {
+      countIn: true, countInBars: 2, metronome: true, visualMetronome: true, speed: 75,
+      repeat: { startTick: 0, endTick: 240 },
+    })
+    room.play(song)
+    const start = begun(room)
+    while (room.ear.frame < start + 49_000) room.turn()
+    expect(room.pulses.map(p => p.at)).toEqual(room.struck().map(([, at]) => at))
+    expect(room.pulses.map(p => p.at - start)).toEqual(Array.from({ length: 13 }, (_, i) => i * 4000))
+    expect(room.pulses.slice(0, 6).map(p => p.value)).toEqual([1, 2].flatMap(bar =>
+      [1, 2, 3].map(beat => ({ counting: true, beat, beats: 3, bar, bars: 2 }))))
+    expect(room.pulses.slice(6).map(p => p.value)).toEqual([
+      [1, 3], [2, 3], [1, 1], [1, 1], [1, 3], [2, 3], [1, 1],
+    ].map(([beat, beats]) => ({ counting: false, beat, beats })))
+  })
+
+  it('marks a seek into a beat and every fractional wrap inside it without retriggering on an edit', () => {
+    const room = new Room()
+    const wish = { repeat: { startTick: 7, endTick: 20 }, visualMetronome: true, speed: 73 }
+    const first = songIn(TICKS, [meter(0, 1, 2)], wish)
+    room.play(first, 7)
+    const start = begun(room)
+    const next = songIn(TICKS, [meter(0, 1, 2)], { ...wish, clickVolume: 30 })
+    room.core.tell({ kind: 'change', song: next })
+    while (room.ear.frame < start + 2000) room.turn()
+    expect(room.pulses.map(p => p.song)).toEqual([first.id, next.id, next.id])
+    expect(room.pulses.map(p => p.at - start)).toEqual([0, 891, 1781])
+    expect(room.struck()).toEqual([])
+  })
+
   it('strikes and lets go of each key at its frame, and says when it is over', () => {
     const room = new Room()
     room.play(songIn(100, [...note(0, 20, 60), ...note(33, 10, 62), ...note(33, 40, 64)]))

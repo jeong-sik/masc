@@ -699,6 +699,45 @@ tools-support = false
     (answer 200 (dispatch ~headers:conditional router path) |> field "state")
 ;;
 
+let test_admin_submission_quote () =
+  with_authentication @@ fun ~base_path ~fx ~clock ->
+  Eio.Switch.run @@ fun sw ->
+  let module Cal = Eval_calibration in
+  let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock (Router.create ()) in
+  let admin = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let key = Cal.notes_hash ~task_title:"Review the table" ~notes:"private evidence" in
+  let quote = "unverified quotation" in
+  let shared = [ "shared_note", `String quote ] in
+  let post headers extra =
+    let fields = [ "notes_hash", `String (key :> string); "verdict", `String "reject"
+                 ; "reason", `String "private correction" ] in
+    let body = Yojson.Safe.to_string (`Assoc (fields @ extra)) in
+    let response = dispatch ~method_:"POST" ~headers ~body router "/api/v1/dashboard/harness-label" in
+    List.iter (fun text ->
+      check bool "the response omits private text and storage paths" false
+        (String_util.contains_substring response.body text))
+      [ quote; "private correction"; base_path ];
+    response.status
+  in
+  check int "requires authentication" 401 (post [] shared);
+  check int "members cannot mark quotations for sharing" 403 (post worker shared);
+  check int "the same field twice" 400 (post admin (shared @ shared));
+  check int "no retained submission" 409 (post admin shared);
+  let root = Dated_jsonl.base_dir (Cal.store ~base_path) in
+  let unreadable = Filename.concat root "2026-01/01.jsonl" in
+  Fs_compat.mkdir_p unreadable;
+  check int "cannot read the history" 503 (post admin shared);
+  Unix.rename unreadable (Filename.concat base_path "blocked-read");
+  check int "ordinary correction without a quote" 200 (post admin []);
+  match Cal.read_evaluator_window ~base_path () with
+  | Ok { labels = [ label ]; unreadable_rows = 0; _ } ->
+      check bool "only the unquoted correction was written" true
+        (label.notes_hash = key && label.human_verdict = Cal.Reject_label
+         && Option.is_none label.shared_note)
+  | Ok _ | Error _ -> fail "expected one recorded judgment"
+;;
+
 let test_operator_account_usage_routes_are_admin_only () =
   with_authentication @@ fun ~base_path:_ ~fx ~clock ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1704,6 +1743,8 @@ let () =
             test_provider_dispatch_service_authority
         ; test_case "operator account usage routes are admin only" `Quick
             test_operator_account_usage_routes_are_admin_only
+        ; test_case "a shared note needs an admin and the exact submitted text" `Quick
+            test_admin_submission_quote
         ; test_case "Keeper costs follow a row written to the ledger" `Quick
             test_keeper_costs_follow_the_row_write
         ; test_case "Keeper costs announce a row that left during the look" `Quick

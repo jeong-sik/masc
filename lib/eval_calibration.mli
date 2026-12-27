@@ -46,6 +46,7 @@ type label_record = {
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
+  shared_note : Harness_note.t option;
   timestamp : float;
 }
 
@@ -54,6 +55,7 @@ type divergence = {
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
+  shared_note : Harness_note.t option;
 }
 
 (** One row of the store, as one of its two writers wrote it. *)
@@ -86,7 +88,7 @@ val correct_verdict_to_string : correct_verdict -> string
 
 type calibration_example = {
   task_title : string;
-  notes_excerpt : string;
+  notes_excerpt : Harness_note.t option;
   correct_verdict : correct_verdict;
 }
 
@@ -136,18 +138,21 @@ val record_verdict :
 
 val record_human_label :
   base_path:string ->
+  shared_note:Harness_note.t option ->
   notes_hash:notes_hash ->
   human_verdict:label_verdict ->
   labeler:string ->
   reason:string ->
   unit
-(** Append a human label for ground-truth tracking. *)
+(** Append a human judgment. A new judgment replaces the previous
+    quotation even when [shared_note] is [None]. The reason stays private. *)
 
 (** {1 Reading} *)
 
 val stored_record_of_json : Yojson.Safe.t -> (stored_record, string) result
 (** The inverse of the writers above, and the only decoder of a stored
-    row. Only a retained review writes [review_source]. When present it
+    row. Only an explicit share writes [shared_note].
+    Only a retained review writes [review_source]. When present it
     must name a verification and an attempt. [generator_runtime],
     [producer_execution] and [evaluator_execution] are [null] for [None]. A
     row with such a key missing or repeated, a value of another JSON type, or

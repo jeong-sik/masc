@@ -240,7 +240,7 @@ let test_harness_health_query () =
     Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
       ~notes:req1.completion_notes
   in
-  Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+  Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
     ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
     ~reason:"actually incomplete";
   Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
@@ -309,7 +309,7 @@ let test_harness_corrections () =
     harnessCorrections {
       recent {
         verdict { taskId notesHash decision reason }
-        latestReadableLabel { decision timestamp }
+        latestReadableLabel { decision timestamp sharesSubmittedNote }
       }
       unreadableRecordCount
     }
@@ -332,7 +332,7 @@ let test_harness_corrections () =
   in
   let notes_hash = Cal.notes_hash ~task_title:"same title" ~notes:"first submission" in
   let label human_verdict =
-    Cal.record_human_label ~base_path ~notes_hash ~human_verdict
+    Cal.record_human_label ~shared_note:None ~base_path ~notes_hash ~human_verdict
       ~labeler:"operator" ~reason:"reviewed privately"
   in
   Alcotest.(check int) "empty correction list" 0 (List.length (recent (read ())));
@@ -356,6 +356,8 @@ let test_harness_corrections () =
     (latest |> member "verdict" |> member "notesHash" |> to_string);
   let human row = row |> member "latestReadableLabel" |> member "decision" |> to_string in
   Alcotest.(check string) "latest human judgment" "REJECT" (human latest);
+  Alcotest.(check bool) "a judgment alone does not share the note" false
+    (latest |> member "latestReadableLabel" |> member "sharesSubmittedNote" |> to_bool);
   label Cal.Approve_label;
   let reread = find "second" (recent (read ())) in
   Alcotest.(check string) "reread after a correction" "APPROVE" (human reread);
@@ -399,7 +401,7 @@ let test_harness_submission_preview () =
   let store = Masc.Lane_addon_store.of_config config in
   let judge ~retain verification_id evidence_refs =
     let req : Review.review_request =
-      { task_title = "Review the date"; task_description = "private description"
+      { task_title = "Review the date DB_PASSWORD=titlefixture"; task_description = "private description"
       ; task_id = "task-preview"; agent_name = "writer"
       ; completion_notes = "private envelope " ^ verification_id
       ; evidence_refs; evidence_images = [] }
@@ -424,7 +426,7 @@ let test_harness_submission_preview () =
       | Ok () -> ()
       | Error _ -> Alcotest.fail "could not retain the submitted evidence");
     let result : Review.review_result =
-      { verdict = Some (Review.Approve "private model rationale")
+      { verdict = Some (Review.Approve "Dates agree\nDB_PASSWORD=reasonfixture")
       ; evaluator_runtime = "judge"; generator_runtime = None; evaluator_execution = None
       ; gate = Review.Structured_tool; fallback_reason = None
       ; retryable_runtimes = []; model_absent_runtimes = [] }
@@ -470,9 +472,52 @@ let test_harness_submission_preview () =
   let shown = read masked |> to_string in
   Alcotest.(check bool) "masked before preview" false
     (String_util.contains_substring shown "private_fixture");
+  let named = judge ~retain:true "vrf-named"
+      [ {|note:{"service":{"dbPassword":"exampleonly","input_tokens":17},"result":"ready"}|} ] in
+  let details = read named |> to_string |> Yojson.Safe.from_string in
+  let service = member "service" details in
+  Alcotest.(check int) "a token count is still a number" 17 (member "input_tokens" service |> to_int);
+  Alcotest.(check string) "ordinary result survives masking" "ready" (member "result" details |> to_string);
+  Alcotest.(check string) "a nested credential is masked in the preview"
+    "[REDACTED]" (member "dbPassword" service |> to_string);
   let long = String.concat "" (List.init 200 (fun _ -> "날")) in
   let clipped = judge ~retain:true "vrf-long" [ "note:" ^ long ^ "짜" ] in
-  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string)
+  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string);
+  let shared_note = match Masc.Harness_note.of_string (read original |> to_string) with
+    | Ok note -> Some note
+    | Error detail -> Alcotest.fail detail
+  in
+  let read_sharing expected =
+    let snapshot = exec_ok ~config ~allow_mutations:false
+      {|{ harnessCorrections { recent {
+        verdict { taskTitle reason }
+        latestReadableLabel { sharesSubmittedNote }
+      } } }|} in
+    let rows = snapshot |> member "data" |> member "harnessCorrections" |> member "recent" |> to_list in
+    let visible = Yojson.Safe.to_string snapshot in
+    List.iter (fun text ->
+      Alcotest.(check bool) "ordinary verdict text remains readable" true
+        (String_util.contains_substring visible text)) [ "Review the date"; "Dates agree" ];
+    List.iter (fun text ->
+      Alcotest.(check bool) "the list omits named values" false
+        (String_util.contains_substring visible text)) [ "titlefixture"; "reasonfixture" ];
+    let sharing = List.filter_map (fun row ->
+      match member "latestReadableLabel" row with
+      | `Null -> None
+      | label -> Some (label |> member "sharesSubmittedNote" |> to_bool)) rows
+    in
+    Alcotest.(check (list bool)) "latest sharing choice" [ expected ] sharing;
+    Alcotest.(check bool) "the list alone contains no note" false
+      (String_util.contains_substring visible "첫째 줄")
+  in
+  let correct shared_note =
+    Cal.record_human_label ~base_path ~shared_note ~notes_hash:original
+      ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"private"
+  in
+  correct shared_note;
+  read_sharing true;
+  correct None;
+  read_sharing false
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
@@ -611,7 +656,7 @@ let test_harness_health_validation_and_cache () =
         Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
           ~notes:req1.completion_notes
       in
-      Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+      Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
         ~human_verdict:Masc.Eval_calibration.Approve_label ~labeler:"op-1"
         ~reason:"confirmed";
       Alcotest.(check (pair int int)) "written observer invalidates on record_human_label"

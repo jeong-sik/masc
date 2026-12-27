@@ -2,36 +2,13 @@ module Cal = Eval_calibration
 module Owner = Verifier_review_owner
 module Original = Verifier_review_original
 
-type t = string
+type t = Harness_note.t
 
 type error =
   | Original_missing
   | Original_unreadable
   | Original_mismatch
   | Note_unreadable
-
-let max_note_chars = 200
-
-(* The serialized review input contains the evidence snapshot. Only the
-   notes in the submitted references are candidates for human review. *)
-let note_text references =
-  let note raw =
-    let open Workspace_verification_store in
-    match classify_evidence_reference raw with
-    | Note_reference text -> Some (String.trim text)
-    | Artifact_reference _ | Collaboration_reference _ | Check_reference _
-    | Unresolvable_reference -> None
-  in
-  match List.filter_map note references with
-  | [] -> Ok None
-  | notes ->
-      let text = String.concat "\n" notes in
-      if not (String.is_valid_utf_8 text) || String.contains text '\000' then
-        Error Note_unreadable
-      else
-        (* Mask before cutting so that a token spanning the cut is masked. *)
-        let masked = Prose_text_mask.redact text in
-        Ok (Some (String_util.utf8_char_prefix ~max_chars:max_note_chars masked))
 
 let read ~config (verdict : Cal.verdict_record) =
   match verdict.review_source with
@@ -49,5 +26,6 @@ let read ~config (verdict : Cal.verdict_record) =
              && String.equal req.task_title verdict.task_title
              && String.equal req.agent_name verdict.agent_name
              && key = verdict.notes_hash
-          then note_text req.evidence_refs
+          then Harness_note.of_references req.evidence_refs
+               |> Result.map_error (fun (_ : string) -> Note_unreadable)
           else Error Original_mismatch

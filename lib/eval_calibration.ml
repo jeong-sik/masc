@@ -83,6 +83,7 @@ type label_record = {
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
+  shared_note : Harness_note.t option;
   timestamp : float;
 }
 
@@ -91,6 +92,7 @@ type divergence = {
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
+  shared_note : Harness_note.t option;
 }
 
 type stored_record =
@@ -122,7 +124,7 @@ let correct_verdict_to_string = function
 
 type calibration_example = {
   task_title : string;
-  notes_excerpt : string;         (** Truncated to ~200 chars *)
+  notes_excerpt : Harness_note.t option;
   correct_verdict : correct_verdict;
 }
 
@@ -176,14 +178,19 @@ let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
   ])
 
 let label_record_to_json (r : label_record) : Yojson.Safe.t =
-  `Assoc [
+  let quoted =
+    match r.shared_note with
+    | None -> []
+    | Some text -> [ "shared_note", `String (text :> string) ]
+  in
+  `Assoc (quoted @ [
     ("record_type", `String (record_type_to_string r.record_type));
     ("notes_hash", `String r.notes_hash);
     ("human_verdict", `String (label_verdict_to_string r.human_verdict));
     ("labeler", `String r.labeler);
     ("reason", `String r.reason);
     ("timestamp", `Float r.timestamp);
-  ]
+  ])
 
 (* ================================================================ *)
 (* Record writing                                                    *)
@@ -241,6 +248,7 @@ let record_review_verdict ~base_path ~original ~result =
 
 let record_human_label
     ~(base_path : string)
+    ~shared_note
     ~(notes_hash : notes_hash)
     ~(human_verdict : label_verdict)
     ~(labeler : string)
@@ -251,6 +259,7 @@ let record_human_label
     human_verdict;
     labeler;
     reason;
+    shared_note;
     timestamp = Unix.gettimeofday ();
   } in
   Dated_jsonl.append (store ~base_path) (label_record_to_json record);
@@ -262,7 +271,8 @@ let record_human_label
 
 (* [stored_record_of_json] is the inverse of [verdict_record_to_json] and
    [label_record_to_json], and the only way a stored row becomes a record. A
-   standalone verdict has no review source. A source, when present, needs
+   standalone verdict has no review source. Only an operator who shares
+   a note writes the quotation. A source, when present, needs
    both keys. Nullable keys are [null] for [None]. A row missing a required key or carrying
    another shape under it is an [Error] naming the first such key. *)
 
@@ -368,8 +378,15 @@ let label_record_of_fields fields : (label_record, string) result =
   in
   let* labeler = string_field fields "labeler" in
   let* reason = string_field fields "reason" in
+  let* shared_note =
+    let* quoted = field fields "shared_note" in
+    match quoted with
+    | None -> Ok None
+    | Some (`String text) -> Result.map Option.some (Harness_note.of_string text)
+    | Some _ -> Error "shared_note must be a submission excerpt"
+  in
   let* timestamp = timestamp_field fields in
-  Ok { record_type = Label_record; notes_hash; human_verdict; labeler; reason; timestamp }
+  Ok { record_type = Label_record; notes_hash; human_verdict; labeler; reason; shared_note; timestamp }
 
 let stored_record_of_json (json : Yojson.Safe.t) : (stored_record, string) result =
   match json with
@@ -466,6 +483,7 @@ let find_divergences ?since ?until ~base_path () =
              evaluator_verdict = verdict.verdict;
              human_verdict = label.human_verdict;
              task_title = verdict.task_title;
+             shared_note = label.shared_note;
            }
          | None | Some _ -> None)
       (latest_judgments window)
@@ -513,7 +531,7 @@ let examples_of_divergences divs ~max_examples =
                      detail))
        in
        { task_title = d.task_title
-       ; notes_excerpt = "(see task notes)"
+       ; notes_excerpt = d.shared_note
        ; correct_verdict = correct
        })
     limited
@@ -541,10 +559,17 @@ let format_few_shot_block (examples : calibration_example list) : string =
     let examples =
       examples
       |> List.mapi (fun i ex ->
+             (* A title is sent even without a quotation. A stored quotation
+                was checked for length, but its text can still name a secret. *)
+             let title = Harness_note.mask_for_review ex.task_title in
+             let note =
+               Option.map Harness_note.mask_for_review
+                 (ex.notes_excerpt : Harness_note.t option :> string option)
+             in
              render Prompt_names.eval_calibration_few_shot_example
                [ "index", string_of_int (i + 1)
-               ; "task_title", ex.task_title
-               ; "notes_excerpt", ex.notes_excerpt
+               ; "task_title", Yojson.Safe.to_string (`String title)
+               ; "notes_excerpt", Yojson.Safe.to_string (Json_encode.string_opt note)
                ; "correct_verdict", correct_verdict_to_string ex.correct_verdict ])
       |> String.concat "\n\n"
     in

@@ -20,10 +20,10 @@ let test_a_label_append_reports_once () =
       Eval_calibration.install_written_observer (fun ~base_path:seen ->
         heard := seen :: !heard);
       let target notes = Eval_calibration.notes_hash ~task_title:"Review" ~notes in
-      Eval_calibration.record_human_label ~base_path ~notes_hash:(target "first")
+      Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:(target "first")
         ~human_verdict:Eval_calibration.Approve_label
         ~labeler:"operator" ~reason:"matches the evidence";
-      Eval_calibration.record_human_label ~base_path ~notes_hash:(target "second")
+      Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:(target "second")
         ~human_verdict:Eval_calibration.Reject_label
         ~labeler:"operator" ~reason:"missed a step";
       check (list string) "each append reports the record's workspace"

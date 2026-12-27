@@ -136,7 +136,8 @@ let test_label_body_approve_parses () =
          {|{"notes_hash": "%s", "verdict": "approve", "reason": ""}|}
          sample_hash)
   with
-  | Ok { label_notes_hash; label_verdict; label_reason } ->
+  | Ok { label_notes_hash; label_verdict; label_reason; selected_note } ->
+      Alcotest.(check bool) "no implicit share" true (Option.is_none selected_note);
       Alcotest.(check string) "hash" sample_hash (label_notes_hash :> string);
       Alcotest.(check bool) "approve side" true
         (match label_verdict with
@@ -171,6 +172,28 @@ let test_label_body_bad_hash_refused () =
       Alcotest.(check bool) "names the hash rule" true
         (Astring.String.is_infix ~affix:"hex" e)
 
+let test_label_quotation_must_be_explicit () =
+  let fields =
+    [ "notes_hash", `String sample_hash; "verdict", `String "reject"; "reason", `String "private" ]
+  in
+  let parse extra =
+    Dashboard_harness_health.parse_label_body (Yojson.Safe.to_string (`Assoc (fields @ extra)))
+  in
+  let quote = "The date is absent.\n\"Table 2\" " in
+  let chosen = "shared_note", `String quote in
+  (match parse [ chosen ] with
+   | Error detail -> fail detail
+   | Ok { selected_note = Some text; label_reason; _ } ->
+       check string "quote is preserved" quote (text :> string);
+       check string "the reason stays separate" "private" label_reason
+   | Ok _ -> fail "a chosen note must be explicit");
+  List.iter (fun extra ->
+    check bool "an ambiguous or invalid quotation is refused" true
+      (Result.is_error (parse extra)))
+    [ [ chosen; chosen ]; [ "shared_note", `Bool true ]; [ "shared_note", `Null ]
+    ; [ "shared_note", `String " " ]; [ "shared_note", `String (String.make 201 'n') ]
+    ; [ "notes_hash", `String sample_hash ]; [ "share_all", `Bool true ] ]
+
 let test_label_body_unknown_verdict_refused () =
   match
     Dashboard_harness_health.parse_label_body
@@ -203,5 +226,7 @@ let () =
             test_label_body_bad_hash_refused;
           test_case "an unknown verdict word is refused" `Quick
             test_label_body_unknown_verdict_refused;
+          test_case "an optional quotation is unambiguous" `Quick
+            test_label_quotation_must_be_explicit;
         ] );
     ]

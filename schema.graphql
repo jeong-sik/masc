@@ -2345,6 +2345,7 @@ type HarnessHealthSnapshot {
 type HarnessHumanLabel {
   decision: HarnessVerdictDecision!
   timestamp: Float!
+  sharesSubmittedNote: Boolean!
 }
 
 enum HarnessVerdictDecision {

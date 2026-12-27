@@ -22,6 +22,10 @@ type resume =
   | Resume_writer_exit_unproven of locator
   | Resume_after_writer_exit of locator
 
+type host_stop =
+  | Continues_later
+  | Called_off
+
 type store_mode =
   | Fresh
   | Resume of resume
@@ -31,7 +35,7 @@ type store =
   ; dir : Eio.Fs.dir_ty Eio.Path.t
   ; on_scope_ready : (locator -> (unit, string) result) option
   ; on_terminal_disposition : (terminal_disposition -> (unit, string) result) option
-  ; host_stop : (exn -> bool) option
+  ; host_stop : (exn -> host_stop option) option
   ; first_message : int
   ; mode : store_mode
   }
@@ -164,28 +168,20 @@ let reraise_after_abort_failure exn backtrace abort_detail =
     Printexc.raise_with_backtrace reserved backtrace
 ;;
 
-(* The wrappers Eio and Stdlib put around a cancellation reason. The host
-   names only the reasons themselves; a wrapped reason is the host's stop when
-   every reason inside it is. *)
-let rec stopped_by_host host_stop = function
-  | Eio.Cancel.Cancelled inner -> stopped_by_host host_stop inner
-  | Stdlib.Fun.Finally_raised inner -> stopped_by_host host_stop inner
-  | Eio.Exn.Multiple [] -> false
-  | Eio.Exn.Multiple members ->
-    List.for_all (fun (member, _backtrace) -> stopped_by_host host_stop member) members
-  | reason -> host_stop reason
+let cancelled_by exn =
+  Execution_agent_scope.Cancelled { reason = Some (Printexc.to_string exn); data = None }
 ;;
 
-let close_after_exception scope on_terminal_disposition exn backtrace =
-  let reason =
-    match exn with
-    | Eio.Cancel.Cancelled _ ->
-      Execution_agent_scope.Cancelled
-        { reason = Some (Printexc.to_string exn); data = None }
-    | _ ->
-      Execution_agent_scope.Failed
-        Execution_event.
-          { kind = Internal_failure; detail = Printexc.to_string exn; data = None }
+let failed_by exn =
+  Execution_agent_scope.Failed
+    Execution_event.{ kind = Internal_failure; detail = Printexc.to_string exn; data = None }
+;;
+
+let close_after_exception scope on_terminal_disposition reason exn backtrace =
+  let outcome =
+    match reason with
+    | Execution_agent_scope.Cancelled _ -> Terminal_cancelled
+    | Execution_agent_scope.Failed _ -> Terminal_failed
   in
   match
     Eio.Cancel.protect (fun () ->
@@ -193,11 +189,6 @@ let close_after_exception scope on_terminal_disposition exn backtrace =
       | Error error -> Error (Execution_agent_scope.error_to_string error)
       | Ok () ->
         Execution_context.flush_bus_observations ();
-        let outcome =
-          match exn with
-          | Eio.Cancel.Cancelled _ -> Terminal_cancelled
-          | _ -> Terminal_failed
-        in
         (match notify_terminal scope on_terminal_disposition outcome with
          | Ok () -> Ok ()
          | Error detailed ->
@@ -208,13 +199,21 @@ let close_after_exception scope on_terminal_disposition exn backtrace =
 ;;
 
 let abort_after_exception ?host_stop scope on_terminal_disposition exn backtrace =
+  let close reason = close_after_exception scope on_terminal_disposition reason exn backtrace in
   match host_stop with
-  | Some host_stop when stopped_by_host host_stop exn ->
-    (* The host stopped this call to continue it later. The journal stays as
-       a process death leaves it: no terminal, so no terminal disposition, and
-       the writer closes without one. *)
-    Printexc.raise_with_backtrace exn backtrace
-  | Some _ | None -> close_after_exception scope on_terminal_disposition exn backtrace
+  | Some host_stop ->
+    (match host_stop exn with
+     (* The journal stays as a process death leaves it: no terminal, so no
+        terminal disposition, and the writer closes without one. *)
+     | Some Continues_later -> Printexc.raise_with_backtrace exn backtrace
+     | Some Called_off -> close (cancelled_by exn)
+     (* Something under the host cut this call and the host did not ask for
+        it: a watchdog, a deadline, a sibling fiber. The call failed. *)
+     | None -> close (failed_by exn))
+  | None ->
+    (match exn with
+     | Eio.Cancel.Cancelled _ -> close (cancelled_by exn)
+     | _ -> close (failed_by exn))
 ;;
 
 let abort_error scope on_terminal_disposition detailed =

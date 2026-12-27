@@ -47,9 +47,3 @@ let rec deliberate_stop = function
 ;;
 
 let is_owner_cancel_reason exn = Option.is_some (deliberate_stop exn)
-
-let is_server_stop exn =
-  match deliberate_stop exn with
-  | Some Server_stop -> true
-  | Some Operator_stop | None -> false
-;;

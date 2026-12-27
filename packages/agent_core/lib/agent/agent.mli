@@ -241,6 +241,13 @@ type execution_resume =
           unknown either way. The host must not pass this for a run whose
           writer may still be this process. *)
 
+(** Why the host stopped an Agent call. *)
+type execution_host_stop =
+  | Continues_later
+      (** Only this process stops. A later one continues the run, so the run
+          stays open. *)
+  | Called_off  (** The work itself was called off. The run is cancelled. *)
+
 type execution_terminal_outcome =
   | Terminal_succeeded
   | Terminal_failed
@@ -340,7 +347,7 @@ type uncollected_turn_retirement =
           collected. Nothing was written. *)
   | Retired of execution_terminal_evidence
       (** This call closed the open provider attempt, its turn and the root
-          [Cancelled]. The evidence is read back from the closed journal. *)
+          [Failed]. The evidence is read back from the closed journal. *)
 
 type uncollected_turn_error
 
@@ -440,24 +447,29 @@ val retire_uncollected_turn
     also fails, cancellation remains the primary exception and the cleanup
     failure is logged.
 
-    [host_stop] names the exceptions with which the host stops this call so
-    that a later process continues it. It is asked only about a reason itself:
-    [Eio.Cancel.Cancelled], [Fun.Finally_raised] and [Eio.Exn.Multiple] are
-    unwrapped here, and a wrapped reason is a host stop only when every reason
-    inside it is one. When the exception that ends the call is a host stop,
-    the journal is not closed. The root, its open turn, provider attempt and
-    Tool attempt stay open as a process death leaves them,
-    [on_terminal_disposition] is not invoked, and the writer closes without a
-    terminal. The exception is re-raised. Every other exception closes the
-    scope as described above. A nested Agent call started from a Tool runs in
-    a child scope of this journal and closes as it does without [host_stop].
+    [host_stop] tells a stop of the host from everything else that can end the
+    call by an exception. It is given that exception as the call raised it,
+    inside the wrappers that Eio and [Fun.protect] put around a reason.
+    - [Some Continues_later]: the journal is not closed. The root, its open
+      turn, provider attempt and Tool attempt stay open as a process death
+      leaves them, [on_terminal_disposition] is not invoked, and the writer
+      closes without a terminal.
+    - [Some Called_off]: the scope closes [Cancelled].
+    - [None]: the host did not stop the call. Something under it did, such as
+      a watchdog or a deadline, or the call failed by itself. The scope closes
+      [Failed], also when the exception is a cancellation.
+
+    The exception is re-raised either way. Without [host_stop] nobody tells the
+    cancellations apart: each closes [Cancelled], and every other exception
+    closes [Failed]. A nested Agent call started from a Tool runs in a child
+    scope of this journal and closes as it does without [host_stop].
     [host_stop] must not raise. *)
 val execution_store
   :  runtime:execution_runtime
   -> dir:Eio.Fs.dir_ty Eio.Path.t
   -> ?on_scope_ready:(execution_locator -> (unit, string) result)
   -> ?on_terminal_disposition:(execution_terminal_disposition -> (unit, string) result)
-  -> ?host_stop:(exn -> bool)
+  -> ?host_stop:(exn -> execution_host_stop option)
   -> ?first_message:int
   -> ?resume:execution_resume
   -> unit

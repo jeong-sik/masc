@@ -203,7 +203,7 @@ let settle_concluded store ~keeper_name ~stored_answer ~cause ~now =
           fail_concluded store ~cause ~now ran native_call)
       in
       Log.Keeper.info ~keeper_name
-        "the conversation already concludes chat operation %s without an answer; settled as failed" id;
+        "the conversation has no place left for an answer of chat operation %s; settled as failed" id;
       [ failed ]
     in
     (match stored_answer batch with

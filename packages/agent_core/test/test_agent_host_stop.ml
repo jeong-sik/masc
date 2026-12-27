@@ -7,13 +7,17 @@ module Runtime = Internal.Execution_runtime
 module Codec = Internal.Execution_codec_executor
 module Projection = Agent.Execution_projection
 
-(* The host's own reasons. [Host_stop] is the one it names to agent_core. *)
+(* What a host can raise into a call. The first two are its own stops, and it
+   names them to agent_core. The third is not. *)
 exception Host_stop
 exception Operator_stop
+exception Watchdog
 
-let host_stop = function
-  | Host_stop -> true
-  | _ -> false
+let rec host_stop = function
+  | Host_stop -> Some Agent.Continues_later
+  | Operator_stop -> Some Agent.Called_off
+  | Eio.Cancel.Cancelled reason -> host_stop reason
+  | _ -> None
 ;;
 
 let agent_name = "host-stop-agent"
@@ -216,13 +220,17 @@ let check_left_open label outcome ~runtime ~dir =
     (Option.is_none (terminal ~runtime ~dir outcome.locator))
 ;;
 
-let check_closed_cancelled label outcome ~runtime ~dir =
-  (match outcome.dispositions with
-   | [ { Agent.outcome = Terminal_cancelled; _ } ] -> ()
-   | _ -> fail (label ^ ": expected one cancelled terminal disposition"));
-  match terminal ~runtime ~dir outcome.locator with
-  | Some { Agent.disposition = { Agent.outcome = Terminal_cancelled; _ }; _ } -> ()
-  | Some _ | None -> fail (label ^ ": expected a cancelled terminal in the journal")
+let check_closed label expected stopped ~runtime ~dir =
+  let expected_end (disposition : Agent.execution_terminal_disposition) =
+    disposition.outcome = expected
+  in
+  check (list bool) (label ^ ": the host hears once how the call ended") [ true ]
+    (List.map expected_end stopped.dispositions);
+  match terminal ~runtime ~dir stopped.locator with
+  | Some evidence ->
+    check bool (label ^ ": the journal says the same") true
+      (expected_end evidence.Agent.disposition)
+  | None -> fail (label ^ ": the journal has no terminal")
 ;;
 
 let test_stop_in_provider_call_leaves_the_run_open () =
@@ -251,40 +259,26 @@ let test_stop_in_tool_handler_leaves_the_attempt_open () =
       (scope_value (Scope.provider_invocations_settled attempt)))
 ;;
 
-let test_wrapped_stops_leave_the_run_open () =
-  with_env @@ fun env ~runtime ~codec:_ ~fresh_dir ->
-  let backtrace = Printexc.get_callstack 1 in
-  let dir = fresh_dir () in
-  let outcome =
-    run_and_stop env ~runtime ~dir ~host_stop ~cut:In_provider_call
-      (Eio.Exn.Multiple [ Host_stop, backtrace; Stdlib.Fun.Finally_raised Host_stop, backtrace ])
-  in
-  check_left_open "every member is a stop" outcome ~runtime ~dir
-;;
-
-let test_stop_mixed_with_another_reason_closes () =
-  with_env @@ fun env ~runtime ~codec:_ ~fresh_dir ->
-  let backtrace = Printexc.get_callstack 1 in
-  let dir = fresh_dir () in
-  let outcome =
-    run_and_stop env ~runtime ~dir ~host_stop ~cut:In_provider_call
-      (Eio.Exn.Multiple [ Host_stop, backtrace; Operator_stop, backtrace ])
-  in
-  check_closed_cancelled "stop and another reason" outcome ~runtime ~dir
-;;
-
-let test_other_reason_closes () =
+let test_work_that_was_called_off_is_cancelled () =
   with_env @@ fun env ~runtime ~codec:_ ~fresh_dir ->
   let dir = fresh_dir () in
   let outcome = run_and_stop env ~runtime ~dir ~host_stop ~cut:In_provider_call Operator_stop in
-  check_closed_cancelled "another reason" outcome ~runtime ~dir
+  check_closed "called off" Agent.Terminal_cancelled outcome ~runtime ~dir
 ;;
 
-let test_without_host_stop_closes () =
+(* The call ends by a cancellation here too. The host says it is not its own. *)
+let test_a_cut_the_host_did_not_make_is_a_failure () =
+  with_env @@ fun env ~runtime ~codec:_ ~fresh_dir ->
+  let dir = fresh_dir () in
+  let outcome = run_and_stop env ~runtime ~dir ~host_stop ~cut:In_provider_call Watchdog in
+  check_closed "cut" Agent.Terminal_failed outcome ~runtime ~dir
+;;
+
+let test_without_host_stop_every_cancellation_is_cancelled () =
   with_env @@ fun env ~runtime ~codec:_ ~fresh_dir ->
   let dir = fresh_dir () in
   let outcome = run_and_stop env ~runtime ~dir ~cut:In_provider_call Host_stop in
-  check_closed_cancelled "no host_stop" outcome ~runtime ~dir
+  check_closed "no host_stop" Agent.Terminal_cancelled outcome ~runtime ~dir
 ;;
 
 let () =
@@ -295,13 +289,13 @@ let () =
             test_stop_in_provider_call_leaves_the_run_open
         ; test_case "stop in a Tool handler" `Quick
             test_stop_in_tool_handler_leaves_the_attempt_open
-        ; test_case "wrapped stops" `Quick test_wrapped_stops_leave_the_run_open
         ] )
     ; ( "closed"
-      , [ test_case "stop mixed with another reason" `Quick
-            test_stop_mixed_with_another_reason_closes
-        ; test_case "another reason" `Quick test_other_reason_closes
-        ; test_case "without host_stop" `Quick test_without_host_stop_closes
+      , [ test_case "work that was called off" `Quick test_work_that_was_called_off_is_cancelled
+        ; test_case "a cut the host did not make" `Quick
+            test_a_cut_the_host_did_not_make_is_a_failure
+        ; test_case "without host_stop" `Quick
+            test_without_host_stop_every_cancellation_is_cancelled
         ] )
     ]
 ;;

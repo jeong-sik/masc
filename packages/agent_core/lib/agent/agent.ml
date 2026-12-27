@@ -32,6 +32,10 @@ type execution_resume = Agent_execution_runner.resume =
   | Resume_writer_exit_unproven of execution_locator
   | Resume_after_writer_exit of execution_locator
 
+type execution_host_stop = Agent_execution_runner.host_stop =
+  | Continues_later
+  | Called_off
+
 type execution_terminal_outcome = Agent_execution_runner.terminal_outcome =
   | Terminal_succeeded
   | Terminal_failed

@@ -47,7 +47,7 @@ type lost_run =
       (** It is queued again where it stood, with its input and its receipts.
           A stored wait and an open call go on from there. *)
   | Fails
-      (** Somebody stopped its call, nobody knows what one of its tools did,
+      (** A person stopped its call, nobody knows what one of its tools did,
           or the lost run alone had what a person answered. *)
 
 (** [Restart.verdict_of] in [ReceiptWaitStateLaws], read off the record of the

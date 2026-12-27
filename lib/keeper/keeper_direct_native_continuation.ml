@@ -602,11 +602,17 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
     Ok () in
   (* A server stop ends this run, not the request: the journal and the call
      stay open, and the next start goes on from them (RFC
-     restart-resumes-running-chat-operations 4.2). *)
+     restart-resumes-running-chat-operations 4.2). Only a person calls the
+     request off. A call that anything else cut, such as the watchdog of a
+     silent provider, has failed, and the turn goes on without it. *)
+  let host_stop exn =
+    match Keeper_owner_signals.deliberate_stop exn with
+    | Some Keeper_owner_signals.Server_stop -> Some Agent.Continues_later
+    | Some Keeper_owner_signals.Operator_stop -> Some Agent.Called_off
+    | None -> None in
   let execution_store = Agent.execution_store ~runtime ~dir ?resume
       ~first_message:(Keeper_turn_history.front_first_message front)
-      ~on_scope_ready ~on_terminal_disposition
-      ~host_stop:Keeper_owner_signals.is_server_stop () in
+      ~on_scope_ready ~on_terminal_disposition ~host_stop () in
   Ok {config={config with execution_store=Some execution_store;
                          checkpoint_sink=Some checkpoint_sink};
       checkpoint=agent_core_checkpoint; input}

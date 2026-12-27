@@ -8,7 +8,12 @@
    restart-resumes-running-chat-operations 4.4).
 
    A crash and a graceful stop leave the same record, so the request is
-   answered after either one (4.1, #46505). *)
+   answered after either one (4.1, #46505).
+
+   The provider can also go silent first. The watchdog gives the call up, the
+   turn goes on without it, and then the server goes down. That call has ended
+   and nobody called the request off, so the request is answered from its
+   message (RFC a-restart-ends-the-run-not-the-request). *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
@@ -25,10 +30,18 @@ let cut_exit = 88
 type cut =
   | Crash
   | Graceful_stop
+  | Crash_after_silence
 
 let child_flag = function
   | Crash -> "--native-uncollected-crash"
   | Graceful_stop -> "--native-uncollected-stop"
+  | Crash_after_silence -> "--native-uncollected-silence"
+
+(* The server that goes down, or the one that comes back after it. *)
+type server =
+  | Goes_down of cut
+  | After of cut
+
 let require label = function Ok value -> value | Error _ -> fail (label ^ " failed")
 let operation_id = Keeper_chat_operation.Operation_id.of_string "native-uncollected-operation"
   |> require "operation ID"
@@ -57,10 +70,25 @@ let stop_and_exit root =
      fail "the stop closed the native call");
   Unix._exit cut_exit
 
-(* [cut] is how this server goes down during the provider call. The server that
-   comes back after it has none. *)
-let run_phase ~cut root =
-  let child = Option.is_some cut in
+(* The product's watchdog over [run], whose provider never answers. Its clock
+   moves on once the provider has the request. *)
+let give_up_on_silence ~sw server run =
+  let clock = Eio_mock.Clock.make () in
+  Eio.Fiber.fork ~sw (fun () ->
+    Exact_output_fixture.await_first_request server;
+    Eio_mock.Clock.advance clock);
+  match
+    Keeper_provider_stall.run_unless_stalled ~clock ~threshold_sec:0. ~probe:(fun () -> None)
+      ~lease_phase:(Atomic.make (Keeper_provider_stall.Provider_active_since 0.))
+      ~permit_wait:(Atomic.make Llm_provider.Provider_admission.Before_any_wait) run
+  with
+  | Keeper_provider_stall.Stalled _ -> ()
+  | Keeper_provider_stall.Finished _ -> fail "a silent provider answered"
+
+let run_phase server_phase root =
+  let child = match server_phase with
+    | Goes_down _ -> true
+    | After _ -> false in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -79,11 +107,11 @@ let run_phase ~cut root =
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun _ _ ->
         (* The request reached the provider and no response comes back: the
-           child goes down with its provider attempt open. *)
-        match cut with
-        | Some Crash -> Unix._exit cut_exit
-        | Some Graceful_stop -> Eio.Fiber.await_cancel ()
-        | None ->
+           child goes down with its provider attempt open, or gives it up. *)
+        match server_phase with
+        | Goes_down Crash -> Unix._exit cut_exit
+        | Goes_down (Graceful_stop | Crash_after_silence) -> Eio.Fiber.await_cancel ()
+        | After _ ->
           incr provider_calls;
           `OK, final_reply)) in
   let provider_cfg = Llm_provider.Provider_config.make
@@ -114,24 +142,24 @@ let run_phase ~cut root =
     let admission = Native.load ~binding |> require "load native admission" in
     (* [cut] is the Active call and the messages of its retained checkpoint,
        read before the replacing Bind removes that file. *)
-    let context, checkpoint, input, cut = match child, admission with
-      | true, Native.No_pending ->
+    let context, checkpoint, input, cut = match server_phase, admission with
+      | (Goes_down _ | After Crash_after_silence), Native.No_pending ->
         let context = Agent_core.Context.create () in
         let scope = Keeper_execution_scope_id.direct_operation operation_id in
         let frame = Keeper_repetition_snapshot.admit Keeper_repetition_snapshot.empty
             (Keeper_repetition_snapshot.Fresh scope) |> require "direct scope" in
         Keeper_repetition_scope.save context frame;
         context, None, Native.New_input {blocks=[Agent_core.Types.Text goal]; metadata=[]}, None
-      | false, Native.Resume resumed ->
+      | After (Crash | Graceful_stop), Native.Resume resumed ->
         let cut = match read_call () with
           | Keeper_native_call.Active call -> call
           | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ ->
             fail "the requeued operation holds no Active native call" in
         Native.restored_context resumed, Some (Native.checkpoint resumed),
         Native.input resumed, Some (cut, retained_messages ~session_dir cut.checkpoint)
-      | true, (Native.Resume _ | Native.Effect_unknown)
-      | false, (Native.No_pending | Native.Effect_unknown) ->
-        fail "expected a fresh child call and an Active call after the restart" in
+      | (Goes_down _ | After Crash_after_silence), (Native.Resume _ | Native.Effect_unknown)
+      | After (Crash | Graceful_stop), (Native.No_pending | Native.Effect_unknown) ->
+        fail "the claim found another call than this server's" in
     let config = Runtime_agent.default_config
         ~media_store:(Agent_core.History.Memory_store.create ()) ~name:keeper_name ~provider_cfg
         ~system_prompt:"Answer the operator." ~tools:[] in
@@ -141,7 +169,7 @@ let run_phase ~cut root =
         ~agent_core_checkpoint:checkpoint ~input ~agent_ref () |> require "prepare native call" in
     let config = Native.config prepared in
     let checkpoint = Native.prepared_checkpoint prepared in
-    let result = match Native.prepared_input prepared with
+    let run () = match Native.prepared_input prepared with
       | Native.New_input {blocks; metadata} ->
         Runtime_agent.run_blocks ~sw:turn_sw ~net:env#net ~config ~agent_ref
           ?agent_core_checkpoint:checkpoint ~input_metadata:metadata
@@ -150,14 +178,25 @@ let run_phase ~cut root =
         Runtime_agent.continue_from_checkpoint ~sw:turn_sw ~net:env#net ~config ~agent_ref
           ~checkpoint:(Option.get checkpoint)
           ~execution_capture:(Runtime_agent.execution_capture config) () in
+    (match server_phase with
+     | Goes_down Crash_after_silence ->
+       give_up_on_silence ~sw:turn_sw server run;
+       (match read_call () with
+        | Keeper_native_call.Terminal_unacknowledged (_,
+            {Agent_core.Agent.outcome=Terminal_failed; recovery=Retire}) -> Unix._exit cut_exit
+        | Keeper_native_call.No_native_call | Keeper_native_call.Active _
+        | Keeper_native_call.Terminal_unacknowledged (_,
+            {Agent_core.Agent.outcome=(Terminal_succeeded | Terminal_failed | Terminal_cancelled);
+             recovery=(Retire | Operator_repair_required Effect_outcome_unknown)}) ->
+          fail "the call the watchdog gave up is not recorded as a failed one")
+     | Goes_down (Crash | Graceful_stop) | After _ -> ());
+    let result = run () in
     (* Before the fix the cut call was reopened here and this failed with the
        turn counter error. The child never reaches this point. *)
     let result = match Result.map_error Runtime_agent.run_failure_error result with
       | Ok result -> result
       | Error error -> fail (Agent_core.Error.to_string error) in
-    let cut, cut_messages = match cut with
-      | Some cut -> cut
-      | None -> fail "the child answered before it was cut" in
+    if child then fail "the child answered before it was cut";
     check string "the new call answers the cut turn" answer
       (Llm_provider.Types.text_of_content result.response.content);
     let call = match read_call () with
@@ -170,22 +209,25 @@ let run_phase ~cut root =
           {Agent_core.Agent.outcome=Terminal_succeeded;
            recovery=Operator_repair_required Effect_outcome_unknown}) ->
         fail "the new native call did not durably finish" in
-    check bool "a new call replaced the cut call" false (String.equal call.call_id cut.call_id);
-    check string "the new call keeps the cut call's runtime" cut.runtime_id call.runtime_id;
-    (match call.api with
-     | Keeper_native_call.Continue_from_checkpoint -> ()
-     | Keeper_native_call.New_input _ ->
-       fail "the new call took new input instead of the retained checkpoint");
-    (* Bind checks history only when the cut call admitted a Tool attempt. *)
-    check bool "the new seed is the cut call's retained checkpoint, unchanged" true
-      (retained_messages ~session_dir call.seed_checkpoint = cut_messages);
-    let cut_dir = Eio.Path.(env#fs / session_dir / "native-executions" / cut.call_id) in
-    let projection = Agent_core.Agent.open_execution_projection ~runtime ~dir:cut_dir cut.locator
-      |> require "open the cut call's journal" in
-    (match Agent_core.Agent.read_execution_terminal projection
-           |> require "read the cut call's terminal" with
-     | Some {Agent_core.Agent.disposition={outcome=Terminal_cancelled; recovery=Retire}; _} -> ()
-     | Some _ | None -> fail "the cut call's journal is not closed Cancelled with Retire");
+    (match cut, call.api with
+     | None, Keeper_native_call.New_input _ -> ()
+     | None, Keeper_native_call.Continue_from_checkpoint ->
+       fail "a request with no open call did not start from its message"
+     | Some _, Keeper_native_call.New_input _ ->
+       fail "the new call took new input instead of the retained checkpoint"
+     | Some (cut, cut_messages), Keeper_native_call.Continue_from_checkpoint ->
+       check bool "a new call replaced the cut call" false (String.equal call.call_id cut.call_id);
+       check string "the new call keeps the cut call's runtime" cut.runtime_id call.runtime_id;
+       (* Bind checks history only when the cut call admitted a Tool attempt. *)
+       check bool "the new seed is the cut call's retained checkpoint, unchanged" true
+         (retained_messages ~session_dir call.seed_checkpoint = cut_messages);
+       let cut_dir = Eio.Path.(env#fs / session_dir / "native-executions" / cut.call_id) in
+       let projection = Agent_core.Agent.open_execution_projection ~runtime ~dir:cut_dir cut.locator
+         |> require "open the cut call's journal" in
+       (match Agent_core.Agent.read_execution_terminal projection
+              |> require "read the cut call's terminal" with
+        | Some {Agent_core.Agent.disposition={outcome=Terminal_failed; recovery=Retire}; _} -> ()
+        | Some _ | None -> fail "the cut call's journal is not closed Failed with Retire"));
     Keeper_operation_runner.Operation_succeeded {outcome_ref="cut-turn-answered"}
   in
   let runner : Keeper_operation_runner.operation_runner =
@@ -202,11 +244,11 @@ let run_phase ~cut root =
       |> Keeper_chat_operation.canonical_json |> require "canonical input" in
     Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
       ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore);
-  (match cut with
-   | Some Graceful_stop ->
+  (match server_phase with
+   | Goes_down Graceful_stop ->
      Exact_output_fixture.await_first_request server;
      stop_and_exit root
-   | Some Crash | None -> ());
+   | Goes_down (Crash | Crash_after_silence) | After _ -> ());
   (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
    | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
@@ -232,16 +274,20 @@ let test_cut_provider_turn_continues_after_restart cut () =
             (fun () -> Eio.Process.await process) with
         | `Exited code -> check int "the child goes down during its provider call" cut_exit code
         | `Signaled signal -> failf "child died from signal %d" signal));
-      run_phase ~cut:None root)
+      run_phase (After cut) root)
 
 let () = match Array.to_list Sys.argv with
-  | [_; flag; root] when String.equal flag (child_flag Crash) -> run_phase ~cut:(Some Crash) root
+  | [_; flag; root] when String.equal flag (child_flag Crash) -> run_phase (Goes_down Crash) root
   | [_; flag; root] when String.equal flag (child_flag Graceful_stop) ->
-    run_phase ~cut:(Some Graceful_stop) root
+    run_phase (Goes_down Graceful_stop) root
+  | [_; flag; root] when String.equal flag (child_flag Crash_after_silence) ->
+    run_phase (Goes_down Crash_after_silence) root
   | _ -> run "native uncollected turn restart"
       ["restart",
        [ test_case "a crash during a provider call leaves the turn to continue from the retained checkpoint"
            `Quick (test_cut_provider_turn_continues_after_restart Crash)
        ; test_case "a graceful stop during a provider call leaves the same"
            `Quick (test_cut_provider_turn_continues_after_restart Graceful_stop)
+       ; test_case "a crash after the watchdog gave up on a silent provider leaves the request to run again"
+           `Quick (test_cut_provider_turn_continues_after_restart Crash_after_silence)
        ]]

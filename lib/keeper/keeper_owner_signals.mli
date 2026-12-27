@@ -24,7 +24,3 @@ val deliberate_stop : exn -> stop option
 val is_owner_cancel_reason : exn -> bool
 (** Whether {!deliberate_stop} names one. Any other cancellation remains
     ambiguous to the native session store. *)
-
-val is_server_stop : exn -> bool
-(** Only [Server_stop]: the native call this cancellation reaches stays open
-    for a later process. *)

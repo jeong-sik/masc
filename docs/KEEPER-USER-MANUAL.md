@@ -1562,11 +1562,14 @@ after it, and it runs again:
 
 The request fails instead, and its line in the chat says so, when:
 
-- somebody had stopped the run,
+- a person had stopped the run,
 - nobody knows what one of its tools did outside MASC,
 - the run had taken a person's answer that nothing else holds, or
-- the chat already holds something in the place of the answer, such as a reply to
-  Slack or Discord that is not known to have been sent.
+- the chat already holds its reply to Slack or Discord, and nobody knows whether
+  that reply was sent.
+
+A request does not run again when the chat already holds its answer for the
+dashboard or for another Keeper. It has that answer.
 
 To drop a cut request, cancel it in the queue. One that ends the server each time
 it runs is taken up again after every start, so cancel it or pause the Keeper.

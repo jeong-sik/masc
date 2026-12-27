@@ -24,6 +24,7 @@ const commentsFragment = graphql`
   @argumentDefinitions(count: { type: "Int!" }, cursor: { type: "String" }) {
     id
     author
+    visibility
     ...BoardAuthorKarma_entry
     replyCount
     comments(first: $count, after: $cursor) @connection(key: "BoardComments_comments", filters: []) {
@@ -161,6 +162,7 @@ export function BoardComments(props: {
       ${canWrite && html`
         <${BoardCommentComposer}
           write=${write}
+          allowFiles=${post.visibility === 'INTERNAL' || post.visibility === 'PUBLIC' || post.visibility === 'UNLISTED'}
           replyTo=${replyTo}
           onStopReply=${(target: ReplyTarget) => setReplyTo((now) => now === target ? null : now)}
         />

@@ -12,6 +12,7 @@ const rowFragment = graphql`
   fragment BoardRow_post on BoardPost {
     title
     author
+    visibility
     hearth
     pinned
     votes
@@ -49,6 +50,7 @@ export function BoardRow(props: {
       onClick=${props.onOpen}
     >
       <div className="kn-row-top">
+        ${post.visibility === 'DIRECT' && html`<span className="kn-badge kn-badge--info">수신자 지정</span>`}
         <span className="kn-row-title">${post.pinned ? '📌 ' : ''}${post.title}</span>
         ${post.hearth && html`<span className="kn-badge">#${post.hearth}</span>`}
       </div>

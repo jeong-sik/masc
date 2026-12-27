@@ -28,6 +28,8 @@ const cells = (gap: number, ...rows: readonly (readonly [string, string])[]) =>
 const lined = (word: string) => `<p style="margin:0;border-top:1px solid ${DARK}">${word}</p>`
 /** A line over what holds it, as far as its sides are told to go. */
 const across = (style: string) => `<i style="position:absolute;border-top:1px solid ${DARK};${style}"></i>`
+/** A text whose first line is full with these words, in any font. */
+const full = (line: string, rest: string) => `<div style="width:max-content;word-break:keep-all"><p>${line}</p><p style="width:0;min-width:100%">${line}${rest}</p></div>`
 const surface = (style: string) => `<div style="width:200px;height:30px;${style}"></div>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 /** Cut to the height of its capitals, so that the letters are as far apart as their boxes in any font. */
@@ -254,13 +256,15 @@ test('a word that stands on several lines is told once, with the room that it ha
   try {
     // Without room for them a page of ours breaks words anywhere.
     const narrow = `<section style="overflow-wrap:anywhere"><p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div>
-      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>`
+      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>${full('모두 ‘가’', '의 말')}${full('모두 (나)', '는')}${full('모두 『다』', '의 말')}`
     const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
-    // Korean that is not set to keep its words whole breaks though the word would fit.
-    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20 })
-    assert.deepEqual(broken.map(m => m.check), ['cut', 'cut', 'cut', 'cut', 'cut'])
+    // Korean that is not set to keep its words whole breaks though the word would fit. Where it is, it breaks behind a closing mark.
+    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20, e10: null, e13: null, e16: null })
+    assert.deepEqual(broken.map(m => m.check), Array<string>(8).fill('cut'))
+    assert.deepEqual(facts.lines.flatMap(l => (l.cut?.joint ? [l.cut.word] : [])), ['‘가’의', '(나)는', '다』의'])
+    assert.deepEqual(broken.flatMap(({ say }) => /[’)』]&#8288;\p{L}/u.exec(say) ?? []), ['’&#8288;의', ')&#8288;는', '』&#8288;의'])
     const others = await see(browser, `<p style="width:3.4em">Slow-baked</p><p lang="ja" style="width:3em">東京の朝はパンで始まる</p><p style="width:6em;hyphens:auto">International understanding</p>
-      <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>`)
+      <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>${full('모두 ‘가’', '&#8288;의 말')}${full('모두 (나)', ' 다라')}`)
     assert.ok(others.facts.lines.length > 12 && others.facts.lines.every(l => !l.cut))
   } finally { await browser.close() }
 })

@@ -174,12 +174,13 @@ export function measureWords(sight: Sight, note: Notes): void {
     note(check, inParts(have, MILLIONTHS), `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${why}${more}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by, apcaCheck)
   }
 
-  // A word that is wider than its line is told where it stands. Those that would fit have one cause, and are told together.
+  // A word that is wider than its line is told where it stands, and so is one that broke behind a closing mark. The others that would fit have one cause, and are told together.
   const cut = lines.flatMap(l => (l.cut ? [{ l, ...l.cut }] : [])), over = ({ wide, has }: Broken) => (has === null ? 0 : wide - has)
   if (cut.length < lines.length) note('cut', [0, 1], '', undefined)
-  for (const here of Map.groupBy(cut, ({ l, has }) => JSON.stringify([has === null ? null : at(l), note.meantAt('cut', l.by)])).values()) {
-    const worst = most(here, over), { l, word, wide, has } = worst, those = here.length > 1 ? `${here.length} lines end inside a word, one of them` : 'a line ends'
-    if (has === null) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; set word-break: ${KEPT_WHOLE}`, l.by, KEPT_WHOLE)
+  for (const here of Map.groupBy(cut, ({ l, word, has, joint }) => JSON.stringify([has === null ? joint && [at(l), word] : at(l), note.meantAt('cut', l.by)])).values()) {
+    const worst = most(here, over), { l, word, wide, has, joint } = worst, those = here.length > 1 ? `${here.length} lines end inside a word, one of them` : 'a line ends'
+    if (has === null && joint) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; write ${joint[0]}&#8288;${joint[1]} to keep it whole`, l.by, `${at(l)} ${word}`)
+    else if (has === null) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; set word-break: ${KEPT_WHOLE}`, l.by, KEPT_WHOLE)
     else note('cut', [over(worst), 1], `"${word}" at ${at(l)} is broken over lines: it is ${wide}px wide and has ${has}px there`, l.by, at(l))
   }
 

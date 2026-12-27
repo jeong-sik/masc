@@ -3,10 +3,10 @@
 // screens really do. How it gets into a page is in planting.ts.
 import { contrast, distance, fromHex, toRgb } from '../src/colour.ts'
 import type { Seen } from '../src/eyes/look.ts'
-import { edit, read } from '../src/nodes.ts'
+import { edit, elements, read } from '../src/nodes.ts'
 import {
-  added, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
-  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right,
+  added, asLast, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
+  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right, type Width,
 } from './planting.ts'
 
 /** How wide words are set, nearly, in em: Hangul fills most of its square, other letters half of it. */
@@ -32,6 +32,24 @@ function lone(page: Right): Planted | undefined {
   if (em <= wide(short) * WIDER || em * SET > FITS) return undefined
   return added(() => `<div ${PLANTED} style="margin:16px 0;font-size:${SET}px;line-height:1.3;${ALONE}">${broken(rest, short)}</div>`)(page)
 }
+/** Nothing after something that ends in the middle of the screen, at both widths or else on a phone. */
+function short(page: Right): Planted | undefined {
+  const HIGHEST = 0.4, LOWEST = 0.75, WIDTHS: readonly (readonly Width[])[] = [[390, 1440], [390]]
+  const all = both(page), ends = new Map(elements(page.html).map(e => [e.mark, e.to]))
+  const isMiddle = ({ mark }: Both, width: Width): boolean => {
+    const left = all.filter(o => ends.get(o.mark)! <= ends.get(mark)!).map(({ n, w }) => (width === 390 ? n : w))
+    const lowest = Math.max(...left.map(({ y, h }) => y + h)) / (width === 390 ? page.narrow : page.wide).frame.height
+    return lowest >= HIGHEST && lowest <= LOWEST
+  }
+  for (const at of WIDTHS) {
+    const last = all.findLast(one => at.every(width => isMiddle(one, width)))
+    if (last) return { html: asLast(dress(page.html, last.mark, '')), at }
+  }
+  return undefined
+}
+/** A text whose first line is full with these words, in any font: the same words above it make the width. */
+const endingWith = (line: string, rest: string) => `<div ${PLANTED} style="width:max-content;margin:16px 0;font-size:16px;word-break:keep-all">` +
+  `<p style="margin:0">${line}</p><p style="margin:0;width:0;min-width:100%">${line}${rest}</p></div>`
 
 // -- The kinds. --
 
@@ -123,6 +141,16 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'a date in a column that is too narrow for it', checks: ['cut'], unseen: 'words broken for want of room', plant: narrowed(() => '') },
   { kind: 'a date broken in a part that is not read out', checks: ['cut'], unseen: 'words broken inside a picture',
     plant: narrowed(page => oneOf(page, [' role="img" aria-label="Day"', ' aria-hidden="true"'])) },
+  { kind: 'a particle on another line than its quotation', checks: ['cut'], unseen: 'lines that end between a closing mark and its particle',
+    plant: added((_, page) => {
+      const [line, particle] = oneOf<readonly [string, string]>(page, [['그래서 ‘가나’', '의'], ['그래서 (가나)', '는'], ['그래서 『가나』', '를']])
+      return endingWith(line, particle)
+    }) },
+  { kind: 'a line that ends inside a phrase', checks: [], unseen: 'lines that end inside a phrase',
+    plant: added((_, page) => {
+      const [line, rest] = oneOf<readonly [string, string]>(page, [['이 빵은 하루', '60개만 굽습니다.'], ['예약은 전날', '저녁 6시까지 받습니다.'], ['We are open until nine', "o'clock."]])
+      return endingWith(line, ` ${rest}`)
+    }) },
   { kind: 'a column 3px out of line with the others', checks: [], unseen: 'edges that are nearly in line',
     plant: styled(() => 'margin-left:3px', page => {
       const inLine = (a: Both, b: Both) => a !== b && !!a.n.words && Math.abs(a.n.x - b.n.x) < 0.6 && Math.abs(a.w.x - b.w.x) < 0.6
@@ -237,8 +265,11 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'words on the upper and the lower line of their box', checks: ['touch.line'], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
+  { kind: 'a page that ends in the middle of the screen', checks: ['room'], unseen: 'pages that end far above the end of the screen', plant: short },
   { kind: 'bars whose lengths contradict their numbers', checks: ['bars'], unseen: 'bars that contradict their numbers', plant: chart([72, 60], [48, 120], [30, 200]) },
   { kind: 'one bar that is cut short', checks: ['bars'], unseen: 'bars that are cut short', plant: chart([90, 110], [45, 90], [30, 60], [15, 30]) },
+  { kind: 'a large number that is pulled apart at its comma', checks: ['digits'], unseen: 'numbers that are pulled apart at their comma',
+    plant: added((_, page) => `<p ${PLANTED} style="margin:16px 0;font:700 48px/1.2 'Schibsted Grotesk',sans-serif;font-variant-numeric:tabular-nums">${oneOf(page, ['1,452', '6.1', '$0.27'])}</p>`) },
   { kind: 'a total that is not the sum of its numbers', checks: [], unseen: 'numbers that contradict each other or a chart without plain bars',
     plant: added(() => `<div ${PLANTED} style="margin:16px 0;font-size:16px">${row(['12', '9', '14', '= 45'], part => `<p style="margin:4px 0">${part}</p>`)}</div>`) },
   { kind: 'two boxes that run into each other', checks: [], unseen: 'boxes that run into each other',

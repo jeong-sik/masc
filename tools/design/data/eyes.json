@@ -31,6 +31,7 @@
     "lone": { "kind": "lone", "text": "the last line of a heading is a third as wide as the others, or was broken off by hand", "low": [33, 100], "why": "ours: of 148 headings of some lines, those below looked like a mistake and those above did not" },
     "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" },
     "seam": { "kind": "seam", "text": "no crack shows between two surfaces", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" },
+    "digits": { "kind": "digits", "text": "no number that stands alone is pulled apart at its comma or point", "high": [0, 1], "why": "ours: digits of one width are for columns, and some fonts make a comma as wide as a digit along with them" },
     "bars": { "kind": "bars", "text": "the bars of a chart are as long as their numbers ask for", "high": [10, 100], "why": "ours: in shares of the longest bar; one that keeps a few pixels for a small number is off by less" }
   },
   "counted": {
@@ -52,6 +53,8 @@
       { "kind": "lines cut inside a Hangul word", "by": ["cut"], "planted": 6, "caught": 6, "false": 0 },
       { "kind": "a date in a column that is too narrow for it", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a date broken in a part that is not read out", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a particle on another line than its quotation", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a line that ends inside a phrase", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "lines that end inside a phrase" },
       { "kind": "a column 3px out of line with the others", "by": [], "planted": 11, "caught": 0, "false": 0, "unseen": "edges that are nearly in line" },
       { "kind": "a picture that does not load", "by": ["picture"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a picture without words for it", "by": ["picture.named"], "planted": 10, "caught": 10, "false": 0 },
@@ -77,8 +80,10 @@
       { "kind": "a line of the next box through words", "by": ["struck"], "planted": 11, "caught": 11, "false": 0 },
       { "kind": "words on the upper and the lower line of their box", "by": ["touch.line"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "an empty place as high as a screen", "by": ["room"], "planted": 10, "caught": 10, "false": 1 },
+      { "kind": "a page that ends in the middle of the screen", "by": ["room"], "planted": 10, "caught": 10, "false": 1 },
       { "kind": "bars whose lengths contradict their numbers", "by": ["bars"], "planted": 10, "caught": 9, "false": 0 },
       { "kind": "one bar that is cut short", "by": ["bars"], "planted": 10, "caught": 9, "false": 0 },
+      { "kind": "a large number that is pulled apart at its comma", "by": ["digits"], "planted": 10, "caught": 9, "false": 0 },
       { "kind": "a total that is not the sum of its numbers", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "numbers that contradict each other or a chart without plain bars" },
       { "kind": "two boxes that run into each other", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "boxes that run into each other" },
       { "kind": "one card of a row with other corners", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "one of a row that is styled otherwise" }

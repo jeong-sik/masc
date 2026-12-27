@@ -14,7 +14,7 @@ import { lackingIn } from '../../src/tell.ts'
 import { verdictOf } from '../../src/verdict.ts'
 import { decided } from '../decided.ts'
 import { kiln } from '../kiln.ts'
-import { browser as program } from '../program.ts'
+import { browser as program, noFonts } from '../program.ts'
 
 const FOLDER = new URL('../foundations/', import.meta.url)
 /** Closer than the letters of any font are tall. */
@@ -32,7 +32,7 @@ const FRAMES = ['390', '900', '1440', '1440 dark'].map(name => readFrame(name)!)
 test('a specimen breaks no rule of the house and no promise of its foundation, and a lead that is too small for its letters is told as that', { skip: !program, timeout: 600_000 }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const hand = openHand(browser, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) }), found: string[] = [], told: string[] = []
+    const hand = openHand(browser, noFonts), found: string[] = [], told: string[] = []
     const foundations = readdirSync(FOLDER).map(file => decided(readFileSync(new URL(file, FOLDER), 'utf8')))
     const cases = [...foundations, kiln, crowded].map(one => ({ one, lang: 'en' }))
     // Long Korean reasons wrap under both English and Korean facet headings.
@@ -54,7 +54,7 @@ test('a specimen breaks no rule of the house and no promise of its foundation, a
 test('the lines of a specimen stand the same in a frame, whichever others are drawn with it and before it', { skip: !program, timeout: 600_000 }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const hand = openHand(browser, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
+    const hand = openHand(browser, noFonts)
     const linesOf = async (...names: string[]) => {
       const { shown } = await hand.make(asSpecimen(crowded, names.map(name => readFrame(name)!)))
       return shown.find(({ seen }) => seen.frame.width === 1440)!.seen.facts.lines.map(({ at, y, h }) => `${at} ${y} ${h}`)

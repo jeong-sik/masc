@@ -363,7 +363,8 @@ async function checkHarness(page, main, screenshot) {
 
 // Choose the connection in an empty workspace. No token or external account is needed.
 async function checkCalendarChoice(page, main, screenshot) {
-  await main.getByTestId('pb-stage-trigger-wizard').click(wait)
+  // The stage toolbar belongs to an open patch. New users start at the rack header.
+  await main.getByTestId('pb-webhooks-btn').click(wait)
   const drawer = page.getByTestId('patchbay-webhooks-drawer')
   await drawer.getByTestId('pb-wiz-search').fill('캘린더', wait)
   const choice = drawer.getByTestId('pb-wiz-choice-wh-google-calendar')

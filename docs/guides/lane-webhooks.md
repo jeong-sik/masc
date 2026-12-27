@@ -528,7 +528,9 @@ tenant if the recipients differ. Verify routing with the first delivery.
 
 ### Changes to individual Google Calendar events
 
+In the Patchbay header, open **트리거 · Webhook** and search for **캘린더**.
 Choose **Google Calendar 일정별 변경** for a separate, read-only connection.
+You can open this wizard before creating a patch.
 The existing Apps Script and iPhone recipe still sends the calendar-level signal.
 The new recipe reads only the signed-in account's primary calendar. It sends the
 account email, calendar and event IDs, status, modification time, start, end,

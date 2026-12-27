@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>장애 관제 · 메인</title>
+<style>
+  :root {
+    --bg: #0f1113;
+    --panel: #171a1d;
+    --panel-2: #1e2226;
+    --line: #2b3036;
+    --line-strong: #3a4048;
+    --text: #ebe8e2;
+    --dim: #a9afb6;
+    --faint: #8b929a;
+    --red: #ff7163;
+    --red-bg: #241614;
+    --red-line: #6e302a;
+    --amber: #f0b84a;
+    --slate: #93a7bd;
+    --green: #6cc195;
+    --sans: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.5;
+    word-break: keep-all;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { width: 1440px; margin: 0 auto; padding: 0 32px 64px; }
+  a { color: inherit; }
+  h1, h2, h3, p { margin: 0; }
+  .num, time, .id { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .nowrap { white-space: nowrap; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+  /* 상단 바 */
+  .top {
+    display: flex; align-items: center; gap: 32px;
+    height: 64px; border-bottom: 1px solid var(--line);
+  }
+  .brand { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+  .nav { display: flex; gap: 4px; }
+  .nav a {
+    padding: 8px 12px; border-radius: 6px; text-decoration: none;
+    color: var(--dim); font-size: 14px; white-space: nowrap;
+  }
+  .nav a:hover { color: var(--text); background: var(--panel-2); }
+  .nav a[aria-current="page"] { color: var(--text); background: var(--panel-2); font-weight: 600; }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 20px; white-space: nowrap; }
+  .clock { font-size: 14px; color: var(--dim); }
+  .clock strong { color: var(--text); font-family: var(--mono); font-size: 18px; font-weight: 600; margin-left: 8px; }
+  .me { font-size: 14px; color: var(--dim); }
+  .me strong { color: var(--text); font-weight: 600; }
+
+  /* 버튼 */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; padding: 0 18px; border-radius: 6px;
+    border: 1px solid var(--line-strong); background: transparent; color: var(--text);
+    font: inherit; font-size: 15px; font-weight: 600; text-decoration: none;
+    white-space: nowrap; cursor: pointer;
+  }
+  .btn:hover { background: var(--panel-2); border-color: #525a64; }
+  .btn:active { background: #262b30; }
+  .btn-primary { background: var(--red); border-color: var(--red); color: #1d0906; }
+  .btn-primary:hover { background: #ff8a7e; border-color: #ff8a7e; }
+  .btn-primary:active { background: #f05f51; }
+  .btn-small { min-height: 36px; padding: 0 12px; font-size: 14px; }
+
+  /* 등급 표시 */
+  .sev {
+    display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 700;
+    padding: 2px 7px; border-radius: 4px; border: 1px solid; white-space: nowrap; line-height: 1.5;
+  }
+  .sev1 { background: var(--red); border-color: var(--red); color: #1d0906; }
+  .sev2 { color: var(--amber); border-color: #7a5c22; }
+  .sev3 { color: var(--slate); border-color: #45525f; }
+
+  /* 머리말 */
+  .lead { padding: 28px 0 20px; display: flex; align-items: baseline; gap: 20px; }
+  .lead h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+  .lead h1 .num { color: var(--red); font-family: var(--sans); }
+  .lead p { color: var(--dim); font-size: 16px; }
+  .lead p strong { color: var(--text); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 408px; gap: 24px; align-items: start; }
+
+  .sec-title {
+    font-size: 13px; font-weight: 600; color: var(--faint);
+    letter-spacing: 0.04em; margin-bottom: 12px; white-space: nowrap;
+  }
+
+  /* 응답 필요한 장애 */
+  .hero {
+    background: var(--red-bg); border: 1px solid var(--red-line); border-radius: 10px;
+    padding: 24px 28px 24px;
+  }
+  .hero-head { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--dim); }
+  .hero-head .wait { margin-left: auto; color: var(--red); font-weight: 600; white-space: nowrap; }
+  .hero h2 { font-size: 28px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; margin: 12px 0 6px; }
+  .hero .impact { font-size: 16px; color: var(--text); max-width: 46em; }
+  .facts { display: flex; gap: 40px; margin: 20px 0 22px; }
+  .facts div { min-width: 0; }
+  .facts dt { font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .facts dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; white-space: nowrap; }
+  .facts dd.alert { color: var(--red); }
+  dl { margin: 0; }
+  .actions { display: flex; gap: 10px; align-items: center; }
+  .actions .hint { margin-left: 8px; font-size: 14px; color: var(--dim); }
+  .hero-foot {
+    display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px;
+    margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--red-line);
+  }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .log li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 3px 0; color: var(--dim); }
+  .log li time { color: var(--faint); }
+  .log li strong { color: var(--text); font-weight: 600; }
+  .suspect h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin-bottom: 4px; }
+  .suspect p { font-size: 14px; }
+  .suspect a { color: var(--text); text-underline-offset: 3px; }
+  .suspect a:hover { color: #fff; }
+
+  /* 나머지 진행 중 */
+  .others { margin-top: 12px; display: grid; gap: 12px; }
+  .inc {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 20px; display: grid;
+    grid-template-columns: minmax(0, 1fr) 132px 150px auto; gap: 20px; align-items: center;
+  }
+  .inc-main { min-width: 0; }
+  .inc-main .line1 { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }
+  .inc-main h3 { font-size: 18px; font-weight: 600; margin-top: 4px; letter-spacing: -0.01em; }
+  .inc-main p { font-size: 14px; color: var(--dim); margin-top: 2px; }
+  .cell dt { font-size: 12px; color: var(--faint); white-space: nowrap; }
+  .cell dd { margin: 1px 0 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .cell dd small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+
+  /* 당번 */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .now-shift { font-size: 14px; color: var(--dim); margin-bottom: 14px; }
+  .now-shift strong { color: var(--text); font-weight: 600; }
+  .people { list-style: none; margin: 0; padding: 0; }
+  .people li {
+    display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+    padding: 10px 0; border-top: 1px solid var(--line);
+  }
+  .people .role { font-size: 13px; color: var(--faint); white-space: nowrap; }
+  .people .who { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .people .who small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  .tag-me {
+    font-size: 12px; font-weight: 600; color: var(--text); border: 1px solid var(--line-strong);
+    border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px;
+  }
+  .roster { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 14px; }
+  .roster caption { text-align: left; font-size: 13px; color: var(--faint); font-weight: 600; padding-bottom: 6px; white-space: nowrap; }
+  .roster th, .roster td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
+  .roster thead th { font-size: 12px; color: var(--faint); border-top: 0; padding-top: 0; }
+  .roster tbody th { color: var(--dim); }
+  .roster tr.past th, .roster tr.past td { color: var(--faint); }
+  .roster tr.now th, .roster tr.now td { background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .roster .mark { font-size: 12px; color: var(--green); font-weight: 600; margin-left: 6px; }
+
+  /* 서비스 */
+  section.block { margin-top: 40px; }
+  .block-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 14px; }
+  .block-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+  .block-head p { font-size: 14px; color: var(--dim); }
+  .block-head a { margin-left: auto; font-size: 14px; color: var(--dim); text-underline-offset: 3px; white-space: nowrap; }
+  .block-head a:hover { color: var(--text); }
+  .svc-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
+  .svc {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; min-height: 104px; display: flex; flex-direction: column;
+  }
+  .svc .name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .svc .state { font-size: 14px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+  .svc .metric { font-size: 13px; color: var(--dim); margin-top: auto; padding-top: 8px; white-space: nowrap; }
+  .svc .metric a { color: var(--text); text-underline-offset: 3px; }
+  .svc.ok .state { color: var(--green); }
+  .svc.warn { border-color: #6b5220; }
+  .svc.warn .state { color: var(--amber); }
+  .svc.down { border-color: var(--red-line); background: var(--red-bg); }
+  .svc.down .state { color: var(--red); }
+
+  /* 최근 7일 */
+  .week { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 32px; align-items: start; }
+  .week-side { position: sticky; top: 24px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; margin-bottom: 28px; }
+  .stats dt { font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .stats dd { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+  .stats dd small { font-size: 13px; font-weight: 400; color: var(--dim); letter-spacing: 0; margin-left: 4px; }
+  .chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 150px; border-bottom: 1px solid var(--line-strong); }
+  .chart .col { display: flex; flex-direction: column-reverse; gap: 3px; align-items: stretch; }
+  .chart .col .n { order: 99; text-align: center; font-size: 13px; color: var(--dim); padding-bottom: 3px; }
+  .chart i { display: block; height: 19px; border-radius: 2px; }
+  .b1 { background: var(--red); }
+  .b2 { background: var(--amber); }
+  .b3 { background: #5d6e80; }
+  .chart i.open { box-shadow: inset 0 0 0 2px var(--bg), 0 0 0 2px var(--text); }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin-top: 6px; font-size: 12px; color: var(--faint); text-align: center; white-space: nowrap; }
+  .days .today { color: var(--text); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 16px; font-size: 13px; color: var(--dim); }
+  .legend span { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; }
+  .legend i.open { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+
+  .hist { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .hist th, .hist td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .hist thead th { font-size: 12px; font-weight: 600; color: var(--faint); border-bottom-color: var(--line-strong); padding-top: 0; }
+  .hist td.title { white-space: normal; font-weight: 500; }
+  .hist td.id a { color: var(--dim); text-underline-offset: 3px; }
+  .hist td.id a:hover { color: var(--text); }
+  .hist tbody tr:hover td { background: var(--panel); }
+  .hist td.dim, .hist td.when { color: var(--dim); }
+  .hist td.done { color: var(--faint); }
+  .hist tr.open td { background: #15181b; }
+  .hist tr.open td.title { font-weight: 700; }
+  .hist td.st-wait { color: var(--red); font-weight: 700; }
+  .hist td.st-work { color: var(--amber); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="top">
+    <div class="brand">장애 관제</div>
+    <nav class="nav" aria-label="주 메뉴">
+      <a href="#" aria-current="page">메인</a>
+      <a href="#history">장애 기록</a>
+      <a href="#oncall">당번</a>
+      <a href="#services">서비스</a>
+      <a href="#">회고</a>
+    </nav>
+    <div class="top-right">
+      <span class="clock">12월 25일 (금)<strong>03:12</strong> KST</span>
+      <span class="me">1차 당번 <strong>한서윤</strong></span>
+      <a class="btn btn-small" href="#">새 장애 선언</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="lead">
+      <h1>진행 중인 장애 <span class="num">3</span>건</h1>
+      <p><strong>1건이 내 응답을 기다립니다.</strong> 나머지 2건은 담당자가 대응하고 있습니다.</p>
+    </div>
+
+    <div class="cols">
+
+      <!-- 진행 중 장애 -->
+      <section aria-labelledby="active-title">
+        <h2 class="sec-title" id="active-title">응답 필요</h2>
+
+        <article class="hero" id="inc-2141">
+          <div class="hero-head">
+            <span class="sev sev1">SEV1</span>
+            <span class="id">INC-2141</span>
+            <span>결제 API</span>
+            <span class="wait">응답 대기 7분 · 03:20에 2차 당번에게 넘어갑니다</span>
+          </div>
+          <h2>결제 승인 오류율 급증</h2>
+          <p class="impact">카드·간편결제 승인 요청 10건 중 4건이 실패하고 있습니다. 주문 완료가 막힙니다.</p>
+
+          <dl class="facts">
+            <div><dt>경과</dt><dd><span class="num">8</span>분 <small style="font-size:14px;font-weight:400;color:var(--dim)">03:04 시작</small></dd></div>
+            <div><dt>승인 오류율</dt><dd class="alert"><span class="num">38.4%</span></dd></div>
+            <div><dt>응답 상태</dt><dd class="alert">미확인</dd></div>
+            <div><dt>호출 대상</dt><dd>한서윤 (나)</dd></div>
+          </dl>
+
+          <div class="actions">
+            <a class="btn btn-primary" href="#">확인하고 대응 시작</a>
+            <a class="btn" href="#">상황실 들어가기</a>
+            <a class="btn" href="#">결제 롤백 런북</a>
+            <span class="hint">확인을 누르면 자동 전달이 멈춥니다.</span>
+          </div>
+
+          <div class="hero-foot">
+            <ol class="log" aria-label="경과 기록">
+              <li><time>03:11</time><span>02:51 배포 <strong>payment-api v4.18.2</strong> 와 시점이 겹칩니다.</span></li>
+              <li><time>03:09</time><span>승인 오류율 <strong>38.4%</strong> 까지 상승</span></li>
+              <li><time>03:05</time><span>1차 당번 한서윤 호출</span></li>
+              <li><time>03:04</time><span>모니터 발동 — 승인 오류율 5% 초과</span></li>
+            </ol>
+            <div class="suspect">
+              <h3>의심되는 원인</h3>
+              <p>13분 전 배포 <span class="id">v4.18.2</span>. 직전 버전은 <span class="id">v4.18.1</span> 입니다. <a href="#">배포 내용 보기</a></p>
+            </div>
+          </div>
+        </article>
+
+        <h2 class="sec-title" style="margin-top:28px">담당자가 대응 중</h2>
+        <div class="others">
+
+          <article class="inc" id="inc-2140">
+            <div class="inc-main">
+              <div class="line1"><span class="sev sev2">SEV2</span><span class="id">INC-2140</span><span>알림 발송</span></div>
+              <h3>푸시·문자 발송 지연</h3>
+              <p>발송 대기열이 밀려 알림이 평균 14분 늦게 도착합니다.</p>
+            </div>
+            <dl class="cell"><dt>경과</dt><dd>1시간 14분<small>01:58 시작</small></dd></dl>
+            <dl class="cell"><dt>상태 · 담당</dt><dd>대응 중<small>류태민 · 메시징팀</small></dd></dl>
+            <a class="btn btn-small" href="#">열기</a>
+          </article>
+
+          <article class="inc" id="inc-2138">
+            <div class="inc-main">
+              <div class="line1"><span class="sev sev2">SEV2</span><span class="id">INC-2138</span><span>검색</span></div>
+              <h3>검색 색인 반영 지연</h3>
+              <p>새로 등록·수정한 상품이 검색 결과에 늦게 반영됩니다. 재색인 진행 중.</p>
+            </div>
+            <dl class="cell"><dt>경과</dt><dd>3시간 52분<small>어제 23:20 시작</small></dd></dl>
+            <dl class="cell"><dt>상태 · 담당</dt><dd>모니터링<small>석지우 · 검색팀</small></dd></dl>
+            <a class="btn btn-small" href="#">열기</a>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- 당번 -->
+      <aside id="oncall" aria-labelledby="oncall-title">
+        <h2 class="sec-title" id="oncall-title">지금 당번</h2>
+        <div class="panel">
+          <p class="now-shift">교대까지 <strong>5시간 48분</strong> · 09:00에 오준혁에게 넘깁니다</p>
+          <ul class="people">
+            <li>
+              <span class="role">1차</span>
+              <span class="who">한서윤<span class="tag-me">나</span><small>플랫폼팀</small></span>
+              <span></span>
+            </li>
+            <li>
+              <span class="role">2차</span>
+              <span class="who">오준혁<small>플랫폼팀 · 내선 4127</small></span>
+              <a class="btn btn-small" href="#">호출</a>
+            </li>
+            <li>
+              <span class="role">장애 지휘</span>
+              <span class="who">민경아<small>SRE · 내선 4002</small></span>
+              <a class="btn btn-small" href="#">호출</a>
+            </li>
+          </ul>
+
+          <table class="roster">
+            <caption>당번 표 · 매일 09:00 교대</caption>
+            <thead>
+              <tr><th scope="col">근무 시작</th><th scope="col">1차</th><th scope="col">2차</th></tr>
+            </thead>
+            <tbody>
+              <tr class="past"><th scope="row">12/23 (수)</th><td>국하린</td><td>편도윤</td></tr>
+              <tr class="now"><th scope="row">12/24 (목)<span class="mark">지금</span></th><td>한서윤</td><td>오준혁</td></tr>
+              <tr><th scope="row">12/25 (금)</th><td>오준혁</td><td>석지우</td></tr>
+              <tr><th scope="row">12/26 (토)</th><td>석지우</td><td>류태민</td></tr>
+              <tr><th scope="row">12/27 (일)</th><td>류태민</td><td>국하린</td></tr>
+              <tr><th scope="row">12/28 (월)</th><td>편도윤</td><td>한서윤</td></tr>
+              <tr><th scope="row">12/29 (화)</th><td>한서윤</td><td>오준혁</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 서비스 상태 -->
+    <section class="block" id="services" aria-labelledby="svc-title">
+      <div class="block-head">
+        <h2 id="svc-title">서비스 14개</h2>
+        <p>장애 1 · 저하 2 · 정상 11</p>
+        <a href="#">서비스 전체 보기</a>
+      </div>
+      <ul class="svc-grid">
+        <li class="svc down"><span class="name">결제 API</span><span class="state">■ 장애</span><span class="metric">오류율 38.4% · <a href="#inc-2141" class="id">INC-2141</a></span></li>
+        <li class="svc warn"><span class="name">알림 발송</span><span class="state">▲ 저하</span><span class="metric">지연 14분 · <a href="#inc-2140" class="id">INC-2140</a></span></li>
+        <li class="svc warn"><span class="name">검색</span><span class="state">▲ 저하</span><span class="metric">색인 지연 · <a href="#inc-2138" class="id">INC-2138</a></span></li>
+        <li class="svc ok"><span class="name">로그인·인증</span><span class="state">● 정상</span><span class="metric">오류율 0.02% · <span class="num">84</span>ms</span></li>
+        <li class="svc ok"><span class="name">회원</span><span class="state">● 정상</span><span class="metric">오류율 0.01% · <span class="num">112</span>ms</span></li>
+        <li class="svc ok"><span class="name">주문</span><span class="state">● 정상</span><span class="metric">오류율 0.06% · <span class="num">203</span>ms</span></li>
+        <li class="svc ok"><span class="name">상품 카탈로그</span><span class="state">● 정상</span><span class="metric">오류율 0.01% · <span class="num">96</span>ms</span></li>
+        <li class="svc ok"><span class="name">장바구니</span><span class="state">● 정상</span><span class="metric">오류율 0.03% · <span class="num">78</span>ms</span></li>
+        <li class="svc ok"><span class="name">정산</span><span class="state">● 정상</span><span class="metric">오류율 0.00% · <span class="num">341</span>ms</span></li>
+        <li class="svc ok"><span class="name">배송 추적</span><span class="state">● 정상</span><span class="metric">오류율 0.08% · <span class="num">187</span>ms</span></li>
+        <li class="svc ok"><span class="name">이미지 CDN</span><span class="state">● 정상</span><span class="metric">오류율 0.00% · <span class="num">31</span>ms</span></li>
+        <li class="svc ok"><span class="name">관리자 콘솔</span><span class="state">● 정상</span><span class="metric">오류율 0.04% · <span class="num">228</span>ms</span></li>
+        <li class="svc ok"><span class="name">데이터 파이프라인</span><span class="state">● 정상</span><span class="metric">처리 지연 없음</span></li>
+        <li class="svc ok"><span class="name">API 게이트웨이</span><span class="state">● 정상</span><span class="metric">오류율 0.05% · <span class="num">22</span>ms</span></li>
+      </ul>
+    </section>
+
+    <!-- 최근 7일 -->
+    <section class="block" id="history" aria-labelledby="hist-title">
+      <div class="block-head">
+        <h2 id="hist-title">최근 7일 장애 21건</h2>
+        <p>12월 19일 (토) – 12월 25일 (금)</p>
+        <a href="#">장애 기록 전체 보기</a>
+      </div>
+
+      <div class="week">
+        <div class="week-side">
+          <dl class="stats">
+            <div><dt>진행 중</dt><dd>3<small>건</small></dd></div>
+            <div><dt>해결</dt><dd>18<small>건</small></dd></div>
+            <div><dt>평균 복구 시간</dt><dd>32<small>분 · 해결 18건</small></dd></div>
+            <div><dt>SEV1 / 2 / 3</dt><dd>3 / 7 / 11</dd></div>
+          </dl>
+
+          <div class="chart" role="img" aria-label="날짜별 장애 건수. 19일 2건, 20일 1건, 21일 4건, 22일 3건, 23일 5건, 24일 3건, 25일 3건.">
+            <div class="col"><span class="n num">2</span><i class="b2"></i><i class="b3"></i></div>
+            <div class="col"><span class="n num">1</span><i class="b3"></i></div>
+            <div class="col"><span class="n num">4</span><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b3"></i></div>
+            <div class="col"><span class="n num">3</span><i class="b2"></i><i class="b3"></i><i class="b3"></i></div>
+            <div class="col"><span class="n num">5</span><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b3"></i><i class="b3"></i></div>
+            <div class="col"><span class="n num">3</span><i class="b2"></i><i class="b2 open"></i><i class="b3"></i></div>
+            <div class="col"><span class="n num">3</span><i class="b1 open"></i><i class="b2 open"></i><i class="b3"></i></div>
+          </div>
+          <div class="days" aria-hidden="true">
+            <span>19 토</span><span>20 일</span><span>21 월</span><span>22 화</span><span>23 수</span><span>24 목</span><span class="today">25 금</span>
+          </div>
+          <div class="legend" aria-hidden="true">
+            <span><i class="b1"></i>SEV1</span>
+            <span><i class="b2"></i>SEV2</span>
+            <span><i class="b3"></i>SEV3</span>
+            <span><i class="open"></i>진행 중</span>
+          </div>
+        </div>
+
+        <table class="hist">
+          <thead>
+            <tr>
+              <th scope="col">번호</th>
+              <th scope="col">등급</th>
+              <th scope="col">장애</th>
+              <th scope="col">서비스</th>
+              <th scope="col">시작</th>
+              <th scope="col">지속</th>
+              <th scope="col">상태</th>
+              <th scope="col">담당</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="open"><td class="id"><a href="#inc-2141">INC-2141</a></td><td><span class="sev sev1">SEV1</span></td><td class="title">결제 승인 오류율 급증</td><td class="dim">결제 API</td><td class="when num">12/25 03:04</td><td>8분째</td><td class="st-wait">응답 대기</td><td>한서윤</td></tr>
+            <tr class="open"><td class="id"><a href="#inc-2140">INC-2140</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">푸시·문자 발송 지연</td><td class="dim">알림 발송</td><td class="when num">12/25 01:58</td><td>1시간 14분째</td><td class="st-work">대응 중</td><td>류태민</td></tr>
+            <tr><td class="id"><a href="#">INC-2139</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">관리자 콘솔 로그인 간헐 실패</td><td class="dim">관리자 콘솔</td><td class="when num">12/25 00:14</td><td>38분</td><td class="done">해결</td><td>한서윤</td></tr>
+            <tr class="open"><td class="id"><a href="#inc-2138">INC-2138</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">검색 색인 반영 지연</td><td class="dim">검색</td><td class="when num">12/24 23:20</td><td>3시간 52분째</td><td class="st-work">모니터링</td><td>석지우</td></tr>
+            <tr><td class="id"><a href="#">INC-2137</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">이미지 썸네일 생성 지연</td><td class="dim">이미지 CDN</td><td class="when num">12/24 14:32</td><td>11분</td><td class="done">해결</td><td>국하린</td></tr>
+            <tr><td class="id"><a href="#">INC-2136</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">주문 생성 타임아웃</td><td class="dim">주문</td><td class="when num">12/24 10:05</td><td>35분</td><td class="done">해결</td><td>오준혁</td></tr>
+            <tr><td class="id"><a href="#">INC-2135</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">배송 추적 외부 연동 오류</td><td class="dim">배송 추적</td><td class="when num">12/23 21:47</td><td>26분</td><td class="done">해결</td><td>편도윤</td></tr>
+            <tr><td class="id"><a href="#">INC-2134</a></td><td><span class="sev sev1">SEV1</span></td><td class="title">로그인 전면 실패</td><td class="dim">로그인·인증</td><td class="when num">12/23 16:20</td><td>1시간 23분</td><td class="done">해결</td><td>민경아</td></tr>
+            <tr><td class="id"><a href="#">INC-2133</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">정산 배치 지연</td><td class="dim">정산</td><td class="when num">12/23 11:02</td><td>18분</td><td class="done">해결</td><td>국하린</td></tr>
+            <tr><td class="id"><a href="#">INC-2132</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">장바구니 담기 실패</td><td class="dim">장바구니</td><td class="when num">12/23 08:15</td><td>44분</td><td class="done">해결</td><td>오준혁</td></tr>
+            <tr><td class="id"><a href="#">INC-2131</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">일일 집계 누락</td><td class="dim">데이터 파이프라인</td><td class="when num">12/23 04:30</td><td>7분</td><td class="done">해결</td><td>편도윤</td></tr>
+            <tr><td class="id"><a href="#">INC-2130</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">상품 상세 응답 지연</td><td class="dim">상품 카탈로그</td><td class="when num">12/22 19:40</td><td>21분</td><td class="done">해결</td><td>석지우</td></tr>
+            <tr><td class="id"><a href="#">INC-2129</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">게이트웨이 5xx 증가</td><td class="dim">API 게이트웨이</td><td class="when num">12/22 13:12</td><td>38분</td><td class="done">해결</td><td>한서윤</td></tr>
+            <tr><td class="id"><a href="#">INC-2128</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">회원 정보 수정 오류</td><td class="dim">회원</td><td class="when num">12/22 09:26</td><td>15분</td><td class="done">해결</td><td>류태민</td></tr>
+            <tr><td class="id"><a href="#">INC-2127</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">결제 취소 지연</td><td class="dim">결제 API</td><td class="when num">12/21 22:05</td><td>52분</td><td class="done">해결</td><td>오준혁</td></tr>
+            <tr><td class="id"><a href="#">INC-2126</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">검색 자동완성 미동작</td><td class="dim">검색</td><td class="when num">12/21 17:48</td><td>31분</td><td class="done">해결</td><td>석지우</td></tr>
+            <tr><td class="id"><a href="#">INC-2125</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">알림 중복 발송</td><td class="dim">알림 발송</td><td class="when num">12/21 12:10</td><td>9분</td><td class="done">해결</td><td>류태민</td></tr>
+            <tr><td class="id"><a href="#">INC-2124</a></td><td><span class="sev sev1">SEV1</span></td><td class="title">주문·결제 전면 중단</td><td class="dim">주문</td><td class="when num">12/21 02:33</td><td>1시간 8분</td><td class="done">해결</td><td>민경아</td></tr>
+            <tr><td class="id"><a href="#">INC-2123</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">관리자 통계 조회 불가</td><td class="dim">관리자 콘솔</td><td class="when num">12/20 15:21</td><td>12분</td><td class="done">해결</td><td>국하린</td></tr>
+            <tr><td class="id"><a href="#">INC-2122</a></td><td><span class="sev sev2">SEV2</span></td><td class="title">이미지 업로드 실패</td><td class="dim">이미지 CDN</td><td class="when num">12/19 20:44</td><td>47분</td><td class="done">해결</td><td>편도윤</td></tr>
+            <tr><td class="id"><a href="#">INC-2121</a></td><td><span class="sev sev3">SEV3</span></td><td class="title">배송 상태 갱신 지연</td><td class="dim">배송 추적</td><td class="when num">12/19 09:58</td><td>24분</td><td class="done">해결</td><td>한서윤</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

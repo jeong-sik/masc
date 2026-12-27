@@ -3301,6 +3301,24 @@ compares them with its own package. The add-on's readings show
 `different` or `unseen`, with the seconds since the last report. Code reads
 `unreadable` while the worker cannot read its own package to compare.
 
+The readings above them name the radio itself. **Radio, next to this MASC**
+compares the published radio with the radio source this MASC was built with:
+
+- `same`: the installed MASC and the station hold the same radio.
+- `older`: this MASC came with a later radio. Publish the radio to use it.
+- `newer`: the radio was published from a commit later than this MASC.
+- `different`: they differ, and the publisher's checkout was too shallow to
+  say which is later.
+- `unknown`: one of the two has no record. The package was published before
+  records existed, the worker runs from a checkout, the station runs apart
+  from MASC (`--station-socket`), or MASC was built without Git.
+
+**Radio published** is when this package was first written, in the host's
+time zone, and **Last radio change** is the last commit that changed it.
+A change to this file or another top-level Markdown file does not count.
+Together with the receiver readings, `same` in all three means listeners
+get the radio this MASC came with.
+
 - Page `different` for more than a poll: the receiver could not take the
   station's page, and listeners get an older one. The receiver log names
   the file that did not arrive whole.

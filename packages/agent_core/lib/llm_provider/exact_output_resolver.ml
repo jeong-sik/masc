@@ -61,7 +61,6 @@ type resolver_catalog_source =
   | Full_replacement_catalog
 
 type resolver_collision =
-  | Duplicate_provider_identity
   | Duplicate_target_identity
   | Provider_alias_shadow
 
@@ -432,23 +431,6 @@ let provider_namespace providers =
     providers
 ;;
 
-let validate_catalog_source catalog targets =
-  let* () =
-    ensure_unique
-      ~collision:Duplicate_provider_identity
-      ~key:(fun (entry : Model_catalog.provider_entry) -> normalize_identity entry.id)
-      (Model_catalog.provider_entries catalog)
-  in
-  let* () =
-    ensure_unique
-      ~collision:Duplicate_target_identity
-      ~key:(fun entry -> target_ref_id entry.target_ref |> normalize_identity)
-      targets
-  in
-  let* _ = provider_namespace (Model_catalog.provider_entries catalog) in
-  Ok ()
-;;
-
 let endpoint_result ~target_ref =
   Result.map_error (fun cause ->
     Target_endpoint_invalid { target_ref = target_ref_id target_ref; cause })
@@ -715,7 +697,9 @@ let load_resolver_snapshot
      catalog carries none, so for it [file_targets] is empty and the caller's
      declarations are the whole set. *)
   let* base_targets = parse_target_catalog ~source:base_source base_document.contents in
-  let* () = validate_catalog_source base base_targets in
+  let* (_ : string String_map.t) =
+    provider_namespace (Model_catalog.provider_entries base)
+  in
   let catalog = base in
   let model_entries = Model_catalog.model_entries base in
   let target_declarations = base_targets @ declared_targets in
@@ -805,7 +789,6 @@ let load_resolver_snapshot
         , (capabilities : Caps.capabilities)
         , (catalog_policy : Caps.anthropic_thinking_control option) ) ->
          let* targets = result in
-         let* () = Ok () in
          (* The wire, and with it the reasoning stance a request on that wire
             has to state. *)
          let kind, base_url, request_path, reasoning_uncontrolled =

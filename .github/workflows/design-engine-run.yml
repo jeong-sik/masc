@@ -24,7 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: again-lines }
+          - { os: ubuntu-24.04, what: line }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

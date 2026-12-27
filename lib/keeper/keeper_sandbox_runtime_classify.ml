@@ -14,7 +14,6 @@ type docker_failure_class =
   | Image_inspect_timeout
   | Image_inspect_error
   | Docker_info_format_error
-  | Image_config_missing
   | Docker_hardening_error
 
 let docker_failure_class_to_string = function
@@ -23,7 +22,6 @@ let docker_failure_class_to_string = function
   | Image_inspect_timeout -> "image_inspect_timeout"
   | Image_inspect_error -> "image_inspect_error"
   | Docker_info_format_error -> "docker_info_format_error"
-  | Image_config_missing -> "image_config_missing"
   | Docker_hardening_error -> "docker_hardening_error"
 ;;
 

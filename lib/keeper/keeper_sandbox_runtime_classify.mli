@@ -6,7 +6,6 @@ type docker_failure_class =
   | Image_inspect_timeout
   | Image_inspect_error
   | Docker_info_format_error
-  | Image_config_missing
   | Docker_hardening_error
 
 val docker_failure_class_to_string : docker_failure_class -> string

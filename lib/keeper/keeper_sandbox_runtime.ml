@@ -527,30 +527,23 @@ let stop_containers ?keeper_name ?container_kind ~base_path ~timeout_sec () =
    [Atomic.t float] + [Atomic.compare_and_set] means exactly one fiber wins
    the gate per [interval] window; losers see [None] and skip silently. *)
 let docker_image_present_with_class_optional ~image ?timeout_sec () =
-  if String.trim image = ""
-  then
+  let argv = docker_command_argv () @ [ "image"; "inspect"; image ] in
+  let st, out =
+    run_docker_argv_with_status
+      ?timeout_sec
+      argv
+  in
+  if st = Unix.WEXITED 0
+  then Ok ()
+  else
     Error
-      { message = "keeper sandbox docker image is not configured"
-      ; failure_class = Image_config_missing
+      { message =
+          Printf.sprintf
+            "keeper sandbox image %s is not available locally: %s"
+            image
+            (Exec_policy.truncate_for_log out)
+      ; failure_class = classify_image_inspect_failure ~status:st
       }
-  else (
-    let argv = docker_command_argv () @ [ "image"; "inspect"; image ] in
-    let st, out =
-      run_docker_argv_with_status
-        ?timeout_sec
-        argv
-    in
-    if st = Unix.WEXITED 0
-    then Ok ()
-    else
-      Error
-        { message =
-            Printf.sprintf
-              "keeper sandbox image %s is not available locally: %s"
-              image
-              (Exec_policy.truncate_for_log out)
-        ; failure_class = classify_image_inspect_failure ~status:st
-        })
 ;;
 
 let docker_image_present_with_class ~image ~timeout_sec =

@@ -29,6 +29,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { fontWith } from '../../lib/music-player/instruments'
+import { exportWave, type WaveOptions } from '../../lib/music-player/export-wave'
 import { MusicPlayer, type Listener } from '../../lib/music-player/player'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
@@ -160,6 +161,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           follow,
           scoreFontUrl,
           notationEngine: engine,
+          renderWave: (bytes: Uint8Array, signal: AbortSignal, options: WaveOptions) =>
+            exportWave(bytes, fontWith, signal, options),
           loadScoreArchive: () => import('fflate'),
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (

@@ -1,0 +1,16 @@
+.music-studio .ms-wave-export {
+  background:var(--bg-1); color:var(--fg-1); border:1px solid var(--line-2); box-shadow:var(--shadow-2);
+  padding:18px; width:min(26rem,calc(100vw - 2rem)); box-sizing:border-box; border-radius:8px;
+  font-size:13px; line-height:1.5; max-height:90dvh; overflow:auto; overscroll-behavior:contain;
+}
+.ms-wave-export[open] {display:grid;gap:10px}
+.ms-wave-export::backdrop {background:color-mix(in srgb, var(--bg-0) 65%, transparent)}
+.ms-wave-export :is(header, footer) {display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ms-wave-export h2 {font-size:16px}
+.ms-wave-export > div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:10px}
+.music-studio .ms-wave-export label {display:grid;min-width:0}
+.ms-wave-export :is(p, output, small) {overflow-wrap:anywhere;color:var(--fg-2)}
+.ms-wave-export [data-wave=title] {color:var(--fg-1);font-weight:600}
+.ms-wave-export progress {width:100%;accent-color:var(--button-primary-bg)}
+.ms-wave-export output.is-error {color:var(--err-fg)}
+.ms-wave-export button {flex:none}

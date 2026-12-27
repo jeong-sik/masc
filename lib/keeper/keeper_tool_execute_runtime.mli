@@ -1,17 +1,6 @@
 (** Keeper_tool_execute_runtime — owner of the typed Shell IR execution
     pipeline and its public Keeper execution boundary. *)
 
-(** The member of an Execute payload that holds the milliseconds the call took.
-    {!Keeper_execute_background} writes it into its start result under this
-    name, as a finished Execute payload does. *)
-val execution_time_field : string
-
-(** The answer of an Execute payload for the repeat guard: the payload without
-    its execution time, which measures the call and changes on every run.
-    [None] for output that is not a JSON object, such as a failure the tool
-    bridge rewrote; the guard then hashes the whole output. *)
-val answer_of_output : string -> Yojson.Safe.t option
-
 val handle_tool_execute :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config ->
@@ -40,48 +29,6 @@ val handle_tool_execute :
   args:Yojson.Safe.t ->
   unit ->
   string
-
-val gate_operation : string
-(** The Gate operation name this runtime submits under. Shared with the replay
-    path so an approved execute is recognised rather than skipped. *)
-
-val execute_gate_input :
-  input:Yojson.Safe.t ->
-  stdin:Tool_output.artifact_ref option ->
-  cwd:string ->
-  sandbox_profile:string ->
-  sandbox_target:string ->
-  ssh_endpoint:Exec_ssh_endpoint.t option ->
-  network_mode:Keeper_types_profile_sandbox.network_mode ->
-  Yojson.Safe.t
-(** The Gate input an execute submits: the tool arguments with the resolved
-    [cwd] upserted into them, wrapped with the [cwd], sandbox profile, target,
-    and configured network mode the approval is granted under. [ssh_endpoint]
-    is the declaration of the SSH endpoint the command runs on, [None] on any
-    other route: [sandbox_target] names an SSH route by host alone, so the
-    declaration is what tells two accounts on one host apart, and an approval
-    replayed after the declaration changed no longer matches. [stdin] is the
-    stored result the command reads, whose size and preview the arguments do not
-    show; carrying the store's own reference also keeps the result from the blob
-    sweep while the approval waits. This is the producer
-    side of the contract {!replay_args_of_gate_input} decodes; tests build
-    their stored-approval fixtures through it so the two cannot drift. *)
-
-val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** Recover the approved tool arguments from the stored Gate input.
-
-    The Gate request wraps the arguments with execution context rather than
-    re-encoding them, so the approved arguments are returned verbatim —
-    including the [cwd] the submitting turn resolved and upserted into them.
-    Replaying that [cwd] is the point: the approval describes one working
-    directory, and re-deriving the current turn's default would execute
-    somewhere the operator never saw.
-
-    The envelope's sibling [cwd]/[sandbox_profile]/[sandbox_target]/[network_mode] fields
-    stay behind. The handler re-derives the sandbox from the current turn and
-    rebuilds the envelope, so a sandbox that moved between approval and replay
-    produces a different canonical input and fails the match rather than
-    executing under a profile the approval did not describe. *)
 
 val handle_tool_execute_with_outcome :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
@@ -133,18 +80,6 @@ val handle_tool_execute_with_outcome :
     location and not an unresolved endpoint. *)
 
 module For_testing : sig
-  val secret_files_for_source :
-    source:Keeper_gate.authorization_source ->
-    observed:(unit -> string list) ->
-    prepare:(unit -> (string list, string) result) ->
-    (string list, string) result
-  (** Production identity selection at the Execute boundary: an already
-      executed boxed result reads its bound identity instead of refreshing it. *)
-
-  (* Test seam: when set, [handle_tool_execute_typed] routes its dispatch
-     through this override instead of the real shell dispatch, so tests can
-     drive each rejected-dispatch branch through the real production wiring
-     (stream start -> dispatch -> stream end) without spawning a process. *)
   val dispatch_override :
     (unit ->
      ( Masc_exec.Exec_dispatch.dispatch_result
@@ -152,27 +87,8 @@ module For_testing : sig
      result)
     option
     ref
-
-  val model_execute_location_fields :
-    remote_workspace_root:string option ->
-    config:Workspace.config ->
-    meta:Keeper_meta_contract.keeper_meta ->
-    args:Yojson.Safe.t ->
-    cwd:string ->
-    (string * Yojson.Safe.t) list
-
-  val redact_execute_output :
-    base_path:string ->
-    keeper_name:string ->
-    stdout:string ->
-    stderr:string ->
-    string * string * string
-
-  val redact_execute_output_with_additional_secret_files :
-    additional_secret_files:string list ->
-    base_path:string ->
-    keeper_name:string ->
-    stdout:string ->
-    stderr:string ->
-    string * string * string
+  (** When set, an authorized call dispatches through this instead of the real
+      shell, so tests can drive each outcome of a dispatch through the real
+      production wiring (stream start, dispatch, stream end) without spawning a
+      process. *)
 end

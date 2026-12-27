@@ -4,7 +4,7 @@ open Keeper_chat_types
    secret projection roots (see [Keeper_github_identity]), so the plain
    [snapshot] never captured it and a [gh] token could reach chat rows
    unmasked (#28925 gap 2). The execute-output path already snapshots it
-   ([Keeper_tool_execute_runtime]); this brings the chat sink to parity. *)
+   ([Keeper_tool_execute_route]); this brings the chat sink to parity. *)
 let redaction_for ~base_dir ~keeper_name =
   Keeper_secret_redaction.snapshot_with_additional_secret_files
     ~redact_identity_scalars:

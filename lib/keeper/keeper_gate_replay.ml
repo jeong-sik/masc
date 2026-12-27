@@ -178,7 +178,7 @@ let stored_call (replayable : Keeper_gate.replayable) input : stored_call =
     read_back Keeper_tool_filesystem_runtime.replay_args_of_gate_input (fun args ->
       Write_file args)
   | Replay_execute ->
-    read_back Keeper_tool_execute_runtime.replay_args_of_gate_input (fun args -> Execute args)
+    read_back Keeper_tool_execute_gate_input.replay_args (fun args -> Execute args)
   | Replay_network_read ->
     read_back Keeper_tool_in_process_runtime.network_read_replay_of_gate_input (function
       | Keeper_tool_in_process_runtime.Replay_web_search args -> Search_web args

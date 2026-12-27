@@ -1,5 +1,18 @@
 module R = Masc.Keeper_secret_redaction
-module Execute = Masc.Keeper_tool_execute_runtime.For_testing
+
+module Execute = struct
+  module Redaction = Masc.Keeper_tool_execute_redaction
+
+  let redact_execute_output_with_additional_secret_files
+        ~additional_secret_files ~base_path ~keeper_name ~stdout ~stderr =
+    Redaction.output
+      (Redaction.snapshot ~additional_secret_files ~base_path ~keeper_name)
+      ~stdout ~stderr
+
+  let redact_execute_output ~base_path =
+    redact_execute_output_with_additional_secret_files ~additional_secret_files:[] ~base_path
+end
+
 
 let temp_dir () =
   let d = Filename.temp_file "keeper_secret_redaction_" "" in
@@ -400,7 +413,7 @@ let masked_on_the_pool () =
   |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
   |> List.filter (fun job ->
     String.ends_with
-      ~suffix:"Keeper_tool_execute_runtime.redact_execute_output"
+      ~suffix:"Keeper_tool_execute_redaction.output"
       (job |> member "name" |> to_string))
   |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
 

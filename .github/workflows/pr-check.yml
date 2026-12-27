@@ -23,6 +23,11 @@ on:
         required: false
         default: ''
         type: string
+      tui-graphql-source-sha:
+        description: Optional TUI commit for a GraphQL client patch (full lowercase commit SHA)
+        required: false
+        default: ''
+        type: string
       native-tui-source-sha:
         description: Optional exact source SHA for a macOS arm64 TUI artifact and focused behavior tests
         required: false
@@ -103,6 +108,71 @@ jobs:
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
           "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$RADIO_TEST"
+
+  tui-graphql:
+    if: inputs.tui-graphql-source-sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: ${{ inputs.tui-graphql-source-sha }}
+      WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - name: Require a full TUI source commit
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Use a full lowercase source SHA' >&2; exit 1; }
+      - name: Read the generator from the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/gen_tui_graphql_query.py
+          persist-credentials: false
+      - name: Read the requested TUI protocol
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tui-graphql-source-sha }}
+          path: source
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/gen_tui_graphql_query.py
+            /lib/masc_tui/protocol/
+          persist-credentials: false
+      - name: Generate and check the TUI client with the same generator
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C ../workflow rev-parse HEAD)" = "$WORKFLOW_SHA"
+          test -z "$(find lib scripts -type l -print -quit)"
+          tool=scripts/gen_tui_graphql_query.py
+          cmp "../workflow/$tool" "$tool" || { echo 'The TUI generator differs between the two revisions' >&2; exit 1; }
+          python3 -I -S "$tool"
+          python3 -I -S "$tool" --check
+      - name: Verify the generated modules can be reapplied to this commit
+        working-directory: source
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/tui-graphql"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE_SHA" > "$out/source.sha"
+          printf '%s\n' "$WORKFLOW_SHA" > "$out/workflow.sha"
+          git add -- ':(glob)lib/masc_tui/protocol/**/*_graphql_'{query,mutation}.{ml,mli}
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          git diff --cached --binary --full-index --no-renames "$SOURCE_SHA" > "$out/tui-graphql.patch"
+          generated=$(git write-tree)
+          export GIT_INDEX_FILE="$RUNNER_TEMP/tui-graphql.index"
+          git read-tree "$SOURCE_SHA"
+          git apply --cached --allow-empty "$out/tui-graphql.patch"
+          test "$(git write-tree)" = "$generated"
+          git diff --cached --stat "$SOURCE_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tui-graphql-${{ inputs.tui-graphql-source-sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tui-graphql/
+          if-no-files-found: error
+          retention-days: 7
 
   native-tui:
     if: inputs.native-tui-source-sha != ''

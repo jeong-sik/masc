@@ -468,3 +468,42 @@ the dashboard input. The patch includes new, changed and removed Relay
 operations and the persisted document list. It is empty when the files
 are current. Review the resulting files before committing them. The PR
 checks still validate the committed files.
+
+## Generate TUI GraphQL modules on GitHub
+
+Commit the changed ATD schema and push it to a branch in this repository.
+On a hosted Ubuntu runner the manual job verifies that the generator matches
+the workflow revision, regenerates the client, runs its `--check` and
+reapplies the patch to the input tree. It refuses a different generator or
+a symbolic link in the selected paths. Choose a trusted workflow revision
+containing the same generator if the generator itself changed.
+
+```bash
+source_sha=$(git rev-parse HEAD)
+gh workflow run pr-check.yml --ref main -f tui-graphql-source-sha="$source_sha"
+```
+
+After the job succeeds, set `run` to its run ID. Use the same clean worktree.
+
+```bash
+(
+  set -eu
+  attempt=$(gh run view "$run" --json attempt --jq .attempt)
+  mkdir -p .tmp
+  out=$(mktemp -d .tmp/tui-graphql.XXXXXXXX)
+  gh run download "$run" -n "tui-graphql-$source_sha-$attempt" -D "$out"
+  test "$(cat "$out/workflow.sha")" = "$(gh run view "$run" --json headSha --jq .headSha)"
+  test "$(cat "$out/source.sha")" = "$source_sha"
+  test "$(git rev-parse HEAD)" = "$source_sha"
+  test -z "$(git status --porcelain)"
+  git apply --stat --allow-empty "$out/tui-graphql.patch"
+  git apply --check --allow-empty "$out/tui-graphql.patch"
+  git apply --allow-empty "$out/tui-graphql.patch"
+  git status --short
+)
+```
+
+Review the generated query and mutation modules under `lib/masc_tui/protocol`
+before committing. An empty patch means the generated modules already match.
+This job runs only with `tui-graphql-source-sha`. The existing PR checks still
+validate the committed client.

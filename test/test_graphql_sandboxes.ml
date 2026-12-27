@@ -492,13 +492,20 @@ note = "selected"
   let calls = ref 0 in
   let firecracker_inventory () =
     incr calls;
-    Ok [guest.mg_guest_name, (Gp_running, Sock_present "vsock")] in
+    let actual : Sandbox_fleet.firecracker_observation =
+      { guest_name = "previous-network-guest"; network_mode = Network_inherit
+      ; presence = Gp_running; socket = Sock_present "vsock"
+      ; size = { gs_cpus = Some 2; gs_memory_mib = Some 512 } } in
+    Ok [guest.mg_keeper, actual] in
   let observed = fleet ~firecracker_inventory Ssh_probe_pending in
   let selected name = List.find (fun row -> row.mg_keeper = name) observed.fs_microvm_guests in
   Alcotest.(check int) "one provider read for both Keepers" 1 !calls;
   Alcotest.(check bool) "only Firecracker knows its running generation" true
     ((selected "fc-first").mg_presence = Gp_running &&
      (selected "fc-first").mg_agent_socket = Sock_present "vsock" &&
+     (selected "fc-first").mg_guest_name = "previous-network-guest" &&
+     (selected "fc-first").mg_network_mode = Network_inherit &&
+     (selected "fc-first").mg_guest_size.gs_cpus = Some 2 &&
      (selected "fc-second").mg_presence = Gp_absent &&
      (selected "apple").mg_presence = Gp_probe_pending);
   Alcotest.(check int) "Apple observations count only Apple guests" 1

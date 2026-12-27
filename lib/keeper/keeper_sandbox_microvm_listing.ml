@@ -159,7 +159,7 @@ let list_live_containers_for_with ~run backend ~base_path ~keeper_name ~timeout_
          reason)
   | (Labelled_json_array argv | Nerdctl_labelled_json_lines argv) as listing ->
     let argv = match backend with
-      | Backend.Firecracker -> argv @ ["--workspace"; Keeper_sandbox_runtime.base_path_hash base_path]
+      | Backend.Firecracker -> argv @ ["--workspace"; Keeper_sandbox_runtime.base_path_hash base_path; "--keeper"; keeper_name]
       | Backend.Apple_container | Backend.Nerdctl_kata | Backend.Microsandbox -> argv in
     (match run ~timeout_sec argv with
      | Unix.WEXITED 0, stdout, _ ->

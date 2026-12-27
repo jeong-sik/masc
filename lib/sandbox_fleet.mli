@@ -18,16 +18,24 @@ val endpoints :
     declaration it measured, including that declaration's note. The caller
     owns [observe] and any network activity. *)
 
+type firecracker_observation =
+  { guest_name : string
+  ; network_mode : Keeper_types_profile_sandbox.network_mode
+  ; presence : guest_presence
+  ; socket : agent_socket
+  ; size : guest_size
+  }
+
 val read_firecracker_inventory :
   base_path:string -> timeout_sec:float ->
-  ((string * (guest_presence * agent_socket)) list, string) result
+  ((string * firecracker_observation) list, string) result
 
 val build :
   base_path:string ->
   probe:probe_state ->
   endpoints:endpoints ->
   ?apple_inventory:(unit -> (Keeper_microvm_guest_inventory.t, string) result) ->
-  ?firecracker_inventory:(unit -> ((string * (guest_presence * agent_socket)) list, string) result) ->
+  ?firecracker_inventory:(unit -> ((string * firecracker_observation) list, string) result) ->
   ?tool_series:(Tool_metrics_series.t, string) result ->
   ?volume_gc_report:Yojson.Safe.t ->
   unit ->

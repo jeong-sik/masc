@@ -1446,7 +1446,7 @@ let resolve_sandbox_log_target ~config ~keeper_name =
     (resolve_sandbox_log_target_with_reason_code ~config ~keeper_name)
 ;;
 
-let sandbox_log_argv backend ~base_path ~tail ~container_id =
+let sandbox_log_argv backend ~base_path ~keeper_name ~tail ~container_id =
   match backend with
   | Docker_logs ->
     Keeper_sandbox_runtime.docker_command_argv ()
@@ -1454,7 +1454,7 @@ let sandbox_log_argv backend ~base_path ~tail ~container_id =
   | Micro_vm_logs microvm_backend ->
     let argv = Keeper_sandbox_microvm.logs_tail_argv_for microvm_backend ~tail ~container_id in
     match microvm_backend with
-    | Keeper_microvm_backend.Firecracker -> argv @ Keeper_firecracker_guest.workspace_args base_path
+    | Keeper_microvm_backend.Firecracker -> argv @ Keeper_firecracker_guest.workspace_args base_path @ ["--keeper"; keeper_name]
     | Apple_container | Microsandbox | Nerdctl_kata -> argv
 ;;
 
@@ -1480,7 +1480,7 @@ let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.c
   let read_instance (container : Keeper_sandbox_runtime.live_container) =
     let status, stdout, stderr =
       read_logs ~env ~cwd ~timeout_sec
-        ~argv:(sandbox_log_argv backend ~base_path:config.base_path ~tail ~container_id:container.id)
+        ~argv:(sandbox_log_argv backend ~base_path:config.base_path ~keeper_name:meta.name ~tail ~container_id:container.id)
     in
     { instance_id = container.id
     ; instance_name = container.name

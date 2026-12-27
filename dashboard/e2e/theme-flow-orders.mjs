@@ -82,6 +82,9 @@ async function checkTemporaryList(page, picker, capture, picture) {
 }
 
 export async function checkFlowOrders(page, capture) {
+  page.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') console.warn('Flow drawing', message.text())
+  })
   const open = page.getByRole('button', { name: '그림 선택' })
   await open.click()
   const picker = page.getByRole('group', { name: '모습', exact: true })
@@ -93,7 +96,11 @@ export async function checkFlowOrders(page, capture) {
     if (!await picker.isVisible()) await open.click()
     await picker.getByTestId('lanes-look-' + picture).click()
     const frame = page.getByTestId('lanes-look')
-    await frame.locator('.lk-stage canvas').first().waitFor()
+    const canvas = frame.locator('.lk-stage canvas').first()
+    const failure = page.getByTestId('lanes-look-failed')
+    await canvas.or(failure).first().waitFor()
+    if (await failure.isVisible()) throw new Error(picture + ': ' + await failure.innerText())
+    await canvas.waitFor()
     const list = frame.getByRole('listbox')
     await list.getByRole('group', { name: '흐름' }).getByRole('option').waitFor({ state: 'attached' })
     await list.focus()

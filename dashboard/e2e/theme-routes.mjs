@@ -527,7 +527,7 @@ function recordFailedReads(page, result) {
   }
 }
 
-export async function checkRoutes({ page, choose, size, directory, capture, errors }) {
+export async function checkRoutes({ withView, size, directory, capture, errors }) {
   const folder = join('routes', size)
   await mkdir(join(directory, folder), { recursive: true })
   const manifest = ROUTE_MANIFEST.map(route => ({ ...route, selector: targets[route.path] }))
@@ -537,21 +537,29 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
     const result = { id, path, selector, themes: {} }
     results.push(result)
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
-    const finish = recordFailedReads(page, result)
-    let recovered = null
+    // Each route gets its own storage, pointer and page. Keep the same
+    // mounted content across all choices and the return to Lanes.
     try {
-      recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
+      await withView(id, async (page, choose) => {
+        const finish = recordFailedReads(page, result)
+        let recovered = null
+        try {
+          recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
+          result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
+          await choose('dark')
+          await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
+          await page.locator(targets[ROUTE.lanes]).waitFor(wait)
+        } finally {
+          finish(recovered)
+        }
+      })
     } catch (error) {
       result.error = String(error)
       const failure = [size, path, id, result.current, result.error].join(' ')
       errors.push(failure)
       console.error(failure)
-      await capture(page, join(folder, id + '-failure'))
-    } finally {
-      finish(recovered)
     }
-    if (result.failedReads.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
-    result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
+    if (result.failedReads?.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
     console.info(size, id, path, Object.keys(result.themes), { alerts: result.alerts, failedReads: result.failedReads })
   }
   const routes = results.slice(0, manifest.length)
@@ -560,7 +568,4 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
   const report = { viewport: page.viewportSize(), routes, extras }
   await writeFile(join(directory, folder, 'coverage.json'), JSON.stringify(report, null, 2))
   console.info(size, 'manifest routes checked under every picture theme', passed, '/', routes.length)
-  await choose('dark')
-  await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
-  await page.locator(targets[ROUTE.lanes]).waitFor(wait)
 }

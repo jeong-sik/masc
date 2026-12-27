@@ -985,12 +985,16 @@ let test_rechecking_a_wait_does_not_hide_its_neighbours () =
     member "waiting" (host_requests config) |> Yojson.Safe.Util.to_list
     |> List.map (fun row ->
       text "request_id" row, Yojson.Safe.Util.to_number (member "until" (member "reason" row))) in
-  let ids = [ "a"; "b"; "c"; "d" ] in
+  let ids = [ "a"; "broken"; "b"; "c"; "d" ] in
   with_installation ~make_runner ~mode:Off ~listing:(List.map exact ids)
     (fun clock config worker state _root ->
       await clock (fun () -> cycles config >= 1);
       let check_waits = check (list (pair string (float 0.))) in
       check_waits "all requests held" (List.map (fun id -> id, first) ids) (waits config);
+      (* A malformed retained link fails before resolving a runner. *)
+      let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
+      Lane_addon_store.save_host_result (Lane_addon_instance.manager config).store
+        ~instance_id:instance.instance_id ~request_id:"broken" (`Assoc []) |> unwrap;
       state.mode := Answer `Null;
       publish_lane_change ();
       Eio.Promise.await checking;
@@ -999,12 +1003,15 @@ let test_rechecking_a_wait_does_not_hide_its_neighbours () =
       Eio.Promise.await inside;
       let during = waits config in
       Eio.Promise.resolve release ();
-      check_waits "checking availability leaves the previous notice in place"
+      check_waits "the failed restore no longer waits, the availability check still does"
         [ "b", first; "c", first; "d", first ] resolving;
       check_waits "delivered a and running c no longer wait, b has a new time and d is untouched"
         [ "b", later; "d", first ] during;
       await clock (fun () -> cycles config >= 2);
       check_waits "only the new hold remains" [ "b", later ] (waits config);
+      let issue = member "issue" (host_requests config) in
+      check (pair string string) "the same cycle reports just the failed restore"
+        ("result_delivery_failed", "broken") (text "kind" issue, text "request_id" issue);
       check (list string) "only the three available requests were delivered once"
         [ "a"; "c"; "d" ] (List.map (text "request_id") !(worker.delivered) |> List.sort String.compare))
 

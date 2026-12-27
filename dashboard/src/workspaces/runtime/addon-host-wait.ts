@@ -61,7 +61,15 @@ export interface ModelWait {
 // observation both the host record and the owning run must be unambiguous.
 export function modelWaits(instance: LaneAddonInstanceRow, ids: readonly string[]) {
   const matches = new Map<string, HostWait | null>()
-  if (!ids.length || !isServingWorker(instance) || instance.host_requests?.issue) return matches
+  if (!ids.length || !isServingWorker(instance)) return matches
+  // A recording or delivery failure belongs to one request. A failed listing
+  // or an unknown issue leaves the observation as a whole in doubt.
+  const issue = instance.host_requests?.issue
+  if (issue != null) {
+    if (issue.kind !== 'result_delivery_failed' && issue.kind !== 'exact_record_failed' && issue.kind !== 'ask_record_failed') return matches
+    if (typeof issue.request_id !== 'string' || !issue.request_id.trim()) return matches
+    matches.set(issue.request_id, null)
+  }
   const unique = new Set<string>()
   for (const id of ids) {
     if (unique.has(id)) matches.set(id, null)

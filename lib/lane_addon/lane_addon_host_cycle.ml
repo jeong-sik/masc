@@ -381,8 +381,9 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     match attempted with
     | Ok request_end -> settled request_end
     | Error ((Lane_addon_instance.Exact_record_failed _ | Lane_addon_instance.Ask_record_failed _ | Lane_addon_instance.Result_delivery_failed _) as issue) ->
-        (* Preserve the failure without delivering a fabricated terminal or
-           retrying it in this cycle. Other original requests remain independent. *)
+        (* Restoring a retained result can fail before reaching the runner.
+           This request is no longer on its previous hold. Leave its siblings alone. *)
+        revise_wait request_id None;
         settled (Request_failed issue)
     | Error ((Lane_addon_instance.Listing_failed _ | Lane_addon_instance.Listing_refused _ | Lane_addon_instance.Relisted_delivered_request _
             | Lane_addon_instance.No_exact_runner | Lane_addon_instance.No_web_search_runner) as issue) ->

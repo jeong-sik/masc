@@ -163,9 +163,9 @@ it('compares the active request with its own deadline and drops a stale warning 
     } },
   })
   const request = row('one', 'opaque-1', until)
-  const show = (rows: unknown[], waiting = [held('opaque-1')], source = coverage, worker = instance) =>
+  const show = (rows: unknown[], waiting = [held('opaque-1')], source = coverage, worker = instance, issue?: Record<string, unknown>) =>
     html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} rows=${rows} coverage=${source}
-      instance=${{ ...worker, host_requests: { waiting } }} offer=${workshopOffer(schema)}
+      instance=${{ ...worker, host_requests: { waiting, issue } }} offer=${workshopOffer(schema)}
       enabled=${true} unavailable=${null} refresh=${refresh} showSettings=${vi.fn()} />`
   const view = render(show([request, row('two', 'opaque-2', until - 100)]))
   const times = () => Array.from(view.container.querySelectorAll('time'), date => date.dateTime)
@@ -174,6 +174,18 @@ it('compares the active request with its own deadline and drops a stale warning 
   expect(times()).toEqual([iso(until), iso(until)])
   expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
   expect(view.container.textContent).not.toContain('private diagnostic')
+  const pair = [request, row('two', 'opaque-2', until - 100)]
+  const both = [held('opaque-1'), held('opaque-2')]
+  for (const kind of ['result_delivery_failed', 'exact_record_failed', 'ask_record_failed']) {
+    view.rerender(show(pair, both, coverage, instance, { kind, request_id: 'opaque-1' }))
+    expect(times()).toEqual([iso(until), iso(until - 100)])
+    expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
+  }
+  for (const issue of [{ kind: 'result_delivery_failed' }, { kind: 'listing_failed' }, { kind: 'unknown', request_id: 'opaque-1' }]) {
+    view.rerender(show(pair, both, coverage, instance, issue))
+    expect(times()).toEqual([])
+    expect(risk()).toBeNull()
+  }
   view.rerender(show([row('one', 'opaque-1', until + 10)]))
   expect(times()).toEqual([iso(until), iso(until + 10)])
   expect(risk()).toBeNull()

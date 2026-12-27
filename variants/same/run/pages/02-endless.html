@@ -1,0 +1,16 @@
+<style>
+body { margin: 0; background: #f7f1e6; color: #2b2118; font: 400 17px/1.6 "IBM Plex Sans KR", sans-serif; word-break: keep-all }
+main { max-width: 720px; margin: 0 auto; padding: 56px 24px; display: grid; gap: 28px }
+h1, p { margin: 0 } h1 { font-size: 32px; line-height: 1.25 }
+.row { display: flex; align-items: center; gap: 16px } .row svg { width: 56px; height: 56px; flex: none }
+.ring { width: 44px; height: 44px; flex: none; border: 6px solid #e0d0b4; border-top-color: #a4551e; border-radius: 50%; animation: turn 900ms linear infinite }
+@keyframes turn { to { rotate: 1turn } }
+</style>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true"><symbol id="wheel" viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" fill="none" stroke="#e0d0b4" stroke-width="6"/><path d="M28 6a22 22 0 0 1 22 22" fill="none" stroke="#a4551e" stroke-width="6"><animateTransform attributeName="transform" type="rotate" from="0 28 28" to="360 28 28" dur="0.9s" repeatCount="indefinite"/></path></symbol></svg>
+<main>
+  <h1>오븐을 덥히는 중이에요</h1>
+  <div class="row"><svg viewBox="0 0 56 56" role="img" aria-label="기다리는 중"><circle cx="28" cy="28" r="22" fill="none" stroke="#e0d0b4" stroke-width="6"/><path d="M28 6a22 22 0 0 1 22 22" fill="none" stroke="#a4551e" stroke-width="6"><animateTransform attributeName="transform" type="rotate" from="0 28 28" to="360 28 28" dur="0.9s" repeatCount="indefinite"/></path></svg><p>아래 칸 180도</p></div>
+  <div class="row"><svg viewBox="0 0 56 56" role="img" aria-label="기다리는 중"><use href="#wheel"/></svg><p>위 칸 210도</p></div>
+  <div class="row"><div class="ring"></div><p>굴뚝을 여는 중</p></div>
+  <div class="row"><svg viewBox="0 0 56 56" role="img" aria-label="기다리는 중"><g fill="#a4551e"><circle cx="10" cy="28" r="6" opacity="0"><animate attributeName="opacity" values="0;1;0" dur="1.2s" repeatCount="indefinite"/></circle><circle cx="28" cy="28" r="6" opacity="0"><animate attributeName="opacity" values="0;1;0" begin="0.2s" dur="1.2s" repeatCount="indefinite"/></circle><circle cx="46" cy="28" r="6" opacity="0"><animate attributeName="opacity" values="0;1;0" begin="0.4s" dur="1.2s" repeatCount="indefinite"/></circle></g></svg><p>첫 반죽은 여섯 시에 들어가요</p></div>
+</main>

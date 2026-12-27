@@ -166,7 +166,7 @@ let test_folded_post () =
     let p = edition ~closed:true "closed" in
     { p with line = line 1; updated_at_unix = Some 102.;
              extras = Option.map (fun (e : Wire_board.board_post_extras) ->
-                 { e with closed_successor = Some lead.id }) p.extras }
+                 { e with closed_successor = Some lead.title }) p.extras }
   in
   let folded =
     { closed with extras = Option.map (fun (e : Wire_board.board_post_extras) ->

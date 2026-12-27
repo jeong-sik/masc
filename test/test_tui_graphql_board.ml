@@ -510,6 +510,28 @@ let test_writing_the_thread_we_read () =
   Alcotest.(check (list string)) "same comments" [ comment_id ]
     (List.map (fun (reply : Wire_board.board_comment) -> reply.id) replies)
 
+let test_board_write_receipts () =
+  let target = { Wire_board.node_id = "first"; revision = "opened" } in
+  let edit id =
+    let data = `Assoc [ "editBoardPost",
+        `Assoc [ "__typename", `String "BoardPostEdited"; "post", `Assoc [ "id", `String id ];
+                 "unresolvedRecipients", `List [ `String "missing" ] ] ] in
+    Wire_board.decode_author_change target
+      (Wire_board.Edit_post { title = "Count"; body = "Total" }) (`Assoc [ "data", data ])
+  in
+  let reopen entry =
+    let data = `Assoc [ "reopenBoardPost",
+        `Assoc [ "__typename", `String "BoardEntryWritten"; "entry", entry ] ] in
+    Wire_board.decode_author_change target Wire_board.Reopen_post (`Assoc [ "data", data ])
+  in
+  Alcotest.(check bool) "a failed notification does not undo the edit" true
+    (edit target.node_id = Ok (Wire_board.Post_saved { unresolved_recipients = ["missing"] }));
+  Alcotest.(check bool) "do not retry a committed change with no readback" true
+    (reopen `Null = Ok Wire_board.Post_saved_without_readback);
+  List.iter (fun result ->
+    Alcotest.(check bool) "another post cannot confirm this submission" true (Result.is_error result))
+    [edit "other"; reopen (`Assoc ["id", `String "other"])]
+
 let test_a_thread_that_is_not_there_is_an_error () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   ignore
@@ -544,6 +566,7 @@ let () =
             test_a_file_that_cannot_be_given_is_told
         ; quick "the latest comments" test_a_thread_has_its_latest_comments
         ; quick "author write round trip and stale closure" test_writing_the_thread_we_read
+        ; quick "partial and mismatched write receipts" test_board_write_receipts
         ; quick "a thread that is not there"
             test_a_thread_that_is_not_there_is_an_error
         ] )

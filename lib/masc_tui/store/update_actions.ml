@@ -72,6 +72,7 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Refresh ->
       Update_action_requests.refresh ~now m
   | Keymap.Copy_selected -> Update_action_exports.copy_selected ~now m
+  | Keymap.Copy_board_post_number -> Update_action_exports.copy_board_post_number m
   | Keymap.Open_external -> Update_action_exports.open_external ~now m
   | Keymap.Toggle_zoom ->
       if Sidebar_layout.sidebar_has_focus m then (m, [])

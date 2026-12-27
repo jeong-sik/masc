@@ -113,9 +113,14 @@ let board_keys (model : Model.t) (post : Wire_board.board_post option) =
           | Some _ -> Some (Say.make ~ko:"[e] 수정 · [x] 다시 열기" ~en:"[e] Edit · [x] Reopen")
           | None -> Some (Say.make ~ko:"[e] 수정 · [x] 닫기" ~en:"[e] Edit · [x] Close")
   in
+  let number =
+    Option.map (fun _ ->
+      let label = "[" ^ Masc_tui_keymap.Keymap.board_number_key ^ "] " in
+      Say.make ~ko:(label ^ "글 번호 복사") ~en:(label ^ "Copy post number")) post
+  in
   let with_actions navigation =
     Say.concat ~sep:Typography.sep_dot
-      (List.filter_map Fun.id [ author; Some navigation; reply; vote ])
+      (List.filter_map Fun.id [ author; number; Some navigation; reply; vote ])
   in
   (reply, with_actions)
 
@@ -368,10 +373,10 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               else Typography.sep_dot ^ String.concat Typography.sep_dot items
         in
         let meta =
-          "@" ^ p.author ^ Typography.sep_dot ^ age ^ Typography.sep_dot
+          "@" ^ p.author ^ Typography.sep_dot
           ^ Int.to_string p.comment_count ^ " "
           ^ (match lang with Say.Lang_ko -> "댓글" | Say.Lang_en -> "comments")
-          ^ vis_part ^ extra_tags
+          ^ vis_part ^ extra_tags ^ Typography.sep_dot ^ H.sanitize_single_line p.id
         in
         let band_h = if inner.h >= 7 then 2 else 1 in
         Card.draw_section_band ~pad_x grid

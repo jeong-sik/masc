@@ -425,6 +425,141 @@ let test_stop_recovery close_after ~state ~file =
     check_end "a retry leaves the new cue alone" later original_end;
     Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
 
+module Aircheck_cases = struct
+  module Aircheck = Radio_store.Aircheck
+  module Command = Radio_store.Command
+  module Shifts = Radio_store.Shifts
+  module Field = Radio_store.Fields
+
+  let accepted = Radio_assignment_cases.accepted
+  let change = Radio_break_cases.change
+  let write = Radio_break_cases.write
+  let id n = Printf.sprintf "%064x" n
+  let host = "rin"
+  let owner = Some host
+  let editor = Some "editor"
+  let station = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+participants = { newsroom = ["editor"] }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" } ]
+|})
+
+  let line db programme n =
+    change db
+      "INSERT INTO segments(id,kind,status,speaker,text,audio_file,duration,programme_key, \
+                            created_at,started_at,ends_at,start_seq) \
+       VALUES (?1,'voice','finished',?2,'A question','voice',1,?3,100,100+?4,101+?4,?4)"
+      [ Db.text (id n); Db.text host; Db.text programme; Db.number n ]
+
+  let field read name view = ok (Field.as_object (Field.need read name) "aircheck" view)
+
+  let check_lines expected view =
+    let turn = Field.as_object (Field.need Field.as_text "voice_segment_id") in
+    let actual = field (Field.as_list turn) "lines" view in
+    Alcotest.(check (list string)) "only completed turns within this assignment" (List.map id expected) actual
+
+  let interruption db =
+    let ctx = Radio_assignment_cases.context db station 120. in
+    let programme = ok (Option.to_result ctx.programme ~none:"missing programme") in
+    let citation () = ok (Aircheck.citation db ctx ~current:true ~host ~segment:(id 2)) in
+    line db programme 2;
+    Alcotest.(check bool) "the presenter can cite this turn" true (Option.is_some (citation ()));
+    write db (fun writer -> Shifts.close_channel writer "main" ~now:103.);
+    line db programme 4;
+    Alcotest.(check bool) "the closed microphone cannot be cited" true (Option.is_none (citation ()));
+    let recent = ok (Aircheck.recent db ctx ~current:true ~host ~reader:owner) in
+    check_lines [4] (ok (Option.to_result recent ~none:"missing turn after reopening"))
+
+  let ended = 200.
+  let panels = 32
+  let cut_turn = 4
+  let final_start = cut_turn + panels
+  let shift = "active"
+  let prepare db =
+    Radio_break_cases.on_air db;
+    let speak = line db "show" in
+    speak 1;
+    write db (fun writer -> Shifts.observe writer shift ~programme:"show" ~now:102.);
+    speak 2;
+    speak 3;
+    (* A cut line followed by a full page of panel speech. *)
+    speak cut_turn;
+    change db "UPDATE segments SET duration=2 WHERE id=?" [ Db.text (id cut_turn) ];
+    let count = write db (fun writer -> Database.change writer
+      "WITH RECURSIVE panel(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM panel WHERE n<?) \
+       INSERT INTO segments(id,kind,status,speaker,text,audio_file,duration,programme_key, \
+                            created_at,started_at,ends_at,start_seq,is_panel) \
+       SELECT 'guest-'||n,'voice','finished','rin','Panel','voice',1,'show',100, \
+              100+?2+n,101+?2+n,?2+n,1 FROM panel"
+      [ Db.number panels; Db.number cut_turn ]) in
+    Alcotest.(check int) "one page of ineligible turns" panels count;
+    Alcotest.(check int) "one shift ended" 1
+      (write db (fun writer -> Shifts.complete writer ~channel:"main" ~now:ended));
+    (* A later start has a wall time inside the shift after a clock correction. *)
+    speak (final_start + 1)
+
+  let report db actor =
+    let _, fields = accepted (Command.read db (fun db ->
+      Aircheck.report db station ~current:true ~actor ~channel:None ~id:shift ~at:ended)) in
+    List.assoc_opt "my_aircheck" fields
+
+  let reflect db ~effects ~actor ~fits n revision change =
+    let correction = ok (Aircheck.correction [
+      "reflection_revision", `Int revision;
+      "self_review", `Assoc [ "voice_segment_id", `String (id n);
+                              "observation", `String "A pause"; "change", `String change ] ]) in
+    Command.in_one_piece db ~now:(fun () -> ended) (fun writer ~now ->
+      Aircheck.reflect writer station ~current:true ~actor ~channel:None ~id:shift ~at:now
+        ~fits:(fun _ -> fits) ~mark_effect:(fun () -> incr effects) correction)
+
+  let denied expected = function
+    | Error (Command.Refused { code; _ }) -> Alcotest.(check string) "refusal" expected code
+    | Error (Command.Failed why) -> Alcotest.fail why
+    | Ok _ -> Alcotest.failf "expected %s" expected
+
+  let incomplete db =
+    prepare db;
+    let effects = ref 0 in
+    List.iter (fun (first, last) ->
+      change db "UPDATE shift_airtime SET after_start_seq=?, through_start_seq=? WHERE shift_id=?"
+        [ Db.number_or_null first; Db.number_or_null last; Db.text shift ];
+      Alcotest.(check bool) "no attribution by time" true (Option.is_none (report db owner));
+      denied "stale_self_review" (reflect db ~effects ~actor:owner ~fits:true 3 0 "Listen"))
+      [ Some 1, None; None, Some final_start; None, None ];
+    Alcotest.(check int) "no writes" 0 !effects
+
+  let retry ~state ~file:_ =
+    let effects = ref 0 in
+    let send db = reflect db ~effects ~actor:owner ~fits:true 3 in
+    let view db = ok (Option.to_result (report db owner) ~none:"missing private report") in
+    using state (fun db ->
+      prepare db;
+      check_lines [3; 2] (view db);
+      denied "forbidden" (reflect db ~effects ~actor:editor ~fits:true 3 0 "Listen");
+      denied "stale_self_review" (reflect db ~effects ~actor:owner ~fits:true cut_turn 0 "Listen");
+      denied "response_too_large" (reflect db ~effects ~actor:owner ~fits:false 3 0 "Listen");
+      Alcotest.(check int) "no effects before a fitting reply" 0 !effects;
+      ignore (accepted (send db 0 "Listen")));
+    using state (fun db ->
+      let retry = accepted (send db 0 "Listen") in
+      Alcotest.(check int) "same note after reopening" 1 (field Field.as_whole "reflection_revision" retry);
+      denied "stale_reflection" (send db 0 "Pause");
+      ignore (accepted (send db 1 "Pause"));
+      Alcotest.(check int) "two distinct changes" 2 !effects);
+    using state (fun db ->
+      let private_view = view db in
+      Alcotest.(check int) "revision after the edit" 2 (field Field.as_whole "reflection_revision" private_view);
+      let correction = Field.as_object (Field.need Field.as_text "change") in
+      Alcotest.(check string) "saved correction" "Pause"
+        (field correction "reflection" private_view);
+      List.iter (fun reader ->
+        Alcotest.(check bool) "other readers get only the shared report" true
+          (Option.is_none (report db reader))) [ None; editor ])
+end
+
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   let station name test = case name (fun ~state ~file:_ -> using state test) in
@@ -436,6 +571,10 @@ let () =
       "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "aircheck", [
+        station "a closed microphone clears recent citations" Aircheck_cases.interruption;
+        station "no private report without both start numbers" Aircheck_cases.incomplete;
+        case "a reflection survives reopening and an identical retry" Aircheck_cases.retry ];
       "channels", [ case "added on the air" test_added_on_the_air ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;

@@ -179,6 +179,7 @@ class PublishTests(unittest.TestCase):
         for blocks, explanation in (
             ((requests, cue), "reorder cue, requests"),
             ((cue, cue, requests), "duplicate webhook id: cue"),
+            ((cue.replace('id = "cue"', 'id = ""', 1), requests), "webhook without an id"),
         ):
             with self.subTest(explanation=explanation):
                 edited = "[[webhooks]]".join((header, *blocks, rest))
@@ -187,17 +188,26 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
                 self.assertEqual(self.patch.read_bytes(), patch)
                 self.assertIn(explanation, refusal)
+        malformed = 'webhooks = ["cue"]\n' + header
+        self.declaration.write_text(malformed, encoding="utf-8")
+        self.assertIn("webhooks must be a list of tables", self.upgrade(refused=True))
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), malformed)
+        self.assertEqual(self.patch.read_bytes(), patch)
         self.declaration.write_text(original, encoding="utf-8")
         self.assertIn("Published", self.upgrade())
         self.assertEqual(self.patch.read_bytes(), patch)
 
-    def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
+    def multi_channel_station(self) -> Path:
         data = self.base / "station"
         data.mkdir(mode=0o700)
         station = data / "station.toml"
         station.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
         station.chmod(0o600)
-        options = ["--data-dir", str(data), "--steer"]
+        return station
+
+    def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent), "--steer"]
         self.install(*options)
         live = self.declaration.read_bytes()
         station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d"]'),
@@ -212,6 +222,77 @@ class PublishTests(unittest.TestCase):
         self.install(*options, "--publish", self.install(*options, "--dry-run")["publish_id"])
         self.release("One more worker")
         self.assertIn("Published", self.upgrade())
+
+    def test_a_larger_panel_keeps_the_presenters_return_lines_when_republished(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent), "--steer"]
+        initial = self.install(*options)
+        installed = self.declaration.read_bytes(), self.patch.read_bytes()
+        self.release("A new programme")
+
+        # Three more guests tie the two edit counts. Four favour dropping the return lines.
+        for guests in (["guest-d", "guest-e", "guest-f"], ["guest-d", "guest-e", "guest-f", "guest-g"]):
+            with self.subTest(guests=guests):
+                roster = json.dumps(["host-b", "guest-c", *guests])
+                station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', roster), encoding="utf-8")
+                refusal = self.upgrade(refused=True)
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), installed)
+                added = [f"{role}-{guest}" for role in ("panel", "return") for guest in guests]
+                self.assertIn(f"would change: add {', '.join(added)}. Publish", refusal)
+                self.assertIn("with its options and --steer", refusal)
+                self.assertNotIn("remove ", refusal)
+                self.assertNotIn("reorder ", refusal)
+
+        plan = self.install(*options, "--dry-run")
+        self.assertTrue(set(initial["webhooks"]).issubset(plan["webhooks"]))
+        self.install(*options, "--publish", plan["publish_id"])
+        self.release("The next programme")
+        self.assertIn("Published", self.upgrade())
+        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in live["webhooks"]], plan["webhooks"])
+        cables = tomllib.loads(self.patch.read_text(encoding="utf-8"))["cables"]
+        self.assertEqual([row["id"] for row in cables if row["wake"] == "steer"],
+                         ["return-host-a", "return-host-b", "return-guest-c", "return-guest-d",
+                          "return-guest-e", "return-guest-f", "return-guest-g"])
+
+    def test_changing_only_the_panel_order_requires_publishing_that_order(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent)]
+        self.install(*options)
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["guest-c", "host-b"]'),
+                           encoding="utf-8")
+        self.release("Announce the guest first")
+        refusal = self.upgrade(refused=True)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("would change: reorder panel-guest-c, panel-host-b. Publish", refusal)
+        self.assertNotIn("--steer", refusal)
+
+        plan = self.install(*options, "--dry-run")
+        self.install(*options, "--publish", plan["publish_id"])
+        self.release("The following programme")
+        self.assertIn("Published", self.upgrade())
+        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in live["webhooks"]][-2:], ["panel-guest-c", "panel-host-b"])
+        self.assertEqual(self.patch.read_bytes(), before[1])
+
+    def test_a_new_roster_does_not_guess_the_return_option(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent)]
+        self.install(*options, "--steer")
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace("host-", "new-").replace("guest-c", "new-c"),
+                           encoding="utf-8")
+        self.release("New presenters")
+        refusal = self.upgrade(refused=True)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("Without --steer", refusal)
+        self.assertIn("If you used --steer, keep it", refusal)
+        with_returns = self.install(*options, "--steer", "--dry-run")
+        plain = self.install(*options, "--dry-run")
+        added = [name for name in with_returns["webhooks"] if name not in plain["webhooks"]]
+        self.assertEqual(added, ["return-new-a", "return-new-b", "return-new-c"])
+        self.assertIn(", ".join(added), refusal)
 
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]

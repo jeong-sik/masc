@@ -5,6 +5,9 @@ import * as engine from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 
+const compact = { width: 320, height: 720 }
+const phone = { width: 390, height: 844 }
+
 function take(secondPitch = 55) {
   const part = (channel, key, start) => [
     { kind: 'channel', tick: start, bytes: [0xc0 + channel, 25] },
@@ -58,7 +61,7 @@ async function firstMeasure(page, stage, directory, label) {
 }
 
 async function resizePaper(page, paper, height) {
-  await page.setViewportSize({ width: 390, height })
+  await page.setViewportSize({ ...phone, height })
   // Observe the laid-out score after the dialog's own resize observer.
   return paper.evaluate(el => new Promise(resolve => {
     new ResizeObserver((_, observer) => {
@@ -66,6 +69,49 @@ async function resizePaper(page, paper, height) {
       resolve({ top: el.scrollTop, height: el.clientHeight })
     }).observe(el)
   }))
+}
+
+// An inner scrollbar used to hide the end of the save notice even though
+// the dialog itself fit. Check the rendered lines, including during recovery.
+async function checkFooter(stage, state) {
+  const layout = await stage.evaluate(async dialog => {
+    await document.fonts.ready
+    const footer = dialog.querySelector('footer')
+    const message = footer.querySelector('[data-midi=status]').parentElement
+    const area = message.getBoundingClientRect()
+    const actions = ['download', 'edit'].map(key => footer.querySelector('[data-midi=' + key + ']'))
+    const buttons = actions.map(el => el.getBoundingClientRect())
+    const inside = (r, box) => r.left >= box.left && r.top >= box.top && r.right <= box.right && r.bottom <= box.bottom
+    const frame = dialog.getBoundingClientRect()
+    const visible = r => r.width > 0 && r.height > 0 && inside(r, frame) &&
+      r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+    const separate = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+    function text(el, box) {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const lines = [...range.getClientRects()].filter(r => r.width && r.height)
+      return { lines: lines.length, clipped: lines.filter(r => !inside(r, box) || !visible(r)).length }
+    }
+    return {
+      view: [innerWidth, innerHeight], message: [area.width, area.height],
+      status: text(message.querySelector('[data-midi=status]'), area),
+      notice: text(message.querySelector('small'), area),
+      labels: actions.map((el, i) => text(el, buttons[i])),
+      actions: buttons.map(r => [r.width, r.height]), visible: buttons.every(visible),
+      blocked: actions.filter((el, i) => {
+        const r = buttons[i]
+        return !el.disabled && !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      }).map(el => el.dataset.midi),
+      separate: buttons.every(r => separate(area, r)) && separate(...buttons),
+    }
+  })
+  console.info('MIDI footer', state, JSON.stringify(layout))
+  for (const text of [layout.status, layout.notice, ...layout.labels]) {
+    assert(text.lines > 0)
+    assert.equal(text.clipped, 0)
+  }
+  assert.deepEqual(layout.blocked, [])
+  assert(layout.visible && layout.separate)
 }
 
 export async function checkMidiScore(page, app, directory) {
@@ -109,11 +155,16 @@ export async function checkMidiScore(page, app, directory) {
   assert(alert && download && (alert.x + alert.width <= download.x || alert.y + alert.height <= download.y))
   console.info('Rejected MIDI replacement with retained track', { input, alert, download })
   await ui('rebuild').waitFor()
+  await checkFooter(stage, 'recovery')
   await stage.screenshot({ path: join(directory, 'desktop-midi-score-rejected-file.png') })
   try {
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize(compact)
     await ui('reason').locator('summary').click()
     assert(await ui('cause').isVisible())
+    await checkFooter(stage, 'recovery')
+    await stage.screenshot({ path: join(directory, 'compact-midi-score-recovery.png') })
+    await page.setViewportSize(phone)
+    await checkFooter(stage, 'recovery')
     assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     await ui('rebuild').focus()
     await stage.screenshot({ path: join(directory, 'phone-midi-score-recovery.png') })
@@ -122,6 +173,11 @@ export async function checkMidiScore(page, app, directory) {
     assert(await ui('paper').evaluate(el => el.matches(':focus')))
     assert(await ui('recovery').isHidden())
     await firstMeasure(page, stage, directory, 'phone-rebuilt')
+    await checkFooter(stage, 'rebuilt')
+    await page.setViewportSize(compact)
+    await firstMeasure(page, stage, directory, 'compact-rebuilt')
+    await checkFooter(stage, 'rebuilt')
+    await stage.screenshot({ path: join(directory, 'compact-midi-score.png') })
   } finally { await page.setViewportSize(prior) }
   await ui('paper').locator('svg').first().waitFor()
   const bytes = await save(page, ui('download'), 'Signal.gp')
@@ -130,9 +186,10 @@ export async function checkMidiScore(page, app, directory) {
   assert.deepEqual(merged.notes, [[55, 0, 960], [64, 0, 960]])
   await stage.screenshot({ path: join(directory, 'desktop-midi-score.png') })
   const wide = await firstMeasure(page, stage, directory, 'desktop-rebuilt')
+  await checkFooter(stage, 'rebuilt')
   assert.equal(wide.limit, 0)
   try {
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize(phone)
     await ui('paper').locator('svg').first().waitFor()
     assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     const narrow = await firstMeasure(page, stage, directory, 'phone-again')
@@ -179,8 +236,13 @@ export async function checkMidiScore(page, app, directory) {
   assert(await ui('settings').isVisible())
   assert(await ui('reason').isHidden())
   for (const key of ['edit', 'download', 'converted']) assert(await ui(key).isDisabled())
+  await checkFooter(stage, 'pattern')
   try {
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize(compact)
+    await checkFooter(stage, 'pattern')
+    await stage.screenshot({ path: join(directory, 'compact-midi-score-pattern-choice.png') })
+    await page.setViewportSize(phone)
+    await checkFooter(stage, 'pattern')
     await ui('rebuild').scrollIntoViewIfNeeded()
     assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     await stage.screenshot({ path: join(directory, 'phone-midi-score-pattern-choice.png') })

@@ -930,7 +930,6 @@ let is_harness_health = function Cmd.Get_harness_health -> true | _ -> false
 let is_mcp_clients = function Cmd.Get_mcp_clients -> true | _ -> false
 let is_setup_inventory = function Cmd.Get_setup_inventory -> true | _ -> false
 let is_repositories = function Cmd.Get_repositories -> true | _ -> false
-let is_repository_pulls = function Cmd.Get_repository_pulls -> true | _ -> false
 let is_repository_detail = function
   | Cmd.Get_repository_detail _ -> true
   | _ -> false
@@ -1296,9 +1295,6 @@ let repository_detail : Wire_infra.repository_observation =
   ; sync_currency = Compared_with_ref { target_ref = "origin/main"; ahead = 0; behind = 0 }
   }
 
-let empty_repository_pulls : Wire_infra.repository_pulls_snapshot =
-  { reader_problem = None; repositories_error = None; entries = [] }
-
 let on_repositories_tab (m : Model.t) =
   let m = with_infra_tab Nav.Infra_repos_changes m in
   {
@@ -1306,8 +1302,13 @@ let on_repositories_tab (m : Model.t) =
     infra =
       {
         m.infra with
-        repositories = fresh [];
-        repository_pulls = fresh empty_repository_pulls;
+        repositories =
+          fresh
+            {
+              Wire_infra.repositories = [];
+              reader_problem = None;
+              repositories_error = None;
+            };
         repository_details =
           Infra_store.String_map.singleton "repo-1" (fresh repository_detail);
       };
@@ -1337,19 +1338,16 @@ let test_repository_observation_wrong_identity () =
                      freshness = Fresh; reading = Idle; _ } -> ()
   | _ -> Alcotest.fail "the matching answer must replace the stale one"
 
-let test_repositories_notice_rereads_the_list_only () =
+let test_repositories_notice_rereads_the_list () =
   let m = on_repositories_tab (on_workspace Nav.Infra) in
   let next, cmds = notice `Repositories m in
   Alcotest.(check int) "the Repos tab reads the list once" 1
     (get_count is_repositories cmds);
-  Alcotest.(check int) "no pull read" 0 (get_count is_repository_pulls cmds);
   Alcotest.(check int) "no detail read before the list returns" 0
     (get_count is_repository_detail cmds);
   Alcotest.(check bool) "the list is stale" true
     (Observed.is_stale next.infra.repositories);
-  Alcotest.(check bool) "the detail is stale" true (detail_is_stale next);
-  Alcotest.(check bool) "the pulls stay fresh" false
-    (Observed.is_stale next.infra.repository_pulls)
+  Alcotest.(check bool) "the detail is stale" true (detail_is_stale next)
 
 let test_repositories_notice_on_another_tab_waits () =
   let m = on_repositories_tab (on_workspace Nav.Infra) in
@@ -2462,7 +2460,7 @@ let () =
           Alcotest.test_case "a different repository cannot refresh Git state" `Quick
             test_repository_observation_wrong_identity;
           Alcotest.test_case "repositories re-read the list and stale every detail" `Quick
-            test_repositories_notice_rereads_the_list_only;
+            test_repositories_notice_rereads_the_list;
           Alcotest.test_case "repositories on another tab wait for the tab" `Quick
             test_repositories_notice_on_another_tab_waits;
           Alcotest.test_case "Keeper costs re-read where they are drawn" `Quick

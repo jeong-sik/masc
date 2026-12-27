@@ -244,13 +244,13 @@ let test_ux_batch4_knowledge_runtime_infra () =
     {
       id = "repo-1";
       name = "masc";
-      codebase = None;
       url = "https://example.com/masc";
       default_branch = Some "main";
       resolved_local_path = "/tmp/masc";
       status = Wire_infra.Repo_cloning;
       auto_sync = true;
       keepers = [ "alpha" ];
+      pulls = Pulls_not_read;
     }
   in
   let act1 : Wire_infra.repository_activity =
@@ -290,7 +290,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
       infra =
         m0.infra
         |> Infra_store.set_tab Nav.Infra_repos_changes
-        |> Infra_store.apply_repositories ~observed_at:t0 [ repo1 ]
+        |> Infra_store.apply_repositories ~observed_at:t0
+             { repositories = [ repo1 ]; reader_problem = None; repositories_error = None }
         |> Infra_store.apply_repo_activity ~repo_id:"repo-1" ~observed_at:t0 act1;
     }
   in

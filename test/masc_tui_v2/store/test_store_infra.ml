@@ -651,14 +651,17 @@ let test_infra_changes_follow_the_selected_repository () =
     {
       id;
       name = id;
-      codebase = None;
       url = "https://example.invalid/" ^ id;
       resolved_local_path = "/srv/repos/" ^ id;
       default_branch = Some "main";
       status = Wire_infra.Repo_active;
       keepers;
       auto_sync = false;
+      pulls = Pulls_not_read;
     }
+  in
+  let listed repositories : Wire_infra.repository_list =
+    { repositories; reader_problem = None; repositories_error = None }
   in
   let change ~path ~keeper : Wire_infra.file_change =
     {
@@ -716,7 +719,8 @@ let test_infra_changes_follow_the_selected_repository () =
     Infra_store.empty
     |> Infra_store.set_tab Nav.Infra_repos_changes
     |> Infra_store.apply_repositories ~observed_at:t0
-         [ repo "masc" ~keepers:[ "alpha"; "beta" ]; repo "docs" ~keepers:[] ]
+         (listed
+            [ repo "masc" ~keepers:[ "alpha"; "beta" ]; repo "docs" ~keepers:[] ])
   in
   let inf_other =
     Infra_store.apply_repo_activity ~repo_id:"docs" ~observed_at:t0 docs_answer
@@ -748,7 +752,7 @@ let test_infra_changes_follow_the_selected_repository () =
     (paths (Infra_store.set_filter "lib/a.ml" inf1));
   let inf_with_idle =
     Infra_store.apply_repositories ~observed_at:t0
-      [ repo "masc" ~keepers:[ "alpha"; "beta"; "idle" ] ]
+      (listed [ repo "masc" ~keepers:[ "alpha"; "beta"; "idle" ] ])
       inf1
   in
   Alcotest.(check (list string))

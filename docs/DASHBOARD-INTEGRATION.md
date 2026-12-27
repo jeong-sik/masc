@@ -92,7 +92,7 @@ status: reference
 - `POST /graphql` (`Mutation.confirmGoal`)
   - the operator's last word on a proven Goal; the input names the proof that was read, and the answer is the Goal
 - `GET /graphql?query=...` (`Query.repositories`, `Query.repositoryPulls`), `GET /api/v1/ide/repository-activity`
-  - workspace repository registry and repository write activity
+  - workspace repository registry with the open pull requests of each repository, how the server reads them from GitHub, and repository write activity
 - `GET /graphql?query=...` (`Query.sandboxes`, `Query.keeperSandbox`)
   - microVM, SSH pool, and Docker sandbox fleet inventory
 - `GET /graphql?query=...` (`Query.verificationRequests`)

@@ -28,13 +28,7 @@ val keeper_sandbox :
 
 val repositories :
   now:Clock.Mono.t ->
-  (Wire_infra.repository list, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
-val repository_pulls :
-  now:Clock.Mono.t ->
-  (Wire_infra.repository_pulls_snapshot, Msg.http_error) result ->
+  (Wire_infra.repository_list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

@@ -11,6 +11,7 @@ import { logsReadData } from '../src/test-support/logs-read-graphql.ts'
 import {
   makePublishedArtifactDocumentGqlEnvelope, makePublishedArtifactsListingGqlEnvelope,
 } from '../src/test-support/published-artifacts-graphql.ts'
+import { gqlRepositories } from '../src/test-support/repositories-graphql.ts'
 import { providerUsageHistoryReadyGqlBody } from '../src/test-support/runtime-accounts-graphql.ts'
 import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
 import { modelWindow, toolSeriesGqlBody } from '../src/test-support/tool-series-graphql.ts'
@@ -148,13 +149,7 @@ export function routeQuery(request) {
       return Response.json(sandboxesFleetFromLegacy({ probe_state: { kind: 'fresh', measured_at_unix: Date.now() / 1000 } }))
     case 'HostStorageCardRuntimeObservablesQuery': return data({ runtimeObservables: { stores: [] } })
     case 'LogsReadQuery': return data(logsReadData([{ module: 'example', message: '일정 읽기', ts: iso }]))
-    case 'ReposReadsRepositoriesQuery': return data({ repositories: [] })
-    case 'ReposReadsRepositoryPullsQuery':
-      return data({ repositoryPulls: {
-        reader: { __typename: 'PullsReaderReady', ready: true },
-        keepers: { __typename: 'PullsKeepersListed', listed: true },
-        repositoriesError: null, repositories: [],
-      } })
+    case 'ReposReadsQuery': return Response.json(gqlRepositories([]))
     case 'PromptsTabCatalogQuery': return data({ prompts: { heldBack: [], prompts: [] } })
     case 'PresetsPanelListingQuery': return data({ presets: { presets: [], unreadable: [] } })
     case 'SharedStorageQuery': return data({ sharedStorage: [], sharedStoragePresets: [], sharedStorageAddons: [] })

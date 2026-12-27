@@ -179,7 +179,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_addon_history
   | Cmd.Get_mcp_clients
   | Cmd.Get_repositories
-  | Cmd.Get_repository_pulls
   | Cmd.Get_repository_detail _
   | Cmd.Get_repository_activity _
   | Cmd.Get_system_logs _

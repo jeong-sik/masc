@@ -1,5 +1,3 @@
-import type { RepoStatus } from './repos-model'
-
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type InfraSubroute = 'sandboxes' | 'disk' | 'logs'
@@ -8,21 +6,6 @@ export function normalizeInfraSubroute(raw: string): InfraSubroute {
   const cleaned = raw.trim().toLowerCase()
   if (cleaned === 'disk' || cleaned === 'logs') return cleaned
   return 'sandboxes'
-}
-
-export interface InfraRepository {
-  readonly id: string
-  readonly name: string
-  /** Where the clone is on the server's disk, as the server resolved it;
-   *  null when the server sent no path. */
-  readonly local_path: string | null
-  readonly status: RepoStatus
-  /** Null when the server sent no value; never assumed on or off. */
-  readonly auto_sync: boolean | null
-  /** Seconds between automatic syncs; null when the server sent none. */
-  readonly sync_interval: number | null
-  /** Unix seconds of the last status write; null when the server sent none. */
-  readonly updated_at: number | null
 }
 
 /** What a write did to the file, as `Keeper_tool_call_file_change` writes it. */

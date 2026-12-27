@@ -1,19 +1,11 @@
 /**
- * Infra > Repos: wire decoders and the sentences the tab shows.
+ * Infra > Repos: the sentences the tab shows.
  *
- * Everything here is pure. A wire value this build does not know becomes a
- * decode error or an `unreadable` count, never a default that looks healthy.
+ * Everything here is pure. A word of the server this build has no wording for
+ * is shown as itself, never as a healthy state.
  */
 
-// ── Repository status (Query.repositories) ──────────────────────────────
-
-export type RepoStatus =
-  | { readonly kind: 'active' }
-  | { readonly kind: 'paused' }
-  | { readonly kind: 'cloning' }
-  /** `message` is null when the server recorded no reason. */
-  | { readonly kind: 'error'; readonly message: string | null }
-  | { readonly kind: 'unknown'; readonly raw: string }
+import type { RepositoryStatus } from '../../__generated__/ReposList_repositories.graphql'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral'
 
@@ -23,42 +15,44 @@ export interface Fact {
   readonly tone: Tone
 }
 
-/** Sorted ascending, the repositories an operator has to act on come first. */
-export const REPO_STATUS_RANK: Record<RepoStatus['kind'], number> = {
-  error: 0,
-  unknown: 1,
-  cloning: 2,
-  paused: 3,
-  active: 4,
+/** A wording with its place in a sorted column: what an operator has to act on
+ *  comes first. */
+export interface RankedFact extends Fact {
+  readonly rank: number
 }
 
-export function repoStatusLabel(status: RepoStatus): { readonly text: string; readonly tone: Tone } {
-  switch (status.kind) {
-    case 'active': return { text: '정상', tone: 'neutral' }
-    case 'paused': return { text: '일시정지', tone: 'neutral' }
-    case 'cloning': return { text: '가져오는 중', tone: 'info' }
-    case 'error': return { text: '오류', tone: 'bad' }
-    case 'unknown': return { text: status.raw === '' ? '상태 미보고' : status.raw, tone: 'warn' }
+/** A word this build has no wording for. It sorts right after what is broken. */
+export function unnamedWord(word: '%future added value'): RankedFact {
+  return { text: word, tone: 'warn', rank: 1 }
+}
+
+// ── Repository status ───────────────────────────────────────────────────
+
+export function repoStatusFact(status: RepositoryStatus): RankedFact {
+  switch (status) {
+    case 'ERROR': return { text: '오류', tone: 'bad', rank: 0 }
+    case 'CLONING': return { text: '가져오는 중', tone: 'info', rank: 2 }
+    case 'PAUSED': return { text: '일시정지', tone: 'neutral', rank: 3 }
+    case 'ACTIVE': return { text: '정상', tone: 'neutral', rank: 4 }
+    default: return unnamedWord(status)
   }
 }
 
-/** What a repository row says about its sync. Field names follow the wire
- *  record, so a repository row is one. A null is a field the server did not
- *  send. */
+/** What a repository row says about its sync. */
 export interface RepoSyncClock {
-  readonly status: RepoStatus
-  readonly auto_sync: boolean | null
-  /** Unix seconds of the last status write: sync start while `cloning`,
-   *  sync end otherwise. */
-  readonly updated_at: number | null
+  readonly status: RepositoryStatus
+  readonly autoSync: boolean
+  /** Unix seconds of the last status write: sync start while `CLONING`, sync
+   *  end otherwise. Null for a row the server could not read. */
+  readonly updatedAt: number | null | undefined
 }
 
 /** What the status cell of a repository row draws: the status word, and the
  *  chip that says automatic sync is off. Rows with the same key draw the same
  *  cell. */
 export function repoStatusKey(clock: RepoSyncClock): string {
-  const label = repoStatusLabel(clock.status)
-  return JSON.stringify([label.tone, label.text, clock.auto_sync === false])
+  const { tone, text } = repoStatusFact(clock.status)
+  return JSON.stringify([tone, text, clock.autoSync])
 }
 
 /** "5분", "2시간", "7일": a bare magnitude for "N 전". */
@@ -70,21 +64,21 @@ export function formatSpan(seconds: number): string {
   return `${Math.round(s / 86400)}일`
 }
 
-/** The time column of the repository table: what `updated_at` means depends on
+/** The time column of the repository table: what `updatedAt` means depends on
  *  the status it was written with. Every row reads "N 전 <what>". */
 export function lastSyncFact(clock: RepoSyncClock, nowSec: number): Fact {
-  if (clock.updated_at === null) return { text: '기록 없음', tone: 'neutral' }
-  const span = formatSpan(nowSec - clock.updated_at)
-  switch (clock.status.kind) {
-    case 'active': return { text: `${span} 전`, tone: 'neutral' }
-    case 'cloning': return { text: `${span} 전 시작`, tone: 'neutral' }
-    case 'error': return { text: `${span} 전 실패`, tone: 'bad' }
-    case 'paused': return { text: `${span} 전 멈춤`, tone: 'neutral' }
-    case 'unknown': return { text: `${span} 전 기록`, tone: 'neutral' }
+  if (clock.updatedAt == null) return { text: '기록 없음', tone: 'neutral' }
+  const span = formatSpan(nowSec - clock.updatedAt)
+  switch (clock.status) {
+    case 'ACTIVE': return { text: `${span} 전`, tone: 'neutral' }
+    case 'CLONING': return { text: `${span} 전 시작`, tone: 'neutral' }
+    case 'ERROR': return { text: `${span} 전 실패`, tone: 'bad' }
+    case 'PAUSED': return { text: `${span} 전 멈춤`, tone: 'neutral' }
+    default: return { text: `${span} 전 기록`, tone: 'neutral' }
   }
 }
 
-// ── Shared by the tab's decoders and wordings ───────────────────────────
+// ── Shared by the tab's wordings ────────────────────────────────────────
 
 const NUMBER_KO = new Intl.NumberFormat('ko-KR')
 

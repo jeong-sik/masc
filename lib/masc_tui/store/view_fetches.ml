@@ -1710,9 +1710,6 @@ let fetches_for_workspace ~force (m : Model.t) =
             |> add_if
                  (needs_fetch ~force m.infra.repositories)
                  Cmd.Get_repositories
-            |> add_if
-                 (needs_fetch ~force m.infra.repository_pulls)
-                 Cmd.Get_repository_pulls
           in
           (* A slot holding another repository's answer reads as unreported
              for the selected one, so [needs_fetch] asks for it. *)

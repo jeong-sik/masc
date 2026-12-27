@@ -766,13 +766,13 @@ let suites =
                 {
                   id = "repo-1";
                   name = "masc";
-                  codebase = None;
                   url = "https://example.com/masc";
                   default_branch = Some "main";
                   resolved_local_path = "/tmp/masc";
                   status = Wire_infra.Repo_active;
                   auto_sync = true;
                   keepers = [ "alpha" ];
+                  pulls = Pulls_not_read;
                 }
               in
               let act : Wire_infra.repository_activity =
@@ -801,7 +801,6 @@ let suites =
               in
               let mk_pr n : Wire_infra.repository_pull_row =
                 {
-                  repo_slug = "jeong-sik/masc";
                   number = n;
                   draft = false;
                   checks = PASSING;
@@ -814,18 +813,12 @@ let suites =
                   head_approved = None;
                 }
               in
-              let mk_pulls_snap prs : Wire_infra.repository_pulls_snapshot =
+              let with_pulls prs : Wire_infra.repository_list =
                 {
+                  repositories =
+                    [ { repo with pulls = Pulls_read { pulls = prs; undecodable = 0 } } ];
                   reader_problem = None;
                   repositories_error = None;
-                  entries =
-                    [
-                      {
-                        repository_id = repo.id;
-                        slug = Some "jeong-sik/masc";
-                        state = Pulls_read { pulls = prs; undecodable = 0 };
-                      };
-                    ];
                 }
               in
               let end_diff_offset ~zoomed prs =
@@ -842,11 +835,10 @@ let suites =
                     infra =
                       m0.infra
                       |> Infra_store.set_tab Nav.Infra_repos_changes
-                      |> Infra_store.apply_repositories ~observed_at:t0 [ repo ]
+                      |> Infra_store.apply_repositories ~observed_at:t0
+                           (with_pulls prs)
                       |> Infra_store.apply_repo_activity ~repo_id:repo.id
-                           ~observed_at:t0 act
-                      |> Infra_store.apply_repository_pulls ~observed_at:t0
-                           (mk_pulls_snap prs);
+                           ~observed_at:t0 act;
                   }
                 in
                 let m_end, _ =

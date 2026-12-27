@@ -11,19 +11,34 @@ import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { graphql, useFragment } from 'react-relay'
 import { createTwoFilesPatch } from 'diff'
+import type { ReposDetail_repository$key } from '../../__generated__/ReposDetail_repository.graphql'
+import type { ReposPulls_reading$key } from '../../__generated__/ReposPulls_reading.graphql'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { resourceCache, type Observed } from '../../core'
+import { resourceCache } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
 import { RepoStateWord } from './repos-list'
 import type { RepoGitState } from './repos-git-model'
 import { formatCount, groupWritesByFile, type Fact } from './repos-model'
-import { PullFilterChips, PullsSection } from './repos-pulls'
-import type { PullFilter, PullsSnapshot } from './repos-pulls-model'
-import { activityKey, gitKey, loadActivity, loadGit, loadPulls, useRefetchWhenStale } from './repos-reads'
+import { PullsSection } from './repos-pulls'
+import { activityKey, gitKey, loadActivity, loadGit, useRefetchWhenStale } from './repos-reads'
 import { Ago, Chip, SummaryRow } from './repos-sections'
 import { DiffLines, KeeperFilesSection } from './repos-writes'
-import type { InfraRepository, RepoActivityChange, RepoActivityData, WorkspaceViewProps } from './types'
+import type { RepoActivityChange, RepoActivityData, WorkspaceViewProps } from './types'
+
+const repositoryFragment = graphql`
+  fragment ReposDetail_repository on Repository {
+    repositoryId
+    name
+    resolvedLocalPath
+    status
+    errorMessage
+    updatedAt
+    slug
+    ...ReposPulls_repository
+  }
+`
 
 const INSPECT_DIFF_MAX_LINES = 500
 const HEAD_HEIGHT_VAR = '--rp-head-h'
@@ -96,8 +111,8 @@ function ClonePathButton(props: {
 }
 
 export function RepoDetail(props: {
-  readonly repo: InfraRepository
-  readonly pulls: Observed<PullsSnapshot>
+  readonly repo: ReposDetail_repository$key
+  readonly reading: ReposPulls_reading$key
   /** Whether this session may sync the repository and read the Keeper write
    *  record. Without it the record is not requested. */
   readonly canAdmin: boolean
@@ -108,10 +123,11 @@ export function RepoDetail(props: {
   readonly onRemove: () => void
   readonly onInspect: WorkspaceViewProps['onInspect']
 }) {
-  const { repo, pulls: pullsObs, unfinishedSync } = props
-  const gitObs = resourceCache.observe<RepoGitState>(gitKey(repo.id)).value
-  const activityObs = resourceCache.observe<RepoActivityData>(activityKey(repo.id)).value
-  const [pullFilter, setPullFilter] = useState<PullFilter>('all')
+  const { unfinishedSync } = props
+  const repo = useFragment(repositoryFragment, props.repo)
+  const repoId = repo.repositoryId
+  const gitObs = resourceCache.observe<RepoGitState>(gitKey(repoId)).value
+  const activityObs = resourceCache.observe<RepoActivityData>(activityKey(repoId)).value
   const [confirmRemove, setConfirmRemove] = useState(false)
   const removeBtnRef = useRef<HTMLButtonElement>(null)
   const confirmWrapRef = useRef<HTMLSpanElement>(null)
@@ -135,24 +151,23 @@ export function RepoDetail(props: {
 
   // `loadActivity` sends nothing for a session that may not read the record.
   useEffect(() => {
-    void loadGit(repo.id, 'mount')
-    void loadActivity(repo.id, 'mount')
+    void loadGit(repoId, 'mount')
+    void loadActivity(repoId, 'mount')
   }, [props.canAdmin])
 
   // A sync or a finished clone rewrites the row; what was read about the clone
   // before that is out of date, including a "no clone yet" answer.
-  const rowStamp = `${repo.status.kind}:${repo.updated_at}`
+  const rowStamp = `${repo.status}:${repo.updatedAt}`
   const readAtStamp = useRef(rowStamp)
   useEffect(() => {
     if (readAtStamp.current === rowStamp) return
     readAtStamp.current = rowStamp
-    void loadGit(repo.id, 'manual')
-    void loadActivity(repo.id, 'manual')
-    void loadPulls('manual')
+    void loadGit(repoId, 'manual')
+    void loadActivity(repoId, 'manual')
   }, [rowStamp])
 
-  useRefetchWhenStale(gitObs, () => void loadGit(repo.id, 'mount'))
-  useRefetchWhenStale(activityObs, () => void loadActivity(repo.id, 'mount'))
+  useRefetchWhenStale(gitObs, () => void loadGit(repoId, 'mount'))
+  useRefetchWhenStale(activityObs, () => void loadActivity(repoId, 'mount'))
 
   const files = useMemo(
     () => (activityObs.kind === 'value'
@@ -181,11 +196,6 @@ export function RepoDetail(props: {
     })
   }
 
-  const entry = pullsObs.kind === 'value' ? pullsObs.data.byRepo.get(repo.id) : undefined
-  const openPulls = entry?.pulls.kind === 'read' ? entry.pulls.pulls : []
-  const pullsObservedAt = entry && (entry.pulls.kind === 'read' || entry.pulls.kind === 'failed')
-    ? entry.pulls.observedAt
-    : null
   const writeCount = activityObs.kind === 'value' ? activityObs.data.changes.length : 0
 
   return html`
@@ -194,14 +204,14 @@ export function RepoDetail(props: {
         <div className="rp-head-main">
           <div className="rp-head-title">
             <h2>${repo.name}</h2>
-            ${repo.status.kind !== 'active' && html`<${RepoStateWord} repo=${repo} />`}
+            ${repo.status !== 'ACTIVE' && html`<${RepoStateWord} status=${repo.status} />`}
           </div>
           <div className="rp-head-sub">
-            ${entry?.slug && html`
-              <a className="rp-link" href=${`https://github.com/${entry.slug}`} target="_blank" rel="noreferrer">${entry.slug}</a>
+            ${repo.slug && html`
+              <a className="rp-link" href=${`https://github.com/${repo.slug}`} target="_blank" rel="noreferrer">${repo.slug}</a>
             `}
-            ${repo.local_path !== null && html`
-              <${ClonePathButton} repoName=${repo.name} path=${repo.local_path} onInspect=${props.onInspect} />
+            ${repo.resolvedLocalPath !== '' && html`
+              <${ClonePathButton} repoName=${repo.name} path=${repo.resolvedLocalPath} onInspect=${props.onInspect} />
             `}
           </div>
         </div>
@@ -251,10 +261,10 @@ export function RepoDetail(props: {
       </div>
 
       <div className="rp-body">
-        ${repo.status.kind === 'error' && html`
+        ${repo.status === 'ERROR' && html`
           <div className="rp-notice" data-tone="bad" role="alert">
-            ${repo.status.message !== null
-              ? `오류: ${repo.status.message}`
+            ${repo.errorMessage
+              ? `오류: ${repo.errorMessage}`
               : '마지막 동기화가 실패했습니다. 서버가 이유를 남기지 않았습니다.'}
           </div>
         `}
@@ -269,25 +279,11 @@ export function RepoDetail(props: {
           git=${gitObs}
           activity=${props.canAdmin ? activityObs : null}
           fileCount=${files.length}
-          onRetryGit=${() => void loadGit(repo.id, 'manual')}
-          onRetryActivity=${() => void loadActivity(repo.id, 'manual')}
+          onRetryGit=${() => void loadGit(repoId, 'manual')}
+          onRetryActivity=${() => void loadActivity(repoId, 'manual')}
         />
 
-        <section className="rp-section" aria-label="열린 GitHub PR">
-          <div className="rp-section-h">
-            <div className="rp-section-title">
-              <h3>열린 PR${entry?.pulls.kind === 'read' ? ` ${formatCount(openPulls.length)}` : ''}</h3>
-              <${PullFilterChips} pulls=${openPulls} filter=${pullFilter} onFilter=${setPullFilter} />
-            </div>
-            ${pullsObservedAt !== null && html`<${Ago} atSec=${pullsObservedAt} what="GitHub 확인" />`}
-          </div>
-          <${PullsSection}
-            snapshot=${pullsObs}
-            entry=${entry}
-            filter=${pullFilter}
-            onRetry=${() => void loadPulls('manual')}
-          />
-        </section>
+        <${PullsSection} repo=${repo} reading=${props.reading} />
 
         <section className="rp-section" aria-label="Keeper가 쓴 파일">
           <div className="rp-section-h">
@@ -303,7 +299,7 @@ export function RepoDetail(props: {
                   files=${files}
                   patchOf=${buildUnifiedChangeDiff}
                   onInspect=${handleInspectDiff}
-                  onRetry=${() => void loadActivity(repo.id, 'manual')}
+                  onRetry=${() => void loadActivity(repoId, 'manual')}
                 />
               `
             : html`

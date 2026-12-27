@@ -2649,6 +2649,9 @@ let test_repositories_roundtrip () =
         })
       statuses
   in
+  let not_read_yet =
+    `Assoc [ ("__typename", `String "PullsNotRead"); ("notRead", `Bool true) ]
+  in
   (* What the server lists for a row of the store file that it could not read. *)
   let unread =
     `Assoc
@@ -2656,13 +2659,13 @@ let test_repositories_roundtrip () =
         ("repositoryId", `String "half-written");
         ("name", `String "half-written");
         ("url", `String "");
-        ("codebase", `Null);
         ("resolvedLocalPath", `String "");
         ("defaultBranch", `Null);
         ("status", `String "ERROR");
         ("errorMessage", `String "the row is not read");
         ("keepers", `List []);
         ("autoSync", `Bool false);
+        ("pulls", not_read_yet);
       ]
   in
   let body =
@@ -2671,6 +2674,17 @@ let test_repositories_roundtrip () =
         ( "data",
           `Assoc
             [
+              ( "repositoryPulls",
+                `Assoc
+                  [
+                    ( "reader",
+                      `Assoc
+                        [
+                          ("__typename", `String "PullsReaderNotDeclared");
+                          ("notDeclared", `Bool true);
+                        ] );
+                    ("repositoriesError", `Null);
+                  ] );
               ( "repositories",
                 `List
                   (List.map
@@ -2680,7 +2694,6 @@ let test_repositories_roundtrip () =
                            ("repositoryId", `String r.id);
                            ("name", `String r.name);
                            ("url", `String (r.url :> string));
-                           ("codebase", `Null);
                            ( "resolvedLocalPath",
                              `String (Repo_store.local_path ~base_path r) );
                            ( "defaultBranch",
@@ -2701,6 +2714,7 @@ let test_repositories_roundtrip () =
                            ( "keepers",
                              `List (List.map (fun k -> `String k) r.keepers) );
                            ("autoSync", `Bool r.auto_sync);
+                           ("pulls", not_read_yet);
                          ])
                      repos
                    @ [ unread ]) );
@@ -2719,14 +2733,16 @@ let test_repositories_roundtrip () =
         @ [ "error: the row is not read" ])
         (List.map
            (fun (r : Wire_infra.repository) -> repo_status_label r.status)
-           decoded);
+           decoded.repositories);
       Alcotest.(check (list (option string)))
         "a default branch that is not known is none"
         (List.map
            (fun (r : Repo_manager_types.repository) -> (r.default_branch :> string option))
            repos
         @ [ None ])
-        (List.map (fun (r : Wire_infra.repository) -> r.default_branch) decoded);
+        (List.map
+           (fun (r : Wire_infra.repository) -> r.default_branch)
+           decoded.repositories);
       Alcotest.(check (list string))
         "the link path is the absolute one the server resolved"
         (List.init (List.length repos)
@@ -2734,7 +2750,7 @@ let test_repositories_roundtrip () =
         @ [ "" ])
         (List.map
            (fun (r : Wire_infra.repository) -> r.resolved_local_path)
-           decoded)
+           decoded.repositories)
 
 (* GET /api/v1/ide/repository-activity. Each row is encoded by the
    projection's own [to_json], and edit and insert evidence comes from the

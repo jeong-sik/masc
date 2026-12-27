@@ -543,8 +543,6 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read (Wire_infra.decode_keeper_sandbox_read ~observed_at) in
       reply (Reply_keeper_sandbox { keeper; result })
   | Get_repositories -> reply (Reply_repositories (read Wire_infra.decode_repositories))
-  | Get_repository_pulls ->
-      reply (Reply_repository_pulls (read Wire_infra.decode_repository_pulls))
   | Get_repository_detail { repo_id } ->
       let result = read (Wire_infra.decode_repository_observation ~repo_id) in
       reply (Reply_repository_detail { repo_id; result })

@@ -6736,7 +6736,6 @@ enum PullMergeable {
 }
 
 type PullRequest {
-  repoSlug: String!
   number: Int!
   draft: Boolean!
   checks: PullCheckState!
@@ -6996,28 +6995,21 @@ type Repository implements Node {
   repositoryId: String!
   name: String!
   url: String!
-  codebase: String
   resolvedLocalPath: String!
   defaultBranch: String
   status: RepositoryStatus!
   errorMessage: String
   keepers: [String!]!
   autoSync: Boolean!
-  syncInterval: Int!
-  updatedAt: Float!
+  updatedAt: Float
+  slug: String
+  pulls: RepositoryPullsState!
 }
 
 type RepositoryPulls {
   reader: PullsReader!
   repositoriesError: String
-  repositories: [RepositoryPullsEntry!]!
   keepers: PullsKeepers!
-}
-
-type RepositoryPullsEntry {
-  repositoryId: String!
-  slug: String
-  pulls: RepositoryPullsState!
 }
 
 union RepositoryPullsState = PullsFailed | PullsNotGithub | PullsNotRead | PullsRead

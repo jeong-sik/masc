@@ -4,48 +4,90 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, type Observed } from '../../core'
+import { graphql, useFragment } from 'react-relay'
+import type { ReposList_reading$key } from '../../__generated__/ReposList_reading.graphql'
+import type {
+  ReposList_repositories$data,
+  ReposList_repositories$key,
+  RepositoryStatus,
+} from '../../__generated__/ReposList_repositories.graphql'
+import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { decodeRepositoryRegistration, type RegisteredRepository } from '../../api/repositories'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import {
-  REPO_STATUS_RANK,
   formatCount,
   lastSyncFact,
+  repoStatusFact,
   repoStatusKey,
-  repoStatusLabel,
   type RepoSyncClock,
 } from './repos-model'
-import type { PullsSnapshot } from './repos-pulls-model'
 import { PullAttention } from './repos-pulls'
 import { canAdminRepos } from './repos-reads'
 import { Chip, StateWord, useNowSec } from './repos-sections'
 import { findSameValueColumns } from './same-value-columns'
-import type { InfraRepository } from './types'
+
+const repositoriesFragment = graphql`
+  fragment ReposList_repositories on Repository @relay(plural: true) {
+    repositoryId
+    name
+    status
+    autoSync
+    updatedAt
+    pulls {
+      __typename
+      ... on PullsNotRead {
+        __typename
+      }
+      ... on PullsNotGithub {
+        __typename
+      }
+      ... on PullsRead {
+        undecodable
+        pulls {
+          draft
+          checks
+          review
+          mergeable
+          headReview
+          headApproved
+        }
+      }
+    }
+  }
+`
+
+const readingFragment = graphql`
+  fragment ReposList_reading on RepositoryPulls {
+    repositoriesError
+  }
+`
+
+type RepoRow = ReposList_repositories$data[number]
 
 const TABLE_SCROLL_AFTER = 8
 const TABLE_SCROLL_HEIGHT = 340
 const STATUS_COLUMN = 'status'
 
-export function RepoStateWord(props: { readonly repo: RepoSyncClock }) {
-  return html`<${StateWord} fact=${repoStatusLabel(props.repo.status)} />`
+export function RepoStateWord(props: { readonly status: RepositoryStatus }) {
+  return html`<${StateWord} fact=${repoStatusFact(props.status)} />`
 }
 
 /** The status cell of a repository row. `repoStatusKey` names what it draws. */
 function RepoStatusCell(props: { readonly repo: RepoSyncClock }) {
   return html`
     <span className="rp-chips">
-      <${RepoStateWord} repo=${props.repo} />
-      ${props.repo.auto_sync === false && html`<${Chip}>자동 동기화 꺼짐<//>`}
+      <${RepoStateWord} status=${props.repo.status} />
+      ${!props.repo.autoSync && html`<${Chip}>자동 동기화 꺼짐<//>`}
     </span>
   `
 }
 
 function LastSync(props: { readonly repo: RepoSyncClock }) {
   const fact = lastSyncFact(props.repo, useNowSec())
-  const at = props.repo.updated_at
+  const at = props.repo.updatedAt
   return html`
-    <span className="rp-toned rp-nowrap" data-tone=${fact.tone} title=${at !== null ? formatTimestampKo(at) : undefined}>
+    <span className="rp-toned rp-nowrap" data-tone=${fact.tone} title=${at != null ? formatTimestampKo(at) : undefined}>
       ${fact.text}
     </span>
   `
@@ -55,33 +97,31 @@ function LastSync(props: { readonly repo: RepoSyncClock }) {
  *  known sorts below one that has none. */
 const COUNT_NOT_KNOWN = -1
 
-function openPullCount(pulls: Observed<PullsSnapshot>, repoId: string): number {
-  if (pulls.kind !== 'value') return COUNT_NOT_KNOWN
-  const entry = pulls.data.byRepo.get(repoId)
-  return entry?.pulls.kind === 'read' ? entry.pulls.pulls.length : COUNT_NOT_KNOWN
+function openPullCount(pulls: RepoRow['pulls']): number {
+  return pulls.__typename === 'PullsRead' ? pulls.pulls.length : COUNT_NOT_KNOWN
 }
 
-function RepoPullsCell(props: { readonly pulls: Observed<PullsSnapshot>; readonly repoId: string }) {
+function RepoPullsCell(props: { readonly pulls: RepoRow['pulls']; readonly listFailed: boolean }) {
   const { pulls } = props
-  if (pulls.kind === 'loading') return html`<span className="rp-plain">확인 중…</span>`
-  if (pulls.kind === 'failed') return html`<span className="rp-toned" data-tone="bad">조회 실패</span>`
-  if (pulls.kind !== 'value') return html`<span className="rp-plain">미보고</span>`
-  if (pulls.data.repositoriesError !== null) return html`<span className="rp-toned" data-tone="bad">조회 실패</span>`
-  const entry = pulls.data.byRepo.get(props.repoId)
-  if (!entry || entry.pulls.kind === 'not_read') return html`<span className="rp-plain">읽지 않음</span>`
-  if (entry.pulls.kind === 'not_github') return html`<span className="rp-plain">GitHub 아님</span>`
-  if (entry.pulls.kind === 'failed') return html`<${Chip} tone="bad">조회 실패<//>`
-  return html`<${PullAttention} pulls=${entry.pulls.pulls} unreadable=${entry.pulls.unreadable} />`
+  if (props.listFailed) return html`<span className="rp-toned" data-tone="bad">조회 실패</span>`
+  switch (pulls.__typename) {
+    case 'PullsNotRead': return html`<span className="rp-plain">읽지 않음</span>`
+    case 'PullsNotGithub': return html`<span className="rp-plain">GitHub 아님</span>`
+    case 'PullsRead': return html`<${PullAttention} pulls=${pulls.pulls} unreadable=${pulls.undecodable} />`
+    default: return html`<${Chip} tone="bad">조회 실패<//>`
+  }
 }
 
 export function RepoTable(props: {
-  readonly repos: readonly InfraRepository[]
-  readonly pulls: Observed<PullsSnapshot>
+  readonly repos: ReposList_repositories$key
+  readonly reading: ReposList_reading$key
   readonly selectedId: string | null
   readonly onSelect: (repoId: string) => void
 }) {
-  const { pulls, selectedId, onSelect } = props
-  const columns = useMemo<readonly DataTableColumn<InfraRepository>[]>(() => [
+  const { selectedId, onSelect } = props
+  const repos = useFragment(repositoriesFragment, props.repos)
+  const listFailed = useFragment(readingFragment, props.reading).repositoriesError != null
+  const columns = useMemo<readonly DataTableColumn<RepoRow>[]>(() => [
     {
       id: 'name',
       header: '저장소',
@@ -93,10 +133,10 @@ export function RepoTable(props: {
         <button
           type="button"
           className="rp-repo-btn"
-          aria-pressed=${repo.id === selectedId}
+          aria-pressed=${repo.repositoryId === selectedId}
           onClick=${(event: SyntheticEvent) => {
             event.stopPropagation()
-            onSelect(repo.id)
+            onSelect(repo.repositoryId)
           }}
         >
           ${repo.name}
@@ -107,37 +147,37 @@ export function RepoTable(props: {
       id: STATUS_COLUMN,
       header: '상태',
       sortable: true,
-      sortValue: (repo) => REPO_STATUS_RANK[repo.status.kind],
+      sortValue: (repo) => repoStatusFact(repo.status).rank,
       cell: (repo) => html`<${RepoStatusCell} repo=${repo} />`,
     },
     {
       id: 'synced',
       header: '마지막 동기화',
       sortable: true,
-      sortValue: (repo) => repo.updated_at ?? 0,
+      sortValue: (repo) => repo.updatedAt ?? 0,
       cell: (repo) => html`<${LastSync} repo=${repo} />`,
     },
     {
       id: 'pulls',
       header: '열린 PR',
       sortable: true,
-      sortValue: (repo) => openPullCount(pulls, repo.id),
-      cell: (repo) => html`<${RepoPullsCell} pulls=${pulls} repoId=${repo.id} />`,
+      sortValue: (repo) => openPullCount(repo.pulls),
+      cell: (repo) => html`<${RepoPullsCell} pulls=${repo.pulls} listFailed=${listFailed} />`,
     },
-  ], [pulls, selectedId, onSelect])
+  ], [listFailed, selectedId, onSelect])
 
   // A status every row shares is said once above the table instead of in a
   // column. The table stays when the column comes or goes; a sort on the
   // status column goes back to the name order when the column leaves.
-  const [first] = props.repos
-  const statusShared = findSameValueColumns(props.repos, [
+  const [first] = repos
+  const statusShared = findSameValueColumns(repos, [
     { id: STATUS_COLUMN, key: repoStatusKey },
   ]).has(STATUS_COLUMN)
   const shown = useMemo(
     () => (statusShared ? columns.filter((column) => column.id !== STATUS_COLUMN) : columns),
     [columns, statusShared],
   )
-  const count = formatCount(props.repos.length)
+  const count = formatCount(repos.length)
 
   return html`
     ${statusShared && first !== undefined && html`
@@ -146,13 +186,13 @@ export function RepoTable(props: {
       </p>
     `}
     <${DataTable}
-      data=${props.repos}
+      data=${repos}
       columns=${shown}
-      getRowId=${(repo: InfraRepository) => repo.id}
+      getRowId=${(repo: RepoRow) => repo.repositoryId}
       selectedRowId=${selectedId}
-      onRowClick=${(repo: InfraRepository) => onSelect(repo.id)}
+      onRowClick=${(repo: RepoRow) => onSelect(repo.repositoryId)}
       initialSort=${{ id: 'name' }}
-      maxHeight=${props.repos.length > TABLE_SCROLL_AFTER ? TABLE_SCROLL_HEIGHT : undefined}
+      maxHeight=${repos.length > TABLE_SCROLL_AFTER ? TABLE_SCROLL_HEIGHT : undefined}
       caption="등록된 저장소"
       className=${statusShared ? 'rp-repos rp-repos-status-above' : 'rp-repos'}
     />

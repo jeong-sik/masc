@@ -380,7 +380,7 @@ let decode_latest_reviews name node =
      | _ -> Reviews_not_read)
   | _ -> Reviews_not_read
 
-let decode_pull ~repo_slug node =
+let decode_pull node =
   match
     Json_util.assoc_member_opt "number" node, Json_util.assoc_member_opt "isDraft" node
   with
@@ -388,8 +388,7 @@ let decode_pull ~repo_slug node =
     (match decode_checks node, decode_review node, decode_mergeable node, decode_author node with
      | Some checks, Some review, Some mergeable, Some author ->
        Some
-         { repo_slug
-         ; number
+         { number
          ; draft
          ; checks
          ; review
@@ -442,7 +441,7 @@ let failure_of_graphql_errors ~(response : response) errors =
             errors
       }
 
-let decode_page ~repo_slug (response : response) =
+let decode_page (response : response) =
   match Yojson.Safe.from_string response.body with
   | exception Yojson.Json_error message -> Error (Response_unreadable message)
   | json ->
@@ -464,7 +463,7 @@ let decode_page ~repo_slug (response : response) =
              Json_util.assoc_member_opt "pageInfo" connection
            with
            | Some (`List nodes), Some page_info ->
-             let pulls = List.filter_map (decode_pull ~repo_slug) nodes in
+             let pulls = List.filter_map decode_pull nodes in
              let undecodable = List.length nodes - List.length pulls in
              (match
                 Json_util.assoc_member_opt "hasNextPage" page_info,
@@ -517,7 +516,7 @@ let read_repository ~now ~http_post ~token ?(graphql_url = default_graphql_url) 
       (match failure_of_status ~now_s:(now ()) response with
        | Some failure -> failed failure
        | None ->
-         (match decode_page ~repo_slug response with
+         (match decode_page response with
           | Error failure -> failed failure
           | Ok page ->
             let pulls = List.rev_append page.page_pulls pulls in

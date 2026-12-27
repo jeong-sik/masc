@@ -1,8 +1,8 @@
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
-import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, fireEvent, render } from '@testing-library/react'
 import { renderInShell } from '../../test-support/relay-shell'
+import { gqlRepositories, gqlRepository, isRepositoriesRead } from '../../test-support/repositories-graphql'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeViewStreamKey,
@@ -18,6 +18,7 @@ import {
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -36,33 +37,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function isReposGql(url: string): boolean {
-  return graphqlOperation(url) === 'ReposReadsRepositoriesQuery'
-}
-
 function sandboxesGqlResponse(data: Record<string, unknown>, cleanup?: KeeperCleanup): Response {
   return jsonResponse(sandboxesFleetFromLegacy(data, cleanup))
 }
 
-function isPullsGql(url: string): boolean {
-  return graphqlOperation(url) === 'ReposReadsRepositoryPullsQuery'
-}
-
 function gqlReposResponse(repositories: readonly unknown[]): Response {
-  return jsonResponse({ data: { repositories } })
-}
-
-function gqlPullsResponse(repositories: readonly unknown[] = []): Response {
-  return jsonResponse({
-    data: {
-      repositoryPulls: {
-        reader: { __typename: 'PullsReaderReady', ready: true },
-        keepers: { __typename: 'PullsKeepersListed', listed: true },
-        repositoriesError: null,
-        repositories,
-      },
-    },
-  })
+  return jsonResponse(gqlRepositories(repositories))
 }
 
 const TEST_LOG_INSTANCE = 'inst-live-infra.9'
@@ -105,6 +85,7 @@ describe('workspaces/infra', () => {
       return 0
     })
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetShellStateForTests()
@@ -856,19 +837,7 @@ describe('workspaces/infra', () => {
   it('pushes success shell toast on repository sync without inline banner jump', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-masc',
-          name: 'masc',
-          resolvedLocalPath: '/workspace/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
+      if (isRepositoriesRead(url)) return gqlReposResponse([gqlRepository('repo-masc', { name: 'masc' })])
       if (url === '/api/v1/repositories/repo-masc/sync' && init?.method === 'POST') {
         // What the server answers: the row, and what the sync did to the working tree.
         return jsonResponse({ id: 'repo-masc', status: 'active', branches: [], advance: { state: 'already_current' } })
@@ -879,7 +848,7 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const syncBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.trim() === '동기화',
     )
@@ -900,10 +869,10 @@ describe('workspaces/infra', () => {
   it('keeps the open form and what is typed in it when a refresh fails', async () => {
     let fails = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (isReposGql(String(input))) return fails ? jsonResponse({ error: 'server restarting' }, 503) : gqlReposResponse([])
-      return isPullsGql(String(input)) ? gqlPullsResponse() : jsonResponse({})
+      if (!isRepositoriesRead(input)) return jsonResponse({})
+      return fails ? jsonResponse({ error: 'server restarting' }, 503) : gqlReposResponse([])
     }) as typeof fetch
-    const view = render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    const view = renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const nameBox = () => container.querySelector<HTMLInputElement>('.rp-form input')
     await vi.waitFor(() => expect(nameBox()).not.toBeNull())
     fireEvent.input(nameBox()!, { target: { value: 'draft-name' } })
@@ -915,7 +884,7 @@ describe('workspaces/infra', () => {
 
   it('reports repository access failure instead of an empty registration list', async () => {
     globalThis.fetch = withWorkspaceRead(authSession.peek(), async () => jsonResponse({ error: 'repository access denied' }, 403))
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패: repository access denied')
     })
@@ -927,19 +896,7 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-masc',
-          name: 'masc',
-          resolvedLocalPath: '/workspace/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
+      if (isRepositoriesRead(url)) return gqlReposResponse([gqlRepository('repo-masc', { name: 'masc' })])
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({
           ok: true,
@@ -977,7 +934,7 @@ describe('workspaces/infra', () => {
     }) as typeof fetch
 
     const inspected: WorkspaceInspectPayload[] = []
-    render(
+    renderInShell(
       html`<${ReposTab} title="Git 저장소" onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
       { container },
     )
@@ -1432,19 +1389,7 @@ describe('workspaces/infra', () => {
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-masc',
-          name: 'masc',
-          resolvedLocalPath: '/workspace/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
+      if (isRepositoriesRead(url)) return gqlReposResponse([gqlRepository('repo-masc', { name: 'masc' })])
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({ ok: true, data: { repo_id: 'repo-masc', changes: {} } })
       }
@@ -1465,7 +1410,7 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Keeper가 쓴 파일 조회 실패')
       expect(container.textContent).toContain('changes')
@@ -1499,27 +1444,6 @@ describe('workspaces/infra', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('microvmGuests[0]')
     })
-
-    // Reject malformed null or missing-id/name rows in Query.repositories instead of silently filtering to 0
-    for (const badRepos of [
-      [null],
-      [{ repositoryId: 'repo-only-id', name: null }],
-    ]) {
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (isReposGql(url)) return gqlReposResponse(badRepos)
-        if (isPullsGql(url)) return gqlPullsResponse()
-        return jsonResponse({})
-      }) as typeof fetch
-      render(null, { container })
-      resourceCache.clearAll()
-      render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
-      await vi.waitFor(() => {
-        const alert = container.querySelector('[role="alert"]')
-        expect(alert?.textContent).toContain('저장소 목록 조회 실패')
-        expect(alert?.textContent).toContain('repositories[0]')
-      })
-    }
   })
 
   it('denies Repos for players and gates CanAdmin Repos activity, Logs, and Sandboxes for workers', async () => {
@@ -1527,25 +1451,13 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-1',
-          name: 'masc',
-          resolvedLocalPath: '/ws/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
+      if (isRepositoriesRead(url)) return gqlReposResponse([gqlRepository('repo-1', { name: 'masc' })])
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
     // 1. Player on Repos: denied (0x fetches)
     authSession.value = makePlayerSession()
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="infra-repos-mode-notice"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
@@ -1561,23 +1473,13 @@ describe('workspaces/infra', () => {
     })
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls).toContain('/api/v1/git/status?repo_id=repo-1')
       expect(container.querySelector('[data-testid="infra-repo-activity-admin-locked"]')).not.toBeNull()
     })
-    const normalizedUrls = [...new Set(seenUrls.map((u) =>
-      isReposGql(u)
-        ? 'GraphQL:ReposReadsRepositoriesQuery'
-        : isPullsGql(u)
-          ? 'GraphQL:ReposReadsRepositoryPullsQuery'
-          : u,
-    ))].sort()
-    expect(normalizedUrls).toEqual([
-      '/api/v1/git/status?repo_id=repo-1',
-      'GraphQL:ReposReadsRepositoriesQuery',
-      'GraphQL:ReposReadsRepositoryPullsQuery',
-    ])
+    const asked = [...new Set(seenUrls.map((url) => (isRepositoriesRead(url) ? 'the repositories' : url)))].sort()
+    expect(asked).toEqual(['/api/v1/git/status?repo_id=repo-1', 'the repositories'])
     const actionBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
     expect(actionBtns.some((t) => t.includes('저장소 추가') || t === '동기화')).toBe(false)
 
@@ -1635,19 +1537,7 @@ describe('workspaces/infra', () => {
 
   it('renders SSH endpoint note on pool rows and supports Repos workspace scan and unregister', async () => {
     const calls: string[] = []
-    let repos = [{
-      id: 'repo-1',
-      name: 'masc',
-      url: 'https://example.invalid/masc.git',
-      codebase: 'masc',
-      local_path: '/srv/masc',
-      default_branch: 'main',
-      status: 'active',
-      auto_sync: false,
-      sync_interval: 300,
-      created_at: 1700000000,
-      updated_at: 1700000000,
-    }]
+    let repos = [gqlRepository('repo-1', { name: 'masc' })]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -1684,19 +1574,7 @@ describe('workspaces/infra', () => {
         repos = []
         return jsonResponse({ id: 'repo-1', removed: true })
       }
-      if (isReposGql(url)) {
-        return gqlReposResponse(repos.map((r) => ({
-          repositoryId: r.id,
-          name: r.name,
-          resolvedLocalPath: r.local_path,
-          status: r.status.toUpperCase(),
-          errorMessage: null,
-          autoSync: r.auto_sync,
-          syncInterval: r.sync_interval,
-          updatedAt: r.updated_at,
-        })))
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
+      if (isRepositoriesRead(url)) return gqlReposResponse(repos)
       if (url.includes('/api/v1/repositories/repo-1/')) return jsonResponse({ state: 'unavailable', error: 'none', changes: [] })
       return jsonResponse({})
     }) as typeof fetch
@@ -1711,7 +1589,7 @@ describe('workspaces/infra', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const scanBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
         .find((b) => b.textContent?.includes('찾아 등록'))

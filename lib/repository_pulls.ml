@@ -46,8 +46,7 @@ type latest_reviews =
       }
 
 type pull_request =
-  { repo_slug : string
-  ; number : int
+  { number : int
   ; draft : bool
   ; checks : check_state
   ; review : review_state

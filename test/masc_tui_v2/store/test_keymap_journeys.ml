@@ -1192,19 +1192,21 @@ let test_journeys_tab_multipane_dives_safety () =
     {
       id = "repo-empty";
       name = "masc-empty";
-      codebase = None;
       url = "https://example.invalid/masc-empty";
       resolved_local_path = "/workspace/masc-empty";
       default_branch = Some "main";
       auto_sync = false;
       status = Wire_infra.Repo_active;
       keepers = [];
+      pulls = Pulls_not_read;
     }
+  in
+  let listed repositories : Wire_infra.repository_list =
+    { repositories; reader_problem = None; repositories_error = None }
   in
   let m_ir0 =
     let repos_with_empty =
-      (match Observed.to_option base.infra.repositories with Some rs -> rs | None -> [])
-      @ [ repo_no_keeper ]
+      Infra_store.filtered_repositories base.infra @ [ repo_no_keeper ]
     in
     {
       base with
@@ -1212,7 +1214,7 @@ let test_journeys_tab_multipane_dives_safety () =
       infra =
         base.infra
         |> Infra_store.set_tab Nav.Infra_repos_changes
-        |> Infra_store.apply_repositories ~observed_at:t0 repos_with_empty;
+        |> Infra_store.apply_repositories ~observed_at:t0 (listed repos_with_empty);
     }
   in
   let m_ir1, cmds_ir1 = step m_ir0 (mk_key Keymap.Input.Down) in
@@ -1278,7 +1280,8 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_ir_empty);
   let opens_or_says url =
     let infra =
-      Infra_store.apply_repositories ~observed_at:t0 [ { repo_no_keeper with url } ]
+      Infra_store.apply_repositories ~observed_at:t0
+        (listed [ { repo_no_keeper with url } ])
         m_ir0.infra
     in
     let m, cmds = step { m_ir0 with infra } (char_key "o") in

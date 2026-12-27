@@ -501,32 +501,33 @@ let test_a_rejected_skill_says_why () =
      |> member "data" |> member "skills" |> member "rejections"
      |> Yojson.Safe.to_string)
 
+let registered_repository id : Repo_manager_types.repository =
+  {
+    id;
+    name = "MASC";
+    url =
+      ok_or_fail "address"
+        (Repo_manager_types.Git_url.of_string "https://github.com/example/masc");
+    local_path = "repos/masc";
+    aliases = [];
+    default_branch = None;
+    keepers = [ "alpha" ];
+    status = Repo_manager_types.Active;
+    auto_sync = true;
+    sync_interval =
+      ok_or_fail "interval" (Repo_manager_types.Sync_interval.of_int 420);
+    created_at = 1790000000L;
+    updated_at = 1790000123L;
+  }
+
 let test_repositories_and_repository_pulls_fields () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
-  let repo : Repo_manager_types.repository =
-    {
-      id = "repo-b1b";
-      name = "MASC";
-      url =
-        ok_or_fail "address"
-          (Repo_manager_types.Git_url.of_string "https://github.com/example/masc");
-      local_path = "repos/masc";
-      aliases = [];
-      default_branch = None;
-      keepers = [ "alpha" ];
-      status = Repo_manager_types.Active;
-      auto_sync = true;
-      sync_interval =
-        ok_or_fail "interval" (Repo_manager_types.Sync_interval.of_int 420);
-      created_at = 1790000000L;
-      updated_at = 1790000123L;
-    }
-  in
+  let repo = registered_repository "repo-b1b" in
   ok_or_fail "save repository" (Repo_store.save_all ~base_path [ repo ]);
   let repos_resp =
     exec_ok ~config
-      "{ repositories { id repositoryId name syncInterval updatedAt } }"
+      "{ repositories { id repositoryId name updatedAt } }"
   in
   Alcotest.(check int) "repositories has no errors" 0
     (match repos_resp |> member "errors" with
@@ -541,15 +542,13 @@ let test_repositories_and_repository_pulls_fields () =
     exec_ok ~config
       ~variables_json:(`Assoc [ ("id", `String node_id) ])
       "query Q($id: ID!) { node(id: $id) { ... on Repository { id repositoryId \
-       name syncInterval updatedAt } } }"
+       name updatedAt } } }"
   in
   Alcotest.(check string) "node gives the listed row"
     (Yojson.Safe.to_string row)
     (read_node () |> member "data" |> member "node" |> Yojson.Safe.to_string);
   Alcotest.(check string) "repo repositoryId" "repo-b1b"
     (row |> member "repositoryId" |> to_string);
-  Alcotest.(check int) "repo syncInterval" 420
-    (row |> member "syncInterval" |> to_int);
   Alcotest.(check (float 0.0)) "repo updatedAt" 1790000123.0
     (row |> member "updatedAt" |> to_float);
   let error_messages json =
@@ -571,7 +570,8 @@ let test_repositories_and_repository_pulls_fields () =
     (In_channel.with_open_bin catalog_path In_channel.input_all
      ^ "\n[repository.half-written]\ndefault_branch = \"\"\n");
   let listed =
-    exec_ok ~config "{ repositories { repositoryId status errorMessage } }"
+    exec_ok ~config
+      "{ repositories { repositoryId status errorMessage updatedAt } }"
     |> member "data" |> member "repositories" |> to_list
   in
   Alcotest.(check (list (pair string string)))
@@ -590,6 +590,9 @@ let test_repositories_and_repository_pulls_fields () =
              String_util.contains_substring reason "repository.half-written."
          | None -> false)
        listed);
+  Alcotest.(check (list (option (float 0.0)))) "and it has no time to tell"
+    [ Some 1790000123.0; None ]
+    (List.map (fun row -> row |> member "updatedAt" |> to_float_option) listed);
   let prev = Masc.Repository_pulls.current () in
   Fun.protect
     ~finally:(fun () -> Masc.Repository_pulls.publish prev)
@@ -630,16 +633,17 @@ let test_repositories_and_repository_pulls_fields () =
       Alcotest.(check string) "list_failed reason" "permission denied"
         (failed |> member "reason" |> to_string))
 
-(* The rows of [Query.repositoryPulls]. An author is a Keeper only while the
+(* The pull requests of a repository. An author is a Keeper only while the
    Keeper list is read and the names are equal, and a pull request whose reviews
    were not read does not answer that nobody reviewed it. *)
 let test_repository_pulls_rows () =
   let module Pulls = Masc.Repository_pulls in
   let open Yojson.Safe.Util in
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
+  let repo = registered_repository "masc" in
+  ok_or_fail "save repository" (Repo_store.save_all ~base_path [ repo ]);
   let pull ~number ~author ~mergeable ~reviews : Pulls.pull_request =
-    { repo_slug = "example/masc"
-    ; number
+    { number
     ; draft = false
     ; checks = Pulls.Checks_passing
     ; review = Pulls.Review_waiting
@@ -669,13 +673,13 @@ let test_repository_pulls_rows () =
         ~reviews:Pulls.Reviews_not_read
     ]
   in
-  let rows keepers =
+  let read_from url keepers =
     Pulls.publish
       { Pulls.initial with
         keepers
       ; repositories =
           [ { Pulls.repository_id = "masc"
-            ; url = "https://github.com/example/masc.git"
+            ; url
             ; slug = Some "example/masc"
             ; pulls =
                 Pulls.Pulls_read { observed_at = 1.; pulls; undecodable = 0 }
@@ -683,10 +687,13 @@ let test_repository_pulls_rows () =
           ]
       };
     exec_ok ~config
-      "{ repositoryPulls { repositories { pulls { ... on PullsRead { pulls { \
-       number keeper mergeable headReview headApproved } } } } } }"
-    |> member "data" |> member "repositoryPulls" |> member "repositories"
-    |> index 0 |> member "pulls" |> member "pulls" |> to_list
+      "{ repositories { slug pulls { __typename ... on PullsRead { pulls { \
+       number keeper mergeable headReview headApproved } } } } }"
+    |> member "data" |> member "repositories" |> index 0
+  in
+  let rows keepers =
+    read_from (repo.url :> string) keepers
+    |> member "pulls" |> member "pulls" |> to_list
   in
   let keeper row = row |> member "keeper" |> to_string_option in
   let text field row = row |> member field |> to_string in
@@ -716,7 +723,15 @@ let test_repository_pulls_rows () =
       Alcotest.(check (list (option string)))
         "no author is a Keeper while the Keeper list is unread"
         [ None; None; None; None ]
-        (List.map keeper (rows (Pulls.Keepers_list_failed "permission denied"))))
+        (List.map keeper (rows (Pulls.Keepers_list_failed "permission denied")));
+      let moved =
+        read_from "https://github.com/example/before" (Pulls.Keepers_listed [])
+      in
+      Alcotest.(check (pair string (option string)))
+        "what was read at the address before is not this repository's"
+        ("PullsNotRead", None)
+        ( moved |> member "pulls" |> member "__typename" |> to_string
+        , moved |> member "slug" |> to_string_option ))
 
 let test_cross_entity_edges_and_per_request_memoization () =
   with_workspace @@ fun ~base_path ~config ->
@@ -1660,9 +1675,9 @@ let suites =
             `Quick test_an_unreadable_world_memory_is_an_error
       ] )
   ; ( "repositories"
-    , [ test_case "exposes syncInterval, updatedAt and RepositoryPulls.keepers union"
+    , [ test_case "exposes updatedAt and RepositoryPulls.keepers union"
             `Quick test_repositories_and_repository_pulls_fields
-      ; test_case "repositoryPulls rows join Keepers and reviews" `Quick
+      ; test_case "a repository gives its pull requests with Keepers and reviews" `Quick
             test_repository_pulls_rows
       ] )
   ; ( "skills"

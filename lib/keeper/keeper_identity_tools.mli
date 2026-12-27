@@ -725,6 +725,10 @@ val renew_if_needed :
     nothing. A provider that rotates its refresh token has the new one
     written down; one that does not keeps what is on disk.
 
+    A login without a refresh token cannot be renewed. Its token is the answer
+    until the stored expiry; from that moment on the login is noted as ended
+    and the answer is an error.
+
     A login that was renewed after [attachment] was captured, by this Keeper or
     by one that shares it, is not a failure: the answer holds the new token and
     the attachment it belongs to. One renewal of a login is asked for at a

@@ -17,6 +17,8 @@ val refresh_token :
   provider:Keeper_oauth_provider.t ->
   Keeper_oauth_pending.attachment ->
   (string option, string) result
+(** [Ok None] when the login has nothing to renew it with: the service gave no
+    refresh token, or its file is empty. *)
 
 val client :
   provider:Keeper_oauth_provider.t ->

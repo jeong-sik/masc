@@ -1593,8 +1593,7 @@ let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provi
     | Error message -> Error (Renew_permanent message)
     | Ok None ->
       Error (login_ended "this login has no refresh token; attach it to the provider again")
-    | Ok (Some value) when String.trim value <> "" -> Ok (String.trim value)
-    | Ok (Some _) -> Error (login_ended "this login's refresh token file is empty")
+    | Ok (Some refresh_token) -> Ok refresh_token
   in
   let* discovered =
     match discover ~mcp_url:provider.Provider.mcp_url with
@@ -1678,9 +1677,10 @@ let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provi
 ;;
 
 (* Renew now, whatever the stored expiry says. Two callers: [renew_if_needed]
-   when the declared window has opened, and the reactive path in [run_call]
-   when the endpoint answered 401 -- the only renewal a provider that issued
-   no expiry ever gets.
+   when the declared window has opened, or when the token of a login without a
+   refresh token has ended, and the reactive path in [run_call] when the
+   endpoint answered 401 -- the only renewal a provider that issued no expiry
+   ever gets.
 
    One request for a login at a time, whichever Keeper asks: a rotating
    refresh token works once. The others wait for that answer, and each takes
@@ -1765,8 +1765,13 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
        if not (Keeper_oauth_flow.needs_renewal ~provider ~expires_at ~now)
        then Ok held
        else
-         force_refresh ~attachment:held.attachment ~token_post ~discover ~base_path ~keeper_name
-           ~provider ~now ())
+         (match Keeper_login_files.refresh_token ~provider held.attachment with
+          (* The window is there to renew in. A login with nothing to renew it
+             lasts until its token ends, and is ended by the call after that. *)
+          | Ok None when now < expires_at -> Ok held
+          | Ok (None | Some _) | Error _ ->
+            force_refresh ~attachment:held.attachment ~token_post ~discover ~base_path ~keeper_name
+              ~provider ~now ()))
 ;;
 
 (* The operator can answer only for an attachment this host can still

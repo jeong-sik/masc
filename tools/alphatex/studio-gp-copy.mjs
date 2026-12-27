@@ -50,6 +50,7 @@ export async function editableGuitarPro({ info, original, midi, sheet, parts }, 
   const attacks = new Map()
   const { score } = await playImportedScore(info.sourceName, original, {
     firstBar: info.firstBar,
+    gpEncoding: info.gpEncoding,
     onTabAttack(note, position) { attacks.set(attack(note), position) },
   })
   // Guitar Pro groups the channels of a staff. The MIDI editor addresses

@@ -1,11 +1,10 @@
 (** microVM argv for the [Micro_vm] sandbox profile.
 
-    Command construction only: nothing here starts a VM. Dispatch does --
-    [Keeper_turn_sandbox_runtime] boots and adopts the guest, and the remote
-    lane ([Keeper_sandbox_remote]) drives its shim over the guest's exec.
-    The guest's working tree is on a Keeper-named volume; that
-    name does not establish exclusive workspace ownership. The host
-    playground is never mounted into it.
+    [Keeper_turn_sandbox_runtime] boots and adopts the guest. Container
+    builders require [Keeper_microvm_backend.container]. Their work volume
+    name alone may be shared across workspaces. Firecracker uses a separate
+    work disk per workspace and Keeper and carries requests over vsock.
+    The guest never mounts the host playground.
 
     Every builder takes the runtime the keeper declared. A surface that took
     the runtime only on teardown pointed a keeper's boot and its cleanup at

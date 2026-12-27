@@ -1,13 +1,9 @@
-(** Turn-scoped handle on a keeper-lifetime sandbox container.
+(** Turn-scoped handle on a Keeper sandbox.
 
-    Lazily ensures one hardened container per keeper (adopting what a previous
-    turn or server left running) and reuses it across compatible tool calls.
-    A Docker container mounts the keeper playground read-write and takes
-    commands by [docker exec]; a microvm guest owns its tree on a work volume
-    and takes commands through the remote lane, so the exec entrypoints here
-    refuse it. The root filesystem stays read-only either way. Turn cleanup
-    drops the handle without removing the container; the keeper's shutdown
-    finalization removes it. *)
+    A Docker container mounts the playground read-write and takes commands
+    by [docker exec]. A microVM owns its working tree and takes commands
+    through the remote lane. The root filesystem stays read-only. Turn
+    cleanup drops the handle and Keeper shutdown removes the guest. *)
 
 type t
 
@@ -72,13 +68,15 @@ val cleanup : t -> unit
 
 val microvm_remote_endpoint_of_running :
   t -> container_name:string -> (Keeper_sandbox_remote.t, string) result
-(** The running guest as a remote endpoint: [container exec] into
-    [container_name] delivering the framed request to the intended shim, the
+(** The running guest as a remote endpoint. An agent socket or a container
+    exec delivers the framed request to the intended shim, with the
     work volume as the remote root, the intended guest identity path as
     [GH_CONFIG_DIR] (and its derived credential config as
     [GIT_CONFIG_GLOBAL] when the keeper has a configured GitHub identity), and
     the config env naming the mounted config. Refused for a non-microvm keeper.
-    Verifies the process's shared shim readiness. For Apple, it validates the
+    Verifies the process's shared shim readiness. Firecracker requires
+    this turn's bound guest generation and credential revision. The vsock
+    path belongs to that boot. For Apple, it validates the
     host-side credential snapshot, observes the named running guest and checks
     its workspace, keeper and network labels before returning the endpoint.
     This proves neither the guest's mounted inode nor a fence against later
@@ -91,6 +89,9 @@ val microvm_remote_endpoint_of_running :
 val microvm_remote_endpoint :
   ?timeout_sec:float -> t -> (Keeper_sandbox_remote.t, string) result
 (** {!microvm_remote_endpoint_of_running} after ensuring the guest is up.
+    Firecracker compares the boot configuration under a work disk lock.
+    A missing agent can trigger replacement before dispatch. The launcher
+    preserves the work disk across boots. It never replays a Keeper command.
     Apple completes its first process handoff under Keeper lifecycle ownership,
     including durable identity validation, shim verification and build cleanup.
     Unavailable identity-store observation refuses admission and preserves the
@@ -138,8 +139,9 @@ val microvm_attached_endpoint :
     differently scoped guest before returning an endpoint; the observation
     does not fence a subsequent replacement. An observed stopped guest whose
     scope matches invalidates cached readiness before refusal, retaining
-    process-owned cleanup and build-link effect evidence. Other backends
-    still reach the guest through [container exec]. For Apple, [timeout_sec]
+    process-owned cleanup and build-link effect evidence. Firecracker
+    requires a running guest bound to this server and a matching credential
+    revision. Nerdctl and Microsandbox use exec. For Apple, [timeout_sec]
     applies separately to guest inspection and fallback inventory, not to the
     entire endpoint acquisition. A missing or unreadable host snapshot is
     reported before guest observation. Booting for a reader would spend a VM
@@ -466,6 +468,9 @@ val remove_keeper_volumes_by_name :
 (** Decide whether a dissolved keeper's volumes can be removed after
     {!teardown_keeper_sandbox_by_name}. Teardown alone leaves them, because a
     paused keeper is torn down too and comes back to its work volume.
+
+    Firecracker removes a workspace's private disk only after checking
+    its ownership, the absence of a recorded guest and an exclusive lock.
 
     Apple volume names are shared by same-named Keepers in different
     workspaces. {!Keeper_sandbox_microvm.release_apple_work_volume_claim}

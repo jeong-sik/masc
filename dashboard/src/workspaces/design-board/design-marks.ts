@@ -4,14 +4,14 @@
 import type { Signal } from '@preact/signals-react'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { Schema, type WireSchema } from '../../lib/wire-schema'
-import { FACETS, type Facet, type Round } from './design-answers'
+import { ASPECTS, type Aspect, type Round } from './design-answers'
 
 /** This draft, or: they are alike, none of them. */
 export type Which = { readonly kind: 'this'; readonly draft: number } | { readonly kind: 'alike' | 'none' }
 
 export interface Marks {
   readonly which: Which | null
-  readonly because: readonly Facet[]
+  readonly because: readonly Aspect[]
   readonly words: string
 }
 
@@ -35,7 +35,7 @@ const MarksShape: WireSchema<Marks> = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal('this'), draft: Schema.Int }),
     Schema.Struct({ kind: Schema.Literal('alike', 'none') }),
   )),
-  because: Schema.Array(Schema.Literal(...FACETS)),
+  because: Schema.Array(Schema.Literal(...ASPECTS)),
   words: Schema.String,
 })
 const readMarks = Schema.decodeUnknownSync(MarksShape)
@@ -53,12 +53,12 @@ function keptMarks(key: string): Signal<Marks> {
   return marks
 }
 
-/** A mark on a draft or a facet that this question does not have is no mark. */
+/** A mark on a draft or a reason that this question does not have is no mark. */
 export function marksOn(scope: string, round: Round): Marks {
   const { which, because, words } = keptMarks(keyOf(scope, round)).value
   return {
     which: which?.kind === 'this' && !round.order.includes(which.draft) ? null : which,
-    because: because.filter(facet => round.differ.includes(facet)),
+    because: because.filter(aspect => round.differ.includes(aspect)),
     words,
   }
 }

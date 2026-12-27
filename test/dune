@@ -5857,6 +5857,7 @@
 (include stanzas/test_design_studio_calls.inc)
 (include stanzas/test_design_studio_trouble.inc)
 (include stanzas/test_design_studio_rounds.inc)
+(include stanzas/test_design_studio_likeness.inc)
 (include stanzas/test_design_studio_board.inc)
 (include stanzas/test_design_studio_look.inc)
 (include stanzas/test_design_studio_releases.inc)

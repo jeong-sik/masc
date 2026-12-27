@@ -3,6 +3,7 @@
     engine measures and never decides. Bytes are named by their SHA-256 and lie
     in the folders that both know. *)
 
+module Aspect = Design_studio_aspect
 module Foundation = Design_studio_foundation
 module Laws = Design_records_laws
 module Words = Design_studio_words
@@ -96,6 +97,27 @@ type difference = { changed : changed list; same : string list }
 
 val differ : before:string list -> after:string list -> marks:(string * string) list option -> difference question
 (** Of the facts of the frames that both were drawn at. *)
+
+type measured = {
+  aspect : Aspect.t;
+  share : Laws.share;  (** How much of it is the same in both. *)
+  from : Laws.share;  (** From so much on it is the same. *)
+}
+
+type built = {
+  share : Laws.share;
+  from : Laws.share;
+  near : Laws.share;  (** From so much on one stands on the skeleton of the other. *)
+  say : string;  (** What lies at one place in both, for the first one and the second. Perhaps empty. *)
+}
+
+type alike = {
+  aspects : measured list;  (** Without what one of the two has nothing of. *)
+  build : built option;  (** [None] where there is nothing to compare, such as in a specimen. *)
+}
+
+val alike : one:string -> other:string -> alike question
+(** Of the facts of one frame that both were drawn at. *)
 
 val place : facts:string -> x:int -> y:int -> (string option * string) question
 (** The mark of the element that lies there, and what to say of it. *)

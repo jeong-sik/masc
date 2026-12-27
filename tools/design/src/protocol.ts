@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string

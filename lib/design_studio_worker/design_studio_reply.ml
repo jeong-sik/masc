@@ -25,6 +25,12 @@ let some names =
   let more = List.length names - most_named in
   String.concat ", " (List.take most_named names) ^ if more > 0 then Printf.sprintf " and %d more" more else ""
 
+let rec listed = function
+  | [] -> ""
+  | [ name ] -> name
+  | [ name; last ] -> name ^ " and " ^ last
+  | name :: more -> name ^ ", " ^ listed more
+
 let pictured = function
   | [] -> []
   | frames -> [ Printf.sprintf "Pictured: %s." (String.concat ", " frames) ]

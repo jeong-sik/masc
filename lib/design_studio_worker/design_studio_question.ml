@@ -1,7 +1,7 @@
 module Address = Design_studio_address
+module Aspect = Design_studio_aspect
 module Decides = Design_studio_decides
 module Designs = Design_studio_designs
-module Foundation = Design_studio_foundation
 module Json = Json_decode_fields
 module Reply = Design_studio_reply
 module Rounds = Design_studio_rounds
@@ -17,14 +17,6 @@ let words = "words"
 let alike = "alike"
 let none = "none"
 
-let facet_label = function
-  | Foundation.Colour -> "색"
-  | Type -> "글자체"
-  | Scale -> "글자 크기"
-  | Space -> "여백"
-  | Shape -> "모양"
-  | Motion -> "움직임"
-
 let choice id label : Yojson.Safe.t = `Assoc [ "choice_id", `String id; "label", `String label ]
 
 let question ?hint id ~header ~mode ~choices prompt : Yojson.Safe.t =
@@ -35,7 +27,7 @@ let question ?hint id ~header ~mode ~choices prompt : Yojson.Safe.t =
 let label place = Printf.sprintf "%d번" (place + 1)
 
 (* One draft alone leaves nothing to choose between. *)
-let above decides ~lot =
+let to_decide decides ~lot =
   let several, alone, look_at = match decides with
     | Decides.Look -> "모습을 골라 주세요.", "모습이 괜찮은지 봐 주세요.", " 색과 글자, 모양을 보면 됩니다."
     | Build ->
@@ -46,6 +38,76 @@ let above decides ~lot =
   (match lot with
    | [ _ ] -> alone
    | [] | _ :: _ :: _ -> several) ^ look_at
+
+(* Unicode numbers the syllables of Korean by their letters. The last letter is
+   one of 28, and the first of these is none. *)
+let first_syllable = 0xAC00
+let last_letters = 28
+
+let last_character text =
+  let rec from at found =
+    if at >= String.length text then found
+    else
+      let read = String.get_utf_8_uchar text at in
+      from (at + Uchar.utf_decode_length read) (Some (Uchar.to_int (Uchar.utf_decode_uchar read))) in
+  from 0 None
+
+(* A particle has one form after a consonant and another after a vowel. *)
+let with_particle ~consonant ~vowel name =
+  name ^ match last_character name with
+  | Some letter when (letter - first_syllable) mod last_letters > 0 -> consonant
+  | Some _ | None -> vowel
+
+let rec listed = function
+  | [] -> ""
+  | [ name ] -> name
+  | [ name; last ] -> with_particle name ~consonant:"과" ~vowel:"와" ^ " " ^ last
+  | name :: more -> name ^ ", " ^ listed more
+
+(* A person reads the line at a glance. Where there are more names, the first ones
+   stand for all, and the reasons below the drafts have every one of them. *)
+let most_named = 3
+let named_of_more = 2
+
+let these aspects ~particle =
+  let names = List.map Aspect.label aspects in
+  if List.compare_length_with names most_named <= 0 then particle (listed names)
+  else String.concat ", " (List.take named_of_more names) ^ " 등 여러 가지가"
+
+(* What else there is to see, as it was measured. Nothing is said of "the rest":
+   some of what a page has nobody measures, such as how it moves. *)
+let beside decides ~differ { Rounds.same; near } =
+  let in_order aspects = List.filter (fun aspect -> List.mem aspect aspects) Aspect.all in
+  let about = Decides.about decides in
+  let others aspects = List.filter (fun aspect -> not (List.mem aspect about)) (in_order aspects) in
+  let topic = with_particle ~consonant:"은" ~vowel:"는" in
+  let subject = with_particle ~consonant:"이" ~vowel:"가" in
+  let also names = names ^ "도" in
+  let are aspects = if List.exists (fun aspect -> List.mem aspect near) aspects then "비슷합니다" else "같습니다" in
+  let shared = others (same @ near) in
+  let only what = match others differ, shared with
+    | (_ :: _ as differ), _ ->
+      [ Printf.sprintf "%s 다르지만, 이번에는 %s만 고릅니다." (these differ ~particle:also) what ]
+    | [], _ :: _ -> [ Printf.sprintf "%s %s." (these shared ~particle:topic) (are shared) ]
+    | [], [] -> [] in
+  (* Whoever is asked about it has to know when what differs is something else. *)
+  let of_one aspect what = match List.mem aspect (same @ near), in_order differ with
+    | true, (_ :: _ as differ) ->
+      [ Printf.sprintf "%s %s, %s 다릅니다." (topic (Aspect.label aspect))
+          (if List.mem aspect near then "비슷하고" else "같고") (these differ ~particle:subject) ]
+    | true, [] | false, _ -> only what in
+  match decides with
+  | Decides.Look -> only "모습"
+  | Build -> of_one Aspect.Build "배치"
+  | Parts -> of_one Aspect.Content "들어갈 것"
+  | Words -> of_one Aspect.Content "말"
+  | Ready -> []
+
+let above (round : Rounds.t) =
+  let lines decides =
+    let measured = Option.fold round.common ~none:[] ~some:(beside decides ~differ:round.differ) in
+    decides, String.concat " " (to_decide decides ~lot:round.lot :: measured) in
+  Option.map lines round.decides
 
 let questions (round : Rounds.t) =
   let draft n label = choice (Address.draft round.design n) label in
@@ -58,14 +120,14 @@ let questions (round : Rounds.t) =
     | [] -> []
     | _ :: _ ->
       [ question why ~header:"까닭" ~mode:"multi" "무엇 때문인가요? 안 골라도 됩니다."
-          ~choices:(List.map (fun facet -> choice (Foundation.facet_text facet) (facet_label facet)) round.differ) ] in
+          ~choices:(List.map (fun aspect -> choice (Aspect.text aspect) (Aspect.label aspect)) round.differ) ] in
   (question which ~header:"디자인 고르기" ~mode:"single" ~choices:drafts round.question ~hint:"말로 답해도 됩니다" :: reasons)
   @ [ question words ~header:"하고 싶은 말" ~mode:"single" ~choices:[] "더 하고 싶은 말이 있으면 적어 주세요."
         ~hint:"제목은 조금 더 작게요" ]
 
 let request (design : Designs.t) (round : Rounds.t) : Yojson.Safe.t =
   let about = Printf.sprintf "**%s** · %s" design.name (Reply.clipped (Address.one_line design.brief)) in
-  let above = Option.map (fun decides -> above decides ~lot:round.lot) round.decides in
+  let above = Option.map snd (above round) in
   let context = String.concat "\n\n" (
       [ about; "그림은 디자인 화면에서 봅니다." ] @ Option.to_list above @ Option.to_list round.because) in
   `Assoc [ "kind", `String "ask"; "request_id", `String round.ask; "keeper", `String round.who;
@@ -110,8 +172,8 @@ let reasons (round : Rounds.t) = function
   | Wrote _ | Skipped -> Ok []
   | Chose ids ->
     Masc_result_list.map (fun id ->
-        match List.find_opt (fun facet -> String.equal id (Foundation.facet_text facet)) round.differ with
-        | Some facet -> Ok facet
+        match List.find_opt (fun aspect -> String.equal id (Aspect.text aspect)) round.differ with
+        | Some aspect -> Ok aspect
         | None -> no_choice round id) ids
 
 (* Under [words] there is nothing to choose. *)

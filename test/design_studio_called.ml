@@ -73,6 +73,7 @@ let knows ~kept ~drawn { ask; question; _ } =
     let page = sheet_of (field "draft") in
     Answers (drawing drawn page (List.map text_of (list_of (field "frames"))))
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
+  | "alike" -> Answers (alike ~build:2 [ "colour", 0; "type", 10 ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
   | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
   | "look" | "beside" ->
@@ -166,7 +167,7 @@ let does ?keeper run tool arguments =
   if told.refused then Alcotest.fail told.text;
   told
 
-(* Two drafts with other colours. *)
+(* Two drafts with other colours, and with another build as the engine has it. *)
 let two_drafts ~sw folder =
   let run = start ~sw folder in
   ignore (does run "design_draw" first : told);

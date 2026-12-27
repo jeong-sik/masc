@@ -119,12 +119,20 @@ with `"what":"losses"`). So does the original.
 `design_show` draws the order of the drafts by lot and hands masc a question,
 which waits with the other questions for the operator. Above it stands what the
 person decides, as the Keeper said: the look, the build, the parts, the words, or
-whether a draft is ready to go out. Under it can stand why the Keeper asks, in its
-own words. The person takes one of the drafts, says that they are alike or that
-none will do, or answers in words. Words alone choose no draft. Where the drafts
-differ in colours, letters or sizes, they can say that this was the reason. For
-whoever wants none of them the dashboard has a few sentences ready. A touch
-writes one into their words, where they can change it.
+whether a draft is ready to go out. A second sentence says in what else the drafts
+differ, or what is the same in them. That is measured in their drawings: the
+colours, the faces, the sizes of the letters, the shapes, the build, and what is
+on the page. Under the question can stand why the Keeper asks, in its own words.
+The person takes one of the drafts, says that they are alike or that none will do,
+or answers in words. Words alone choose no draft. Whatever was measured to differ
+they can name as their reason. For whoever wants none of them the dashboard has a
+few sentences ready. A touch writes one into their words, where they can change
+it.
+
+The Keeper reads in the answer of `design_show` when two drafts leave nothing to
+choose in what the person decides, or differ in more than that. `design_draw` says
+when a page that was typed anew stands on the skeleton of another draft. Both say
+by what they know it. Nothing is refused for it, and nobody sees a score.
 
 Nobody else can answer: there is no tool that writes down a choice for somebody.
 The first answer stays, with the account of whoever gave it and with the pictures

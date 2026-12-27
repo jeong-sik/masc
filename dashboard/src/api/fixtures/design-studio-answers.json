@@ -6,10 +6,10 @@
         "round": 6,
         "ask": "slow-bread:6:1798243600",
         "question": "어느 쪽이 가게 앞 같으세요?",
-        "decides": { "what": "build", "say": "배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다." },
+        "decides": { "what": "build", "say": "배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다. 색, 글자체 등 여러 가지가 다르지만, 이번에는 배치만 고릅니다." },
         "because": "고르신 배치로 나머지 화면도 그립니다.",
         "order": [2, 1],
-        "differ": ["colour", "type", "scale", "space", "shape", "motion"],
+        "differ": ["colour", "type", "scale", "shape", "build", "content"],
         "shown": {
           "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
           "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
@@ -125,10 +125,10 @@
         "round": 6,
         "ask": "slow-bread:6:1798243600",
         "question": "어느 쪽이 가게 앞 같으세요?",
-        "decides": { "what": "build", "say": "배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다." },
+        "decides": { "what": "build", "say": "배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다. 색, 글자체 등 여러 가지가 다르지만, 이번에는 배치만 고릅니다." },
         "because": "고르신 배치로 나머지 화면도 그립니다.",
         "order": [2, 1],
-        "differ": ["colour", "type", "scale", "space", "shape", "motion"],
+        "differ": ["colour", "type", "scale", "shape", "build", "content"],
         "shown": {
           "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
           "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
@@ -191,14 +191,14 @@
         "decides": { "what": "look", "say": "모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다." },
         "because": null,
         "order": [1, 2],
-        "differ": ["space"],
+        "differ": ["space", "motion", "build"],
         "shown": {
           "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
           "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
         },
         "who": "bakery",
         "at": 1798243560.25,
-        "answer": { "answer": "alike", "because": ["space"], "words": "", "who": "operator", "at": 1798243565.5 },
+        "answer": { "answer": "alike", "because": ["space", "build"], "words": "", "who": "operator", "at": 1798243565.5 },
         "withdrawn": null
       },
       {

@@ -165,9 +165,9 @@ was measured and what you saw.
   Choose the word before the second draft and give it as `decides`; the person reads it above the question. Then
   change the first draft in that alone: two looks on the same page, with the same parts in the same places, or
   two builds that wear one foundation.
-- Show two to four, or one to ask whether it is ready. Builds differ in what comes first, and one page in three
-  colours is one choice. Draw each from its own direction and to the same finish. People take what looks
-  finished.
+- Show two to four, or one to ask whether it is ready. Builds differ in what comes first. One page in three
+  colours is one choice, and the answers of `design_draw` and `design_show` say when two drafts stand on one
+  skeleton. Draw each from its own direction and to the same finish. People take what looks finished.
 - Ask one question in their language, about what the page is for:
   「처음 온 손님이 무엇부터 보면 좋을까요?」. Under it `because` can say why you ask, or what comes of the answer:
   「고르신 배치로 나머지 화면도 그립니다」. Name no favourite in either.

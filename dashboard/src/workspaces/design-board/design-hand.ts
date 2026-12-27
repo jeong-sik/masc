@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { formatRelativeTime } from '../../lib/format-time'
 import { shortIdentifier } from '../../lib/short-id'
 import type { ToldKeeper } from '../../api/addon-asks'
-import type { Answer, Facet, Round } from './design-answers'
+import type { Answer, Aspect, Facet, Round } from './design-answers'
 import { nameOf } from './design-frames'
 import type { HandIn } from './design-hand-in'
 import { sayingOf, saysSomething, type Marks, type Which } from './design-marks'
@@ -15,6 +15,7 @@ import { sayingOf, saysSomething, type Marks, type Which } from './design-marks'
 export const FACET_NAMES: Readonly<Record<Facet, string>> = {
   colour: '색', type: '글자체', scale: '글자 크기', space: '여백', shape: '모양', motion: '움직임',
 }
+const ASPECT_NAMES: Readonly<Record<Aspect, string>> = { ...FACET_NAMES, build: '배치', content: '내용' }
 
 const amongSeveral = ({ order }: Round) => order.length > 1
 const aboutTheLook = ({ decides }: Round) => decides?.what === 'look'
@@ -62,7 +63,7 @@ function ReadySentences({ round, words, locked, onWords }: {
     </div>`
 }
 
-/** The facets in which the drafts differ are straps: a pressed one is pulled tight and buckled. */
+/** What the drafts differ in are straps: a pressed one is pulled tight and buckled. */
 export function DesignHand({ round, marks, handIn, locked, writes, recipient, onMark, onHandIn }: {
   round: Round
   marks: Marks
@@ -79,8 +80,8 @@ export function DesignHand({ round, marks, handIn, locked, writes, recipient, on
   const words = useRef<HTMLTextAreaElement>(null)
   const hears = useId()
   useEffect(() => { if (writes) words.current?.focus() }, [writes])
-  const turn = (facet: Facet) => onMark({
-    because: marks.because.includes(facet) ? marks.because.filter(one => one !== facet) : [...marks.because, facet],
+  const turn = (aspect: Aspect) => onMark({
+    because: marks.because.includes(aspect) ? marks.because.filter(one => one !== aspect) : [...marks.because, aspect],
   })
   const none = marks.which?.kind === 'none'
   return html`
@@ -93,11 +94,11 @@ export function DesignHand({ round, marks, handIn, locked, writes, recipient, on
         <div className="db-why" role="group" aria-label="무엇 때문인가요?">
           <p aria-hidden="true">무엇 때문인가요?</p>
           <div className="db-straps">
-            ${round.differ.map(facet => html`
+            ${round.differ.map(aspect => html`
               <button
-                key=${facet} type="button" className="db-strap" data-facet=${facet} aria-label=${FACET_NAMES[facet]}
-                aria-pressed=${marks.because.includes(facet)} disabled=${locked} onClick=${() => turn(facet)}
-              ><span>${FACET_NAMES[facet]}</span></button>`)}
+                key=${aspect} type="button" className="db-strap" data-aspect=${aspect} aria-label=${ASPECT_NAMES[aspect]}
+                aria-pressed=${marks.because.includes(aspect)} disabled=${locked} onClick=${() => turn(aspect)}
+              ><span>${ASPECT_NAMES[aspect]}</span></button>`)}
           </div>
         </div>`}
       <div className="db-say">
@@ -153,8 +154,8 @@ export function Reasons({ said: { because, words, by } }: { said: Said }) {
   return html`
     ${because.length > 0 && html`
       <ul className="db-straps" aria-label="까닭">
-        ${because.map(facet => html`
-          <li key=${facet} className="db-strap" data-facet=${facet} data-tight="true"><span>${FACET_NAMES[facet]}</span></li>`)}
+        ${because.map(aspect => html`
+          <li key=${aspect} className="db-strap" data-aspect=${aspect} data-tight="true"><span>${ASPECT_NAMES[aspect]}</span></li>`)}
       </ul>`}
     ${words.trim() !== '' && html`<p className="db-quote">${words.trim()}</p>`}
     ${by !== undefined && html`<p className="db-quiet">${personOf(by.who)} · ${formatRelativeTime(by.at)}</p>`}`

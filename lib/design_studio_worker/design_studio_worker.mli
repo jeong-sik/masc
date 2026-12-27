@@ -5,6 +5,7 @@
     drafts, and the engine in the package draws and measures them. *)
 
 module Address = Design_studio_address
+module Aspect = Design_studio_aspect
 module Bytes = Design_studio_bytes
 module Carried = Design_studio_carried
 module Decides = Design_studio_decides

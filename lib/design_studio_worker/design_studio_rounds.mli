@@ -2,8 +2,8 @@
     and gives each question one answer. Here are the drafts, the order in which
     they lay there, the very pictures, and that answer. *)
 
+module Aspect = Design_studio_aspect
 module Decides = Design_studio_decides
-module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
 
@@ -16,6 +16,10 @@ val shot_json : shot -> Yojson.Safe.t
 val shown_json : (int * shot list) list -> Yojson.Safe.t
 (** An object with the numbers of the drafts for its keys. *)
 
+(** What was measured to be the same in every two drafts of a round, and what to
+    be much the same. *)
+type common = { same : Aspect.t list; near : Aspect.t list }
+
 type said =
   | This of int  (** A draft of the round. *)
   | Alike
@@ -26,7 +30,7 @@ val said_text : said -> string
 
 type answer = {
   said : said;
-  because : Foundation.facet list;
+  because : Aspect.t list;
   words : string;  (** Perhaps empty. *)
   who : string option;  (** Their account. The host has no names of people. *)
   at : float;
@@ -50,7 +54,10 @@ type t = {
   decides : Decides.t option;  (** [None]: it was asked before a round had such a word. *)
   because : string option;  (** Why the Keeper asks, in its own words for the person. *)
   lot : int list;  (** Its drafts, in the order that was drawn by lot. *)
-  differ : Foundation.facet list;  (** The facets in which they are not the same. *)
+  differ : Aspect.t list;  (** In what two of them are not the same. *)
+  common : common option;
+      (** [None]: nobody measured it. It is one draft, the engine gave no answer, or it was asked before this was
+          measured. *)
   shown : (int * shot list) list;
   who : string;  (** The Keeper that asked. *)
   at : float;
@@ -63,7 +70,8 @@ type fresh = {
   decides : Decides.t;
   because : string option;
   lot : int list;
-  differ : Foundation.facet list;
+  differ : Aspect.t list;
+  common : common option;
   shown : (int * shot list) list;
   who : string;
 }

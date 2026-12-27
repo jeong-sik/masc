@@ -4,7 +4,6 @@
 
 module Decides = Design_studio_decides
 module Designs = Design_studio_designs
-module Foundation = Design_studio_foundation
 module Rounds = Design_studio_rounds
 module Store = Design_studio_store
 
@@ -12,14 +11,12 @@ val request : Designs.t -> Rounds.t -> Yojson.Safe.t
 (** It is kept with the round and listed as it was written then. The host takes
     other words under the same name for another question. *)
 
-val above : Decides.t -> lot:int list -> string
-(** What the person decides about these drafts, in the line above the question. *)
+val above : Rounds.t -> (Decides.t * string) option
+(** What the person decides, and what stands above the question: that, and what
+    else was measured to differ or to be the same. *)
 
 val label : int -> string
 (** What the person sees at this place of the lot. The first one is 0. *)
-
-val facet_label : Foundation.facet -> string
-(** What the person sees for a reason. *)
 
 type t
 (** The questions of a store as the host hears of them. *)

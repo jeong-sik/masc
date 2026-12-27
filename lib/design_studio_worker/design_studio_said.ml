@@ -1,6 +1,6 @@
 module Address = Design_studio_address
+module Aspect = Design_studio_aspect
 module Decides = Design_studio_decides
-module Foundation = Design_studio_foundation
 module Pins = Design_studio_pins
 module Question = Design_studio_question
 module Reply = Design_studio_reply
@@ -28,7 +28,7 @@ let chose (round : Rounds.t) = function
 
 let reasons = function
   | [] -> ""
-  | _ :: _ as because -> ", because of " ^ String.concat ", " (List.map Foundation.facet_text because)
+  | _ :: _ as because -> ", because of " ^ String.concat ", " (List.map Aspect.text because)
 
 let inside lines = List.map (fun line -> "  " ^ line) lines
 
@@ -54,17 +54,37 @@ let lines (asked : Rounds.t) =
 
 let round asked = String.concat "\n" (lines asked)
 
-let without_a_reason (round : Rounds.t) = match round.state with
-  | Rounds.Ended (Answered { said = None_of_them; because = []; words = ""; _ }) ->
-    [ "They gave no reason. One question to them costs less than two more drafts." ]
-  | Ended (Answered { said = This _ | Alike | None_of_them | In_words; _ } | Withdrawn _ | Reached_nobody _)
-  | Taken_back _ | Open -> []
+(* What came along with the one thing that they chose a draft for. *)
+let not_asked (round : Rounds.t) because =
+  let unasked decides =
+    let is_told aspect = List.mem aspect (Decides.about decides) || List.mem aspect because in
+    List.filter (fun aspect -> not (is_told aspect)) round.differ in
+  let differed aspects were =
+    [ Printf.sprintf "%s differed too and %s not asked." (String.capitalize_ascii (Aspect.in_words aspects)) were ] in
+  match round.decides with
+  | None | Some Decides.Ready -> []
+  | Some (Look | Build | Parts | Words as decides) ->
+    (match unasked decides with
+     | [] -> []
+     | [ _ ] as one -> differed one "was"
+     | _ :: _ :: _ as several -> differed several "were")
+
+let more_of_it (round : Rounds.t) = match round.state with
+  | Rounds.Ended (Answered { said = This _; because; _ }) -> not_asked round because
+  | Ended (Answered { said = None_of_them; because; words; _ }) ->
+    let differed = match round.differ with
+      | [] -> []
+      | _ :: _ as aspects -> [ Printf.sprintf "They differed in %s." (Aspect.in_words aspects) ] in
+    (match because, words with
+     | [], "" -> differed @ [ "They gave no reason. One question to them costs less than two more drafts." ]
+     | _ :: _, _ | [], _ -> differed)
+  | Ended (Answered { said = Alike | In_words; _ } | Withdrawn _ | Reached_nobody _) | Taken_back _ | Open -> []
 
 (* Whoever asked has gone on from the older ones already. *)
 let rounds = function
   | [] -> ""
   | newest :: older ->
-    String.concat "\n" (lines newest @ inside (without_a_reason newest) @ List.concat_map lines older)
+    String.concat "\n" (lines newest @ inside (more_of_it newest) @ List.concat_map lines older)
 
 (* The address stands first: whoever goes on from a choice looks for that. *)
 let choice (asked : Rounds.t) =

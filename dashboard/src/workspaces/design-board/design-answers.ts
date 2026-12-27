@@ -5,6 +5,10 @@ import { Schema, type WireSchema } from '../../lib/wire-schema'
 export const FACETS = ['colour', 'type', 'scale', 'space', 'shape', 'motion'] as const
 export type Facet = (typeof FACETS)[number]
 
+/** In what drafts can differ: a facet, which one can take from another, where the things lie, and what the page says. */
+export const ASPECTS = [...FACETS, 'build', 'content'] as const
+export type Aspect = (typeof ASPECTS)[number]
+
 /** One frame of a drawn draft. `width` and `height` are the size of the page, in CSS pixels. */
 export interface Shot {
   readonly frame: string
@@ -46,7 +50,7 @@ export interface Draft {
 
 /** The one answer to a question. */
 export type Answer = {
-  readonly because: readonly Facet[]
+  readonly because: readonly Aspect[]
   readonly words: string
   /** The account of whoever gave it. */
   readonly who: string | null
@@ -58,7 +62,7 @@ export type Answer = {
 
 const DECIDES = ['look', 'build', 'parts', 'words', 'ready'] as const
 
-/** What the person decides in a round, and the line that says so above the question. */
+/** What the person decides in a round, and the line above the question: that, and what else differs or is the same. */
 export interface Decides {
   readonly what: (typeof DECIDES)[number]
   readonly say: string
@@ -76,8 +80,8 @@ export interface Round {
   readonly because: string | null
   /** The drafts as they lie before the person, in the order the lot gave them. */
   readonly order: readonly number[]
-  /** The facets in which these drafts are not the same. */
-  readonly differ: readonly Facet[]
+  /** In what these drafts are not the same. */
+  readonly differ: readonly Aspect[]
   /** The pictures that were put before the person, by the number of the draft. */
   readonly shown: Readonly<Record<string, readonly Shot[]>>
   readonly who: string
@@ -229,6 +233,7 @@ const Sha = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
 const FromOne = Schema.Int.pipe(Schema.positive())
 const Seconds = Schema.Finite.pipe(Schema.nonNegative())
 const FacetWord = Schema.Literal(...FACETS)
+const AspectWord = Schema.Literal(...ASPECTS)
 const Offset = Schema.optional(FromOne)
 
 const ShotShape: WireSchema<Shot> = Schema.Struct({
@@ -254,7 +259,7 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   })),
 })
 
-const answerRest = { because: Schema.Array(FacetWord), words: Schema.String, who: Schema.NullOr(Schema.String), at: Seconds }
+const answerRest = { because: Schema.Array(AspectWord), words: Schema.String, who: Schema.NullOr(Schema.String), at: Seconds }
 const AnswerShape: WireSchema<Answer> = Schema.Union(
   Schema.Struct({ answer: Schema.Literal('this'), draft: FromOne, ...answerRest }),
   Schema.Struct({ answer: Schema.Literal('alike', 'none', 'words'), ...answerRest }),
@@ -268,7 +273,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   decides: Schema.NullOr(Schema.Struct({ what: Schema.Literal(...DECIDES), say: Schema.NonEmptyString })),
   because: Schema.NullOr(Schema.NonEmptyString),
   order: Schema.NonEmptyArray(FromOne),
-  differ: Schema.Array(FacetWord),
+  differ: Schema.Array(AspectWord),
   shown: Schema.Record({ key: Schema.String, value: Schema.Array(ShotShape) }),
   who: Schema.String,
   at: Seconds,

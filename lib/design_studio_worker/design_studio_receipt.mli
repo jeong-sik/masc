@@ -6,8 +6,9 @@ module Kit = Design_studio_kit
 module Reply = Design_studio_reply
 
 val answer :
-  Kit.t -> Design_studio_designs.t -> Drafts.t -> is_kept:string -> see:string list ->
+  Kit.t -> Design_studio_designs.t -> Drafts.t -> is_kept:string -> is_typed:bool -> see:string list ->
   remarks:string list -> Reply.answer
 (** Draws it if that is still to be done. [is_kept] says whether this call made
-    it or an earlier one, [see] names the frames whose picture is wanted, and
-    [remarks] stand under the first lines. *)
+    it or an earlier one. A page that [is_typed] anew can come out as one that is
+    there already, which is said then. [see] names the frames whose picture is
+    wanted, and [remarks] stand under the first lines. *)

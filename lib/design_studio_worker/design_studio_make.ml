@@ -48,17 +48,17 @@ let seen kit see ~frames =
   | Some frame -> wrong (Printf.sprintf "see has %s, and the draft is drawn at %s." frame (String.concat ", " frames))
 
 (* What this call made when it came before. *)
-let made_before (kit : Kit.t) (design : Designs.t) call ~see =
+let made_before (kit : Kit.t) (design : Designs.t) call ~is_typed ~see =
   let* before = Kit.records kit (fun db -> Drafts.made_before db kit.names ~design:design.name call) in
   match before with
   | None -> Ok None
   | Some n ->
     let* draft = found kit design n in
     let+ see = seen kit (see draft.frames) ~frames:draft.frames in
-    Some (Receipt.answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
+    Some (Receipt.answer kit design draft ~is_kept:"is kept already" ~is_typed ~see ~remarks:[])
 
 (* A new design and its first draft are kept together or not at all. *)
-let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
+let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~is_typed ~see ~remarks =
   let* kept = Kit.down (Store.write kit.store (fun db ->
       let* made = if is_new then Designs.make db kit.names design else Ok Designs.Made in
       match made with
@@ -71,7 +71,7 @@ let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
     | Records.Next n -> n, "is kept"
     | Already n -> n, "is kept already" in
   match found kit design n with
-  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks)
+  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~is_typed ~see ~remarks)
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
 let says_it_already draft = wrong (Kit.address draft ^ " says all of this already.")
@@ -107,10 +107,10 @@ let whose kit ~keeper name brief =
                            words of whoever asked." name)
 
 (* The same call makes one draft, however often it comes. *)
-let once kit call whose ~see make =
+let once kit call whose ~is_typed ~see make =
   let* before = match whose with
     | New (_ : string) -> Ok None
-    | There design -> made_before kit design call ~see:(first_or see) in
+    | There design -> made_before kit design call ~is_typed ~see:(first_or see) in
   match before with
   | Some answer -> Ok answer
   | None -> make ()
@@ -171,7 +171,9 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_o
   let came_from = Option.map (fun { draft; words = before } ->
       let edited = page_itself :: Foundation.changed before.foundation foundation in
       draft.n, { Drafts.marks = None; edited; stayed = [] }) base in
-  keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
+  (* What was read off something else was thought of elsewhere. *)
+  let is_typed = Option.is_some asked.page && Option.is_none read_off in
+  keep kit design ~is_new call ~is_typed ~see ~remarks:(brief_stays design asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note; read_off }
 
 let draw kit ~keeper ((asked : Tools.draw), sent) =
@@ -182,7 +184,8 @@ let draw kit ~keeper ((asked : Tools.draw), sent) =
     List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[])
     @ List.map (fun (font : Words.font) -> font.bytes) (Option.value fonts ~default:[]) in
   let call = call ~keeper Tools.draw_name sent files in
-  once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures fonts whose ~read_off:None)
+  once kit call whose ~is_typed:(Option.is_some asked.page) ~see:asked.see (fun () ->
+      draw_anew kit ~keeper asked call pictures fonts whose ~read_off:None)
 
 (* -- What was made elsewhere. -- *)
 
@@ -209,7 +212,7 @@ let import kit ~keeper ((asked : Tools.import), sent) =
   let* whose = whose kit ~keeper asked.design asked.brief in
   let* bytes = source kit asked.given in
   let call = call ~keeper Tools.import_name sent [ bytes ] in
-  once kit call whose ~see:asked.see (fun () ->
+  once kit call whose ~is_typed:false ~see:asked.see (fun () ->
       let* { Lift.foundation; sheet; told; lost } = lifted kit asked whose bytes in
       let page = {
         Tools.design = asked.design; page = sheet; brief = asked.brief;
@@ -296,9 +299,9 @@ let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (par
 let edit kit ~keeper ((asked : Tools.edit), sent) =
   let* design, parent = Kit.draft kit ~keeper asked.draft in
   let call = call ~keeper Tools.edit_name sent [] in
-  let* before = made_before kit design call ~see:(Fun.const asked.see) in
+  let* before = made_before kit design call ~is_typed:false ~see:(Fun.const asked.see) in
   match before with
   | Some answer -> Ok answer
   | None ->
     let* see, remarks, fresh = Result.map_error nothing_changed (another kit ~keeper asked design parent) in
-    keep kit design ~is_new:false call ~see ~remarks fresh
+    keep kit design ~is_new:false call ~is_typed:false ~see ~remarks fresh

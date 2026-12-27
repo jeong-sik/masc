@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
-import type { Facet, Round } from './design-answers'
+import type { Aspect, Round } from './design-answers'
 import type { Board } from './design-board'
 import { nameOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
@@ -86,7 +86,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
       ${!pointing && open && hand !== 'folded' && html`
         <${DesignHand}
           round=${round} marks=${marks} handIn=${handIn} locked=${locked} writes=${hand === 'writes'}
-          onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(marksScope, round, change)}
+          onMark=${(change: { because?: readonly Aspect[]; words?: string }) => mark(marksScope, round, change)}
           recipient=${counter.recipient(round)}
           onHandIn=${() => void counter.handIn(round)}
         />`}

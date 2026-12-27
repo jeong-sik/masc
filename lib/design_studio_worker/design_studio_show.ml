@@ -4,8 +4,8 @@ module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
-module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Likeness = Design_studio_likeness
 module Protocol = Design_studio_protocol
 module Question = Design_studio_question
 module Reply = Design_studio_reply
@@ -53,7 +53,7 @@ let may_have_an_answer = "If somebody has just answered it, that answer counts."
 let drawing (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
   let made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until:kit.until in
   Result.map_error (Account.undone (Kit.address draft) ~so:"Nobody was asked")
-    (Result.map (fun (made : Drawings.made) -> draft, made.drawn) made)
+    (Result.map (fun (made : Drawings.made) -> draft, made) made)
 
 (* Drawings can be thrown away. What a person saw stays. *)
 let keep_pictures (kit : Kit.t) (drawn : Protocol.drawn) =
@@ -71,9 +71,9 @@ let by_lot chance numbers =
       let before = chance (List.length lot + 1) in
       List.take before lot @ (n :: List.drop before lot)) [] numbers
 
-let lacks (draft, drawn) =
+let lacks (draft, (made : Drawings.made)) =
   let address = Kit.address draft in
-  Account.lacks drawn ~called:address ~told:(Tools.to_read address ~what:Tools.Report)
+  Account.lacks made.drawn ~called:address ~told:(Tools.to_read address ~what:Tools.Report)
 
 (* Nobody told the Keeper, since no answer came. *)
 let asked_in_vain (kit : Kit.t) (design : Designs.t) =
@@ -88,14 +88,21 @@ let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question ~decides ~be
       Result.map snd (Kit.draft kit ~keeper { design = design.name; which = Address.Number n })) numbers in
   (* All of them are begun before anybody is turned away. *)
   let* drawings = Masc_result_list.map Fun.id (List.map (drawing kit design) drafts) in
-  let* foundations = Masc_result_list.map (fun draft ->
-      Result.map (fun (words : Words.t) -> words.foundation) (Kit.words kit draft)) drafts in
-  let* shown = Masc_result_list.map (fun ((draft : Drafts.t), drawn) ->
-      Result.map (fun shots -> draft.n, shots) (keep_pictures kit drawn)) drawings in
+  let* foundations = Masc_result_list.map (fun (draft : Drafts.t) ->
+      let+ words = Kit.words kit draft in
+      Option.map (fun foundation -> draft.n, foundation) words.Words.foundation) drafts in
+  let* likeness = Likeness.of_drafts kit design drawings in
+  let differ, common, compared = match likeness with
+    | Ok likeness ->
+      Likeness.differ likeness, Likeness.common likeness,
+      Likeness.told design decides likeness ~numbers ~foundations:(List.filter_map Fun.id foundations)
+    | Error why -> [], None, [ Printf.sprintf "What they have in common was not measured: %s." why ] in
+  let* shown = Masc_result_list.map (fun ((draft : Drafts.t), (made : Drawings.made)) ->
+      Result.map (fun shots -> draft.n, shots) (keep_pictures kit made.drawn)) drawings in
   let* in_vain = asked_in_vain kit design in
   let+ put = Kit.down (Rounds.put kit.store ~now:(kit.now ()) ~request:(Question.request design)
-      { design = design.name; question; decides; because; lot = by_lot kit.chance numbers;
-        differ = Foundation.differ foundations; shown; who = keeper }) in
+      { design = design.name; question; decides; because; lot = by_lot kit.chance numbers; differ; common; shown;
+        who = keeper }) in
   let is_put, round, instead = match put with
     | Rounds.Already round -> "is before a person already", round, []
     | Asked { round; instead_of = None } -> "is put before a person", round, []
@@ -103,7 +110,7 @@ let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question ~decides ~be
       "is put before a person", round,
       [ Printf.sprintf "Round %d, which %s asked, is taken back: a design has one open question. %s" before.round
           before.who may_have_an_answer ] in
-  told kit ~keeper round ~is_put ~remarks:(in_vain @ instead @ List.concat_map lacks drawings)
+  told kit ~keeper round ~is_put ~remarks:(in_vain @ instead @ compared @ List.concat_map lacks drawings)
 
 let ask (kit : Kit.t) ~keeper name numbers question ~decides ~because =
   let* design = Kit.entered kit ~keeper name in

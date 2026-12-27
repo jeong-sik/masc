@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module Aspect = Design_studio_aspect
 module Decides = Design_studio_decides
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
@@ -109,22 +110,22 @@ let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
   let draft = match said with
     | This n -> [ "draft", `Int n ]
     | Alike | None_of_them | In_words -> [] in
-  `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
+  `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Aspect.text because);
             "words", `String words; "who", or_null (fun who -> `String who) who; "at", `Float at ] @ draft)
 
-let round ({ design; round; ask; question; decides; because; lot; differ; shown; who; at; state } : Rounds.t)
-  : Yojson.Safe.t =
+let round (asked : Rounds.t) : Yojson.Safe.t =
+  let { Rounds.design; round; ask; question; because; lot; differ; shown; who; at; state; _ } = asked in
   let answer, withdrawn = match state with
     | Rounds.Open -> `Null, `Null
     | Taken_back why | Ended (Withdrawn why) -> `Null, `String why
     | Ended (Reached_nobody _) -> `Null, `String "묻지 못했습니다."
     | Ended (Answered given) -> answer given, `Null in
-  let above decides =
-    `Assoc [ "what", `String (Decides.text decides); "say", `String (Question.above decides ~lot) ] in
+  let above (decides, lines) = `Assoc [ "what", `String (Decides.text decides); "say", `String lines ] in
   `Assoc [ "design", `String design; "round", `Int round; "ask", `String ask; "question", `String question;
-           "decides", or_null above decides; "because", or_null (fun because -> `String because) because;
+           "decides", or_null above (Question.above asked);
+           "because", or_null (fun because -> `String because) because;
            "order", `List (List.map (fun n -> `Int n) lot);
-           "differ", texts (List.map Foundation.facet_text differ); "shown", Rounds.shown_json shown;
+           "differ", texts (List.map Aspect.text differ); "shown", Rounds.shown_json shown;
            "who", `String who; "at", `Float at; "answer", answer; "withdrawn", withdrawn ]
 
 (* -- What went out. -- *)

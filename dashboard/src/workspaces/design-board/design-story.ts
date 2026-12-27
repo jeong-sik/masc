@@ -102,7 +102,7 @@ function Drawn({ board, design: { design, drafts }, draft }: { board: Board; des
         ${draft.wears !== null && html`<p>바탕은 ${placeOf(design, draft.wears)}에서</p>`}
         ${(Object.entries(draft.took) as [Facet, string][]).map(([facet, address]) => html`
           <p key=${facet} className="db-from">
-            <i className="db-strap" data-facet=${facet}><span>${FACET_NAMES[facet]}</span></i> ${placeOf(design, address)}에서
+            <i className="db-strap" data-aspect=${facet}><span>${FACET_NAMES[facet]}</span></i> ${placeOf(design, address)}에서
           </p>`)}
         ${words.length > 0 && html`
           <ul className="db-remarks" aria-label="그림에 남긴 말">

@@ -4,6 +4,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Imports = Design_studio_imports
 module Kit = Design_studio_kit
+module Likeness = Design_studio_likeness
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -51,7 +52,7 @@ let import (kit : Kit.t) (draft : Drafts.t) =
       [ Reply.Long { title = None; text = String.concat "\n" told; from = 0; call = Fun.const whole };
         Lines (("The whole foundation: " ^ whole) :: losses) ])
 
-let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
+let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~is_typed ~see ~remarks =
   let address = Kit.address draft in
   let account = Account.of_draft kit { design; draft; address } ~fetch:true in
   let from, others, told = match import kit draft with
@@ -66,5 +67,6 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
       Printf.sprintf "%s. %s." first (String.capitalize_ascii (fst (Account.not_drawn address Goes_on))), [], []
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
       Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
-  let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
+  let likeness = if is_typed then Likeness.beside kit design draft else [] in
+  let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ likeness @ remarks @ unseen in
   { Reply.parts = (Reply.Lines lines :: told) @ Account.short account; pictures = List.map snd pictures; files = [] }

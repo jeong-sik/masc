@@ -37,7 +37,7 @@
   list-style: none;
 }
 
-/* One woven strap for each facet, with its name on a label that is sewn on. */
+/* One woven strap for each reason, with its name on a label that is sewn on. */
 .db-strap {
   position: relative;
   display: grid;
@@ -103,15 +103,15 @@ button.db-strap {
   text-align: center;
 }
 
-.db-strap[data-facet="colour"] {
+.db-strap[data-aspect="colour"] {
   --db-strap: linear-gradient(#26150d 0 10%, #efb82c 0 34%, #fffaf0 0 44%, #98481a 0 56%, #fffaf0 0 66%, #efb82c 0 90%, #26150d 0);
 }
 
-.db-strap[data-facet="type"] {
+.db-strap[data-aspect="type"] {
   --db-strap: #191919;
 }
 
-.db-strap[data-facet="type"]::before {
+.db-strap[data-aspect="type"]::before {
   content: "가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
   content: "가나다라마바사아자차카타파하가나다라마바사아자차카타파하" / "";
   position: absolute;
@@ -124,28 +124,49 @@ button.db-strap {
 }
 
 /* A tape measure. */
-.db-strap[data-facet="scale"] {
+.db-strap[data-aspect="scale"] {
   --db-strap:
     repeating-linear-gradient(90deg, #191c1b 0 1.5px, transparent 1.5px 30px) 0 100% / 100% 60% no-repeat,
     repeating-linear-gradient(90deg, #191c1b 0 1px, transparent 1px 6px) 0 100% / 100% 32% no-repeat,
     #ffcb2e;
 }
 
-.db-strap[data-facet="space"] {
+.db-strap[data-aspect="space"] {
   --db-strap:
     repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 7px / 100% 2.5px no-repeat,
     repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 calc(100% - 7px) / 100% 2.5px no-repeat,
     #2456e0;
 }
 
-.db-strap[data-facet="shape"] {
+.db-strap[data-aspect="shape"] {
   --db-strap:
     radial-gradient(circle, #ffffff 4.6px, transparent 5.2px) 0 0 / 18px 100%,
     #e2432e;
 }
 
-.db-strap[data-facet="motion"] {
+.db-strap[data-aspect="motion"] {
   --db-strap: repeating-linear-gradient(115deg, #7c35c9 0 9px, #b98bf0 9px 15px);
+}
+
+/* Bricks: each row lies over the joints of the one below. */
+.db-strap[data-aspect="build"] {
+  --db-strap:
+    linear-gradient(#f6e6d6 2px, transparent 2px) 0 0 / 100% 15px,
+    linear-gradient(90deg, #f6e6d6 2px, transparent 2px) 0 0 / 26px 15px repeat-x,
+    linear-gradient(90deg, #f6e6d6 2px, transparent 2px) 13px 15px / 26px 15px repeat-x,
+    linear-gradient(90deg, #f6e6d6 2px, transparent 2px) 0 30px / 26px 15px repeat-x,
+    #8f4a26;
+}
+
+/* Lines of writing, each as long as it is. */
+.db-strap[data-aspect="content"] {
+  --db-strap:
+    linear-gradient(#ffffff 0 0) 6px 4px / 86% 2.5px no-repeat,
+    linear-gradient(#ffffff 0 0) 6px 12px / 72% 2.5px no-repeat,
+    linear-gradient(#ffffff 0 0) 6px 20px / 90% 2.5px no-repeat,
+    linear-gradient(#ffffff 0 0) 6px 28px / 78% 2.5px no-repeat,
+    linear-gradient(#ffffff 0 0) 6px 36px / 58% 2.5px no-repeat,
+    #0b6e5f;
 }
 
 /* ── Sentences that lie ready ── */

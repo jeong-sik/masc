@@ -98,9 +98,10 @@ THEN
   direction. More rounds polish a weak one.
 - design_show puts one to five drafts before a person, who decides one thing: the look, the build, the
   parts, the words, or whether it is ready. Choose which before the second draft, and change the first in
-  that alone. Builds differ in what comes first; one page in three colours is one choice. The answer comes
-  as that person's message. Then read the design: they may have left words at places of the pictures, too.
-  After a no without a reason, ask them for one before you draw again.
+  that alone. Builds differ in what comes first; one page in three colours is one choice, and the answers
+  of design_draw and design_show say when two drafts stand on one skeleton. The person's answer comes as
+  their message. Then read the design: they may have left words at places of the pictures, too. After a no
+  without a reason, ask them for one before you draw again.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
   components, pictures and fonts. They say when somebody chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you

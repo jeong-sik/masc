@@ -83,9 +83,6 @@ val cross : (facet * t) list -> t -> t * string list
     they need. The names are those of the same facets that kept their value all
     the same: the other foundation has no line for them. *)
 
-val differ : t option list -> facet list
-(** The facets under which these do not all say the same. *)
-
 val changed : t option -> t option -> string list
 (** The names that have another line in the second one, or a line in one of the
     two only. *)

@@ -55,7 +55,7 @@ let person = need "who" (or_null any_text)
 
 let answer = closed (
     let+ said = need "answer" (word "answer") and+ draft = may "draft" from_one
-    and+ _ = need "because" (many Foundation.facet) and+ words = need "words" any_text
+    and+ _ = need "because" (many Aspect.word) and+ words = need "words" any_text
     and+ who = person and+ _ = need "at" number in
     draft, String.concat " " [ Option.value who ~default:"no account"; said; words ])
 
@@ -73,7 +73,7 @@ let round = closed (that (function
     (let+ _ = need "design" text and+ n = need "round" from_one and+ _ = need "ask" text
      and+ _ = need "question" any_text and+ _ = need "decides" (or_null above)
      and+ _ = need "because" (or_null text) and+ order = need "order" (many ~least:1 from_one)
-     and+ _ = need "differ" (many Foundation.facet) and+ _ = need "shown" (by_name (many shot))
+     and+ _ = need "differ" (many Aspect.word) and+ _ = need "shown" (by_name (many shot))
      and+ _ = need "who" any_text and+ _ = need "at" number and+ answer = need "answer" (or_null answer)
      and+ withdrawn = need "withdrawn" (or_null any_text) in
      n, order, answer, withdrawn))

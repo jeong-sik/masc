@@ -35,6 +35,9 @@ type answer = { parts : part list; pictures : picture list; files : file list }
 val only : part list -> answer
 val lines : string list -> answer
 
+val listed : string list -> string
+(** ["1, 2 and 3"] *)
+
 val some : string list -> string
 (** The first of these names, and how many more there are. *)
 

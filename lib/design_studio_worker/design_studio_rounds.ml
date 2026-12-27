@@ -1,5 +1,5 @@
+module Aspect = Design_studio_aspect
 module Decides = Design_studio_decides
-module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
 module Words = Design_studio_words
@@ -11,6 +11,8 @@ type shot = { frame : string; width : int; height : int; picture : string; glanc
 let shot ({ frame; width; height; picture; glance; outline = _; facts = _ } : Protocol.shown) =
   { frame; width; height; picture; glance }
 
+type common = { same : Aspect.t list; near : Aspect.t list }
+
 type said =
   | This of int
   | Alike
@@ -19,7 +21,7 @@ type said =
 
 type answer = {
   said : said;
-  because : Foundation.facet list;
+  because : Aspect.t list;
   words : string;
   who : string option;
   at : float;
@@ -43,7 +45,8 @@ type t = {
   decides : Decides.t option;
   because : string option;
   lot : int list;
-  differ : Foundation.facet list;
+  differ : Aspect.t list;
+  common : common option;
   shown : (int * shot list) list;
   who : string;
   at : float;
@@ -56,7 +59,8 @@ type fresh = {
   decides : Decides.t;
   because : string option;
   lot : int list;
-  differ : Foundation.facet list;
+  differ : Aspect.t list;
+  common : common option;
   shown : (int * shot list) list;
   who : string;
 }
@@ -89,8 +93,8 @@ let shown_json shown : Yojson.Safe.t =
 let lot_shape = Argument_shape.(many (whole ~least:1 ~most:largest))
 let lot_json lot : Yojson.Safe.t = `List (List.map (fun n -> `Int n) lot)
 
-let facets_shape = Argument_shape.many Foundation.facet
-let facets facets = Store.texts (List.map Foundation.facet_text facets)
+let aspects_shape = Argument_shape.many Aspect.word
+let aspects aspects = Store.texts (List.map Aspect.text aspects)
 
 (* These two are endings as an answer is, and stand in the same place, with their
    reason where the words of an answer stand. *)
@@ -111,7 +115,7 @@ let said_of_text text draft = match draft with
 
 let columns =
   "design, round, ask, question, lot, differ, shown, rounds.who, rounds.at, why, \
-   answer, draft, picks.because, words, picks.who, picks.at, request, decides, round_because.because"
+   answer, draft, picks.because, words, picks.who, picks.at, request, decides, round_because.because, same, near"
 
 let ending row =
   let* kind = Store.text_or_null_at row 10 in
@@ -123,7 +127,7 @@ let ending row =
   | Some kind ->
     let* draft = Store.number_or_null_at row 11 in
     let* said = said_of_text kind draft in
-    let* because = Store.json_at facets_shape row 12 in
+    let* because = Store.json_at aspects_shape row 12 in
     let* words = Store.text_at row 13 in
     let* who = Store.text_or_null_at row 14 in
     let+ at = Store.real_at row 15 in
@@ -135,7 +139,7 @@ let of_row row =
   let* ask = Store.text_at row 2 in
   let* question = Store.text_at row 3 in
   let* lot = Store.json_at lot_shape row 4 in
-  let* differ = Store.json_at facets_shape row 5 in
+  let* differ = Store.json_at aspects_shape row 5 in
   let* shown = Store.json_at shown_shape row 6 in
   let* who = Store.text_at row 7 in
   let* at = Store.real_at row 8 in
@@ -145,13 +149,20 @@ let of_row row =
     | None -> Ok None
     | Some word -> Result.map Option.some (Decides.of_text word) in
   let* because = Store.text_or_null_at row 18 in
+  let* same = Store.text_or_null_at row 19 in
+  let* common = match same with
+    | None -> Ok None
+    | Some (_ : string) ->
+      let* same = Store.json_at aspects_shape row 19 in
+      let+ near = Store.json_at aspects_shape row 20 in
+      Some { same; near } in
   let+ ending = ending row in
   (* An answer that somebody gave before the host closed the question counts. *)
   let state = match ending, taken_back with
     | Some ending, (Some _ | None) -> Ended ending
     | None, Some why -> Taken_back why
     | None, None -> Open in
-  { design; round; ask; question; decides; because; lot; differ; shown; who; at; state }
+  { design; round; ask; question; decides; because; lot; differ; common; shown; who; at; state }
 
 let request_of_row row = Store.json_at Argument_shape.anything row 16
 
@@ -159,8 +170,8 @@ let request_of_row row = Store.json_at Argument_shape.anything row 16
 
 let select more =
   Printf.sprintf "SELECT %s FROM rounds LEFT JOIN round_decides USING (design, round) \
-                  LEFT JOIN round_because USING (design, round) LEFT JOIN taken_back USING (design, round) \
-                  LEFT JOIN picks USING (design, round) %s" columns more
+                  LEFT JOIN round_because USING (design, round) LEFT JOIN round_common USING (design, round) \
+                  LEFT JOIN taken_back USING (design, round) LEFT JOIN picks USING (design, round) %s" columns more
 
 let find db ~design round =
   Store.first db (select "WHERE design = ? AND round = ?") [ Store.text design; Store.number round ] of_row
@@ -206,7 +217,7 @@ let say_that_it_is_taken_back db ~design ~round ~why ~who ~now =
 (* The person reads it. *)
 let another_question = "새 물음으로 바꿨습니다."
 
-let put store ~now ~request { design; question; decides; because; lot; differ; shown; who } =
+let put store ~now ~request { design; question; decides; because; lot; differ; common; shown; who } =
   Store.write store (fun db ->
       let* before = open_of db design in
       match before with
@@ -219,21 +230,26 @@ let put store ~now ~request { design; question; decides; because; lot; differ; s
         let round = 1 + Option.value last ~default:0 in
         (* The host remembers its questions for longer than this folder may last. *)
         let ask = Printf.sprintf "%s:%d:%.0f" design round now in
-        let round = { design; round; ask; question; decides = Some decides; because; lot; differ; shown; who;
+        let round = { design; round; ask; question; decides = Some decides; because; lot; differ; common; shown; who;
                       at = now; state = Open } in
         let* () = Store.add db
             "INSERT INTO rounds(design, round, ask, request, question, lot, differ, shown, who, at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             [ Store.text design; Store.number round.round; Store.text ask; Store.json (request round);
-              Store.text question; Store.json (lot_json lot); facets differ; Store.json (shown_json shown);
+              Store.text question; Store.json (lot_json lot); aspects differ; Store.json (shown_json shown);
               Store.text who; Store.real now ] in
         let* () = Store.add db "INSERT INTO round_decides(design, round, decides) VALUES (?, ?, ?)"
             [ Store.text design; Store.number round.round; Store.text (Decides.text decides) ] in
-        let+ () = match because with
+        let* () = match because with
           | None -> Ok ()
           | Some because ->
             Store.add db "INSERT INTO round_because(design, round, because) VALUES (?, ?, ?)"
               [ Store.text design; Store.number round.round; Store.text because ] in
+        let+ () = match common with
+          | None -> Ok ()
+          | Some { same; near } ->
+            Store.add db "INSERT INTO round_common(design, round, same, near) VALUES (?, ?, ?, ?)"
+              [ Store.text design; Store.number round.round; aspects same; aspects near ] in
         Asked { round; instead_of = before })
 
 let take_back store ~design ~round ~why ~who ~now =
@@ -257,7 +273,7 @@ let finish store (round : t) ending ~now =
       Store.add db "INSERT INTO picks(design, round, answer, draft, because, words, who, at) \
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (design, round) DO NOTHING"
         [ Store.text round.design; Store.number round.round; Store.text answer; Store.number_or_null draft;
-          facets because; Store.text words; Store.text_or_null who; Store.real at ])
+          aspects because; Store.text words; Store.text_or_null who; Store.real at ])
 
 (* -- What people took. -- *)
 

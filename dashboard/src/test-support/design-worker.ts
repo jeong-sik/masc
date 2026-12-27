@@ -1,4 +1,4 @@
-import type { Answer, Card, Draft, Facet, Piece, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Aspect, Card, Draft, Piece, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -16,9 +16,9 @@ export interface KeptDesign {
 
 export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
 
-/** Words of a question that the host shows, by facet. */
-const FACET_LABELS: Readonly<Record<Facet, string>> = {
-  colour: '색', type: '글자체', scale: '글자 크기', space: '여백', shape: '모양', motion: '움직임',
+/** Words of a question that the host shows, by reason. */
+const ASPECT_LABELS: Readonly<Record<Aspect, string>> = {
+  colour: '색', type: '글자체', scale: '글자 크기', space: '여백', shape: '모양', motion: '움직임', build: '배치', content: '내용',
 }
 
 export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> = {}): Draft => ({
@@ -52,7 +52,7 @@ function questionsOf({ design, order, differ, question }: Round) {
     },
     ...(single || differ.length === 0 ? [] : [{
       question_id: 'why', header: '까닭', mode: 'multi', ...text('무엇 때문인가요? 안 골라도 됩니다.'),
-      choices: differ.map(facet => choice(facet, FACET_LABELS[facet])),
+      choices: differ.map(aspect => choice(aspect, ASPECT_LABELS[aspect])),
     }]),
     { question_id: 'words', header: '하고 싶은 말', mode: 'single', ...text('더 하고 싶은 말이 있으면 적어 주세요.', '제목은 조금 더 작게요'), choices: [] },
   ]
@@ -69,7 +69,7 @@ function answerOf(round: Round, answers: readonly Submission[], at: number): Ans
   const which = said('which')
   const chosen = which?.choice_ids?.[0]
   const rest = {
-    because: (said('why')?.choice_ids ?? []) as readonly Facet[],
+    because: (said('why')?.choice_ids ?? []) as readonly Aspect[],
     words: [which?.text, said('words')?.text].filter(Boolean).join('\n'), who: 'operator', at,
   }
   if (chosen === undefined) return { answer: 'words', ...rest }

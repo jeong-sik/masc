@@ -127,3 +127,11 @@ let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
              file "picture"; file "glance"; file "outline"; file "facts" ] in
   `Assoc [ "page", put page; "frames", `List (List.map shown frames); "bounds", `List bounds;
            "lacking", `List []; "notes", `List []; "whole", `Bool whole ]
+
+(* How many tenths two drawings have in common. Eight are the same, and five are
+   much the same build. *)
+let alike ~build aspects : Yojson.Safe.t =
+  let measured tenths = [ "share", share (tenths, 10); "from", share (8, 10) ] in
+  `Assoc [
+    "aspects", `List (List.map (fun (aspect, tenths) -> `Assoc (("aspect", string aspect) :: measured tenths)) aspects);
+    "build", `Assoc (("near", share (5, 10)) :: ("say", string "a box 300px wide (e1)") :: measured build) ]

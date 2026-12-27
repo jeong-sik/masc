@@ -71,7 +71,7 @@ let stands (round : Rounds.t) = match round.state with
           | Alike -> "alike"
           | None_of_them -> "none"
           | In_words -> "words")
-      :: List.map Foundation.facet_text because @ [ words ])
+      :: List.map Aspect.text because @ [ words ])
 
 let state run = List.map stands (rounds run)
 
@@ -92,7 +92,7 @@ let the_host_can_ask_it ~sw folder =
   let choices = List.map (fun (question : Ask.question) ->
       String.concat " " (List.map (fun (choice : Ask.choice) -> choice.choice_id) question.choices)) (questions run) in
   texts "the drafts as they lie, and in what they differ"
-    [ "slow-bread/2 slow-bread/1 alike none"; "colour"; "" ] choices;
+    [ "slow-bread/2 slow-bread/1 alike none"; "colour build"; "" ] choices;
   let before = listing run in
   is "the same words after a restart" true (before = listing (start ~sw folder));
   texts "and an end of the pages" [] (names run ~after:(List.hd (names run)));
@@ -107,12 +107,12 @@ let an_answer_counts_once ~sw folder =
   let name = List.hd (names run) and asked = questions run in
   is "a word that this worker does not know is brought again" true (delivers run name (ended "postponed") = None);
   texts "and ends nothing" [ "open" ] (state run);
-  let first = answered asked [ "which", chose "slow-bread/2"; "why", chose "colour"; "words", Wrote "제목은 작게요" ] in
+  let first = answered asked [ "which", chose "slow-bread/2"; "why", chose "build"; "words", Wrote "제목은 작게요" ] in
   is "it is accepted" true (delivers run name first = Some true);
-  texts "and on the disk" [ "the-owner 2 colour 제목은 작게요" ] (state (start ~sw folder));
+  texts "and on the disk" [ "the-owner 2 build 제목은 작게요" ] (state (start ~sw folder));
   let second = answered asked [ "which", chose "alike"; "why", Skipped; "words", Skipped ] in
   is "nobody waits for another one" true (delivers run name second = Some false);
-  texts "the first one stays" [ "the-owner 2 colour 제목은 작게요" ] (state run);
+  texts "the first one stays" [ "the-owner 2 build 제목은 작게요" ] (state run);
   texts "and nothing is asked any more" [] (names run);
   is_refused "it is not taken back" run (take_back 1);
   (* The words of a cable name neither the design nor the draft. *)
@@ -126,7 +126,7 @@ let an_answer_counts_once ~sw folder =
   let in_words = answered asked [ "which", Wrote "1번이 좋은데 색만 바꿔 주세요"; "why", Skipped; "words", Skipped ] in
   is "the same question can be asked again" true (delivers run (List.hd (names run)) in_words = Some true);
   texts "and words pick no draft"
-    [ "the-owner words 1번이 좋은데 색만 바꿔 주세요"; "the-owner 2 colour 제목은 작게요" ] (state run);
+    [ "the-owner words 1번이 좋은데 색만 바꿔 주세요"; "the-owner 2 build 제목은 작게요" ] (state run);
   ignore (does run "design_release" [ "draft", string "slow-bread/2" ] : told);
   texts "a bell rings for each question, for an answer that takes a draft, and for a release"
     [ "design/drafts slow-bread/2"; "design/drafts slow-bread/1"; "design/to-choose slow-bread:2";
@@ -149,7 +149,7 @@ let a_no_without_a_reason_says_so ~sw folder =
   let in_words = told_after [ "why", Skipped; "words", Wrote "둘 다 어두워요" ] in
   let alone = told_after [ "why", Skipped; "words", Skipped ] in
   let last lines = String.trim (List.nth lines (List.length lines - 1)) in
-  texts "their words are the end of it" [ "둘 다 어두워요" ] [ last in_words ];
+  texts "whoever said why is not asked again" [ last for_a_facet ] [ last in_words ];
   Alcotest.(check int) "without a reason there is a line more" (List.length for_a_facet + 1) (List.length alone)
 
 let a_design_has_one_open_question ~sw folder =

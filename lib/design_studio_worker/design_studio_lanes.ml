@@ -1,6 +1,6 @@
 module Address = Design_studio_address
+module Aspect = Design_studio_aspect
 module Drafts = Design_studio_drafts
-module Question = Design_studio_question
 module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module Rounds = Design_studio_rounds
@@ -39,7 +39,7 @@ let or_nothing = function "" -> nothing | text -> text
 
 let of_choice ({ design; _ } as asked : Rounds.t) =
   Option.map (fun (n, { Rounds.because; words; who; at; said = _ }) ->
-      let because = String.concat ", " (List.map Question.facet_label because) in
+      let because = String.concat ", " (List.map Aspect.label because) in
       row picks ~id:(name_of asked ^ ":answer") ~title:(Address.draft design n) ~design ~at ~actor:who
         [ "draft", `Int n; "because", `String (or_nothing because);
           "words", `String (or_nothing (Reply.clipped words)) ])

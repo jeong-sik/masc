@@ -4,7 +4,6 @@ import { devices } from 'playwright'
 import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -105,13 +104,20 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
   })
   const designs = [
     asked('next-match', [list, next], {
-      question: '어느 쪽에서 다음 경기를 더 빨리 찾으셨나요?', differ: ['scale', 'space'],
-      decides: { what: 'build', say: '배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다.' },
+      question: '어느 쪽에서 다음 경기를 더 빨리 찾으셨나요?', differ: ['scale', 'build'],
+      decides: {
+        what: 'build',
+        say: '배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다. 글자체, 모양과 내용은 같습니다.',
+      },
     }),
-    // The fullest that a question gets: all the words that it may have, and every facet as a reason.
+    // The fullest that a question gets: all the words that it may have, and everything that is measured as a reason.
     asked('match-day', [list, noon], {
-      question: LONGEST_QUESTION, because: LONGEST_REASON, differ: FACETS,
-      decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' },
+      question: LONGEST_QUESTION, because: LONGEST_REASON,
+      differ: ['colour', 'type', 'scale', 'shape', 'build', 'content'],
+      decides: {
+        what: 'look',
+        say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다. 배치와 내용도 다르지만, 이번에는 모습만 고릅니다.',
+      },
     }),
   ]
   const studio = designStudio({ installation, files, designs })
@@ -204,7 +210,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     await said.waitFor()
     const { answers } = studio.answers.find(({ ask_id }) => ask_id === ask)
     assert.equal(answers.find(({ question_id }) => question_id === 'words').response.text, written)
-    assert(await wholeLabel(said.locator('[data-facet=scale]')), 'The name of a given reason must not be cut off')
+    assert(await wholeLabel(said.locator('[data-aspect=scale]')), 'The name of a given reason must not be cut off')
     await keep('answered')
   }
   assert(ready.look > ready.build, 'A question about the look has more sentences ready')

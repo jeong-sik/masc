@@ -12,8 +12,10 @@ val round : Rounds.t -> string
 (** One of them, with what came of it. *)
 
 val rounds : Rounds.t list -> string
-(** All of a design, the newest first. When nobody said what was wrong with the
-    drafts of that one, this says so and what to do about it. *)
+(** All of a design, the newest first. Of that one it says more: what else came
+    with the draft that was chosen, or in what the drafts differed that nobody
+    wanted. When nobody said what was wrong with them, this says so and what to
+    do about it. *)
 
 val choices : Rounds.t list -> string
 (** The drafts that people took in them: when, for what, why, what they were

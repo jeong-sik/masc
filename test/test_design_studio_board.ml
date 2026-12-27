@@ -55,7 +55,7 @@ let questions_and_what_became_of_them ~sw folder =
   let hears said words =
     shows (ask [ 1; 2 ]);
     let asked = List.hd (ok (Store.read run.kit.store (fun db -> Rounds.newest db ~most:1))) in
-    let answer = { Rounds.said; because = [ Colour ]; words; who = Some "acct-mina"; at = 7. } in
+    let answer = { Rounds.said; because = [ Facet Colour ]; words; who = Some "acct-mina"; at = 7. } in
     ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.) in
   hears (This 2) "제목은 작게요";
   shows (ask [ 2 ]);
@@ -90,11 +90,25 @@ let a_line_above_the_question ~sw folder =
     let round, beside = waiting ~sw folder in
     let what, line = ok (Argument_shape.read Board.above word (get "decides" round)) in
     check "the round keeps its word" word what;
-    has beside line;
+    is "both have all of it" true (String.ends_with ~suffix:line beside);
     line in
   let lines = List.concat_map (fun decides -> List.map (line decides) [ [ 1 ]; [ 1; 2 ] ]) Decides.all in
   is "every word has a line of its own, for one draft and for several" true
     (List.compare_lengths (List.sort_uniq String.compare lines) lines = 0)
+
+(* Whoever picks one for its build gets its colours and its boxes as well. *)
+let what_comes_with_the_build ~sw folder =
+  let run = two_drafts ~sw folder in
+  let knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "alike") then knows asked
+      else Answers (alike ~build:2 [ "colour", 2; "type", 10; "scale", 10; "shape", 2; "content", 10 ]));
+  ignore (does run "design_show" (ask ~decides:"build" [ 1; 2 ]) : told);
+  let round, _ = waiting ~sw folder in
+  let line = text_of (get "say" (get "decides" round)) in
+  let named = List.filter (fun aspect -> String_util.contains_substring line (Aspect.label aspect)) Aspect.all in
+  texts "the person reads what they decide, and what comes with it" [ "colour"; "shape"; "build" ]
+    (List.map Aspect.text named)
 
 let why_it_is_asked ~sw folder =
   let run = two_drafts ~sw folder and why = "고르신 배치로 나머지 화면도 그립니다" in
@@ -434,6 +448,7 @@ let () =
       Alcotest.test_case "the example" `Quick the_example_fits;
       test "questions and what became of them" questions_and_what_became_of_them;
       test "a line above the question" a_line_above_the_question;
+      test "what comes with the build that a person picks" what_comes_with_the_build;
       test "why it is asked" why_it_is_asked;
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;

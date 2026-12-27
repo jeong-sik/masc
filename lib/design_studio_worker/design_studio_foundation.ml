@@ -170,20 +170,6 @@ let cross taken foundation =
   List.filter_map (fun (line : line) ->
       if is_taken line && List.mem line.key stayed then Some line.key else None) lines
 
-(* Whoever writes a line aligns it as they like. *)
-let words_of line = List.filter (fun word -> not (String.equal word "")) (String.split_on_char ' ' line)
-
-let differ foundations =
-  let under facet = function
-    | None -> []
-    | Some { lines; _ } ->
-      List.sort (List.compare String.compare) (List.filter_map (fun (line : line) ->
-          if line.sort = Under facet then Some (words_of line.text.written) else None) lines) in
-  let is_not_the_same facet = match List.map (under facet) foundations with
-    | [] -> false
-    | first :: others -> List.exists (fun other -> other <> first) others in
-  List.filter is_not_the_same facets
-
 let changed before after =
   let names = function
     | None -> []

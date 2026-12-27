@@ -1,3 +1,4 @@
+module Aspect = Design_studio_aspect
 module Foundation = Design_studio_foundation
 module Laws = Design_records_laws
 module Shape = Argument_shape
@@ -5,7 +6,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 2
+let version = 3
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -174,6 +175,24 @@ let differ ~before ~after ~marks =
       closed (
         let+ changed = need "changes" (many changed) and+ same = need "same" (many any_text) in
         { changed; same }))
+
+type measured = { aspect : Aspect.t; share : Laws.share; from : Laws.share }
+type built = { share : Laws.share; from : Laws.share; near : Laws.share; say : string }
+type alike = { aspects : measured list; build : built option }
+
+let alike ~one ~other =
+  question Reading "alike" [ "one", string one; "other", string other ]
+    Shape.(
+      let measured = closed (
+          let+ aspect = need "aspect" Aspect.word and+ share = need "share" share and+ from = need "from" share in
+          ({ aspect; share; from } : measured)) in
+      let built = closed (
+          let+ share = need "share" share and+ from = need "from" share and+ near = need "near" share
+          and+ say = need "say" any_text in
+          { share; from; near; say }) in
+      closed (
+        let+ aspects = need "aspects" (many measured) and+ build = may "build" built in
+        { aspects; build }))
 
 let place ~facts ~x ~y =
   question Reading "place" [ "facts", string facts; "x", `Int x; "y", `Int y ]

@@ -13,8 +13,7 @@
      constructor order regardless of slot order, and unknown wire tokens
      never become size evidence ([of_string] None).
    - [combine] folds slot evidence into one verdict where
-     [provider_input_refusals] is order-independent while
-     [measured_cli_capacity] keeps the larger limit and [invalid_output]
+     [provider_input_refusals] is order-independent and [invalid_output]
      poisons the size verdict. *)
 
 open Masc
@@ -49,11 +48,6 @@ let measured runtime_id actual max_chars =
                   (`Assoc [ "input_error_code", `String "input_too_large"
                           ; "actual_chars", `Int actual
                           ; "max_chars", `Int max_chars ] ) } ) } )
-
-let max_of evidence =
-  match evidence.S.measured_cli_capacity with
-  | Some { Keeper_lane_cli_oneshot.capacity = { max_chars; _ }; _ } -> Some max_chars
-  | None -> None
 
 let test_union_canonical_order () =
   let check label left right expected =
@@ -94,12 +88,6 @@ let test_combine_refusal_order_independence () =
     (refusals (S.combine right left));
   Alcotest.(check bool) "combined evidence still answers size" true
     (S.refuses_input_capacity (S.combine left right))
-
-let test_combine_keeps_larger_cli_limit () =
-  Alcotest.(check (option int)) "larger measured limit survives" (Some 21)
-    (max_of (S.combine (measured "cli-primary" 21 17) (measured "cli-secondary" 25 21)));
-  Alcotest.(check (option int)) "smaller-first order keeps the same limit" (Some 21)
-    (max_of (S.combine (measured "cli-secondary" 25 21) (measured "cli-primary" 21 17)))
 
 let test_invalid_output_poisons_size () =
   let evidence = S.combine (named EO.Context_overflow) S.invalid_output in
@@ -277,8 +265,6 @@ let () =
     ; "combine algebra"
     , [ Alcotest.test_case "refusals are order independent" `Quick
           test_combine_refusal_order_independence
-      ; Alcotest.test_case "larger measured CLI limit survives" `Quick
-          test_combine_keeps_larger_cli_limit
       ; Alcotest.test_case "invalid output poisons the size verdict" `Quick
           test_invalid_output_poisons_size
       ; Alcotest.test_case "capacity-only retains every non-capacity visit" `Quick

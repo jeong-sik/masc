@@ -145,10 +145,6 @@ val prompt_with_schema :
     writes (Claude Code, Codex, the ACP hosts), including its schema
     instructions. *)
 
-type input_capacity =
-  { runtime_id : string
-  ; capacity : Runtime_codex_error.input_capacity
-  }
-val input_capacity : failure -> input_capacity option
+val input_capacity : failure -> Runtime_codex_error.input_capacity option
 (** Server-reported capacity for the failed official-client slot, never inferred
     from diagnostic prose or generic invalid parameters. *)

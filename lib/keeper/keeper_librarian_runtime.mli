@@ -29,8 +29,7 @@ type failure_kind =
   | Unhandled_exception
 
 val run_best_effort
-  :  ?on_cli_input_limit:(Keeper_lane_cli_oneshot.input_capacity -> unit)
-  -> ?on_context_committed:(Keeper_librarian_context.version -> unit)
+  :  ?on_context_committed:(Keeper_librarian_context.version -> unit)
        (** The working-context version this pass wrote, observed right after
            that write succeeds. Must only update caller-owned in-memory state,
            without I/O, yielding or raising. *)

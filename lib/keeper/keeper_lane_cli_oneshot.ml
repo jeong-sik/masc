@@ -289,15 +289,9 @@ let run_selected ?runner ?observe ~base_dir ~(runtime : Runtime_instance.t) ~sys
     ~system_prompt ~requirement ~prompt ()
 ;;
 
-type input_capacity =
-  { runtime_id : string
-  ; capacity : Runtime_codex_error.input_capacity
-  }
-
 let input_capacity = function
-  | Execution_failed { runtime_id; cause = Fusion_official_client.Codex_failure error } ->
+  | Execution_failed { cause = Fusion_official_client.Codex_failure error; _ } ->
     Runtime_codex_error.input_capacity_refusal error
-    |> Option.map (fun capacity -> {runtime_id; capacity})
   | Execution_failed
       { cause =
           ( Fusion_official_client.Missing_reply

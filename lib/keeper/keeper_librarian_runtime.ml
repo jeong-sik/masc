@@ -248,7 +248,6 @@ let context_write_json = function
 ;;
 
 let run_best_effort
-      ?(on_cli_input_limit = fun _ -> ())
       ?(on_context_committed = fun _ -> ())
       ?cli_runner
       ~base_path
@@ -473,8 +472,6 @@ let run_best_effort
                    ]);
               Eio.Fiber.check ()
             | Error error ->
-              let evidence = extraction_failure_evidence error in
-              Option.iter on_cli_input_limit evidence.measured_cli_capacity;
               let detail = extraction_error_to_string error in
               complete
                 ?selected_slot:(extraction_error_slot error)

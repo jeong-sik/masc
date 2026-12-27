@@ -3,7 +3,7 @@ module Runtime = Keeper_librarian_runtime
 module Fixture = Exact_output_fixture
 module Runs = Exact_lane_run_registry
 
-let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keeper_id ~first_overflow ~status ~expected () =
+let test_failed_walk ?(cli_errors = []) ~base_path ~registry ~keeper_id ~first_overflow ~status () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let net = env#net and clock = env#clock in
@@ -58,17 +58,11 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
   let cli_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     cli_calls := !cli_calls @ [runtime_id];
     Error (List.assoc runtime_id cli_errors) in
-  let refused = ref 0 and committed = ref false and observed_limit = ref None in
+  let committed = ref false in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Runtime.run_best_effort ~cli_runner
-    ~on_cli_input_limit:(fun limit ->
-      incr refused;
-      observed_limit := Some (limit.Keeper_lane_cli_oneshot.runtime_id, limit.capacity.max_chars))
     ~on_context_committed:(fun _ -> committed := true)
     ~base_path ~keepers_dir ~keeper_id input;
-  Alcotest.(check int) "only a CLI slot reports an input limit" expected !refused;
-  Option.iter (fun expected -> Alcotest.(check (option (pair string int)))
-    "limit retains the actual refusing runtime" (Some expected) !observed_limit) expected_limit;
   Alcotest.(check (list string)) "CLI candidates ran in order"
     (List.map fst cli_errors) !cli_calls;
   Alcotest.(check int) "terminal provider really received the request" 1 !posts;
@@ -240,9 +234,9 @@ let () =
   let root = Option.value (Sys.getenv_opt "DUNE_SOURCEROOT") ~default:(Sys.getcwd ()) in
   Prompt_registry.set_markdown_dir (Filename.concat root "config/prompts");
   Prompt_defaults.init ();
-  let case name first_overflow status expected =
+  let case name first_overflow status =
     Alcotest.test_case name `Quick
-      (test_callback ~base_path ~registry ~keeper_id:name ~first_overflow ~status ~expected) in
+      (test_failed_walk ~base_path ~registry ~keeper_id:name ~first_overflow ~status) in
   let codex_error data = Fusion_official_client.Codex_failure
     (Runtime_codex_error.Rpc_error
       { method_ = "turn/start"; code = Some (-32602);
@@ -251,17 +245,14 @@ let () =
   let capacity = codex_error (Some (`Assoc [
     "input_error_code", `String "input_too_large";
     "actual_chars", `Int 23; "max_chars", `Int 17])) in
-  let larger_capacity = codex_error (Some (`Assoc [
-    "input_error_code", `String "input_too_large";
-    "actual_chars", `Int 23; "max_chars", `Int 21])) in
   let generic = codex_error None in
   let quota = Fusion_official_client.Setup_failure "quota" in
-  let cli_case ?(first_overflow = false) ?expected_limit name cli_errors expected =
+  let cli_case ?(first_overflow = false) name cli_errors =
     Alcotest.test_case name `Quick (fun () ->
       Fixture.with_official_client_runtimes @@ fun () ->
-      test_callback ~cli_errors ?expected_limit ~base_path ~registry ~keeper_id:name
-        ~first_overflow ~status:`Too_many_requests ~expected ()) in
-  Alcotest.run "Librarian capacity callbacks"
+      test_failed_walk ~cli_errors ~base_path ~registry ~keeper_id:name
+        ~first_overflow ~status:`Too_many_requests ()) in
+  Alcotest.run "Librarian failed walks"
     ["size verdict", [Alcotest.test_case "named input refusal is separate from descent evidence" `Quick
        test_named_provider_input_refusals;
        Alcotest.test_case "original native context flags remain admission authority" `Quick
@@ -271,33 +262,20 @@ let () =
      "run record", [Alcotest.test_case "a failed run names the last slot it visited" `Quick
        (test_a_failed_run_names_the_last_visited_slot ~base_path ~registry)];
      "actual HTTP outcomes", [
-      (* An API slot states its limit in provider prose, which this process
-         cannot read back into a number, so it reports none. *)
-      case "capacity-final" false `Request_entity_too_large 0;
-      case "quota-final" false `Too_many_requests 0;
-      case "capacity-then-quota" true `Too_many_requests 0;
-      case "capacity-then-auth" true `Unauthorized 0;
-      case "capacity-then-capacity" true `Request_entity_too_large 0;
-      case "empty-completion-final" false `OK 0];
+      case "capacity-final" false `Request_entity_too_large;
+      case "quota-final" false `Too_many_requests;
+      case "capacity-then-quota" true `Too_many_requests;
+      case "capacity-then-auth" true `Unauthorized;
+      case "capacity-then-capacity" true `Request_entity_too_large;
+      case "empty-completion-final" false `OK];
     "HTTP to CLI outcomes", [
-      (* Typed capacity survives later quota failures in either walk order. *)
-      cli_case "quota-then-cli-capacity" [Fixture.cli_primary_runtime, capacity] 1;
-      cli_case "quota-then-cli-generic-rpc" [Fixture.cli_primary_runtime, generic] 0;
-      cli_case ~expected_limit:(Fixture.cli_primary_runtime, 17) "cli-capacity-then-quota"
-        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, quota] 1;
-      cli_case ~expected_limit:(Fixture.cli_primary_runtime, 17) "cli-capacity-then-generic-rpc"
-        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, generic] 1;
-      cli_case ~expected_limit:(Fixture.cli_secondary_runtime, 17) "cli-quota-then-capacity"
-        [Fixture.cli_primary_runtime, quota; Fixture.cli_secondary_runtime, capacity] 1;
-      cli_case ~expected_limit:(Fixture.cli_secondary_runtime, 21) "cli-two-capacities"
-        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, larger_capacity] 1;
-      cli_case ~expected_limit:(Fixture.cli_primary_runtime, 21) "cli-two-capacities-reversed"
-        [Fixture.cli_primary_runtime, larger_capacity; Fixture.cli_secondary_runtime, capacity] 1;
-      cli_case ~expected_limit:(Fixture.cli_primary_runtime, 17) "cli-equal-capacities-keep-first"
-        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, capacity] 1;
-      cli_case ~expected_limit:(Fixture.cli_secondary_runtime, 17) "cli-equal-capacities-reversed"
-        [Fixture.cli_secondary_runtime, capacity; Fixture.cli_primary_runtime, capacity] 1;
-      (* The API walk that sent the pass to the official client met a size
-         refusal. The client's own failure names no limit. *)
+      cli_case "quota-then-cli-capacity" [Fixture.cli_primary_runtime, capacity];
+      cli_case "quota-then-cli-generic-rpc" [Fixture.cli_primary_runtime, generic];
+      cli_case "cli-capacity-then-quota"
+        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, quota];
+      cli_case "cli-capacity-then-generic-rpc"
+        [Fixture.cli_primary_runtime, capacity; Fixture.cli_secondary_runtime, generic];
+      cli_case "cli-quota-then-capacity"
+        [Fixture.cli_primary_runtime, quota; Fixture.cli_secondary_runtime, capacity];
       cli_case ~first_overflow:true "capacity-then-quota-then-cli-generic-rpc"
-        [Fixture.cli_primary_runtime, generic] 0]]
+        [Fixture.cli_primary_runtime, generic]]]

@@ -10,7 +10,6 @@ type t =
   ; unsettled_native_execution : bool
   ; size_independent_execution_failure : bool
   ; non_capacity_execution_failure : bool
-  ; measured_cli_capacity : Keeper_lane_cli_oneshot.input_capacity option
   ; provider_input_refusals : Input_refusal.t list
   }
 
@@ -21,7 +20,6 @@ let empty =
   ; unsettled_native_execution = false
   ; size_independent_execution_failure = false
   ; non_capacity_execution_failure = false
-  ; measured_cli_capacity = None
   ; provider_input_refusals = []
   }
 ;;
@@ -36,14 +34,6 @@ let refuses_input_capacity evidence = not evidence.invalid_output && evidence.na
 let input_capacity_only evidence =
   refuses_input_capacity evidence && not evidence.non_capacity_execution_failure
 
-let larger_capacity previous observed =
-  match previous, observed with
-  | None, observed -> observed
-  | Some _, None -> previous
-  | Some (held : Keeper_lane_cli_oneshot.input_capacity), Some next ->
-    if next.capacity.max_chars > held.capacity.max_chars then observed else previous
-;;
-
 let combine left right =
   { historical_range_size = left.historical_range_size || right.historical_range_size
   ; named_input_capacity = left.named_input_capacity || right.named_input_capacity
@@ -53,7 +43,6 @@ let combine left right =
       left.size_independent_execution_failure || right.size_independent_execution_failure
   ; non_capacity_execution_failure =
       left.non_capacity_execution_failure || right.non_capacity_execution_failure
-  ; measured_cli_capacity = larger_capacity left.measured_cli_capacity right.measured_cli_capacity
   ; provider_input_refusals =
       Input_refusal.union left.provider_input_refusals right.provider_input_refusals
   }
@@ -363,7 +352,7 @@ let cli_observation (failure : Keeper_lane_cli_oneshot.failure) = match failure 
   | Execution_failed {runtime_id;cause} ->
     let cause = match Keeper_lane_cli_oneshot.input_capacity failure with
       | Some capacity -> Codex_measured_input_refused
-          {actual_chars=capacity.capacity.actual_chars;max_chars=capacity.capacity.max_chars}
+          {actual_chars=capacity.actual_chars;max_chars=capacity.max_chars}
       | None -> native_cause cause in
     {runtime_id;cause}
 
@@ -384,10 +373,7 @@ let of_cli_observation observation = match observation.cause with
   | Codex_context_refused {tool_effect_attempted=false;message=_}
   | Claude_context_refused {tool_effect_attempted=false;response_emitted=false;message=_} ->
     {empty with named_input_capacity=true;provider_input_refusals=[Context_overflow]}
-  | Codex_measured_input_refused capacity ->
-    {empty with historical_range_size=true;named_input_capacity=true;
-     measured_cli_capacity=Some {Keeper_lane_cli_oneshot.runtime_id=observation.runtime_id;
-       capacity={Runtime_codex_error.actual_chars=capacity.actual_chars;max_chars=capacity.max_chars}}}
+  | Codex_measured_input_refused _ -> input_capacity_refusal
   | Codex_context_refused {tool_effect_attempted=true;message=_}
   | Claude_context_refused {tool_effect_attempted=true;response_emitted=_;message=_}
   | Claude_context_refused {tool_effect_attempted=false;response_emitted=true;message=_}

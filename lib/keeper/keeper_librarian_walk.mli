@@ -26,8 +26,7 @@ type served_slot =
   | Api_slot of string
       (** An API slot, named by its exact-output flow candidate id. *)
   | Cli_slot of string
-      (** A CLI slot, named by its lane runtime id -- the id a CLI's
-          {!Keeper_lane_cli_oneshot.input_capacity} carries. *)
+      (** A CLI slot, named by its lane runtime id. *)
 
 val served_slot_id : served_slot -> string
 

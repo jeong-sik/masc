@@ -17,7 +17,6 @@ type t = private
           range-fitting causes such as timeouts and output limits. Local
           candidate rejections remain neutral. This observation does not prove
           generation dispatch and is independent of both sizing policies. *)
-  ; measured_cli_capacity : Keeper_lane_cli_oneshot.input_capacity option
   ; provider_input_refusals : Keeper_exact_input_refusal.t list
       (** Distinct, canonically ordered named causes across the walk. These are
           observations, not permission to consume any part of an unread range.
@@ -42,7 +41,7 @@ val refuses_input_capacity : t -> bool
     execution failure does not erase the capacity observation. Admission
     partitioning must additionally reject [size_independent_execution_failure],
     as the original Parts proof checker does. Neither derived observation
-    erases the independent failures or measured CLI limits retained in [t]. *)
+    erases the independent failures retained in [t]. *)
 
 val input_capacity_only : t -> bool
 (** Named input-capacity evidence with no invalid output or observed

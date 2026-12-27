@@ -15,10 +15,13 @@ type clip = {
   notice : string;
   kind : Laws.kind;
   rule : Calendar.rule;
+  first_label : string option;
+  past_label : string option;
   file : Voice.t;
   sha256 : string;
   seconds : float;
   music_after : float option;
+  whole_offset : bool;
   original : string option;
   checked : Fs_compat.owned_regular_file_snapshot;
 }
@@ -78,16 +81,29 @@ let instant key value =
       String.sub date 0 16 ^ ":00" ^ String.sub date 16 (String.length date - 16)
     else date in
   match Ptime.of_rfc3339 date with
-  | Ok (time, _, _) -> Ok (Ptime.to_float_s time)
+  | Ok (time, offset, _) ->
+    (* The approved timestamp still names the instant if projecting it
+       to the station's offset would cross the end of year 9999. *)
+    let _, ps = Ptime.Span.to_d_ps (Ptime.to_span time) in
+    let frac_s = if Int64.rem ps 1_000_000_000_000L < 1_000_000L then 0 else 6 in
+    let label = Ptime.to_rfc3339 ~frac_s ~tz_offset_s:(Option.value offset ~default:0) time in
+    let label = match String.ends_with ~suffix:"Z" label with
+      | true -> String.sub label 0 (String.length label - 1) ^ "+00:00"
+      | false -> label in
+    Ok (Ptime.to_float_s time, label)
   | Error _ -> Error (key ^ " needs a timestamp with a UTC offset")
 
-let kind : string -> (Laws.kind, string) result = function
-  | "bumper" -> Ok Bumper
-  | "promo" -> Ok Promo
-  | "ad" -> Ok Ad
-  | "campaign" -> Ok Campaign
-  | "original" -> Ok Original
-  | _ -> Error "unknown station recording kind"
+let kind_name : Laws.kind -> string = function
+  | Bumper -> "bumper"
+  | Promo -> "promo"
+  | Ad -> "ad"
+  | Campaign -> "campaign"
+  | Original -> "original"
+
+let kind name =
+  let choices = [ Laws.Bumper; Promo; Ad; Campaign; Original ] in
+  Option.to_result ~none:"unknown station recording kind"
+    (List.find_opt (fun value -> String.equal name (kind_name value)) choices)
 
 let common = [ "title"; "notice"; "seconds"; "music_after"; "sha256" ]
 let dated = [ "kind"; "channels"; "months"; "starts_at"; "ends_at"; "minute"; "original_sha256" ]
@@ -97,6 +113,8 @@ let calendar_rule fields minutes kind music =
   let* months = names (range 1 12) "months" fields in
   let* first = given instant "starts_at" fields in
   let* past = given instant "ends_at" fields in
+  let first_label = Option.map snd first and past_label = Option.map snd past in
+  let first = Option.map fst first and past = Option.map fst past in
   let* minute = given (range 0 59) "minute" fields in
   let listed = List.is_empty minutes || Option.fold ~none:false ~some:(fun m -> List.mem m minutes) minute in
   let ordered = match first, past with Some a, Some b -> a < b | _ -> true in
@@ -104,7 +122,7 @@ let calendar_rule fields minutes kind music =
   if not ordered then Error "a station recording ends before it can begin"
   else if not (Laws.accepts kind (Option.is_some minute) dated listed music) then
     Error "the recording's kind, booked minute, dates and introduction do not agree"
-  else Ok { Calendar.channels; months; first; past; minute }
+  else Ok ({ Calendar.channels; months; first; past; minute }, first_label, past_label)
 
 let unrestricted clip =
   let rule = clip.rule in
@@ -137,11 +155,14 @@ let description t version minutes fields =
   let* notice = Fields.need (text (Text.spoken ~most:480)) "notice" fields in
   let* declared = Fields.need Fields.as_real "seconds" fields in
   let* music_after = Fields.may Fields.as_real "music_after" fields in
+  let whole_offset = match List.assoc_opt "music_after" fields with
+    | Some (`Int _) -> true
+    | Some (`Null | `Assoc _ | `String _ | `List _ | `Intlit _ | `Bool _ | `Float _) | None -> false in
   let music = Option.is_some music_after in
   let* kind = match version with
     | 1 -> Ok (if music then Laws.Original else Bumper)
     | _ -> Fields.need (text kind) "kind" fields in
-  let* rule = calendar_rule fields minutes kind music in
+  let* rule, first_label, past_label = calendar_rule fields minutes kind music in
   let* original = given (text Text.sha256) "original_sha256" fields in
   if not music && Option.is_some original then Error "only a song names an original recording"
   else
@@ -150,7 +171,7 @@ let description t version minutes fields =
     let* sound = Voice.master ~folder:t.masters ~sha256 in
     let* seconds = measure sound declared music_after in
     let+ checked = Voice.install ~folder:t.folder file sound in
-    { title; notice; kind; rule; file; sha256; seconds; music_after; original; checked }
+    { title; notice; kind; rule; first_label; past_label; file; sha256; seconds; music_after; whole_offset; original; checked }
 
 let listed t minutes fields =
   let* () = Fields.only [ "version"; "clips" ] fields in
@@ -201,7 +222,8 @@ let refresh t db (station : Config.t) =
       else Error "the station library changed during validation" in
   match read () with
   | Error why ->
-    ignore (Atomic.compare_and_set t.library previous { previous with suspended = true } : bool);
+    if not previous.suspended then
+      ignore (Atomic.compare_and_set t.library previous { previous with suspended = true } : bool);
     Error why
   | Ok book ->
     if Atomic.compare_and_set t.library previous book then Ok ()
@@ -247,6 +269,34 @@ let suspended view =
   | Error _ -> true
 
 let clips view = if suspended view then [] else view.book.recordings
+
+let installed view =
+  Option.is_some view.book.revision && not (suspended view)
+
+let current view =
+  Atomic.get view.reel.library == view.book &&
+  (view.book.suspended || not (suspended view))
+
+type forecast = {
+  interrupted : bool;
+  stock : (clip * bool) list;
+}
+
+let forecast view =
+  if not (current view) then Error "the station library is changing"
+  else if view.book.suspended then
+    let stock = List.map (fun clip -> clip, false) view.book.recordings in
+    Ok (Some { interrupted = true; stock })
+  else if Option.is_none view.book.revision then Ok None
+  else
+    (* An intact master can supply a missing play copy. The calendar
+       never installs, repairs or touches the cache. *)
+    let recoverable clip =
+      cached view.reel clip ||
+      Result.is_ok (Voice.master ~folder:view.reel.masters ~sha256:clip.sha256) in
+    let stock = List.map (fun clip -> clip, recoverable clip) view.book.recordings in
+    if current view then Ok (Some { interrupted = false; stock })
+    else Error "the station library changed during the forecast"
 
 let allowed view clip ~channel ~at ~seconds ~continuing =
   if not (Laws.permitted (suspended view) continuing (unrestricted clip) && cached view.reel clip)

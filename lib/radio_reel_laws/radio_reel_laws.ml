@@ -79,3 +79,38 @@ let unserved served slot =
 
 let playable served slot rested fits =
   (&&) ((&&) (unserved served slot) rested) fits
+
+(** val in_month : bool -> bool -> bool -> bool -> bool **)
+
+let in_month supplied targeted month overlaps =
+  (&&) ((&&) ((&&) supplied targeted) month) overlaps
+
+(** val fits_day : bool -> bool -> bool -> bool -> bool **)
+
+let fits_day continuous music complete allowed =
+  (&&) allowed ((||) complete ((&&) continuous (negb music)))
+
+(** val inside_rest : int -> int -> int -> int -> bool **)
+
+let inside_rest early late width rest =
+  (<=) ((+) late width) ((+) early rest)
+
+(** val stronger : int -> int -> int -> bool **)
+
+let stronger slots recordings missing =
+  (<) ((+) recordings missing) slots
+
+(** val scheduled : bool -> bool -> bool -> bool **)
+
+let scheduled enabled programmes continuous =
+  (&&) enabled ((||) programmes continuous)
+
+(** val current : bool -> bool -> bool -> bool **)
+
+let current roster library today =
+  (&&) ((&&) roster library) today
+
+(** val page : bool -> bool -> bool -> bool **)
+
+let page continuation named same =
+  if named then same else negb continuation

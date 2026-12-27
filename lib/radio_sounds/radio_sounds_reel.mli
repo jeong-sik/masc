@@ -5,17 +5,23 @@
 module Laws = Radio_reel_laws
 module Calendar = Radio_sounds_calendar
 
+val kind_name : Laws.kind -> string
+(** As it is published in the manifest. *)
+
 type clip = private {
   title : string;
   notice : string;
   kind : Laws.kind;
   rule : Calendar.rule;
+  first_label : string option;
+  past_label : string option;  (** Approved dates, for boundaries outside local years. *)
   file : Radio_sounds_voice.t;
   sha256 : string;
   seconds : float;
   (** Measured audio duration. Prefer the verified gapless duration
       when it matches the published length. *)
   music_after : float option;
+  whole_offset : bool;  (** The edition preserves a JSON integer in the manifest. *)
   original : string option;
   checked : Fs_compat.owned_regular_file_snapshot;
 }
@@ -44,6 +50,24 @@ val view : t -> Radio_station.Config.t -> view
 val calendar : view -> Calendar.t
 val clips : view -> clip list
 (** In declaration order. Empty if the list has been suspended. *)
+
+val installed : view -> bool
+(** A validated, active library is installed. *)
+
+val current : view -> bool
+(** This is still the installed view, including a recorded interruption.
+    A pending change of an active manifest needs a fresh read. *)
+
+type forecast = private {
+  interrupted : bool;
+  stock : (clip * bool) list;
+  (** The last known list and whether each entry has a verified copy
+      or recoverable master. All entries are unavailable during an interruption. *)
+}
+
+val forecast : view -> (forecast option, string) result
+(** Read-only. May check the master files. Call outside the station
+    transaction. [None] means the station has never used a library. *)
 
 val ready : view -> clip -> channel:string -> at:float -> (bool, string) result
 (** The original list, file and calendar must still cover this start. *)

@@ -97,10 +97,9 @@ let refresh_feed (m : Model.t) =
 let refresh_thread ~post_id (m : Model.t) =
   Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id } }
 
-(* The notice that the author reopened the post may never have arrived.
-   Check the visible thread on the reader's next attempt. A read never
-   submits the comment, even when the answer says the post is open. *)
-let recheck_closed_post ~now ~post_id ((m, cmds) as outcome) =
+(* A close or edit notice may have been lost. Reading the visible post
+   never submits a draft on the operator's behalf. *)
+let recheck_post ~now ~post_id ((m, cmds) as outcome) =
   if not (viewing_post ~post_id m) then outcome else
   let waiting_or_refused =
     Option.equal String.equal m.knowledge.active_thread_target (Some post_id)

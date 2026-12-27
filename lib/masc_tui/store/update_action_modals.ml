@@ -228,7 +228,7 @@ let open_board_author ~now ~operation (m : Model.t) =
       | Needs_thread ->
           let next = message ~ko:"글을 다시 읽은 뒤 키를 한 번 더 누르세요."
               ~en:"Press the key again after the post reloads." in
-          Update_board_mutation.recheck_closed_post ~now ~post_id:selected.id (next, [])
+          Update_board_mutation.recheck_post ~now ~post_id:selected.id (next, [])
       | Author_post (post, version) ->
           let action =
             match operation with
@@ -252,7 +252,7 @@ let open_board_comment_for_selected ~now (m : Model.t) =
       in
       match Knowledge_board_store.comment_refusal ~post_id m.knowledge with
       | Some reason ->
-          Update_board_mutation.recheck_closed_post ~now ~post_id
+          Update_board_mutation.recheck_post ~now ~post_id
             (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
       | None ->
           if Pane_focus.is_board_detail_active m

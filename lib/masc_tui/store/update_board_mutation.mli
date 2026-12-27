@@ -1,7 +1,7 @@
 (** Settle Board writes and refresh the feed or thread affected by each reply. *)
 open Masc_tui_core
 
-val recheck_closed_post :
+val recheck_post :
   now:Clock.Mono.t -> post_id:string ->
   Model.t * Cmd.t list -> Model.t * Cmd.t list
 (** After a local refusal, ask for the same post if it is still shown

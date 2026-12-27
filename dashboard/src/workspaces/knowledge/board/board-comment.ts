@@ -9,6 +9,7 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatRelativeTime } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
+import { BoardAuthorKarma } from './board-author-karma'
 import type { ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
 import { BoardCommentId } from './board-entry-write'
@@ -31,6 +32,7 @@ const commentFragment = graphql`
     attachments {
       ...AttachmentNodes_attachments
     }
+    ...BoardAuthorKarma_entry
     ...BoardReactions_entry
     ...BoardVotes_entry
   }
@@ -60,6 +62,7 @@ export function BoardComment(props: {
       <div className="kn-row-top">
         <div className="kn-row-meta">
           <${KeeperBadge} id=${comment.author} />
+          <${BoardAuthorKarma} entry=${comment} />
           <${BoardAudience} audience=${comment.audience} />
           <span>${formatRelativeTime(comment.createdAtIso)}</span>
         </div>

@@ -27,6 +27,8 @@ const headFragment = graphql`
 
 export function BoardPostHead(props: {
   readonly post: BoardPostHead_post$key
+  /** Only the open thread reads the author's total. */
+  readonly karma?: ReactNode
   /** The temporary heading shown while opening a post has no actions. */
   readonly actions?: (author: string) => ReactNode
 }) {
@@ -39,6 +41,7 @@ export function BoardPostHead(props: {
       <div className="kn-min-w-0">
         <div className="kn-row-meta">
           <${KeeperBadge} id=${post.author} />
+          ${props.karma}
           ${origin && html`
             <span className="kn-badge kn-badge--info" title=${origin.turnRef ?? undefined}>
               ${origin.turnRef ? 'Keeper 턴' : 'Keeper 작성'}

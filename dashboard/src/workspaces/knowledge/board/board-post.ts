@@ -14,6 +14,7 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
+import { BoardAuthorKarma } from './board-author-karma'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
 import { BoardPostWrite } from './board-entry-write'
@@ -59,6 +60,7 @@ const postFragment = graphql`
     media {
       ...BoardTypedMedia_media
     }
+    ...BoardAuthorKarma_entry
     ...BoardComments_post @arguments(count: $count)
     ...BoardPostChain_post
     ...BoardPostHead_post
@@ -114,7 +116,7 @@ function BoardPost(props: BoardPostProps & {
   const askButton = useRef<HTMLButtonElement>(null)
   const scope = useMemo(() => ({ postId: post.postId, onVote: props.onVote }), [post.postId, props.onVote])
   return html`<${BoardPostWrite.Provider} value=${scope}>
-    <${BoardPostHead} post=${post} actions=${(author: string) => html`
+    <${BoardPostHead} post=${post} karma=${html`<${BoardAuthorKarma} entry=${post} />`} actions=${(author: string) => html`
       <div className="kn-actions">
         <${BoardVotes} entry=${post} author=${author} canWrite=${canWrite} />
         ${canManage && html`

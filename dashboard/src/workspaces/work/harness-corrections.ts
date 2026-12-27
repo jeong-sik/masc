@@ -187,8 +187,8 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
       onClick=${() => load()}>모델 판정 바로잡기</button>
     ${panel && createPortal(html`
       <${DialogOverlay} labelledBy="correction-title" onClose=${close}
-        overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
-        panelClass="max-h-[90dvh] min-w-0 w-full max-w-xl overflow-auto rounded-[var(--r-2)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]">
+        overlayClass="fixed inset-0 z-[var(--z-modal)] grid grid-cols-1 grid-rows-1 place-items-center bg-black/60 p-4"
+        panelClass="min-h-0 max-h-full min-w-0 w-full max-w-xl overflow-auto rounded-[var(--r-2)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]">
         <form className="wk-form [overflow-wrap:anywhere]" onSubmit=${submit}>
           <div className="wk-actions justify-between">
             <h2 className="wk-heading" id="correction-title">모델 판정 바로잡기</h2>

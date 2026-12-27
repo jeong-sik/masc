@@ -296,6 +296,16 @@ async function checkHarness(page, main, screenshot) {
   await page.keyboard.press('Space')
   assert(await share.isChecked())
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
+  // The two-line fixture and the full action fit without scrolling. A
+  // locator click would silently scroll a clipped button into view.
+  assert(await submit.evaluate(button => {
+    const panel = button.closest('[role="dialog"]')
+    const quote = panel?.querySelector('blockquote')
+    if (!panel || !quote) return false
+    const bounds = panel.getBoundingClientRect()
+    return quote.getBoundingClientRect().top >= Math.max(0, bounds.top)
+      && button.getBoundingClientRect().bottom <= Math.min(window.innerHeight, bounds.bottom)
+  }), 'The short submission and save action should be visible together')
   await screenshot('-harness-share')
   const writes = []
   const path = '**/api/v1/dashboard/harness-label'

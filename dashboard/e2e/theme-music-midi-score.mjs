@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import * as engine from '@coderline/alphatab'
+import { exportMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
+
+function take() {
+  const part = (channel, key, start) => [
+    { kind: 'channel', tick: 0, bytes: [0xc0 + channel, 25] },
+    { kind: 'channel', tick: start, bytes: [0x90 + channel, key, 80] },
+    { kind: 'channel', tick: start + 480, bytes: [0x80 + channel, key, 0] },
+    { kind: 'meta', type: 0x2f, tick: 1920, data: [] },
+  ]
+  return Buffer.from(exportMidiSource(midiSourceFromTracks([part(0, 64, 17), part(1, 55, 0)], { ppq: 480 })))
+}
+
+async function save(page, button) {
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()])
+  assert.equal(await download.failure(), null)
+  return readFile(await download.path())
+}
+
+export async function checkMidiScore(page, app, directory) {
+  const stage = app.locator('.ms-midi-score[open]')
+  const ui = key => stage.locator('[data-midi="' + key + '"]')
+  const panel = app.locator('.ms-gp-editor[open]')
+  const gp = key => panel.locator('[data-gp="' + key + '"]')
+  const prior = page.viewportSize()
+  await app.locator('[data-el=startMidiScore]').click()
+  await ui('file').setInputFiles({ name: 'Signal.mid', mimeType: 'audio/midi', buffer: take() })
+  // 17 ticks at 480 PPQ cannot be represented by the score's available
+  // note values. A stale preview must not remain usable on failure.
+  await stage.locator('[data-midi=status][role=alert]').waitFor()
+  assert(await ui('download').isDisabled())
+  await ui('grid').selectOption('16')
+  await ui('paper').locator('svg').first().waitFor()
+  await stage.locator('[data-midi-destination="track-1-1"]').selectOption('track-0-0')
+  await ui('staff').selectOption('tab')
+  await ui('tuning').selectOption('Drop D')
+  await ui('paper').locator('svg').first().waitFor()
+  await ui('summary').click()
+  assert.match(await ui('changed').innerText(), /17 \+ 480 → 0 \+ 960/)
+  const bytes = await save(page, ui('download'))
+  const score = engine.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes))
+  assert.equal(score.tracks.length, 1)
+  assert.equal(score.tracks[0].staves[0].tuning.at(-1), 38)
+  const output = scorePerformance(engine, { score, settings: new engine.Settings() })
+  assert.deepEqual(midiSourcePattern(output.midi).notes.map(n => [n.pitch, n.start, n.duration])
+    .sort((a, b) => a[0] - b[0]), [[55, 0, 960], [64, 0, 960]])
+  await stage.screenshot({ path: join(directory, 'desktop-midi-score.png') })
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await ui('paper').locator('svg').first().waitFor()
+    assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    assert(await ui('paper').evaluate(el => el.clientHeight > 60))
+    await stage.screenshot({ path: join(directory, 'phone-midi-score.png') })
+  } finally { await page.setViewportSize(prior) }
+  await ui('edit').click()
+  await gp('paper').locator('svg').first().waitFor()
+  await gp('format').selectOption('gp')
+  const opened = await save(page, gp('download'))
+  assert(opened.equals(bytes))
+  await gp('close').click()
+  await panel.waitFor({ state: 'detached' })
+  assert.equal(await ui('tuning').inputValue(), 'Drop D')
+  await ui('grid').selectOption('0')
+  await stage.locator('[data-midi=status][role=alert]').waitFor()
+  for (const key of ['edit', 'download', 'converted']) assert(await ui(key).isDisabled())
+  assert.equal(await ui('paper').locator('svg').count(), 0)
+  await ui('close').click()
+  await stage.waitFor({ state: 'detached' })
+  console.info('MIDI transcription, merged tracks, mobile preview and exact GP handoff', { bytes: bytes.length })
+}

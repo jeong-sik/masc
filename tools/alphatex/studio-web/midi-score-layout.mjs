@@ -1,6 +1,7 @@
 export function midiScoreLayout(host) {
   const dialog = host.ownerDocument.createElement('dialog')
   dialog.className = 'ms-midi-score'
+  dialog.setAttribute('role', 'dialog')
   dialog.setAttribute('aria-modal', 'true')
   dialog.setAttribute('aria-label', 'MIDI에서 악보 만들기')
   dialog.innerHTML = `

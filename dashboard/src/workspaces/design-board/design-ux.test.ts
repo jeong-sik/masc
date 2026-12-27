@@ -284,10 +284,13 @@ describe('design-board UX interactions', () => {
     expect(screen.getByRole('button', { name: '넓은 화면 1440' }).textContent).toContain('1440')
     expect(screen.getByRole('button', { name: '넓은 화면 1440 다크' }).textContent).toContain('1440 다크')
 
-    // Toggle pin visibility via button and keyboard shortcut H.
+    // Selecting a saved pin opens its drawer; hiding pins via button closes the drawer cleanly.
+    fireEvent.click(screen.getByRole('button', { name: '남긴 말: 더 크게' }))
+    expect(await screen.findByRole('group', { name: '남긴 말' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '핀 숨기기' }))
     const view = document.querySelector('.db-view')
     expect(view?.getAttribute('data-pins-hidden')).toBe('true')
+    await waitFor(() => expect(screen.queryByRole('group', { name: '남긴 말' })).toBeNull())
     fireEvent.keyDown(document.body, { key: 'h', code: 'KeyH' })
     expect(view?.hasAttribute('data-pins-hidden')).toBe(false)
 
@@ -297,7 +300,7 @@ describe('design-board UX interactions', () => {
     const primarySheet = document.querySelector<HTMLElement>('figure[data-draft="2"] .db-sheet')
     expect(primarySheet?.style.width).toBe('780px')
 
-    // Enter overlay comparison mode and verify curtain-wipe clip-path & onion-skin opacity.
+    // Enter overlay comparison mode and verify curtain-wipe clip-path, divider pixel alignment, & onion-skin opacity.
     fireEvent.click(screen.getByRole('button', { name: '겹쳐 비교' }))
     const wipeSlider = await screen.findByRole('slider', { name: '커튼 분할' })
     const opacitySlider = screen.getByRole('slider', { name: '겹침 투명도' })
@@ -306,6 +309,8 @@ describe('design-board UX interactions', () => {
     const layer = document.querySelector<HTMLElement>('.db-overlay-layer')
     expect(layer?.style.clipPath).toMatch(/inset\(0(?:px)? 30% 0(?:px)? 0(?:px)?\)/)
     expect(layer?.style.opacity).toBe('0.4')
+    const curtain = document.querySelector<HTMLElement>('.db-curtain-line')
+    expect(curtain?.style.left).toBe('546px')
 
     // Toggle keyboard shortcut legend with ? and close with Escape.
     fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
@@ -326,6 +331,7 @@ describe('design-board UX interactions', () => {
     render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
 
     fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(screen.queryByRole('button', { name: '확대 200%' })).toBeNull()
     const recipient = await screen.findByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
     expect(recipient.value).toBe('bakery')
     expect(screen.getByRole('checkbox', { name: /header\.hero 「아침 빵」/ })).toBeTruthy()

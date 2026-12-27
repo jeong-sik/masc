@@ -8,7 +8,7 @@
   min-height: 0;
 }
 
-.db-view[data-pins-hidden="true"] :is(.db-pin, .db-earlier) {
+.db-view[data-pins-hidden="true"] :is(.db-pin:not([data-in-hand]), .db-earlier) {
   display: none;
 }
 

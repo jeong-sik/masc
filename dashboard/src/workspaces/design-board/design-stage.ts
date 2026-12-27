@@ -109,7 +109,7 @@ function OverlayLayer({ shelf, sheet, scale, wipe, opacity }: {
         opacity: opacity / 100,
       }}
     >${content}</div>
-    ${wipe > 0 && wipe < 100 && html`<i className="db-curtain-line" aria-hidden="true" style=${{ left: `${wipe}%` }} />`}`
+    ${wipe > 0 && wipe < 100 && html`<i className="db-curtain-line" aria-hidden="true" style=${{ left: (width * scale * wipe) / 100 }} />`}`
 }
 
 /** Curtain-wipe and onion-skin controls shown while overlay comparison mode is active. */
@@ -247,14 +247,15 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   const front = pinVisibleIndices.map(index => sheets[index]).find((sheet): sheet is DraftSheet =>
     sheet !== undefined && sheet.draft !== null)
 
-  // What was pointed at on a draft that has gone, or in another frame, is out of sight.
+  // What was pointed at on a draft that has gone, in another frame, or on a hidden saved pin is out of sight.
   const { pointed, point } = pinning
   const at = pointed?.kind === 'place' ? pointed.place : pointed?.word
-  const seen = at === undefined || stand.held
+  const hiddenWord = stand.pinsHidden && pointed?.kind === 'word'
+  const seen = !hiddenWord && (at === undefined || stand.held
     || pinVisibleIndices.some(index => {
       const sheet = sheets[index]
       return sheet?.draft === at.draft && sheet.shot?.frame === at.frame
-    })
+    }))
   useEffect(() => { if (!seen) point(null) }, [seen])
   // The pin that had the focus is gone when its word was left.
   const pointing = pointed !== null

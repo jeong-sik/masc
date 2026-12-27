@@ -116,10 +116,11 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         </a>
         ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
-        <${DesignAlone} stand=${stand} />
-        <${DesignZoom} stand=${stand} />
-        <${DesignPinToggle} stand=${stand} />
-        <${DesignHelpToggle} stand=${stand} />
+        ${open !== 'revision' && html`
+          <${DesignAlone} stand=${stand} />
+          <${DesignZoom} stand=${stand} />
+          <${DesignPinToggle} stand=${stand} />
+          <${DesignHelpToggle} stand=${stand} />`}
         ${pinning.pointed === null && html`
           <div className="db-revision-actions">
             ${missing === null && html`

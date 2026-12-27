@@ -287,8 +287,8 @@ let unavailable known songs =
 
 (** val planning : bool -> bool -> bool **)
 
-let planning live fresh =
-  (&&) live fresh
+let planning =
+  (&&)
 
 (** val production_day : bool -> bool -> bool -> bool **)
 

@@ -21,5 +21,7 @@ val request :
 val check :
   Radio_store_database.t -> Radio_store_clock.context -> Radio_store_signal.kept ->
   outputs:string list -> current:bool -> heartbeat:float option -> (Radio_store_recipients.decision, string) result
-(** Re-evaluate the original private desk and edition without changing
-    any assignment. [Wait] postpones the original notice. *)
+(** Use only for [Day_plan] and [Music_research] editorial notices.
+    Calendar and news notices belong to their own desks. Re-evaluate
+    the original private desk and edition without changing any
+    assignment. [Wait] postpones the original notice. *)

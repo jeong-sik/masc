@@ -99,9 +99,12 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
           </label>
           ${chosen && !plan && html`<p role="alert">모델을 제공하는 서비스를 확인하지 못했습니다. Models에서 순서를 확인하세요.</p>`}
           ${plan && html`
-            <ol>${plan.steps.map((step, i) => html`
+            <ol className="study-order">${plan.steps.map((step, i) => html`
               <li key=${i}>
                 ${step.service} / ${step.model}
+                ${step.ownAccounts && html`<small> · 계정 ${step.ownAccounts.join(', ')}</small>`}
+                ${step.effort && html`<small> · effort ${step.effort}</small>`}
+                ${typeof step.thinking === 'boolean' && html`<small> · thinking ${step.thinking ? '켜짐' : '꺼짐'}</small>`}
                 ${step.request.map(value => html`<small key=${value.key}> · ${value.key} ${value.valueJson}</small>`)}
               </li>`)}</ol>
             ${plan.omitted.length > 0 && html`<small>이 작업에 복사되지 않는 옵션 · ${plan.omitted.join(', ')}</small>`}

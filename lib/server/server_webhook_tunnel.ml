@@ -48,24 +48,6 @@ let start_error_to_string = function
   | Start_failed reason -> reason
 ;;
 
-let is_dns_label label =
-  let len = String.length label in
-  len >= 1
-  && len <= 63
-  && label.[0] <> '-'
-  && label.[len - 1] <> '-'
-  &&
-  let rec check i =
-    if i >= len
-    then true
-    else
-      match label.[i] with
-      | 'a' .. 'z' | '0' .. '9' | '-' -> check (i + 1)
-      | _ -> false
-  in
-  check 0
-;;
-
 let is_host_char = function
   | 'a' .. 'z' | '0' .. '9' | '.' | '-' -> true
   | _ -> false
@@ -145,28 +127,18 @@ let scan_https_origins ~accept text =
 ;;
 
 let parse_cloudflared_origin text =
-  let suffix = ".trycloudflare.com" in
-  let suffix_len = String.length suffix in
   scan_https_origins text ~accept:(fun (authority : Http_origin.host_port) ->
     authority.port = None
-    && String.ends_with ~suffix authority.host
-    && String.length authority.host > suffix_len
-    &&
-    let sub = String.sub authority.host 0 (String.length authority.host - suffix_len) in
-    not (String.contains sub '.') && is_dns_label sub)
+    && (match Filename.chop_suffix_opt ~suffix:".trycloudflare.com" authority.host with
+        | Some name -> not (String.contains name '.')
+        | None -> false)
+    && Server_request_authority.is_public_dns_host authority.host)
 ;;
 
 let parse_tailscale_funnel_origin text =
-  let suffix = ".ts.net" in
-  let suffix_len = String.length suffix in
   scan_https_origins text ~accept:(fun (authority : Http_origin.host_port) ->
-    authority.port <> Some 0
-    && String.ends_with ~suffix authority.host
-    && String.length authority.host > suffix_len
-    &&
-    let prefix = String.sub authority.host 0 (String.length authority.host - suffix_len) in
-    let labels = String.split_on_char '.' prefix in
-    labels <> [] && List.for_all is_dns_label labels)
+    String.ends_with ~suffix:".ts.net" authority.host
+    && Server_request_authority.is_public_dns_host authority.host)
 ;;
 
 let parse_origin_for_provider = function

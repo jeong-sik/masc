@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -108,7 +108,18 @@ export type SheetEdit =
   | { readonly move: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
   | { readonly remove: string }
 /** Without an edit the texts come back as they are, and every mark stands for itself. */
-export interface EditSheet { readonly ask: 'edit'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly edits: readonly SheetEdit[] }
+export interface EditSheet {
+  readonly ask: 'edit'
+  readonly sheet: Sha
+  readonly parts: readonly Piece[]
+  readonly edits: readonly SheetEdit[]
+  /**
+   * The foundation of the page, for a refusal alone: an edit that names 18px
+   * where the page has var(--lead-size) is told of that text. Left out where
+   * there is none, and where its names cannot be put in order.
+   */
+  readonly decided?: Required<Pick<Draft, 'foundation' | 'order'>>
+}
 
 /** Brings the fonts of a draft into the folder. No other question reaches the network. */
 export interface FetchFonts { readonly ask: 'fonts'; readonly draft: Draft }

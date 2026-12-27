@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { edit, elements, read } from '../src/nodes.ts'
 import type { SheetEdit } from '../src/protocol.ts'
 import { readEdits } from '../src/serve/questions.ts'
+import { decided } from './decided.ts'
 
 const page = `<style>
 h1{color:var(--ink)}
@@ -73,6 +74,38 @@ test('a refusal tells what stands there instead, and which element holds it', ()
   // Two texts that are apart by a sign that does not show would read the same.
   const hidden = edit('<p>저녁\u00a06시</p>', [], [{ old: '저녁 6시', new: '' }])
   assert.ok(!hidden.ok && hidden.why.includes('\\u00a0'))
+})
+
+test('a text that is given by its values is told as the page has it, and stays as it is', () => {
+  const { values } = decided(`foundation bakery
+colour
+  ink = #311b10 | dark: #f6efe2
+type
+  lead.size = 18px
+  title.size = 40px..88px
+  face = "Gowun Batang", serif
+space
+  gap = 12px
+  edge = 12px
+`)
+  const intro = '.intro { font-size: var(--lead-size); font-family: var(--face); }', style = 'style="color:var(--ink);"'
+  const sheet = `<style>
+    ${intro}
+    h1 { font-size: var(--title-size); margin: var(--gap) }
+    hr { border: 1px solid rgb(from var(--ink) r g b / 12%); margin: var(--edge) }
+  </style><h1 ${style}>느린빵</h1><p class="intro">빵</p><hr>`
+  const near = (old: string) => { const r = edit(sheet, [], [{ old, new: '' }], values); assert.ok(!r.ok, old); return r.why }
+  for (const [old, has] of [
+    // Typed anew, in other units, and without a semicolon that says nothing.
+    [".intro {\n  font-size: 1.125rem;\n  font-family: 'Gowun Batang', serif\n}", intro],
+    // As it is on a wide screen, and in the dark.
+    ['font-size: 88px', 'font-size: var(--title-size)'], ['style="color: #F6EFE2"', style],
+    ['1px solid rgba(49, 27, 16, .12)', '1px solid rgb(from var(--ink) r g b / 12%)'],
+    // A name that the page had before.
+    ['font-size: 18px; font-family: var(--serif)', 'font-size: var(--lead-size); font-family: var(--face)'],
+  ] as const) assert.ok(near(old).includes(`"${has}"`), near(old))
+  // Two names have this value, and which of them is meant is not known.
+  assert.doesNotMatch(near('margin: 12px'), /var\(/)
 })
 
 test('a change that is not written as one is refused, and does not put the page in twice', () => {

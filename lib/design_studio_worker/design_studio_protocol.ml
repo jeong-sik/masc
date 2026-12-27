@@ -5,7 +5,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 2
+let version = 3
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -75,8 +75,10 @@ type edited = {
   touched : string list;
 }
 
-let edit ~sheet ~parts edits =
-  question Reading "edit" (texts_of ~sheet ~parts @ [ "edits", `List (List.map edit_json edits) ])
+let edit ~sheet ~parts ~decided edits =
+  let decided = optional "decided" decided (fun (foundation, order) ->
+      `Assoc [ "foundation", Foundation.to_json foundation; "order", strings order ]) in
+  question Reading "edit" (texts_of ~sheet ~parts @ [ "edits", `List (List.map edit_json edits) ] @ decided)
     Shape.(
       let part = closed (let+ name = need "name" text and+ markup = need "text" any_text in name, markup) in
       closed (

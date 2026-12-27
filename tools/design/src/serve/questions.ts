@@ -130,7 +130,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits }),
+  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits, decided: maybe(record<NonNullable<EditSheet['decided']>>({ foundation, order: list(text) })) }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),

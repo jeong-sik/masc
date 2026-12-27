@@ -274,6 +274,11 @@ let with_the_text kit address (words : Words.t) = function
         | _ :: _, (Ok _ | Error _) -> exact (Tools.to_read address))
   | Down why -> Down why
 
+(* The names of a foundation with a flaw have no order, and so no values yet. *)
+let decided foundation = match foundation, Foundation.order foundation with
+  | Some lines, Ok order -> Some (lines, order)
+  | (None | Some _), (Ok _ | Error _) -> None
+
 let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (parent : Drafts.t) =
   let address = Kit.address parent in
   let* words = Kit.words kit parent in
@@ -287,7 +292,8 @@ let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (par
   let foundation = if after = before then words.foundation else Some after in
   let* () = in_order ~before:words.foundation ~after:foundation in
   let* edited = Result.map_error (with_the_text kit address words)
-      (Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page)) in
+      (Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts ~decided:(decided words.foundation)
+                      asked.page)) in
   let* sheet = put kit edited.sheet in
   let* parts = put_parts kit edited.parts in
   let now = { words with foundation; sheet; parts } in

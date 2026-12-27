@@ -249,6 +249,24 @@ let what_is_left_out_is_as_before ~sw folder =
   check "a line that is changed, and a facet that is taken" (written 4) (written 5);
   has (written 5) "paper = #eee"; has (written 5) "ink = #000"; has (written 5) "keep sizes <= 4"
 
+(* A Keeper can write a value where the page has the name of it. By the
+   foundation of the draft that is changed the engine finds that text. *)
+let an_edit_takes_the_foundation_along ~sw folder =
+  let run = start ~sw folder in
+  let along design foundation =
+    let others = List.filter (fun (key, _) -> not (List.mem key [ "design"; "foundation" ])) first in
+    ignore (call run "design_draw" (("design", string design) :: ("foundation", string foundation) :: others) : told);
+    let change = [ "foundation", string "paper = #eee"; swap "느린" "바쁜" ] in
+    ignore (call run "design_edit" (edit ~draft:(design ^ "/1") change) : told);
+    get "decided" (List.find (fun asked -> String.equal asked.ask "edit") run.played.heard).question in
+  let decided = along "slow-bread" "paper = #fff\nink = #000" in
+  texts "as it was before the change" [ "paper = #fff"; "ink = #000" ]
+    (List.map (fun line -> text_of (get "text" line)) (list_of (get "lines" (get "foundation" decided))));
+  texts "with its names in order" [ "ink"; "paper" ]
+    (List.sort String.compare (List.map text_of (list_of (get "order" decided))));
+  Alcotest.(check bool) "nothing of one with a flaw" true
+    (along "loose-bread" "title.size = 1\ntitle-size = 2" = `Null)
+
 (* -- Answers. -- *)
 
 (* The engine tells what became of a page that was typed anew under the name <page>. *)
@@ -476,7 +494,8 @@ let () =
     "together", [
       test "a call waits for ten seconds in all" a_call_waits_for_ten_seconds_in_all;
       test "two Keepers go on from one draft" two_keepers_go_on_from_one_draft;
-      test "what is left out is as before" what_is_left_out_is_as_before ];
+      test "what is left out is as before" what_is_left_out_is_as_before;
+      test "an edit takes the foundation along" an_edit_takes_the_foundation_along ];
     "answers", [
       test "a page that was typed anew was asked for" a_page_typed_anew_was_asked_for;
       test "another engine draws what it compares" another_engine_draws_what_it_compares;

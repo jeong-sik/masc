@@ -276,19 +276,26 @@ def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
         _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, top.base_sha)
         return top.base_sha
 
-    # Read one generation beyond the candidate base. A shallow boundary
-    # hides its parents, which could make another merge look like a root.
-    _git(git_dir, "fetch", "-q", f"--depth={top.size + 2}", "--filter=blob:none", remote, merge)
+    # Size still includes layers already squash-merged. It bounds the walk,
+    # not the number of merge commits. Read one generation past that bound
+    # so a shallow boundary cannot hide another layer.
+    _git(git_dir, "fetch", "-q", "--no-tags", f"--depth={top.size + 2}", "--filter=blob:none", remote, merge)
     log = _git(git_dir, "rev-list", "--first-parent", "--parents", f"--max-count={top.size + 1}", merge)
-    parents = [line.split()[1:] for line in log.splitlines()]
-    layers = parents[:top.size]
-    if (len(parents) != top.size + 1 or any(len(pair) != 2 for pair in layers)
-            or len(parents[-1]) > 1):
-        raise ValueError(f"stack #{top.stack}: expected {top.size} layer merges onto squash-only main")
-    base = layers[0][0] if top.size == 1 else layers[1][1]
-    if layers[0][1] != os.environ["HEAD_SHA"] or base != os.environ["BASE_SHA"]:
-        raise ValueError(f"stack #{top.stack}: merge parents disagree with the pull request head or base")
-    return layers[-1][0]
+    for depth, row in enumerate(log.splitlines()):
+        commit, *parents = row.split()
+        if depth > 0 and len(parents) == 1:
+            if depth == 1 and os.environ["GITHUB_BASE_REF"] != top.base_ref:
+                raise ValueError(f"stack #{top.stack}: direct feature base is missing its layer merge")
+            return commit
+        if len(parents) != 2 or depth == top.size:
+            break
+        if depth == 0 and parents[1] != os.environ["HEAD_SHA"]:
+            raise ValueError(f"stack #{top.stack}: top merge does not contain the pull request head")
+        # With one layer left the PR targets main. Its event SHA, like
+        # stack.base.sha, may be older than the checkout's actual parent.
+        if depth == 1 and parents[1] != os.environ["BASE_SHA"]:
+            raise ValueError(f"stack #{top.stack}: lower merge does not contain the pull request base")
+    raise ValueError(f"stack #{top.stack}: cannot find squash-only main within {top.size} layer merges")
 
 
 @dataclass(frozen=True, slots=True)

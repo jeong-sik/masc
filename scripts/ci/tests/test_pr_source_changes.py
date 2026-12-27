@@ -251,6 +251,7 @@ class PullRequestChecks(unittest.TestCase):
         """Create GitHub's merge graph without changing the authored branches."""
         self.env["HEAD_SHA"] = heads[-1]
         self.env["BASE_SHA"] = heads[-2] if len(heads) > 1 else target
+        self.env["GITHUB_BASE_REF"] = "feature/lower" if len(heads) > 1 else "main"
         result = target
         for head in heads:
             tree = self.run_git("merge-tree", "--write-tree", result, head)
@@ -290,14 +291,54 @@ class PullRequestChecks(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.decision(merge, stack)
 
-    def test_single_layer_uses_its_direct_base(self) -> None:
-        target = self.run_git("rev-parse", "HEAD")
+    def test_last_layer_uses_the_merged_main_even_when_both_event_bases_are_stale(self) -> None:
+        old = self.run_git("rev-parse", "HEAD")
+        target = self.commit("proofs/Squashed.v", "Theorem t : True. Proof. exact I. Qed.\n")
         merge = self.stack_merge(target, self.commit("schema.graphql", "type Query { ping: String }\n"))
+        self.env["BASE_SHA"] = old
         self.shallow_fetch(merge)
-        stack = json.dumps({"number": 1, "position": 1, "size": 1, "base": {"sha": target, "ref": "main"}})
+        for size in (1, 3):
+            with self.subTest(size=size):
+                stack = json.dumps({"number": 1, "position": size, "size": size,
+                                    "base": {"sha": old, "ref": "main"}})
+                plan = self.decision(merge, stack)
+                self.assertIs(plan["graphql_schema"], True)
+                self.assertIs(plan["rocq"], False)
+                self.assertEqual(plan["suite_since"], target)
+
+    def test_a_squashed_bottom_layer_still_counts_toward_the_stack_size(self) -> None:
+        target = self.commit("addons/radio/web.py", "x = 1\n")
+        middle = self.commit("schema.graphql", "type Query { ping: String }\n")
+        head = self.commit("docs/guide.md", "guide\n")
+        merge = self.stack_merge(target, middle, head)
+        self.shallow_fetch(merge)
+        stack = json.dumps({"number": 1, "position": 3, "size": 3, "base": {"sha": target, "ref": "main"}})
         plan = self.decision(merge, stack)
         self.assertIs(plan["graphql_schema"], True)
+        self.assertIs(plan["radio_web"], False)
         self.assertEqual(plan["suite_since"], target)
+        self.assertEqual(self.paths.read_bytes(), b"docs/guide.md\0schema.graphql\0")
+
+    def test_a_parentless_boundary_is_not_proof_of_main(self) -> None:
+        boundary = self.run_git("rev-parse", "HEAD")
+        head = self.commit("schema.graphql", "type Query { ping: String }\n")
+        merge = self.stack_merge(boundary, head)
+        self.shallow_fetch(merge)
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": boundary, "ref": "main"}})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, stack)
+        self.assertFalse(self.paths.exists())
+
+    def test_a_direct_feature_branch_cannot_be_mistaken_for_squash_main(self) -> None:
+        target = self.run_git("rev-parse", "HEAD")
+        lower = self.commit("schema.graphql", "type Query { ping: String }\n")
+        merge = self.stack_merge(lower, self.commit("docs/guide.md", "guide\n"))
+        self.env["GITHUB_BASE_REF"] = "feature/lower"
+        self.shallow_fetch(merge)
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": target, "ref": "main"}})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, stack)
+        self.assertFalse(self.paths.exists())
 
     def test_stack_uses_the_main_tree_in_the_merge_even_when_main_moves_again(self) -> None:
         old = self.run_git("rev-parse", "HEAD")
@@ -317,29 +358,35 @@ class PullRequestChecks(unittest.TestCase):
         for check in ("graphql_schema", "rocq", "src", "binary_free"):
             self.assertIs(plan[check], False)
 
-    def test_bottom_layer_reverting_a_main_change_still_runs_the_schema_check(self) -> None:
+    def test_lower_proof_and_schema_revert_stay_in_scope_when_main_changes_radio(self) -> None:
         old = self.commit("schema.graphql", "type Query { ping: String }\n")
-        target = self.commit("schema.graphql", "type Query { ping: String! }\n")
+        fork = self.commit("schema.graphql", "type Query { ping: String! }\n")
         lower = self.commit("schema.graphql", "type Query { ping: String }\n")
+        self.commit("proofs/sample/Rules.v", "Theorem t : True. Proof. exact I. Qed.\n")
         middle = self.commit("test/keeper.ml", "let x = 1\n")
         head = self.commit("docs/guide.md", "guide\n")
+        self.run_git("switch", "-q", "--detach", fork)
+        target = self.commit("addons/radio/web.py", "x = 1\n")
         merge = self.stack_merge(target, lower, middle, head)
         self.shallow_fetch(merge)
         stack = json.dumps({"number": 1, "position": 3, "size": 3, "base": {"sha": old, "ref": "main"}})
         plan = self.decision(merge, stack)
         self.assertIs(plan["graphql_schema"], True)
+        self.assertIs(plan["rocq"], True)
+        self.assertIs(plan["radio_web"], False)
         self.assertEqual(plan["dashboard_since"], target)
         self.assertEqual(plan["suite_since"], target)
-        self.assertEqual(self.paths.read_bytes(), b"docs/guide.md\0schema.graphql\0test/keeper.ml\0")
+        self.assertEqual(self.paths.read_bytes(),
+                         b"docs/guide.md\0proofs/sample/Rules.v\0schema.graphql\0test/keeper.ml\0")
 
     def test_inconsistent_stack_graph_or_event_cannot_skip_a_layer(self) -> None:
-        target = self.run_git("rev-parse", "HEAD")
+        target = self.commit("docs/start.md", "start\n")
         lower = self.commit("schema.graphql", "type Query { ping: String }\n")
         middle = self.commit("docs/middle.md", "middle\n")
         head = self.commit("docs/guide.md", "guide\n")
         merge = self.stack_merge(target, lower, middle, head)
         self.shallow_fetch(merge)
-        for size, pr_head, pr_base in ((2, head, middle), (4, head, middle),
+        for size, pr_head, pr_base in ((1, head, middle), (2, head, middle),
                                        (3, lower, middle), (3, head, lower)):
             with self.subTest(size=size, head=pr_head, base=pr_base):
                 self.env["HEAD_SHA"], self.env["BASE_SHA"] = pr_head, pr_base
@@ -499,7 +546,6 @@ class PullRequestChecks(unittest.TestCase):
         base = self.commit("proofs/README.md", "original\n")
         lower = self.commit("docs/summary.md", "lower layer\n")
         top = self.stack_merge(base, lower, self.commit("proofs/README.md", "revised\n"))
-        self.env["GITHUB_BASE_REF"] = "feature/lower"
         for ref, expected in (("main", False), ("release/v1.2.3", True), ("", True), (None, True)):
             with self.subTest(ref=ref):
                 target = {"sha": base}
@@ -532,7 +578,7 @@ class PullRequestChecks(unittest.TestCase):
         program = "addons/tests/test_radio_new_driver.py"
         automatic = "addons/tests/test_radio_new_in_ocaml.py"
         helper = "addons/tests/new_page.py"
-        base = self.run_git("rev-parse", "HEAD")
+        base = self.commit("docs/radio.md", "radio\n")
         registration = self.commit(manifest, json.dumps({
             "web": ["addons/tests/test_radio_web.py", web], "programs": [program], "inputs": [helper],
         }))

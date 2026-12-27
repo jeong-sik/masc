@@ -62,10 +62,14 @@ including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
 Only the optional `targeted-ocaml` job needs a second runner for these suites.
 At the top of a native stack targeting `main`, the diff starts at the commit
-GitHub merged the bottom layer into. The selector follows one first parent
-per layer from the run's merge commit. It checks the layer count and the
-event's PR head and base before sharing that diff with every job. A mismatch
-fails `changes`. The payload's `stack.base.sha` can predate this merge and
+GitHub merged the lowest remaining layer into. The selector follows first
+parents through the two-parent layer merges to the first single-parent
+commit on squash-only main. The stack size includes merged layers and bounds
+this walk. The top merge must contain the event's PR head. If another merge
+follows it, that merge must contain the direct base PR's head. A mismatch
+or an incomplete walk fails `changes`. With one layer left, the direct
+base is main and its event SHA can be stale too.
+The payload's `stack.base.sha` can predate this merge and
 remains the comparison point for other or unnamed targets. Lower layers
 skip selection and execution. A layer split out for independent delivery
 needs a fresh selection against its own base to obtain a standalone result.

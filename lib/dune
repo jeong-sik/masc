@@ -7,6 +7,8 @@
  (modules_without_implementation sandbox_fleet_types)
  (private_modules
   browser_script_source
+  document_renderer_image_source
+  keeper_checkout_probe_source
   keeper_fork_installation
   keeper_turn_log_decode
   keeper_memory_journal_trend
@@ -473,8 +475,9 @@
  (instrumentation
   (backend bisect_ppx)))
 
-; The scripts masc runs in a page, and the program that reads a presentation.
-; They are files so that a browser, Node and Python can read them as they are.
+; The programs masc runs elsewhere: scripts in a page, Python in a container or
+; a sandbox. They are files so that a browser, Node and Python can read them as
+; they are.
 (rule
  (target browser_script_source.ml)
  (action
@@ -518,4 +521,25 @@
    (progn
     (echo "let source = {python|")
     (cat %{dep:../assets/verification/presentation_inspection.py})
+    (echo "|python}\n")))))
+
+(rule
+ (target document_renderer_image_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let dockerfile = {dockerfile|")
+    (cat %{dep:../assets/document-renderer/Dockerfile})
+    (echo "|dockerfile}\n")
+    (echo "let worker_py = {python|")
+    (cat %{dep:../assets/document-renderer/worker.py})
+    (echo "|python}\n")))))
+
+(rule
+ (target keeper_checkout_probe_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let program = {python|")
+    (cat %{dep:../assets/sandbox/checkout_probe.py})
     (echo "|python}\n")))))

@@ -1,4 +1,5 @@
 // What this program answers, a function for each question.
+import { aloud } from '../aloud.ts'
 import { AT_TWICE, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
 import { tar } from '../carry/tar.ts'
@@ -90,8 +91,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const job = await jobOf(draft, frames.map(frameOf), bytes, brief), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
-        return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
+        const [a, b, c, d, e] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), aloud(seen), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
+        return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, heard: d!, facts: e! }
       }
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], whole: !made.unfetched.length }
     }),

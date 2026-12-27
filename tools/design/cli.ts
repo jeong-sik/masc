@@ -21,6 +21,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { aloud } from './src/aloud.ts'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { placeOf, put } from './src/carry/folder.ts'
 import { startBrowser } from './src/eyes/browser.ts'
@@ -150,6 +151,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   }
   await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
+  await writeFile(`${stem}.heard.txt`, `${made.shown.map(({ seen }) => aloud(seen)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
   if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })

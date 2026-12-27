@@ -97,7 +97,7 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   }
   for (const at of [`http://127.0.0.1:${ear.port}`, `http://localhost:${ear.port}`, `file://${secrets}`]) {
     const { made, red } = await draws(`<!doctype html><html lang="ko"><head>${ways(at)}</head><body><p>안</p>${ways(at)}</body></html>`)
-    const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
+    const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.heard, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
     assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
     // The files are red all over, and nothing else on the page is.

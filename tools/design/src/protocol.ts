@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 6
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -223,8 +223,10 @@ export interface Shown {
   readonly picture: Sha
   /** The picture cut into columns, at a size that a model reads. */
   readonly glance: Sha
-  /** The drawing in words. */
+  /** The drawing in words: what is seen, and where it stands. */
   readonly outline: Sha
+  /** The same page as it is read out: what somebody gets of it who does not see it, in that order. */
+  readonly heard: Sha
   /** What `differ` compares and `place` looks into. */
   readonly facts: Sha
 }

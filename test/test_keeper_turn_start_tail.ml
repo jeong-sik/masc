@@ -16,7 +16,7 @@ module Ledger = Keeper_model_input_ledger
 module Host = Keeper_official_client_host
 module Front = Model_input_front.Stored
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 let keeper_name = "turn-start-tail"
 let trace_id = "trace-" ^ keeper_name
 let runtime_id = "fixture.turn-start-model"

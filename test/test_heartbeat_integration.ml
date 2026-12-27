@@ -3398,12 +3398,7 @@ let test_keeper_up_shared_boundary_outlives_calling_turn () =
         [ "base", Masc_test_deps.live_sandbox_image_tag ];
       ignore Masc.Keeper_tool_surface.schemas;
       Masc.Server_startup_state.reset ();
-      (match
-         Masc.Server_startup_state.mark_state_ready ()
-       with
-       | Ok () -> ()
-       | Error error ->
-         fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Masc.Server_startup_state.mark_state_ready ();
       let clock = Eio.Stdenv.clock env in
       Eio.Switch.run @@ fun root_sw ->
       install_owner_inventory_exn ~sw:root_sw config;

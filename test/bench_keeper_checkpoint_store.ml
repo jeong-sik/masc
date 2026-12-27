@@ -200,7 +200,7 @@ let () =
     | _ :: (_ :: _ as given) -> given
     | [] | [ _ ] -> default_cases
   in
-  Server_startup_state.mark_state_ready () |> Result.get_ok;
+  Server_startup_state.mark_state_ready ();
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);

@@ -207,22 +207,6 @@ let test_health_response_survives_deleted_cwd () =
              |> member "effective_base_path"
              |> to_string)))
 
-let test_startup_state_readiness_before_init () =
-  Server_startup_state.reset ();
-  let current = Server_startup_state.snapshot () in
-  Alcotest.(check bool) "not ready before init" false current.state_ready;
-  Alcotest.(check string) "phase is blocking" "blocking"
-    (Server_startup_state.phase_to_string current.phase)
-
-let test_startup_state_readiness_after_init () =
-  Server_startup_state.reset ();
-  Server_startup_state.mark_state_ready ()
-  |> Result.get_ok;
-  let current = Server_startup_state.snapshot () in
-  Alcotest.(check bool) "ready after init" true current.state_ready;
-  Alcotest.(check string) "phase is ready" "ready"
-    (Server_startup_state.phase_to_string current.phase)
-
 let startup_http_response ?(meth = "GET") ?(headers = []) router path =
   let output = Buffer.create 512 in
   let connection =
@@ -279,12 +263,11 @@ let test_openapi_servers_url_follows_the_admitted_authority () =
        Eio_main.run @@ fun _env ->
        Masc_test_rbac_fixture.with_fixture @@ fun rbac ->
        Server_startup_state.reset ();
-       Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state @@
          Some
            (Mcp_server.For_testing.create_state
               ~base_path:rbac.Masc_test_rbac_fixture.base_path);
-       Server_startup_state.mark_state_ready () |> Result.get_ok;
+       Server_startup_state.mark_state_ready ();
        let cleartext_authority =
          match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
          | Ok authority -> authority
@@ -343,7 +326,6 @@ let test_mcp_transport_requires_explicit_readiness () =
        Eio_main.run @@ fun _env ->
        Masc_test_rbac_fixture.with_fixture @@ fun rbac ->
        Server_startup_state.reset ();
-       Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state @@
          Some
            (Mcp_server.For_testing.create_state
@@ -395,8 +377,7 @@ let test_mcp_transport_requires_explicit_readiness () =
          (String_util.contains_substring dashboard "\"code\":\"server_booting\"");
        Alcotest.(check bool) "dashboard gives retry hint" true
          (String_util.contains_substring (String.lowercase_ascii dashboard) "retry-after: 1");
-       Server_startup_state.mark_state_ready ()
-       |> Result.get_ok;
+       Server_startup_state.mark_state_ready ();
        Alcotest.(check bool)
          "explicit readiness admits MCP"
          true
@@ -496,9 +477,8 @@ let with_health_routes f =
        let state = Mcp_server.For_testing.create_state ~base_path:dir in
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
        Server_startup_state.reset ();
-       Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state (Some state);
-       Server_startup_state.mark_state_ready () |> Result.get_ok;
+       Server_startup_state.mark_state_ready ();
        let authority =
          match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
          | Ok authority -> authority
@@ -662,7 +642,6 @@ let test_health_before_the_workspace_is_published_is_the_public_probe () =
   let open Yojson.Safe.Util in
   with_health_routes @@ fun routes ->
   Server_startup_state.reset ();
-  Server_startup_state.mark_blocking ();
   Server_auth.For_testing.restore_server_state None;
   List.iter
     (fun (who, headers) ->
@@ -688,7 +667,6 @@ let test_public_ready_follows_the_readiness_probe () =
   with_health_routes @@ fun routes ->
   let state = Server_auth.For_testing.snapshot_server_state () in
   Server_startup_state.reset ();
-  Server_startup_state.mark_blocking ();
   Server_auth.For_testing.restore_server_state state;
   let readiness_probe () =
     let status, (_ : (string * string) list), body =
@@ -704,7 +682,7 @@ let test_public_ready_follows_the_readiness_probe () =
     (before_json |> member "ready" |> to_bool);
   Alcotest.(check string) "readiness reports blocking phase before startup flag" "blocking"
     (before_json |> member "phase" |> to_string);
-  Server_startup_state.mark_state_ready () |> Result.get_ok;
+  Server_startup_state.mark_state_ready ();
   check_public_health ~name:"published and ready"
     (health_answer routes.health_router Server_health_paths.health);
   let after_status, after_json = readiness_probe () in
@@ -729,10 +707,6 @@ let suites =
             test_full_health_is_measured_when_it_is_asked
       ; Alcotest.test_case "health response survives deleted cwd" `Quick
             test_health_response_survives_deleted_cwd
-      ; Alcotest.test_case "readiness false before init" `Quick
-            test_startup_state_readiness_before_init
-      ; Alcotest.test_case "readiness true after init" `Quick
-            test_startup_state_readiness_after_init
       ; Alcotest.test_case "MCP requires explicit readiness" `Quick
             test_mcp_transport_requires_explicit_readiness
       ; Alcotest.test_case "OpenAPI servers url follows the admitted authority" `Quick

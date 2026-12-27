@@ -946,9 +946,7 @@ let test_file_read_rejects_lost_scope lost () =
               Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
             in
             Server_auth.For_testing.restore_server_state (Some state);
-            (match Masc.Server_startup_state.mark_state_ready () with
-             | Ok () -> ()
-             | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+            Masc.Server_startup_state.mark_state_ready ();
             let path = "src/selected.ml" in
             let project_content = "let project_file = true\n" in
             let selected_content = "let selected_scope = true\n" in
@@ -1078,9 +1076,7 @@ let with_workspace_routes f =
             ignore (Masc.Workspace.init config ~agent_name:None);
             Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
             Server_auth.For_testing.restore_server_state (Some state);
-            (match Masc.Server_startup_state.mark_state_ready () with
-             | Ok () -> ()
-             | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+            Masc.Server_startup_state.mark_state_ready ();
             let encode = Uri.pct_encode ~component:`Query_value in
             let binding = "expected_base_path=" ^ encode (Unix.realpath base_path)
               ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config)) in
@@ -1587,8 +1583,7 @@ let test_file_save_http_authority () =
             let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
             let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
             Server_auth.publish_server_state state;
-            (match Masc.Server_startup_state.mark_state_ready () with
-             | Ok () -> () | Error _ -> fail "fixture server not ready");
+            Masc.Server_startup_state.mark_state_ready ();
             let path = "program.ml" in
             write_file (Filename.concat base_path path) "initial";
             let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in

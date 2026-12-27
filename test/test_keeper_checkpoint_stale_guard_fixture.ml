@@ -10,7 +10,6 @@ let history_retained () =
 
 let () =
   Server_startup_state.mark_state_ready ()
-  |> Result.get_ok
 
 let temp_dir () =
   let root = Filename.temp_file "test_ckpt_stale_guard_" "" in

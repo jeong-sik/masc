@@ -10,7 +10,7 @@ open Masc
 
 let fail = Alcotest.fail
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 (* Preparing a turn renders the Keeper prompt, so resolution points at the
    repository's own prompt files. *)

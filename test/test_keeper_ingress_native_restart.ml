@@ -325,7 +325,7 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   Fs_compat.set_fs env#fs;
   Eio_context.set_env env;
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "native execution capability";
   Keeper_tool_call_log.init ~base_path:root ();

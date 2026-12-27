@@ -387,7 +387,7 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): ReactEl
     if (changed && boot?.kind === 'serving') void reconnect()
   }, [boot, reconnect])
 
-  if (boot?.kind === 'booting' || boot?.kind === 'settling') {
+  if (boot?.kind === 'booting') {
     return html`<${ServerBootCard} boot=${boot} />`
   }
 

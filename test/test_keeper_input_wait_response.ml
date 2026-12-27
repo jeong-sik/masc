@@ -111,7 +111,7 @@ let test_autonomous_input_owner_rejects_lost_response_lineage () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   let workspace = Workspace.default_config root in
   ignore (Workspace.init workspace ~agent_name:(Some "autonomous-input-test"));
   let original = source_checkpoint (pending ~run_id:"run-a" ~request_id:"request-a") in
@@ -169,7 +169,7 @@ let test_a_tail_answers_as_its_whole_history () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   let workspace = Workspace.default_config root in
   ignore (Workspace.init workspace ~agent_name:(Some "tail-input-test"));
   let original = source_checkpoint (pending ~run_id:"run-a" ~request_id:"request-a") in
@@ -314,7 +314,7 @@ let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   let workspace = Workspace.default_config root in
   ignore (Workspace.init workspace ~agent_name:(Some "superseded-input-test"));
   let base_cp =
@@ -508,7 +508,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   let module Semantic=Keeper_semantic_execution in
   let module Native=Keeper_native_call in
   let value=function Ok value -> value | Error detail -> fail detail in

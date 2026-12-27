@@ -93,11 +93,10 @@ the product.
 | [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
 | [`keeper_heartbeat`](keeper_heartbeat/) | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml`, `lib/keeper/keeper_task_cancellation_wake.ml` |
 | [`keeper_cycle`](keeper_cycle/) | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
-| [`server_state_product`](server_state_product/) | `lib/server_state_product.ml` |
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml`. The rows of tool calls: `lib/keeper/keeper_stream_tool_accum.ml` when a stream ends, `lib/keeper/keeper_chat_agent_core_stream_bridge.ml` for the live view of the same stream, `lib/keeper/keeper_chat_store_message_append.ml` when a failed request is settled from its journal |
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`, `packages/agent_core/lib/agent/agent_tools.ml` and `packages/agent_core/lib/pipeline/pipeline_execution_resume.ml` |
 | [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, both inclusive and strict empirical coverage indices, and interpolation bracket of a measured population. It routes two or three ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. It also decides whether a stream sample replaces a slot. Under uniform draws each old observation and the newcomer have equal inclusion probability. The random source and binary64 adapter stay in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
-| [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/server_startup_state.ml`, `lib/server/server_rocq_source_events.ml` |
+| [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/server/server_rocq_source_events.ml` |
 | [`seat_order`](seat_order/) | Who gets the next free seat of one HTTP model account when any number of Keepers, judges and memory jobs share it. A class is served oldest first. No seat is lost, given twice or left empty beside a waiter, in whatever order requests, grants, departures and new numbers come. While the run limit stays the same, a waiting request sees a bounded number of seats go to others, and one more request in its class raises that number by a fixed amount. Without a limit a lower class has no such bound. Extracted to `lib/seat_order_laws/`; [`slot_scheduler.ml`](../packages/agent_core/lib/llm_provider/slot_scheduler.ml) keeps the mutex, the promises and the compare-and-set between a grant and a departure. The bounds count seats, not time. |
 | [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml`, `keeper_heartbeat_stimulus_intake.ml`, `keeper_unified_turn.ml` |
 | [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |
@@ -1127,31 +1126,6 @@ payload would select a different Task. `test_mcp_server_eio_tool_dispatch`
 checks the committed rows. `test_keeper_wiki_dispatch` exercises the
 Wiki descriptor and outer observation. `test_keeper_registered_dispatch`
 isolates the route, registry, hooks, span and tag callback.
-
-### Startup task completions
-
-`Server_runtime_bootstrap` reserves the same plan it starts. The
-reservation requires distinct names and no earlier pending inventory.
-The atomic state contains a private batch token and the public startup
-view. Reset and a new reservation allocate different tokens. A worker
-publishes its success or error through `Runtime_concurrency_laws.publish_while_current`
-only for the current token and a pending name. A failed compare-and-set
-repeats both checks. A duplicate or late error cannot degrade the new boot.
-
-[Startup.accounting](runtime_concurrency/Composition.v) shows that after
-any finite sequence of results the remaining names are exactly the
-original names with no current delivery. `readiness_barrier` relates the
-remaining names to the public phase. Once serving, reaching `Ready`
-requires delivery for every task and no recorded error. Finishing a task
-cannot publish readiness. The separate `state_ready` flag can be true
-while the phase is `Lazy` or `Degraded`.
-
-The projection covers the startup observer's blocking and serving
-states. Its input is a linearization of reads and successful atomic
-updates, with faithful name and token comparison. It does not assume
-that a cancelled worker returns or bound the time a task takes.
-`test_server_startup_batch` checks delayed, repeated, missing and
-concurrent results.
 
 ### Which group can wake a Keeper
 

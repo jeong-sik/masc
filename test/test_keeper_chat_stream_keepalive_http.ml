@@ -445,7 +445,7 @@ streaming = false
   require_ok Fun.id (Runtime.init_default ~config_path:path);
   Masc_test_deps.write_sandbox_image_catalog ~base_path
     [ "base", Masc_test_deps.live_sandbox_image_tag ];
-  require_ok Server_startup_state.state_ready_error_to_string (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
 ;;
 

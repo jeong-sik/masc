@@ -718,9 +718,7 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
       Server_auth.publish_server_state
         (Masc.Mcp_server.For_testing.create_state ~base_path:base);
       Masc.Server_startup_state.reset ();
-      (match Masc.Server_startup_state.mark_state_ready () with
-       | Ok () -> ()
-       | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Masc.Server_startup_state.mark_state_ready ();
       Eio_main.run (fun env ->
         Masc_test_rbac_fixture.with_fixture ~base_path:base ~operator_keepers:[ "alpha" ] (fun fx ->
         let admin = Masc_test_rbac_fixture.admin_headers fx in
@@ -879,9 +877,7 @@ let test_route_ends_the_stream_when_its_reader_loses_the_keeper () =
       Server_auth.publish_server_state
         (Masc.Mcp_server.For_testing.create_state ~base_path:base);
       Masc.Server_startup_state.reset ();
-      (match Masc.Server_startup_state.mark_state_ready () with
-       | Ok () -> ()
-       | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Masc.Server_startup_state.mark_state_ready ();
       Eio_main.run (fun env ->
         Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
         let keeper_id = "shared-output" in

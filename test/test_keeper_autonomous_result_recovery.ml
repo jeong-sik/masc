@@ -28,7 +28,7 @@ let cuts =
   [ deferred, Deferred; "unlinked", Unlinked; "reuse", Reused_id
   ; "failed", Failed; "batch", In_batch; "attachment", Attachment ]
 
-let () = ignore (Server_startup_state.mark_state_ready ())
+let () = Server_startup_state.mark_state_ready ()
 
 let with_runtime f =
   Eio_main.run @@ fun env ->

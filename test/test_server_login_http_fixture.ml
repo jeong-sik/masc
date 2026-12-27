@@ -708,7 +708,6 @@ let with_unified_router ~t ~sw ?state f =
          Masc.Server_startup_state.For_testing.restore
            { previous_startup with
              state_ready = true
-           ; phase = Masc.Server_startup_state.Ready
            });
       Runtime_account_access.For_testing.with_published access (fun () ->
         let router =

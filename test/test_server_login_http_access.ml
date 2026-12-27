@@ -337,7 +337,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             Masc.Server_startup_state.For_testing.restore
               { previous_startup with
                 state_ready = true
-              ; phase = Masc.Server_startup_state.Ready
               };
             Alcotest.(check int)
               "Worker reading unowned Keeper memory diff is 403"

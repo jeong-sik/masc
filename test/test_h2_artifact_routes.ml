@@ -63,8 +63,7 @@ let with_gateway ?resources ?(prepare = fun (_ : Masc_test_rbac_fixture.t) -> ()
                 in
                 let admin_actor = Masc_test_rbac_fixture.admin_actor fx in
                 Server_auth.publish_server_state state;
-                (match Masc.Server_startup_state.mark_state_ready () with
-                 | Ok () -> () | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+                Masc.Server_startup_state.mark_state_ready ();
                 let trust_policy = match Server_request_authority.make_trust_policy
                   ~bind_host:"localhost" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
                   | Ok policy -> policy

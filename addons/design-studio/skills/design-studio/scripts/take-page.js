@@ -24,7 +24,7 @@
     if (from.shadowRoot) leave(`what the shadow root of ${tag} draws`)
     if (tag === 'a' && to.hasAttribute('href')) to.setAttribute('href', to.getAttribute('href').replace(/\?.*/, ''))
     else if (tag === 'option') to.toggleAttribute('selected', from.selected)
-    else if (from.type === 'hidden') to.removeAttribute('value')
+    else if (/^(hidden|file)$/.test(from.type)) to.removeAttribute('value')
     else if (tag === 'input' && /^(checkbox|radio)$/.test(from.type)) to.toggleAttribute('checked', from.checked)
     else if (tag === 'input' || tag === 'textarea') {
       const isSecret = from.value && /passw|passc|pwd|secret|token|otp|one-time|\bcc-|cvc/i.test([from.type, from.autocomplete, from.name, from.id])
@@ -65,7 +65,7 @@
   })
   for (const one of page.querySelectorAll('script,noscript,template,style,link,base,source,meta:not([name=viewport],[name=color-scheme])')) one.remove()
 
-  // Whether anything on the page can wear a rule, in whatever state.
+  // Whether anything that stands on the page can wear a rule, be it when it is hovered or has the focus.
   const isWorn = selector => {
     const plain = selector.replace(/\[[^\]]*\]|\\[^]|::?[\w-]+(\(([^()]|\([^()]*\))*\))?/g, piece => piece[0] === ':' ? '' : piece)
     try { return document.querySelector(plain) !== null } catch { return true }
@@ -104,6 +104,11 @@
   for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) if (!sheet.disabled) css += within(sheet.media.mediaText && `@media ${sheet.media.mediaText}`, await read(sheet))
   css += moves.filter(([name]) => css.includes(name)).map(([, text]) => text).join('\n')
   if (page.querySelector('[data-top]')) css = `@layer{[data-top]{display:block;z-index:2147483647!important}dialog[data-top]{position:fixed;inset-block:0;overflow:auto;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em)}}\n${css}`
+  // What nobody sees can be a key, or tell of somebody. The rules ask for some of it.
+  for (const one of [page, ...page.querySelectorAll('*')]) for (const { name } of [...one.attributes]) if (/^on/.test(name) || /^data-/.test(name) && !css.includes(name)) one.removeAttribute(name)
+  const walk = document.createTreeWalker(page, NodeFilter.SHOW_COMMENT), notes = []
+  while (walk.nextNode()) notes.push(walk.currentNode)
+  for (const note of notes) note.remove()
   const style = document.createElement('style')
   style.textContent = css.replace(/(?<!\\):(modal|popover-open)\b/g, '[data-top]').replace(/<(?=\/style)/gi, '\\3c ')
   page.querySelector('head').append(Object.assign(document.createElement('meta'), { httpEquiv: 'content-type', content: 'text/html; charset=utf-8' }), style)
@@ -114,5 +119,5 @@
   const about = `Taken from ${seen}. Left out: ${[...left].map(([what, times]) => times > 1 ? `${times}x ${what}` : what).join('; ') || 'nothing'}.`
   const file = new Blob([document.compatMode === 'CSS1Compat' ? '<!doctype html>\n' : '', `<!-- ${about.replace(/-(?=-)/g, '- ')} -->\n${page.outerHTML}`], { type: 'text/html' })
   Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: `page-${innerWidth}.html` }).click()
-  return { bytes: file.size, about, people: 'What the page shows of people is in the file. Do not import such a page as it is: have it shown with test data, and take it again.' }
+  return { bytes: file.size, about, people: 'What the page says of people is in the file, also where it is folded away. Do not import such a page as it is: have it shown with test data, and take it again.' }
 })()

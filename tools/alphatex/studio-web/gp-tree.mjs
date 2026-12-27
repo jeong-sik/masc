@@ -48,7 +48,7 @@ export function integer(value, lo, hi, name) {
 const names = { Tracks: 'Track', Bars: 'Bar', Voices: 'Voice', Beats: 'Beat', Notes: 'Note', Rhythms: 'Rhythm' }
 const owners = { Bars: 'MasterBar', Voices: 'Bar', Beats: 'Voice', Notes: 'Beat', Rhythms: 'Beat' }
 
-export function gpTree(doc) {
+export function gpTree(doc, previousParts) {
   const root = doc.documentElement
   if (root?.localName !== 'GPIF' || doc.doctype || doc.getElementsByTagName('parsererror').length)
     throw new Error('GP 악보의 XML 구조를 읽을 수 없습니다.')
@@ -57,6 +57,10 @@ export function gpTree(doc) {
   const masters = children(one(root, 'MasterBars'), 'MasterBar')
   const order = refs(one(root, 'MasterTrack'), 'Tracks')
   if (!masters.length || !order.length) throw new Error('악보에 마디와 트랙이 필요합니다.')
+  // A GP file can reuse the ID of a deleted track. Preserve editor-only
+  // identity across moves and revisions, but never transfer it to a new
+  // instrument with the same number. Only undo restores a deleted part.
+  const parts = new Map(order.map(id => [id, previousParts?.get(id) ?? Object.freeze({})]))
   function table(key) {
     if (!tables.has(key)) {
       const byId = new Map()
@@ -138,7 +142,7 @@ export function gpTree(doc) {
     }
     return copy
   }
-  return { doc, root, order, masters, row, create, at, setLinks, diagrams, harmony: new WeakMap(), mix: new WeakMap() }
+  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, harmony: new WeakMap(), mix: new WeakMap() }
 }
 
 // Resolve all destinations before giving the editor any mutable nodes.

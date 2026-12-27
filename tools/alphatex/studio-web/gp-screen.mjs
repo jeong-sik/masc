@@ -16,11 +16,13 @@ export function screenTracks(order, current, { parts, chosen }) {
   return order.flatMap((id, i) => i === current || parts === 'all' || chosen.has(id) ? [i] : [])
 }
 
+const identities = tree => tree.order.map(id => tree.parts.get(id))
+
 // Do not let a global TAB profile remove the piano or percussion part.
 // Only the display copy changes. The editor still writes to the original
 // part index even when there are hidden parts in front of it.
 export function screenView(engine, current, index, profile, options) {
-  const tracks = screenTracks(current.tree.order, index, options)
+  const tracks = screenTracks(identities(current.tree), index, options)
   const horizontal = options.flow === 'row'
   let score = current.score
   const mixed = profile === 'tab' && tracks.some(i => score.tracks[i].staves.some(s =>
@@ -92,12 +94,12 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     return true
   }
   function tracks(index = position().track) {
-    return screenTracks(current().tree.order, index, state)
+    return screenTracks(identities(current().tree), index, state)
   }
   function plan(pos, profile) {
     const snapshot = current()
     if (state.parts === 'picked') {
-      const ids = snapshot.tree.order
+      const ids = identities(snapshot.tree)
       state.chosen = new Set(screenTracks(ids, pos.track, state).map(i => ids[i]))
     }
     return screenView(engine, snapshot, pos.track, profile, state)
@@ -162,9 +164,10 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       label.append((i + 1) + ' · ' + track.name, box)
       rows.append(label)
       box.onchange = () => {
-        const keep = tree.order.filter((_, index) => i === index ? box.checked : shown.has(index))
-        const move = keep.includes(tree.order[pos.track]) ? {} : {
-          track: tree.order.indexOf(keep[0]), staff: 0, voice: 0, beat: 0, note: 0,
+        const ids = identities(tree)
+        const keep = ids.filter((_, index) => i === index ? box.checked : shown.has(index))
+        const move = keep.includes(ids[pos.track]) ? {} : {
+          track: ids.indexOf(keep[0]), staff: 0, voice: 0, beat: 0, note: 0,
         }
         update({ parts: 'picked', chosen: new Set(keep) }, move)
       }

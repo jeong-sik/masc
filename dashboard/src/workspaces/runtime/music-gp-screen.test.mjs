@@ -5,6 +5,8 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { locate, shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { findSymbol } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
+import { removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
+import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { scoreScreen, screenTracks, screenView } from '../../../../tools/alphatex/studio-web/gp-screen.mjs'
 
 const source = '\\track "Guitar" \\instrument 25 :4 0.1 r r r | 0.2 r r r ' +
@@ -33,7 +35,7 @@ it('finds the original piano note and a TAB string on a mixed score at two zoom 
   const { current } = open()
   const guitar = current.score.tracks[0].staves[0]
   const original = [guitar.showStandardNotation, guitar.showTablature]
-  const chosen = new Set([current.tree.order[0], current.tree.order[2]])
+  const chosen = new Set([0, 2].map(i => current.tree.parts.get(current.tree.order[i])))
   const heights = []
   for (const zoom of [75, 150]) {
     const view = screenView(engine, current, 0, 'tab', { ...options, chosen, zoom, flow: 'row' })
@@ -89,4 +91,22 @@ it('keeps TAB when changing focus to a piano in an ensemble and follows IDs when
   expect(ui.zoom.value).toBe('100')
   expect(archive.current).toBe(snapshot)
   expect(archive.canUndo).toBe(false)
+})
+
+it('does not let a new part inherit visibility from a discarded part with the same GP ID', () => {
+  const archive = open()
+  const { tree } = archive.current
+  const chosen = new Set([tree.parts.get(tree.order[2])])
+  const visible = () => screenView(engine, archive.current, 0, 'score-tab', { ...options, chosen }).tracks
+  expect(visible()).toEqual([0, 2])
+  archive.edit(removeTrack({ track: 2 }))
+  archive.edit(copyTrack({ track: 0 }, { name: 'Replacement', empty: true }))
+  expect(archive.current.tree.order[2]).toBe(tree.order[2])
+  expect(visible()).toEqual([0])
+  archive.undo()
+  archive.undo()
+  expect(visible()).toEqual([0, 2])
+  archive.redo()
+  archive.redo()
+  expect(visible()).toEqual([0])
 })

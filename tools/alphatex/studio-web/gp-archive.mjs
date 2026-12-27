@@ -11,7 +11,7 @@ import { exportMidiSource } from '../midi-source.mjs'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
-const xmlOf = bytes => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'))
+const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'), parts)
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
 function trackViews(files) {
@@ -63,8 +63,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     bindMix(tree, mix)
     return { archiveId, tree, bytes, score, id, views, mix }
   }
-  function initial(id, choices) {
-    return snapshot(original, bindHarmony(xmlOf(files[path]), choices), id, trackViews(files), files)
+  function initial(id, choices, parts) {
+    return snapshot(original, bindHarmony(xmlOf(files[path], parts), choices), id, trackViews(files), files)
   }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -72,7 +72,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
 
   function candidate(xml, detail, previous) {
     const { id, views, choices, mix, diagrams } = detail
-    const tree = bindHarmony(xmlOf(xml), choices)
+    const tree = bindHarmony(xmlOf(xml, detail.parts ?? previous.tree.parts), choices)
     const packed = { ...files, ...views, [path]: xml }
     const extra = {}
     // alphaTab inflates every entry, even ones it doesn't use. Its decoder
@@ -87,12 +87,12 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     for (const [name, data] of Object.entries(extra)) packed[name] = [data, { level: 0 }]
     const next = snapshot(zip.zipSync(packed), tree, id, views, extra)
     if (previous && refreshTimers(tree, next.score, engine, previous))
-      return candidate(bytesOf(tree.doc), { ...detail, diagrams: scaleRows(tree) })
+      return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
     return next
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
-      views: state.views, choices: harmonyOf(state.tree), mix: state.mix, diagrams: scaleRows(state.tree) }
+      parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, diagrams: scaleRows(state.tree) }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -103,7 +103,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function restore(source, destination) {
     const entry = source.at(-1)
     if (!entry) return
-    const next = entry.compressed === null ? initial(entry.id, entry.choices)
+    const next = entry.compressed === null ? initial(entry.id, entry.choices, entry.parts)
       : candidate(zip.inflateSync(entry.compressed), entry)
     destination.push(checkpoint())
     source.pop()

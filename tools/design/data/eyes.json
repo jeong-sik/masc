@@ -34,7 +34,7 @@
   },
   "counted": {
     "about": "What the checks find of the damage that scripts/planted.ts puts into pages that look right: into how many pages it was put, in how many it was found at every width where it shows and on every system, and how often the same checks told something of the pages as they are. A check stays while it finds 9 of 11 and is wrong at most once. unseen names what is not found; every drawing says so.",
-    "on": "2026-12-26",
+    "on": "2026-12-27",
     "with": ["linux Chrome/158.0.8127.88"],
     "kinds": [
       { "kind": "the lines of a text on each other", "by": ["tight"], "planted": 11, "caught": 11, "false": 0 },
@@ -73,8 +73,8 @@
       { "kind": "justified lines with holes between the words", "by": ["loose"], "planted": 9, "caught": 9, "false": 0 },
       { "kind": "a poster that runs below its frame", "by": ["below"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a page that shows nothing", "by": ["blank"], "planted": 11, "caught": 11, "false": 0 },
-      { "kind": "a line of the next box through words", "by": ["struck"], "planted": 11, "caught": 0, "false": 0, "unseen": "lines that run through words" },
-      { "kind": "words on the upper and the lower line of their box", "by": ["touch.line"], "planted": 10, "caught": 0, "false": 0, "unseen": "words on the upper or lower line of their box" },
+      { "kind": "a line of the next box through words", "by": ["struck"], "planted": 11, "caught": 11, "false": 0 },
+      { "kind": "words on the upper and the lower line of their box", "by": ["touch.line"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "an empty place as high as a screen", "by": ["room"], "planted": 10, "caught": 10, "false": 1 },
       { "kind": "bars whose lengths contradict their numbers", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "numbers that contradict each other or their chart" },
       { "kind": "two boxes that run into each other", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "boxes that run into each other" },

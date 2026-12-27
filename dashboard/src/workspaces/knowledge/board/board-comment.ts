@@ -38,7 +38,7 @@ const commentFragment = graphql`
 export function BoardComment(props: {
   readonly comment: BoardComment_comment$key
   readonly canWrite: boolean
-  readonly write: WriteComment
+  readonly write: WriteComment | null
   /** The reader came for this comment, so it comes into view. */
   readonly here: boolean
   readonly onReply: (target: ReplyTarget) => void
@@ -64,7 +64,7 @@ export function BoardComment(props: {
         </div>
         <div className="kn-actions">
           <${BoardVotes} entry=${comment} canVote=${canWrite} compact />
-          ${canWrite && html`
+          ${write && html`
             <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => props.onReply({ id, commentId })}>답글</button>
           `}
         </div>
@@ -73,7 +73,7 @@ export function BoardComment(props: {
       <${AttachmentNodes}
         attachments=${comment.attachments}
         compact
-        publish=${canWrite ? (file: string, caption: string) => write({ content: caption, parentId: id, attachmentIds: [file] }) : undefined}
+        publish=${write ? (file: string, caption: string) => write({ content: caption, parentId: id, attachmentIds: [file] }) : undefined}
       />
       <${BoardReactions} entry=${comment} canReact=${canWrite} />
     </div>

@@ -47,6 +47,10 @@ const postFragment = graphql`
     id
     postId
     body
+    closed {
+      closedBy
+      summary
+    }
     attachments {
       ...AttachmentNodes_attachments
     }
@@ -97,12 +101,12 @@ function BoardPost(props: BoardPostProps & {
   const canWrite = canWriteWorkspaceContent(session)
   const canManage = canManageWorkspaceContent(session)
   const add = useWriteComment(post.id)
-  const write: WriteComment = async (comment) => {
+  const write: WriteComment | null = canWrite && post.closed === null ? async (comment) => {
     const epoch = currentSessionEpoch()
     const commentId = await add(comment)
     if (isEpochCurrent(epoch)) props.onWritten(commentId)
     return commentId
-  }
+  } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
   return html`
@@ -129,12 +133,21 @@ function BoardPost(props: BoardPostProps & {
         }}
       />
     `}
+    ${post.closed === undefined && html`
+      <div className="kn-notice kn-notice--err" role="alert">이 글에 댓글을 달 수 있는지 확인하지 못했습니다.</div>
+    `}
+    ${post.closed && html`
+      <div className="kn-notice kn-notice--info" role="status">
+        ${post.closed.closedBy} 님이 글을 닫았습니다. 새 댓글을 달 수 없습니다.
+        ${post.closed.summary && html`<div>${post.closed.summary}</div>`}
+      </div>
+    `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
     <article>
       <${MarkdownContent} text=${post.body} document />
       <${AttachmentNodes}
         attachments=${post.attachments}
-        publish=${canWrite ? (file: string, caption: string) => write({ content: caption, parentId: null, attachmentIds: [file] }) : undefined}
+        publish=${write ? (file: string, caption: string) => write({ content: caption, parentId: null, attachmentIds: [file] }) : undefined}
       />
       <${BoardTypedMediaList} media=${post.media} />
     </article>

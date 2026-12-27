@@ -73,7 +73,7 @@ export function BoardComments(props: {
   readonly focus: BoardComments_focus$key | null
   readonly live: LiveQuery<BoardPostQuery>
   readonly canWrite: boolean
-  readonly write: WriteComment
+  readonly write: WriteComment | null
 }) {
   const { canWrite, live, write } = props
   const { rows } = live

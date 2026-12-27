@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -171,6 +172,14 @@ export function HwpEditorModal({
   savingRef.current = saving
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  // Keep the original destination of an export, but let it stop accepting
+  // comments while the new attachment is being saved.
+  const canPublish = useRef(false)
+  useLayoutEffect(() => {
+    canPublish.current = publishEdited !== undefined
+    return () => { canPublish.current = false }
+  }, [publishEdited])
 
   const isEditorSessionCurrent = useCallback(
     () => mountedRef.current && isEpochCurrent(editorEpoch.current) && canWriteWorkspaceContent(authSession.peek()),
@@ -331,7 +340,7 @@ export function HwpEditorModal({
 
   const publishToOrigin = useCallback(
     async (copy: AttachmentRef, caption: string) => {
-      if (!publishEdited || !isEditorSessionCurrent()) return
+      if (!publishEdited || !canPublish.current || !isEditorSessionCurrent()) return
       setOriginPostState({ kind: 'posting' })
       try {
         await publishEdited(copy, caption)
@@ -545,7 +554,7 @@ export function HwpEditorModal({
                   >
                     ${copiedSavedId ? 'ID 복사됨' : '첨부 ID 복사'}
                   </button>
-                  ${originPostState.kind === 'error' && html`
+                  ${publishEdited && originPostState.kind === 'error' && html`
                     <button
                       type="button"
                       className="hem-btn"

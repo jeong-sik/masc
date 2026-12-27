@@ -3,13 +3,14 @@ module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Places = Design_studio_places
+module Ports = Design_studio_ports
 module Reply = Design_studio_reply
 module S = Mcp_protocol.Mcp_types
 module Store = Design_studio_store
-module Tools = Design_studio_tools
 module Words = Design_studio_words
 
 open Result.Syntax
@@ -34,7 +35,7 @@ let kinds = Argument_shape.(
     let reads fields = let+ reading = fields in Read reading in
     let does fields = let+ act = fields in Do act in
     let from key = let+ from = may key count in Option.value from ~default:0 in
-    let design = need "design" Tools.of_a_design and from_one = whole ~least:1 ~most:largest in
+    let design = need "design" Exports.of_a_design and from_one = whole ~least:1 ~most:largest in
     let a_keeper = checked (fun name ->
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
@@ -52,7 +53,7 @@ let kinds = Argument_shape.(
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
-  Tools.tool Lane_addon_call_context.operator_tool
+  Ports.tool Lane_addon_call_context.operator_tool
     "Read the designs and what people said, leave words at a place of a picture, or let a Keeper in."
     (Argument_shape.schema action)
 

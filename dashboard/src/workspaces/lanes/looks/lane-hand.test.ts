@@ -151,6 +151,35 @@ describe('connect from a sender', () => {
     expect(lines('b')).toHaveLength(2)
   })
 
+  function choosingDraftFlow() {
+    const room = desk([
+      flow('a', [line('one', DRAFT, inbox('lee'))]),
+      flow('b', [line('two', DRAFT, inbox('park'))]),
+      flow('c', [line('three', FILED, inbox('kim'))]),
+    ])
+    room.moves.connect({ kind: 'sender', key: DESK }, 'kim')
+    expect(room.optionIds()).toEqual(['a', 'b'])
+    return room
+  }
+
+  it('refuses a flow answer when another flow has taken the only available event', async () => {
+    const { write, reread, answer, said, savePatch } = choosingDraftFlow()
+    write(flow('c', [line('three', DRAFT, inbox('kim'))]))
+    await reread()
+    answer('a')
+    expect(said()?.tone).toBe('refused')
+    expect(savePatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original event when another event becomes available during the flow choice', async () => {
+    const { write, reread, answer, settled, stored } = choosingDraftFlow()
+    write(flow('c', [line('three', FILED, inbox('lee'))]))
+    await reread()
+    answer('b')
+    await settled()
+    expect(stored.get('b')?.cables[1]).toMatchObject({ fromJack: DRAFT, toJack: inbox('kim') })
+  })
+
   it('does not replace a disappearing flow choice with a new flow', async () => {
     const { moves, stored, answer, reread, optionIds, savePatch, said } = desk([
       flow('a', [line('one', DRAFT, inbox('lee'))]), flow('b', [line('two', DRAFT, inbox('park'))]),

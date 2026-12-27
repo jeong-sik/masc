@@ -26,9 +26,13 @@ function rendered(view, profile = 'tab') {
   view.configure(settings)
   const renderer = new engine.rendering.ScoreRenderer(settings)
   renderer.width = 900
+  let failure
+  renderer.error.on(error => { failure = error })
   try {
     renderer.renderScore(view.score, view.tracks)
+    if (failure) throw failure
     const rows = view.score.masterBars.map((_, i) => renderer.boundsLookup.findMasterBarByIndex(i))
+    expect(rows.map(row => row?.index)).toEqual(view.score.masterBars.map(bar => bar.index))
     const beats = rows.flatMap(row => row.bars.flatMap(b => b.beats))
     return { beats, rows, settings }
   } finally { renderer.destroy() }
@@ -61,7 +65,7 @@ it.each(['numbered', 'slash'])('selects each chord head alongside %s without cha
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   onTestFinished(() => vi.unstubAllGlobals())
   const draw = (_host, copy, _track, _choice, visit) => {
-    expect(copy).toBe(view.score)
+    expect(copy === view.score).toBe(true)
     beats.forEach(visit)
     return bars
   }
@@ -88,7 +92,7 @@ it.each(['numbered', 'slash'])('selects each chord head alongside %s without cha
   ui.zoom.value = '125'
   ui.zoom.dispatchEvent(new Event('change'))
   const enlarged = screen.plan(position, ui.profile.value)
-  expect(enlarged.score).toBe(view.score)
+  expect(enlarged.score === view.score).toBe(true)
   const settings = new engine.Settings()
   const scale = settings.display.scale
   enlarged.configure(settings)
@@ -98,12 +102,14 @@ it.each(['numbered', 'slash'])('selects each chord head alongside %s without cha
   expect(archive.canUndo).toBe(false)
   archive.edit(editPitch(position, 'remove'))
   // Once the extra head is gone the file notation alone suffices.
-  expect(screen.plan({ ...position, note: 0 }, ui.profile.value).score).toBe(archive.current.score)
+  expect(screen.plan({ ...position, note: 0 }, ui.profile.value).score === archive.current.score).toBe(true)
   const reopened = openGpArchive(archive.current.bytes, { engine, zip })
   expect(reopened.current.score.tracks[0].staves[0]).toMatchObject(original)
   archive.undo()
   const restored = screen.plan(position, ui.profile.value)
-  expect(restored.score).not.toBe(view.score)
+  // A negative toBe matcher also traverses the two cyclic score graphs
+  // for a deep-equality diagnostic. Only the identity matters after undo.
+  expect(restored.score === view.score).toBe(false)
   expect(restored.score.tracks[0].staves[0].showStandardNotation).toBe(true)
   expect(archive.current.bytes).toEqual(before)
 })

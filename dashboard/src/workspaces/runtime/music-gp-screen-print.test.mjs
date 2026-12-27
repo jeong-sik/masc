@@ -16,6 +16,23 @@ function printedHeads(score, options) {
     .flatMap(text => [...text.textContent]).filter(glyph => glyph === head).length
 }
 
+it('prints a numbered part containing a whole rest and a later second voice without changing playback', () => {
+  const archive = openGpArchive('\\track "Rest" \\staff {numbered} \\instrument 25 ' +
+    '\\voice :1 r | :4 0.1 r r r \\voice :1 r | :4 0.3 r r r', { engine, zip })
+  const { tree, score } = archive.current
+  const before = archive.performance().bytes
+  const { options } = controls(document.createElement('dialog'), { tree, score, track: 0 }, () => {})
+  const chosen = options()
+  const book = gpPrintLayout(engine, score, chosen, tree)
+  const sheets = book.pages.map((_, i) => gpPrintPage(book, chosen, i))
+  const systems = sheets.flatMap(sheet => [...sheet.querySelectorAll('[data-first-bar]')])
+  expect(systems[0].dataset.firstBar).toBe('1')
+  expect(systems.at(-1).dataset.lastBar).toBe('2')
+  expect(score.tracks[0].staves[0].showNumbered).toBe(true)
+  expect(archive.performance().bytes).toEqual(before)
+  expect(archive.canUndo).toBe(false)
+})
+
 it.each(['numbered', 'slash', 'numbered slash'])('keeps the %s editing guide off the page until a print staff is chosen', notation => {
   const archive = openGpArchive('\\track "Study" \\staff {' + notation + '} \\instrument 25 :4 (0.1 0.2) r r r',
     { engine, zip })

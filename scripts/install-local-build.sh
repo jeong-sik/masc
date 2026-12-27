@@ -329,6 +329,9 @@ if [ -n "$from_ref" ]; then
     esac
   done
   echo "install-local-build: installing $commit from $deploy"
+  # make install exports the caller's absolute _build path. The selected
+  # installer reads binaries under its own checkout, so Dune must write there.
+  unset DUNE_BUILD_DIR
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi
 

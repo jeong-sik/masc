@@ -35,6 +35,9 @@ function mount(archive, ref) {
 }
 
 it('selects the heard beats for a swing comparison but edits the full written measure and its successor', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => vi.useRealTimers())
+  vi.setSystemTime(new Date(2026, 0, 3, 12))
   const archive = open(String.raw`\track "Line" :8 0.1 1.1 3.1 1.1 r r r r | :1 r`)
   archive.edit(setMeasure(at, { feel: 'Triplet8th', key: -1 }))
   archive.edit(setChord(at, { name: 'F/A' }))
@@ -95,13 +98,18 @@ it('selects the heard beats for a swing comparison but edits the full written me
   update(pair)
   const suggestion = host.querySelector('[data-insert-idea]')
   expect(suggestion.disabled).toBe(false)
+  vi.setSystemTime(new Date(2026, 0, 4, 12))
   suggestion.click()
   expect(fail).not.toHaveBeenCalled()
   expect(apply).toHaveBeenCalledOnce()
   const written = writtenMusic(archive.current).state(at).track.notes
   expect(written.map(n => n.tick)).toEqual([0, 480, 960, 1440, 3840])
+  const accepted = archive.current.bytes.slice()
+  vi.setSystemTime(new Date(2026, 0, 5, 12))
   archive.undo()
   expect(Array.from(archive.current.bytes)).toEqual(Array.from(before.bytes))
+  archive.redo()
+  expect(Array.from(archive.current.bytes)).toEqual(Array.from(accepted))
 })
 
 it('keeps an idea out of the next beat of this measure, even for a single beat at the end of a project', () => {

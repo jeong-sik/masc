@@ -97,15 +97,17 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
     if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
     for (const [name, data] of Object.entries(extra)) packed[name] = [data, { level: 0 }]
-    const next = snapshot(zip.zipSync(packed), tree, id, views, extra)
+    // Rebuild the ZIP from the saved XML and shared attachments on undo.
+    // Use the edit time for every entry, including the central directory.
+    const next = snapshot(zip.zipSync(packed, { mtime: detail.modified }), tree, id, views, extra)
     if (previous && refreshTimers(tree, next.score, engine, previous))
       return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
-    return { ...next, measureKeys: detail.measureKeys }
+    return { ...next, measureKeys: detail.measureKeys, modified: detail.modified }
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
       parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, measureKeys: state.measureKeys,
-      diagrams: scaleRows(state.tree), expression: state.expression }
+      diagrams: scaleRows(state.tree), expression: state.expression, modified: state.modified }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -151,7 +153,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       const views = trackViews(state.views, path)
       const keys = measureKeys(draft, state.measureKeys)
       const check = change(draft, state.score, views, archiveId, engine)
-      const next = candidate(bytesOf(draft.doc), { id: serial + 1, views, measureKeys: keys(),
+      const next = candidate(bytesOf(draft.doc), { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
         choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)

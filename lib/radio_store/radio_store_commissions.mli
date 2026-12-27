@@ -22,6 +22,11 @@ val asked : Radio_store_database.t -> desk -> (Radio_store_briefs.asked option, 
 (** What the editor of the channel's next programme was asked, as long as nothing
     has settled it. *)
 
+val progress :
+  Radio_store_database.t -> desk -> active:bool -> (Radio_briefs_laws.research_status, string) result
+(** The next desk's assignment and research in the same edition. [active]
+    means that the next desk belongs to the person reading their work. *)
+
 val still_asks :
   Radio_store_database.t -> desk option -> binding:string -> Radio_store_signal.payload -> (bool, string) result
 (** Whether a signal of {!ask_editors} is still right, given the next programme. *)
@@ -52,6 +57,10 @@ type entry =
   | Missing of string  (** Whoever fills it names this. *)
 
 val entry : Radio_store_database.t -> day -> Radio_store_briefs.slot -> (entry, string) result
+
+val missing :
+  Radio_store_database.t -> day -> Radio_store_briefs.slot list -> (int, string) result
+(** Count only missing editions. Reading the plan never acknowledges a call. *)
 
 val ask_for_plan :
   Radio_store_database.writing -> day -> binding:string -> Radio_store_briefs.slot list ->

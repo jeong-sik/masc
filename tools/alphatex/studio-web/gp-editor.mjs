@@ -306,13 +306,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function openOutput() {
     if (external || pending || !entry.commit()) return
     stop()
-    const opened = archive.current
-    const { first, last } = selectedBars(pos)
+    const opened = archive.current, chosen = pos
     try {
       external = openMidiOutput(host, {
         tracks: opened.score.tracks,
-        selection: '선택 구간 (' + (first + 1) + (last === first ? '' : '–' + (last + 1)) + '마디)',
-        perform: part => archive.performance({ listen: true, part }), ticks: writtenRange,
+        selection: '선택 구간 (' + passageName(chosen) + ')',
+        perform: part => archive.performance({ listen: true, part }),
+        ticks: take => fromPlayedBeats(take, chosen),
         signal: bridge.signal, current: () => active() && archive.current === opened,
         closed() { external = null; if (active()) ui.midiOut.focus() },
       })

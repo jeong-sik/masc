@@ -23,34 +23,14 @@ let compaction_point_args (profile : Runtime_acp_driver.driver_profile) agent_co
 
 (* ── Environment & managed Antigravity --gemini-dir preparation ───────────── *)
 
-let env_key_of_entry entry =
-  match String.index_opt entry '=' with
-  | Some idx -> String.sub entry 0 idx
-  | None -> entry
-;;
-
 let build_environment ~base_env ~driver ~extra_strip_env =
   let profile = profile_of_driver driver in
-  let stripped =
-    List.map String.trim (profile.default_strip_env @ extra_strip_env)
-    |> List.filter (fun s -> s <> "")
-  in
-  let override_keys = List.map fst profile.env_set in
-  let stripped_by_prefix key =
-    List.exists (fun prefix -> String.starts_with ~prefix key) profile.default_strip_env_prefixes
-  in
-  let filtered =
-    Array.to_list base_env
-    |> List.filter (fun entry ->
-      let key = env_key_of_entry entry in
-      (not (List.mem key stripped))
-      && (not (stripped_by_prefix key))
-      && not (List.mem key override_keys))
-  in
-  let additions =
-    List.map (fun (k, v) -> k ^ "=" ^ v) profile.env_set
-  in
-  Array.of_list (filtered @ additions)
+  Runtime_child_environment.project_allowlist
+    ~extra_allow:profile.allowed_inherited_env
+    ~strip:(profile.default_strip_env @ extra_strip_env)
+    ~strip_prefixes:profile.default_strip_env_prefixes
+    ~overrides:profile.env_set
+    base_env
 ;;
 
 let official_client_environment ~driver ~extra_strip_env =
@@ -104,11 +84,9 @@ let posture_environment ?mcp_server ~driver posture =
 (* The environment [start] spawns the host with. *)
 let host_environment ~base_env ~driver ~extra_strip_env ~git_author_environment ?mcp_server
     native_posture =
-  let posture =
-    posture_environment ?mcp_server ~driver native_posture
-    |> List.map (fun (key, value) -> key ^ "=" ^ value)
-  in
-  Array.append (build_environment ~base_env ~driver ~extra_strip_env) (Array.of_list posture)
+  let posture = posture_environment ?mcp_server ~driver native_posture in
+  build_environment ~base_env ~driver ~extra_strip_env
+  |> Runtime_child_environment.set posture
   |> Runtime_child_environment.set git_author_environment
 ;;
 
@@ -136,9 +114,9 @@ let host_environment ~base_env ~driver ~extra_strip_env ~git_author_environment 
    sessions and saved pictures live in its own home and are removed with it.
    A shell command the host runs sees the empty [HOME] for settings found
    through [HOME]. OpenSSH finds its settings and keys through the password
-   database instead, [SSH_AUTH_SOCK] passes through, and an
-   [XDG_CONFIG_HOME] or [GH_CONFIG_DIR] in the server's environment still
-   applies. *)
+   database instead, and an [XDG_CONFIG_HOME] in the server's environment
+   still applies; [SSH_AUTH_SOCK] and [GH_CONFIG_DIR] are not on
+   {!Runtime_child_environment.base_allowlist} and are not inherited. *)
 let grok_home_env = "GROK_HOME"
 let grok_auth_path_env = "GROK_AUTH_PATH"
 let grok_auth_file = "auth.json"

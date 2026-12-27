@@ -6,14 +6,18 @@ val takes_compaction_point : Runtime_acp_driver.driver -> bool
 val official_client_environment :
   driver:Runtime_acp_driver.driver -> extra_strip_env:string list -> string array
 (** The environment a host of [driver] starts from: the server's environment
-    without the names the driver and [extra_strip_env] strip, plus the
-    driver's fixed settings, before the native posture and the git identity
-    a turn adds. A run of the same CLI outside a turn, such as a usage read,
-    starts with it, so it signs in and updates as the host does. *)
+    projected onto {!Runtime_child_environment.base_allowlist} plus the
+    driver's declared [allowed_inherited_env], without the names the driver
+    and [extra_strip_env] strip, plus the driver's fixed settings, before the
+    native posture and the git identity a turn adds. A run of the same CLI
+    outside a turn, such as a usage read, starts with it, so it signs in and
+    updates as the host does without inheriting server secrets. *)
 
 val build_environment :
   base_env:string array -> driver:Runtime_acp_driver.driver -> extra_strip_env:string list ->
   string array
+(** Project [base_env] through {!Runtime_child_environment.project_allowlist}
+    using the profile of [driver] and [extra_strip_env]. *)
 
 val host_environment :
   base_env:string array -> driver:Runtime_acp_driver.driver -> extra_strip_env:string list ->

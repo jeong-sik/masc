@@ -71,11 +71,14 @@ let open_bot = function
 
 (* A socket reconnect, workspace label or scope update does not move the
    Keeper's verified app to another workspace. *)
+let same_app (a : Slack_app.bot_identity) (b : Slack_app.bot_identity) =
+  Connector_laws.same_installation
+    (String.equal a.bot_app_id b.bot_app_id) (String.equal a.team_id b.team_id)
+
 let same_installation left right =
   left == right ||
   match open_bot left, open_bot right with
-  | Some (a, _), Some (b, _) ->
-    String.equal a.bot_app_id b.bot_app_id && String.equal a.team_id b.team_id
+  | Some (a, _), Some (b, _) -> same_app a b
   | None, None -> true
   | None, Some _ | Some _, None -> false
 
@@ -292,9 +295,7 @@ let with_open_bot keepers ~keeper_name ~bot_token ~bot ~connected =
   Name_map.add keeper_name (With_app { state; bot_token; registration = Verified bot }) keepers
 
 let same_bot (a : Slack_app.bot_identity) (b : Slack_app.bot_identity) =
-  String.equal a.bot_app_id b.bot_app_id &&
-  String.equal a.bot_user_id b.bot_user_id &&
-  String.equal a.team_id b.team_id
+  same_app a b && String.equal a.bot_user_id b.bot_user_id
 
 (* Only a first hello that disproves the pending bot's own token pair
    releases that tentative ID. A stale socket cannot release its replacement.
@@ -551,7 +552,7 @@ let any_keeper_app_connected () =
          false)
     (Atomic.get table).keepers
 
-let bot_token_for ~keeper_name : (string, Slack_app.token_error) result =
+let keeper_bot_for ~keeper_name : (Slack_app.bot_identity * string, Slack_app.token_error) result =
   match Env_config_slack.connector_state () with
   | Env_config_slack.Disabled -> Error Slack_app.Slack_disabled
   | Env_config_slack.Invalid_configuration detail -> Error (Slack_app.Slack_config_invalid detail)
@@ -563,7 +564,8 @@ let bot_token_for ~keeper_name : (string, Slack_app.token_error) result =
     | None, Loading -> Error (Slack_app.App_unreachable Slack_app.App_verifying)
     | None, Loaded -> (
       match Name_map.find_opt keeper_name current.keepers with
-      | Some (With_app { state = Slack_app.Open _; bot_token; _ }) -> Ok bot_token
+      | Some (With_app { state = Slack_app.Open { bot; _ }; bot_token; _ }) ->
+        Ok (bot, bot_token)
       | Some (With_app { state = Slack_app.Verifying; _ }) ->
         Error (Slack_app.App_unreachable Slack_app.App_verifying)
       | Some (With_app { state = Slack_app.Closed reason; _ }) ->
@@ -580,8 +582,14 @@ let active_slot ~keeper_name =
   | (Disabled | Invalid_configuration _), _, _
   | Enabled, Loading, _ | Enabled, Loaded, Some _ -> None
 
-let open_keeper_bot ~keeper_name =
-  Option.bind (active_slot ~keeper_name) open_bot
+let bot_token_for ~keeper_name = Result.map snd (keeper_bot_for ~keeper_name)
+
+let open_keeper_bot ~keeper_name = Result.to_option (keeper_bot_for ~keeper_name)
+
+let installation_is_current ~keeper_name bot =
+  match open_keeper_bot ~keeper_name with
+  | Some (live, _) -> same_app bot live
+  | None -> false
 
 type socket_status = Current | Rechecking | Displaced
 

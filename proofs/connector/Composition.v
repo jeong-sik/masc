@@ -3,9 +3,101 @@ Import ListNotations.
 From MascConnector Require Import ConnectorLaws.
 From MascOutsideText Require OutsideTextLaws.
 From MascSlackTurnAdmission Require SlackTurnAdmissionLaws Composition.
+From MascSlackAudience Require SlackAudienceLaws.
 Module W := OutsideTextLaws.
 Module A := SlackTurnAdmissionLaws.
 Module Turn := MascSlackTurnAdmission.Composition.
+
+(** [Keeper_call_destination.slack] asks with the bot it read together
+    with the credential. Slack can answer after the installation changed.
+    Each observation is either closed, or the two comparisons with that
+    issuing app and workspace. A new token alone changes neither. *)
+Module SlackDestination.
+  Module S := SlackAudienceLaws.
+
+  Definition current (seen : option (bool * bool)) :=
+    match seen with
+    | Some (app, team) => same_installation app team
+    | None => false
+    end.
+
+  Lemma current_exact seen : current seen = true <-> seen = Some (true, true).
+  Proof.
+    unfold current. destruct seen as [[app team]|].
+    - rewrite same_installation_exact.
+      split; [intros [-> ->]; reflexivity | intro H; inversion H; auto].
+    - split; discriminate.
+  Qed.
+
+  Definition audience after (a : S.answer) :=
+    if current after then Some a else None.
+
+  (** Discard the whole answer if the open installation changed. Otherwise
+      even incomplete facts cannot rule out an actual reader. *)
+  Theorem audience_after_lookup after c a who :
+    S.describes c a -> S.reads c who = true ->
+    match audience after a with
+    | Some said => after = Some (true, true) /\
+                   S.the_judge_is_told said who <> S.Does_not_read
+    | None => after <> Some (true, true)
+    end.
+  Proof.
+    intros described reads. unfold audience.
+    destruct (current after) eqn:Now.
+    - split.
+      + now apply current_exact.
+      + exact (S.no_reader_is_hidden_from_the_judge c a who described reads).
+    - intro Same. subst after. discriminate.
+  Qed.
+
+  (** [owner] is the active manager returned by [Authz_state.slack_owner],
+      if any. [at_link] is the open installation when the host checks that
+      registration. [after] is the final check after both reads. *)
+  Definition with_owner {U : Type} (same : U -> U -> bool) after at_link
+      registered_app registered_team a (peer owner : option U) :=
+    match audience after a with
+    | None => None
+    | Some said =>
+      match S.kind_of said with
+      | Some S.Direct_message =>
+        let linked :=
+          if current at_link && same_installation registered_app registered_team
+          then owner else None in
+        S.with_owner same said peer linked
+      | Some (S.Group_message | S.Private_channel | S.Public_channel) | None => None
+      end
+    end.
+
+  Theorem owner_dm_exact {U : Type} (same : U -> U -> bool) after at_link
+      registered_app registered_team a peer owner :
+    with_owner same after at_link registered_app registered_team a peer owner = Some true
+    <-> after = Some (true, true) /\ at_link = Some (true, true) /\
+        registered_app = true /\ registered_team = true /\
+        S.kind_of a = Some S.Direct_message /\
+        exists person registered, peer = Some person /\ owner = Some registered /\
+          same person registered = true /\ S.other_organizations a <> Some true.
+  Proof.
+    unfold with_owner, audience. split.
+    - destruct (current after) eqn:After; [|discriminate].
+      cbn beta iota.
+      destruct (S.kind_of a) as [[]|] eqn:Kind; try discriminate.
+      intro Claim. apply S.with_the_owner_means_the_registered_account in Claim.
+      destruct Claim as (person & registered & Peer & Link & Same & Sharing).
+      destruct (current at_link && same_installation registered_app registered_team)
+        eqn:At; [|discriminate Link].
+      apply current_exact in After.
+      rewrite andb_true_iff, current_exact, same_installation_exact in At.
+      destruct At as (Open & App & Team).
+      repeat split; try assumption.
+      exists person, registered. repeat split; assumption.
+    - intros (-> & -> & -> & -> & Kind & person & registered & -> & -> & Same & Sharing).
+      cbn [current same_installation andb]. rewrite Kind.
+      change (S.with_owner same a (Some person) (Some registered) = Some true).
+      unfold S.with_owner. rewrite Same.
+      destruct (S.other_organizations a) as [[|]|]; try reflexivity.
+      exfalso. apply Sharing. reflexivity.
+  Qed.
+End SlackDestination.
 
 (** Even if a caller supplies a principal, a code grant cannot certify
     that Slack writer as the principal of an owner turn. *)

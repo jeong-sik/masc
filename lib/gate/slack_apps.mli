@@ -182,6 +182,14 @@ val open_keeper_bot : keeper_name:string -> (Slack_app.bot_identity * string) op
 (** Verified identity and bot token of exactly this [Open] Keeper app, read
     atomically. Never expose to status readers. *)
 
+val keeper_bot_for :
+  keeper_name:string -> (Slack_app.bot_identity * string, Slack_app.token_error) result
+(** As {!open_keeper_bot}, retaining the reason an app cannot be used. *)
+
+val installation_is_current : keeper_name:string -> Slack_app.bot_identity -> bool
+(** For reading facts about a conversation. The open app and workspace
+    must still agree. For writes, {!permits_delivery} also checks the token. *)
+
 val watch_installations : (unit -> unit) -> 'a
 (** Run until cancelled. Call the reader in this fiber when Keeper apps are
     added or removed, their open app or workspace changes, or startup changes

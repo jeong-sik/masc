@@ -25,7 +25,10 @@ out of a grid; give its column `minmax(0, 1fr)`.
   ends between phrases at every width, which `<br>` does at one width only.
 - A number and its unit stay together: `<span style="white-space:nowrap">14일</span>`. In a narrow column keep such a
   phrase short, or it stands alone on its line.
-- Digits that stand under each other: `font-variant-numeric: tabular-nums`.
+- A line can end between a closing quotation mark or bracket and the particle after it, which then stands alone at the
+  head of the next one: `‘각’` and `의`. A word joiner holds them together, `‘각’&#8288;의`, or `white-space: nowrap` around both.
+- Digits that stand under each other: `font-variant-numeric: tabular-nums`. Only there: in some faces it widens the
+  point and the comma as well, and a large number comes apart.
 
 ## Faces
 

@@ -24,7 +24,8 @@ spoil what is there.
 know the screen that they use, and see at once when whoever drew the new one never saw it.
 
 1. Look at it before you write anything. Open it and take a picture at the widths that it is used at, or look
-   at the screenshot that came with the request.
+   at the screenshot that came with the request. Take it as full as it is on an ordinary day. With no rows in it,
+   a list is the same in every draft, and nobody can say which one reads better.
 2. If you cannot get at it, because there is no address, it wants a sign-in or you have no browser, say so
    before you draw, and ask for the page as a file or for a screenshot. Do not make up what you could not see.
 3. Bring its page in: `design_import` with `"from": "page"`. The draft that comes of it is the screen as it is,
@@ -132,7 +133,8 @@ nothing.
 1. Draw early. Write the foundation and the skeleton, draw them, and bring in the rest with `design_edit`,
    pictures one at a time. The first drawing tells more than a long plan does. Ask for every width that you
    want to see. The narrowest of `screen` and the widths where your rules change are measured too, without a
-   picture: what stands well at 390 can still collide at 360.
+   picture: what stands well at 390 can still collide at 360. `design_look` takes any other width as `frame`. To
+   add one for good, send `design_draw` with `from` and all `frames` that you want, the old ones too.
 2. Read the report from the top. What stands under `to fix` was measured, not judged. Repair it, or mark it
    as meant: `data-meant="overlap: the ticket is torn here"`. `not looked at here` names what nothing
    measured, such as words that come into view when somebody scrolls. Look at those places yourself.
@@ -143,7 +145,8 @@ nothing.
    screen that exists keeps what it has.
 3. Look at the whole picture once, small, as somebody who has just come in. Is the thing seen first the one
    that you decided on? Is anything on it that you would not miss? Does a half of it stand empty? Then look
-   at each thing that you drew yourself once, large: a nail can look like an eye. A silent report does not
+   at each thing that you drew yourself once, large, with `at` in `design_look`: a nail can look like an eye. A whole
+   long page with `scale` 2 shows hardly more than the picture that you have. A silent report does not
    say that the design is good. The picture is compressed, so take places and sizes from the outline:
    `design_read` with `"what": "outline"`. It also says which words take more than one line, as in
    `"17:50" in 2 lines`.

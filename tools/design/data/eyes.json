@@ -30,7 +30,7 @@
     "figure": { "kind": "figure", "text": "drawings and icons stand out by 3", "low": [3, 1], "why": "WCAG 2.2, 1.4.11" },
     "lone": { "kind": "lone", "text": "the last line of a heading is a third as wide as the others, or was broken off by hand", "low": [33, 100], "why": "ours: of 148 headings of some lines, those below looked like a mistake and those above did not" },
     "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" },
-    "seam": { "kind": "seam", "text": "surfaces touch, or stand clear of each other", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" },
+    "seam": { "kind": "seam", "text": "no crack shows between two surfaces", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" },
     "bars": { "kind": "bars", "text": "the bars of a chart are as long as their numbers ask for", "high": [10, 100], "why": "ours: in shares of the longest bar; one that keeps a few pixels for a small number is off by less" }
   },
   "counted": {

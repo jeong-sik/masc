@@ -50,6 +50,23 @@ it('keeps rests clickable while allowing a click between attacks to clear the se
   expect(click(110, 40, true)).toMatchObject({ beat: 1 })
 })
 
+it('keeps the exact hit for a stationary click and checks a moved viewport before release', () => {
+  const host = document.createElement('div'), select = vi.fn()
+  const hit = vi.fn((_e, dragging) => dragging ? { ...at, bar: 1 } : at)
+  const gesture = scoreGesture(host, { hit, position: () => at, mode: () => 'bars', select })
+  const pointer = { clientX: 45, clientY: 10, pointerId: 1, isPrimary: true, button: 0, preventDefault() {} }
+  host.onpointerdown(pointer)
+  host.onpointermove(pointer)
+  host.onpointerup(pointer)
+  expect(hit).toHaveBeenCalledOnce()
+  expect(select).toHaveBeenCalledExactlyOnceWith(at)
+  host.onpointerdown(pointer)
+  host.scrollLeft = 100
+  host.onpointerup(pointer)
+  expect(select.mock.lastCall[0]).toMatchObject({ bar: 1, anchor: 0 })
+  gesture.destroy()
+})
+
 it('previews a multi-staff drag without committing intermediate positions and cancels before release', () => {
   const host = document.createElement('div')
   const select = vi.fn(), clear = vi.fn(), preview = vi.fn()

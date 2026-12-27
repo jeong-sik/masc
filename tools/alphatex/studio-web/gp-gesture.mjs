@@ -71,6 +71,19 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
     return true
   }
   const cancel = () => finish(true)
+  // Reuse the down or move hit on release unless the pointer or viewport
+  // moved. Turning a note click into a broad drag hit can pick a rest in
+  // another voice at the same x coordinate.
+  function remember(e) {
+    drag.x = e.clientX
+    drag.y = e.clientY
+    drag.left = host.scrollLeft
+    drag.top = host.scrollTop
+  }
+  function stationary(e) {
+    return Number.isFinite(e.clientX) && e.clientX === drag.x && e.clientY === drag.y &&
+      host.scrollLeft === drag.left && host.scrollTop === drag.top
+  }
   function startAt(start, extend) {
     const pos = position?.()
     const beats = mode() === 'beats'
@@ -98,8 +111,11 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
     const origin = startAt(start, e.shiftKey)
     const last = { ...start, ...origin }
     if (move) select(last)
-    else preview?.(last)
     drag = { id: e.pointerId, start, origin, move, last }
+    if (!move) {
+      remember(e)
+      preview?.(last)
+    }
     try { host.setPointerCapture?.(e.pointerId) }
     catch (error) {
       if (error.name !== 'NotFoundError') { cancel(); throw error }
@@ -121,6 +137,10 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
   }
   host.onpointermove = e => {
     if (!drag || drag.id !== e.pointerId || !drag.start) return
+    if (!drag.move) {
+      if (stationary(e)) return
+      remember(e)
+    }
     const end = hit(e, !drag.move)
     if (drag.move) hover(end?.inputString && sameBeat(drag.start, end) ? end : null)
     else if (extend(end)) preview?.(drag.last)
@@ -128,7 +148,7 @@ export function scoreGesture(host, { hit, position, select, mode, moveString, ho
   host.onpointerup = e => {
     if (!drag || drag.id !== e.pointerId) return
     const { move, start, tap } = drag
-    const end = hit(e, !!start && !move)
+    const end = start && !move && stationary(e) ? null : hit(e, !!start && !move)
     if (start && !move) extend(end)
     const { last } = drag
     finish(false)

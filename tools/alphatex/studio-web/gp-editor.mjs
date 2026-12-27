@@ -42,6 +42,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   let linked = archive.converted ? null : project, composer, instruments
   const { ui, dialog } = shell(host)
   const lower = { compose: ui.compose, instrument: ui.instrument, mix: ui.mix, practice: ui.practice, backing: ui.recording }
+  const empty = document.createElement('section')
+  empty.dataset.gp = 'noSelection'
+  empty.innerHTML = '<p>편집할 음표나 쉼표를 누르세요.</p><button type="button">마지막 위치 다시 선택 · Enter</button>'
+  empty.querySelector('button').onclick = resumeSelection
   let accompaniment
   let soundDesk, mastering = dryMaster()
   let pos, page = 'effects', printing, waveExport, pending = false, disposed = false
@@ -202,7 +206,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     rehearsal.update(archive.current, pos)
     beatCount(ui.meter, archive.current.score, pos)
     ui.tools.hidden = Object.hasOwn(lower, page)
-    for (const [id, section] of Object.entries(lower)) section.hidden = id !== page
+    const showHint = !selected() && page !== 'view' && page !== 'mix'
+    for (const [id, section] of Object.entries(lower)) section.hidden = showHint || id !== page
+    // Keep the inspector docked on the same side so clearing a selection
+    // cannot resize the page, or leave an old chord or practice form armed.
+    if (!showHint) empty.remove()
+    else if (ui.tools.hidden) ui.inspector.append(empty)
+    else ui.tools.replaceChildren(empty)
     if (page === 'compose' && selected()) composer ??= compositionTools(ui.compose, {
       bridge, zip, archive, active, apply, pause: stop, report, fail,
       setHarmony: (span, choice) => commit(() => archive.setHarmony(span, choice)),
@@ -221,18 +231,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       },
     })
     soundDesk?.update(archive.current, pos, page === 'mix' && !ui.inspector.hidden)
-    if (page === 'backing') accompaniment ??= scoreBacking(ui.recording, {
+    if (page === 'backing' && selected()) accompaniment ??= scoreBacking(ui.recording, {
       engine, zip, archive, rehearsal, position: () => pos, name, report,
     })
     accompaniment?.update(archive.current)
-    if (ui.tools.hidden || ui.inspector.hidden) return
+    if (showHint || ui.tools.hidden || ui.inspector.hidden) return
     if (page === 'view') return screen.draw(ui.tools)
-    if (!selected()) {
-      const hint = document.createElement('p')
-      hint.textContent = '편집할 음표나 쉼표를 누르세요. Enter를 누르면 마지막 위치를 다시 선택합니다.'
-      ui.tools.replaceChildren(hint)
-      return
-    }
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix })

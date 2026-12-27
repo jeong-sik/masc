@@ -93,6 +93,8 @@
 .ms-gp-editor button[aria-pressed=true] { color:var(--brass-1); background:var(--brass-soft); border-color:var(--brass-border) }
 .ms-gp-main > aside > section { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
 .ms-gp-main [data-gp=tools] { padding:10px }
+.ms-gp-main [data-gp=noSelection] { padding:12px; color:var(--fg-2) }
+.ms-gp-main [data-gp=noSelection] p { margin:0 0 8px }
 .ms-gp-main > aside > :is([data-gp=compose],[data-gp=instrument],[data-gp=mix],[data-gp=practice]) { background:var(--bg-1) }
 .ms-gp-main [data-gp-instrument=point] {
   margin:0; padding:7px 11px; color:var(--fg-2); line-height:1.5;

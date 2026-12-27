@@ -108,6 +108,26 @@ it('clears all ranges and the fret timer on a blank click, blocks edits, then ac
   expect(panel.dirty()).toBe(false)
 })
 
+it('keeps an inactive lower panel detached from the old beat until an explicit selection', () => {
+  const { pick, key, paper, click, tab, panel } = editor()
+  tab('practice')
+  expect(pick('practice').hidden).toBe(false)
+  click(20, 50)
+  expect(pick('practice').hidden).toBe(true)
+  expect(pick('tools').hidden).toBe(true)
+  expect(pick('noSelection').parentElement).toBe(pick('inspector'))
+  key('d', { ctrlKey: true })
+  tab('notes')
+  expect(pick('noSelection').parentElement).toBe(pick('tools'))
+  expect(paper.dataset.selected).toBe('false')
+  tab('practice')
+  pick('noSelection').querySelector('button').click()
+  expect(pick('noSelection')).toBeNull()
+  expect(pick('practice').hidden).toBe(false)
+  expect(paper.dataset.selected).toBe('true')
+  expect(panel.dirty()).toBe(false)
+})
+
 it('cancels input, a dragging preview and the selection before Escape can dismiss the score', () => {
   const { host, paper, key, pointer, pick, panel, closed } = editor()
   key('8')

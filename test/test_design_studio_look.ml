@@ -27,6 +27,16 @@ let one_thing_at_a_time ~sw folder =
         (List.filter (fun key -> get key question <> `Null) [ "state"; "stress"; "moments"; "cases" ]);
       is "as it came" true (get key question = value)) [ hover; empty; moments; cases [ [ hover; at ]; [ empty ] ] ]
 
+(* Whoever wrote the page knows its classes, and learns the marks from an answer. *)
+let a_place_is_a_mark_or_a_selector ~sw folder =
+  let run = two_drafts ~sw folder in
+  let at place = look run [ "slow-bread/1" ] [ "at", string place ] in
+  List.iter (fun place ->
+      is place false (at place).refused;
+      texts "the engine is asked for what was written" [ place ] [ text_of (get "at" (last run.played).question) ])
+    [ "e1"; "e1/e2"; ".price > b" ];
+  is "what stands in the text of a part has no place on the page" true (at "bread-row/e2").refused
+
 (* The engine finds a row of a table only where a page asks for its part. *)
 let an_element_of_a_part_is_read ~sw folder =
   let run = start ~sw folder in
@@ -46,4 +56,5 @@ let () =
   Alcotest.run "design_studio_look" [
     "a look", [
       test "asks for one thing at a time" one_thing_at_a_time;
+      test "shows a mark, or what a selector finds" a_place_is_a_mark_or_a_selector;
       test "goes inside a part" an_element_of_a_part_is_read ] ]

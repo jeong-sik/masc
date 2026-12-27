@@ -1562,14 +1562,15 @@ let execution =
                            });
                       Ok entry.Graphql_harness_health.hh_snapshot
                   | Some _ | None ->
-                      let snapshot, stamp =
+                      let loaded =
                         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                           (fun () ->
                             let start_gen =
                               (Atomic.get Graphql_harness_health.harness_health_cache).Graphql_harness_health.hhc_gen
                             in
                             let read_started_at = Time_compat.now () in
-                            let snapshot =
+                            let open Result.Syntax in
+                            let* snapshot =
                               Graphql_harness_health.load_harness_health_snapshot ?since ?until
                                 ~base_path ()
                             in
@@ -1618,12 +1619,18 @@ let execution =
                                      })
                               else None
                             in
-                            (snapshot, stamp))
+                            Ok (snapshot, stamp))
                       in
-                      (match stamp with
-                       | Some s -> Graphql_request_context.record_backing_stamp live s
-                       | None -> Graphql_request_context.taint_response_cache live);
-                      Ok snapshot)))
+                      match loaded with
+                      | Error error ->
+                          Graphql_request_context.taint_response_cache live;
+                          Log.Server.warn "harnessHealth: %s" (Dated_jsonl.read_error_to_string error);
+                          Error (Gql_field_error.Failed "Could not read the verdict history")
+                      | Ok (snapshot, stamp) ->
+                          (match stamp with
+                           | Some s -> Graphql_request_context.record_backing_stamp live s
+                           | None -> Graphql_request_context.taint_response_cache live);
+                          Ok snapshot)))
     ; Schema.io_field "gateToolEvents"
         ~typ:(Schema.non_null Graphql_tool_approvals.gate_tool_events_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:Arg.int ]

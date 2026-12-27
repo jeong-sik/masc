@@ -8,6 +8,19 @@ open Alcotest
 module Cal = Masc.Eval_calibration
 module AR = Masc.Task.Anti_rationalization
 
+let read_ok = function
+  | Ok value -> value
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
+
+let read_window ?since ~base_path ~max_rows () =
+  Cal.read_history ?since ~base_path ~max_rows () |> read_ok |> Cal.window
+
+let examples ~base_path ~max_examples =
+  match Cal.select_examples ~base_path ~max_examples with
+  | Ok selected -> selected
+  | Error (Cal.Read_failed error) -> fail (Dated_jsonl.read_error_to_string error)
+  | Error (Cal.Incomplete_history n) -> failf "%d unreadable rows" n
+
 (* [select_examples] renders the rejected-label prose and
    [format_few_shot_block] the few-shot templates from
    config/prompts/eval.calibration.few_shot.md through the prompt registry. *)
@@ -93,7 +106,7 @@ let test_a_date_filter_does_not_remove_the_row_cap () =
       Dated_jsonl.append store template
     done;
     let verdicts ?since () =
-      List.length (Cal.read_window ?since ~base_path:dir ~max_rows ()).verdicts
+      List.length (read_window ?since ~base_path:dir ~max_rows ()).verdicts
     in
     check int "an unfiltered read keeps the bound" max_rows (verdicts ());
     check int "a date filter keeps the same bound" max_rows
@@ -125,12 +138,12 @@ let test_two_workspaces_keep_separate_ledgers () =
     ~notes_hash:(Cal.notes_hash ~task_title:"Shared task" ~notes:"same notes")
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"other workspace";
   let total base_path =
-    List.length (Cal.read_window ~base_path ~max_rows:10 ()).verdicts
+    List.length (read_window ~base_path ~max_rows:10 ()).verdicts
   in
   check int "the first workspace holds its verdict" 1 (total first);
   check int "the second workspace holds no verdict" 0 (total second);
   check int "a label in the second workspace makes no divergence in the first" 0
-    (List.length (Cal.find_divergences ~base_path:first ()).divergences)
+    (List.length (read_ok (Cal.find_divergences ~base_path:first ())).divergences)
 
 let test_record_verdict_writes () =
   Eio_main.run @@ fun env ->
@@ -228,7 +241,7 @@ let test_find_divergences_false_positive () =
   Cal.record_human_label ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Reject_label
     ~labeler:"vincent" ~reason:"did not address the task";
-  let divs = (Cal.find_divergences ~base_path:dir ()).divergences in
+  let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
   check int "1 divergence found" 1 (List.length divs);
   let d = List.hd divs in
   check string "evaluator approved" "approve"
@@ -249,7 +262,7 @@ let test_find_divergences_false_negative () =
   Cal.record_human_label ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"";
-  let divs = (Cal.find_divergences ~base_path:dir ()).divergences in
+  let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
   check int "1 divergence found" 1 (List.length divs);
   let d = List.hd divs in
   check string "human approved" "approve"
@@ -266,7 +279,7 @@ let test_find_divergences_agreement () =
   Cal.record_human_label ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"";
-  let divs = (Cal.find_divergences ~base_path:dir ()).divergences in
+  let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
   check int "no divergences when agreement" 0 (List.length divs)
 
 let test_find_divergences_no_labels () =
@@ -276,7 +289,7 @@ let test_find_divergences_no_labels () =
   let req = make_req () in
   let result = make_result () in
   Cal.record_verdict ~base_path:dir ~task_id:"t4" ~req ~result ();
-  let divs = (Cal.find_divergences ~base_path:dir ()).divergences in
+  let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
   check int "no divergences without labels" 0 (List.length divs)
 
 (* ================================================================ *)
@@ -310,7 +323,7 @@ let test_written_records_are_read_back () =
   let hash = Cal.notes_hash ~task_title:"Round trip" ~notes:"with: colons" in
   Cal.record_human_label ~base_path:dir ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"evidence was attached";
-  let window = Cal.read_window ~base_path:dir ~max_rows:10 () in
+  let window = read_window ~base_path:dir ~max_rows:10 () in
   check int "every row was readable" 0 window.unreadable_rows;
   (match window.verdicts with
    | [ plain; full ] ->
@@ -367,16 +380,42 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
   in
   List.iter (fun fields -> Dated_jsonl.append store (`Assoc fields)) foreign_rows;
   let foreign = List.length foreign_rows in
-  let window = Cal.read_window ~base_path:dir ~max_rows:100 () in
+  let window = read_window ~base_path:dir ~max_rows:100 () in
   check int "only the written verdict is read" 1 (List.length window.verdicts);
   check int "no label is read" 0 (List.length window.labels);
   check int "the window counts the rows it passed over" foreign window.unreadable_rows;
-  let scan = Cal.find_divergences ~base_path:dir () in
+  let scan = read_ok (Cal.find_divergences ~base_path:dir ()) in
   check int "divergence analysis reports the passed-over rows" foreign scan.unreadable_rows
 
 (* ================================================================ *)
 (* Few-shot example tests                                            *)
 (* ================================================================ *)
+
+let test_incomplete_label_history () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = tmpdir () in
+  let req = make_req () in
+  Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result:(make_result ()) ();
+  Cal.record_human_label ~base_path ~notes_hash:expected_default_notes_hash
+    ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"missing change";
+  check int "a disagreement is available" 1 (List.length (examples ~base_path ~max_examples:3));
+  let store = Cal.store ~base_path in
+  let path =
+    match read_ok (Dated_jsonl.read_recent_lines_result store 1) with
+    | [ path, _ ] -> path
+    | _ -> fail "expected the operator's record"
+  in
+  Fs_compat.append_lines path "{\n";
+  let history = read_ok (Cal.read_history ~base_path ~max_rows:3 ()) in
+  let recent = Cal.window ~max_rows:2 history in
+  check int "the malformed row consumes a place" 0 (List.length recent.verdicts);
+  check int "the readable label remains" 1 (List.length recent.labels);
+  check int "the damaged entry is visible" 1 recent.unreadable_rows;
+  check int "the wider view retains the verdict" 1 (List.length (Cal.window history).verdicts);
+  match Cal.select_examples ~base_path ~max_examples:3 with
+  | Error (Cal.Incomplete_history 1) -> ()
+  | Error _ | Ok _ -> fail "a missing correction cannot be used as a current judgment"
 
 let test_select_examples_max () =
   Eio_main.run @@ fun env ->
@@ -394,14 +433,14 @@ let test_select_examples_max () =
       ~notes_hash:hash ~human_verdict:Cal.Reject_label
       ~labeler:"vincent" ~reason:"bad";
   done;
-  let examples = Cal.select_examples ~base_path:dir ~max_examples:2 in
+  let examples = examples ~base_path:dir ~max_examples:2 in
   check int "capped at max_examples" 2 (List.length examples)
 
 let test_select_examples_empty () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = tmpdir () in
-  let examples = Cal.select_examples ~base_path:dir ~max_examples:5 in
+  let examples = examples ~base_path:dir ~max_examples:5 in
   check int "empty when no data" 0 (List.length examples)
 
 let test_format_few_shot_block_empty () =
@@ -476,6 +515,8 @@ let () =
         test_rows_no_writer_produces_are_skipped_and_counted;
     ];
     "examples", [
+      test_case "an unreadable correction leaves the judge without examples" `Quick
+        test_incomplete_label_history;
       test_case "max cap" `Quick test_select_examples_max;
       test_case "empty" `Quick test_select_examples_empty;
       test_case "format empty" `Quick test_format_few_shot_block_empty;

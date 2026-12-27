@@ -103,6 +103,10 @@ type divergence_scan = {
   unreadable_rows : int;
 }
 
+type examples_unavailable =
+  | Read_failed of Dated_jsonl.read_error
+  | Incomplete_history of int
+
 type correct_verdict =
   | Verdict_approve
   | Verdict_reject of string
@@ -339,20 +343,29 @@ let stored_record_of_json (json : Yojson.Safe.t) : (stored_record, string) resul
 (* Row bound of the divergence scan. *)
 let divergence_scan_rows = 1000
 
-(* Both branches read at most [max_rows] rows. [read_range] carries no row
-   bound, so supplying a date -- which narrows the request -- would remove the
-   cap, and a one-sided date widens it further because the missing side is
-   filled with 2020-01-01 / 2099-12-31 below. *)
-let read_window ?(since = "") ?(until = "") ~base_path ~max_rows () : window =
-  let store = store ~base_path in
-  let decode json = Some (stored_record_of_json json) in
+(* Newest first. Keep every physical position until the caller has selected
+   its window. The recent list and the statistics then use the same read. *)
+type history = (stored_record, string) result list
+
+let read_history ?since ?until ~base_path ~max_rows () =
+  let range =
+    match since, until with
+    | None, None -> None
+    | Some first, Some last -> Some (first, last)
+    | None, Some last -> Some ("0000-01-01", last)
+    | Some first, None -> Some (first, "9999-12-31")
+  in
+  let* rows =
+    Dated_jsonl.map_recent_entries_result ?range (store ~base_path) max_rows
+      ~f:(function
+        | Dated_jsonl.Parsed json -> stored_record_of_json json
+        | Dated_jsonl.Malformed_json { detail; _ } -> Error detail)
+  in
+  Ok (List.rev rows)
+
+let window ?max_rows (history : history) : window =
   let rows =
-    if since = "" && until = "" then
-      Dated_jsonl.filter_map_recent store max_rows ~f:decode
-    else
-      let s = if since = "" then "2020-01-01" else since in
-      let u = if until = "" then "2099-12-31" else until in
-      Dated_jsonl.filter_map_range_recent store ~since:s ~until:u max_rows ~f:decode
+    match max_rows with None -> history | Some count -> List.take count history
   in
   let verdicts, labels, unreadable_rows =
     List.fold_left
@@ -364,7 +377,7 @@ let read_window ?(since = "") ?(until = "") ~base_path ~max_rows () : window =
       ([], [], 0)
       rows
   in
-  { verdicts = List.rev verdicts; labels = List.rev labels; unreadable_rows }
+  { verdicts; labels; unreadable_rows }
 
 (* Later rows replace earlier ones under the same hash: the window is
    chronological, so each hash keeps its newest record. *)
@@ -378,8 +391,9 @@ let newest_by_hash (type a) (hash_of : a -> string) (records : a list) : a Strin
 (* Divergence analysis                                               *)
 (* ================================================================ *)
 
-let find_divergences ?since ?until ~base_path () : divergence_scan =
-  let window = read_window ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
+let find_divergences ?since ?until ~base_path () =
+  let* history = read_history ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
+  let window = window history in
   let verdicts =
     newest_by_hash (fun (record : verdict_record) -> record.notes_hash) window.verdicts
   in
@@ -403,14 +417,13 @@ let find_divergences ?since ?until ~base_path () : divergence_scan =
           acc
     ) verdicts []
   in
-  { divergences; unreadable_rows = window.unreadable_rows }
+  Ok { divergences; unreadable_rows = window.unreadable_rows }
 
 (* ================================================================ *)
 (* Few-shot example selection                                        *)
 (* ================================================================ *)
 
-let select_examples ~base_path ~(max_examples : int) : calibration_example list =
-  let divs = (find_divergences ~base_path ()).divergences in
+let examples_of_divergences divs ~max_examples =
   (* Prioritize false positives: evaluator approved but human rejected *)
   let false_positives, others = List.partition (fun d ->
     match d.evaluator_verdict, d.human_verdict with
@@ -451,6 +464,16 @@ let select_examples ~base_path ~(max_examples : int) : calibration_example list 
        ; correct_verdict = correct
        })
     limited
+;;
+
+let select_examples ~base_path ~max_examples =
+  match find_divergences ~base_path () with
+  | Error error -> Error (Read_failed error)
+  | Ok { unreadable_rows = 0; divergences } ->
+    Ok (examples_of_divergences divergences ~max_examples)
+  | Ok { unreadable_rows; _ } ->
+    (* An unreadable row may supersede the label we would otherwise teach. *)
+    Error (Incomplete_history unreadable_rows)
 ;;
 
 let format_few_shot_block (examples : calibration_example list) : string =

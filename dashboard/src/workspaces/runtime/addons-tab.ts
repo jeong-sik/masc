@@ -1221,7 +1221,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
-  const catalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
+  const workshopCatalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
   const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
     ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
     : undefined
@@ -1545,7 +1545,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const guide = !rackError && selectionMatches && selectedModule && html`
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
       epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost}
-      outlets=${!routesThroughHost ? catalog?.outlets : undefined} />
+      outlets=${!routesThroughHost ? workshopCatalog?.outlets : undefined} />
   `
   const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
@@ -1595,7 +1595,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             decision.run.id, decision.run.progress.controls.sequence))
         const preview = decision && selectedInstance && offer && html`
           <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
-            target=${{ epoch, instance: selectedInstance, offer, catalog, library: libraryOf(selectedInstance.instance_id, rows),
+            target=${{ epoch, instance: selectedInstance, offer, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
               enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
               refresh: () => void loadAddons('manual') }} />`
         return html`

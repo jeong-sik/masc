@@ -179,6 +179,7 @@ jobs:
             ${{ runner.temp }}/measure/*.json
             ${{ runner.temp }}/measure/*/screen.png
             ${{ runner.temp }}/measure/picture/models-*.png
+            ${{ runner.temp }}/measure/newcomer/first-*.png
             ${{ runner.temp }}/measure/*/screen.txt
           if-no-files-found: ignore
           retention-days: 7

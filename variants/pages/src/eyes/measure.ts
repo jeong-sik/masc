@@ -1,11 +1,9 @@
 // Measures a drawing for all that every drawing promises. Nothing is judged:
 // every place is handed on with its number.
-import { measureBars } from './bars.ts'
 import { measureBeside } from './beside.ts'
 import { type Check, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
 import { whyMeant } from './meant.ts'
 import { few, isBelow, measureWords } from './reading.ts'
-import { measureStruck } from './struck.ts'
 import { measureThings } from './things.ts'
 import { inParts, type Share } from '../share.ts'
 
@@ -27,9 +25,7 @@ export function measure(sight: Sight): Measured[] {
     note('below', inParts(by, HUNDREDTHS), first ? `the page cannot be scrolled, but goes on for ${by}px below the screen, from "${first.text}" at ${first.at}` : '', undefined)
   }
   measureWords(sight, note)
-  measureStruck(sight, note)
   measureThings(sight, note)
   measureBeside(sight, note)
-  measureBars(sight, note)
   return found
 }

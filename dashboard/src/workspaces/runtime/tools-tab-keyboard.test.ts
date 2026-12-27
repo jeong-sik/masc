@@ -495,6 +495,8 @@ describe('ToolsTab keyboard & filter UX', () => {
   it.each([
     ['another skill', () => skillSave('saved_and_published', 'r1', 'r4', 'beta-skill')],
     ['another predecessor', () => skillSave('saved_and_published', 'other', 'r4')],
+    ['a replacement with the same revision', () => skillSave('saved_and_published', 'r1', 'r1')],
+    ['an unpublished replacement with the same revision', () => skillSave('saved_but_unpublished', 'r1', 'r1')],
     ['an unchanged revision that moved', () => skillSave('unchanged', 'r1', 'r4')],
   ] as const)('rejects the save receipt for %s without changing the next write', async (_, response) => {
     const inputs: string[] = []

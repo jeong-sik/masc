@@ -50,7 +50,8 @@ function saveReceipt(expected: SkillReference) {
     const accepted = value.preview.profile.reference
     return sameSkill(accepted, expected) && (value.status === 'unchanged'
       ? accepted.content_revision === expected.content_revision
-      : value.previous_content_revision === expected.content_revision)
+      : value.previous_content_revision === expected.content_revision
+        && accepted.content_revision !== expected.content_revision)
   })))
 }
 

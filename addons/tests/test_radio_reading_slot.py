@@ -510,7 +510,8 @@ async function main() {
   const polls = [];
   let reading = false, deferred = false;
   let holdAir = null;
-  let answer = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main" }) });
+  let answer = () => Promise.resolve(received());
   const ctx = {
     window: null,
     document: {
@@ -577,7 +578,7 @@ async function main() {
   reading = true; await poll();
   reading = false; await poll();
   assert.strictEqual(button.disabled, true, "a request in flight keeps Send disabled");
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await sending;
   assert.strictEqual(button.disabled, false, "Send returns after the answer");
   // A voice handoff can defer rendering, but requests use the current programme.
@@ -612,7 +613,7 @@ async function main() {
 
   const accepted = submit();
   reading = true; await poll();
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await accepted; await poll();
   assert(button.disabled && notice.textContent.includes(closed) && notice.textContent.includes("보냈습니다"));
   console.log("READING_FORM_OK");

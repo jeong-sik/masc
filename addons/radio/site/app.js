@@ -1959,6 +1959,9 @@
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
       || payload.channel !== (activeChannel || undefined);
+    const unconfirmed = () => changed()
+      ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.")
+      : requestText("Receipt not confirmed. Your draft is still here.", "접수 여부를 확인할 수 없어 작성한 내용을 남겨 뒀어요.");
     const submittedChannel = channelSeq;
     const submittedEpoch = readingEpoch;
     sendingRequest = true;
@@ -1973,9 +1976,15 @@
         body: JSON.stringify(payload),
       });
       const data = await resp.json();
+      const receipt = resp.status === 201 && data?.accepted === true
+        && typeof data.request_id === "string" && data.request_id.trim()
+        && typeof data.channel === "string" && data.channel.trim()
+        && (payload.channel === undefined || data.channel === payload.channel);
       // Editing the next song does not change which programme refused this one.
       // A later channel or an already observed reopening supersedes that refusal.
-      if (data.reason === "reading_programme" && submittedChannel === channelSeq
+      if (resp.ok && !receipt) {
+        outcome = unconfirmed();
+      } else if (data.reason === "reading_programme" && submittedChannel === channelSeq
           && submittedEpoch === readingEpoch) {
         refusedThrough = onAirSeq;
         closeRequestsForReading(true);
@@ -1996,9 +2005,7 @@
         closeSearch();
       }
     } catch (_) {
-      outcome = changed()
-        ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.")
-        : requestText("Request unconfirmed. Check your connection.", "접수 여부를 확인할 수 없습니다. 연결을 확인해 주세요.");
+      outcome = unconfirmed();
     } finally {
       sendingRequest = false;
       submitBtn.disabled = readingNow;

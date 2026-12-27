@@ -6,6 +6,7 @@ import { musicStudioPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
+import { checkMidiOutput } from './theme-music-midi-output.mjs'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
@@ -143,6 +144,7 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(imports.length, 1)
     await el('gpEditor').click()
     const gp = key => app.locator('[data-gp="' + key + '"]')
+    await checkMidiOutput(page, app, gp, directory)
     await gp('format').selectOption('txt')
     const confirmation = page.waitForEvent('dialog').then(dialog => dialog.accept())
     const [tabFile] = await Promise.all([page.waitForEvent('download'), gp('download').click(), confirmation])

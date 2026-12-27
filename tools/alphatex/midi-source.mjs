@@ -1,5 +1,7 @@
 import { expressionMessage, expressionEvent } from './midi-expression.mjs'
 
+export const midiPortCount = 128
+
 // Studio's page plays the bytes this module writes, so nothing here needs Node
 // or a package.
 const utf8 = text => new TextEncoder().encode(text)
@@ -134,7 +136,7 @@ function trackEvents(data, track) {
         ended = true
       }
       if (type === 0x21) {
-        if (bytes.length !== 1 || bytes[0] >= 128) throw new Error('Invalid MIDI port meta event')
+        if (bytes.length !== 1 || bytes[0] >= midiPortCount) throw new Error('Invalid MIDI port meta event')
         port = bytes[0]
       }
     } else if (status === 0xf0 || status === 0xf7) {

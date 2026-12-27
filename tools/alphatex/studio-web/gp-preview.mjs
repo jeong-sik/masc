@@ -73,7 +73,7 @@ function marker(host, name) {
 }
 
 export function previewSurface(host, render, select) {
-  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile
+  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
   let markers = [], drag
   function highlight(pos, follow = false) {
     position = pos
@@ -99,6 +99,7 @@ export function previewSurface(host, render, select) {
       host.scrollLeft = Math.max(0, box.x - 20)
   }
   function paint(score, pos, choice) {
+    width = host.clientWidth
     current = score
     profile = choice
     const points = []
@@ -160,7 +161,11 @@ export function previewSurface(host, render, select) {
     if (selected) select({ ...selected, anchor: e.shiftKey ? position.anchor : selected.bar })
   }
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
-  const observer = new ResizeObserver(repaint)
+  // Moving the horizontal divider changes the viewport height. The line
+  // breaks and hit boxes depend on width only.
+  const observer = new ResizeObserver(() => {
+    if (host.clientWidth !== width) repaint()
+  })
   observer.observe(host)
   function destroy() {
     observer.disconnect()

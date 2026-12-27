@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>느린빵 | 연남동 사워도우, 목·금·토</title>
+<style>
+:root{--flour:#eeece6;--ink:#231a14;--crust:#8a4a1f;--blue:#23408e;--line:#cbc5b8;--mute:#6a6056}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{min-width:1280px;background:var(--flour);color:var(--ink);font-family:"Apple SD Gothic Neo","Pretendard","Noto Sans KR",sans-serif;line-height:1.7;word-break:keep-all}
+h1,h2,.serif{font-family:"AppleMyungjo","Nanum Myeongjo","Noto Serif KR",serif}
+.wrap{width:1120px;margin:0 auto}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+
+header{height:96px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--ink)}
+.logo{font-size:30px;font-weight:700}
+nav{display:flex;gap:40px;font-size:15px}
+nav a:hover{color:var(--blue)}
+
+.hero{display:grid;grid-template-columns:560px 1fr;align-items:center;min-height:600px}
+.where{font-size:16px;color:var(--crust);font-weight:600;margin-bottom:20px}
+h1{font-size:68px;line-height:1.28;letter-spacing:-.02em;margin-bottom:28px}
+.lead{font-size:19px;color:var(--mute);width:440px;margin-bottom:40px}
+.btn{display:inline-block;background:var(--blue);color:#fff;padding:18px 40px;font-size:17px;font-weight:600}
+.btn:hover{background:#182e69}
+.hint{display:inline-block;margin-left:20px;font-size:15px;color:var(--mute)}
+.hero svg{display:block;margin-left:auto}
+
+h2{font-size:36px;line-height:1.4}
+section{padding:96px 0;border-top:1px solid var(--line)}
+.head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:44px}
+.head p{color:var(--mute)}
+
+.week{display:grid;grid-template-columns:repeat(3,1fr) repeat(3,2fr) 1fr;border:1px solid var(--ink)}
+.day{height:200px;padding:20px;border-left:1px solid var(--ink);display:flex;flex-direction:column;justify-content:space-between}
+.day:first-child{border-left:0}
+.day b{font-size:28px;font-weight:700}
+.day span{font-size:14px;color:var(--mute)}
+.open{background:var(--ink);color:var(--flour);border-left-color:#6a5a4e}
+.open b{font-size:44px}
+.open span{color:#d9cfc0}
+.open strong{display:block;color:#fff;font-size:18px}
+
+.count{display:grid;grid-template-columns:400px 1fr;gap:80px;align-items:center}
+.num{font-size:200px;line-height:1;color:var(--crust);margin-bottom:12px}
+.count p{color:var(--mute);font-size:17px}
+
+.steps{list-style:none;display:grid;grid-template-columns:repeat(3,1fr);gap:40px}
+.steps li{border-top:3px solid var(--ink);padding-top:24px}
+.steps h3{font-size:22px;margin-bottom:8px}
+.steps p{color:var(--mute)}
+.todo{margin-top:48px;border:2px dashed var(--blue);padding:24px 32px;color:var(--blue);font-size:16px}
+
+footer{background:var(--ink);color:var(--flour);padding:64px 0}
+footer .wrap{display:grid;grid-template-columns:1fr 360px 360px;gap:20px}
+footer h4{font-size:14px;color:#b9ac9b;font-weight:400;margin-bottom:8px}
+footer .serif{font-size:32px}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <a class="logo serif" href="#">느린빵</a>
+    <nav>
+      <a href="#days">여는 날</a>
+      <a href="#sixty">하루 60개</a>
+      <a href="#reserve">예약</a>
+      <a href="#visit">오시는 길</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <p class="where">연남동 사워도우 빵집</p>
+      <h1>사워도우만,<br>사흘만 굽습니다</h1>
+      <p class="lead">느린빵은 목요일, 금요일, 토요일에 문을 엽니다. 하루에 굽는 빵은 60개입니다.</p>
+      <a class="btn" href="#reserve">예약 안내 보기</a>
+      <span class="hint">전날 저녁 6시 마감</span>
+    </div>
+    <svg width="520" height="480" viewBox="0 0 520 480" role="img" aria-label="칼집을 낸 둥근 사워도우 그림">
+      <defs>
+        <radialGradient id="crust" cx="38%" cy="32%" r="75%">
+          <stop offset="0" stop-color="#c98a46"/>
+          <stop offset=".55" stop-color="#94521f"/>
+          <stop offset="1" stop-color="#4c260f"/>
+        </radialGradient>
+        <pattern id="flourdust" width="23" height="19" patternUnits="userSpaceOnUse">
+          <circle cx="4" cy="5" r="1.4" fill="#fbf3e2" opacity=".55"/>
+          <circle cx="15" cy="13" r=".9" fill="#fbf3e2" opacity=".45"/>
+          <circle cx="20" cy="3" r=".6" fill="#fbf3e2" opacity=".35"/>
+        </pattern>
+      </defs>
+      <ellipse cx="268" cy="428" rx="220" ry="24" fill="#231a14" opacity=".12"/>
+      <path id="loaf" d="M44 270C40 150 138 62 266 62s216 86 214 204c-2 104-90 160-218 160S48 374 44 270Z" fill="url(#crust)"/>
+      <path d="M44 270C40 150 138 62 266 62s216 86 214 204c-2 104-90 160-218 160S48 374 44 270Z" fill="url(#flourdust)"/>
+      <path d="M132 312C160 190 268 112 398 138c-52 26-92 56-128 94-40 42-78 72-138 80Z" fill="#e9c58c"/>
+      <path d="M132 312C190 250 280 164 398 138c-86 4-160 40-208 86-32 30-50 58-58 88Z" fill="#5a2c10"/>
+    </svg>
+  </div>
+</div>
+
+<section id="days">
+  <div class="wrap">
+    <div class="head">
+      <h2>일주일에 사흘 엽니다</h2>
+      <p>예약은 받는 날 전날 저녁 6시까지입니다.</p>
+    </div>
+    <div class="week">
+      <div class="day"><b class="serif">월</b><span>쉼</span></div>
+      <div class="day"><b class="serif">화</b><span>쉼</span></div>
+      <div class="day"><b class="serif">수</b><span>쉼</span></div>
+      <div class="day open"><b class="serif">목</b><span><strong>엽니다</strong>수요일 저녁 6시까지 예약</span></div>
+      <div class="day open"><b class="serif">금</b><span><strong>엽니다</strong>목요일 저녁 6시까지 예약</span></div>
+      <div class="day open"><b class="serif">토</b><span><strong>엽니다</strong>금요일 저녁 6시까지 예약</span></div>
+      <div class="day"><b class="serif">일</b><span>쉼</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="sixty">
+  <div class="wrap count">
+    <div>
+      <div class="num serif">60</div>
+      <h2>하루에 굽는 빵의 수</h2>
+      <p>목·금·토 각각 60개씩, 일주일에 180개를 굽습니다.</p>
+    </div>
+    <svg width="640" height="342" viewBox="0 0 640 342" role="img" aria-label="빵 60개를 가로 10개, 세로 6줄로 늘어놓은 그림">
+      <defs>
+        <pattern id="bun" width="64" height="57" patternUnits="userSpaceOnUse">
+          <path d="M6 33C6 18 17 9 32 9s26 9 26 24c0 10-11 15-26 15S6 43 6 33Z" fill="#8a4a1f"/>
+          <path d="M19 33C24 22 34 16 47 18 37 22 30 29 19 33Z" fill="#e9c58c"/>
+        </pattern>
+      </defs>
+      <rect width="640" height="342" fill="url(#bun)"/>
+    </svg>
+  </div>
+</section>
+
+<section id="reserve">
+  <div class="wrap">
+    <div class="head">
+      <h2>예약하고 가져가세요</h2>
+      <p>받고 싶은 요일을 먼저 정해 주세요.</p>
+    </div>
+    <ol class="steps">
+      <li><h3>날짜 고르기</h3><p>목요일, 금요일, 토요일 가운데 빵을 받을 날을 고릅니다.</p></li>
+      <li><h3>전날 6시까지 예약</h3><p>받는 날 전날 저녁 6시가 지나면 그날 빵은 예약할 수 없습니다.</p></li>
+      <li><h3>연남동에서 받기</h3><p>예약한 날에 가게로 오셔서 빵을 받아 가세요.</p></li>
+    </ol>
+    <p class="todo">[입력 필요] 예약 방법(전화번호, 문자, 예약 페이지 주소 등)을 여기에 넣어 주세요.</p>
+  </div>
+</section>
+
+<footer id="visit">
+  <div class="wrap">
+    <div class="serif">느린빵</div>
+    <div>
+      <h4>오시는 길</h4>
+      <p>서울 마포구 연남동<br>[입력 필요: 상세 주소]</p>
+    </div>
+    <div>
+      <h4>여는 날</h4>
+      <p>목·금·토<br>[입력 필요: 여는 시간]</p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

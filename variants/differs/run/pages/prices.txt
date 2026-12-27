@@ -1,0 +1,9 @@
+foundation prices
+colour
+  ink = #1f1b33
+  soft = #655f80
+  accent = #5b3fd6
+scale
+  title.size = 32px..48px
+space
+  gap = 20px

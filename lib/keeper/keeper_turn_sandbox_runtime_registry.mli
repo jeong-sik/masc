@@ -15,6 +15,7 @@ type process_github_identity_snapshot =
 
 type github_identity_snapshot =
   | Process_identity of process_github_identity_snapshot
+  | Firecracker_identity of { generation : string; snapshot : process_github_identity_snapshot }
   | Guest_identity of Keeper_microvm_github_identity.snapshot
 
 val identity_host_dir : github_identity_snapshot -> string

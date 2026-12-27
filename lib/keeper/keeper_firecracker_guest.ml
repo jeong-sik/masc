@@ -187,16 +187,25 @@ let invoke ~timeout_sec ~stdin_content args =
          (Observability_redact.redact_text stderr)))
 ;;
 
-let ensure ~timeout_sec ~base_path ~plan =
+type launch = Reconcile | Replace of t
+
+let ensure ~timeout_sec ~base_path ~plan ~launch =
   let open Result.Syntax in
-  let* response = invoke ~timeout_sec ~stdin_content:(Yojson.Safe.to_string plan) ["ensure"] in
+  let args = match launch with
+    | Reconcile -> ["ensure"]
+    | Replace previous -> ["ensure"; "--replace-generation"; previous.generation] in
+  let* response = invoke ~timeout_sec ~stdin_content:(Yojson.Safe.to_string plan) args in
   let* entries = rows response in
   match entries with
   | [entry] ->
     let* guest = decode ~base_path entry in
     let* row = fields "row" entry in
     (match List.assoc_opt "fresh" row with
-     | Some (`Bool fresh) -> Ok (guest, fresh)
+     | Some (`Bool fresh) ->
+       (match launch with
+        | Replace previous when not fresh || previous.generation = guest.generation ->
+          invalid "replacement generation"
+        | Replace _ | Reconcile -> Ok (guest, fresh))
      | Some _ | None -> invalid "launch outcome")
   | [] | _ :: _ :: _ -> invalid "launch row count"
 ;;

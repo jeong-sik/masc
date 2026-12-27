@@ -101,22 +101,40 @@ let check_guest ~container_name ~keeper_name ~image ~(size : Size.t) ~revision
   else Error (Guest_ownership_unverified "Firecracker returned a different guest or boot configuration")
 ;;
 
-let probe ~base_path ~timeout_sec ~uid ~gid ~(guest : Guest.t) ~fresh =
+let probe ~timeout_sec (t : t) (guest : Guest.t) =
   let connect_budget_sec = min timeout_sec (float_of_int Microvm.remote_connect_timeout_sec) in
-  match Agent.check_firecracker_agent ~host_socket:guest.host_socket
-      ~expected:{ Keeper_guest_socket.uid; gid } ~connect_budget_sec ~budget_sec:timeout_sec with
-  | Agent.Agent_answered -> Ok ()
-  | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-  | Agent.Agent_unusable detail ->
-    let cleanup =
-      if fresh then Guest.delete ~base_path ~timeout_sec guest else Ok () in
-    (match cleanup with
-     | Error reason -> Error (Booted_guest_state_unknown
-         {container_name=guest.name; detail=detail ^ " (cleanup failed: " ^ reason ^ ")"})
-     | Ok () -> Error (Agent_unchecked detail))
+  Agent.check_firecracker_agent ~host_socket:guest.host_socket
+    ~expected:{ Keeper_guest_socket.uid = t.uid; gid = t.gid }
+    ~connect_budget_sec ~budget_sec:timeout_sec
 ;;
 
-let start ~timeout_sec (t : t) =
+(* Only an agent probe can cause replacement. Never replay a Keeper command.
+   The launcher compares the failed generation under the work disk lock and
+   prepares all new media before stopping it. *)
+let ensure_agent ~timeout_sec (t : t) ~plan ~validate ~launch =
+  let base_path = t.config.base_path in
+  let rec ensure launch =
+    let* guest, fresh = Guest.ensure ~timeout_sec ~base_path ~plan ~launch
+      |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+    let* () = validate guest in
+    match probe ~timeout_sec t guest with
+    | Agent.Agent_answered -> Ok guest
+    | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
+    | Agent.Agent_unusable detail when not fresh ->
+      Log.Keeper.info "Firecracker agent unavailable keeper=%s, replacing guest: %s"
+        guest.keeper_name detail;
+      ensure (Guest.Replace guest)
+    | Agent.Agent_unusable detail ->
+      forget ~base_path ~container_name:guest.name;
+      (match Guest.delete ~base_path ~timeout_sec guest with
+       | Error reason -> Error (Booted_guest_state_unknown
+           {container_name=guest.name; detail=detail ^ " (cleanup failed: " ^ reason ^ ")"})
+       | Ok () -> Error (Agent_unchecked detail))
+  in
+  ensure launch
+;;
+
+let start ?(launch = Guest.Reconcile) ~timeout_sec (t : t) =
   let base_path = t.config.base_path and keeper_name = t.meta.name in
   let container_name = keeper_vm_name t in
   let* () =
@@ -148,23 +166,50 @@ let start ~timeout_sec (t : t) =
   Eio_guard.protect ~finally:(fun () -> if created && not !claimed then identity.cleanup ())
     (fun () ->
       let plan = request t ~image ~size ~container_name ~dns ~config_dir ~identity in
-      let* guest, fresh = Guest.ensure ~timeout_sec ~base_path ~plan
-        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
-      let* () = check_guest ~container_name ~keeper_name ~image ~size
-          ~revision:identity.revision ~network_mode:t.network_mode guest in
+      let validate = check_guest ~container_name ~keeper_name ~image ~size
+          ~revision:identity.revision ~network_mode:t.network_mode in
+      let* guest = ensure_agent ~timeout_sec t ~plan ~validate ~launch in
       (match lookup ~base_path ~keeper_name with
        | Some old when old.guest.generation <> guest.generation ->
          forget ~base_path ~container_name:old.guest.name
        | None | Some _ -> ());
-      let* () = probe ~base_path ~timeout_sec ~uid:t.uid ~gid:t.gid ~guest ~fresh in
       let environment = Identity.captured_git_credential_env captured ~config_dir:gh_config_dir in
       claimed := true;
       replace ~base_path ~keeper_name (Some {guest; identity; environment});
-      bind_github_identity_snapshot t (Process_identity identity);
+      bind_github_identity_snapshot t (Firecracker_identity { generation=guest.generation; snapshot=identity });
       Keeper_turn_sandbox_runtime_work_root.mark_microvm_work_root_ready
         ~base_path ~backend ~container_name;
       set_state t (Running {container_name});
       Ok container_name)
+;;
+
+let bound_to_turn (t : t) (bound : binding) =
+  match (Atomic.get t.github_identity_snapshots).current with
+  | Some (Firecracker_identity {generation; snapshot}) ->
+    generation = bound.guest.generation && snapshot == bound.identity
+  | Some (Process_identity _ | Guest_identity _) | None -> false
+;;
+
+(* A retained turn can outlive the guest. Validate its own identity binding
+   before taking the short path, even when the stable guest name matches. *)
+let resume ~timeout_sec (t : t) ~container_name =
+  let base_path = t.config.base_path and keeper_name = t.meta.name in
+  let restart launch =
+    set_state t Not_started;
+    start ~launch ~timeout_sec t in
+  let* observed = Guest.inspect ~base_path ~timeout_sec ~name:container_name
+    |> Result.map_error (fun detail -> Guest_state_unreadable detail) in
+  match observed with
+  | None | Some {state=Guest.Stopped; _} -> restart Guest.Reconcile
+  | Some ({state=Guest.Running; _} as guest) ->
+    match lookup ~base_path ~keeper_name with
+    | Some bound when bound.guest = guest && bound_to_turn t bound ->
+      (match probe ~timeout_sec t guest with
+       | Agent.Agent_answered -> Ok container_name
+       | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
+       | Agent.Agent_unusable _ -> restart (Guest.Replace guest))
+    | Some _ | None ->
+      Error (Guest_ownership_unverified "Firecracker guest binding changed during this turn")
 ;;
 
 (* Readers never boot. A stale route cannot use its old credential redaction
@@ -178,7 +223,7 @@ let attached ~config:(config : Workspace.config) ~keeper_name ~container_name
     | None, _ | Some {state=Guest.Stopped; _}, _ ->
       forget ~base_path ~container_name;
       Error "Firecracker guest is not running"
-    | Some current, Some bound when current = bound.guest ->
+    | Some ({state=Guest.Running; _} as current), Some bound when current = bound.guest ->
       let* revision = Identity.current_tool_identity_revision ~config ~keeper_name in
       if revision <> bound.identity.revision then Error "Firecracker guest identity changed"
       else
@@ -190,7 +235,8 @@ let attached ~config:(config : Workspace.config) ~keeper_name ~container_name
             ~connect_timeout_sec:Microvm.remote_connect_timeout_sec
             ~max_concurrent_sessions:Microvm.remote_max_concurrent_sessions
             ~shim_path ~host_socket:current.host_socket ~expected:{ Keeper_guest_socket.uid; gid })
-    | Some _, (Some _ | None) -> Error "Firecracker guest generation is not bound to this server")
+    | Some {state=Guest.Running; _}, (Some _ | None) ->
+      Error "Firecracker guest generation is not bound to this server")
 ;;
 
 let stop ~base_path ~keeper_name ~timeout_sec =

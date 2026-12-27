@@ -175,7 +175,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
          let github_identity_result =
            match (Atomic.get t.github_identity_snapshots).current with
            | Some (Process_identity snapshot) -> Ok (snapshot, false)
-           | Some (Guest_identity _) | None ->
+           | Some (Guest_identity _ | Firecracker_identity _) | None ->
              (match microvm_identity_snapshot container_name with
               | Some snapshot -> Ok (snapshot, false)
               | None ->

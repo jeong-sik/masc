@@ -333,10 +333,10 @@ test('custom properties keep how they are made of each other', PATIENT, async ()
 test('what cannot be read is refused, and the next one is read', PATIENT, async t => {
   const { hello, ask, told, kept } = await start(t)
   await hello()
-  const all = [['page', Buffer.from([0xff, 0xfe, 0x41]), 'unreadable'], ['page', Buffer.from('<p>Only words'), 'unreadable'], ['page', Buffer.from('<style>:root { --ink: #222 }</style><p>Only words'), 'unreadable'], ['css', Buffer.from('p { color: red }'), 'unreadable'], ['picture', Buffer.from([0xff, 0xfe, 0x41]), 'bad_question']] as const
-  for (const [from, bytes, why] of all) {
+  const all = [['page', Buffer.from([0xff, 0xfe, 0x41])], ['page', Buffer.from('<p>Only words')], ['page', Buffer.from('<style>:root { --ink: #222 }</style><p>Only words')], ['css', Buffer.from('p { color: red }')]] as const
+  for (const [from, bytes] of all) {
     const answer = await ask({ ask: 'lift', from, bytes: await kept.put(bytes), name: 'bread', lang: 'en' })
-    assert.ok('no' in answer && answer.no.why === why, JSON.stringify(answer))
+    assert.ok('no' in answer && answer.no.why === 'unreadable', JSON.stringify(answer))
   }
   // Nearly every page that a script makes looks like this before it runs. What it asks for is what has to be put into it.
   const shell = await ask({ ask: 'lift', from: 'page', bytes: await kept.put(Buffer.from('<link rel="stylesheet" href="/site.css"><div id="root"></div><script src="/app.js"></script>')), name: 'bread', lang: 'en' })

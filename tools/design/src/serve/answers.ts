@@ -10,7 +10,7 @@ import { Refusal } from '../expression.ts'
 import type { Fetcher } from '../fetch.ts'
 import { type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
-import { isRead, lift } from '../lift/lift.ts'
+import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -137,8 +137,6 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
-    lift: async ({ from, bytes: name, name: called, lang }) => (isRead(from)
-      ? inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread))
-      : refuse('bad_question', `this program does not read "${from}" yet`)),
+    lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),
   }
 }

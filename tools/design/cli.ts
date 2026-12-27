@@ -3,7 +3,7 @@
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
-//   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it
+//   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it; of a picture, colours to begin one with
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
@@ -157,7 +157,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
 
 /** What a file is read as, by its ending. */
-const READ_AS: Readonly<Record<string, From>> = { '.html': 'page', '.htm': 'page', '.css': 'css', '.json': 'tokens', '.md': 'design.md' }
+const READ_AS: Readonly<Record<string, From>> = { '.html': 'page', '.htm': 'page', '.css': 'css', '.json': 'tokens', '.md': 'design.md', '.png': 'picture', '.jpg': 'picture', '.jpeg': 'picture', '.webp': 'picture', '.gif': 'picture', '.avif': 'picture' }
 
 async function read(path: string, name: string): Promise<void> {
   const from = READ_AS[extname(path).toLowerCase()] ?? stop(`${path} has none of these endings: ${Object.keys(READ_AS).join(' ')}`), bytes = await readFile(path), browser = await started()

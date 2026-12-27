@@ -1,5 +1,5 @@
 (** Infrastructure wire codecs: Unified Sandboxes (GraphQL [Query.sandboxes] and
-    [Query.keeperSandbox] — [apple_container] microVMs +
+    [Query.keeperSandbox] — microVM guests +
     [remote_ssh] pools + Docker/host volume GC + tool failure breakdown),
     Repositories & Read-Only Git/Keeper Diffs, and Unified Activity & System
     Logs. *)

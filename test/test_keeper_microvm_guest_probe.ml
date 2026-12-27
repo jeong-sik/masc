@@ -33,13 +33,13 @@ let all_backends = Backend.all
 
 (* What each runtime answers, in the shapes masc parses. *)
 let running_inspect = function
-  | Backend.Apple_container -> {|[{"status":{"state":"running"}}]|}
+  | Backend.Apple_container | Backend.Firecracker -> {|[{"status":{"state":"running"}}]|}
   | Backend.Microsandbox -> {|{"name":"g","status":"Running"}|}
   | Backend.Nerdctl_kata -> "true"
 ;;
 
 let stopped_inspect = function
-  | Backend.Apple_container -> {|[{"status":{"state":"stopped"}}]|}
+  | Backend.Apple_container | Backend.Firecracker -> {|[{"status":{"state":"stopped"}}]|}
   | Backend.Microsandbox -> {|{"name":"g","status":"Stopped"}|}
   | Backend.Nerdctl_kata -> "false"
 ;;
@@ -54,7 +54,7 @@ let nerdctl_row ~id ~name =
 
 let listing_of_names backend names =
   match backend with
-  | Backend.Apple_container ->
+  | Backend.Apple_container | Backend.Firecracker ->
     "["
     ^ String.concat
         ","
@@ -200,9 +200,9 @@ let test_the_listing_asked_per_backend () =
     (fun backend ->
        let expected =
          match backend, labelled backend with
-         | (Backend.Apple_container | Backend.Nerdctl_kata), Some argv -> argv
+         | (Backend.Apple_container | Backend.Nerdctl_kata | Backend.Firecracker), Some argv -> argv
          | Backend.Microsandbox, None -> [ "msb"; "list"; "--format"; "json" ]
-         | (Backend.Apple_container | Backend.Nerdctl_kata), None
+         | (Backend.Apple_container | Backend.Nerdctl_kata | Backend.Firecracker), None
          | Backend.Microsandbox, Some _ ->
            Alcotest.failf "unexpected labelled listing for %s" (Backend.to_string backend)
        in
@@ -268,8 +268,34 @@ let mode_listing = function
 (* The listing an empty host answers: nerdctl's is a JSON line per guest, so
    an empty one prints nothing. *)
 let empty_listing = function
-  | Backend.Apple_container | Backend.Microsandbox -> "[]"
+  | Backend.Apple_container | Backend.Firecracker | Backend.Microsandbox -> "[]"
   | Backend.Nerdctl_kata -> ""
+;;
+
+let running_listing ~base_path = function
+  | Backend.Firecracker ->
+    let keeper = "probe-reason-firecracker" in
+    let name = Turn.For_testing_microvm.microvm_container_name
+        ~config:(Masc.Workspace.default_config base_path) ~keeper_name:keeper
+        ~network_mode:Profile.Network_none in
+    let labels = `Assoc
+      [ "masc.mcp.base_path_hash", `String (Runtime.base_path_hash base_path)
+      ; "masc.mcp.component", `String "keeper-sandbox"
+      ; "masc.mcp.kind", `String "keeper-vm"
+      ; "masc.mcp.network", `String "none"
+      ; "masc.mcp.keeper", `String keeper
+      ; "masc.mcp.owner_pid", `String "1"
+      ; "masc.mcp.microvm_backend", `String "firecracker" ] in
+    Yojson.Safe.to_string (`List [`Assoc
+      [ "id", `String name; "generation", `String "first"; "owner_alive", `Bool true
+      ; "vsock", `String "/fixture/guest.sock"
+      ; "status", `Assoc ["state", `String "running"]
+      ; "configuration", `Assoc
+          [ "labels", labels; "image", `Assoc ["reference", `String "fixture:base"]
+          ; "identity_revision", `String "fixture"
+          ; "resources", `Assoc ["cpus", `Int 1; "memoryInBytes", `Int 536870912] ] ] ])
+  | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata) as backend ->
+    empty_listing backend
 ;;
 
 (* This test binary's source identity: the server under test runs only a
@@ -369,7 +395,7 @@ esac
       (Filename.quote listed_file)
       (Filename.quote (empty_listing backend))
       (Filename.quote (running_inspect backend))
-      (Filename.quote (empty_listing backend))
+      (Filename.quote (running_listing ~base_path:base backend))
       (Filename.quote listed_file));
   Unix.chmod cli 0o755;
   let previous_path = Sys.getenv "PATH" in

@@ -509,9 +509,31 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
          fail "mismatched version or mode granted execution evidence"))
     ["wrong-major";"wrong-mode"]
 
+(* The guest sees EOF on the zero-length block. A real socket EOF here
+   would cause Firecracker to discard the trailer the test sends next. *)
+let vsock_input peer =
+  let module Input = struct
+    type t = unit
+    let read_methods = []
+    let left = ref 0
+    let ended = ref false
+    let single_read () buffer =
+      if !ended then raise End_of_file;
+      if !left = 0 then (
+        let header = match read_exact peer Exec_ssh_protocol.Relay.vsock_input_header_bytes with
+          | header -> header
+          | exception End_of_file -> fail "socket EOF instead of stdin end marker" in
+        left := String.get_uint16_be header 0);
+      if !left = 0 then (ended := true; raise End_of_file);
+      match Eio.Flow.single_read peer (Cstruct.sub buffer 0 (min !left (Cstruct.length buffer))) with
+      | count -> left := !left - count; count
+      | exception End_of_file -> fail "socket EOF inside an input block"
+  end in
+  Eio.Resource.T ((), Eio.Flow.Pi.source (module Input))
+
 (* Scripted guest peer: exercises the real host/MCP ownership path without
    claiming that this local listener enforced a VM sandbox. *)
-let test_guest_mcp_uses_socket_without_process_runtime () =
+let test_guest_mcp_uses_socket_without_process_runtime connection () =
   let module Relay = Exec_ssh_protocol.Relay in
   with_fixture @@ fun fixture ->
   Process_eio.reset_for_testing ();
@@ -521,16 +543,26 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
   Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
   let socket = Filename.concat fixture.dir "guest.sock" in
   let expected = Keeper_guest_socket.{uid=502;gid=20} in
-  let endpoint = Remote.of_agent_socket ~base_path:fixture.dir ~keeper_name:"guest-stdio"
+  let make = match connection with
+    | Keeper_guest_socket.Published_socket -> Remote.of_agent_socket
+    | Keeper_guest_socket.Firecracker_vsock -> Remote.of_firecracker_socket in
+  let endpoint = make ~base_path:fixture.dir ~keeper_name:"guest-stdio"
       ~remote_root:fixture.root ~gh_config_dir:fixture.root ~injected_env:[] ~env_allowlist:[]
       ~connect_timeout_sec:1 ~max_concurrent_sessions:1 ~container_name:"scripted-guest"
       ~shim_path:!shim ~host_socket:socket ~expected in
   let prepared = match Request.prepare ~timeout_sec:10. endpoint
       ~argv:["declared-mcp-service"] ~env:[||] ~cwd:None with
     | Ok prepared -> prepared | Error _ -> fail "guest preparation failed" in
-  let admitted = ref false and half_closed = ref false and probes = ref 0 and calls = ref 0 in
+  let admitted = ref false and input_ended = ref false and probes = ref 0 and calls = ref 0 in
   let listening = Eio.Net.listen ~sw ~backlog:4 net (`Unix socket) in
   let answer peer =
+    (match connection with
+     | Keeper_guest_socket.Published_socket -> ()
+     | Keeper_guest_socket.Firecracker_vsock ->
+       let command = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
+       check string "each connection negotiates the guest port" command
+         (read_exact peer (String.length command));
+       Eio.Flow.copy_string "OK 1073741825\n" peer);
     let send chunk = Eio.Flow.copy_string (Relay.encode chunk) peer in
     send (Relay.Hello {relay_version=Relay.version;
       source_identity=Source_identity.current;root_read_only=true;
@@ -540,16 +572,23 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
       incr probes;
       send (Relay.Stdout {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":["interactive_stdin","request_acceptance_frame","effect_box"]}|});
       send (Relay.Exit (Relay.Exited 0))
-    | Some Relay.Interactive_run ->
+    | Some ((Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
+      let input = match connection with
+        | Keeper_guest_socket.Published_socket ->
+          check bool "raw published socket" true (kind = Relay.Interactive_run);
+          (peer :> Eio.Flow.source_ty Eio.Resource.t)
+        | Keeper_guest_socket.Firecracker_vsock ->
+          check bool "framed Firecracker input" true (kind = Relay.Vsock_interactive_run);
+          vsock_input peer in
       check bool "owner admitted before payload frame" true !admitted;
-      let header = read_exact peer 8 in
-      let frame = header ^ read_exact peer (Int64.to_int (String.get_int64_be header 0)) in
+      let header = read_exact input 8 in
+      let frame = header ^ read_exact input (Int64.to_int (String.get_int64_be header 0)) in
       let request = match Exec_ssh_protocol.decode_request frame with
         | Ok (request, "") -> request
         | Ok _ | Error _ -> fail "invalid interactive frame" in
       check bool "typed interactive contract" true (request.stdin = Exec_ssh_protocol.Interactive);
       send (Relay.Stderr (Exec_ssh_protocol.render_acceptance_frame request.v));
-      let lines = Eio.Buf_read.of_flow ~max_size:65536 peer in
+      let lines = Eio.Buf_read.of_flow ~max_size:65536 input in
       let rec rpc () =
         if !calls < 2 then (
           let json = Yojson.Safe.from_string (Eio.Buf_read.line lines) in
@@ -578,7 +617,7 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
       rpc ();
       (match Eio.Buf_read.line lines with
        | _ -> fail "callback returned without closing input"
-       | exception End_of_file -> half_closed := true);
+       | exception End_of_file -> input_ended := true);
       send (Relay.Stdout "tail\000");
       let trailer : Exec_ssh_protocol.trailer =
         {v=request.v;exit=Some 7;signal=None;timed_out=false;shim_error=None;observed_syscalls=[]} in
@@ -622,7 +661,7 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
      check bool "one settled receipt" true (!receipts=[completion.execution]));
   check int "one control probe" 1 !probes;
   check int "two dependent calls" 2 !calls;
-  check bool "input closed before final result" true !half_closed;
+  check bool "input closed before final result" true !input_ended;
   check string "unread tail retained" "tail\000" (Buffer.contents tail);
   check (list string) "no local carrier process" [] (log fixture)
 
@@ -644,7 +683,10 @@ let () =
         test_case "typed dispatch decline sends no request" `Quick test_dispatch_decline_sends_no_request;
         test_case "dispatch hook cannot redirect carrier cwd" `Quick test_dispatch_hook_cannot_redirect_carrier_cwd;
         test_case "actual shim MCP preserves two full results" `Quick test_actual_shim_mcp_retains_full_results;
-        test_case "guest MCP uses socket without process runtime" `Quick test_guest_mcp_uses_socket_without_process_runtime;
+        test_case "guest MCP uses socket without process runtime" `Quick
+          (test_guest_mcp_uses_socket_without_process_runtime Keeper_guest_socket.Published_socket);
+        test_case "Firecracker MCP negotiates the probe and interactive session" `Quick
+          (test_guest_mcp_uses_socket_without_process_runtime Keeper_guest_socket.Firecracker_vsock);
         test_case "raw stdout exceeds capture bounds without rewrite" `Quick test_binary_output_is_neither_capped_nor_rewritten;
         test_case "endpoint lease lasts through session cleanup" `Quick test_lease_lasts_through_carrier_cleanup;
         test_case "primary exception survives receipt callback failure" `Quick test_primary_exception_survives_receipt_failure;

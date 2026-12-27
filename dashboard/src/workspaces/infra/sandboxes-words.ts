@@ -95,15 +95,15 @@ export function shimNeedsAction(shim: ShimParity): boolean {
   }
 }
 
-/** The container list keeps stopped containers, so a listed guest is
+/** The inventory keeps stopped guests, so a listed guest is
  *  running, stopped, or `present`: listed in a state the list does not name
  *  as either, which says it exists and not whether it runs. */
 const PRESENCE_WORDS: Record<GuestPresence, Wording> = {
   running: { text: '실행 중', tone: 'ok' },
   stopped: { text: '멈춤', tone: 'idle' },
-  present: { text: '컨테이너 있음', tone: 'muted' },
+  present: { text: '게스트 있음', tone: 'muted' },
   probe_pending: { text: '확인 중', tone: 'info' },
-  absent: { text: '컨테이너 없음', tone: 'idle' },
+  absent: { text: '게스트 없음', tone: 'idle' },
   unavailable: { text: '확인 못 함', tone: 'warn' },
 }
 
@@ -128,6 +128,7 @@ const BACKEND_WORDS: Record<MicroVmBackend, Wording> = {
   apple_container: { text: 'Apple 컨테이너', tone: 'muted' },
   microsandbox: { text: 'Microsandbox', tone: 'muted' },
   nerdctl_kata: { text: 'nerdctl Kata', tone: 'muted' },
+  firecracker: { text: 'Firecracker', tone: 'muted' },
   unresolved: { text: '백엔드 없음', tone: 'warn' },
 }
 
@@ -212,6 +213,7 @@ export function bindingWord(keeper: UnboundKeeper): Word {
 const SCOPE_WORDS: Record<UnobservedScope, Wording> = {
   tool_metrics: { text: '24시간 도구 지표', tone: 'warn' },
   apple_container: { text: 'Apple 컨테이너 목록', tone: 'warn' },
+  firecracker: { text: 'Firecracker 게스트 목록', tone: 'warn' },
   remote_ssh_endpoints: { text: 'SSH 서버 설정', tone: 'warn' },
   remote_ssh_sessions: { text: 'SSH 활성 세션', tone: 'warn' },
 }
@@ -222,13 +224,15 @@ export function scopeWord(item: Unobserved): Word {
 
 /** Whether this screen draws something from what the server could not read. The
  *  open SSH sessions, which the server never counts, and the tool counts are
- *  not on it, and the container list says nothing while no Keeper uses MicroVM. */
+ *  not on it. An inventory matters only to guests on that backend. */
 export function missingHere(item: Unobserved, fleet: SandboxFleet): boolean {
   if (item.scope.kind !== 'known') return true
-  switch (item.scope.code) {
+  const scope = item.scope.code
+  switch (scope) {
     case 'tool_metrics':
     case 'remote_ssh_sessions': return false
-    case 'apple_container': return fleet.guests.length > 0
+    case 'apple_container':
+    case 'firecracker': return fleet.guests.some(guest => guest.backend.kind === 'known' && guest.backend.code === scope)
     case 'remote_ssh_endpoints': return true
   }
 }

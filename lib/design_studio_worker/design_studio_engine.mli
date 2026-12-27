@@ -24,6 +24,7 @@ type trouble =
   | Not_yet  (** Whoever asked did not wait until it had answered. *)
   | Took_too_long of float  (** The engine was ended after so many seconds. *)
   | Broke_off of string  (** The engine ended twice under it. *)
+  | Maker_changed  (** The drawings must be chosen again before comparing them. *)
   | Another_build of string  (** It answers in a way that this worker does not know. *)
 
 val words_of : trouble -> string
@@ -43,9 +44,13 @@ val wake : t -> unit
 val after : t -> float -> unit Eio.Promise.t Lazy.t
 (** So many seconds from when somebody first waits for it. *)
 
-val ask : t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, trouble) result
+val ask : ?drawn_by:maker -> t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, trouble) result
 (** The answer is waited for until then, whatever the engine is busy with, its
-    start included. The question goes on after that. *)
+    start included. The question goes on after that. [drawn_by] binds a
+    comparison to the engine that produced its measurements, including retries. *)
+
+val name : t -> until:unit Eio.Promise.t Lazy.t -> (string, trouble) result
+(** Of the engine that answers now. It is started when it does not run. *)
 
 val answered : t -> 'a Protocol.question -> ('a, trouble) result
 (** The answer is waited for until it is there. *)

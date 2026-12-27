@@ -54,3 +54,58 @@ let together assignment link =
 
 let presenter same scheduled shift fresh programme =
   (&&) same (if scheduled then (&&) shift fresh else programme)
+
+(** val booking : bool -> bool -> bool -> bool -> bool -> decision **)
+
+let booking invited future assigned allowed original =
+  route ((&&) ((&&) ((&&) ((&&) invited future) assigned) allowed) original)
+    true
+
+(** val cover : bool -> bool -> bool -> bool -> bool -> bool -> decision **)
+
+let cover awaited same eligible busy closing room =
+  route
+    ((&&)
+      ((&&) ((&&) ((&&) ((&&) awaited same) eligible) (negb busy))
+        (negb closing))
+      room)
+    true
+
+(** val reply : bool -> bool -> bool -> bool -> bool -> decision **)
+
+let reply early declined decision_recorded current answer =
+  if (&&) early declined
+  then route decision_recorded true
+  else route ((&&) current ((||) declined answer)) true
+
+type interval =
+| Silence
+| Covering
+| Between_cuts
+| Other_audio
+
+type backlog =
+| Empty
+| Bulletins
+| Committed
+
+(** val heard_during :
+    interval -> bool -> bool -> bool -> bool -> decision **)
+
+let heard_during air quiet preferred reminder retried =
+  match air with
+  | Silence -> route true ((&&) quiet preferred)
+  | Covering -> route true preferred
+  | Between_cuts -> if (||) reminder retried then Wait else Retire
+  | Other_audio -> Wait
+
+(** val in_break :
+    bool -> bool -> backlog -> decision -> decision -> decision **)
+
+let in_break valid occupied queue air report =
+  if (&&) valid (negb occupied)
+  then (match queue with
+        | Empty -> together air report
+        | Bulletins -> Wait
+        | Committed -> Retire)
+  else Retire

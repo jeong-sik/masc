@@ -54,7 +54,7 @@ export function ImpactChanges({ impact, mode, pages = [] }: {
                     <dt>${kinds[kind]}</dt>
                     <dd>
                       ${changes.map(({ name, detail }, index) => html`
-                        <span key=${index}>
+                        <span key=${kind === 'patch' ? name : index}>
                           ${kind === 'patch'
                             ? html`<a href=${`#${patchbayPath(name)}`}><bdi>${name}</bdi></a>`
                             : kind === 'page'
@@ -80,6 +80,7 @@ export function ImpactChanges({ impact, mode, pages = [] }: {
 const IMPACT_READS = ['lane_addon_impact'] as const
 
 export function useInstallationImpact(
+  mode: 'installed' | 'remove',
   { installation_id, source_revision, desired_revision }: ImpactTarget,
   wiring?: string | null,
 ) {
@@ -96,20 +97,22 @@ export function useInstallationImpact(
     }), [installation_id, source_revision, desired_revision, wiring])
   const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
   useFollowedReads(IMPACT_READS, () => void read.refresh())
-  // Peers can change without changing the file being removed. Retire the old
-  // answer immediately, without remounting the operator's confirmation controls.
-  const data = read.received && read.data && read.data.wiring === wiring ? read.data.impact : null
-  return { data, loading: data === null && read.error === null, error: read.error, refresh: read.refresh }
+  // The installed panel is keyed by installation and run. Keep its links
+  // mounted during a reread, but never use that older answer for removal.
+  const loading = read.error === null && (!read.received || !read.data || read.data.wiring !== wiring)
+  const data = read.error !== null || (mode === 'remove' && loading) ? null : read.data?.impact ?? null
+  return { data, loading, error: read.error, refresh: read.refresh }
 }
 
 interface InstalledProps {
   readonly target: ImpactTarget
+  readonly wiring: string | null
   readonly serving: boolean
   readonly pages: readonly AddonPageReading[]
 }
 
-export function InstalledChanges({ target, serving, pages }: InstalledProps) {
-  const read = useInstallationImpact(target)
+export function InstalledChanges({ target, wiring, serving, pages }: InstalledProps) {
+  const read = useInstallationImpact('installed', target, wiring)
   return html`
     <section className="la-impact" data-testid="addon-impact">
       <div className="la-topline">

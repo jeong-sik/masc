@@ -201,7 +201,9 @@ let process_step root operation =
         let first_projection = projection () in
         let agent_socket =
           match Keeper_sandbox_remote.carrier first_endpoint with
-          | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
+          | Keeper_sandbox_remote.Guest_agent {host_socket; expected; connection} ->
+            check bool "the Apple guest speaks first" true
+              (connection = Keeper_guest_socket.Published_socket);
             `Assoc ["guest", `String (Keeper_sandbox_remote.name first_endpoint);
               "host_socket", `String host_socket;
               "uid", `Int expected.Keeper_guest_socket.uid; "gid", `Int expected.gid]

@@ -674,3 +674,49 @@ Proof.
     apply unavailable_names_exactly_the_missing_songs in I as [I K].
     rewrite H in K by exact I. discriminate K.
 Qed.
+
+(** Follow the station's local broadcast dates even when an hour is
+    repeated or skipped. An earlier clock reading cannot revoke a
+    completed observation that the day began. *)
+Definition planning (live fresh : bool) := live && fresh.
+
+Definition production_day (live fresh editor : bool) :=
+  planning live fresh && editor.
+
+Theorem a_day_requires_a_live_editor :
+  forall live fresh editor, production_day live fresh editor = true <->
+    live = true /\ fresh = true /\ editor = true.
+Proof. intros [] [] []; cbn; intuition discriminate. Qed.
+
+Definition still_ahead (begun first : nat) (heartbeat observed : bool) :=
+  (begun <? first) && negb heartbeat && negb observed.
+
+Theorem an_observed_day_cannot_be_reopened :
+  forall begun first heartbeat observed,
+    still_ahead begun first heartbeat observed = true <->
+    begun < first /\ heartbeat = false /\ observed = false.
+Proof.
+  intros begun first heartbeat observed. unfold still_ahead.
+  destruct (begun <? first) eqn:C.
+  - apply Nat.ltb_lt in C. destruct heartbeat, observed; cbn; intuition discriminate.
+  - apply Nat.ltb_ge in C. split; [discriminate|intros [H _]; lia].
+Qed.
+
+Definition in_day (first past start finish : nat) :=
+  (first <=? start) && (start <? finish) && (finish <=? past).
+
+Theorem a_plan_contains_only_real_occurrences :
+  forall first past start finish, in_day first past start finish = true <->
+    first <= start /\ start < finish /\ finish <= past.
+Proof.
+  intros first past start finish. unfold in_day. split.
+  - intros H. apply andb_true_iff in H as [H C]. apply andb_true_iff in H as [A B].
+    apply Nat.leb_le in A. apply Nat.ltb_lt in B. apply Nat.leb_le in C. auto.
+  - intros [A [B C]]. apply andb_true_iff. split.
+    + apply andb_true_iff. split; [apply Nat.leb_le | apply Nat.ltb_lt]; assumption.
+    + apply Nat.leb_le. exact C.
+Qed.
+
+Theorem a_missing_hour_cannot_move_a_programme_into_tomorrow :
+  forall first past start, in_day first past start start = false.
+Proof. intros. unfold in_day. rewrite Nat.ltb_irrefl, andb_false_r. reflexivity. Qed.

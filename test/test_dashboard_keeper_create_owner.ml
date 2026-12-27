@@ -463,6 +463,30 @@ let sandbox_image_kind ~config target =
   (keeper_field ~config target "keeper.sandbox_image").kind
 ;;
 
+let test_create_firecracker_keeper () =
+  with_fixture (fun ~config fx ->
+    let name = "firecracker-made" in
+    let field = keeper_field ~config Config_schema_projection.Target_keeper_create
+        "keeper.microvm_backend" in
+    let selected = match field.kind with
+      | Shared_types.Config_field_kind.Enum {first; rest} ->
+        (match List.find_opt (String.equal "firecracker") (first :: rest) with
+         | Some value -> value
+         | None -> Alcotest.fail "Firecracker is missing from the runtime picker")
+      | _ -> Alcotest.fail "the VM backend cannot be selected" in
+    let changes =
+      [ instructions; set_keeper "sandbox_profile" "microvm"; set_keeper "sandbox_image" "base"
+      ; set_keeper "microvm_backend" selected ] in
+    Alcotest.(check int) "Keeper created" 200
+      (status_of (create ~changes ~config ~caller:(Some (admin_caller fx)) ~dry_run:false name));
+    match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path:config.Workspace.base_path name with
+    | Error error -> Alcotest.fail error.detail
+    | Ok profile ->
+      Alcotest.(check bool) "the saved profile selects Firecracker at boot" true
+        (profile.microvm_backend = Some Keeper_microvm_backend.Firecracker))
+;;
+
 let test_a_switch_the_file_sets_is_shown () =
   with_fixture (fun ~config fx ->
     let name = "always-allowed" in
@@ -947,6 +971,10 @@ let () =
             "a new Keeper picks a shipped image"
             `Quick
             test_a_new_keeper_picks_a_shipped_image
+        ; Alcotest.test_case
+            "the selected Firecracker backend reaches the stored profile"
+            `Quick
+            test_create_firecracker_keeper
         ; Alcotest.test_case
             "the settings show a switch the file sets"
             `Quick

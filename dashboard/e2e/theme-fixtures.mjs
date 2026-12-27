@@ -116,6 +116,16 @@ async function query(url, init) {
         })),
       }))
     case 'KeeperIdentityConnectionsQuery': return data({ keeperIdentityConnections: [] })
+    case 'PersonalKeepersWireListQuery':
+      return data({ personalKeepers: [
+        { keeperId: 'dawn', engineName: 'personal-dawn', runtimeId: 'example', readers: 'OWNER_ONLY' },
+      ] })
+    case 'PersonalKeepersWireProviderAccountsQuery':
+      return data({ providerAccounts: {
+        accounts: [{ providerAccountId: 'preview', kind: 'LOGIN', integrationId: 'claude', blocked: null }],
+        runtimes: [{ runtimeId: 'example', providerAccountId: 'preview', model: 'example',
+          effort: null, thinking: null, unread: null }],
+      } })
     case 'KeeperChannelBindingsQuery': return data({ gateConnectors: [] })
     case 'KeeperAddonSubscriptionsQuery': return data({ keeperAddonSubscriptions: [] })
     case 'KeeperToolApprovalModesQuery':
@@ -128,9 +138,11 @@ async function query(url, init) {
   }
 }
 
-async function answer(request, response, missing) {
+async function answer(request, response, missing, observers, held) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
+  const pending = held.get(request.url)
+  if (pending) await pending
   const json = value => {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(value))
@@ -143,22 +155,51 @@ async function answer(request, response, missing) {
   }
   switch (path) {
     case '/api/v1/runtime/alerts': return json({ instance_id: instance, alerts: [] })
+    case '/api/v1/keepers/mist/waiting-inventory':
     case '/api/v1/keepers/dawn/waiting-inventory':
       return json({ total_row_count: 0, oldest_age_seconds: null, rows: [] })
     case '/api/v1/dashboard/keepers/deletions':
       return json({ operations: [], errors: [], configuration_removals: [], configuration_errors: [] })
+    case '/api/v1/keepers/mist/chat/history/page': {
+      const start = Math.floor(Date.now() / 1000) - 1200
+      return json({
+        has_more: false, next_cursor: null,
+        messages: Array.from({ length: 12 }, (_, i) => [
+          { id: 'question-' + i, role: 'user', speaker_authority: 'owner', ts: start + i * 60,
+            content: '지난 메모 ' + (i + 1) + '번을 펼쳐 줘.' },
+          { id: 'answer-' + i, role: 'assistant', ts: start + i * 60 + 10, content: '메모를 펼쳤습니다.' },
+        ]).flat(),
+      })
+    }
     case '/api/v1/keepers/dawn/chat/history/page': {
       const now = Math.floor(Date.now() / 1000)
       return json({
         has_more: false, next_cursor: null,
         messages: [
+          { id: 'lost', role: 'request_failure', ts: now - 235, content: '연결이 끊겨 응답을 받지 못했습니다.' },
           { id: 'question', role: 'user', ts: now - 180, speaker_authority: 'owner', content: '오늘 첫 일정이 뭐야?' },
+          { id: 'read', role: 'tool', ts: now - 150, tool_call_name: 'calendar', content: '{"day":"today"}' },
           { id: 'answer', role: 'assistant', ts: now - 120, content: '아침에 어제 남긴 메모를 모아요. 이어서 오늘 할 일을 정리해요.' },
         ],
       })
     }
+    case '/api/v1/keepers/mist/chat/operations':
     case '/api/v1/keepers/dawn/chat/operations':
       return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+    case '/api/v1/auth/keepers/conversation': {
+      if (request.method !== 'GET' || url.searchParams.get('keeper_id') !== 'dawn') break
+      const now = Date.now()
+      return json({
+        keeper_id: 'dawn', current_conversation_id: 'diary', conversation_id: 'diary',
+        conversations: [{ conversation_id: 'diary', provider_account_id: 'preview', started_at_ms: now - 90_000 }],
+        turns: [
+          { message: '어제 어디까지 썼지?', asked_at_ms: now - 65_000, outcome: 'answered',
+            text: '달이 지기 전까지 썼어요.', model: 'example', answered_at_ms: now - 60_000 },
+          { message: '다음 장을 펴 줘.', asked_at_ms: now - 35_000, outcome: 'failed',
+            failure: 'no_answer', failed_at_ms: now - 30_000, model_may_have_read: true },
+        ],
+      })
+    }
     case '/api/v1/config/schema':
       return json({
         schema_version: 1, instance_id: instance, generated_at_unix: Date.now() / 1000,
@@ -190,7 +231,11 @@ async function answer(request, response, missing) {
       // The complete route tour outlives the observer's first idle period.
       const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
       const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
-      response.once('close', () => clearInterval(timer))
+      if (path === '/api/v1/auth/events') observers.add(response)
+      response.once('close', () => {
+        clearInterval(timer)
+        observers.delete(response)
+      })
       return
     }
   }
@@ -205,8 +250,10 @@ async function answer(request, response, missing) {
 
 export async function themeFixtures() {
   const missing = new Set()
+  const observers = new Set()
+  const held = new Map()
   const server = createServer((req, res) => {
-    answer(req, res, missing).catch(error => {
+    answer(req, res, missing, observers, held).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -216,6 +263,18 @@ export async function themeFixtures() {
   await once(server, 'listening')
   return {
     missing,
+    hold(path) {
+      const { promise, resolve } = Promise.withResolvers()
+      held.set(path, promise)
+      return () => {
+        held.delete(path)
+        resolve()
+      }
+    },
+    notify(data) {
+      if (!observers.size) throw new Error('No dashboard observer connected')
+      for (const stream of observers) stream.write(`data: ${JSON.stringify(data)}\n\n`)
+    },
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {
       server.close()

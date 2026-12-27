@@ -126,14 +126,31 @@ let endpoints ~base_path ~observe =
        (List.map (fun (declaration : Keeper_sandbox_ssh.configured_endpoint) ->
           declaration, observe declaration.endpoint))
 
-let guest_presence inventory backend ~guest_name =
+type firecracker_observation =
+  { guest_name : string
+  ; network_mode : Keeper_types_profile_sandbox.network_mode
+  ; presence : guest_presence
+  ; socket : agent_socket
+  ; size : guest_size
+  }
+
+let read_firecracker_inventory ~base_path ~timeout_sec =
+  Keeper_firecracker_guest.list ~base_path ~timeout_sec
+  |> Result.map (List.map (fun (guest : Keeper_firecracker_guest.t) ->
+    let presence = match guest.state with
+      | Running -> Gp_running | Stopped -> Gp_stopped in
+    guest.keeper_name,
+    { guest_name = guest.name; network_mode = guest.network_mode; presence
+    ; socket = socket_status_of_path ~host_socket:guest.host_socket
+    ; size = { gs_cpus = Some guest.cpus
+             ; gs_memory_mib = Some (guest.memory_bytes / (1024 * 1024)) } }))
+
+let apple_presence inventory ~guest_name =
   let module I = Keeper_microvm_guest_inventory in
-  match inventory, backend with
-  | None, _ -> Gp_probe_pending
-  | Some (Error _), _
-  | Some (Ok _), (None | Some (Keeper_microvm_backend.Microsandbox | Nerdctl_kata)) ->
-      Gp_unavailable
-  | Some (Ok inventory), Some Keeper_microvm_backend.Apple_container ->
+  match inventory with
+  | None -> Gp_probe_pending
+  | Some (Error _) -> Gp_unavailable
+  | Some (Ok inventory) ->
       match I.presence ~guest_name inventory with
       | Error _ -> Gp_unavailable
       | Ok I.Absent -> Gp_absent
@@ -157,7 +174,7 @@ let read_profile snapshot keeper_name =
     | Some reason -> Error reason
     | None -> Ok (profile, defaults)
 
-let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc_report = `Null) () =
+let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?tool_series ?(volume_gc_report = `Null) () =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names =
     (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
@@ -178,9 +195,21 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
   let usage = Sandbox_tool_metrics.source tool_series in
   let fleet_tool_metrics = Sandbox_tool_metrics.fleet usage in
   let metrics_for_keeper = Sandbox_tool_metrics.keeper usage in
-  (match apple_inventory with
-   | Some (Error detail) -> add_unobserved "apple_container" detail
-   | Some (Ok _) | None -> ());
+  (* Only a declared backend is observed. One build consumes each callback
+     once in this fiber, including failures shared by several Keepers. *)
+  let observe backend probe = lazy (
+    let result = Option.map (fun read ->
+      match read () with
+      | observation -> observation
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception (Eio.Io _ | Unix.Unix_error _ | Sys_error _) ->
+        Error "guest inventory read failed") probe in
+    (match result with
+     | Some (Error detail) -> add_unobserved (Keeper_microvm_backend.to_string backend) detail
+     | Some (Ok _) | None -> ());
+    result) in
+  let apple = observe Keeper_microvm_backend.Apple_container apple_inventory in
+  let firecracker = observe Keeper_microvm_backend.Firecracker firecracker_inventory in
   let microvm_guests = ref [] in
   let microvm_running = ref 0 in
   let docker_keepers = ref [] in
@@ -212,28 +241,6 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                      { keeper_name; network_mode = net_mode; base_path })
                 |> Keeper_sandbox_container_name.to_string
               in
-              let host_socket =
-                Keeper_microvm_agent_socket.host_path ~base_path
-                  ~guest_name:mg_guest_name
-              in
-              let mg_presence = guest_presence apple_inventory backend ~guest_name:mg_guest_name in
-              if mg_presence = Gp_running then incr microvm_running;
-              let mg_agent_socket = socket_status_of_path ~host_socket in
-              (match mg_agent_socket with
-               | Sock_present _ -> incr microvm_socket_present
-               | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> ());
-              let mg_volume =
-                let name =
-                  match backend with
-                  | Some Keeper_microvm_backend.Apple_container ->
-                    Keeper_volume_filesystem_watch.selected_work_volume ~base_path ~keeper_name
-                  | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)
-                  | None -> Keeper_sandbox_microvm.work_volume_name ~keeper_name
-                in
-                match name with
-                | Ok vname -> Vol_declared vname
-                | Error msg -> Vol_invalid msg
-              in
               let mg_guest_size =
                 { gs_cpus =
                     Option.map Keeper_microvm_guest_size.cpus_count
@@ -243,15 +250,60 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                       defaults.microvm_memory
                 }
               in
+              (* A failed network or image change can leave the previous VM
+                 running. Show that Keeper's observed machine, even if its
+                 name differs from the currently requested one. *)
+              let requested presence socket =
+                { guest_name=mg_guest_name; network_mode=net_mode; presence; socket; size=mg_guest_size } in
+              let observed =
+                match backend with
+                | Some Keeper_microvm_backend.Firecracker ->
+                  (match Lazy.force firecracker with
+                   | None -> requested Gp_probe_pending Sock_unreadable
+                   | Some (Error _) -> requested Gp_unavailable Sock_unreadable
+                   | Some (Ok entries) ->
+                     (match List.assoc_opt keeper_name entries with
+                      | Some reading -> reading
+                      | None -> requested Gp_absent Sock_unreadable))
+                | Some Keeper_microvm_backend.Apple_container ->
+                  let host_socket = Keeper_microvm_agent_socket.host_path ~base_path
+                      ~guest_name:mg_guest_name in
+                  requested (apple_presence (Lazy.force apple) ~guest_name:mg_guest_name)
+                    (socket_status_of_path ~host_socket)
+                | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)
+                | None ->
+                  requested (if Option.is_some apple_inventory || Option.is_some firecracker_inventory
+                             then Gp_unavailable else Gp_probe_pending) Sock_unreadable
+              in
+              let mg_presence = observed.presence and mg_agent_socket = observed.socket in
+              if mg_presence = Gp_running then incr microvm_running;
+              (match mg_agent_socket with
+               | Sock_present _ -> incr microvm_socket_present
+               | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> ());
+              let mg_volume =
+                let name =
+                  match backend with
+                  | Some Keeper_microvm_backend.Apple_container ->
+                    Keeper_volume_filesystem_watch.selected_work_volume ~base_path ~keeper_name
+                  | Some Keeper_microvm_backend.Firecracker ->
+                    Ok (Filename.concat (Keeper_sandbox_runtime.base_path_hash base_path)
+                          (Playground_paths.sanitize_keeper_name keeper_name ^ ".ext4"))
+                  | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)
+                  | None -> Keeper_sandbox_microvm.work_volume_name ~keeper_name
+                in
+                match name with
+                | Ok vname -> Vol_declared vname
+                | Error msg -> Vol_invalid msg
+              in
               microvm_guests :=
                 { mg_keeper = keeper_name
                 ; mg_backend
-                ; mg_guest_name
+                ; mg_guest_name = observed.guest_name
                 ; mg_presence
                 ; mg_agent_socket
                 ; mg_shim_parity = shim_parity
-                ; mg_network_mode = net_mode
-                ; mg_guest_size
+                ; mg_network_mode = observed.network_mode
+                ; mg_guest_size = observed.size
                 ; mg_volume
                 ; mg_tool_metrics_24h = metrics_for_keeper keeper_name
                 }

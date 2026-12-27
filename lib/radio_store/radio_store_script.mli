@@ -144,6 +144,13 @@ val tell_the_author :
   Radio_store_database.writing -> kept -> queued:bool -> at:float -> (unit, string) result
 (** It is in the queue, or it is to be written anew. *)
 
+val for_delivery :
+  Radio_store_database.t -> installation:string -> Radio_store_signal.kept -> (kept option, string) result
+(** The current script for the last pending invitation or answer, on
+    its original line. Match the editor's recorded event even after a
+    second invitation for the same revision. Check in the reservation
+    transaction. The caller still checks programme and audio clearance. *)
+
 val brought_to_the_editor : Radio_store_database.t -> event:string -> (kept option, string) result
 (** The script whose last version this event brought. *)
 

@@ -38,9 +38,7 @@ let sources ~with_apple =
   let more sources = if with_apple then sources else [] in
   [ "default-src", [ own ];
     "script-src",
-    [ own; "https://www.youtube.com"; "https://s.ytimg.com"; "https://w.soundcloud.com/player/api.js";
-      "https://open.spotify.com/embed/iframe-api/v1"; "https://open.spotifycdn.com";
-      "https://embed-cdn.spotifycdn.com" ]
+    [ own; "https://www.youtube.com"; "https://s.ytimg.com"; "https://w.soundcloud.com/player/api.js" ]
     @ more [ "https://js-cdn.music.apple.com" ];
     "frame-src",
     [ "https://www.youtube.com"; "https://www.youtube-nocookie.com"; "https://open.spotify.com";

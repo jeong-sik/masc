@@ -14,7 +14,7 @@ val recreate_apple_build_volume :
   timeout_sec:float -> ([> `Already_present | `Created ], string) result
 
 val build_scan_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   keeper_work_root:string -> uid:int -> gid:int -> string list
 
@@ -23,7 +23,7 @@ val build_link_warning : build_link_plan -> string option
 val build_argv_values_budget_bytes : int
 
 val build_link_apply_requests_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   keeper_work_root:string ->
   uid:int -> gid:int -> actions:(string * string) list -> string list list
@@ -31,13 +31,13 @@ val build_link_apply_requests_for :
 val build_target_mkdir_requests : container_name:string -> targets:string list -> string list list
 
 val work_volume_search_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> string list option
+  Keeper_microvm_backend.container -> container_name:string -> string list option
 
 val keeper_work_root_mkdir_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> keeper_name:string -> string list
+  Keeper_microvm_backend.container -> container_name:string -> keeper_name:string -> string list
 
 val work_volume_mounted_probe_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> string list
+  Keeper_microvm_backend.container -> container_name:string -> string list
 
 type work_volume_mount_probe =
   | Work_volume_mounted
@@ -53,6 +53,6 @@ val work_volume_mount_probe_of_result :
   stdout:string -> stderr:string -> work_volume_mount_probe
 
 val keeper_work_root_write_probe_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   uid:int -> gid:int -> keeper_name:string -> string list

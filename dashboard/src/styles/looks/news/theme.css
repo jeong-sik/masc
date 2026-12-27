@@ -1,0 +1,121 @@
+/* A salmon broadsheet. The black key plate holds the type in register.
+   The other inks peek out at the edges of the masthead and the rules. */
+:root[data-dashboard-look="news"] {
+  --bg-0: oklch(0.933 0.037 46);
+  --bg-1: oklch(0.974 0.022 58);
+  --bg-2: oklch(0.947 0.033 50);
+  --bg-3: oklch(0.915 0.040 46);
+  --bg-4: oklch(0.889 0.043 41);
+  --line-1: oklch(0.754 0.036 27);
+  --line-2: oklch(0.619 0.036 18);
+  --line-3: oklch(0.486 0.031 11);
+  --fg-1: oklch(0.220 0.027 320);
+  --fg-2: oklch(0.299 0.028 354);
+  --fg-3: oklch(0.364 0.032 15);
+  --fg-4: oklch(0.422 0.027 21);
+  --cta-bg: oklch(0.475 0.170 21);
+  --cta-bg-hover: oklch(0.400 0.144 19);
+  --cta-fg: oklch(0.988 0.012 66);
+  --ok: oklch(0.438 0.095 163);
+  --ok-fg: oklch(0.355 0.075 161);
+  --warn: oklch(0.442 0.109 57);
+  --warn-fg: oklch(0.373 0.095 54);
+  --err: oklch(0.434 0.162 11);
+  --err-fg: oklch(0.369 0.137 12);
+  --info: oklch(0.428 0.165 264);
+  --info-fg: oklch(0.355 0.132 264);
+  --stalled: oklch(0.435 0.150 325);
+  --stalled-fg: oklch(0.356 0.126 321);
+  --idle: oklch(0.426 0.022 27);
+  --idle-fg: oklch(0.351 0.023 32);
+
+  --radius-xs: 0px;
+  --radius-sm: 1px;
+  --radius-md: var(--radius-sm);
+  --radius-lg: var(--r-0);
+  --radius-xl: var(--r-1);
+  --card-radius: var(--radius-sm);
+  --card-border: var(--line-2);
+  --field-radius: var(--radius-sm);
+  --field-border: var(--line-2);
+  --button-radius: var(--radius-sm);
+  --button-ghost-border: var(--line-2);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 60%, transparent);
+
+  --look-heading: 'Dashboard Hahmlet', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+  --look-paper:
+    repeating-linear-gradient(87deg, transparent 0 6px, oklch(0.348 0.078 352 / 0.02) 6px 7px),
+    repeating-linear-gradient(177deg, transparent 0 4px, oklch(1 0 0 / 0.09) 4px 5px),
+    linear-gradient(90deg, oklch(0.519 0.126 24 / 0.09), transparent 38%,
+      oklch(1 0 0 / 0.21) 49.6%, oklch(0.428 0.062 352 / 0.045) 50.2%, transparent 53%);
+  --look-panel:
+    linear-gradient(109deg, oklch(1 0 0 / 0.17), transparent 43%, oklch(0.666 0.127 33 / 0.046)),
+    repeating-linear-gradient(8deg, transparent 0 5px, oklch(0.398 0.078 27 / 0.016) 5px 6px);
+  --look-rule: linear-gradient(90deg,
+    var(--cta-bg) 0 16%, var(--bg-1) 16% 16.3%, var(--fg-1) 16.3% 88%,
+    var(--bg-1) 88% 88.3%, var(--info) 88.3% 95%, var(--cta-bg) 95%);
+  --look-active: linear-gradient(96deg, var(--bg-4), var(--bg-2) 75%, var(--bg-1));
+  --look-shadow:
+    0 0 0 1px color-mix(in oklch, var(--fg-1) 65%, transparent),
+    2px 2px 0 var(--bg-1),
+    3px 3px 0 var(--fg-1);
+}
+
+:root[data-dashboard-look="news"][data-accent="brass"] {
+  --brass-1: var(--cta-bg);
+  --brass-2: var(--cta-bg-hover);
+  --brass-3: oklch(0.356 0.127 18);
+  --focus: var(--info);
+}
+
+:root[data-dashboard-look="news"] :is(.ap-brand-mark, .ap-brand-name) {
+  font-family: var(--look-heading);
+  font-size: var(--fs-20);
+  font-weight: 900;
+}
+
+:root[data-dashboard-look="news"] .ap-brand-mark {
+  color: var(--bg-1);
+  background: var(--fg-1);
+  border-radius: var(--radius-xs);
+  border-color: var(--fg-1);
+  box-shadow: 1px 0 var(--bg-1), 4px 0 var(--cta-bg);
+}
+
+:root[data-dashboard-look="news"] .ap-brand-name {
+  color: var(--cta-bg);
+  letter-spacing: -0.035em;
+  text-shadow: 0.65px 0.65px var(--bg-1), 1.25px 1.25px var(--fg-1);
+}
+
+:root[data-dashboard-look="news"] .ap-rail-brand {
+  box-shadow: inset 0 -2px var(--fg-1), inset 0 -4px var(--bg-1), inset 0 -5px var(--fg-1);
+}
+
+:root[data-dashboard-look="news"] :is(.ap-card-title, .ap-workspace-title) {
+  font-weight: 800;
+}
+
+:root[data-dashboard-look="news"] .ap-rail-item.is-active::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--sp-1);
+  inset-inline-start: var(--sp-0);
+  width: var(--sp-1);
+  background: linear-gradient(90deg, var(--cta-bg) 65%, var(--bg-1) 65% 78%, var(--fg-1) 78%);
+  pointer-events: none;
+}
+
+:root[data-dashboard-look="news"] :is(.ap-subtab, .ap-mobile-tab).is-active:not(:focus-visible) {
+  box-shadow: inset 0 -2px var(--cta-bg), inset 0 -3px var(--bg-1), inset 0 -4px var(--fg-1);
+}
+
+:root[data-dashboard-look="news"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--cta-fg), 2px 2px var(--fg-1);
+  background-image: radial-gradient(circle at center, oklch(0.22 0.027 320 / 0.14) 0.65px, transparent 0.85px);
+  background-size: 3px 3px;
+}
+
+:root[data-dashboard-look="news"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible):is(:active, [aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 1px var(--fg-1);
+}

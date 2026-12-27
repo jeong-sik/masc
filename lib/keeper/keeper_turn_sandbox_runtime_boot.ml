@@ -34,7 +34,7 @@ let rec forget_microvm_boot container_name =
 let forget_microvm_guest_state ~backend ~container_name =
   forget_microvm_work_root ~backend ~container_name;
   (match backend with
-   | Keeper_microvm_backend.Apple_container -> ()
+   | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Firecracker -> ()
    | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
      forget_microvm_boot container_name);
   Keeper_microvm_shim_readiness.forget ~backend ~guest_name:container_name
@@ -152,19 +152,10 @@ let microvm_replacement_reason_to_string reason =
     Printf.sprintf "policy proxy port %s -> %s" (port booted_port) (port bound_port)
 ;;
 
-(* The nameserver a guest is booted with: the one the workspace named, else the
-   host's. Only the default network hands one, on a backend that spells
-   [--dns]. [Network_none] has nothing to resolve on, [Network_policy] boots
-   with [--no-dns] so the egress proxy is the only resolver, and Microsandbox
-   spells its own [--dns-nameserver] and refuses the default network in
-   [network_args_for]: asking there would refuse boots that never use one, or
-   put an unrelated refusal in front of msb's own.
-
-   The start reads it once it has decided to boot, and before anything is
-   stopped or deleted for that boot. A refusal after the running guest was
-   deleted and its work volume trimmed would cost the keeper a guest for
-   nothing. A start that adopts never reads it, so a host that joins another
-   network does not refuse a guest that resolves. *)
+(* Inherited networking needs a guest resolver. The container CLIs take it
+   on the command line and Firecracker provisions resolv.conf on its boot
+   disk. Microsandbox refuses this network before using a resolver.
+   A bad resolver must never evict a running guest or block a closed guest. *)
 let microvm_boot_nameserver ~backend ~network_mode =
   match (network_mode : Keeper_types_profile_sandbox.network_mode) with
   | Keeper_types_profile_sandbox.Network_none
@@ -172,6 +163,7 @@ let microvm_boot_nameserver ~backend ~network_mode =
   | Keeper_types_profile_sandbox.Network_inherit ->
     (match (backend : Keeper_microvm_backend.t) with
      | Keeper_microvm_backend.Microsandbox -> Ok None
-     | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Nerdctl_kata ->
+     | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Nerdctl_kata
+     | Keeper_microvm_backend.Firecracker ->
        Result.map Option.some (Env_config_sandbox.Runtime.microvm_dns ()))
 ;;

@@ -20,9 +20,7 @@ element of the part, and a <tr> is a row of its table. A part takes only what it
 class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
-var(--title-size). A page without one is drawn too, but cannot be mixed with others. The foundation can
-come first, without a page: the answer shows in use what it decides, and a person can choose between two
-or three of them.
+var(--title-size). A page without one is drawn too, but cannot be mixed with others.
 
   foundation ferry-ticket "read in the rain, with one hand"
   screen = 360px..1200px
@@ -46,9 +44,6 @@ or three of them.
   The headings are colour type scale space shape motion.
 - `because` is for a reason that can be checked: words of the brief, or the thing a value was taken
   from. No reason is better than one made up.
-- What is there already need not be typed again: design_import reads a foundation off a page, CSS, design
-  tokens, a Tailwind theme or a DESIGN.md, and says what did not come along. Of a picture it tells the
-  colours to choose from.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
   line lead edges boxes nest screens radius shadows motion. Three to five are enough.
 - The words below are shared: designs that use them can wear each other's colours and letters. What went
@@ -71,18 +66,14 @@ for design_edit. After an edit read `also, not asked for` first: there an edit b
 a promise breaks, change the page, not the promise.
 
 THEN
-- Look once from far, with design_look and far: is the thing seen first the one you decided on? Then look
-  at what a drawing at rest does not show, where the page has it: state for what is pressed or typed
-  into, stress for longer texts and empty lists, moments for what moves. cases puts several states and
-  stresses in one picture, beside the drawing at rest.
+- Look at the picture once: is the thing seen first the one you decided on?
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts. They say who chose it, or that nobody did. A sheet of a fixed size is
-  in it as PNG and PDF for print, too; print says for which paper, and what is cut off around it.
+  components, pictures and fonts. They say who chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

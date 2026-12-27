@@ -1,0 +1,57 @@
+/* Display faces are shared. The browser fetches only the faces needed by the selected artwork. */
+
+@font-face {
+  font-family: 'Dashboard Hahmlet';
+  src: url('../../assets/fonts/hahmlet.woff2') format('woff2');
+  font-weight: 500 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Grenze';
+  src: url('../../assets/fonts/grenze.woff2') format('woff2');
+  font-weight: 500 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Germania';
+  src: url('../../assets/fonts/germ.woff2') format('woff2');
+  font-display: swap;
+  font-weight: 400 900;
+}
+
+@font-face {
+  font-family: 'Dashboard Bagel';
+  src: url('../../assets/fonts/bagel.woff2') format('woff2');
+  font-display: swap;
+  font-weight: 400 900;
+}
+
+@font-face {
+  font-family: 'Dashboard Barlow';
+  src: url('../../assets/fonts/barlow-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Gothic';
+  src: url('../../assets/fonts/gothic-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Martian';
+  src: url('../../assets/fonts/martian.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Yeonsung';
+  src: url('../../assets/fonts/yeonsung.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}

@@ -1,7 +1,6 @@
 /** What the design studio's worker answers on its operator's port. An answer that does not fit is not drawn. */
 
 import { Schema, type WireSchema } from '../../lib/wire-schema'
-import { CHECKS, type Check } from './design-flaws'
 
 export const FACETS = ['colour', 'type', 'scale', 'space', 'shape', 'motion'] as const
 export type Facet = (typeof FACETS)[number]
@@ -23,34 +22,6 @@ export interface DraftPromise {
   readonly say: string
 }
 
-/** Where something lies on the page of a frame, in whole CSS pixels. */
-export interface Spot {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
-/** A promise that every page is held to, and that this draft breaks. */
-export interface Flaw {
-  readonly check: Check
-  /** Its places by frame. What is wrong with a page as a whole has none. */
-  readonly at: Readonly<Record<string, readonly Spot[]>>
-}
-
-/** The places of changes in one frame: on the draft before, and on the one that was made from it. */
-export interface Moved {
-  readonly was: readonly Spot[]
-  readonly is: readonly Spot[]
-}
-
-/** Where a draft looks otherwise than the one that it was made from, by frame. What only lies elsewhere now is not here. */
-export interface Since {
-  /** What the Keeper changed, and what followed from that. */
-  readonly changed: Readonly<Record<string, Moved>>
-  readonly unasked: Readonly<Record<string, Moved>>
-}
-
 export interface Draft {
   readonly n: number
   readonly from: number | null
@@ -65,9 +36,7 @@ export interface Draft {
   readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
   readonly why?: string
   readonly shots: readonly Shot[]
-  /** How many things there are to mend. Those that lie on the page are among the `flaws`. */
   readonly faults: number
-  readonly flaws: readonly Flaw[]
   readonly report: readonly string[]
   readonly promises: readonly DraftPromise[]
 }
@@ -185,18 +154,6 @@ const ShotShape: WireSchema<Shot> = Schema.Struct({
   frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha,
 })
 
-const SpotShape: WireSchema<Spot> = Schema.Struct({ x: Schema.Int, y: Schema.Int, width: FromOne, height: FromOne })
-
-const FlawShape: WireSchema<Flaw> = Schema.Struct({
-  check: Schema.Literal(...CHECKS),
-  at: Schema.Record({ key: Schema.NonEmptyString, value: Schema.NonEmptyArray(SpotShape) }),
-})
-
-const MovedShape: WireSchema<Since['changed']> = Schema.Record({
-  key: Schema.NonEmptyString, value: Schema.Struct({ was: Schema.Array(SpotShape), is: Schema.Array(SpotShape) }),
-})
-const SinceShape: WireSchema<Since> = Schema.Struct({ changed: MovedShape, unasked: MovedShape })
-
 const DraftShape: WireSchema<Draft> = Schema.Struct({
   n: FromOne,
   from: Schema.NullOr(FromOne),
@@ -209,7 +166,6 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   why: Schema.optional(Schema.String),
   shots: Schema.Array(ShotShape),
   faults: Schema.NonNegativeInt,
-  flaws: Schema.Array(FlawShape),
   report: Schema.Array(Schema.String),
   promises: Schema.Array(Schema.Struct({
     text: Schema.String, verdict: Schema.Literal('kept', 'broken', 'not_measured', 'not_comparable'), say: Schema.String,
@@ -283,7 +239,6 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
-  readonly since: Since
   readonly picture: Piece
   readonly pin: Pin
   readonly unpin: null
@@ -293,7 +248,6 @@ export interface Results {
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
-  since: Schema.decodeUnknownSync(SinceShape),
   picture: Schema.decodeUnknownSync(PieceShape),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,

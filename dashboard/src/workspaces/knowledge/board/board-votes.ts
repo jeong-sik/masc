@@ -4,7 +4,7 @@ import { graphql, useFragment, useMutation } from 'react-relay'
 import type { BoardVotesCastMutation, BoardVoteDirection } from '../../../__generated__/BoardVotesCastMutation.graphql'
 import type { BoardVotes_entry$key } from '../../../__generated__/BoardVotes_entry.graphql'
 import { html } from '../../../lib/html'
-import { tellError, tellRefusal } from './board-entry-write'
+import { useBoardWriteFeedback } from './board-entry-write'
 
 const votesFragment = graphql`
   fragment BoardVotes_entry on BoardEntry {
@@ -35,6 +35,7 @@ export function BoardVotes(props: {
 }) {
   const { id, votes, currentVote } = useFragment(votesFragment, props.entry)
   const [commit, voting] = useMutation<BoardVotesCastMutation>(castMutation)
+  const { tellError, tellRefusal } = useBoardWriteFeedback()
   if (!props.canVote) return html`<span className="tnum">▲ ${votes}</span>`
   if (currentVote === null) {
     return html`<span className="tnum">▲ ${votes}</span> <span className="dtable-absent">내 투표를 읽지 못했습니다.</span>`

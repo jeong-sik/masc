@@ -11,6 +11,7 @@ import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
 import type { ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
+import { BoardCommentId } from './board-entry-write'
 import { BoardReactions } from './board-reactions'
 import { BoardVotes } from './board-votes'
 
@@ -38,7 +39,7 @@ const commentFragment = graphql`
 export function BoardComment(props: {
   readonly comment: BoardComment_comment$key
   readonly canWrite: boolean
-  readonly write: WriteComment
+  readonly write: WriteComment | null
   /** The reader came for this comment, so it comes into view. */
   readonly here: boolean
   readonly onReply: (target: ReplyTarget) => void
@@ -50,7 +51,7 @@ export function BoardComment(props: {
   useEffect(() => {
     if (here) card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
   }, [here])
-  return html`
+  return html`<${BoardCommentId.Provider} value=${commentId}>
     <div
       ref=${card}
       className=${comment.parent === null ? 'kn-comment' : 'kn-comment kn-comment--nested'}
@@ -64,7 +65,7 @@ export function BoardComment(props: {
         </div>
         <div className="kn-actions">
           <${BoardVotes} entry=${comment} canVote=${canWrite} compact />
-          ${canWrite && html`
+          ${write && html`
             <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => props.onReply({ id, commentId })}>답글</button>
           `}
         </div>
@@ -73,9 +74,9 @@ export function BoardComment(props: {
       <${AttachmentNodes}
         attachments=${comment.attachments}
         compact
-        publish=${canWrite ? (file: string, caption: string) => write({ content: caption, parentId: id, attachmentIds: [file] }) : undefined}
+        publish=${write ? (file: string, caption: string) => write({ content: caption, parentId: id, attachmentIds: [file] }) : undefined}
       />
       <${BoardReactions} entry=${comment} canReact=${canWrite} />
     </div>
-  `
+  <//>`
 }

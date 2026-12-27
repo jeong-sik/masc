@@ -22,8 +22,9 @@ val post :
   base_path:string -> keeper_name:string -> Keeper_surface_post.delivery_target -> look
 
 val slack : keeper_name:string -> channel_id:string -> look
-(** Asks Slack with the Keeper's own app. If Slack does not answer, or the app may
-    not read the conversation, the judge is told nothing and the log says why. *)
+(** Asks Slack with the Keeper's own app. If Slack does not answer, the app may
+    not read the conversation, or the app or workspace changes during the
+    lookup, the judge is told nothing and the log says why. *)
 
 val discord : base_path:string -> channel_id:string -> look
 (** The names that the host saw. Discord is not asked. *)
@@ -75,3 +76,11 @@ val slack_conversation :
 val to_yojson : t -> Yojson.Safe.t
 (** What [judge.destination] explains to the judge. A fact that is not known has
     no field. *)
+
+module For_testing : sig
+  val slack :
+    environment:(unit -> Runtime_account_access.keeper_access_environment) ->
+    read:(token:string -> channel_id:string ->
+      (Slack_rest_client.conversation_audience, Slack_rest_client.error) result) ->
+    keeper_name:string -> channel_id:string -> look
+end

@@ -138,25 +138,17 @@ let two_that_are_compared_have_one_maker ~sw folder =
     | Ok made -> made
     | Error trouble -> Alcotest.fail (said (Error trouble)) in
   let pair run ~before ~after there =
-    match Drawings.pair run.drawings ~before ~after there ~until:(lazy for_ever) with
+    match Drawings.pair run.drawings ~engine:run.played.engine ~before ~after there ~until:(lazy for_ever) with
     | Ok (first, second) -> said (Ok first) ^ ", " ^ said (Ok second)
-    | Error trouble -> said (Error trouble) in
-  (* Each engine here draws one page, whatever it is asked for. *)
-  let there_are run ~before ~after = match Drawings.both run.drawings ~before ~after with
-    | Ok None -> "none"
-    | Ok (Some (first, second)) -> if String.equal first.page second.page then "two by one engine" else "two by two"
-    | Error trouble -> said (Error trouble) in
-  let old = start ~sw folder (draws ~page:"빵") in
+    | Error (_, trouble) -> said (Error trouble) in
+  let old = start ~sw folder draws in
   let before = draft old "<h1>빵</h1>" and after = draft old ~n:2 "<h1>느린 빵</h1>" in
   ignore (made old before : Drawings.made);
-  let run = start ~sw ~browser:"Chromium/2" folder (draws ~page:"느린 빵") in
+  let run = start ~sw ~browser:"Chromium/2" folder draws in
   let there = made run after in
-  check "whoever does not wait has nothing to compare" "none" (there_are run ~before ~after);
   check "the first one is drawn again" "drawn by Chromium/2, drawn by Chromium/2" (pair run ~before ~after there);
-  check "then both are there" "two by one engine" (there_are run ~before ~after);
   let third = draft old ~n:3 "<h1>빵집</h1>" in
   let there = made old third in
-  check "also when another one has drawn the first one since" "two by one engine" (there_are run ~before ~after:third);
   let newest = start ~sw ~browser:"Chromium/3" folder draws in
   check "neither can be made as it was" "drawn by Chromium/3, drawn by Chromium/3"
     (pair newest ~before:after ~after:third there)
@@ -189,7 +181,7 @@ let every_reading_counts ~sw:_ folder =
   check "there is nothing of it" "not measured" (judged []);
   let nothing = reading (5, 0) "five of nothing" in
   check "a number that says nothing" "not comparable" (judged [ nothing ]);
-  let of_every_design = at_most ~check:"uneven" "the spaces are even" (4, 1) [ nothing; large ] in
+  let of_every_design = at_most ~sort:"house" "the spaces are even" (4, 1) [ nothing; large ] in
   let report = Report.of_drawing Report.Short (drawn_with folder [ of_every_design ]) in
   Alcotest.(check bool) "and what lies beside it is not lost" true
     (List.exists (String_util.string_contains_substring ~needle:"; five") report)
@@ -198,30 +190,29 @@ let what_an_edit_broke_is_all_told ~sw:_ folder =
   let promise n readings = at_most (Printf.sprintf "promise %d" n) (4, 1) readings in
   let kept = [ reading (3, 1) "three" ] and broken = [ reading (5, 1) "five" ] in
   let all = List.init 40 Fun.id in
-  let overlaps places = at_most ~check:"overlap" "words do not lie on other words" (1, 100)
+  let overlaps places = at_most ~sort:"house" "words do not lie on other words" (1, 100)
       (List.map (reading (2, 100)) places) in
   let before = drawn_with folder (promise 0 broken :: overlaps [ "e2 on e1"; "e4 on e3" ]
                                   :: List.map (fun n -> promise n kept) (List.init 20 succ)) in
   let after = drawn_with folder (overlaps [ "e4 on e3"; "e9 on e8" ] :: List.map (fun n -> promise n broken) all) in
-  let changed key because line = { Protocol.key; because; line; was = []; is = [] } in
   let difference = { Protocol.changed = [
-      changed "title.size" [] "title.size"; changed "e2 place" [ "title.size" ] "e2";
-      changed "e9 colour" [ "e8" ] "e9" ]; same = [] } in
+      { key = "title.size"; because = []; line = "title.size" };
+      { key = "e2 place"; because = [ "title.size" ]; line = "e2" };
+      { key = "e9 colour"; because = [ "e8" ]; line = "e9" } ]; same = [] } in
   let since = Judge.since ~before ~after ~edited:[ "title.size" ] difference in
   texts "broken as it was" [ "words do not lie on other words"; "promise 0" ] (names (List.map fst since.still));
   check "with the place that is new in front" "broken by e9 on e8 e4 on e3" (verdict (fst (List.hd since.still)));
   Alcotest.(check int) "kept before, or not promised before" 39 (List.length since.newly);
-  let lines = List.map (fun (changed : Protocol.changed) -> changed.line) in
-  texts "asked for" [ "title.size" ] (lines since.asked);
-  texts "came of it" [ "e2" ] (lines since.followed);
-  texts "nobody asked for it" [ "e9" ] (lines since.unasked);
+  texts "asked for" [ "title.size" ] since.asked;
+  texts "came of it" [ "e2" ] since.followed;
+  texts "nobody asked for it" [ "e9" ] since.unasked;
   let report = Report.since Report.Short ~parent:"slow-bread/1" since after in
   let is_told n = List.exists (String_util.string_contains_substring ~needle:(Printf.sprintf "promise %d:" n)) report in
   Alcotest.(check (list int)) "the short report has every one" [] (List.filter (fun n -> not (is_told n)) all)
 
 let what_an_edit_mended_is_told ~sw:_ folder =
   let promises = [ at_most "sizes <= 4" (4, 1); at_most "area(accent) <= 4%" (4, 100);
-                   at_most ~check:"uneven" "the spaces are even" (2, 1) ] in
+                   at_most ~sort:"house" "the spaces are even" (2, 1) ] in
   let drawn readings = drawn_with folder (List.map2 ( @@ ) promises readings) in
   let before = drawn (List.map (fun _ -> [ reading (5, 1) "five" ]) promises) in
   let after = drawn [ [ reading (3, 1) "three" ]; []; [] ] in

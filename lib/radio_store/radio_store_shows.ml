@@ -27,14 +27,17 @@ let at db station channel ~current ~start =
     Some { slot; host; programme }
   | (Some _ | None), _ -> Ok None
 
-let desk (station : Config.t) ~outputs show =
-  match show.programme.sh_about.music_editor with
+let editor_line (station : Config.t) ~outputs = function
   | None -> Ok None
   | Some editor ->
     let+ binding = Radio_station.Text.port "desk" editor in
     if Laws.editor_line (List.mem editor station.newsroom) (List.mem binding outputs)
-    then Some { Commissions.slot = show.slot; editor; binding }
+    then Some (editor, binding)
     else None
+
+let desk station ~outputs show =
+  let+ line = editor_line station ~outputs show.programme.sh_about.music_editor in
+  Option.map (fun (editor, binding) -> { Commissions.slot = show.slot; editor; binding }) line
 
 let coming db (station : Config.t) (channel : Config.channel) ~now =
   let* seen =

@@ -411,22 +411,9 @@ let test_sandbox_log_target_uses_effective_meta () =
     Alcotest.fail "durable meta placeholder selected Docker for a microvm Keeper"
   | Ok (Sandbox_control.No_local_stream reason, _) ->
     Alcotest.failf "microvm Keeper reported no local stream: %s" reason
-  (* The TOML declares microsandbox, so only microsandbox passes. Accepting
-     any non-Apple runtime would pass on a resolver that returned the wrong
-     one, which is the same class of defect as returning Apple's. *)
-  | Ok
-      ( Sandbox_control.Local_backend
-          (Sandbox_control.Micro_vm_logs
-             (( Masc.Keeper_microvm_backend.Apple_container
-              | Masc.Keeper_microvm_backend.Nerdctl_kata ) as resolved))
-      , _ ) ->
-    Alcotest.failf
-      "a Keeper declaring microsandbox read its logs through %s"
-      (Masc.Keeper_microvm_backend.to_string resolved)
-  | Ok
-      ( Sandbox_control.Local_backend
-          (Sandbox_control.Micro_vm_logs Masc.Keeper_microvm_backend.Microsandbox)
-      , effective_name ) ->
+  | Ok (Sandbox_control.Local_backend (Sandbox_control.Micro_vm_logs resolved), effective_name) ->
+    Alcotest.(check bool) "log reader uses the declared runtime" true
+      (resolved = Masc.Keeper_microvm_backend.Microsandbox);
     Alcotest.(check string) "effective keeper name" name effective_name
 
 (* The volume sweep starts from the

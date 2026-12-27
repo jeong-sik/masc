@@ -277,11 +277,11 @@ type registered_owner =
 val registered_owner
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
-  -> app_workspace:string
+  -> bot:Slack_app.bot_identity
   -> (registered_owner option, Authz_zone.uncertain) result
 (** The person this Keeper's app is registered to. [None] when nobody is, when
-    their account may not act now, or when the app or the account is of another
-    workspace than [app_workspace]. *)
+    their account may not act now, or when the registration or the current
+    installation differs from the app and workspace of [bot]. *)
 
 (** Whose the route of an observed channel message is, that the Keeper answers
     with: the registered owner's, for their own post and for one that called

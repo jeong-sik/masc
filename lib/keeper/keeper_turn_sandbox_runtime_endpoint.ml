@@ -88,13 +88,13 @@ let apple_endpoint_of_snapshot_owned ~fs ~scope
       |> Result.map_error Keeper_microvm_shim_readiness.error_message in
     let identity_environment = Keeper_microvm_github_identity.environment snapshot ~container_config_dir in
     let* endpoint = build_microvm_endpoint ~config ~meta ~uid ~gid
-        ~container_name ~identity_environment in
+        ~container_name ~identity_environment () in
     Ok (endpoint, Keeper_microvm_github_identity.revision snapshot)
 ;;
 
 (* Endpoint admission reads the host-side identity snapshot and verifies the shared shim.
    It never starts a guest or prepares build output on behalf of attached reads. *)
-let microvm_remote_endpoint_of_running_fields
+let microvm_remote_endpoint_of_running_fields ~turn
       ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode
       ~uid ~gid ~container_name ~timeout_sec ~admission =
   let open Result.Syntax in
@@ -107,7 +107,7 @@ let microvm_remote_endpoint_of_running_fields
     let* () = verify_microvm_shim ~base_path:config.base_path
         ~backend ~guest_name:container_name
       |> Result.map_error Keeper_microvm_shim_readiness.error_message in
-    build_microvm_endpoint ~config ~meta ~uid ~gid ~container_name ~identity_environment in
+    build_microvm_endpoint ~config ~meta ~uid ~gid ~container_name ~identity_environment ~timeout_sec () in
   match backend with
   | Keeper_microvm_backend.Apple_container ->
     with_apple_lifecycle_scope ~keeper_name:meta.name
@@ -116,6 +116,10 @@ let microvm_remote_endpoint_of_running_fields
         apple_endpoint_of_snapshot_owned ~fs ~scope ~config ~meta ~network_mode
           ~uid ~gid ~container_name ~observation:(Apple_running_guest {timeout_sec; admission})
         |> Result.map fst)
+  | Keeper_microvm_backend.Firecracker ->
+    (* The launcher binding supplies the environment from the captured identity. *)
+    build_microvm_endpoint ~config ~meta ~uid ~gid ~container_name
+      ~identity_environment:[] ~timeout_sec ?turn ()
   | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
     build (Keeper_github_identity.microvm_git_credential_env
       ~config ~keeper_name:meta.name ~container_config_dir)
@@ -125,7 +129,7 @@ let microvm_remote_endpoint_of_running_with_timeout ?timeout_sec ?(admission = E
   let timeout_sec = match timeout_sec with
     | Some timeout_sec -> timeout_sec
     | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
-  microvm_remote_endpoint_of_running_fields
+  microvm_remote_endpoint_of_running_fields ~turn:(Some t)
     ~config:t.config
     ~meta:t.meta
     ~network_mode:t.network_mode
@@ -152,17 +156,18 @@ let microvm_remote_endpoint ?timeout_sec (t : t) =
           | Keeper_microvm_backend.Apple_container ->
             Result.is_ok (microvm_build_links_admission ~base_path:t.config.base_path
               ~backend ~keeper_name:t.meta.name ~container_name)
-          | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
+          | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox
+          | Keeper_microvm_backend.Firecracker ->
             microvm_work_root_ready ~base_path:t.config.base_path ~backend ~container_name in
         if prepared
         then Ok ()
-        else match backend with
-          | Keeper_microvm_backend.Apple_container ->
+        else match Keeper_microvm_backend.container backend with
+          | Some Keeper_microvm_backend.Apple_container | None ->
             start_microvm_container ?timeout_sec t
             |> Result.map (fun _ -> ())
             |> Result.map_error github_identity_preparation_error_message
-          | (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) as backend ->
-            match ensure_microvm_keeper_work_root ?timeout_sec t ~backend ~container_name with
+          | Some ((Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) as cli) ->
+            match ensure_microvm_keeper_work_root ?timeout_sec t ~backend:cli ~container_name with
             | Ok () ->
               mark_microvm_work_root_ready ~base_path:t.config.base_path ~backend ~container_name;
               Ok ()
@@ -183,8 +188,8 @@ let microvm_remote_endpoint ?timeout_sec (t : t) =
    root -- effects that belong to the keeper's own turn.
 
    Apple observes the running guest's scope before returning an endpoint. This
-   is not a fence against a replacement after the observation. Other backends
-   still rely on [container exec] and [microvm_guest_absence_reason]. *)
+   is not a fence against a replacement after the observation. Firecracker
+   binds to one live vsock generation. The exec-based backends still rely on [container exec] and [microvm_guest_absence_reason]. *)
 let microvm_attached_endpoint ?timeout_sec ~(config : Workspace.config) ~(meta : keeper_meta) () =
   let container_name =
     microvm_container_name
@@ -192,7 +197,7 @@ let microvm_attached_endpoint ?timeout_sec ~(config : Workspace.config) ~(meta :
       ~keeper_name:meta.name
       ~network_mode:meta.network_mode
   in
-  microvm_remote_endpoint_of_running_fields
+  microvm_remote_endpoint_of_running_fields ~turn:None
     ~config
     ~meta
     ~network_mode:meta.network_mode
@@ -209,7 +214,8 @@ let with_apple_endpoint_observation ~(config : Workspace.config) ~(meta : keeper
   let* () = microvm_profile_check meta in
   let* backend = microvm_backend_of_meta meta in
   match backend with
-  | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
+  | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox
+  | Keeper_microvm_backend.Firecracker ->
     Error "captured Apple authority requires the Apple microVM backend"
   | Keeper_microvm_backend.Apple_container ->
     let network_mode = meta.network_mode in
@@ -265,6 +271,13 @@ let microvm_guest_absence_reason ?timeout_sec ~(config : Workspace.config)
              Result.is_ok (check_apple_guest_scope ~base_path:config.base_path
                ~keeper_name:meta.name ~network_mode:meta.network_mode ~container_name reading)
            | Ok (Apple_running _) | Error _ -> false)
+        | Keeper_microvm_backend.Firecracker ->
+          let timeout_sec = Option.value timeout_sec
+              ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+          (match Keeper_firecracker_guest.inspect ~base_path:config.base_path ~keeper_name:meta.name
+                   ~timeout_sec ~name:container_name with
+           | Ok (Some {state=Stopped; _} | None) -> true
+           | Ok (Some {state=Running; _}) | Error _ -> false)
         | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
           (match probe_microvm_container_state ?timeout_sec ~backend container_name with
            | Ok (Keeper_sandbox_runtime.Docker_container_stopped
@@ -283,8 +296,10 @@ let microvm_guest_absence_reason ?timeout_sec ~(config : Workspace.config)
     (* Apple handoff uses this same owner. Never let an earlier failed read
        invalidate a newer handoff after the owner has been released. *)
     match backend, Fs_compat.execution_context () with
-    | Keeper_microvm_backend.Apple_container, Fs_compat.Non_eio -> None
-    | Keeper_microvm_backend.Apple_container, Fs_compat.Eio_fiber
+    | (Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Firecracker),
+      Fs_compat.Non_eio -> None
+    | (Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Firecracker),
+      Fs_compat.Eio_fiber
     | (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox),
       (Fs_compat.Eio_fiber | Fs_compat.Non_eio) ->
       with_microvm_lifecycle_lock ~keeper_name:meta.name ~operation:"absence_probe" observe

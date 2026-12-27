@@ -212,23 +212,26 @@ let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
-let open_board_comment_for_selected (m : Model.t) =
+let open_board_comment_for_selected ~now (m : Model.t) =
   match selected_board_post_for_crud m with
   | None -> (m, [])
   | Some p ->
-      if
-        Pane_focus.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_state.Thread_comments
-      then
-        match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
-        | Some tc ->
-            Nav_forms.open_inline_modal m
-              (Nav.Board_comment
-                 { post_id = p.id; parent_id = Some tc.comment.id })
-        | None -> (m, [])
-      else
-        Nav_forms.open_inline_modal m
-          (Nav.Board_comment { post_id = p.id; parent_id = None })
+      let post_id = p.id in
+      let open_form parent_id =
+        Nav_forms.open_inline_modal m (Nav.Board_comment { post_id; parent_id })
+      in
+      match Knowledge_board_store.comment_refusal ~post_id m.knowledge with
+      | Some reason ->
+          Update_board_mutation.recheck_closed_post ~now ~post_id
+            (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
+      | None ->
+          if Pane_focus.is_board_detail_active m
+             && m.knowledge.thread_view = Knowledge_state.Thread_comments
+          then
+            match Knowledge_board_store.selected_thread_comment ~post_id m.knowledge with
+            | Some tc -> open_form (Some tc.comment.id)
+            | None -> (m, [])
+          else open_form None
 
 let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
   let kind = Nav.Keeper_lifecycle_form { keeper } in

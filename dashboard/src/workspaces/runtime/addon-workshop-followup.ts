@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { signal } from '@preact/signals-react'
 import { apiGet, apiMutate, authSession, isEpochCurrent, sessionEpoch } from '../../core'
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
@@ -8,14 +8,16 @@ import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { followKind, sameAction, type Controls, type Operation } from './addon-workshop-contract'
 import { costNote, type WorkshopOffer } from './addon-workshop-model'
+import { currentAdmin } from './addon-operator'
+import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
 
 const actions = '/api/v1/lane-addons/actions'
 const labels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
 const impact = {
   show_plans: '이미 작성한 기획안의 선택 창을 다시 엽니다. 아직 제작하지 않습니다.',
-  revise: '기존 작업에서 새 판을 만듭니다. 이전 판의 공개 질문은 닫히고, 새 판이 검수를 통과하면 공개 여부를 다시 묻습니다.',
-  resume: '같은 작업에서 가능한 단계부터 이어갑니다. 남겨 둔 결과를 사용할 수 없으면 처음부터 제작할 수 있습니다.',
+  revise: '새 판을 만들고 이전 판의 공개 질문은 닫습니다.',
+  resume: '가능한 단계부터 이어갑니다. 이전 결과를 쓸 수 없으면 처음부터 제작합니다.',
   reopen: '보관한 통과본의 공개 질문을 다시 엽니다. 지금은 새로 제작하거나 공개하지 않습니다.',
   stop: '진행 중인 작업을 중단합니다. 이미 보낸 기록은 남고 사용한 모델 비용은 취소되지 않습니다.',
 }
@@ -34,7 +36,13 @@ interface Request {
   }
 }
 type State = 'sending' | 'queued' | 'running' | 'unverified' | 'unknown' | 'confirmed' | 'rejected'
-interface Ticket { owner: string; request: Request; state: State }
+interface Ticket { owner: string; request: Request; state: State; sources: readonly RevisionSource[] }
+interface Draft {
+  operation: Operation
+  sequence: number
+  note: string
+  sources: readonly RevisionSource[]
+}
 const receipts = signal<ReadonlyMap<string, Ticket>>(new Map())
 const reset = () => { receipts.value = new Map() }
 sessionEpoch.subscribe(reset)
@@ -68,65 +76,97 @@ const messages: Record<State, string> = {
 interface Props {
   target: QuestionTarget
   run: string
-  controls: Controls
+  subject: string
+  controls?: Controls
   sameScope: boolean
-  proposal?: { text: string } | null
-  consume?: () => void
+  journal?: number
+  suggested?: boolean
 }
 type Address = Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>
 const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([requestKey(target), run, seq])
-export function hasFollowUpReceipt(target: Address, run: string, seq: number) {
-  return receipts.value.has(ticketId(target, run, seq))
+// The observation can advance before the POST settles. Keep its original key for
+// lookups and late replies. Only an explicit edit creates a draft on a new sequence.
+function keepAcrossObservations(ticket: Ticket) {
+  const { operation, note } = ticket.request.action
+  return producing(operation) && ticket.state !== 'confirmed' && (ticket.state !== 'rejected' || !!note)
 }
+
+function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run: string, seq: number) {
+  const current = tickets.get(ticketId(target, run, seq))
+  if (current) return current
+  const owner = requestKey(target)
+  for (const ticket of tickets.values()) {
+    if (ticket.owner === owner && ticket.request.action.run === run && keepAcrossObservations(ticket)) return ticket
+  }
+  return undefined
+}
+
 export function followUpPending(target: Address, run: string, seq: number) {
+  // Recovery for an older revision must not lock the question on this one.
   const ticket = receipts.value.get(ticketId(target, run, seq))
   return !!ticket && ticket.state !== 'rejected'
 }
 export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
   const identity = requestKey(target)
-  // A newer observation supersedes the ticket, even on another tab within this dashboard.
+  const sequence = controls?.sequence
+  const tickets = receipts.value
   useEffect(() => {
+    if (sequence === undefined) return
     const current = receipts.peek()
     const old = [...current].filter(([, ticket]) => ticket.owner === identity && ticket.request.action.run === run
-      && ticket.request.action.expected_seq < controls.sequence)
+      && ticket.request.action.expected_seq < sequence && !keepAcrossObservations(ticket))
     if (!old.length) return
     const map = new Map(current)
     for (const [key] of old) map.delete(key)
     receipts.value = map
-  }, [identity, run, controls.sequence])
-  if (!props.target.offer.controls || !props.controls.operations.length) return null
-  const id = ticketId(props.target, props.run, props.controls.sequence)
-  return html`<${Actions} ...${props} id=${id} key=${JSON.stringify([identity, run])} />`
+  }, [identity, run, sequence, tickets])
+  if (!target.offer.controls || !controls) {
+    return props.journal ? html`<${WorkshopJournal} target=${target} run=${run} sequence=${props.journal} suggested=${props.suggested} />` : null
+  }
+  return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, controls, sameScope, id, proposal, consume }: Props & { id: string }) {
-  const operations = controls.operations.filter(op => sameScope || !producing(op))
-  const [editing, edit] = useState<{ operation: Operation; sequence: number } | null>(null)
-  const choice = editing && editing.sequence === controls.sequence && operations.includes(editing.operation)
-    ? editing.operation : null
-  const choose = (op: Operation | null) => edit(op && { operation: op, sequence: controls.sequence })
-  const [note, write] = useState('')
-  const keepDraft = editing && producing(editing.operation) && note.trim().length > 0
-  const editor = useRef<HTMLTextAreaElement>(null)
-  const [focus, focusNext] = useState(false)
+function Actions({ target, run, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+  const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
+  const originalSequence = ticket?.request.action.expected_seq
+  const previous = originalSequence !== undefined && originalSequence < controls.sequence
+  const id = ticketId(target, run, originalSequence ?? controls.sequence)
+  const permitted = controls.operations.filter(op => sameScope || !producing(op))
+  // A new stop is still available while an earlier paid request is being reconciled.
+  const operations = ticket ? permitted.filter(op => previous && op === 'stop') : permitted
+  // Opening a stop or publication decision must not replace a retained revision.
+  const [revision, editRevision] = useState<Draft | null>(null)
+  const [other, editOther] = useState<Draft | null>(null)
+  const draft = other?.sequence === controls.sequence ? other : revision
+  function edit(op: Operation, next: Draft | null) {
+    if (producing(op)) {
+      editOther(null)
+      editRevision(next)
+    } else editOther(next)
+  }
+  const choice = draft && draft.sequence === controls.sequence && operations.includes(draft.operation)
+    ? draft.operation : null
+  const note = draft?.note ?? ''
+  const kept = revision?.note.trim() ? revision : null
+  const editor = useRef<HTMLElement>(null)
+  const triggers = useRef<Partial<Record<Operation, HTMLButtonElement | null>>>({})
+  const focus = useRef<'editor' | Operation | null>(null)
+  const noteId = useId()
   const [read, again] = useState(0)
-  const ticket = receipts.value.get(id)
   const { epoch, instance, offer, enabled } = target
   const seq = instance.observation_seq
-  useEffect(() => {
-    if (!proposal) return
-    const change = operations.find(producing)
-    if (!ticket && enabled && change) {
-      choose(change)
-      write(value => keepDraft ? value + '\n' + proposal.text : proposal.text)
-      focusNext(true)
-    }
-    consume?.()
-  }, [proposal])
-  useEffect(() => {
-    if (focus) { editor.current?.focus(); focusNext(false) }
-  }, [focus])
+  useLayoutEffect(() => {
+    const next = focus.current
+    focus.current = null
+    if (!next) return
+    if (next === 'editor') {
+      const section = editor.current
+      section?.scrollIntoView?.({ block: 'nearest' })
+      const field = section?.querySelector('textarea') ?? section
+      field?.focus()
+    } else triggers.current[next]?.focus()
+  })
   const refresh = useRef(target.refresh)
   useEffect(() => { refresh.current = target.refresh })
   const base = resolveWorkspaceUrl(actions)
@@ -134,13 +174,20 @@ function Actions({ target, run, controls, sameScope, id, proposal, consume }: Pr
     && resolveWorkspaceUrl(actions) === base
   function set(request: Request, state: State) {
     if (!isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
-    if (state !== 'sending' && receipts.peek().get(id)?.request !== request) return
+    const key = ticketId(target, run, request.action.expected_seq)
+    const saved = receipts.peek().get(key)
+    if (state !== 'sending' && saved?.request !== request) return
     const map = new Map(receipts.peek())
-    map.set(id, { owner: requestKey(target), request, state })
+    map.set(key, { owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [] })
     receipts.value = map
   }
+  function available(op: Operation) {
+    if (!allowed() || !operations.includes(op)) return false
+    const current = ticketForRun(receipts.peek(), target, run, controls.sequence)
+    return !current || (op === 'stop' && current.request.action.expected_seq < controls.sequence)
+  }
   async function invoke(op: Operation) {
-    if (!allowed() || op !== choice || !operations.includes(op) || receipts.peek().has(id)
+    if (op !== choice || !available(op)
       || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
     const request: Request = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
@@ -149,8 +196,7 @@ function Actions({ target, run, controls, sameScope, id, proposal, consume }: Pr
         confirm: producing(op) ? offer.scope : 'confirm_action' },
     }
     set(request, 'sending')
-    choose(null)
-    write('')
+    edit(op, null)
     const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     const state = outcome.ok ? receipt(outcome.value, request)
       : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
@@ -159,7 +205,7 @@ function Actions({ target, run, controls, sameScope, id, proposal, consume }: Pr
   }
   const request = ticket?.request, state = ticket?.state
   useEffect(() => {
-    if (!request || !isEpochCurrent(epoch) || (state !== 'queued' && state !== 'running' && state !== 'unverified')) return
+    if (!request || !isEpochCurrent(epoch) || (state !== 'queued' && state !== 'running' && state !== 'unverified' && state !== 'unknown')) return
     const control = new AbortController()
     const query = new URLSearchParams({ instance_id: request.instance_id, request_id: request.request_id })
     void apiGet<unknown>(actions + '?' + query, {
@@ -168,59 +214,136 @@ function Actions({ target, run, controls, sameScope, id, proposal, consume }: Pr
       if (!res.ok || control.signal.aborted || !isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
       const value = receipt(res.value, request)
       if (value === 'unverified' || value === state || receipts.peek().get(id)?.state !== state) return
+      // An ambiguous effect must never become permission to send a second request.
+      if (state === 'unknown' && value !== 'confirmed') return
       set(request, value)
       if (value === 'confirmed' || value === 'unknown') refresh.current()
     })
     return () => control.abort()
   }, [id, base, epoch, read, request, state, seq])
-  if (ticket) return html`<div className="lw-action">
-    <b>${labels[ticket.request.action.operation]}</b>
-    <p role="status">${messages[ticket.state]}</p>
-    ${ticket.state !== 'sending' && html`
-      <button type="button" className="btn-ghost" onClick=${() => { again(n => n + 1); target.refresh() }}>결과만 다시 조회</button>
-      <details><summary>요청 번호</summary><code>${ticket.request.request_id}</code></details>`}
-    ${ticket.state === 'rejected' && html`<button type="button" className="lw-link" onClick=${() => {
-      const map = new Map(receipts.peek())
-      if (map.get(id)?.request !== ticket.request) return
-      map.delete(id)
-      receipts.value = map
-      choose(null)
-    }}>닫기</button>`}
-  </div>`
-  if (!choice) return html`
-    ${!sameScope && controls.operations.some(producing) && html`<p className="lw-warning">
-      의뢰할 때와 제출 설정이 달라 수정하거나 이어서 제작할 수 없습니다.
-    </p>`}
-    ${keepDraft && operations.some(producing) && html`<p role="status">
-      작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 뒀어요. 다시 열어 확인해 주세요.
-    </p>`}
-    <div className="lw-row lw-ops">
-      ${operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
-        disabled=${!enabled} onClick=${() => {
-          if (!keepDraft || !producing(op)) write('')
-          choose(op)
-        }}>${labels[op]}</button>`)}
+  function open(op: Operation, suggestion?: { source: RevisionSource; text: string }) {
+    if (!available(op)) return
+    const prior = producing(op) ? kept : null
+    const sources = prior?.sources ?? []
+    const add = suggestion && !sources.some(item => sameAction(item, suggestion.source))
+    focus.current = 'editor'
+    edit(op, {
+      operation: op, sequence: controls.sequence,
+      note: add ? (prior ? prior.note + '\n' : '') + suggestion.text : prior?.note ?? '',
+      sources: add ? [...sources, suggestion.source] : sources,
+    })
+  }
+
+  function canRestore(action: Request['action']) {
+    return action.note && producing(action.operation) && permitted.includes(action.operation)
+      && action.expected_seq <= controls.sequence
+  }
+
+  function dismiss(refused: Ticket, restore: boolean) {
+    const { action } = refused.request
+    if (refused.state !== 'rejected' || receipts.peek().get(id) !== refused) return
+    if (restore && (!allowed() || !canRestore(action))) return
+    const map = new Map(receipts.peek())
+    map.delete(id)
+    receipts.value = map
+    focus.current = restore ? 'editor' : action.operation
+    edit(action.operation, restore ? {
+      operation: action.operation, sequence: controls.sequence, note: action.note ?? '',
+      sources: refused.sources,
+    } : null)
+  }
+
+  function receiptView(sent: Ticket) {
+    const { action, request_id } = sent.request
+    const rejected = sent.state === 'rejected'
+    return html`<div className="lw-action">
+      <div className="lw-editor-head">
+        <h3>${labels[action.operation]}</h3>
+        <span title=${subject}>${subject}</span>
+      </div>
+      <p role="status">${messages[sent.state]}</p>
+      ${previous && rejected && canRestore(action) && html`
+        <p>작업 기록이 바뀌었습니다. 작성한 내용만 새 기록에서 다시 열 수 있습니다.</p>`}
+      ${sent.state !== 'sending' && html`
+        <details><summary>요청 번호${action.note && '와 보낸 내용'}</summary>
+          <code>${request_id}</code>${action.note && html`<p className="lw-sent-note">${action.note}</p>`}
+        </details>
+        <div className="lw-row">
+          ${rejected ? html`
+            <button type="button" className="btn-ghost" onClick=${() => dismiss(sent, false)}>닫기</button>
+            ${canRestore(action) && html`
+              <button type="button" className="btn-ghost" disabled=${!enabled}
+                onClick=${() => dismiss(sent, true)}>작성한 요청 다시 열기</button>`}
+          ` : html`<button type="button" className="btn-ghost"
+            onClick=${() => { again(n => n + 1); target.refresh() }}>결과만 다시 조회</button>`}
+        </div>`}
     </div>`
-  return html`<section className="lw-action" aria-label=${labels[choice]}>
-    <h3>${labels[choice]}</h3>
-    <p>${impact[choice]}</p>
-    ${choice !== 'reopen' && choice !== 'show_plans' && html`<label>
-      ${choice === 'revise' ? '무엇을 바꿀까요?' : choice === 'resume' ? '추가로 고칠 점 (선택)' : '중단 사유 (선택)'}
-      <textarea ref=${editor} rows=${3} value=${note} required=${choice === 'revise'} maxLength=${controls.noteLimit}
-        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => write(e.currentTarget.value)} />
-    </label>`}
-    ${note.length > controls.noteLimit && html`<p role="alert">요청을 ${note.length - controls.noteLimit}자 줄여 주세요.</p>`}
-    ${producing(choice) && html`<p>${costNote}</p>
-      <p>${offer.scope === 'external_review_and_submit'
-        ? '서버에 제작 상태와 실패 기록이 남을 수 있습니다. 통과한 새 판은 공개를 선택한 뒤 전송합니다.'
-        : '이 작업의 서버 제출은 꺼져 있습니다.'}</p>`}
-    ${controls.inConversation && choice !== 'reopen' && html`<p>원래 대화에 진행 상황이 전달될 수 있습니다.</p>`}
-    <div className="lw-row">
-      <button type="button" className="btn-ghost" onClick=${() => choose(null)}>취소</button>
-      <button type="button" className="btn-primary" disabled=${!enabled || (choice === 'revise' && !note.trim()) || note.length > controls.noteLimit}
-        onClick=${() => void invoke(choice)}>${producing(choice)
-          ? offer.scope === 'external_review_and_submit' ? '비용·제출 범위 확인하고 진행' : '비용 확인하고 진행'
-          : choice === 'stop' ? '중단 확인' : choice === 'show_plans' ? '기획안 열기' : '공개 질문 열기'}</button>
-    </div>
-  </section>`
+  }
+
+  function buttons() {
+    return html`
+      ${!sameScope && controls.operations.some(producing) && html`<p className="lw-warning">
+        의뢰할 때와 제출 설정이 달라 수정하거나 이어서 제작할 수 없습니다.
+      </p>`}
+      ${kept && operations.some(producing) && html`<p role="status">
+        작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 뒀어요. 다시 열어 확인해 주세요.
+      </p>`}
+      ${operations.length > 0 && html`<div className="lw-row lw-ops">
+        ${operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
+          ref=${(el: HTMLButtonElement | null) => { triggers.current[op] = el }}
+          disabled=${!enabled} onClick=${() => open(op)}>${labels[op]}</button>`)}
+      </div>`}`
+  }
+
+  function form(op: Operation, current: Draft) {
+    const withNote = op !== 'reopen' && op !== 'show_plans'
+    const charged = producing(op)
+    const submits = offer.scope === 'external_review_and_submit'
+    const tooLong = note.length > controls.noteLimit
+    const prompt = op === 'revise' ? '무엇을 바꿀까요?' : op === 'resume' ? '추가로 고칠 점 (선택)' : '중단 사유 (선택)'
+    return html`<section ref=${editor} tabIndex=${-1} className="lw-action" aria-label=${labels[op]}>
+      <div className="lw-editor-head">
+        <h3>${labels[op]}</h3>
+        <span id=${noteId + '-subject'} title=${subject}>${subject}</span>
+        ${withNote && html`<small id=${noteId} data-over=${tooLong || undefined}>${note.length} / ${controls.noteLimit}자</small>`}
+      </div>
+      ${!charged && html`<p>${impact[op]}</p>`}
+      ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
+        aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
+        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
+          const value = e.currentTarget.value
+          edit(op, { ...current, note: value, sources: value.trim() ? current.sources : [] })
+        }} />`}
+      ${tooLong && html`<p className="lw-warning" role="alert">요청을 ${note.length - controls.noteLimit}자 줄여 주세요.</p>`}
+      ${charged && html`<dl id=${noteId + '-terms'} className="lw-terms">
+        <div><dt>제작</dt><dd>${impact[op]}</dd></div>
+        <div><dt>모델 비용</dt><dd>${costNote}</dd></div>
+        <div><dt>서버 제출</dt><dd>${submits
+          ? '제작 상태와 실패 기록이 남을 수 있습니다. 완성본은 검수 통과 후 공개를 선택해야 전송됩니다.'
+          : '이 작업은 서버에 제출하지 않습니다.'}</dd></div>
+        ${controls.inConversation && html`<div><dt>진행 알림</dt><dd>원래 대화에 진행 상황이 전달될 수 있습니다.</dd></div>`}
+      </dl>`}
+      ${!charged && controls.inConversation && op !== 'reopen' && html`<p>원래 대화에 진행 상황이 전달될 수 있습니다.</p>`}
+      <div className="lw-row">
+        <button type="button" className="btn-ghost" onClick=${() => { focus.current = op; edit(op, null) }}>취소</button>
+        <button type="button" className="btn-primary" aria-describedby=${charged ? noteId + '-terms' : undefined}
+          disabled=${!enabled || (op === 'revise' && !note.trim()) || tooLong}
+          onClick=${() => void invoke(op)}>${charged
+            ? (submits ? '비용·제출 동의하고 ' : '비용 동의하고 ') + labels[op]
+            : op === 'stop' ? '중단 확인' : op === 'show_plans' ? '기획안 열기' : '공개 질문 열기'}</button>
+      </div>
+    </section>`
+  }
+
+  const change = choice === null ? operations.find(producing) : producing(choice) ? choice : undefined
+  const suggest = change && enabled && !ticket && journal === controls.sequence
+    ? (source: RevisionSource, text: string) => {
+      if (currentAdmin(epoch)) open(change, { source, text })
+    } : undefined
+  return html`
+    ${ticket && !choice && receiptView(ticket)}
+    ${choice && draft ? form(choice, draft) : (!ticket || previous) && buttons()}
+    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${suggested}
+      applied=${kept?.sources} suggest=${suggest} />`}
+  `
 }

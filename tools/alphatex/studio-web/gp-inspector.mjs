@@ -1,5 +1,6 @@
 import { children, gpPlace, one, property, textOf } from './gp-tree.mjs'
 import { trackTools } from './gp-track-panel.mjs'
+import { transposeTools } from './gp-transpose-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
@@ -88,7 +89,7 @@ function effects({ host, place, pos, apply }) {
   }
 }
 
-function pitchTools({ host, place, score, pos, apply }) {
+function pitchTools({ host, place, score, pos, apply, stringCursor }) {
   if (!place.pulse) return
   const { staff } = place, note = noteAt(score, pos)
   const area = group(host, '음표와 화음')
@@ -103,7 +104,7 @@ function pitchTools({ host, place, score, pos, apply }) {
       Object.fromEntries(voices.map((a, i) => [i, a.elementType + ' · ' + a.outputMidiNumber])))
     read = () => ({ articulation: number(key) })
   } else if (staff.isStringed) {
-    const string = box(area, 'string', '줄', note ? staff.tuning.length + 1 - note.string : 1,
+    const string = box(area, 'string', '줄', note ? staff.tuning.length + 1 - note.string : stringCursor ?? 1,
       Object.fromEntries(staff.tuning.map((_, i) => [i + 1, (i + 1) + '번 줄'])))
     const fret = box(area, 'fret', '프렛', note?.fret ?? 0)
     fret.min = '0'
@@ -230,15 +231,16 @@ function credits({ host, tree, apply }) {
   })
 }
 
-export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', track: '트랙', song: '곡' }
-export function gpInspector(host, page, { tree, score }, pos, apply) {
+export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
+export function gpInspector(host, page, { tree, score }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
-  const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations, track: trackTools, song: credits }
+  const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
+    track: trackTools, transpose: transposeTools, song: credits }
   const previous = host.scrollTop
   const focused = host.ownerDocument.activeElement
   const id = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
-  render[page]({ host, tree, score, place, pos, apply })
+  render[page]({ host, tree, score, place, pos, apply, engine, zip, stringCursor })
   if (id) host.querySelector('[data-gp-action="' + id + '"], [data-gp-field="' + id + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

@@ -29,7 +29,7 @@ participating Keepers through Patchbay cables.
   pre-scripted segments, and live `interrupt=true` ad-lib breaks.
 - **Dynamic multi-source track search & playout (`radio_search`, `radio_play`, `radio_speak`)**:
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
-  - **Spotify**: Live URL/URI verification and keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
+  - **Spotify**: Live URL/URI verification and keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via the official Spotify Embed, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
   - **YouTube**: Live search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
   - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed, its length via `yt-dlp`, and official SoundCloud Widget playback.
@@ -129,6 +129,9 @@ participating Keepers through Patchbay cables.
   When a station-declared video is available, it can play while the receiver checks for
   that grant. If MusicKit cannot start this recording, the receiver returns to
   the video for this segment. Only **Connect Apple Music** asks for authorization.
+  Apple Music and Spotify play only the first 30 seconds to a listener without a
+  subscription or a sign-in. The receiver then takes the song's next player and
+  says why.
   An embed can still require a click or a subscription. If a provider SDK
   is unavailable, the official controls stay available. A loaded iframe
   alone does not light the playback signal. On the host, the Spotify indicator
@@ -339,7 +342,7 @@ participating Keepers through Patchbay cables.
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio
   `AnalyserNode` live VU meter & gain control, synchronized multi-source playback
-  (YouTube IFrame, Spotify Embed/IFrame API, Apple MusicKit JS v3 + zero-auth Apple
+  (YouTube IFrame, Spotify Embed, Apple MusicKit JS v3 + zero-auth Apple
   Music Embed, SoundCloud Widget, and range-streamed local/vault `<audio>`),
   loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`),
   live discovery, requests, and reactions.
@@ -3300,6 +3303,28 @@ compares them with its own package. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
 `different` or `unseen`, with the seconds since the last report. Code reads
 `unreadable` while the worker cannot read its own package to compare.
+
+**Radio, next to this MASC** compares the published radio with the committed
+radio files at the revision used to build MASC. It ignores uncommitted edits.
+
+- `same` means the two sets of radio files match.
+- `older` means the published radio files last changed earlier.
+- `newer` means the published radio files last changed later.
+- `different` means the files differ but the two changes share a timestamp
+  or a shallow checkout lacks the date of one of them.
+- `unknown` means one record is missing or unreadable. This includes a
+  worker run from a checkout, a station running apart from MASC
+  (`--station-socket`), and builds without Git such as the Linux release.
+
+Dates describe the last radio change on each branch. A release version bump
+does not change that date. A change applied separately on a release branch
+can have a new date, so check the commits before deciding what to publish.
+
+**Radio published** is when this package was first written, in the host's
+time zone, and **Last radio change** is the last commit that changed it.
+A change to this file or another top-level Markdown file does not count.
+Together with the receiver readings, `same` in all three means listeners
+get the radio this MASC came with.
 
 - Page `different` for more than a poll: the receiver could not take the
   station's page, and listeners get an older one. The receiver log names

@@ -10,11 +10,13 @@ import { AttachmentNodes } from '../../../components/attachments/attachment-node
 import { BoardTypedMediaList } from '../../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { ShortId } from '../../../components/common/short-id'
+import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
+import { BoardPostId } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
 import { BoardPostHead } from './board-post-head'
@@ -47,6 +49,10 @@ const postFragment = graphql`
     id
     postId
     body
+    closed {
+      closedBy
+      summary
+    }
     attachments {
       ...AttachmentNodes_attachments
     }
@@ -97,15 +103,15 @@ function BoardPost(props: BoardPostProps & {
   const canWrite = canWriteWorkspaceContent(session)
   const canManage = canManageWorkspaceContent(session)
   const add = useWriteComment(post.id)
-  const write: WriteComment = async (comment) => {
+  const write: WriteComment | null = canWrite && post.closed === null ? async (comment) => {
     const epoch = currentSessionEpoch()
     const commentId = await add(comment)
     if (isEpochCurrent(epoch)) props.onWritten(commentId)
     return commentId
-  }
+  } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  return html`
+  return html`<${BoardPostId.Provider} value=${post.postId}>
     <${BoardPostHead} post=${post}>
       <div className="kn-actions">
         <${BoardVotes} entry=${post} canVote=${canWrite} />
@@ -129,12 +135,21 @@ function BoardPost(props: BoardPostProps & {
         }}
       />
     `}
+    ${post.closed === undefined && html`
+      <div className="kn-notice kn-notice--err" role="alert">이 글에 댓글을 달 수 있는지 확인하지 못했습니다.</div>
+    `}
+    ${post.closed && html`
+      <div className="kn-notice kn-notice--info" role="status">
+        <${KeeperBadge} id=${post.closed.closedBy} /> 님이 글을 닫았습니다. 새 댓글을 달 수 없습니다.
+        ${post.closed.summary && html`<${MarkdownContent} class="kn-body-sm" text=${post.closed.summary} />`}
+      </div>
+    `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
     <article>
       <${MarkdownContent} text=${post.body} document />
       <${AttachmentNodes}
         attachments=${post.attachments}
-        publish=${canWrite ? (file: string, caption: string) => write({ content: caption, parentId: null, attachmentIds: [file] }) : undefined}
+        publish=${write ? (file: string, caption: string) => write({ content: caption, parentId: null, attachmentIds: [file] }) : undefined}
       />
       <${BoardTypedMediaList} media=${post.media} />
     </article>
@@ -146,7 +161,7 @@ function BoardPost(props: BoardPostProps & {
       canWrite=${canWrite}
       write=${write}
     />
-  `
+  <//>`
 }
 
 function BoardPostAnswer(props: BoardPostProps & { readonly queryRef: PreloadedQuery<BoardPostQuery> }) {

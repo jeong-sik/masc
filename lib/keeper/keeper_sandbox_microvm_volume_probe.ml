@@ -330,7 +330,7 @@ let ensure_nerdctl_work_volume ~volume_name ~size ~timeout_sec =
     directories. The latter do not claim Apple's capacity or flat host-FD
     behavior. All backends keep the working tree off the host playground. *)
 let ensure_work_volume_for backend ~volume_name ~size ~timeout_sec =
-  match (backend : Backend.t) with
+  match (backend : Backend.container) with
   | Backend.Apple_container ->
     ensure_apple_volume Work_volume ~volume_name ~size ~timeout_sec
   | Backend.Microsandbox -> ensure_msb_work_volume ~volume_name ~timeout_sec

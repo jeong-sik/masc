@@ -408,6 +408,51 @@ let tell_the_author db kept ~queued ~at =
   let* binding = line_of_the_author kept in
   Result.map (ignore : string -> unit) (post db kept kind ~binding ~key:(version_key kept) ~at)
 
+let names (signal : Signal.kept) = match List.assoc_opt "revision" signal.payload with
+  | Some (`Int revision) ->
+    Option.bind (Signal.text_in signal.payload "script_id") (fun id ->
+        Option.map (fun channel -> id, revision, channel) (Signal.text_in signal.payload "channel"))
+  | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None
+
+(* The desk can reissue an invitation for the very same revision. Its
+   saved event, not just the revision number, identifies that invitation.
+   An answer goes to the author's original line, including a panel-only
+   guest. No script notice travels over a return line. *)
+let destination db ~installation (notice : Signal.kept) kept revision =
+  let kind = notice.signal.sg_call.cl_kind in
+  match kind with
+  | Radio_signals_laws.Script_review ->
+    let* event = Signal.event ~installation ~output:the_desk notice.id in
+    if not (String.equal notice.binding the_desk && revision = kept.script.sc_revision &&
+            Option.equal String.equal kept.version.event (Some event))
+    then Ok false
+    else for_the_editor db kept
+  | Script_changes | Script_queued ->
+    let* binding = line_of_the_author kept in
+    let+ id = Signal.id ~binding kind ~key:(version_key kept) in
+    let back = kind = Script_changes in
+    Laws.brings back kept.script.sc_author revision kept.script &&
+    String.equal binding notice.binding && String.equal id notice.id
+  | Break_due | Break_reminder | Shift_prepare | Shift_start | Shift_closing | Shift_invite
+  | Standby_offer | Panel_ask | Panel_reply | Newsroom_brief | Listener_request -> Ok false
+
+let for_delivery db ~installation (notice : Signal.kept) =
+  match notice.back, names notice with
+  | None, Some (id, revision, channel) ->
+    let* sent = last_message db id in
+    (match sent with
+     | Some { signal; delivery = Sending } when String.equal signal.id notice.id &&
+         String.equal signal.binding notice.binding && Option.is_none signal.back &&
+         signal.signal.sg_call.cl_kind = notice.signal.sg_call.cl_kind && signal.payload = notice.payload ->
+       let* known = find db id in
+       (match known with
+        | Some kept when String.equal channel kept.channel ->
+          let+ correct = destination db ~installation signal kept revision in
+          if correct then Some kept else None
+        | Some _ | None -> Ok None)
+     | Some { delivery = (Sending | Arrived | Undeliverable | Called_back); _ } | None -> Ok None)
+  | Some _, _ | None, None -> Ok None
+
 let brought_to_the_editor db ~event = first (found db "v.review_event_id = ?" [ Db.text event ])
 
 let brought_back db ~installation ~event ~author =
@@ -421,11 +466,6 @@ let brought_back db ~installation ~event ~author =
        AND (receipt_id = ? OR (delivered_at IS NULL AND receipt_id IS NULL))"
       [ Db.text script; Db.text panel; kind Radio_signals_laws.Script_changes; kind Radio_signals_laws.Script_queued;
         Db.text event ] in
-  let names (signal : Signal.kept) = match List.assoc_opt "revision" signal.payload with
-    | Some (`Int revision) ->
-      Option.bind (Signal.text_in signal.payload "script_id") (fun id ->
-          Option.map (fun channel -> id, revision, channel) (Signal.text_in signal.payload "channel"))
-    | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None in
   let rec look = function
     | [] -> Ok None
     | (signal : Signal.kept) :: rest ->

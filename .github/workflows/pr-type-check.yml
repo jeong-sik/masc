@@ -32,15 +32,10 @@ name: PR type-check (dune build @check)
 #
 # 2026-11-27: the `dashboard` job (operator request in the #55067 session).
 # `type-check` skips a pull request that changes only `dashboard/`, so such a
-# pull request had no automated check. When the pull request changes a file
-# under `dashboard/` or `schema.graphql`, this job validates Relay compiler
-# artifacts against `schema.graphql`, runs the dashboard type-check,
-# unreached-module check and lint (`oxlint src`), and runs the tests that
-# import a changed dashboard file (`vitest related`), not the whole suite: the
-# 733 test files run serially and the constitution asks per-PR checks to stay
-# short. A native stack is checked at its top, like `type-check`. The job is
-# not required yet; requiring it, and making auto-merge wait for it, is the
-# second stage the 2026-11-10 decision describes for `type-check`.
+# pull request had no automated check. Changes to `dashboard/`, its shared
+# action or `schema.graphql` run Relay validation, static checks, lint and
+# the tests that import a changed dashboard file (`vitest related`).
+# A native stack is checked at its top, like `type-check`.
 #
 # 2026-12-18: the `rocq-proofs` job (operator request in the Rocq 9.3.1
 # migration session). It ran in rocq-proofs.yml behind a workflow-level
@@ -75,6 +70,11 @@ on:
         required: false
         default: ''
         type: string
+      rocq_composition:
+        description: Include dependencies between extracted Rocq decisions in the verification run
+        required: false
+        default: false
+        type: boolean
   pull_request: {}
 
 permissions:
@@ -187,9 +187,8 @@ jobs:
       # lower stack layers included), read with a blobless two-commit fetch:
       # about one second and one megabyte. A native stack is checked once, at
       # its top pull request: a lower layer answers false without reading a
-      # diff, and the top reads the difference from the stack's base, one more
-      # commit to fetch (scripts/ci/pr_source_changes.py; RFC
-      # stack-type-check-runs-at-the-top). The REST listing this replaced
+      # diff. The top follows the first parents of the layer merges to the
+      # main commit used for this run. The REST listing this replaced
       # spent the Actions token's hourly budget on every push, and when that
       # budget ran out this required check went red on pull requests whose
       # code was fine (nine open pull requests on 2026-11-12T01:34Z).
@@ -202,8 +201,10 @@ jobs:
           # stack member, and its documentation does not list the fields. The
           # decision script reads number, position, size and base.sha from
           # it; a stack of any other shape is decided as if there were none.
-          # The action and base.sha are logged only.
+          # Verify the top head. Log the direct base, which can already be
+          # stale when GitHub builds the merge after a simultaneous push.
           EVENT_ACTION: ${{ github.event.action }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
           DISPATCH_DASHBOARD_SINCE: ${{ inputs.dashboard_since }}
@@ -254,7 +255,7 @@ jobs:
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
-          # Fetch and diff a stack base once. An incomplete decision must
+          # Resolve and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
           python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
             --paths-out "$RUNNER_TEMP/pr-paths" |
@@ -562,8 +563,9 @@ jobs:
     # and the check can be required (see the 2026-12-18 header note).
     if: needs.changes.outputs.rocq == 'true'
     runs-on: ubuntu-24.04
-    # The 8.20.1 verifier finished in about 11.5 minutes on this runner.
-    timeout-minutes: 15
+    # Keep the PR limit. Only a manual dependency audit needs the second
+    # phase that loads the compiled terms and asks Rocq for their owners.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && 30 || 15 }}
     permissions:
       contents: read
     steps:
@@ -575,20 +577,31 @@ jobs:
       # parity with their committed OCaml extractions under lib/. The
       # verifier uses the same pinned image for local Docker runs and CI.
       - name: Verify Rocq proof suites and extracted OCaml modules
+        id: verify
         shell: bash
+        env:
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && '--composition' || '--json' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/rocq"
           mkdir -m 700 "$out"
-          bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
-          jq -esf proofs/ci-report.jq "$out/run.tmp" >/dev/null
-          mv "$out/run.tmp" "$out/verified.json"
+          status=0
+          bash proofs/verify.sh --with-tests "$MODE" >"$out/run.tmp" || status=$?
+          bash proofs/ci-report.sh "$MODE" "$status" "$out" >>"$GITHUB_OUTPUT"
 
       - name: Upload the verified Rocq report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error
+
+      - name: Upload cross-suite dependencies, including any uncovered suites
+        if: ${{ !cancelled() && steps.verify.outputs.composition == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-composition-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/composition.json
           if-no-files-found: error
 
   graphql-schema-check:
@@ -718,8 +731,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      SINCE: ${{ needs.changes.outputs.dashboard_since }}
     steps:
       # The steps below run dependency code (esbuild's postinstall, then tsc
       # and vitest), and none needs the job token: the fetch reads a public
@@ -727,75 +738,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # A plain two-commit diff needs only these two commits. `vitest
-      # --changed` diffs from their merge base instead, which a shallow
-      # checkout cannot find for the top of a stack.
-      - name: Fetch the commit the dashboard changes are measured from
-        run: git fetch -q --depth=1 origin "$SINCE"
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check-dashboard
         with:
-          node-version: '24'
-
-      - name: Install dashboard dependencies
-        working-directory: dashboard
-        run: |
-          set -euo pipefail
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-
-      - name: Validate Relay compiler artifacts against schema.graphql
-        working-directory: dashboard
-        run: pnpm relay:check
-
-      - name: Type-check the dashboard
-        working-directory: dashboard
-        run: pnpm typecheck
-
-      # tsc and vitest still compile and pass a module no entry imports.
-      - name: Check that every dashboard module is reachable from an entry
-        working-directory: dashboard
-        run: pnpm check:unreached
-
-      - name: Check that dashboard text under 11px takes an --fs token
-        working-directory: dashboard
-        run: pnpm check:text-sizes
-
-      - name: Check that dashboard phone rules read the shell's data-mobile mark
-        working-directory: dashboard
-        run: pnpm check:phone-media
-
-      # 2026-12-16: lint runs here at the operator's request: not eslint, but
-      # Biome or a newer tool. oxlint has most of the rules built in; the rules
-      # of this repository are JS plugins in dashboard/lint/. The rules are in
-      # dashboard/oxlint.config.ts; the type-aware ones need oxlint-tsgolint,
-      # which the install step brings in. With GITHUB_ACTIONS set, oxlint picks
-      # its github format, which drops each rule's help line and names files
-      # from dashboard/, so the step asks for the default format.
-      - name: Lint the dashboard
-        working-directory: dashboard
-        run: pnpm lint --format default
-
-      # A changed test file runs itself. A changed package.json or vitest
-      # config runs every test (vitest's forceRerunTriggers). A deleted file
-      # names nothing to run, so only added, copied, modified and renamed
-      # files are passed.
-      - name: Run the tests a changed dashboard file reaches
-        working-directory: dashboard
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Read into a file first: a failed diff inside <(...) would leave an
-          # empty list and pass, and set -e stops on it here instead.
-          list="$RUNNER_TEMP/dashboard-changed"
-          git diff -z --name-only --relative --diff-filter=ACMR "$SINCE" HEAD -- . > "$list"
-          mapfile -d '' -t changed < "$list"
-          printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
-          if [ "${#changed[@]}" -eq 0 ]; then
-            echo "no added or modified files under dashboard/; relay:check, type-check, check:unreached, and lint above cover this change"
-            exit 0
-          fi
-          pnpm exec vitest related --run --config vitest.config.ts \
-            --no-file-parallelism --maxWorkers=1 --passWithNoTests "${changed[@]}"
+          since: ${{ needs.changes.outputs.dashboard_since }}

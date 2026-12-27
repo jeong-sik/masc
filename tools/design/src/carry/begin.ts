@@ -36,42 +36,25 @@ export interface Begins {
 }
 
 export function beginning({ name, foundation, components, called, files }: Begins): string[] {
-  const page = called.get(PAGE) ?? PAGE, parts = [...components.values()].filter(c => c.name !== PAGE), example = exampleIn(components), wears = `data-wear="${foundation}"`
-  const loads = (file: string) => `<link rel="stylesheet" href="${name}/${file}">`, runs = (part: Component) => `<script src="${name}/components/${part.name}.js" defer></script>`, imports = (file: string) => `import './${name}/${file}'`
+  const page = called.get(PAGE) ?? PAGE, hasParts = components.size > 1, example = exampleIn(components), wears = `data-wear="${foundation}"`
   const styles = (needs: readonly Component[]) => [
     ...['ground.css', 'foundation.css', 'fonts.css'].filter(file => files.has(file)),
     ...needs.flatMap(c => (c.css ? [`components/${c.name === PAGE ? page : c.name}.css`] : [])),
   ]
-  const worn = foundation ? ` A page that loads its styles wears the design as a whole. Where an element has \`${wears}\`, only that one does, with the paper, ink and text of the page, and the site around it stays as it was.` : ''
-  const elsewhere = parts.length ? ['### In another framework', 'Carry over the markup and styles in `parts/`. There `{name}` stands for the attribute of that name, `{name=words}` has the words for when there is none, and `asset:` is for a picture in `pictures/`.'] : []
-  if (!components.has(PAGE)) {
-    const elements = parts.filter(c => c.element)
-    return [
-      '## How to begin',
-      `Nobody has written a page yet. Open \`specimen.html\` to see what is decided. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`specimen.html\` has.${worn}`,
-      '### Without a framework',
-      'A page of your own begins like this:',
-      fenced('html', [...styles(elements).map(loads), ...elements.map(runs)]),
-      '### In React 19',
-      `${parts.length ? 'Each part is a component. ' : ''}The style sheets are loaded once, where the site begins, in this order:`,
-      fenced('tsx', styles(parts).map(imports)),
-      ...elsewhere,
-    ]
-  }
   return [
     '## How to begin',
-    `Open \`page.html\` to see it. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`sheet.html\` has.${worn}`,
+    `Open \`page.html\` to see it. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`sheet.html\` has.${foundation ? ` A page that loads its styles wears the design as a whole. Where an element has \`${wears}\`, only that one does, with the paper, ink and text of the page, and the site around it stays as it was.` : ''}`,
     '### Without a framework',
     `Begin with \`sheet.html\`, the page as it was written, with the files beside it. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.${example ? ' A part goes into a page of your own like this:' : ''}`,
     ...(example ? [fenced('html', [
-      ...styles(example.needs).map(loads),
-      ...example.needs.map(runs),
+      ...styles(example.needs).map(file => `<link rel="stylesheet" href="${name}/${file}">`),
+      ...example.needs.map(c => `<script src="${name}/components/${c.name}.js" defer></script>`),
       '', ...(foundation ? [`<div ${wears}>`, example.markup, '</div>'] : [example.markup]),
     ])] : []),
     '### In React 19',
-    `The page is a component${parts.length ? `, and so is each part. \`components/${page}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
-    fenced('tsx', [...styles(withNeeds([PAGE], components)).map(imports), `import { ${page} } from './${name}/components/${page}'`]),
+    `The page is a component${hasParts ? `, and so is each part. \`components/${page}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
+    fenced('tsx', [...styles(withNeeds([PAGE], components)).map(file => `import './${name}/${file}'`), `import { ${page} } from './${name}/components/${page}'`]),
     'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
-    ...elsewhere,
+    ...(hasParts ? ['### In another framework', 'Carry over the markup and styles in `parts/`. There `{name}` stands for the attribute of that name, `{name=words}` has the words for when there is none, and `asset:` is for a picture in `pictures/`.'] : []),
   ]
 }

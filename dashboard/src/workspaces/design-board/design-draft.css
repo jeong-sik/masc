@@ -1,4 +1,4 @@
-/* What the engine found in a draft: what it has otherwise than the one before, its faults and promises, and its own words. */
+/* What the engine found in a draft: its promises, and its own words. */
 
 .db-findings {
   color: var(--db-ink);
@@ -17,7 +17,7 @@
   list-style: none;
 }
 
-.db-findings :is(li, p, pre) {
+.db-findings :is(li, pre) {
   color: var(--db-quiet);
   font-size: var(--fs-14);
 }
@@ -26,50 +26,6 @@
   display: block;
   color: var(--db-ink);
   font-weight: 600;
-}
-
-/* What can be marked on the page. The one that is has the colour of the wax. */
-.db-findings > section > .db-flaws {
-  display: flex;
-  flex-wrap: wrap;
-}
-
-.db-flaw {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  color: var(--db-ink);
-  font-size: var(--fs-16);
-  font-weight: 600;
-}
-
-button.db-flaw {
-  padding: 0 var(--sp-4);
-  border-radius: 4px;
-  background: var(--db-soft);
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.db-flaw > small {
-  color: var(--db-quiet);
-  font-size: var(--fs-14);
-  font-weight: 400;
-}
-
-.db-flaw[aria-pressed="true"],
-.db-flaw[aria-pressed="true"] > small {
-  color: var(--db-on-wax);
-  background: var(--db-wax);
-}
-
-.db-findings summary {
-  min-height: 44px;
-  color: var(--db-quiet);
-  font-size: var(--fs-14);
-  line-height: 44px;
-  cursor: pointer;
 }
 
 .db-findings pre {

@@ -14,6 +14,9 @@ let build_microvm_endpoint
       ~gid
       ~container_name
       ~identity_environment
+      ?timeout_sec
+      ?turn
+      ()
   =
   let open Result.Syntax in
   let* () = microvm_profile_check meta in
@@ -29,6 +32,11 @@ let build_microvm_endpoint
        the work root and the shim config path are all in hand. *)
     Result.bind (microvm_backend_of_meta meta) (fun backend ->
       match Keeper_microvm_backend.request_delivery backend with
+      | Keeper_microvm_backend.Firecracker_agent ->
+        let timeout_sec = Option.value timeout_sec
+            ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+        Keeper_turn_sandbox_runtime_firecracker.attached ~config ~keeper_name:meta.name
+          ~container_name ~timeout_sec ~uid ~gid ~turn
       | Keeper_microvm_backend.Guest_agent ->
         Ok
           (Keeper_sandbox_remote.of_agent_socket

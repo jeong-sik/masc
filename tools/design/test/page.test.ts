@@ -60,6 +60,19 @@ test('what nobody changed is painted the same to the last point', { ...drawing, 
   assert.ok(first.equals(await painted()))
 })
 
+test('letters keep the shape that their font gives them, and are not moved to the rows of a screen', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), SIZES = Array.from({ length: 14 }, (_, i) => 30 + i * 0.7), LINE = 60, PAPER = 250
+  t.after(() => eyes.close())
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;background:#fff;color:#000} b{display:block;font:700 1px/${LINE}px sans-serif}</style>${SIZES.map(size => `<b style="font-size:${size}px">I</b>`).join('')}`)
+  await page.see(PHONE)
+  const { data, channels, width } = await page.pixels()
+  await page.close()
+  // The first row that each letter reaches. Its top ends within that row for most of the sizes, and the row is only partly dark then.
+  const darkest = (y: number) => Array.from({ length: width }, (_, x) => data[(y * width + x) * channels]!).reduce((a, b) => Math.min(a, b))
+  const tops = SIZES.map((_, i) => Array.from({ length: LINE }, (_, row) => darkest(i * LINE + row)).find(light => light < PAPER) ?? PAPER)
+  assert.ok(tops.some(light => light > 60 && light < 200), `the tops of the letters are ${tops.join(', ')}`)
+})
+
 test('words are seen however far below the screen they stand', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!), LINES = 7, TIMES = 8
   t.after(() => eyes.close())

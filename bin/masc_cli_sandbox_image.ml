@@ -159,7 +159,7 @@ type sandbox_image_builder =
    put it. A microVM keeper looks somewhere else entirely -- each runtime
    keeps its images apart from Docker's -- so the image its gate wants can
    only be made by naming that runtime here. *)
-let sandbox_image_builder runtime =
+let sandbox_image_builder ~name runtime =
   let build_command = sandbox_image_store_command runtime in
   match runtime with
   | None -> Ok { build_command; reads_stdin = true }
@@ -169,6 +169,8 @@ let sandbox_image_builder runtime =
      | Keeper_microvm_backend.On_stdin -> Ok { build_command; reads_stdin = true }
      | Keeper_microvm_backend.In_a_context_directory ->
        Ok { build_command; reads_stdin = false }
+     | Keeper_microvm_backend.Imports_kernel_rootfs ->
+       Error ("sandbox-image: " ^ Keeper_sandbox_image_resolver.firecracker_import_instructions ~name)
      | Keeper_microvm_backend.Builds_no_images ->
        Error
          (Printf.sprintf
@@ -209,14 +211,15 @@ let sandbox_image_build ~builder ~recipe ~tag ~labels =
 let sandbox_image_cmd_exit print_only tag runtime recipe_name source =
   let open Result.Syntax in
   let run =
-    let* recipe = sandbox_image_recipe ~recipe_name ~source in
     if print_only
     then (
+      let* recipe = sandbox_image_recipe ~recipe_name ~source in
       print_string recipe.Keeper_sandbox_image_version.dockerfile;
       Ok Cmd.Exit.ok)
     else
       let* runtime = runtime in
-      let* builder = sandbox_image_builder runtime in
+      let* builder = sandbox_image_builder ~name:recipe_name runtime in
+      let* recipe = sandbox_image_recipe ~recipe_name ~source in
       let built_at = Unix.gettimeofday () in
       let tag =
         match tag with
@@ -295,6 +298,13 @@ let sandbox_image_exit_of = function
     prerr_endline message;
     Cmd.Exit.some_error
 
+(* A Firecracker tag identifies a kernel and a root filesystem. Consult the
+   same typed response at setup, promotion and boot. *)
+let require_firecracker_image ~name ~reference =
+  Masc.Keeper_sandbox_microvm.image_present_for Keeper_microvm_backend.Firecracker
+    ~name:(Some name) ~image:reference
+    ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ())
+
 (* The catalog records a tag and nothing read from the store, so the store is
    asked before the file is written: a tag it does not hold, or a store that
    does not answer, is refused and nothing is saved. The catalog judges the
@@ -330,7 +340,15 @@ let sandbox_image_promote ~config_root ~command ~store ~name ~reference =
         |> Result.map_error (fun error ->
              "sandbox-image: " ^ Keeper_sandbox_image_catalog.change_error_to_string error)
       in
-      let* () = store_holds_reference () in
+      let* () =
+        match store with
+        | Keeper_sandbox_image_catalog.Microvm Keeper_microvm_backend.Firecracker ->
+          require_firecracker_image ~name ~reference
+        | Keeper_sandbox_image_catalog.Docker_daemon
+        | Keeper_sandbox_image_catalog.Microvm
+            (Keeper_microvm_backend.Apple_container | Microsandbox | Nerdctl_kata) ->
+          store_holds_reference ()
+      in
       Ok next)
   in
   Ok (Printf.sprintf "%s on %s is now %s, recorded in %s." name store_name reference path)
@@ -355,23 +373,20 @@ let sandbox_image_promote_exit base_path runtime name reference =
      sandbox_image_promote ~config_root ~command:(sandbox_image_store_command runtime)
        ~store:(sandbox_image_store runtime) ~name ~reference)
 
-(* Setup leaves the host able to start a Keeper that names [base]: when the
-   catalog has no [base] build for the chosen store, it builds one under a new
-   tag and promotes it. A promoted build is left alone. One the catalog names
-   and the store no longer has is not rebuilt behind the operator's back:
-   the catalog would then name a build nobody promoted. Names come from the
-   catalog this binary ships, so [base] is always one; a host that has not
-   promoted anything yet has no builds, which is the first case. The catalog
-   is read and written in [config_root], the root setup initialized and gives
-   the server it starts. *)
+(* Setup checks the base image in the workspace it initialized. A recipe
+   store may build its first one. Firecracker requires an explicit import
+   and promotion. A missing promoted image is always reported. *)
 let sandbox_image_ensure_exit ~config_root runtime =
   let open Result.Syntax in
   let recipe = Keeper_sandbox_image_version.base_embedded in
   let name = recipe.Keeper_sandbox_image_version.name in
   let store = sandbox_image_store runtime in
   let store_name = Keeper_sandbox_image_catalog.store_to_string store in
-  sandbox_image_exit_of
-    (let* builder = sandbox_image_builder runtime in
+  let ready reference =
+    Ok (Printf.sprintf "%s on %s is %s; left as it is." name store_name reference)
+  in
+  let prepare_recipe () =
+     let* builder = sandbox_image_builder ~name runtime in
      let build_and_promote () =
        let built_at = Unix.gettimeofday () in
        let tag = Keeper_sandbox_image_version.tag ~built_at recipe in
@@ -398,8 +413,7 @@ let sandbox_image_ensure_exit ~config_root runtime =
      | Ok pinned ->
        let reference = pinned.Keeper_sandbox_image_catalog.reference in
        (match sandbox_image_tag_presence ~command:builder.build_command ~tag:reference with
-        | Tag_present ->
-          Ok (Printf.sprintf "%s on %s is %s; left as it is." name store_name reference)
+        | Tag_present -> ready reference
         | Tag_absent ->
           let runtime_flag =
             match runtime with
@@ -427,7 +441,20 @@ let sandbox_image_ensure_exit ~config_root runtime =
           | Keeper_sandbox_image_resolver.No_image_store _
           | Keeper_sandbox_image_resolver.Catalog_unreadable _ )
           as error) ->
-       Error ("sandbox-image: " ^ Keeper_sandbox_image_resolver.error_to_string error))
+       Error ("sandbox-image: " ^ Keeper_sandbox_image_resolver.error_to_string error)
+  in
+  sandbox_image_exit_of
+    (match runtime with
+     | Some Keeper_microvm_backend.Firecracker ->
+       let* pinned =
+         Keeper_sandbox_image_resolver.resolve ~config_root ~store (Some name)
+         |> Result.map_error Keeper_sandbox_image_resolver.error_to_string
+       in
+       let reference = pinned.Keeper_sandbox_image_catalog.reference in
+       let* () = require_firecracker_image ~name ~reference in
+       ready reference
+     | None | Some (Keeper_microvm_backend.Apple_container | Microsandbox | Nerdctl_kata) ->
+       prepare_recipe ())
 
 let sandbox_image_cmd =
   (* The terms are made here, after the caller's [base_path] term exists:
@@ -484,12 +511,16 @@ let sandbox_image_cmd =
            builds the tag to promote. msb has no build command: load a build \
            into its store with `msb load`, then promote that tag with --runtime \
            microsandbox."
+      ; `P
+          "For Firecracker, import the guest kernel and root filesystem together \
+           with `masc-firecracker image import REFERENCE --kernel KERNEL --rootfs ROOTFS`. \
+           Then promote REFERENCE with --runtime firecracker."
       ]
     in
     let reference =
       let doc =
-        "Image reference in that store: the tag `masc sandbox-image` printed, or \
-         for microsandbox the tag `msb load` put there."
+        "Tag held by this store. Firecracker uses the reference given to \
+         `masc-firecracker image import`, microsandbox the tag loaded with `msb load`."
       in
       Arg.(required & pos 1 (some string) None & info [] ~docv:"REFERENCE" ~doc)
     in

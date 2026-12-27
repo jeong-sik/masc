@@ -101,3 +101,109 @@ Proof. intros [] [] programme; reflexivity. Qed.
 Theorem continuous_calls_belong_to_one_programme :
   forall same shift fresh, presenter same false shift fresh false = false.
 Proof. intros [] shift fresh; reflexivity. Qed.
+
+(** A booking is an invitation for one future shift. A standby offer,
+    by contrast, is for one break during a programme already on air. *)
+Definition booking (invited future assigned allowed original : bool) : decision :=
+  route (invited && future && assigned && allowed && original) true.
+
+Theorem no_booking_after_the_start :
+  forall invited assigned allowed original,
+    booking invited false assigned allowed original = Retire.
+Proof. intros [] assigned allowed original; reflexivity. Qed.
+
+Theorem no_transfer_of_a_booking :
+  forall invited future allowed original,
+    booking invited future false allowed original = Retire.
+Proof. intros [] [] allowed original; reflexivity. Qed.
+
+Definition cover (awaited same eligible busy closing room : bool) : decision :=
+  route (awaited && same && eligible && negb busy && negb closing && room) true.
+
+Theorem a_substitute_needs_the_same_break_and_time_to_speak :
+  forall awaited same eligible busy closing room,
+    cover awaited same eligible busy closing room = Deliver <->
+    awaited = true /\ same = true /\ eligible = true /\
+    busy = false /\ closing = false /\ room = true.
+Proof.
+  intros. unfold cover, route.
+  destruct (awaited && same && eligible && negb busy && negb closing && room) eqn:E.
+  - apply andb_true_iff in E as [E R]. apply andb_true_iff in E as [E C].
+    apply andb_true_iff in E as [E B]. apply andb_true_iff in E as [E A].
+    apply andb_true_iff in E. apply negb_true_iff in B. apply negb_true_iff in C.
+    intuition.
+  - split; [discriminate|]. intros [O [S [A [B [C R]]]]].
+    rewrite O, S, A, B, C, R in E. discriminate.
+Qed.
+
+(** A private decline may cancel the unheard question it answers.
+    The decision is still owed to the presenter. A cancellation cannot
+    be announced as an acceptance. *)
+Definition reply (early declined decision_recorded current answer : bool) : decision :=
+  if early && declined then route decision_recorded true
+  else route (current && (declined || answer)) true.
+
+Theorem a_recorded_early_decline_reaches_its_presenter :
+  forall current answer, reply true true true current answer = Deliver.
+Proof. reflexivity. Qed.
+
+Theorem an_acceptance_needs_its_answer :
+  forall early decision_recorded current, reply early false decision_recorded current false = Retire.
+Proof. intros [] decision_recorded []; reflexivity. Qed.
+
+Theorem a_decline_cannot_outlive_its_record :
+  forall current answer, reply true true false current answer = Retire.
+Proof. reflexivity. Qed.
+
+(** A call made over station audio can cross a bulletin and survive
+    the instant between a clip ending and the next clock observation. *)
+Inductive interval := Silence | Covering | Between_cuts | Other_audio.
+Inductive backlog := Empty | Bulletins | Committed.
+
+Definition heard_during (air : interval) (quiet preferred reminder retried : bool) : decision :=
+  match air with
+  | Silence => route true (quiet && preferred)
+  | Covering => route true preferred
+  | Between_cuts => if reminder || retried then Wait else Retire
+  | Other_audio => Wait
+  end.
+
+Definition in_break (valid occupied : bool) (queue : backlog) (air report : decision) : decision :=
+  if valid && negb occupied then
+    match queue with
+    | Committed => Retire
+    | Bulletins => Wait
+    | Empty => together air report
+    end
+  else Retire.
+
+Theorem no_delivery_in_unobserved_silence :
+  forall preferred reminder retried,
+    heard_during Silence false preferred reminder retried = Wait.
+Proof. reflexivity. Qed.
+
+Theorem between_cuts_only_a_fresh_call_is_lost :
+  forall quiet preferred reminder retried,
+    heard_during Between_cuts quiet preferred reminder retried = Retire <->
+    reminder = false /\ retried = false.
+Proof. intros quiet preferred [] []; cbn; intuition discriminate. Qed.
+
+Theorem an_ordinary_queue_retires_the_call :
+  forall valid occupied air report,
+    in_break valid occupied Committed air report = Retire.
+Proof. intros [] [] air report; reflexivity. Qed.
+
+Theorem a_bulletin_can_only_delay_a_valid_call :
+  forall valid occupied air report,
+    in_break valid occupied Bulletins air report = Wait <->
+    valid = true /\ occupied = false.
+Proof. intros [] [] air report; cbn; intuition discriminate. Qed.
+
+Theorem a_call_needs_its_original_break_and_a_current_report :
+  forall valid occupied queue air report,
+    in_break valid occupied queue air report = Deliver <->
+    valid = true /\ occupied = false /\ queue = Empty /\ air = Deliver /\ report = Deliver.
+Proof.
+  intros [] [] [] air report; cbn; try solve [intuition discriminate].
+  pose proof (delivery_requires_both_assignment_and_line air report). intuition.
+Qed.

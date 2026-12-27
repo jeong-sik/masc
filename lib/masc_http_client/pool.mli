@@ -222,6 +222,22 @@ val request :
     caller sees [Error] with the underlying reason. Caller decides
     whether to retry. *)
 
+val request_with_completion :
+  t ->
+  completed:response Eio.Promise.u ->
+  max_body_bytes:int ->
+  method_:http_method ->
+  url:string ->
+  headers:(string * string) list ->
+  ?body:string ->
+  unit ->
+  (response, request_error) result
+(** Like {!request}, with an external deadline and a fresh resolver
+    for this attempt. The complete size-checked and decoded response
+    reaches [completed] before the body scope closes. Neither a failed
+    read nor a partial body resolves it. Cancellation still propagates.
+    Inspect the promise after the request unwinds. *)
+
 (** {2 Idle-timeout request with streaming progress}
 
     Replaces the wall-clock total-timeout pattern used by [request].

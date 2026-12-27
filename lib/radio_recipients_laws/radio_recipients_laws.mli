@@ -18,3 +18,24 @@ val guest :
 val together : decision -> decision -> decision
 
 val presenter : bool -> bool -> bool -> bool -> bool -> bool
+
+val booking : bool -> bool -> bool -> bool -> bool -> decision
+
+val cover : bool -> bool -> bool -> bool -> bool -> bool -> decision
+
+val reply : bool -> bool -> bool -> bool -> bool -> decision
+
+type interval =
+| Silence
+| Covering
+| Between_cuts
+| Other_audio
+
+type backlog =
+| Empty
+| Bulletins
+| Committed
+
+val heard_during : interval -> bool -> bool -> bool -> bool -> decision
+
+val in_break : bool -> bool -> backlog -> decision -> decision -> decision

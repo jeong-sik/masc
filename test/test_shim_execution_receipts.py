@@ -18,6 +18,8 @@ import tempfile
 import termios
 import time
 
+from linux_task_files import process_state, read_task_file
+
 
 def call(binary: Path, root: Path, config: Path, major: int, mode: str, argv: list[str],
          acceptance_frame: bool = False, framed_stdin: bytes = b"", *,
@@ -204,10 +206,8 @@ class InteractiveRun:
         # can be added here, and only their own process groups are killed.
         groups = set(self.pids[:1])
         children = Path(f"/proc/{self.process.pid}/task/{self.process.pid}/children")
-        try:
-            direct = [int(pid) for pid in children.read_text().split()]
-        except FileNotFoundError:
-            direct = []
+        listed = read_task_file(children.read_text)
+        direct = [] if listed is None else [int(pid) for pid in listed.split()]
         for pid in direct:
             try:
                 if os.getpgid(pid) == pid:
@@ -235,13 +235,6 @@ def interactive(binary, root, config, script, timeout_sec=30, mode="effect"):
         yield run
     finally:
         run.cleanup()
-
-
-def process_state(pid):
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except FileNotFoundError:
-        return None
 
 
 def stopped_group(run, read_stdout=True):

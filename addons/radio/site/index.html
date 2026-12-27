@@ -50,15 +50,23 @@
           </div>
 
           <div id="listen-controls" class="listen-controls">
-            <div class="listen-bar">
+            <div class="listen-main">
               <button type="button" id="tune" class="btn-primary">Tune In</button>
+              <div class="volume-block">
+                <button type="button" id="mute" class="btn-icon" aria-label="Toggle mute">VOL</button>
+                <input type="range" id="volume" min="0" max="100" value="85" aria-label="Volume">
+                <span id="volume-pct" class="vol-pct">85%</span>
+              </div>
+            </div>
+            <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
+            <div class="listen-bar">
               <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
                 <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
               </button>
               <button type="button" id="mini-player-btn" class="btn-secondary">Mini player</button>
+              <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
               <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
             </div>
-            <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
             <div id="player-panel" class="listen-panel" hidden>
               <p id="player-hint"></p>
               <div id="player-options" role="group" aria-labelledby="player-hint"></div>
@@ -69,23 +77,18 @@
             </div>
           </div>
 
-          <div class="console">
-            <div class="console-controls">
-              <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
-            </div>
+          <div id="spotify-stage" class="embed-stage" hidden>
+            <div id="spotify-player"></div>
+          </div>
+          <div id="embed-stage" class="embed-stage" hidden></div>
 
+          <div class="console">
             <div class="meter-block" aria-label="Audio level meter">
               <div class="meter-head">
                 <span id="vu-mode" class="vu-mode">VU</span>
                 <span id="vu-db" class="vu-db">—</span>
               </div>
               <canvas id="vu-meter" width="240" height="20"></canvas>
-            </div>
-
-            <div class="volume-block">
-              <button type="button" id="mute" class="btn-icon" aria-label="Toggle mute">VOL</button>
-              <input type="range" id="volume" min="0" max="100" value="85" aria-label="Volume">
-              <span id="volume-pct" class="vol-pct">85%</span>
             </div>
           </div>
 
@@ -236,12 +239,6 @@
       </div>
 
       <audio id="direct-audio" preload="auto" hidden></audio>
-
-      <div id="spotify-stage" class="embed-stage" hidden>
-        <div id="spotify-player"></div>
-      </div>
-
-      <div id="embed-stage" class="embed-stage" hidden></div>
     </div>
 
     <div class="pearl">

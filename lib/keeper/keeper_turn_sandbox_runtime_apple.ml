@@ -173,7 +173,7 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
            ~container_masc_dir:Keeper_sandbox_runtime_setup.container_masc_dir
            ~keeper_name:t.meta.name in
        let endpoint = build_microvm_endpoint ~config:t.config ~meta:t.meta ~uid:t.uid ~gid:t.gid ~container_name
-           ~identity_environment:(Keeper_microvm_github_identity.environment snapshot ~container_config_dir) in
+           ~identity_environment:(Keeper_microvm_github_identity.environment snapshot ~container_config_dir) () in
        let observed = match endpoint with
          | Error detail ->
            Log.Keeper.warn ~keeper_name:t.meta.name

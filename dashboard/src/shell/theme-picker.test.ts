@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PICTURE_THEMES, type ThemePreset } from '../lib/appearance-names'
+import { PICTURE_THEMES, THEMES, type ThemePreset } from '../lib/appearance-names'
 import { readArtifactFoundationTheme } from '../lib/artifact-theme-tokens'
 import { h } from '../lib/html'
 import {
-  activeTheme, initUserPrefs, resetUserPrefs, sanitizeUserPrefs, updateUserPrefs,
+  activeTheme, initUserPrefs, pictureChoice, resetUserPrefs, sanitizeUserPrefs, updateUserPrefs,
   USER_PREFS_STORAGE_KEY, userPrefs,
 } from '../lib/user-prefs'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -57,9 +57,9 @@ describe('dashboard theme selection', () => {
       theme, lanesLook: 'machine', accent: 'jade', reduceMotion: 'on',
     })
     expect(root.dataset.dashboardLook).toBe(theme)
-    const light = theme === 'machine' || theme === 'ink'
-    expect(activeTheme.value).toBe(light ? 'light' : 'dark')
-    expect(root.dataset.theme).toBe(light ? 'light' : undefined)
+    const { scheme } = THEMES[theme]
+    expect(activeTheme.value).toBe(scheme)
+    expect(root.dataset.theme).toBe(scheme === 'light' ? 'light' : undefined)
     expect(readArtifactFoundationTheme(root).colorScheme).toBe(activeTheme.value)
 
     fireEvent.click(trigger)
@@ -67,6 +67,28 @@ describe('dashboard theme selection', () => {
     fireEvent.click(tile(screen.getByRole('dialog'), 'dark'))
     expect(root.dataset.dashboardLook).toBeUndefined()
     expect(userPrefs.value).toMatchObject({ theme: 'dark', lanesLook: 'machine', accent: 'jade' })
+  })
+
+  it('keeps the linked picture and saved workflow separate when choosing a quiet theme', () => {
+    updateUserPrefs({ lanesLook: 'lodge', accent: 'jade' })
+    render(h(ThemePicker, {}))
+    const select = (id: 'quiet' | 'dusk') => {
+      fireEvent.click(screen.getByRole('button'))
+      fireEvent.click(tile(screen.getByRole('dialog'), id))
+    }
+    select('quiet')
+    expect(activeTheme.value).toBe('light')
+    expect(pictureChoice().artwork).toBe('quiet')
+    expect(pictureChoice('dusk').artwork).toBe('dusk')
+    act(() => { updateUserPrefs({ contrast: 'high' }) })
+    select('dusk')
+    expect(activeTheme.value).toBe('dark')
+    expect(pictureChoice()).toEqual({ selected: 'dusk', artwork: null })
+    expect(pictureChoice('quiet')).toEqual({ selected: 'quiet', artwork: null })
+    act(() => { updateUserPrefs({ contrast: 'normal' }) })
+    expect(pictureChoice().artwork).toBe('dusk')
+    expect(pictureChoice('quiet').artwork).toBe('quiet')
+    expect(userPrefs.value).toMatchObject({ theme: 'dusk', accent: 'jade', lanesLook: 'lodge' })
   })
 
   it('visits samples by keyboard and restores the opener on Escape without saving', () => {
@@ -91,11 +113,14 @@ describe('dashboard theme selection', () => {
     const profile = render(h(AppearancePanel, {}))
     fireEvent.click(tile(profile.container, 'cult'))
     expect(root.dataset.dashboardLook).toBe('cult')
-    const command = buildPaletteCommands(makeSignedInSession()).find(item => item.id === 'theme:preset-ink')
-    if (!command) throw new Error('Missing ink command')
-    act(() => { command.run() })
-    expect(tile(profile.container, 'ink').getAttribute('aria-pressed')).toBe('true')
-    expect(root.dataset.dashboardLook).toBe('ink')
+    const commands = buildPaletteCommands(makeSignedInSession())
+    for (const theme of PICTURE_THEMES) {
+      const command = commands.find(item => item.id === `theme:preset-${theme}`)
+      if (!command) throw new Error(`Missing theme command for ${theme}`)
+      act(() => { command.run() })
+      expect(tile(profile.container, theme).getAttribute('aria-pressed')).toBe('true')
+      expect(root.dataset.dashboardLook).toBe(theme)
+    }
     fireEvent.click(tile(profile.container, 'paper-sepia'))
     expect(root.dataset.dashboardLook).toBeUndefined()
     expect(activeTheme.value).toBe('light')

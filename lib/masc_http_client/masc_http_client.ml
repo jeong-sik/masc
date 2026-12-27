@@ -159,13 +159,20 @@ let ensure_default_headers headers =
 (* The one typed entry point every buffered helper below goes through. The
    helpers turn [failure] into text at this boundary because their callers
    only report it; a caller that says the failure on a screen uses this. *)
-let request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ?path_encoding
-    ~method_ ~url ~headers ?body () =
+let buffered headers send =
   let headers = ensure_default_headers headers in
   with_pool @@ fun pool ->
+  send pool ~headers |> Result.map_error (fun error -> Request_failed error)
+
+let request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ~headers ?body () =
+  buffered headers @@ fun pool ~headers ->
   Pool.request pool ?clock ?timeout_seconds:timeout_sec ?max_body_bytes
     ?resolved_addresses ?path_encoding ~method_ ~url ~headers ?body ()
-  |> Result.map_error (fun error -> Request_failed error)
+
+let request_with_completion ~completed ~max_body_bytes ~method_ ~url ~headers ?body () =
+  buffered headers @@ fun pool ~headers ->
+  Pool.request_with_completion pool ~completed ~max_body_bytes ~method_ ~url ~headers ?body ()
 
 let forget_connect_failure ~url =
   match Domain.DLS.get pool_key with

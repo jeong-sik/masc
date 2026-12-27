@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320">
+  <defs>
+    <radialGradient id="dawn">
+      <stop stop-color="#ffdaad"/>
+      <stop offset="1" stop-color="#f8f7f0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#da7356"/>
+      <stop offset="1" stop-color="#efaa73"/>
+    </linearGradient>
+    <linearGradient id="haze" x2="0" y2="1">
+      <stop stop-color="#abc4b6"/>
+      <stop offset=".84" stop-color="#ecf0e6"/>
+    </linearGradient>
+    <linearGradient id="slope" x2="0" y2="1">
+      <stop stop-color="#698d80"/>
+      <stop offset="1" stop-color="#dbe7dc"/>
+    </linearGradient>
+    <linearGradient id="shore" x2=".2" y2=".91">
+      <stop stop-color="#335c54"/>
+      <stop offset="1" stop-color="#94aa97"/>
+    </linearGradient>
+  </defs>
+  <path fill="#f8f7f0" d="M0 0h960v320H0z"/>
+  <ellipse fill="url(#dawn)" cx="540" cy="120" rx="260" ry="210"/>
+  <circle fill="url(#sun)" cx="540" cy="120" r="42"/>
+  <path fill="url(#haze)" d="M0 198C128 191 191 119 257 116s118 74 220 61c70-9 127-59 191-47 95 18 135 87 292 45v145H0Z"/>
+  <path fill="url(#slope)" d="M0 140c101-9 144 54 274 64 129 11 179 63 337 5 105-39 189-126 349-143v254H0Z"/>
+  <path fill="#e7ede3" d="M0 230c244 24 390-6 586 5 124 7 245-3 374-15v100H0Z"/>
+  <path fill="url(#shore)" d="M0 187c116 7 180 71 348 80-167 14-253 0-348 29ZM960 125c-113 25-144 102-319 115 91 5 211 10 319-12Z"/>
+  <path d="M498 250h91m-73 8h52m-28 9h10m-39 12h41" fill="none" stroke="#d99e74" stroke-width="2" stroke-linecap="round"/>
+</svg>

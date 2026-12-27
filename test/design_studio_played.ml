@@ -48,6 +48,7 @@ type browser = Version of string | Not_installed | Startup_timed_out
 
 type t = {
   mutable runs : int;
+  mutable engine : string;  (* Its name, which is another one for every change of it. *)
   mutable browser : browser;
   mutable reply : asked -> reply;
   mutable heard : asked list;  (* The last one first. Without the hellos. *)
@@ -56,7 +57,8 @@ type t = {
 }
 
 let create reply =
-  { runs = 0; browser = Version "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0; stopped = [] }
+  { runs = 0; engine = "engine-1"; browser = Version "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0;
+    stopped = [] }
 
 let get key = function
   | `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null
@@ -79,7 +81,7 @@ let last played = match played.heard with
 let hello played =
   let none why say = "none", `Assoc [ "why", string why; "say", `List [ string say ] ] in
   `Assoc [
-    "engine", string "engine-1";
+    "engine", string played.engine;
     (match played.browser with
      | Version version -> "browser", string version
      | Not_installed -> none "no_browser" "there is no Chromium"
@@ -109,21 +111,12 @@ let start played () =
 
 let share (parts, whole) : Yojson.Safe.t = `List [ `Int parts; `Int whole ]
 
-(* A frame, how far to the right and down on it, and how wide and high. *)
-let spot (frame, (x, y), (width, height)) : Yojson.Safe.t =
-  `Assoc [ "frame", string frame; "x", `Float x; "y", `Float y; "width", `Float width; "height", `Float height ]
-
-let reading ?meant ?(spots = []) value say : Yojson.Safe.t =
+let reading ?meant value say : Yojson.Safe.t =
   `Assoc ([ "value", share value; "say", string say ]
-          @ Option.to_list (Option.map (fun why -> "meant", string why) meant)
-          @ if spots = [] then [] else [ "spots", `List (List.map spot spots) ])
+          @ Option.to_list (Option.map (fun why -> "meant", string why) meant))
 
-(* [check] is the name of a promise that every design makes. *)
-let at_most ?check text high readings : Yojson.Safe.t =
-  let sort = match check with
-    | None -> [ "sort", string "keep" ]
-    | Some check -> [ "sort", string "house"; "check", string check ] in
-  `Assoc ([ "text", string text; "high", share high; "readings", `List readings ] @ sort)
+let at_most ?(sort = "keep") text high readings : Yojson.Safe.t =
+  `Assoc [ "text", string text; "sort", string sort; "high", share high; "readings", `List readings ]
 
 (* A drawing at these frames. What it names is put into the folder first. *)
 let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
@@ -133,4 +126,4 @@ let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "width", `Int 390; "height", `Int 865;
              file "picture"; file "glance"; file "outline"; file "facts" ] in
   `Assoc [ "page", put page; "frames", `List (List.map shown frames); "bounds", `List bounds;
-           "lacking", `List []; "notes", `List []; "habits", `List []; "usual", `Null; "whole", `Bool whole ]
+           "lacking", `List []; "notes", `List []; "whole", `Bool whole ]

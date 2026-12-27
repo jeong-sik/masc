@@ -55,9 +55,9 @@ let presence_of_apple_json ~guest_name raw =
   else Result.bind (inventory_of_apple_json raw) (presence ~guest_name)
 ;;
 
-let read_apple ~timeout_sec =
+let read_labelled ~backend ~timeout_sec =
   match Keeper_microvm_cli_output.read ~timeout_sec
-      ~argv:(Keeper_sandbox_microvm.guest_listing_argv_for Backend.Apple_container) with
+      ~argv:(Keeper_sandbox_microvm.guest_listing_argv_for backend) with
   | Ok (Unix.WEXITED 0, stdout) -> inventory_of_apple_json stdout
   | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _stdout) ->
     Error (Command_failed status)
@@ -68,12 +68,14 @@ let read_apple ~timeout_sec =
       Error (Command_failed status)
 ;;
 
+let read_apple ~timeout_sec = read_labelled ~backend:Backend.Apple_container ~timeout_sec
+
 let read ~backend ~guest_name ~timeout_sec =
   match (backend : Backend.t) with
   | Backend.Microsandbox | Backend.Nerdctl_kata -> Error (Unsupported backend)
-  | Backend.Apple_container ->
+  | Backend.Apple_container | Backend.Firecracker ->
     if String.trim guest_name = "" then Error Invalid_guest_name
-    else Result.bind (read_apple ~timeout_sec) (presence ~guest_name)
+    else Result.bind (read_labelled ~backend ~timeout_sec) (presence ~guest_name)
 ;;
 
 let error_message = function

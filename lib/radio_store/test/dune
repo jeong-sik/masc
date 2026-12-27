@@ -1,6 +1,7 @@
 (test
  (name test_radio_store)
- (modules test_radio_store radio_break_cases radio_relief_cases)
+ (modules test_radio_store radio_break_cases radio_break_delivery_cases radio_relief_cases
+  radio_recipient_cases radio_assignment_cases)
  (libraries alcotest otoml sqlite3 unix masc.addon_database masc.radio_schedule_laws masc.radio_station
   masc.radio_store))
 

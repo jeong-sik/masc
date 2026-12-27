@@ -152,6 +152,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   // A question that was answered elsewhere stays readable until its card is closed.
   lastAsk.current = askOpen
 
+  const display = worn ?? look
   let content: ReactNode = null
   let label = ''
   if (question !== null) {
@@ -159,12 +160,12 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     label = question.text
   } else if (opened?.kind === 'keeper') {
     const keeper = now.keepers.find(({ name }) => name === opened.id)
-    if (keeper !== undefined) content = html`<${KeeperCard} keeper=${keeper} scene=${now} clock=${clock} until=${until.keepers} faces=${faces} />`
+    if (keeper !== undefined) content = html`<${KeeperCard} picture=${display.id} keeper=${keeper} scene=${now} clock=${clock} until=${until.keepers} faces=${faces} />`
     label = opened.id
   } else if (opened?.kind === 'flow') {
     const flow = now.flows?.find(({ id }) => id === opened.id)
     if (flow !== undefined) {
-      content = html`<${FlowCard} key=${flow.id} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
+      content = html`<${FlowCard} key=${flow.id} order=${display.order} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
       label = flow.name
     }
   } else if (askOpen !== null && AskCard !== null) {
@@ -206,7 +207,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   }
   const builtAt = useMemo(() => clock.peek(), [now, clock])
   return html`
-    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${(worn ?? look).name}>
+    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(display)} data-testid="lanes-look" tabIndex=${-1} aria-label=${display.name}>
       <div
         ref=${stage}
         className="lk-stage"

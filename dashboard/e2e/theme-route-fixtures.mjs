@@ -1,6 +1,6 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
-import { readJournal, workshopRack } from './theme-workshop.mjs'
+import { readJournal, workshopConnections, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
@@ -173,7 +173,7 @@ export function routeResponse(url, init, instance) {
       if (!row) return null
       return Response.json({
         installation_id: row.id, source_revision: row.source_revision, desired_revision: row.desired_revision,
-        complete: true, items: row.package.exported_tools.map(name => ({
+        complete: true, items: workshopConnections(id) ?? row.package.exported_tools.map(name => ({
           kind: 'tool', effect: 'provided', name, detail: '작업 공간에 열린 탭을 확인합니다.',
         })),
       })

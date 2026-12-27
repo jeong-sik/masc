@@ -7,7 +7,7 @@ import type { BoardPostModerationPinMutation } from '../../../__generated__/Boar
 import type { BoardPostModeration_post$key } from '../../../__generated__/BoardPostModeration_post.graphql'
 import { html } from '../../../lib/html'
 import { pushShellToast } from '../../../shell/shell-state'
-import { tellError, tellFailure, tellRefusal } from './board-entry-write'
+import { useBoardWriteFeedback } from './board-entry-write'
 
 const moderationFragment = graphql`
   fragment BoardPostModeration_post on BoardPost {
@@ -56,6 +56,7 @@ export function BoardPostModeration(props: {
 }) {
   const { id, pinned } = useFragment(moderationFragment, props.post)
   const [commit, pinning] = useMutation<BoardPostModerationPinMutation>(pinMutation)
+  const { tellError, tellRefusal } = useBoardWriteFeedback()
   const pin = () => commit({
     variables: { input: { postId: id, pinned: !pinned } },
     onError: (error) => tellError('고정 변경 실패', error),
@@ -77,6 +78,7 @@ export function BoardPostDeletion(props: {
 }) {
   const { id } = useFragment(moderationFragment, props.post)
   const [commit, deleting] = useMutation<BoardPostModerationDeleteMutation>(deleteMutation)
+  const { tellError, tellFailure } = useBoardWriteFeedback()
   const remove = () => commit({
     variables: { input: { postId: id }, connections: [...props.connections] },
     onError: (error) => tellError('게시글 삭제 실패', error),

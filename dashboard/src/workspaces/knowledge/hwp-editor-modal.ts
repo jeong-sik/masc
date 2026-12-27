@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -61,6 +62,7 @@ type EditorLoadState =
 
 type OriginPostState =
   | { readonly kind: 'idle' }
+  | { readonly kind: 'unavailable' }
   | { readonly kind: 'posting' }
   | { readonly kind: 'posted'; readonly caption: string }
   | { readonly kind: 'error'; readonly caption: string; readonly message: string }
@@ -171,6 +173,14 @@ export function HwpEditorModal({
   savingRef.current = saving
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  // Keep the original destination of an export, but let it stop accepting
+  // comments while the new attachment is being saved.
+  const canPublish = useRef(false)
+  useLayoutEffect(() => {
+    canPublish.current = publishEdited !== undefined
+    return () => { canPublish.current = false }
+  }, [publishEdited])
 
   const isEditorSessionCurrent = useCallback(
     () => mountedRef.current && isEpochCurrent(editorEpoch.current) && canWriteWorkspaceContent(authSession.peek()),
@@ -331,7 +341,11 @@ export function HwpEditorModal({
 
   const publishToOrigin = useCallback(
     async (copy: AttachmentRef, caption: string) => {
-      if (!publishEdited || !isEditorSessionCurrent()) return
+      if (!isEditorSessionCurrent()) return
+      if (!publishEdited || !canPublish.current) {
+        setOriginPostState(publishEdited ? { kind: 'unavailable' } : { kind: 'idle' })
+        return
+      }
       setOriginPostState({ kind: 'posting' })
       try {
         await publishEdited(copy, caption)
@@ -513,6 +527,11 @@ export function HwpEditorModal({
                   <div className="hem-banner-detail hem-mono">
                     ${savedAttachment.attachment_id} · ${formatAttachmentBytes(savedAttachment.bytes)}
                   </div>
+                  ${originPostState.kind === 'unavailable' && html`
+                    <div className="hem-banner-detail" data-testid="hwp-editor-origin-unavailable">
+                      저장 중 원글에 댓글을 달 수 없게 되어 편집본을 게시하지 않았습니다.
+                    </div>
+                  `}
                   ${originPostState.kind === 'posting' && html`
                     <div className="hem-banner-detail">원본 위치에 편집본 게시 중…</div>
                   `}
@@ -545,7 +564,7 @@ export function HwpEditorModal({
                   >
                     ${copiedSavedId ? 'ID 복사됨' : '첨부 ID 복사'}
                   </button>
-                  ${originPostState.kind === 'error' && html`
+                  ${publishEdited && originPostState.kind === 'error' && html`
                     <button
                       type="button"
                       className="hem-btn"

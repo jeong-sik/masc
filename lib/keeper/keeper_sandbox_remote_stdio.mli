@@ -1,4 +1,4 @@
-(** Owned interactive exec-shim session for OpenSSH and both microVM
+(** Owned interactive exec-shim session for OpenSSH and microVM
     carriers. It never substitutes a carrier or a local payload. *)
 type 'e failure =
   | Refused of Keeper_sandbox_remote.Stdio_request.refusal
@@ -40,8 +40,9 @@ val with_stdio :
 
     The callback borrows exact payload stdout and stdin. It must serialize
     writes and stop using both flows before returning. On normal return the
-    process owner closes stdin, or the guest socket shuts down its send side,
-    deliberately cancelling the shim payload. It drains stderr and remaining
+    process owner closes stdin. Guest sessions either shut down the socket's
+    send side or send the Firecracker input-end block. This deliberately
+    cancels the shim payload. The owner drains stderr and remaining
     stdout, then awaits the real carrier status or relay Exit chunk.
     [on_stdout_tail] receives every stdout byte the callback left unread;
     [on_stderr_chunk] receives bytes not removed as control frames. If the

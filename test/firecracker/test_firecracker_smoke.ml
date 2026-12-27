@@ -1,0 +1,298 @@
+(* Runs only with a fresh workspace set up by scripts/firecracker/smoke.sh.
+   No server or provider login. All requests enter through a Keeper runtime. *)
+open Masc
+module Turn = Keeper_turn_sandbox_runtime
+module Remote = Keeper_sandbox_remote
+module Lane = Keeper_sandbox_remote_lane
+module Images = Keeper_sandbox_image_resolver
+module Profile = Keeper_types_profile_sandbox
+
+let timeout_sec = 30.
+let keeper_name = "firecracker-proof"
+let backend = Keeper_microvm_backend.Firecracker
+let require label = function
+  | Ok result -> result
+  | Error detail -> failwith (label ^ ": " ^ detail)
+
+let expect label holds = if not holds then failwith label
+let report label = Printf.printf "Firecracker PASS %s\n%!" label
+
+let meta ~base_path =
+  let initial = require "Keeper declaration"
+      (Masc_test_deps.meta_of_json_fixture
+         (`Assoc ["name", `String keeper_name; "trace_id", `String "firecracker-proof"])) in
+  let declared = Keeper_meta_contract.effective_meta_result ~base_path initial
+    |> require "load the example Keeper TOML" in
+  expect "the example must declare a closed Firecracker guest"
+    (declared.sandbox_profile = Profile.Micro_vm && declared.microvm_backend = Some backend
+     && declared.network_mode = Profile.Network_none && declared.sandbox_image = Some "base");
+  declared
+;;
+
+let check_inventory ~base_path ~running =
+  let open Sandbox_fleet_types in
+  let inventory = Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec
+    |> require "read Firecracker inventory" in
+  let fleet = Sandbox_fleet.build ~base_path
+      ~probe:{ phase = Probe_fresh; measured_at = Unix.gettimeofday () }
+      ~endpoints:(Ok []) ~firecracker_inventory:(fun () -> Ok inventory) () in
+  let row =
+    match List.find_opt (fun guest -> guest.mg_keeper = keeper_name) fleet.fs_microvm_guests with
+    | Some row -> row
+    | None -> failwith "no fleet entry for the declared Keeper" in
+  expect "fleet does not match the example Keeper"
+    (row.mg_backend = Keeper_microvm_backend.to_string backend
+     && row.mg_network_mode = Profile.Network_none
+     && row.mg_guest_size.gs_cpus = Some 2 && row.mg_guest_size.gs_memory_mib = Some 2048);
+  match running with
+  | None ->
+    expect "fleet shows a removed guest" (row.mg_presence = Gp_absent && inventory = [])
+  | Some endpoint ->
+    expect "fleet did not observe the running guest"
+      (row.mg_presence = Gp_running && row.mg_guest_name = Remote.name endpoint
+       && fleet.fs_summary.sum_microvm_running = 1);
+    match row.mg_agent_socket with
+    | Sock_present _ -> ()
+    | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> failwith "fleet lost vsock"
+;;
+
+let command ?stdin_content ?(exit = 0) endpoint argv =
+  let receipt = ref None in
+  let run = Remote.runner ~on_receipt:(fun r -> receipt := Some r) ~timeout_sec endpoint in
+  match run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content
+          ~argv ~env:[||] ~cwd:None with
+  | Masc_exec.Sandbox_target.Transport_failed { reason; _ } -> failwith reason
+  | Masc_exec.Sandbox_target.Ran { status; stdout; stderr; _ } ->
+    (match !receipt with
+     | Some (Remote.Execution_observed (_, trailer)) ->
+       expect "unexpected guest exit or a missing trailer"
+         (status = Unix.WEXITED exit && trailer.exit = Some exit && not trailer.timed_out
+          && trailer.shim_error = None)
+     | None | Some (Remote.Execution_unavailable _) -> failwith "missing execution receipt");
+    stdout, stderr
+
+let interactive endpoint =
+  (* Releasing the session cancels stdin. Whichever arrives first, EOF or
+     TERM, the guest must deliver the program's own final status. *)
+  let argv = [ "sh"; "-c";
+    {|trap 'exit 7' TERM; read -r input && printf '%s' "$input"; read -r rest; exit 7|} ] in
+  let prepared =
+    match Remote.Stdio_request.prepare ~timeout_sec endpoint ~argv ~env:[||] ~cwd:None with
+    | Error _ -> failwith "cannot prepare interactive request"
+    | Ok prepared -> prepared in
+  let payload = "interactive-keeper" in
+  match Keeper_sandbox_remote_stdio.with_stdio prepared
+          ~on_dispatch:(fun () -> Ok ()) ~on_receipt:ignore
+          ~on_stderr_chunk:ignore ~on_stdout_tail:ignore
+          (fun ~input ~output ->
+            Eio.Flow.copy_string (payload ^ "\n") output;
+            let reply = Cstruct.create (String.length payload) in
+            Eio.Flow.read_exact input reply;
+            Cstruct.to_string reply) with
+  | Error _ -> failwith "interactive request was not delivered"
+  | Ok (reply, completion) ->
+    expect "interactive payload changed" (reply = payload);
+    match completion.dispatch with
+    | Remote.Payload_finished { status = Unix.WEXITED 7; _ } -> ()
+    | Remote.Payload_finished _ | Remote.Dispatch_failed _ -> failwith "lost interactive exit"
+
+let disconnect_agent endpoint =
+  match Remote.transport endpoint with
+  | Remote.Microvm { delivery=Remote.Agent_socket {host_socket; connection=Firecracker_vsock; _}; _ } ->
+    (* This is the disposable fixture's socket. Leave its VMM and API live
+       while making the old relay unreachable. *)
+    Unix.rename host_socket (host_socket ^ ".detached")
+  | Remote.Microvm { delivery=Remote.Agent_socket {connection=Published_socket; _}; _ }
+  | Remote.Microvm { delivery=Remote.Exec_per_request _; _ }
+  | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
+;;
+
+(* These are the Keeper tool handlers, including path translation, command
+   policy, the turn factory and the same inline result projection. The
+   manual fixture has no provider or external account. *)
+let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let open Yojson.Safe.Util in
+  Prompt_defaults.init ();
+  let meta = { meta with always_allow = Some true } in
+  let _installed = Keeper_approval_queue.install_persistence ~base_path:config.base_path
+    |> Result.map_error Keeper_approval_queue_result.install_error_to_string
+    |> require "fixture tool approvals" in
+  let factory = Keeper_sandbox_factory.create ~config ~meta () in
+  let turn_sandbox_factory = Some factory in
+  let result_projection = Tool_output.default_model_projection in
+  let answer operation (execution : Keeper_tool_execution.t) =
+    let data = Yojson.Safe.from_string execution.raw_output in
+    match execution.disposition with
+    | Tool_result.Completed () ->
+      expect (operation ^ " did not report success") (member "ok" data = `Bool true);
+      data
+    | Tool_result.Deferred _ | Tool_result.Failed _ ->
+      failwith (operation ^ " refused in the disposable guest: " ^ execution.raw_output) in
+  let path = "files/probe.txt" and content = "written by the Keeper" in
+  let file = ["path", `String path] in
+  let run () =
+    let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
+        ~config ~meta ~turn_sandbox_factory
+        ~publication_recovery:
+          { Keeper_publication_recovery_availability.provider =
+              Keeper_publication_recovery_availability.non_runtime_provider
+          ; keeper_name = meta.name }
+        ~args:(`Assoc (file @ ["mode", `String "overwrite"; "content", `String content]))
+        () |> answer "Write" in
+    expect "Write used another backend" (member "via" written = `String "microvm");
+    let read = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~config ~meta ~turn_sandbox_factory
+        ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
+        ~args:(`Assoc file) |> answer "Read" in
+    expect "Read did not see the written guest bytes"
+      (member "via" read = `String "microvm" && member "content" read = `String content);
+    let executed = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+        ~config ~meta ~turn_sandbox_factory ~result_projection
+        ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+        ~args:(`Assoc ["argv", `List [`String "cat"; `String path]]) ()
+        |> answer "Execute" in
+    expect "Execute did not read the written file over Firecracker"
+      (member "microvm_backend" executed = `String "firecracker"
+       && member "output" executed = `String content);
+    report "Keeper Write, Read and Execute through the turn factory"
+  in
+  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
+;;
+
+type stage = Leave_guest | Recover
+
+let sweep ~base_path =
+  let command_available = String.equal (Keeper_microvm_backend.cli_name backend) in
+  let results =
+    Turn.sweep_abandoned_microvm_guests ~base_path ~command_available ~timeout_sec
+      ~is_pid_alive:Keeper_sandbox_runtime.pid_alive
+      ~run_argv:(fun ~timeout_sec argv -> Process_eio.run_argv_with_status ~timeout_sec argv)
+  in
+  match List.assoc_opt backend results with
+  | Some { removed=[_]; failed=[] } -> ()
+  | Some {failed=(_, detail) :: _; _} -> failwith ("guest cleanup: " ^ detail)
+  | Some {failed=[]; removed=([] | _ :: _ :: _)} | None ->
+    failwith "expected one orphaned Firecracker guest to be reclaimed"
+;;
+
+let exercise ~base_path ~fs ~stage =
+  let config = Workspace.default_config base_path in
+  let meta = meta ~base_path in
+  let images = Images.shipped_layouts ()
+    |> Result.map_error Keeper_sandbox_image_catalog.load_error_to_string
+    |> require "image layouts" in
+  Keeper_microvm_shim_readiness.initialize ~fs ~base_path ~images
+  |> Result.map_error Keeper_microvm_shim_readiness.error_message |> require "shim";
+  let image = Images.for_keeper ~base_path meta
+    |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference) in
+  let turn () = Turn.create ~config ~meta ~image ~network_mode:meta.network_mode () in
+  let start runtime =
+    Turn.microvm_remote_endpoint ~timeout_sec runtime |> require "start" in
+  let stop () =
+    Turn.teardown_keeper_sandbox_by_name ~timeout_sec ~config ~keeper_name
+      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () |> require "stop" in
+  let remove () =
+    Turn.remove_keeper_volumes_by_name ~timeout_sec ~base_path ~keeper_name
+      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () in
+  let cleanup () = stop (); require "remove work disk" (remove ()) in
+  let attach () = Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta () in
+  let runtime = turn () in
+  let host_path = Filename.concat (Turn.host_root runtime) "proof.bin" in
+  let capture () =
+    match Lane.capture_read_authority ~config ~meta () with
+    | Ok (Some authority) -> authority
+    | Ok None -> failwith "a guest cannot supply shared host access"
+    | Error error -> failwith (Lane.unavailable_text error) in
+  let read read_authority =
+    Keeper_sandbox_read_backend.read_complete_file ~read_authority ~config ~meta
+      ~host_path ~timeout_sec () in
+  let exercise_guest () =
+    expect "a new server attached to an unowned guest" (Result.is_error (attach ()));
+    sweep ~base_path;
+    expect "an attached read booted a guest" (Result.is_error (attach ()));
+    check_inventory ~base_path ~running:None;
+    let first = start runtime in
+    check_inventory ~base_path ~running:(Some first);
+    report "example Keeper TOML, fleet presence, size and vsock";
+    let preserved, _ = command first ["cat"; "server-restart"] in
+    expect "orphan cleanup removed the work disk" (preserved = "preserved");
+    report "another process reclaimed the previous guest and preserved work";
+    Remote.check_preflight first |> Result.map_error Remote.preflight_failure_text
+    |> require "guest preflight";
+    let out, err = command ~exit:17 first
+        ["sh"; "-c"; "id -u; printf error >&2; exit 17"] in
+    expect "guest uid or stderr changed"
+      (String.trim out = string_of_int (Unix.getuid ()) && err = "error");
+    report "guest identity, Landlock preflight, stderr and nonzero exit";
+    let body = "keeper\000disk\255\n" in
+    ignore (command ~stdin_content:body first
+      ["sh"; "-ec"; "cat > proof.bin; printf alive > /tmp/first-boot"]);
+    let original = capture () in
+    expect "attached read returned different bytes" (require "read" (read original) = body);
+    expect "guest write appeared on the host" (not (Sys.file_exists host_path));
+    expect "live work volume removal succeeded" (Result.is_error (remove ()));
+    report "framed stdin, binary Read and refusal to delete the live disk";
+    interactive first;
+    report "interactive stdin, stdout and terminal status";
+    let next = start (turn ()) in
+    expect "a second turn replaced the first guest" (Remote.same_endpoint first next);
+    ignore (command next ["test"; "-f"; "/tmp/first-boot"]);
+    let closed = Turn.create ~config ~meta ~image ~network_mode:Profile.Network_policy () in
+    expect "policy was silently downgraded"
+      (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec closed));
+    expect "policy refusal replaced the running guest"
+      (Remote.same_endpoint next (require "attach after refusal" (attach ())));
+    report "warm adoption and network policy refusal";
+    disconnect_agent next;
+    let recovered = start (turn ()) in
+    expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
+    expect "a stale turn attached to the new generation"
+      (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec runtime));
+    expect "recovery lost the work disk" (require "read after recovery" (read (capture ())) = body);
+    report "lost vsock, live VMM recovery, refusal of the old turn";
+    ignore (command recovered ["sh"; "-ec"; "printf alive > /tmp/first-boot"]);
+    let before_stop = capture () in
+    stop ();
+    check_inventory ~base_path ~running:None;
+    expect "read restarted a stopped guest" (Result.is_error (attach ()));
+    let restarted = start (turn ()) in
+    expect "a stopped generation was reused" (not (Remote.same_endpoint recovered restarted));
+    expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
+    ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
+    expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
+    report "new boot, stale route refusal, empty scratch and retained work bytes";
+    tools ~config ~meta
+  in
+  let run () = match stage with
+    | Leave_guest ->
+      let guest = start runtime in
+      ignore (command guest ["sh"; "-ec"; "printf preserved > server-restart"]);
+      report "first process booted a guest and wrote the work disk"
+    | Recover -> exercise_guest (); cleanup (); report "guest and work disk teardown" in
+  match run () with
+   | () -> ()
+   | exception cause ->
+     let backtrace = Printexc.get_raw_backtrace () in
+     (try cleanup () with Failure reason -> prerr_endline ("cleanup: " ^ reason));
+     Printexc.raise_with_backtrace cause backtrace
+
+let () =
+  match Array.to_list Sys.argv with
+  | [_; base_path; (("leave-guest" | "recover") as command)] ->
+    let stage = if command = "leave-guest" then Leave_guest else Recover in
+    let base_path = Unix.realpath base_path in
+    let disposable = Filename.concat base_path ".firecracker-smoke" in
+    expect "this test requires a fresh, disposable workspace"
+      (In_channel.with_open_text disposable In_channel.input_line = Some base_path);
+    Unix.unlink disposable;
+    Masc_test_deps.adopt_workspace base_path;
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let fs = Eio.Stdenv.fs env in
+    Fs_compat.set_fs fs;
+    Process_eio.init ~cwd_default:Eio.Path.(fs / base_path)
+      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+    Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+      ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
+        Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs ~stage))
+  | _ -> failwith "expected a disposable Firecracker test workspace"

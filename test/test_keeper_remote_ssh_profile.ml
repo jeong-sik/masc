@@ -185,7 +185,7 @@ let test_an_unknown_backend_is_refused_by_name () =
   let doc =
     toml_doc_of_string_pairs
       [ "keeper.sandbox_profile", "microvm"
-      ; "keeper.microvm_backend", "firecracker"
+      ; "keeper.microvm_backend", "firecracker_typo"
       ]
   in
   match Masc.Keeper_types_profile_toml_parser.profile_defaults_of_toml doc with

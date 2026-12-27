@@ -15,10 +15,10 @@ type constraint_refusal =
   }
 
 val constraint_refusals_message :
-  Keeper_microvm_backend.t -> constraint_refusal list -> string
+  'a Keeper_microvm_backend.runtime -> constraint_refusal list -> string
 
 val turn_start_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   label_args:string list ->
   uid:int ->
@@ -41,7 +41,7 @@ val apple_turn_start_argv :
   policy_proxy:policy_proxy option -> (string list, apple_boot_failure) result
 
 val exec_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   uid:int ->
   gid:int ->
@@ -63,7 +63,7 @@ val shim_exec_prefix_for :
   (string list, string) result
 
 val stop_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> string list
+  Keeper_microvm_backend.container -> container_name:string -> string list
 (** Stops a guest that the caller deletes next ({!delete_force_argv_for}).
     Apple's [container stop] gets [--time 0], so it does not wait the CLI's
     default 5 second grace before killing the guest. [nerdctl] and [msb] get
@@ -71,4 +71,4 @@ val stop_argv_for :
     code: the caller reads the guest inventory afterwards. *)
 
 val delete_force_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> string list
+  Keeper_microvm_backend.container -> container_name:string -> string list

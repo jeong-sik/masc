@@ -21,6 +21,43 @@ finally:
 
 
 class CompositionReportTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("jq"), "artifact staging runs on the Actions host")
+    def test_only_a_verified_run_publishes_a_receipt(self):
+        receipt = {
+            "schema": "masc.rocq.verification.v2", "verified_at": 1,
+            "inputs_sha256": "a" * 64, "prover": "Rocq", "ocaml": "OCaml",
+            "suites": [{"suite": "tools", "namespace": "Tools", "proof": "Tools.v",
+                        "extraction": "tools", "closed": 4, "listed": 3}],
+        }
+        complete = {"schema": "masc.rocq.composition.v2", "uncovered": [], "verification": receipt}
+        partial = dict(complete, uncovered=["tools"])
+
+        def stage(mode, status, *reports):
+            with TemporaryDirectory() as folder:
+                out = Path(folder)
+                (out / "run.tmp").write_text("".join(json.dumps(r) + "\n" for r in reports))
+                run = subprocess.run(
+                    ["bash", ROOT / "proofs/ci-report.sh", mode, str(status), folder],
+                    text=True, capture_output=True,
+                )
+                artifacts = {p.name: json.loads(p.read_text()) for p in out.glob("*.json")}
+                outputs = dict(line.split("=", 1) for line in run.stdout.splitlines())
+                self.assertEqual(outputs.get("composition") == "true", "composition.json" in artifacts)
+                return run.returncode, artifacts
+
+        self.assertEqual(stage("--json", 0, receipt), (0, {"verified.json": receipt}))
+        self.assertEqual(stage("--composition", 0, complete),
+                         (0, {"verified.json": receipt, "composition.json": complete}))
+        self.assertEqual(stage("--composition", 1, partial), (1, {"composition.json": partial}))
+        self.assertEqual(stage("--composition", 7), (7, {}))
+        self.assertEqual(stage("--json", 7, receipt), (7, {}))
+        for reports in ([partial], [complete, complete], [dict(complete, verification={})],
+                        [dict(complete, schema="unknown")], [dict(complete, uncovered=None)]):
+            with self.subTest(reports=reports):
+                code, artifacts = stage("--composition", 0, *reports)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(artifacts, {})
+
     def test_only_shared_suites_connect_proofs(self):
         evidence = [{"suites": group} for group in
                     (["a", "b"], ["c", "d"], ["e", "f"], ["a", "g", "d"])]

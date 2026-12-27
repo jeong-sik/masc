@@ -169,6 +169,14 @@ val captured_tool_identity_of_files :
     Unconfigured. Reject duplicate/unknown files, absent hosts, malformed hosts,
     and missing or stale derived gitconfig; never print credential bytes. *)
 
+val local_snapshot_of_capture :
+  captured_tool_identity -> (string * (unit -> unit), string) result
+(** Private directory for a guest boot. The caller retains the cleanup
+    capability while any output can still need the captured secret files. *)
+
+val captured_git_credential_env :
+  captured_tool_identity -> config_dir:string -> (string * string) list
+
 val captured_revision : captured_tool_identity -> string
 val captured_payload : captured_tool_identity -> Fs_compat.directory_payload
 val captured_environment :

@@ -67,7 +67,7 @@ type agent_check =
   | Agent_unusable of string
   | Check_unavailable of string
 
-let check_agent ~host_socket ~expected ~connect_budget_sec ~budget_sec =
+let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
   match Fs_compat.execution_context (), Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | Fs_compat.Non_eio, (Some _ | None), (Some _ | None) ->
     Check_unavailable "a guest agent is reached only from an Eio fiber"
@@ -75,7 +75,7 @@ let check_agent ~host_socket ~expected ~connect_budget_sec ~budget_sec =
     Check_unavailable "this process has no Eio network or clock to reach the guest agent with"
   | Fs_compat.Eio_fiber, Some net, Some clock ->
     (match
-       Keeper_guest_socket.run ~net ~clock ~accept:(Keeper_guest_socket.refusal ~expected)
+       Keeper_guest_socket.run ~net ~clock ~connection ~accept:(Keeper_guest_socket.refusal ~expected)
          ~socket:host_socket ~connect_budget_sec ~budget_sec Keeper_guest_socket.Probe
      with
      | Keeper_guest_socket.Exited { code = 0; _ } -> Agent_answered
@@ -95,6 +95,9 @@ let check_agent ~host_socket ~expected ~connect_budget_sec ~budget_sec =
      | Keeper_guest_socket.Timed_out _ -> Agent_unusable "the probe ran out of time"
      | Keeper_guest_socket.Broken { reason; _ } -> Agent_unusable reason)
 ;;
+
+let check_agent = check Keeper_guest_socket.Published_socket
+let check_firecracker_agent = check Keeper_guest_socket.Firecracker_vsock
 
 type preparation_error =
   | Directory_unusable of

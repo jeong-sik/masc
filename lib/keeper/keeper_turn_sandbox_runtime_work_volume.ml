@@ -155,7 +155,7 @@ let ensure_apple_volume_helpers_absent ~keeper_name ~timeout_sec =
    use a volume shared across workspaces. This is not an independent marker
    readback or proof about a legacy or already-paused Keeper. *)
 let claim_work_volume_at_boot (t : t) ~backend ~volume_name ~timeout_sec =
-  match (backend : Keeper_microvm_backend.t) with
+  match (backend : Keeper_microvm_backend.container) with
   | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> Ok ()
   | Keeper_microvm_backend.Apple_container ->
     let claimant =
@@ -179,12 +179,15 @@ let claim_work_volume_at_boot (t : t) ~backend ~volume_name ~timeout_sec =
     before [container run] so a boot never starts without one of them. *)
 let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim) ~timeout_sec =
   let Boot_shim_verified = shim in
+  match Keeper_microvm_backend.container backend with
+  | None -> Error "the Firecracker launcher provisions its block devices"
+  | Some cli ->
   (* An older process may still run a keeper-scoped trim or repair helper, and
      no record names its workspace. Until helper and volume ownership are bound
      to a workspace, boot does not delete a possible peer's helper: a present
      or unreadable helper inventory refuses provisioning. The observation does
      not fence an older process from starting one later. *)
-  let helper_check = match (backend : Keeper_microvm_backend.t) with
+  let helper_check = match cli with
     | Keeper_microvm_backend.Apple_container ->
       ensure_apple_volume_helpers_absent ~keeper_name:t.meta.name ~timeout_sec
     | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> Ok ()
@@ -194,7 +197,7 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
   | Ok () ->
     let open Result.Syntax in
     let* apple_resolution =
-      match backend, apple_volumes with
+      match cli, apple_volumes with
       | Keeper_microvm_backend.Apple_container, Some resolved -> Ok (Some resolved)
       | Keeper_microvm_backend.Apple_container, None ->
         Result.map Option.some
@@ -210,11 +213,11 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       | None -> None, None, false
     in
     let* work_volume_name =
-      microvm_work_volume ~volume_name:work_override ~backend ~keeper_name:t.meta.name ~timeout_sec
+      microvm_work_volume ~volume_name:work_override ~backend:cli ~keeper_name:t.meta.name ~timeout_sec
     in
     let* () =
       if needs_legacy_claim
-      then claim_work_volume_at_boot t ~backend ~volume_name:work_volume_name ~timeout_sec
+      then claim_work_volume_at_boot t ~backend:cli ~volume_name:work_volume_name ~timeout_sec
       else Ok ()
     in
     let* build_volume_name =
@@ -239,7 +242,7 @@ let ensure_microvm_work_volume_mounted ?timeout_sec (t : t) ~backend ~container_
     (* Message text only. On Apple the name is the volume watch's last
        answer, so a failed admission does not spend another CLI call. *)
     let volume_name =
-      match (backend : Keeper_microvm_backend.t) with
+      match (backend : Keeper_microvm_backend.container) with
       | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> unscoped_name
       | Keeper_microvm_backend.Apple_container ->
         (match

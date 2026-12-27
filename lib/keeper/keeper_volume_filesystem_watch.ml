@@ -46,13 +46,15 @@ let image_backed (meta : Keeper_meta_contract.keeper_meta) =
   match meta.sandbox_profile, meta.microvm_backend with
   | Keeper_types_profile.Micro_vm, Some Keeper_microvm_backend.Apple_container -> true
   | ( Keeper_types_profile.Micro_vm
-    , (None | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)) )
+    , (None | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata
+                  | Keeper_microvm_backend.Firecracker)) )
   | ( (Keeper_types_profile.Docker | Keeper_types_profile.Remote_ssh)
     , ( None
       | Some
           ( Keeper_microvm_backend.Apple_container
           | Keeper_microvm_backend.Microsandbox
-          | Keeper_microvm_backend.Nerdctl_kata ) ) ) -> false
+          | Keeper_microvm_backend.Nerdctl_kata
+          | Keeper_microvm_backend.Firecracker ) ) ) -> false
 ;;
 
 let volumes_of_meta ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =

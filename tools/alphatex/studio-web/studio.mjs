@@ -2006,7 +2006,8 @@ export function mountStudio(host, bridge) {
     ])
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
-      bridge, zip, bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
+      bridge: { ...bridge, arrangements }, zip, project: source ? song : null,
+      bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
       position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },
       closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },

@@ -525,20 +525,20 @@ type registered_owner =
   ; registration : string
   }
 
-let registered_owner environment ~keeper ~app_workspace =
+let registered_owner environment ~keeper ~(bot : Slack_app.bot_identity) =
   match environment with
   | Runtime_account_access.No_keeper_access | Test_operator_access -> Ok None
   | Multi_account_zone zone ->
     Authz_zone.read zone
-    |> Result.map (fun trusted ->
+    |> Result.map (fun (trusted : Authz_zone.trusted) ->
       let open Option.Syntax in
-      let* workspace = installed_workspace trusted ~keeper in
       let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
-      let* binding, owner =
+      let* ((binding, owner) as registered) =
         Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine
       in
-      if String.equal workspace app_workspace
-         && String.equal workspace (Authz_types.Slack_team_id.to_string owner.team_id)
+      if Authz_slack_link_state.matches_installation registered
+           ~app_id:bot.bot_app_id ~team_id:bot.team_id
+         && Slack_apps.installation_is_current ~keeper_name:keeper bot
       then
         Some
           { user_id = Authz_types.Slack_user_id.to_string owner.slack_user_id

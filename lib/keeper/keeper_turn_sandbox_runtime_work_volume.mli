@@ -72,13 +72,13 @@ val microvm_guest_provisions :
 val ensure_microvm_work_volume_mounted :
   ?timeout_sec:float ->
   t ->
-  backend:Keeper_microvm_backend.t ->
+  backend:Keeper_microvm_backend.container ->
   container_name:string -> (unit, string) result
 
 val ensure_microvm_keeper_work_root :
   ?timeout_sec:float ->
   t ->
-  backend:Keeper_microvm_backend.t ->
+  backend:Keeper_microvm_backend.container ->
   container_name:string -> (unit, string) result
 
 module For_testing_microvm :
@@ -120,12 +120,12 @@ module For_testing_microvm :
     val ensure_work_volume_mounted :
       ?timeout_sec:float ->
       t ->
-      backend:Keeper_microvm_backend.t ->
+      backend:Keeper_microvm_backend.container ->
       container_name:string -> (unit, string) result
     val ensure_keeper_work_root :
       ?timeout_sec:float ->
       t ->
-      backend:Keeper_microvm_backend.t ->
+      backend:Keeper_microvm_backend.container ->
       container_name:string -> (unit, string) result
     val provision_guest :
       t ->

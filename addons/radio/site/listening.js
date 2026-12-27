@@ -22,6 +22,13 @@
   let awaitingBackup = null;
   let selected = null;
   let unavailable = new Set();
+  // The service that had only a preview of this song for the listener.
+  let preview = null;
+
+  function forgetFailures() {
+    unavailable.clear();
+    preview = null;
+  }
 
   try {
     const saved = window.localStorage.getItem(key);
@@ -226,7 +233,7 @@
     // A player choice can precede the first fresh poll after tab return.
     pendingSelection = { retry: null, retrySoloist: value === "spotify" };
     awaitingBackup = null;
-    unavailable.clear();
+    forgetFailures();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
     window.RadioPlayer?.reselect?.(true);
@@ -496,7 +503,7 @@
       if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
       awaitingBackup = null;
-      unavailable.clear();
+      forgetFailures();
       // A resumed feature still owns its failed video until the next origin poll.
       if (ready.deferredVideo && !pendingSelection) unavailable.add(ready.deferredVideo);
     }
@@ -508,7 +515,10 @@
     const retry = pendingSelection?.retry;
     if (retry) {
       const current = retry === appleKey(seg);
-      if (current) unavailable.delete(retry);
+      if (current) {
+        unavailable.delete(retry);
+        if (preview === "apple_music") preview = null;
+      }
       // Automatic playback still honors a station announcement in progress.
       if (!current || preferred === "auto") pendingSelection = null;
     }
@@ -616,7 +626,7 @@
     segmentId = null;
     selected = null;
     pendingSelection = null;
-    unavailable.clear();
+    forgetFailures();
     if (status) status.hidden = true;
   }
 
@@ -693,6 +703,16 @@
     } else if (youtube === "retry") {
       note = language ? "YouTube 재생이 멈췄습니다. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
         : "YouTube playback stopped. Retry or choose a different player. Speech will resume automatically.";
+    } else if (preview && !route.waiting && !route.checking) {
+      const service = labels[preview][language];
+      const rest = route.provider !== preview ? note
+        : language ? "다음 멘트는 자동으로 이어집니다." : "Speech will resume automatically.";
+      note = (language ? `${service}에서는 30초 미리듣기만 됩니다. 로그인과 구독을 확인해 주세요. `
+        : `${service} has only a 30-second preview for you. Check your sign-in and subscription. `) + rest;
+    } else if (route.provider === "apple_music" && !route.connected
+        && element("apple-connect-btn")?.hidden === false) {
+      note = language ? "‘Apple Music 연결’을 누르고 구독 중인 계정으로 로그인하면 곡 전체를 들을 수 있습니다. 다음 멘트는 자동으로 이어집니다."
+        : "Press Connect Apple Music and sign in with your subscription to hear the whole song. Speech will resume automatically.";
     }
     if (route.provider === "spotify" && window.RadioPlayer?.soloistUncertain?.(seg.id)) {
       note = language ? "이 Mac에서 재생이 시작됐는지 확인할 수 없습니다. 소리가 없으면 Sync Spotify를 눌러 주세요."
@@ -735,6 +755,7 @@
     holdOnPause(data) {
       return Boolean(pendingSelection || preferred === "station" || appleKey(slot(data)));
     },
+    previewed(provider) { preview = provider; },
     appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
     appleRetryTarget(data) { return appleKey(slot(data)); },
     retryApple(data, target) {

@@ -138,13 +138,20 @@ let test_unlimited_default = with_runtime (fun env sw ->
   Pool.shutdown pool;
   Eio.Stream.take completed)
 
-let test_cancellation_closes_partial_body = with_runtime (fun env sw ->
+let test_cancellation_closes_partial_body ~observe = with_runtime (fun env sw ->
   let body_started, start_body = Eio.Promise.create () in
-  let url, completed, _ = start_server ~sw env (fun _ flow ->
+  let url, closed, _ = start_server ~sw env (fun _ flow ->
     Eio.Flow.copy_string
       (Printf.sprintf "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\nx" limit) flow;
     Eio.Promise.resolve start_body ()) in
   let pool = Pool.create ~sw ~env () in
+  let received, publish = Eio.Promise.create () in
+  let read () =
+    if observe then
+      Pool.request_with_completion pool ~completed:publish ~max_body_bytes:limit
+        ~method_:`GET ~url ~headers:[] ()
+    else Pool.request pool ~max_body_bytes:limit ~method_:`GET ~url ()
+  in
   let request_scope, give_scope = Eio.Promise.create () in
   let cancelled = ref false in
   let exception Fixture_cancel in
@@ -154,18 +161,62 @@ let test_cancellation_closes_partial_body = with_runtime (fun env sw ->
         Eio.Cancel.sub (fun context ->
           Eio.Promise.resolve give_scope context;
           try
-            let _result = Pool.request pool ~max_body_bytes:limit ~method_:`GET ~url () in
+            let _result = read () in
             Alcotest.fail "cancelled partial response became a result"
           with Eio.Cancel.Cancelled Fixture_cancel -> cancelled := true)
       with Eio.Cancel.Cancelled Fixture_cancel when !cancelled -> ())
     (fun () ->
       Eio.Promise.await body_started;
       Eio.Cancel.cancel (Eio.Promise.await request_scope) Fixture_cancel);
-  Eio.Stream.take completed;
+  Eio.Stream.take closed;
   Alcotest.(check bool) "caller cancellation propagated" true !cancelled;
+  if observe then
+    Alcotest.(check bool) "no receipt for a prefix" false (Eio.Promise.is_resolved received);
   Alcotest.(check int) "cancelled connection was closed" 0 (Pool.stats pool).total_idle;
   Alcotest.(check int) "no request remains in flight" 0 (Pool.stats pool).total_inflight;
   Pool.shutdown pool)
+
+(* Arm the competing fiber first. Publishing a decoded body wakes it before
+   the client-scope watcher can finish cancelling. The request itself must
+   still be interrupted, even though its caller can now inspect the body. *)
+let test_completion_under_cancellation ~cancel_parent = with_runtime (fun env sw ->
+  let plain = String.make 512 'r' in
+  let gz = gzip_compress plain in
+  let url, closed, requests = start_server ~sw env (fun _ flow ->
+    Eio.Flow.copy_string
+      (Printf.sprintf
+         "HTTP/1.1 202 Accepted\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
+         (String.length gz) gz) flow) in
+  let received, completed = Eio.Promise.create () in
+  let exception Parent_cancel in
+  Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+    let request () =
+      match Masc_http_client.request_with_completion ~completed ~max_body_bytes:(String.length plain)
+              ~method_:`GET ~url ~headers:[ "Accept-Encoding", "gzip" ] () with
+      | Ok _ -> Alcotest.fail "request returned before its scope was cancelled"
+      | Error error -> Alcotest.fail (Masc_http_client.failure_to_string error)
+    in
+    let parent_cancelled =
+      try
+        Eio.Cancel.sub (fun parent ->
+          Eio.Fiber.first
+            (fun () ->
+              ignore (Eio.Promise.await received);
+              if cancel_parent then Eio.Cancel.cancel parent Parent_cancel)
+            request);
+        false
+      with Eio.Cancel.Cancelled Parent_cancel -> true
+    in
+    Alcotest.(check bool) "only direct parent cancellation escapes the race"
+      cancel_parent parent_cancelled;
+    (* Shutdown must not be what closes the cancelled request's socket. *)
+    Eio.Stream.take closed;
+    match Eio.Promise.peek received with
+    | None -> Alcotest.fail "lost the completed response during watcher cleanup"
+    | Some response ->
+      Alcotest.(check int) "published HTTP status" 202 response.status;
+      Alcotest.(check string) "published decoded body" plain response.body);
+  Alcotest.(check int) "no replay" 1 !requests)
 
 let test_stream_callback_rejection_closes_open_response = with_runtime (fun env sw ->
   let url, completed, requests = start_server ~sw env (fun index flow ->
@@ -337,7 +388,8 @@ let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
         flow
     else fixed_response flow payload) in
   let pool = Pool.create ~sw ~env () in
-  (match Pool.request pool ~max_body_bytes:max_bytes ~method_:`GET ~url
+  let received, publish = Eio.Promise.create () in
+  (match Pool.request_with_completion pool ~completed:publish ~max_body_bytes:max_bytes ~method_:`GET ~url
            ~headers:[ "Accept-Encoding", "gzip" ] () with
    | Ok _ -> Alcotest.fail "oversized decompressed gzip body succeeded"
    | Error (Pool.Body_limit_exceeded { status = 200; limit = l }) ->
@@ -345,6 +397,8 @@ let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
    | Error error ->
      Alcotest.failf "unexpected error for gzip bomb: %s"
        (Pool.request_error_to_string error));
+  Alcotest.(check bool) "no receipt for an oversized decoded body" false
+    (Eio.Promise.is_resolved received);
   Eio.Stream.take completed;
   Alcotest.(check int) "refused gzip connection was not parked" 0
     (Pool.stats pool).total_idle;
@@ -356,10 +410,10 @@ let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
   Eio.Stream.take completed)
 
 let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
+  let bad = "not-a-valid-gzip-stream" in
   let url, completed, requests = start_server ~sw env (fun index flow ->
     match index with
     | 1 ->
-      let bad = "not-a-valid-gzip-stream" in
       Eio.Flow.copy_string
         (Printf.sprintf
            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
@@ -374,7 +428,9 @@ let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
         "HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\n\r\n"
         flow) in
   let pool = Pool.create ~sw ~env () in
-  (match Pool.request pool ~method_:`GET ~url
+  let received, publish = Eio.Promise.create () in
+  (match Pool.request_with_completion pool ~completed:publish ~max_body_bytes:(String.length bad)
+           ~method_:`GET ~url
            ~headers:[ "Accept-Encoding", "gzip" ] () with
    | Error (Pool.Exchange_failed msg) ->
      Alcotest.(check bool) "mentions gzip decode failure" true
@@ -383,6 +439,8 @@ let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
    | Error error ->
      Alcotest.failf "unexpected error for corrupt gzip: %s"
        (Pool.request_error_to_string error));
+  Alcotest.(check bool) "no receipt for an undecodable body" false
+    (Eio.Promise.is_resolved received);
   Eio.Stream.take completed;
   Alcotest.(check int) "corrupt gzip connection was closed" 0
     (Pool.stats pool).total_idle;
@@ -409,7 +467,14 @@ let () =
       ; Alcotest.test_case "close-delimited body refused before EOF" `Quick (test_oversized Close_delimited)
       ; Alcotest.test_case "exact limit and HTTP failure preserve status/body" `Quick test_complete_and_http_error
       ; Alcotest.test_case "omission adds no default bound" `Quick test_unlimited_default
-      ; Alcotest.test_case "cancellation closes partial body" `Quick test_cancellation_closes_partial_body
+      ; Alcotest.test_case "cancellation closes partial body" `Quick
+          (test_cancellation_closes_partial_body ~observe:false)
+      ; Alcotest.test_case "a cancelled prefix never completes a response" `Quick
+          (test_cancellation_closes_partial_body ~observe:true)
+      ; Alcotest.test_case "a competing fiber can recover the completed body" `Quick
+          (test_completion_under_cancellation ~cancel_parent:false)
+      ; Alcotest.test_case "a completed body cannot suppress parent cancellation" `Quick
+          (test_completion_under_cancellation ~cancel_parent:true)
       ; Alcotest.test_case "stream callback rejection closes an open response" `Quick
           test_stream_callback_rejection_closes_open_response
       ; Alcotest.test_case "answers of length 0 are read" `Quick test_empty_bodies

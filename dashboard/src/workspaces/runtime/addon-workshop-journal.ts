@@ -4,7 +4,7 @@ import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { callOperator, currentAdmin } from './addon-operator'
-import { journalSchema } from './addon-workshop-contract'
+import { journalSchema, sameAction } from './addon-workshop-contract'
 import { verifiedPng } from './addon-workshop-png'
 import type { QuestionTarget } from './addon-workshop-request'
 import { isServingWorker } from './types'
@@ -33,7 +33,28 @@ interface Seat {
 }
 interface Round { kind: 'gate' | 'review'; ok: boolean; findings: string[] }
 interface Attempt { attempt: number; suggestion?: string; sessions: Seat[]; rounds: Round[] }
-interface Props { target: QuestionTarget; run: string; sequence: number; suggested?: boolean; suggest?: (text: string) => void }
+// Only the current suggestion and the latest reading can contribute to a revision.
+// A plate can have several views but it contributes a single reader note.
+export type RevisionSource =
+  | { kind: 'suggestion'; attempt: number }
+  | { kind: 'reading'; attempt: number; session: string; plate: number }
+interface Props {
+  target: QuestionTarget
+  run: string
+  sequence: number
+  suggested?: boolean
+  applied?: readonly RevisionSource[]
+  suggest?: (id: RevisionSource, text: string) => void
+}
+
+function AddToRequest({ source, id, text }: { source: Props; id: RevisionSource; text: string }) {
+  const { suggest, applied } = source
+  if (!suggest) return null
+  return html`<button type="button" className="lw-link" onClick=${() => suggest(id, text)}>
+    ${applied?.some(item => sameAction(item, id)) ? '작성 중인 요청으로 이동'
+      : id.kind === 'suggestion' ? '제안으로 수정 요청 쓰기' : '이 지점으로 수정 요청 쓰기'}
+  </button>`
+}
 type Failure = 'stale' | 'invalid' | 'unavailable' | 'large'
 const reasons: Record<Failure, string> = {
   stale: '새 작업 기록이 있습니다. 진행 상황을 새로 읽어 주세요.',
@@ -110,14 +131,16 @@ function Image({ source, frame }: { source: Props; frame: Frame }) {
   return html`<img src=${url} alt=${`첫 독자가 본 ${frame.plate}번 그림의 ${frame.view}번 장면`} onError=${() => setUrl(null)} />`
 }
 
-function ReaderReport({ source, reading, title, current }: { source: Props; reading: Reading; title: string; current?: boolean }) {
+function ReaderReport({ source, reading, title, current }: {
+  source: Props; reading: Reading; title: string; current?: { attempt: number; session: string }
+}) {
   const [index, setIndex] = useState(0)
   const [picture, setPicture] = useState(false)
   const frame = reading.frames[index]
   const answer = reading.answers.find(a => a.plate === (frame?.plate ?? 1))
   const shown = frame ? (answer ? [answer] : []) : reading.answers
   return html`<section className="lw-reader">
-    <b>${title}</b><small>첫 독자 · ${reading.slot}</small>
+    <small><strong>${title}</strong> · 첫 독자 · ${reading.slot}</small>
     ${frame && html`
       <label>판독 장면
         <select value=${index} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setIndex(e.currentTarget.selectedIndex)}>
@@ -135,8 +158,8 @@ function ReaderReport({ source, reading, title, current }: { source: Props; read
         <small>첫 독자에게 한 질문${q.reader && ' · ' + q.reader}</small><p>${q.question}</p></div>`)}
       <strong>그림 ${a.plate}에서 읽은 답</strong><p>${a.answer}</p>
       ${a.stuck.trim() && html`<strong className="lw-warning">막힌 곳</strong><p>${a.stuck}</p>
-        ${current && source.suggest && html`<button type="button" className="lw-link" onClick=${() =>
-          source.suggest?.(`그림 ${a.plate}에서 첫 독자가 막힌 점을 확인하고, 같은 장면에서 수정 전후를 대조해 주세요.\n독자 메모 · ${a.stuck}`)}>이 지점으로 수정 요청 쓰기</button>`}`}
+        ${current && html`<${AddToRequest} source=${source} id=${{ kind: 'reading', ...current, plate: a.plate }}
+          text=${`그림 ${a.plate}에서 첫 독자가 막힌 점을 확인하고, 같은 장면에서 수정 전후를 대조해 주세요.\n독자 메모 · ${a.stuck}`} />`}`}
     </div>`)}
   </section>`
 }
@@ -155,21 +178,21 @@ function Independence({ item }: { item: Attempt }) {
 
 function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
   const readers = attempts.flatMap(item => item.sessions.flatMap(s => s.reading
-    ? [{ title: `${item.attempt}차 · ${s.session}`, reading: s.reading, attempt: item.attempt }] : []))
+    ? [{ title: `${item.attempt}차 · ${s.session}`, reading: s.reading, attempt: item.attempt, session: s.session }] : []))
   const [prior, setPrior] = useState(Math.max(0, readers.length - 2))
   const latest = readers.at(-1)
-  const change = attempts.at(-1)?.suggestion
+  const current = attempts.at(-1)
+  const change = current?.suggestion
   const history = attempts.filter(item => item.sessions.length || item.rounds.some(round => round.findings.length)
-    || (item !== attempts.at(-1) && item.suggestion))
+    || (item !== current && item.suggestion))
   return html`<div className="lw-report">
-    ${change && html`<section className="lw-reader">
+    ${current && change && html`<section className="lw-reader">
       <h3>이번 회차의 수정 제안</h3><p>${change}</p>
-      ${source.suggest && html`<small>제안을 편집하고 비용을 확인한 뒤 제작을 맡길 수 있습니다.</small>
-        <button type="button" className="lw-link" onClick=${() => source.suggest?.(change)}>제안으로 수정 요청 쓰기</button>`}
+      <${AddToRequest} source=${source} id=${{ kind: 'suggestion', attempt: current.attempt }} text=${change} />
     </section>`}
     ${latest && html`
       <h3>${readers.length > 1 ? '수정 전후 · 첫 독자가 읽은 것' : '그림만 본 첫 독자의 답'}</h3>
-      <small>그림 번호는 각 판독의 순서입니다. 같은 장면인지 확인한 뒤 비교하세요.</small>
+      ${readers.length > 1 && html`<small>그림 번호는 각 판독의 순서입니다. 같은 장면인지 확인한 뒤 비교하세요.</small>`}
       ${readers.length > 2 && html`<label>비교할 이전 판독
         <select value=${prior} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setPrior(e.currentTarget.selectedIndex)}>
           ${readers.slice(0, -1).map((r, i) => html`<option key=${i} value=${i}>${r.title}</option>`)}
@@ -177,12 +200,13 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
       </label>`}
       <div className="lw-pair">
         ${readers.length > 1 && html`<${ReaderReport} key=${'before-' + prior} source=${source} ...${readers[prior]} />`}
-        <${ReaderReport} source=${source} current=${latest.attempt === attempts.at(-1)?.attempt} ...${latest} />
+        <${ReaderReport} source=${source} current=${latest.attempt === current?.attempt ? { attempt: latest.attempt, session: latest.session } : undefined}
+          reading=${latest.reading} title=${readers.length > 1 ? latest.title : `${latest.attempt}차`} />
       </div>
     `}
     ${history.reverse().map(item => html`<section key=${item.attempt}>
       <h3>${item.attempt}차 제작 과정</h3>
-      ${item !== attempts.at(-1) && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
+      ${item !== current && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
       <${Independence} item=${item} />
       ${item.sessions.length > 0 && html`<ol className="lw-seats">
         ${item.sessions.map((s, i) => html`<li key=${i}>

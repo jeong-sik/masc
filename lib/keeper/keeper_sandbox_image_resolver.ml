@@ -24,6 +24,14 @@ let source_flag name =
   if String.equal name Keeper_sandbox_image_version.(base_embedded.name) then ""
   else " --source <checkout>"
 
+let firecracker_import_instructions ~name =
+  let backend = Keeper_microvm_backend.Firecracker in
+  Printf.sprintf
+    "Import a kernel and guest root filesystem with \
+     %s image import <repository:tag> --kernel <kernel> --rootfs <rootfs.ext4>. \
+     Select the imported pair with masc sandbox-image promote %s <repository:tag>%s."
+    (Keeper_microvm_backend.cli_name backend) name (runtime_flag (Catalog.Microvm backend))
+
 let error_to_string = function
   | Not_declared ->
     "sandbox_image is not set. A Keeper whose sandbox_profile starts a container \
@@ -32,9 +40,10 @@ let error_to_string = function
   | Unresolved (Catalog.Unknown_image { name; known }) ->
     Printf.sprintf "sandbox_image %S is not in the image catalog (it has: %s)." name
       (match known with [] -> "no names" | names -> String.concat ", " names)
-  (* Promote records a tag the store already has. msb has no build command,
-     so its build arrives through [msb load]; every other store is built into
-     by [masc sandbox-image]. *)
+  (* Each store takes the artifact it can actually start. *)
+  | Unresolved (Catalog.Not_built_on_host {name; store = Catalog.Microvm Keeper_microvm_backend.Firecracker}) ->
+    Printf.sprintf "No Firecracker image is promoted for %S. %s" name
+      (firecracker_import_instructions ~name)
   | Unresolved (Catalog.Not_built_on_host { name; store = (Catalog.Microvm Keeper_microvm_backend.Microsandbox as store) }) ->
     Printf.sprintf
       "nothing is promoted for %S in the microsandbox image store. The msb CLI \

@@ -82,6 +82,8 @@
   keeper_turn_sandbox_runtime_work_volume
   keeper_turn_sandbox_runtime_start_failure
   keeper_turn_sandbox_runtime_process_bound
+  keeper_firecracker_guest
+  keeper_turn_sandbox_runtime_firecracker
   keeper_turn_sandbox_runtime_remote_endpoint
   keeper_turn_sandbox_runtime_volume_removal
   keeper_turn_sandbox_runtime_apple
@@ -506,6 +508,18 @@
     (echo "let ego_type_window = {js|")
     (cat %{dep:../assets/browser/ego-type-window.js})
     (echo "|js}\n")))))
+
+; The radio source in this checkout, for Lane_addon_radio_source. As for the
+; build commit (lib/build_commit/dune), the script asks git on every build and
+; the sandbox is off so that git can find the checkout.
+(rule
+ (target radio_source_generated.ml)
+ (deps
+  (sandbox none)
+  (universe))
+ (action
+  (with-stdout-to %{target}
+   (run sh %{dep:../scripts/lib/radio-source-id.sh} --ocaml))))
 
 (rule
  (target verification_presentation_inspection_parser.ml)

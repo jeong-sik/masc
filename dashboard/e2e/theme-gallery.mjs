@@ -5,12 +5,15 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
-import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
+import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
+import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
+import { checkConversations } from './theme-conversations.mjs'
+import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
@@ -48,8 +51,8 @@ async function checkWindowReturn(page) {
 }
 
 async function checkLanesPicture(page, choose) {
-  // Reload with a saved Lanes scene, then switch the surrounding dashboard
-  // twice. A remount would lose canvas state even if the same name came back.
+  // Reload with a saved Lanes scene. A remount would lose canvas state even
+  // if the same name came back after switching the surrounding dashboard.
   await page.getByTestId('lanes-look-glass').click()
   await page.getByTestId('lanes-looks').click()
   await page.getByTestId('lanes-look-cult').click()
@@ -58,12 +61,12 @@ async function checkLanesPicture(page, choose) {
   const canvas = page.locator('.ln-root[data-look="cult"] .lk-stage canvas').first()
   await canvas.waitFor()
   const original = await canvas.elementHandle()
-  for (const theme of ['machine', 'ink']) {
+  for (const theme of PICTURE_THEMES) {
     await choose(theme)
     assert.equal((await inspect(page, false)).selected, theme)
     assert(await canvas.evaluate((el, before) => before === el, original), 'Keep the Lanes scene mounted')
+    if (theme === 'ink') await capture(page, 'desktop-ink-with-candle-lanes')
   }
-  await capture(page, 'desktop-ink-with-candle-lanes')
   await page.getByTestId('lanes-view-flows').click()
   await page.locator('.ln-spot-card').first().waitFor()
 }
@@ -94,8 +97,7 @@ async function checkNarrowBar(page) {
     })
     assert(reachable, 'Clipped or covered header control ' + selector)
   }
-  await page.locator('.dl-trigger').tap()
-  await page.locator('.dl-gallery [data-theme-option=machine]').tap()
+  await checkNarrowChooser(page, () => capture(page, 'phone-gallery-narrow'))
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
@@ -117,7 +119,7 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile) {
+async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
@@ -150,30 +152,28 @@ async function scenario(origin, mobile) {
       await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
+    if (journey === 'flows') await withFlowReadings(page, origin)
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey === 'flows') return await checkFlowOrders(page, capture)
+    if (journey === 'conversation') {
+      await checkConversations({ page, mobile, size, visit, choose, capture })
+      return
+    }
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
-    await trigger.focus()
-    await page.keyboard.press('Enter')
-    await option('dark').waitFor()
-    await capture(page, size + '-gallery')
-    await page.keyboard.press('ArrowRight')
-    assert(await option('glass').evaluate(button => document.activeElement === button))
-    await page.keyboard.press('ArrowDown')
-    assert(await option(mobile ? 'btop' : 'machine').evaluate(button => document.activeElement === button))
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'detached' })
+    await checkChooser(page, () => capture(page, size + '-gallery'))
     assert.equal((await inspect(page, mobile)).selected, null)
 
     const backgrounds = new Set([original.background])
+    const entrances = new Set()
     for (const id of PICTURE_THEMES) {
       await filter.fill('dawn')
       await dawn.waitFor()
-      await choose(id)
+      const played = mobile ? await choose(id) : await chooseWithMotion(page, choose, id)
       assert.equal(await filter.inputValue(), 'dawn')
       assert.equal(await page.locator('.ln-spot-card').count(), 1)
       await filter.fill('')
@@ -181,34 +181,48 @@ async function scenario(origin, mobile) {
       const result = await inspect(page, mobile)
       console.info(size, id, result)
       assert.equal(result.selected, id)
-      assert.equal(result.scheme, id === 'machine' || id === 'ink' ? 'light' : 'dark')
+      assert.equal(result.scheme, THEMES[id].scheme)
+      assert.equal(result.scheme, result.lightSurface ? 'light' : 'dark')
       assert(result.bodyContrast >= 4.5 && result.actionContrast >= 4.5 && result.messageContrast >= 4.5)
       assert(!backgrounds.has(result.background), 'The header palette must change')
       backgrounds.add(result.background)
       if (mobile) assert(result.animations.every(anim => anim === 'none'))
-      else if (id === 'ink') await checkWindowReturn(page)
+      else {
+        assert.deepEqual(played, result.animations, id + ' panorama and vignette must finish')
+        const [panorama, vignette] = result.animations
+        assert.notEqual(panorama, 'none')
+        assert.equal(vignette, panorama)
+        assert(!entrances.has(panorama), 'Each illustration has its own entrance')
+        entrances.add(panorama)
+        if (id === 'ink') await checkWindowReturn(page)
+      }
       await capture(page, size + '-' + id)
     }
 
     await checkExtension(page, choose, PICTURE_THEMES)
     // On the phone, finish editing before the schedule success toast appears.
-    if (mobile) await checkWorkshop({ page, size, capture })
+    if (mobile) await checkWorkshop({ page, size, capture, fixtures })
     else await checkLanesPicture(page, choose)
+    const previousPicture = (await inspect(page, mobile)).selected
+    assert.equal(previousPicture, PICTURE_THEMES.at(-1))
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
-    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    assert.equal((await inspect(page, mobile)).selected, previousPicture)
+    await choose('ink')
+    const schedulePicture = (await inspect(page, mobile)).selected
+    assert.equal(schedulePicture, 'ink')
     await page.reload()
     await page.locator('.wk-schedule-row').first().waitFor()
-    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    assert.equal((await inspect(page, mobile)).selected, schedulePicture)
     await capture(page, size + '-schedules')
     await checkScheduleReturn(page)
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ contrast: 'no-preference' })
-    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await page.emulateMedia({ forcedColors: 'active' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ forcedColors: 'none' })
-    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {
@@ -237,7 +251,7 @@ async function scenario(origin, mobile) {
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
-      await checkWorkshop({ page, size, capture })
+      await checkWorkshop({ page, size, capture, fixtures })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
     await checkCustomPalettes(page, choose, size, capture)
@@ -255,7 +269,7 @@ async function scenario(origin, mobile) {
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
-    if (page) await capture(page, size + '-failure')
+    if (page) await capture(page, size + '-' + journey + '-failure')
     throw error
   } finally {
     await context.close()
@@ -272,11 +286,13 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const mobile of [false, true]) {
-    try {
-      await scenario(origin, mobile)
-    } catch (error) {
-      errors.push(error instanceof Error ? error.stack : String(error))
+  for (const journey of ['conversation', 'flows', 'gallery']) {
+    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+      try {
+        await scenario(origin, mobile, journey)
+      } catch (error) {
+        errors.push(error instanceof Error ? error.stack : String(error))
+      }
     }
   }
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },

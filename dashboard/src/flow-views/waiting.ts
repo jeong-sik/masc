@@ -2,7 +2,7 @@ import { lengthText } from './duration'
 import { amount } from './kit/words'
 import type { SceneFlow, SceneLine, ScenePassage } from './scene'
 
-const isTaken = ({ waiting }: ScenePassage) => (waiting?.takenBy?.length ?? 0) > 0
+export const isTaken = ({ waiting }: ScenePassage) => (waiting?.takenBy?.length ?? 0) > 0
 
 function text(count: number, oldestAt: number | null, by: string | null, now: number): string | null {
   if (count === 0) return null

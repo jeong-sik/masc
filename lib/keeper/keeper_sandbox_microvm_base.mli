@@ -43,7 +43,7 @@ val build_link_actions : build_link_row list -> (string * string) list
 
 val build_link_targets : build_link_row list -> string list
 
-val command_argv_for : Keeper_microvm_backend.t -> string list
+val command_argv_for : 'a Keeper_microvm_backend.runtime -> string list
 
 val unsupported_docker_flags : string list
 

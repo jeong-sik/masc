@@ -1,249 +1,199 @@
-// Real native server acceptance. Credentials arrive on stdin, never in argv/URL/artifacts.
-import { chromium } from 'playwright'
+// Exercise the installed dashboard with the two paused Keepers in the HTTP fixture.
+import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright'
 
 let input = ''
 for await (const chunk of process.stdin) input += chunk
-const { origin, token, output, sourceSha, keeper, ownedItem, balanceLabel } = JSON.parse(input)
+const { origin, workspace, output, sourceSha, keeper, ownedItem, balanceLabel } = JSON.parse(input)
 input = ''
-if (typeof balanceLabel !== 'string' || !balanceLabel) throw new Error('Missing expected wallet label')
 const target = new URL(origin)
-if (target.hostname !== '127.0.0.1' || target.protocol !== 'http:') {
-  throw new Error('Item browser acceptance requires isolated loopback HTTP')
-}
+assert.equal(target.hostname, '127.0.0.1')
+assert.equal(target.protocol, 'http:')
+assert.equal(target.origin, origin)
+assert.equal(workspace, `${output}/workspace`)
+const glasses = { glasses: '안경', shades: '선글라스' }
+assert.ok(Object.hasOwn(glasses, ownedItem))
+const other = ownedItem === 'glasses' ? 'shades' : 'glasses'
+const tab = '[data-keeper-tab="portrait-candle"]'
+const portrait = 'img.kp-portrait-preview[data-portrait-url]'
+const keeperPath = `/keepers/${encodeURIComponent(keeper)}`
+const accountPath = `/api/v1${keeperPath}/items`
+const phone = { width: 360, height: 844 }
 const browser = await chromium.launch({ headless: true })
-let validationFailed = false
-let successReceipt = null
 const requests = []
+const resources = []
 const captures = []
-const errors = []
-let page = null
+const completed = []
 let stage = 'context'
-async function retainFailure(failedStage) {
-  try {
-    await writeFile(`${output}/browser-evidence.json`, JSON.stringify({
-      scope: 'Failed isolated native-server dashboard acceptance; no PASS or rollout proof',
-      source_sha: sourceSha, keeper, owned_item: ownedItem,
-      browser_version: browser.version(), stage: failedStage, requests, captures,
-      page_error_count: errors.length, passed: false,
-    }, null, 2) + '\n')
-  } catch {
-    console.error('Item failure receipt could not be retained')
+let pageErrors = 0
+let sends = 0
+
+async function capture(page, name) {
+  const bytes = await page.screenshot({ path: `${output}/item-server-${name}.png`, timeout: 5000 })
+  captures.push({ name: `item-server-${name}`, sha256: createHash('sha256').update(bytes).digest('hex') })
+}
+
+async function publish(passed) {
+  const result = {
+    source_sha: sourceSha, keeper, owned_item: ownedItem,
+    scope: 'Native HTTP fixture with synthetic credit. The operator previews and drafts. Keeper tools buy and equip.',
+    browser_version: browser.version(), entry_paths: completed,
+    page_error_count: pageErrors, chat_submissions: sends, requests, resources, captures, stage, passed,
+  }
+  await writeFile(`${output}/browser-evidence.json`, JSON.stringify(result, null, 2) + '\n')
+}
+
+async function openStore(page, mobile) {
+  // A named Keeper uses the shell navigation. The same destination is a link
+  // on desktop and an option in the narrow screen picker.
+  await page.goto(`${origin}/dashboard/#${keeperPath}/chat`)
+  const nav = page.locator('[data-keeper-detail-nav]')
+  if (mobile) {
+    const picker = nav.getByRole('combobox')
+    await picker.selectOption({ label: '초상화 · Candle' })
+  } else {
+    await nav.getByRole('link', { name: '초상화 · Candle' }).click()
   }
 }
-try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
-  await context.addInitScript(({ token, origin }) => {
-    if (location.origin === origin) {
-      sessionStorage.setItem('masc_bearer_token', token)
-      sessionStorage.setItem('masc_bearer_token_meta', JSON.stringify({ source: 'manual' }))
-    }
-  }, { token, origin: target.origin })
-  // Keep all requests inside the isolated server; every API response is real.
-  await context.route('**/*', route => {
-    const url = new URL(route.request().url())
-    if (url.origin === target.origin) return route.continue()
-    return route.abort('blockedbyclient')
-  })
-  page = await context.newPage()
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('response', response => {
-    const url = new URL(response.url())
-    if (url.origin === target.origin && url.pathname.startsWith('/api/')) {
-      requests.push({ path: url.pathname, status: response.status() })
-    }
-  })
-  stage = 'desktop-navigation'
-  await page.goto(`${target.origin}/dashboard/#keepers?keeper=${encodeURIComponent(keeper)}`)
-  // Keeper routes open the chat workspace; its detail action exposes the tabs.
-  stage = 'desktop-detail-entry'
-  await page.getByRole('button', { name: '대화 도구', exact: true }).click()
-  await page.getByTestId('kw-chat-command-detail').click()
-  await page.getByRole('tab', { name: '아이템', exact: true }).click()
-  async function verifyPanel(requestStart) {
-    const panel = page.getByRole('tabpanel', { name: '아이템', exact: true })
-    await panel.getByText('현재 잔액', { exact: true }).locator('..')
-      .getByText(balanceLabel, { exact: true }).waitFor()
-    await panel.getByText('보유 1 / 18개', { exact: true }).waitFor()
-    await panel.getByRole('listitem').filter({ has: page.getByText(ownedItem, { exact: true }) })
-      .getByText('착용 중', { exact: true }).waitFor()
-    await panel.locator('img').first().waitFor()
-    await panel.locator('img').first().evaluate(image => image.decode())
-    if (!requests.slice(requestStart).some(row => row.path === `/api/v1/keepers/${keeper}/items` && row.status === 200)) {
-      throw new Error('Item account was not read from the real server for this entry')
-    }
-  }
-  stage = 'desktop-item-account'
-  await verifyPanel(0)
-  async function verifyMobileLayout() {
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-    if (overflow > 1) throw new Error(`served mobile dashboard overflows by ${overflow}px`)
-    const widths = await page.locator('.kw-detail-alert-strip').evaluate(strip => ({
-      alert: strip.getBoundingClientRect().width,
-      body: strip.parentElement.getBoundingClientRect().width,
-    }))
-    if (widths.alert + 1 < widths.body) {
-      throw new Error('Runtime alert is squeezed into the mobile navigation column')
-    }
-    await page.getByRole('tabpanel', { name: '아이템', exact: true }).scrollIntoViewIfNeeded()
-  }
-  async function capture(name) {
-    const path = `${output}/${name}.png`
-    await page.screenshot({ path, fullPage: true })
-    captures.push({ name, sha256: createHash('sha256').update(await readFile(path)).digest('hex') })
-  }
-  await capture('item-server-desktop')
-  stage = 'retained-detail-360px'
-  await page.setViewportSize({ width: 360, height: 844 })
-  await page.getByRole('tabpanel', { name: '아이템', exact: true })
-    .getByText('보유 1 / 18개', { exact: true }).waitFor()
-  await verifyMobileLayout()
-  await capture('item-server-mobile')
-  // Reload at the narrow viewport and verify the mobile command menu is
-  // visible and unclipped before entering Item from fresh application state.
-  const mobileRequestStart = requests.length
-  stage = 'fresh-document-mobile-entry'
-  await page.reload()
-  await page.getByRole('button', { name: 'keeper 명령', exact: true }).click()
-  const menuUnclipped = await page.getByRole('menu').evaluate(menu => {
-    const box = menu.getBoundingClientRect()
-    return menu.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2))
-  })
-  if (!menuUnclipped) throw new Error('Mobile Keeper menu is clipped at its lower edge')
-  await page.getByTestId('kw-chat-command-detail').click()
-  await page.getByRole('tab', { name: '아이템', exact: true }).click()
-  stage = 'fresh-document-mobile-item-account'
-  await verifyPanel(mobileRequestStart)
-  await verifyMobileLayout()
-  await capture('item-server-mobile-entry')
-  // The composer's command list remains a second visible entry. Exercise it
-  // on a separate fresh document so each path owns its real account request.
-  stage = 'fresh-document-mobile-composer-entry'
-  const composerRequestStart = requests.length
-  await page.reload()
-  await page.getByRole('textbox', { name: '메시지 입력', exact: true }).fill('/detail')
-  const commands = page.getByRole('listbox', { name: 'keeper slash commands', exact: true })
-  await commands.getByRole('option', { name: /\/detail\b/ }).click()
-  await page.getByRole('tab', { name: '아이템', exact: true }).click()
-  stage = 'fresh-document-mobile-composer-item-account'
-  await verifyPanel(composerRequestStart)
-  await verifyMobileLayout()
-  await capture('item-server-mobile-composer-entry')
-  stage = 'fresh-document-landscape-entry'
-  await page.setViewportSize({ width: 740, height: 360 })
-  const landscapeRequestStart = requests.length
-  await page.reload()
-  await page.getByRole('button', { name: 'keeper 명령', exact: true }).click()
-  const menu = page.getByRole('menu')
-  const toggle = page.getByRole('button', { name: 'keeper 명령', exact: true })
-  async function verifyUserMenuScroll() {
-    const before = await menu.evaluate(element => {
-      const box = element.getBoundingClientRect()
-      return { top: element.scrollTop, extent: element.scrollHeight - element.clientHeight,
-        overflowY: getComputedStyle(element).overflowY,
-        x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    })
-    if (!['auto', 'scroll'].includes(before.overflowY)) {
-      throw new Error('Landscape menu does not allow user scrolling')
-    }
-    if (before.extent <= 0) throw new Error('Landscape fixture does not exercise menu overflow')
-    await page.mouse.move(before.x, before.y)
-    await page.mouse.wheel(0, before.extent)
-    await page.waitForFunction(({ top }) => {
-      const element = document.querySelector('[role="menu"]')
-      return element && element.scrollTop > top
-    }, { top: before.top })
-    await page.waitForFunction(() => {
-      const button = document.querySelector('[data-testid="kw-chat-command-config"]')
-      if (!button) return false
-      const box = button.getBoundingClientRect()
-      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
-    })
-    const fits = await menu.evaluate(element => {
-      const box = element.getBoundingClientRect()
-      const chat = element.closest('.kw-chat').getBoundingClientRect()
-      const viewport = window.visualViewport
-      const top = viewport ? viewport.offsetTop : 0
-      const bottom = viewport ? top + viewport.height : innerHeight
-      return box.top >= Math.max(top, chat.top) - 1
-        && box.bottom <= Math.min(bottom, chat.bottom) + 1
-        && element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 2))
-        && element.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2))
-    })
-    if (!fits) throw new Error('Landscape command menu exceeds its clipping pane')
-    const toggleReachable = await toggle.evaluate(button => {
-      const box = button.getBoundingClientRect()
-      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
-    })
-    if (!toggleReachable) throw new Error('Landscape menu toggle is clipped')
-  }
-  // A hidden overflow container is programmatically scrollable, but cannot
-  // satisfy this user-input contract. Keep the production geometry unchanged.
-  const originalOverflow = await menu.evaluate(element => ({
-    value: element.style.getPropertyValue('overflow-y'),
-    priority: element.style.getPropertyPriority('overflow-y'),
-  }))
-  await menu.evaluate(element => element.style.setProperty('overflow-y', 'hidden', 'important'))
-  let hiddenRejected = false
-  try { await verifyUserMenuScroll() } catch (error) {
-    if (error.message !== 'Landscape menu does not allow user scrolling') throw error
-    hiddenRejected = true
-  } finally {
-    await menu.evaluate((element, original) => {
-      if (original.value) element.style.setProperty('overflow-y', original.value, original.priority)
-      else element.style.removeProperty('overflow-y')
-    }, originalOverflow)
-  }
-  if (!hiddenRejected) throw new Error('Hidden-overflow negative control was accepted')
-  await verifyUserMenuScroll()
-  await page.getByTestId('kw-chat-command-detail').click()
-  await page.getByRole('tab', { name: '아이템', exact: true }).click()
-  stage = 'fresh-document-landscape-item-account'
-  await verifyPanel(landscapeRequestStart)
-  await verifyMobileLayout()
-  await capture('item-server-landscape-entry')
-  stage = 'page-errors-and-receipt'
-  if (errors.length) throw new Error(`served dashboard page errors: ${errors.join(' | ')}`)
-  successReceipt = {
-    scope: 'Production dashboard bundle served by isolated native CI server; authenticated real API and synthetic paused Keeper with real free purchase/equipment ledger; no provider/model decision or rollout',
-    source_sha: sourceSha, keeper, owned_item: ownedItem, browser_version: browser.version(),
-    entry_paths: ['desktop-overflow-detail-items', 'retained-detail-360px', 'fresh-document-mobile-menu-detail-items-360px', 'fresh-document-mobile-composer-detail-items-360px', 'fresh-document-mobile-menu-detail-items-740x360'],
-    requests, captures, page_errors: errors, passed: true,
-  }
-} catch (error) {
-  validationFailed = true
-  // Keep failure evidence distinct from a PASS receipt. Never persist storage,
-  // credentials, request headers/bodies, DOM dumps or raw error text.
-  if (page && !page.isClosed()) {
-    try {
-      const name = 'item-server-failure'
-      const path = `${output}/${name}.png`
-      await page.screenshot({ path, fullPage: true, timeout: 5000 })
-      captures.push({ name, sha256: createHash('sha256').update(await readFile(path)).digest('hex') })
-    } catch {
-      console.error('Item failure screenshot could not be retained')
-    }
-  }
-  await retainFailure(stage)
-  throw error
-} finally {
+
+async function verifyAccount(page, panel, start) {
+  await panel.getByText(balanceLabel, { exact: true }).waitFor()
+  const outfit = panel.getByRole('region', { name: '착용 장신구' })
+  await outfit.getByText(glasses[ownedItem], { exact: true }).waitFor()
+  const filter = panel.getByRole('combobox', { name: '카탈로그 필터' })
+  await filter.selectOption('owned')
+  const catalog = panel.locator('.kp-catalog')
+  const owned = catalog.getByRole('button', { name: glasses[ownedItem] + ' 미리보기', exact: true })
+  await owned.waitFor()
+  await catalog.getByText(/보유.*착용 중/).waitFor()
+  assert.equal(await catalog.getByRole('button').count(), 1)
+  await filter.selectOption('')
+  await panel.locator(portrait).evaluate(img => img.decode())
+  assert.ok(requests.slice(start).some(row => row.path === accountPath && row.status === 200),
+    'account read for this entry')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+    'the page fits the viewport')
+}
+
+async function previewAndDraft(page, panel) {
+  const draft = panel.getByRole('button', { name: '대화 초안에 담기' })
+  const image = panel.locator(portrait)
+  const initial = await image.getAttribute('src')
+  await panel.getByRole('button', { name: '왕관 미리보기', exact: true }).click()
+  await panel.getByText('미리보기 · 왕관', { exact: true }).waitFor()
+  assert.equal(await draft.count(), 0, 'the crown costs more than this Keeper holds')
+  await panel.getByRole('button', { name: glasses[other] + ' 미리보기', exact: true }).click()
+  await panel.getByText('미리보기 · ' + glasses[other], { exact: true }).waitFor()
+  await page.waitForFunction(({ previous, item, selector }) => {
+    const img = document.querySelector(selector)
+    return img && img.src !== previous && img.complete && img.naturalWidth > 0
+      && new URL(img.dataset.portraitUrl, location.href).searchParams.get('preview') === item
+  }, { previous: initial, item: other, selector: tab + ' ' + portrait })
+  await image.evaluate(img => img.decode())
+  await draft.scrollIntoViewIfNeeded()
+  await capture(page, 'preview')
+  await draft.click()
+  const text = page.getByRole('textbox', { name: 'Keeper 대화 입력', exact: true })
+  await text.waitFor()
+  assert.equal(await text.inputValue(), `${other} 장신구를 최대 0 milli-Candle에 구매하고 착용해 줘.`)
+  await capture(page, 'draft')
+}
+
+async function journey(name, viewport, mobile) {
+  const context = await browser.newContext({ viewport })
+  let page
   try {
-    await browser.close()
+    stage = name + '-sign-in'
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort('blockedbyclient'))
+    // As in the installed Patchbay check, use the workspace's local login.
+    const key = (await readFile(`${workspace}/.masc/auth/local-operator.key`, 'utf8')).trim()
+    const login = await context.request.post(origin + '/api/v1/auth/local-login', {
+      headers: { origin }, data: { key }, maxRedirects: 0,
+    })
+    assert.equal(login.status(), 200)
+    page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    page.on('pageerror', () => { pageErrors++ })
+    const started = performance.now()
+    const pending = new Map()
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.origin !== origin) return
+      if (request.method() === 'POST' && url.pathname === '/api/v1/keepers/chat/stream') sends++
+      // Keep asset failures separate from API refusals. Never record query
+      // parameters, request bodies, headers or browser storage.
+      const row = {
+        stage, at_ms: Math.round(performance.now() - started), type: request.resourceType(),
+        asset: url.pathname.startsWith('/dashboard/assets/') ? url.pathname.slice('/dashboard/assets/'.length) : null,
+        status: null,
+      }
+      resources.push(row)
+      pending.set(request, row)
+    })
+    page.on('response', response => {
+      const row = pending.get(response.request())
+      if (row) row.status = response.status()
+      pending.delete(response.request())
+      const url = new URL(response.url())
+      if (url.origin === origin && url.pathname.startsWith('/api/')) {
+        requests.push({ path: url.pathname, status: response.status() })
+      }
+    })
+    page.on('requestfailed', request => pending.delete(request))
+    const panel = page.locator(tab)
+    const start = requests.length
+    stage = name + '-navigation'
+    await openStore(page, mobile)
+    stage = name + '-account'
+    await verifyAccount(page, panel, start)
+    await capture(page, name)
+    if (mobile) {
+      stage = name + '-reload'
+      const after = requests.length
+      await page.reload()
+      await verifyAccount(page, panel, after)
+      if (name === 'landscape') {
+        await capture(page, 'landscape-reloaded')
+        stage = 'retained-portrait'
+        await page.setViewportSize(phone)
+        await verifyAccount(page, panel, after)
+        await capture(page, 'retained-portrait')
+      }
+    } else {
+      stage = name + '-preview-and-draft'
+      await previewAndDraft(page, panel)
+    }
+    completed.push(name)
   } catch (error) {
-    if (validationFailed) console.error('Item browser cleanup failed after validation failure')
-    else {
-      await retainFailure('browser-cleanup')
-      throw error
+    if (page && !page.isClosed()) {
+      await capture(page, 'failure').catch(() => console.error('Item failure screenshot unavailable'))
     }
+    // Keep the browser's private diagnostics out of CI logs and artifacts.
+    throw new Error(`Item browser failed at ${stage} (${error.name})`)
+  } finally {
+    await context.close()
   }
 }
-// The pageerror listener remains active during cleanup. Validate at the final
-// publication boundary, then freeze the empty list used by the PASS receipt.
-if (errors.length) {
-  await retainFailure('browser-cleanup')
-  throw new Error('served dashboard emitted page errors during browser cleanup')
+
+let finished = false
+try {
+  await journey('desktop', { width: 1280, height: 900 }, false)
+  await journey('mobile', phone, true)
+  await journey('landscape', { width: 740, height: 360 }, true)
+  stage = 'cleanup'
+  await browser.close()
+  stage = 'request-results'
+  assert.equal(pageErrors, 0)
+  assert.equal(sends, 0)
+  assert.equal(resources.filter(row => row.status === 429).length, 0, 'rate-limited dashboard requests')
+  stage = 'complete'
+  await publish(true)
+  finished = true
+} finally {
+  if (!finished) {
+    await browser.close().finally(() => publish(false))
+  }
 }
-successReceipt.page_errors = [...errors]
-// Publish a success receipt only after browser cleanup also succeeded.
-await writeFile(`${output}/browser-evidence.json`, JSON.stringify(successReceipt, null, 2) + '\n')

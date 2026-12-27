@@ -278,20 +278,6 @@ test('what a name does to letters and colours is told with the name, and the ele
   assert.deepEqual(dress((await after({ foundation, edits: [{ old: 'color:var(--line)', new: 'color:#2050c0' }] })).followed), ['e2 colour'])
 })
 
-test('a change says where it is seen in both drawings, and what it only pushed on says no place', PATIENT, async t => {
-  const html = `<style>body{margin:0} h1{margin:0;font-size:20px;line-height:var(--day)} p{margin:0;height:30px;color:var(--line)}</style>
-<main><h1>Slow bread</h1><p>Rye and <b>oats</b></p><p>Fig</p></main>`
-  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
-  const seen = async (change: Change) => (await after(change)).changes.flatMap(({ key, was, is }) => (was || is ? [[key, ...[was, is].map(all => all?.map(({ frame, x, y, width, height }) => [frame, x, y, width, height].join(' ')))]] : []))
-  // The page grows with its title, in the same line, and both lines under it lie lower.
-  const title = ['390 0 0 390 60', '390 0 0 390 90'].map(spot => [spot])
-  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e1 size', ...title]])
-  // The bold word stands in a line that is marked as a whole.
-  const lines = ['390 0 60 390 30', '390 0 90 390 30']
-  assert.deepEqual(await seen({ foundation: SPACES.replace('#2a1c12', '#b3401a') }), [['line', lines, lines]])
-  assert.deepEqual(await seen({ edits: [{ put: '<p>Nut</p>', where: 'before', of: 'e3' }, { remove: 'e5' }] }), [['e3', undefined, ['390 0 60 390 30']], ['was e5', ['390 0 90 390 30'], undefined]])
-})
-
 test('what moves by less than anybody sees is not told, and what it pushes leads back to its author', PATIENT, async t => {
   // Two boxes fill their row to the pixel. With one less the second of them goes below the first.
   const html = '<style>body{margin:0} div{width:200px;font-size:0} i{display:inline-block;width:100px;height:40px;background:#b3401a}</style><main><div><i></i><i></i></div></main>'

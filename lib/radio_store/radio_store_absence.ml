@@ -24,6 +24,11 @@ let microphone t = key t (t.host ^ ":" ^ t.programme)
 
 type anchor = Clip of string | Gap of string
 
+let gap ~slot ~last = Gap (Option.value last ~default:(string_of_int slot))
+
+let reminder_key id = "fill-reminder:" ^ id
+let report_key id = "standby-unfilled:" ^ id
+
 let name t anchor =
   let reason, id = match anchor with Clip id -> "station_fill", id | Gap id -> "idle", id in
   String.concat ":" [ reason; t.channel; t.host; t.programme; id ]
@@ -233,6 +238,8 @@ let earlier db t anchor known =
     match here with
     | Some _ -> Ok here
     | None -> fallback ()
+
+let current db t anchor = earlier db t anchor None
 
 let follow db t ~anchor ~known ~since ~after_song ~delay ~now =
   let need = Laws.pursue (Option.is_some since) after_song false None in

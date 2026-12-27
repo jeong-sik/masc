@@ -104,3 +104,11 @@ type access =
 val open_to_edit : int -> int -> bool -> string option -> string -> access
 
 val unavailable : (string -> bool) -> string list -> string list
+
+val planning : bool -> bool -> bool
+
+val production_day : bool -> bool -> bool -> bool
+
+val still_ahead : int -> int -> bool -> bool -> bool
+
+val in_day : int -> int -> int -> int -> bool

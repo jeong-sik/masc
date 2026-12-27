@@ -29,13 +29,14 @@
  *   runtime left open in the first process then never reaches a relay's
  *   shim or its payload. Raises Unix_error.
  *
- * Off Linux the two actions raise Unix_error(ENOSYS) and no_new_privs is
+ * Off Linux the Linux-specific actions raise Unix_error(ENOSYS) and no_new_privs is
  * false: the agent runs only as a Linux guest's first process, and the same
  * source has to build on macOS for development.
  */
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <caml/alloc.h>
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
 #include <caml/fail.h>
@@ -47,6 +48,7 @@
 
 #ifdef __linux__
 #include <grp.h>
+#include <sys/socket.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -61,7 +63,68 @@
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
 #endif
+
+/* The static musl builder has libc's AF_VSOCK but no kernel headers.
+ * Linux UAPI include/uapi/linux/vm_sockets.h, native byte order. */
+struct shim_sockaddr_vm {
+  sa_family_t family;
+  unsigned short reserved;
+  unsigned int port;
+  unsigned int cid;
+  unsigned char flags;
+  unsigned char padding[sizeof(struct sockaddr) - sizeof(sa_family_t)
+                        - sizeof(unsigned short) - 2 * sizeof(unsigned int) - 1];
+};
+_Static_assert(sizeof(struct shim_sockaddr_vm) == sizeof(struct sockaddr),
+               "unexpected sockaddr_vm size");
+#define SHIM_VMADDR_CID_ANY ((unsigned int)-1)
+#define SHIM_VMADDR_CID_HOST 2U
 #endif
+
+/* The listener is nonblocking so select and accept cannot race a reset.
+ * Accepted streams are blocking until the relay enters its pump. */
+CAMLprim value ocaml_shim_agent_listen_vsock(value vport, value vbacklog)
+{
+  CAMLparam2(vport, vbacklog);
+#ifdef __linux__
+  struct shim_sockaddr_vm addr = {
+    .family = AF_VSOCK, .port = Int_val(vport), .cid = SHIM_VMADDR_CID_ANY
+  };
+  int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (fd < 0) caml_uerror("socket(AF_VSOCK)", Nothing);
+  if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+      listen(fd, Int_val(vbacklog)) < 0) {
+    int error = errno;
+    close(fd);
+    caml_unix_error(error, "bind/listen(AF_VSOCK)", Nothing);
+  }
+  CAMLreturn(Val_int(fd));
+#else
+  caml_unix_error(ENOSYS, "socket(AF_VSOCK)", Nothing);
+#endif
+}
+
+/* Unix.accept cannot represent a sockaddr_vm. Check the peer CID before
+ * handing the descriptor to OCaml so a guest-local peer gets no relay. */
+CAMLprim value ocaml_shim_agent_accept_vsock(value vlistener)
+{
+  CAMLparam1(vlistener);
+#ifdef __linux__
+  struct shim_sockaddr_vm peer = {0};
+  socklen_t length = sizeof(peer);
+  int fd = accept4(Int_val(vlistener), (struct sockaddr *)&peer, &length,
+                   SOCK_CLOEXEC);
+  if (fd < 0) caml_uerror("accept4(AF_VSOCK)", Nothing);
+  if (length != sizeof(peer) || peer.family != AF_VSOCK ||
+      peer.cid != SHIM_VMADDR_CID_HOST) {
+    close(fd);
+    CAMLreturn(Val_none);
+  }
+  CAMLreturn(caml_alloc_some(Val_int(fd)));
+#else
+  caml_unix_error(ENOSYS, "accept4(AF_VSOCK)", Nothing);
+#endif
+}
 
 #ifdef __linux__
 /* statvfs reports the flags as ST_*; mount takes them as MS_*. Mapped one

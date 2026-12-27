@@ -38,11 +38,6 @@
   touch-action: manipulation;
 }
 
-/* Where tags lie over each other, the one that somebody is at can be read. */
-.db-pin:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  z-index: 2;
-}
-
 .db-pin::before {
   content: "";
   position: absolute;

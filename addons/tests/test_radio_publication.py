@@ -32,7 +32,8 @@ class PublishTests(unittest.TestCase):
         self.repo = self.base / "source"
         (self.repo / "scripts/lib").mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/install-radio.py", self.repo / "scripts/install-radio.py")
-        shutil.copyfile(ROOT / "scripts/lib/stable_executable.py", self.repo / "scripts/lib/stable_executable.py")
+        for name in ("stable_executable.py", "radio-source-id.sh"):
+            shutil.copyfile(ROOT / "scripts/lib" / name, self.repo / "scripts/lib" / name)
         shutil.copytree(ROOT / "addons/radio", self.repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", self.repo / "addons/protocol.py")

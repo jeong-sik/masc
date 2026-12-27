@@ -9,7 +9,7 @@ module Kit = Design_studio_kit
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
-module Since = Design_studio_since
+module Store = Design_studio_store
 module Tools = Design_studio_tools
 
 open Result.Syntax
@@ -106,41 +106,53 @@ let state (kit : Kit.t) (design : Designs.t) draft =
   | Never_drawn -> "not drawn yet"
   | Not_drawn trouble -> "not drawn: " ^ fst (not_drawn (Kit.address draft) trouble)
   | Drawn drawn ->
-    let own = List.filter (fun (judged : Judge.judged) -> Option.is_none judged.bound.house) (Judge.promises drawn) in
-    let count verdict = List.length (List.filter (fun (judged : Judge.judged) -> judged.verdict = verdict) own) in
-    let unmeasured = match count Judge.Not_measured with
-      | 0 -> ""
-      | some -> Printf.sprintf ", %d not measured" some in
-    Printf.sprintf "%d of %d promises kept%s, %d to fix" (count Judge.Kept) (List.length own) unmeasured
-      (Judge.faults drawn)
+    let own = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn) in
+    let kept = List.filter (fun (judged : Judge.judged) -> judged.verdict = Judge.Kept) own in
+    Printf.sprintf "%d of %d promises kept, %d to fix" (List.length kept) (List.length own) (Judge.faults drawn)
 
 (* -- What is otherwise. -- *)
 
+(* The drawings of both at the same frames. *)
+let facts_of_both (before : Protocol.drawn) (after : Protocol.drawn) =
+  List.filter_map (fun (shown : Protocol.shown) ->
+      Option.map (fun (first : Protocol.shown) -> first.facts, shown.facts)
+        (List.find_opt (fun (first : Protocol.shown) -> String.equal first.frame shown.frame) before.shown)) after.shown
+
 let compared (kit : Kit.t) ({ design; draft; address } : Kit.seen) n made =
-  let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read address ~what:Tools.Report) in
-  let unanswered why trouble = match Kit.remedy trouble with
-    | Another_text _ -> why
-    | Another_try -> later why
-    | The_operator -> Printf.sprintf "%s. %s" why Reply.for_the_operator in
-  let nobody_can_tell = function
-    | Since.Unread -> "its records cannot be read"
-    | Gone -> "its records are gone"
-    | Other_frames -> "the two were drawn at other frames"
-    | Unanswered trouble -> unanswered (Engine.words_of trouble) trouble in
-  let* parent, change = Result.map_error nobody_can_tell (Since.edit kit draft ~parent:n) in
-  let has_no_drawing trouble =
-    let address = Kit.address parent in
-    let why = Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble)) in
-    match trouble with
-    | Drawings.Goes_on -> later why
-    | Records _ | Flawed _ -> why
-    | Unanswered trouble -> unanswered why trouble in
-  let asked draft = { Drawings.draft; brief = design.brief } in
-  let* before, after = Result.map_error has_no_drawing
-      (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
-  let+ since = Result.map_error nobody_can_tell
-      (Since.told kit change ~before:before.drawn ~after:after.drawn) in
-  after, since
+  let records = Store.read kit.store (fun db ->
+      let* parent = Drafts.find db ~design:draft.design n in
+      let+ change = Drafts.change db ~design:draft.design draft.n in
+      parent, change) in
+  let* parent, change = Result.map_error (fun (_ : string) -> "its records cannot be read") records in
+  match parent, change with
+  | None, (Some _ | None) | Some _, None -> Error "its records are gone"
+  | Some parent, Some change ->
+    let asked draft = { Drawings.draft; brief = design.brief } in
+    let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read address ~what:Tools.Report) in
+    let unanswered why trouble = match Kit.remedy trouble with
+      | Another_text _ -> why
+      | Another_try -> later why
+      | The_operator -> Printf.sprintf "%s. %s" why Reply.for_the_operator in
+    let of_the_engine answer =
+      Result.map_error (fun trouble -> unanswered (Engine.words_of trouble) trouble) answer in
+    let has_no_drawing ((asked : Drawings.asked), trouble) =
+      let address = Kit.address asked.draft in
+      let because, (_ : string list) = not_drawn address trouble in
+      let why = Printf.sprintf "%s has no drawing by the present engine: %s" address because in
+      match trouble with
+      | Drawings.Goes_on -> later why
+      | Records _ | Flawed _ -> why
+      | Unanswered trouble -> unanswered why trouble in
+    let* engine = of_the_engine (Engine.name kit.engine ~until:kit.until) in
+    let* before, after = Result.map_error has_no_drawing
+        (Drawings.pair kit.drawings ~engine ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
+    (match List.split (facts_of_both before.drawn after.drawn) with
+     | [], _ -> Error "the two were drawn at other frames"
+     | first, second ->
+       let+ difference = of_the_engine
+           (Engine.ask ~drawn_by:after.maker kit.engine ~until:kit.until
+              (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
+       after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
 (* The draft before the one that went out may be closed to whoever reads a release. *)
 let of_draft (kit : Kit.t) ({ design; draft; address } as seen : Kit.seen) ~fetch =

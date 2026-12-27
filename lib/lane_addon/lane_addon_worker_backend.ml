@@ -66,6 +66,7 @@ let backend ~store ~artifact_store () = match !override with
             let* env = match package.worker_service with
               | Browser_service _ -> Ok inherited
               | Mcp_tools -> Lane_addon_instance.offload (fun () -> Runtime_process_folder.environment inherited)
+                  |> Result.map (fun env -> Array.append env Lane_addon_radio_source.environment)
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* cleanup_context,live_ego=match package.worker_service with
               | Mcp_tools -> Ok (None,None)

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -29,13 +29,21 @@ const post = vi.fn(async (_url: string, req: RequestInit) => {
   const data = JSON.parse(String(req.body))
   return Response.json({ ...data, incarnation: data.expected_incarnation, state: 'confirmed', result: { run: 'r1' } })
 })
+function observe(sequence: number, operations = controls.operations) {
+  const workshop = { ...progress, journal: { ...progress.journal, sequence }, controls: { ...controls, sequence, operations } }
+  return { ...run, fields: { ...run.fields, workshop } }
+}
+
 function click(name: RegExp) {
   fireEvent.click(screen.getByRole('button', { name }))
 }
-function open(summary: HTMLElement) {
+async function open(summary: HTMLElement) {
   const detail = summary.closest('details')!
-  detail.open = true
-  fireEvent(detail, new Event('toggle'))
+  await act(async () => {
+    const toggled = new Promise<void>(resolve => detail.addEventListener('toggle', () => resolve(), { once: true }))
+    fireEvent.click(summary)
+    await toggled
+  })
 }
 beforeEach(() => {
   resetAuthStateForTests()
@@ -94,7 +102,7 @@ it('carries the selected audience, an alternative plan request and the reference
   const view = render(mount([options, library]))
   fireEvent.input(screen.getByLabelText('그림 질문'), { target: { value: run.fields.topic } })
   click(/기획안 먼저 보기/)
-  open(screen.getByText(/독자·설명 목표/))
+  await open(screen.getByText(/독자·설명 목표/))
   fireEvent.change(screen.getByLabelText(/표현 예시로 시작/), { target: { value: 'bird' } })
   fireEvent.change(screen.getByLabelText(/독자 수준/), { target: { value: 'expert' } })
   fireEvent.input(screen.getByLabelText(/누가 읽을까요/), { target: { value: '관찰자' } })
@@ -183,19 +191,48 @@ it('keeps stop available but requires matching submission settings to start new 
     { kind: followKind, run: 'r1', operation: 'stop', expected_seq: 17, confirm: 'confirm_action' })
 })
 
+it('identifies the selected request in the editor and sends its run even when the titles match', async () => {
+  const earlier = { ...run, subject_id: 'wind-2', observed_at: run.observed_at - 1,
+    fields: { ...run.fields, run: 'wind-2' } }
+  let sent: { request_id: string } | undefined
+  post.mockImplementation(async (_url, req) => {
+    if (req.method === 'POST') sent = JSON.parse(String(req.body))
+    return Response.json({ ...sent, incarnation: instance.incarnation, state: 'confirmed',
+      result: { run: req.method === 'POST' ? run.subject_id : earlier.subject_id } })
+  })
+  render(mount([run, earlier]))
+  await open(screen.getByText(/종료한 작업 1건/))
+  const summary = screen.getByText(/작업 번호 · wind-2/).closest('summary')!
+  await open(summary)
+  const old = within(summary.closest('details')!)
+  fireEvent.click(old.getByRole('button', { name: '수정 요청' }))
+  const form = within(old.getByRole('region', { name: '수정 요청' }))
+  const editor = form.getByRole('textbox', { description: /wind-2/ })
+  fireEvent.input(editor, { target: { value: '구름 뒤쪽을 더 밝게' } })
+  fireEvent.click(form.getByRole('button', { name: /동의하고 수정 요청/ }))
+  await old.findByText(/요청이 반영됐습니다/)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).action.run).toBe(earlier.subject_id)
+  expect(post.mock.calls.some(([url]) => url.includes('request_id=' + sent?.request_id))).toBe(true)
+  expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
+})
+
 it('keeps draft text but asks again before revising a newer observation', async () => {
   const view = render(mount([run]))
   click(/^수정 요청$/)
   const editor = within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox')
   fireEvent.input(editor, { target: { value: '두 번째 그림을 확대해 주세요' } })
-  const newer = { ...progress, journal: { ...progress.journal, sequence: 18 }, controls: { ...controls, sequence: 18 } }
-  view.rerender(mount([{ ...run, fields: { ...run.fields, workshop: newer } }]))
+  view.rerender(mount([observe(18, ['revise', 'stop'])]))
   expect(screen.getByText(/작업 기록이 바뀌었습니다/)).toBeDefined()
-  expect(screen.queryByRole('button', { name: /비용·제출 범위/ })).toBeNull()
+  click(/^작업 중단$/)
+  const stop = within(screen.getByRole('region', { name: '작업 중단' }))
+  expect((stop.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+  fireEvent.input(stop.getByRole('textbox'), { target: { value: '다른 내용' } })
+  fireEvent.click(stop.getByRole('button', { name: '취소' }))
+  expect(screen.queryByRole('button', { name: /비용·제출 동의하고 수정 요청/ })).toBeNull()
   click(/^수정 요청$/)
   expect(screen.getByDisplayValue('두 번째 그림을 확대해 주세요')).toBeDefined()
   expect(post).not.toHaveBeenCalled()
-  click(/비용·제출 범위/)
+  click(/비용·제출 동의하고 수정 요청/)
   await screen.findByText(/요청이 반영됐습니다/)
   expect(JSON.parse(String(post.mock.calls[0]![1].body)).action).toEqual(
     { kind: followKind, run: 'r1', operation: 'revise', expected_seq: 18, note: '두 번째 그림을 확대해 주세요', confirm: scope })
@@ -206,7 +243,7 @@ it('requires a change and fresh consent, posts once, then only reads after an un
   const view = render(mount([run]))
   click(/^수정 요청$/)
   const region = within(screen.getByRole('region', { name: '수정 요청' }))
-  const submit = region.getByRole('button', { name: /비용·제출 범위/ })
+  const submit = region.getByRole('button', { name: /비용·제출 동의하고 수정 요청/ })
   expect((submit as HTMLButtonElement).disabled).toBe(true)
   fireEvent.input(region.getByRole('textbox'), { target: { value: '바람의 방향을 표시' } })
   fireEvent.click(submit)
@@ -217,8 +254,60 @@ it('requires a change and fresh consent, posts once, then only reads after an un
   await waitFor(() => expect(post.mock.calls.some(([url]) => url.includes('request_id='))).toBe(true))
   expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
   view.unmount()
-  render(mount([run]))
+  render(mount([observe(18)]))
   expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+  click(/^결과만 다시 조회$/)
+  await waitFor(() => expect(post.mock.calls.at(-1)?.[0]).toContain('request_id=' + sent.request_id))
+  expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
+})
+
+it('keeps an oversize revision editable and submits only the shortened text', async () => {
+  const note = '날개에 바람 표시'
+  const row = { ...run, fields: { ...run.fields, workshop: { ...progress,
+    controls: { ...controls, note_limit: note.length } } } }
+  render(mount([row]))
+  click(/^수정 요청$/)
+  const form = within(screen.getByRole('region', { name: '수정 요청' }))
+  const editor = form.getByRole('textbox') as HTMLTextAreaElement
+  const submit = form.getByRole('button', { name: /동의하고 수정 요청/ })
+  const pasted = note + '를 추가'
+  fireEvent.input(editor, { target: { value: pasted } })
+  fireEvent.click(submit)
+  expect(editor.value).toBe(pasted)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.input(editor, { target: { value: note } })
+  fireEvent.click(submit)
+  await screen.findByText(/요청이 반영됐습니다/)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).action.note).toBe(note)
+})
+
+it('only looks up a lost outcome and refuses a conflicting refusal until the exact action is confirmed', async () => {
+  let submitted: { request_id: string; action: Record<string, unknown> } | undefined
+  let confirmed = false
+  post.mockImplementation(async (_url, req) => {
+    if (req.method === 'POST') submitted = JSON.parse(String(req.body))
+    const state = req.method === 'POST' ? 'outcome_unknown' : confirmed ? 'confirmed' : 'failed_before_effect'
+    return Response.json({ ...submitted, incarnation: instance.incarnation, state, result: { run: run.subject_id } })
+  })
+  const view = render(mount([run]))
+  click(/^수정 요청$/)
+  const text = '첫 장면의 바람 방향을 표시'
+  fireEvent.input(within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox'), { target: { value: text } })
+  click(/비용·제출 동의하고 수정 요청/)
+  await waitFor(() => expect(post.mock.calls.some(([url]) => url.includes('request_id=' + submitted?.request_id))).toBe(true))
+  await open(screen.getByText(/요청 번호와 보낸 내용/))
+  expect(screen.getByText(text)).toBeDefined()
+  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+  view.rerender(mount([observe(18, ['revise', 'stop'])]))
+  expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
+  click(/^작업 중단$/)
+  fireEvent.click(within(screen.getByRole('region', { name: '작업 중단' })).getByRole('button', { name: '취소' }))
+  confirmed = true
+  click(/^결과만 다시 조회$/)
+  await screen.findByRole('button', { name: '수정 요청' })
+  expect(post.mock.calls.at(-1)?.[0]).toContain('request_id=' + submitted?.request_id)
+  expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
 })
 
 it('diagnoses the waiting desk in place without starting work or mistaking another patch for its path', async () => {
@@ -255,12 +344,55 @@ it('keeps feedback without inventing empty production chapters or staff', async 
     ],
   } }))
   render(mount([run]))
-  open(screen.getByText(/담당자별 작업/))
-  open(await screen.findByText(/자동 검사 당시 지적/))
+  await open(screen.getByText(/담당자별 작업/))
+  await open(await screen.findByText(/자동 검사 당시 지적/))
   expect(screen.getByText('설명이 그림과 겹칩니다')).toBeDefined()
   expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
   expect(screen.queryByText(/담당자와 모델은/)).toBeNull()
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it.each(['unchanged', 'observation first', 'refusal first'])('reopens a refusal with fresh consent, %s', async order => {
+  const note = '그림 1에 있던 표시를 그림 2에도 넣어 주세요.'
+  const latest = order === 'unchanged' ? run : observe(18)
+  let refuse!: () => void
+  post.mockImplementationOnce((_url, req) => new Promise<Response>(resolve => {
+    refuse = () => resolve(Response.json({
+      ...JSON.parse(String(req.body)), incarnation: instance.incarnation, state: 'failed_before_effect',
+    }))
+  }))
+  const view = render(mount([run]))
+  click(/^수정 요청$/)
+  const editor = () => within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox')
+  expect(document.activeElement).toBe(editor())
+  fireEvent.input(editor(), { target: { value: note } })
+  click(/비용·제출 동의하고 수정 요청/)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  if (order === 'observation first') {
+    view.rerender(mount([latest]))
+    expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
+  }
+  await act(async () => { refuse() })
+  await screen.findByRole('button', { name: '작성한 요청 다시 열기' })
+  if (order === 'refusal first') view.rerender(mount([latest]))
+  view.rerender(mount([{ ...run, subject_id: 'other', fields: { ...run.fields, run: 'other' } }]))
+  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+  view.rerender(mount([latest], false))
+  click(/^작성한 요청 다시 열기$/)
+  expect(screen.queryByRole('region', { name: '수정 요청' })).toBeNull()
+  view.rerender(mount([latest]))
+  click(/^작성한 요청 다시 열기$/)
+  expect(document.activeElement).toBe(editor())
+  expect((editor() as HTMLTextAreaElement).value).toBe(note)
+  expect(post).toHaveBeenCalledTimes(1)
+  fireEvent.input(editor(), { target: { value: '그림 2의 화살표를 크게' } })
+  click(/비용·제출 동의하고 수정 요청/)
+  await screen.findByText(/요청이 반영됐습니다/)
+  const calls = post.mock.calls.map(([, req]) => JSON.parse(String(req.body)))
+  expect(calls).toHaveLength(2)
+  expect(calls[1].request_id).not.toBe(calls[0].request_id)
+  expect(calls[1].action).toEqual({ ...calls[0].action, expected_seq: latest.fields.workshop.controls.sequence,
+    note: '그림 2의 화살표를 크게' })
 })
 
 it('offers a journal suggestion again after the refusal has been dismissed', async () => {
@@ -273,10 +405,10 @@ it('offers a journal suggestion again after the refusal has been dismissed', asy
   })
   render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
     journal: { ...progress.journal, suggested: true } } } }]))
-  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await open(screen.getByText(/수정 제안 · 담당자별 작업/))
   await screen.findByText(change)
   click(/^제안으로 수정 요청 쓰기$/)
-  click(/비용·제출 범위/)
+  click(/비용·제출 동의하고 수정 요청/)
   await screen.findByText(/요청을 실행하지 않았습니다/)
   expect(screen.queryByRole('button', { name: '제안으로 수정 요청 쓰기' })).toBeNull()
   click(/^닫기$/)
@@ -296,7 +428,7 @@ it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens th
   render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
     journal: { ...progress.journal, suggested: true }, controls: { ...controls, operations: [op] } } } }]))
   expect(screen.queryByText(change)).toBeNull()
-  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await open(screen.getByText(/수정 제안 · 담당자별 작업/))
   await screen.findByText(change)
   expect(screen.getByText(/지난 수정 제안 · 지난 제안/)).toBeDefined()
   expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
@@ -304,8 +436,40 @@ it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens th
   const editor = within(screen.getByRole('region', { name: title })).getByRole('textbox') as HTMLTextAreaElement
   expect(editor.value).toBe(change)
   fireEvent.input(editor, { target: { value: '직접 다듬은 제안' } })
+  click(/^작성 중인 요청으로 이동$/)
   expect(editor.value).toBe('직접 다듬은 제안')
+  expect(document.activeElement).toBe(editor)
+  fireEvent.input(editor, { target: { value: '' } })
+  click(/^제안으로 수정 요청 쓰기$/)
+  expect(editor.value).toBe(change)
+  fireEvent.click(within(screen.getByRole('region', { name: title })).getByRole('button', { name: '취소' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: title }))
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the edited suggestion through new observations and accepts a new attempt separately', async () => {
+  const original = '제목을 한 줄로'
+  const next = '각 장면에 번호 붙이기'
+  for (const [sequence, attempt, suggestion] of [[17, 1, original], [18, 1, original], [19, 2, next]] as const) {
+    post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+      schema: journalSchema, run: run.subject_id, sequence, attempts: [{ attempt, suggestion, rounds: [], sessions: [] }],
+    } }))
+  }
+  const view = render(mount([run]))
+  await open(screen.getByText(/담당자별 작업/))
+  await screen.findByText(original)
+  click(/^제안으로 수정 요청 쓰기$/)
+  const draft = () => within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox') as HTMLTextAreaElement
+  const edited = '제목을 조금 더 짧게'
+  fireEvent.input(draft(), { target: { value: edited } })
+  view.rerender(mount([observe(18)]))
+  fireEvent.click(await screen.findByRole('button', { name: '작성 중인 요청으로 이동' }))
+  expect(draft().value).toBe(edited)
+  view.rerender(mount([observe(19)]))
+  await screen.findByText(next)
+  click(/^제안으로 수정 요청 쓰기$/)
+  expect(draft().value).toBe(edited + '\n' + next)
+  expect(post.mock.calls.every(([, init]) => JSON.parse(String(init.body)).arguments.tool === 'workshop_journal_v1')).toBe(true)
 })
 
 it('reads only matching private records and releases them when the evidence changes', async () => {
@@ -319,14 +483,22 @@ it('reads only matching private records and releases them when the evidence chan
   post.mockImplementation(async () => Response.json({ status: 'confirmed', result: raw }))
   const v = render(mount([run]))
   expect(post).not.toHaveBeenCalled()
-  open(screen.getByText(/담당자별 작업/))
+  await open(screen.getByText(/담당자별 작업/))
   await screen.findByText(answer)
   expect(screen.getByText(/담당자와 모델은/)).toBeDefined()
   expect(screen.getByText('바람은 어디에서 불까요?')).toBeDefined()
   expect(screen.getByText(/같은 모델이 보고/)).toBeDefined()
+  click(/^수정 요청$/)
+  const draft = within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox')
+  const first = '도입부 설명을 아래에 두세요.'
+  fireEvent.input(draft, { target: { value: first } })
   click(/이 지점으로 수정 요청 쓰기/)
   const region = within(screen.getByRole('region', { name: '수정 요청' }))
-  expect((region.getByRole('textbox') as HTMLTextAreaElement).value).toContain('시작점')
+  const combined = (region.getByRole('textbox') as HTMLTextAreaElement).value
+  expect(combined).toContain(first)
+  expect(combined).toContain('시작점')
+  click(/^작성 중인 요청으로 이동$/)
+  expect((region.getByRole('textbox') as HTMLTextAreaElement).value).toBe(combined)
   expect(post).toHaveBeenCalledTimes(1)
   fireEvent.click(region.getByRole('button', { name: '취소' }))
   const query = JSON.parse(String(post.mock.calls[0]![1].body))

@@ -31,9 +31,9 @@ type since = {
       (** Broken now as it was before, and in how many places it was. Those that
           were not told of before stand first. *)
   mended : judged list;  (** Broken before, and nothing breaks it now. *)
-  asked : Protocol.changed list;
-  followed : Protocol.changed list;
-  unasked : Protocol.changed list;
+  asked : string list;
+  followed : string list;
+  unasked : string list;
   same : string list;
 }
 

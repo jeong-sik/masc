@@ -226,8 +226,8 @@ D3(파서는 백엔드가 소유하고 모르는 모양은 `Error`)이 그대로
 
 ## 범위 밖
 
-- **Firecracker.** CLI 가 아니라 API 소켓이라 argv 빌더 모델에 안 맞는다.
-  붙이려면 (B) 가 아니라 새 dispatch 층이다.
+- **Firecracker.** 이 RFC의 컨테이너 명령 조합 범위에서 제외한다.
+  [Firecracker 직접 지원](firecracker-microvm.md)에서 부팅과 vsock 통신을 다룬다.
 - **Windows.** microsandbox 가 WHP 를 지원하지만 masc 는 Windows 를 타깃한 적이
   없다.
 - **백엔드별 성능 비교.** 벤치마크 없이 "더 빠르다" 를 적지 않는다. 현재 Apple

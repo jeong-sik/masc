@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import hmac
@@ -21,6 +22,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -76,6 +78,7 @@ class Masc(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.manners = manners
         self.calls: list[tuple[str, str | None, str | None, bytes]] = []
+        self.received = threading.Event()
         self.over = threading.Event()
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -93,6 +96,7 @@ class Answer(BaseHTTPRequestHandler):
         manner = self.server.manners[len(self.server.calls)]
         self.server.calls.append((self.path, self.headers.get("Content-Type"),
                                   self.headers.get("X-MASC-Signature"), body))
+        self.server.received.set()
         output = self.path.rsplit("/", 1)[1]
         event = patchbay_signal.event_id(STATION, output, json.loads(body)["delivery_id"])
         status, said = answer(manner, event)
@@ -364,6 +368,84 @@ class CallsInOcaml(unittest.TestCase):
         self.assertEqual(left["stopped"], "preparation_expired")
         self.assertEqual(len(server.calls), 1)
 
+    def test_a_live_call_takes_the_line_without_losing_the_first_receipt(self) -> None:
+        start = int(time.time()) + 60
+        payload = {"channel": "main", "host": "ann", "slot_start": start}
+        returns = {"mic-ann": "return-dee"}
+        prepare: Request = ["post", "mic-ann", SignalKind.SHIFT_PREPARE.value, payload,
+                            "next", None, True, returns, 1.0]
+        live: Request = ["post", "mic-ann", SignalKind.SHIFT_START.value, payload,
+                         "live", None, False, returns, 2.0]
+        [first] = self.done([prepare])
+        assert isinstance(first, dict)
+        # The station must cancel the first HTTP request to send the second.
+        # The server holds its answer until both requests have left the station.
+        with ThreadPoolExecutor(max_workers=1) as pool, answering(Masc(["after 20", "kept"])) as server:
+            sending = pool.submit(records.ask, self.folder / "state",
+                                  [["dispatch", str(self.workspace), server.server_port]])
+            self.assertTrue(server.received.wait(PATIENCE))
+            [second] = self.done([live])
+            assert isinstance(second, dict)
+            self.assertEqual(sending.result(timeout=PATIENCE), [{"ok": None}])
+            self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls],
+                             [first["id"], second["id"]])
+        # Reopen the station. Neither another preparation nor a failed attempt
+        # can erase the possibility that the first request reached the peer.
+        event = patchbay_signal.event_id(STATION, "return-dee", first["id"])
+        received = patchbay_signal.event_id(STATION, "return-dee", second["id"])
+        _, before, sent, again, watching, late, after, waiting = self.done([
+            ["lost", first["id"], False, None, time.time()],
+            ["signal", first["id"]], ["signal", second["id"]], prepare, ["watched", [first["id"]]],
+            ["delivered", first["id"], event, time.time()], ["signal", first["id"]], ["how many wait"],
+        ])
+        assert isinstance(before, dict) and isinstance(sent, dict) and isinstance(after, dict)
+        self.assertEqual((before["stopped"], before["receipt"], before["attempts"], before["unsent"]),
+                         ("preparation_unconfirmed", None, 0, False))
+        self.assertEqual(sent["receipt"], received)
+        self.assertEqual(again, {"id": first["id"], "wakes": False})
+        self.assertEqual(watching, {first["id"]: "unconfirmed"})
+        self.assertIs(late, True)
+        self.assertEqual((after["receipt"], after["stopped"], waiting), (event, None, 0))
+
+    def test_the_sender_reports_a_failed_receipt_write_after_preemption(self) -> None:
+        prepare: Request = ["post", "mic-ann", SignalKind.SHIFT_PREPARE.value, {"channel": "main"},
+                            "preempt", None, True, {"mic-ann": "return-dee"}, 1.0]
+        [first] = self.done([prepare])
+        assert isinstance(first, dict)
+        with answering(Masc(["kept", "kept"])) as server:
+            [result] = records.ask(self.folder / "state", [
+                ["refuse interrupted receipt", str(self.workspace), server.server_port],
+            ])
+            self.assertEqual(json.loads(server.calls[0][3])["delivery_id"], first["id"])
+        self.assertIn("interrupted receipt refused", str(result["refused"]))
+        [kept] = self.done([["signal", first["id"]]])
+        assert isinstance(kept, dict)
+        self.assertEqual((kept["stopped"], kept["receipt"]), ("preparation_unconfirmed", None))
+
+    def test_a_receipt_survives_preemption_during_shift_alarm_cleanup(self) -> None:
+        [posted] = self.done([self.signals("handover", SignalKind.SHIFT_PREPARE)])
+        assert isinstance(posted, dict)
+        signal_id = posted["id"]
+        assert isinstance(signal_id, str)
+        # Put the shift boundary inside the first HTTP attempt's window
+        # so the alarm belongs to the shift even with a single timer.
+        with answering(Masc(["kept"])) as server:
+            [answer] = self.done([["preempt on answer", str(self.workspace), server.server_port,
+                                   signal_id, DAWN - 0.5, DAWN]])
+        self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls], [signal_id])
+        self.assertEqual(answer, ["arrived", True, None])
+
+        # A new driver opens the file. The first real receipt is already
+        # durable and cannot be replaced by a repeated acknowledgement.
+        duplicate, saved, watched = self.done([
+            ["delivered", signal_id, "duplicate", DAWN + 1.0],
+            ["signal", signal_id], ["watched", [signal_id]],
+        ])
+        self.assertIs(duplicate, False)
+        assert isinstance(saved, dict)
+        event = patchbay_signal.event_id(STATION, "cue", signal_id)
+        self.assertEqual((saved["receipt"], saved["stopped"], watched), (event, None, {}))
+
     def test_a_second_attempt_waits_longer(self) -> None:
         slow = f"after {PATIENCE + 1}"
         with answering(Masc([slow, slow])) as server:
@@ -372,6 +454,36 @@ class CallsInOcaml(unittest.TestCase):
             first, second = self.done([self.called(server, posted["id"], DAWN - 40.0)] * 2)
         self.assertEqual((first[0], second[0]), ("unknown", "arrived"))
         self.assertEqual(server.calls[0], server.calls[1])
+
+    def test_expiry_keeps_the_first_receipt_possible_after_an_unsent_retry(self) -> None:
+        [posted] = self.done([self.signals("next", SignalKind.SHIFT_PREPARE)])
+        assert isinstance(posted, dict)
+        signal_id = posted["id"]
+        assert isinstance(signal_id, str)
+        with answering(Masc(["no name", "kept"])) as server:
+            # The first request reaches the receiver. The next attempt
+            # cannot leave a workspace with no output configured.
+            first, retry, expired = self.done([
+                self.called(server, signal_id, DAWN - 2 * PATIENCE),
+                ["make a call", str(self.folder / "unconfigured"), server.server_port,
+                 signal_id, DAWN - PATIENCE, False],
+                self.called(server, signal_id, float(DAWN)),
+            ])
+            assert isinstance(first, list) and isinstance(retry, list)
+            self.assertEqual((first[0], retry[0], expired), ("unknown", "never left", ["too late", False, None]))
+            self.assertEqual(len(server.calls), 1)
+
+        # Reopen the station after the deadline. Accept the receipt only once.
+        event = patchbay_signal.event_id(STATION, "cue", signal_id)
+        receipt: Request = ["delivered", signal_id, event, DAWN + PATIENCE]
+        pending, watched, accepted, duplicate, final = self.done([
+            ["how many wait"], ["watched", [signal_id]], receipt, receipt, ["signal", signal_id],
+        ])
+        self.assertEqual((pending, watched), (0, {signal_id: "unconfirmed"}))
+        self.assertIs(accepted, True)
+        self.assertIs(duplicate, False)
+        assert isinstance(final, dict)
+        self.assertEqual((final["receipt"], final["stopped"]), (event, None))
 
     def test_a_key_that_others_can_read_signs_nothing(self) -> None:
         key = self.workspace / "secrets" / "lane-webhooks" / STATION / "cue" / "signing"

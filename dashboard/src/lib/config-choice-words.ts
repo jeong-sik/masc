@@ -25,6 +25,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, BilingualCopy>>>>
     apple_container: { ko: 'Apple 컨테이너', en: 'Apple container' },
     microsandbox: { ko: 'Microsandbox', en: 'Microsandbox' },
     nerdctl_kata: { ko: 'nerdctl Kata', en: 'nerdctl Kata' },
+    firecracker: { ko: 'Firecracker', en: 'Firecracker' },
   },
   'keeper.tools.native': {
     none: { ko: '끄기', en: 'Off' },

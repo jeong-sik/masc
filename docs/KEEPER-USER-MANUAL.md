@@ -819,7 +819,7 @@ answers is a separate choice ([Which model answers](#which-model-answers)).
 |---|---|---|
 | Conversation, research, or light review with a trusted Linux environment already available | `remote_ssh` | An operator-managed Linux machine, VM, or container. One endpoint has one Unix account. Use separate accounts and endpoints when Keepers need separate account access. |
 | Repeatable builds and tests with a pinned toolchain | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
-| One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
+| One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `firecracker` or `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
 builder. Sharing an existing guest on the same machine can save per-guest
@@ -845,6 +845,7 @@ memory budget.
 | Profile / backend | Execution unit and current limits | Network and sharing boundary |
 |---|---|---|
 | `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; [policy egress](operations/egress-policy-runbook.md) uses a per-Keeper network and allowlist. |
+| `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` uses vsock alone. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
 | `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
@@ -855,6 +856,23 @@ MASC server. Budget shared SSH capacity on the endpoint host. The SSH session
 limit controls concurrent requests. Sparse volume ceilings describe disk
 capacity. To compare profiles, run the same workload and measure memory
 pressure, swap, and tool execution latency on the machines involved.
+
+### One Linux Firecracker microVM Keeper
+
+[Install the launcher and promote a kernel and root disk](guides/FIRECRACKER.md).
+The first turn boots the guest. A new boot reopens its work disk. Stopping
+a Keeper preserves that disk. Dissolving the Keeper removes it.
+
+```toml
+# <base>/.masc/config/keepers/linux-worker.toml
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "microvm"
+microvm_backend = "firecracker"
+sandbox_image = "base"
+network_mode = "none"
+instructions = "Inspect the assigned files and report the evidence."
+```
 
 ### One Linux Kata microVM Keeper
 
@@ -916,7 +934,8 @@ they refuse it.
 An Apple container guest takes every request through its guest agent: the guest's first process
 is the shim's agent, and the host end of its socket is under
 `<base>/.masc/microvm/agent/`. No Keeper TOML key chooses this. A
-`nerdctl_kata` guest runs one exec of the shim per request.
+`nerdctl_kata` guest runs one exec of the shim per request. Firecracker
+uses the guest agent through a per-boot vsock connection.
 
 ### One Docker Keeper
 

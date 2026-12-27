@@ -11,7 +11,7 @@ val text : Yojson.Safe.t -> string
 val value : ('a, string) result -> 'a
 
 val keeper : string
-val backend : Masc.Keeper_microvm_backend.t
+val backend : 'a Masc.Keeper_microvm_backend.runtime
 val fixture_effect_stderr : string
 val fixture_maintenance_stdout : string
 val fixture_maintenance_secret : string

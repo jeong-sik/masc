@@ -40,31 +40,32 @@ let receipt ~event body =
      | (Some _ | None), (Some _ | None) -> Laws.T_none)
   | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Laws.T_none
 
-let ask clock t ~output ~tried ~key ({ body; event } : Letter.t) =
+let answered ~event (reply : Masc_http_client.response) =
+  Laws.A_said (status reply.status, receipt ~event reply.body), Printf.sprintf "MASC answered %d" reply.status
+
+let ask t ~output ~key ~completed ({ body; event } : Letter.t) =
   let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
   match
-    Masc_http_client.request ~clock ~timeout_sec:(patience ~tried) ~max_body_bytes:most ~method_:`POST
+    Masc_http_client.request_with_completion ~completed ~max_body_bytes:most ~method_:`POST
       ~url:(Printf.sprintf "http://127.0.0.1:%d/api/v1/lane-webhooks/%s/%s" t.port t.installation output)
       ~headers:[ "Content-Type", "application/json"; "X-MASC-Signature", "sha256=" ^ signature ] ~body ()
   with
-  | Ok reply ->
-    Laws.A_said (status reply.status, receipt ~event reply.body), Printf.sprintf "MASC answered %d" reply.status
+  | Ok reply -> answered ~event reply
   | Error failure ->
     let answer = match Masc_http_client.reach_of_failure failure with
       | Masc_http_client.Not_sent -> Laws.A_no_line
       | Masc_http_client.Maybe_sent -> Laws.A_nothing in
     answer, Masc_http_client.failure_to_string failure
 
-let post clock t (kept : Signal.kept) letter =
+let post t (kept : Signal.kept) ~completed letter =
   let output = Signal.line kept in
   match key t ~output with
   | Error reason -> Laws.A_no_line, reason
-  | Ok key -> ask clock t ~output ~tried:(kept.signal.sg_attempts > 0) ~key letter
+  | Ok key -> ask t ~output ~key ~completed letter
 
 (* -- What becomes of the signal. -- *)
 
 let refused = "rejected_or_unconfigured"
-let expired = "preparation_expired"
 
 (* When it is of no use any more. *)
 let useless_from (kept : Signal.kept) =
@@ -74,24 +75,76 @@ let useless_from (kept : Signal.kept) =
     | Some (`Int start) -> Some (Float.of_int start)
     | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None
 
-let give_up db (kept : Signal.kept) ~at =
-  let* () = Signals.failed db kept.id (Signals.Refused expired) ~at in
-  Ok Too_late
+let give_up db (kept : Signal.kept) =
+  let+ interrupted = Signals.interrupt db kept Expired in
+  if interrupted then Too_late else Not_now
 
-type start = Goes | Ends of ended
+type check =
+  Database.writing -> Signal.kept -> at:float -> (Laws.instruction, string) result
 
-let start db (kept : Signal.kept) ~until ~now =
+type review = {
+  action : Laws.instruction;
+  publish : unit -> unit;
+}
+
+type inspect =
+  Database.writing -> Signal.kept -> at:float -> (review, string) result
+
+type start =
+  | Goes of Signal.kept * Letter.t * float option
+  | Ends of ended
+
+let unchanged (seen : Signal.kept) (known : Signal.kept) =
+  String.equal seen.binding known.binding && Option.equal String.equal seen.back known.back &&
+  Float.equal seen.created_at known.created_at &&
+  seen.signal.sg_call.cl_kind = known.signal.sg_call.cl_kind &&
+  seen.signal.sg_attempts = known.signal.sg_attempts && Kinds.may_send seen.signal known.signal
+
+let reserve db t (known : Signal.kept) =
+  let* letter = Letter.write ~installation:t.installation known in
+  let+ claimed = Signals.claim db known in
+  if claimed then Goes (known, letter, useless_from known) else Ends Not_now
+
+let recheck db t (known : Signal.kept) ~action ~at =
+  (* The assignment check may have expired an invitation or postponed the
+     call. Read it back before claiming the immutable wire and payload. *)
+  let read = Database.reading db in
+  let* fresh = Signal.find read known.id in
+  match fresh with
+  | None -> Ok (Ends Not_now)
+  | Some latest ->
+    let* on_air = Radio_store.Mode.on_air read in
+    let call = latest.signal.sg_call in
+    let live = not (Kinds.live_only call.cl_kind) || on_air in
+    let current = unchanged known latest && known.payload = latest.payload &&
+      live && latest.next_attempt_at <= at in
+    let story = call.cl_kind = Kinds.Break_due && call.cl_story in
+    match Laws.release_call action current story latest.signal.sg_unsent with
+    | Leave -> Ok (Ends Not_now)
+    | Original -> reserve db t latest
+    | Without_story -> reserve db t (Signal.without_story latest)
+
+let start db t (seen : Signal.kept) ~check ~now =
   Database.transaction db (fun db ->
+    let unchanged_effect start = start, Fun.id in
+    let* known = Signal.find (Database.reading db) seen.id in
     let* on_air = Radio_store.Mode.on_air (Database.reading db) in
-    let* known = Signal.find (Database.reading db) kept.id in
-    let waits = Option.fold known ~none:false ~some:(fun (known : Signal.kept) -> Kinds.waits known.signal) in
-    if (not waits) || (Kinds.live_only kept.signal.sg_call.cl_kind && not on_air) then Ok (Ends Not_now)
-    else
-      match until with
-      | Some instant when instant <= now -> Result.map (fun ended -> Ends ended) (give_up db kept ~at:now)
-      | Some _ | None ->
-        let* claimed = Signals.claim db kept in
-        Ok (if claimed then Goes else Ends Not_now))
+    let at = now () in
+    match known with
+    | Some kept when unchanged seen kept && (on_air || not (Kinds.live_only kept.signal.sg_call.cl_kind)) ->
+      (match useless_from kept with
+       | Some instant when instant <= at ->
+         let+ ended = give_up db kept in
+         unchanged_effect (Ends ended)
+       | Some _ | None ->
+         match check with
+         | None -> Result.map unchanged_effect (reserve db t kept)
+         | Some _ when kept.next_attempt_at > at -> Ok (unchanged_effect (Ends Not_now))
+         | Some inspect ->
+           let* { action; publish } = inspect db kept ~at in
+           let+ start = recheck db t kept ~action ~at in
+           start, publish)
+    | Some _ | None -> Ok (unchanged_effect (Ends Not_now)))
 
 let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
   Database.transaction db (fun db ->
@@ -104,27 +157,85 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
       let never_left = if free then Some kept.signal.sg_attempts else None in
       failed (Signals.Lost { reconnected; never_left }))
 
-let within clock ~until ~now act =
-  match until with
-  | None -> Some (act ())
-  | Some instant ->
-    match Eio.Time.with_timeout clock (instant -. now) (fun () -> Ok (act ())) with
-    | Ok answer -> Some answer
-    | Error `Timeout -> None
+type transmission = Preempted | Deadline | Timed_out | Answer of Laws.answer * string
 
-let deliver clock db t ~now ~connections (kept : Signal.kept) =
-  let* letter = Letter.write ~installation:t.installation kept in
-  let until = useless_from kept in
-  let began = now () in
-  let* start = start db kept ~until ~now:began in
+(* The transport can return while a watcher is waking. Prefer the
+   answer in either order. With no answer a committed preemption
+   already owns the outcome, so there is no timeout to charge. *)
+let combine first last =
+  match first, last with
+  | Answer _, (Preempted | Deadline | Timed_out | Answer _) -> first
+  | (Preempted | Deadline | Timed_out), Answer _ -> last
+  | Preempted, (Preempted | Deadline | Timed_out)
+  | (Deadline | Timed_out), Preempted -> Preempted
+  | (Deadline | Timed_out), (Deadline | Timed_out) -> first
+
+(* A nested race checks its parent's cancellation before returning
+   its own winner. Arm the one request window here, including the
+   HTTP timeout, instead of nesting it in the client. Install the
+   watchers before starting any work on the line. *)
+let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
+  let window = patience ~tried:(kept.signal.sg_attempts > 0) in
+  let left = Option.map (fun instant -> instant -. now ()) until in
+  let delay, on_expiry = match left with
+    | Some remaining when remaining <= window -> remaining, Deadline
+    | None | Some _ -> window, Timed_out in
+  let timer () = Eio.Time.sleep clock delay; on_expiry in
+  let received, completed = Eio.Promise.create () in
+  let send () =
+    Eio.Fiber.check ();
+    let answer, trouble = post t kept ~completed letter in
+    Answer (answer, trouble) in
+  let run () =
+    if delay <= 0. then Deadline
+    else match stop with
+      | Some stop when Eio.Promise.is_resolved stop -> Preempted
+      | Some stop ->
+        let stopped () = Eio.Promise.await stop; Preempted in
+        Eio.Fiber.any ~combine [ timer; stopped; send ]
+      | None -> Eio.Fiber.any ~combine [ timer; send ] in
+  (* All transport fibers have finished here. A body can have passed the
+     reader's checks just before cancellation of its client-scope watcher.
+     Keep the caller's own cancellation outside this recovery path. *)
+  match run () with
+  | Answer _ as answer -> answer
+  | (Preempted | Deadline | Timed_out) as interrupted ->
+    match Eio.Promise.peek received with
+    | None -> interrupted
+    | Some reply ->
+      let answer, trouble = answered ~event:letter.event reply in
+      Answer (answer, trouble)
+
+let send clock db t ~now ~connections ~check ~stop (kept : Signal.kept) =
+  let* start, publish = start db t kept ~check ~now in
+  publish ();
   match start with
   | Ends ended -> Ok ended
-  | Goes ->
+  | Goes (kept, letter, until) ->
     let before = connections () in
-    match within clock ~until ~now:began (fun () -> post clock t kept letter) with
-    | None -> Database.transaction db (fun db -> give_up db kept ~at:(now ()))
-    | Some (answer, trouble) ->
+    let stop = if Kinds.preparation kept.signal.sg_call then stop else None in
+    let finish answer trouble =
       let outcome = Laws.learned answer in
       let reconnected = connections () <> before in
-      let* counts = record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome in
-      Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) })
+      (* Preemption can win the lock after the HTTP response arrives.
+         Cancellation may interrupt the request, but must not discard
+         the outcome while its transaction waits behind the sender. *)
+      let* counts = Eio.Cancel.protect (fun () ->
+        record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome)
+        |> Result.map_error (fun why -> "could not record the radio call outcome: " ^ why) in
+      Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) }) in
+    match transmit clock t kept letter ~until ~now ~stop with
+    | Preempted -> Ok Not_now
+    | Deadline -> Database.transaction db (fun db -> give_up db kept)
+    | Timed_out -> finish Laws.A_nothing "MASC did not answer the radio call before its timeout"
+    | Answer (answer, trouble) -> finish answer trouble
+
+let plain (check : check) db kept ~at =
+  let+ action = check db kept ~at in
+  { action; publish = Fun.id }
+
+let deliver clock db t ~now ~connections ?check ?stop kept =
+  send clock db t ~now ~connections ~check:(Option.map plain check) ~stop kept
+
+let inspected clock db t ~now ~connections ~check ~stop kept =
+  send clock db t ~now ~connections ~check:(Some check) ~stop:(Some stop) kept

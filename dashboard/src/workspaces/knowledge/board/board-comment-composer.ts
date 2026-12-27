@@ -8,7 +8,7 @@ import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import type { WriteComment } from './board-comment-write'
 import { useBoardDraft } from './board-draft'
-import { tellError } from './board-entry-write'
+import { useBoardWriteFeedback } from './board-entry-write'
 
 export interface ReplyTarget {
   /** The comment's Node id. */
@@ -17,22 +17,39 @@ export interface ReplyTarget {
 }
 
 export function BoardCommentComposer(props: {
-  readonly write: WriteComment
+  readonly write: WriteComment | null
   /** A new object each time the reader asks to answer, so the field takes the focus each time. */
   readonly replyTo: ReplyTarget | null
   readonly onStopReply: (target: ReplyTarget) => void
 }) {
-  const { replyTo } = props
-  const { draft: text, setDraft: setText, files, revision } = useBoardDraft('', { replyTo })
+  const { replyTo, write } = props
+  const { tellError } = useBoardWriteFeedback()
+  const open = write !== null
+  const { draft: text, setDraft: setText, files, revision } = useBoardDraft('', { open, replyTo })
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    if (replyTo === null) return
+    if (!open || replyTo === null) return
     field.current?.focus()
     field.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-  }, [replyTo])
+  }, [open, replyTo])
+
+  if (!write) {
+    if (text === '' && files.items.length === 0) return null
+    return html`
+      <div className="kn-reply-form">
+        <div className="kn-notice kn-notice--info">다른 글로 이동하면 초안이 사라집니다. 필요한 내용을 복사하세요.</div>
+        ${text !== '' && html`
+          <textarea className="kn-textarea kn-textarea--reply" aria-label="댓글 초안" readOnly value=${text} />
+        `}
+        ${files.items.map(file => file.status === 'error'
+          ? html`<span key=${file.localId} role="alert">${file.filename} · 업로드 실패</span>`
+          : html`<span key=${file.localId}>${file.filename}</span>`)}
+      </div>
+    `
+  }
 
   const empty = text.trim() === ''
   const send = async (event: FormEvent | KeyboardEvent) => {
@@ -44,7 +61,7 @@ export function BoardCommentComposer(props: {
     const epoch = currentSessionEpoch()
     setSending(true)
     try {
-      await props.write({ content: text.trim(), parentId: replyTo?.id ?? null, attachmentIds: files.ids })
+      await write({ content: text.trim(), parentId: replyTo?.id ?? null, attachmentIds: files.ids })
       if (!isEpochCurrent(epoch)) return
       pushShellToast('댓글이 등록되었습니다.', 'success')
       if (revision.current === submitted) {

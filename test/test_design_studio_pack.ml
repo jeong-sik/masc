@@ -68,41 +68,9 @@ let every_keeper_gives_out_what_was_chosen ~sw folder =
     "and to go on from", "design_edit", edit ~draft:"slow-bread/2" [ swap "바쁜" "느린" ] ];
   texts "and one went out" [ "slow-bread@1.0.0" ] (out run)
 
-let for_paper size = "print", `Assoc [ "size", string size; "bleed", string "3mm" ]
-
-(* What it is printed for is remembered with it. *)
-let another_paper_is_another_release ~sw folder =
-  let run = two_drafts ~sw folder in
-  ignore (does run "design_release" (release []) : told);
-  let told = does run "design_release" (release [ for_paper "A3" ]) in
-  has told.text "otherwise: how it is printed";
-  has told.text "made for {\"size\":\"A3\",\"bleed\":\"3mm\"}";
-  let later = start ~sw folder in
-  List.iter (fun (what, more, version) ->
-      Alcotest.(check string) what (Printf.sprintf "file:///slow-bread-%s.tar" version)
-        (fst (the_files (does later "design_release" (release more))))) [
-    "the same paper", [ for_paper "A3" ], "1.0.1";
-    "no word of paper", [], "1.0.1";
-    "another paper", [ for_paper "A4" ], "1.0.2" ]
-
-(* Whoever builds with its names needs no page for that. *)
-let a_foundation_goes_out_before_its_page ~sw folder =
-  let run = start ~sw folder in
-  texts "it is drawn without one" [ "glance of  at 390" ]
-    (does run "design_draw" (List.remove_assoc "page" first)).pictures;
-  ignore (does run "design_release" (release []) : told);
-  texts "and it is out" [ "slow-bread@1.0.0" ] (out run);
-  let goes_on more = (does run "design_draw" (("design", string "slow-bread") :: more)).pictures in
-  let with_a_page = [ "glance of " ^ page ^ " at 390" ] in
-  texts "a page goes on from it" with_a_page (goes_on [ "from", `Int 1; "page", string page ]);
-  texts "and stays when only its foundation is sent" with_a_page
-    (goes_on [ "from", `Int 2; "foundation", string "ink = #333" ]);
-  Alcotest.(check bool) "nothing new is no draft" true
-    (call run "design_draw" [ "design", string "slow-bread"; "from", `Int 3 ]).refused
-
 (* What is refused uses no version, so the next one is the first. *)
-let refused_and_then_out ?(more = []) run what =
-  let told = call run "design_release" (release more) in
+let refused_and_then_out run what =
+  let told = call run "design_release" (release []) in
   is what true told.refused;
   has told.text "Nothing went out";
   texts "nothing is written down" [] (out run)
@@ -133,20 +101,18 @@ let what_cannot_be_read_does_not_go_out ~sw folder =
   ignore (does run "design_release" (release []) : told);
   texts "the next one is the first" [ "slow-bread@1.0.0" ] (out run)
 
-let a_paper_that_nobody_knows ~sw folder =
-  let run = two_drafts ~sw folder in
-  let knows = run.played.reply in
-  run.played.reply <- (fun asked -> if String.equal asked.ask "carry" then Refuses "unreadable" else knows asked);
-  refused_and_then_out run "the engine cannot read it" ~more:[ for_paper "A33" ];
-  is "it says neither size nor bleed" true (call run "design_release" (release [ "print", `Assoc [] ])).refused
-
 let a_slow_one_goes_out_once ~sw folder =
   let run = two_drafts ~sw folder in
   holding "carry" run;
   let told = after_ten_seconds ~sw run "design_release" (release []) in
   is "nobody waits for ever" true told.refused;
   has told.text "Send the same call again";
-  goes_on folder run;
+  let asked = last run.played in
+  (match knows ~kept:run.kit.kept ~drawn:(Bytes.create (Filename.concat folder "drawn")) asked with
+   | Answers answer -> answers run.played asked.id answer
+   | Refuses _ | Waits -> Alcotest.fail "it can pack that");
+  (* Nobody waits at that moment. *)
+  settle ();
   ignore (does run "design_release" (release []) : told);
   Alcotest.(check int) "the files were packed once" 1 (List.length (carried run));
   texts "and went out once" [ "slow-bread@1.0.0" ] (out run)
@@ -158,9 +124,6 @@ let () =
       test "is the same release again" the_same_draft_is_the_same_release;
       test "says who chose it" it_says_who_chose_it;
       test "goes out by every Keeper once somebody chose it" every_keeper_gives_out_what_was_chosen;
-      test "goes out again for another paper" another_paper_is_another_release;
-      test "does not go out for a paper that nobody knows" a_paper_that_nobody_knows;
-      test "goes out before it has a page" a_foundation_goes_out_before_its_page;
       test "goes out with its font" nothing_goes_out_without_its_font;
       test "goes out when its files can be read" what_cannot_be_read_does_not_go_out;
       test "goes out once" a_slow_one_goes_out_once ] ]

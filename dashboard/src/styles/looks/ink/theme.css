@@ -1,11 +1,4 @@
 /* A mulberry sheet with indigo edges. Cinnabar marks the seal and the actions. */
-@font-face {
-  font-family: 'Dashboard Yeonsung';
-  src: url('../../../assets/fonts/yeonsung.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
-
 :root[data-dashboard-look="ink"] {
   --bg-0: oklch(0.928 0.018 87);
   --bg-1: oklch(0.975 0.015 86);

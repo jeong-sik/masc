@@ -7,6 +7,7 @@ import { keeperRosterRows } from '../../../test-support/keeper-rows'
 import { NOW } from '../../../flow-views/kit/scenes.test-fixture'
 import { desk, DRAFT, FILED, flow, inbox, line, TEAM_ALL } from './lane-desk.test-fixture'
 import { FlowCard } from './look-card-flow'
+import { lineOrders } from '../../../flow-views/line-order'
 import { readScene } from './read-scene'
 
 const group = line('press', DRAFT, TEAM_ALL)
@@ -28,7 +29,7 @@ function open() {
     const current = scene.flows?.[0]
     if (!current) throw new Error('flow missing')
     return h(FlowCard, {
-      flow: current, scene, clock: signal(NOW), until: null,
+      flow: current, order: lineOrders.volume, scene, clock: signal(NOW), until: null,
       faces: { loaded: signal(new Map()), want: () => {} }, moves: room.moves, canWrite, said: null,
     })
   }

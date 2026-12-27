@@ -46,15 +46,20 @@ let propose_goal form =
           attachment_ids = [];
         })
 
-let comment form ~post_id ~parent_id =
-  Form.post_numbered form (fun modal_submission_id ->
-      Cmd.Post_board_comment
-        {
-          modal_submission_id;
-          post_id;
-          content = Form.text form "content";
-          parent_id;
-        })
+let comment (form : Form.t) ~post_id ~parent_id =
+  match Knowledge_board_store.comment_refusal ~post_id form.m.knowledge with
+  | Some reason ->
+      Form.warn form reason
+      |> Result.map (Update_board_mutation.recheck_closed_post ~now:form.now ~post_id)
+  | None ->
+      Form.post_numbered form (fun modal_submission_id ->
+          Cmd.Post_board_comment
+            {
+              modal_submission_id;
+              post_id;
+              content = Form.text form "content";
+              parent_id;
+            })
 
 let delete_post form ~post_id =
   let typed = Form.text form "confirm_post_delete" in

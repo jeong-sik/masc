@@ -141,7 +141,9 @@ class KeeperCreateExitTest(unittest.TestCase):
         self.exercise(200, update_receipt(), 'already existed')
 
     def test_explicit_linux_backend_reaches_server(self):
-        self.exercise(200, update_receipt(), 'already existed', backend='nerdctl_kata')
+        for backend in ('nerdctl_kata', 'firecracker'):
+            with self.subTest(backend=backend):
+                self.exercise(200, update_receipt(), 'already existed', backend=backend)
 
     def test_create_only_sends_one_conditional_write_and_requires_creation(self) -> None:
         created = {

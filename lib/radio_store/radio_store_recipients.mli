@@ -2,6 +2,9 @@
     delivery. Wait for a disconnected line. Retire a changed assignment. *)
 
 type decision = Radio_recipients_laws.decision = Deliver | Wait | Retire
+(** In the writer, postpone [Wait] with [Signals.hold ~expired:false]
+    and close [Retire] with [Signals.hold ~expired:true] before releasing
+    the line. A read-only priority check can act only on [Deliver]. *)
 
 val together : decision -> decision -> decision
 
@@ -27,7 +30,9 @@ val incoming :
   Radio_store_database.t -> Radio_store_clock.context -> Radio_store_signal.kept ->
   current:bool -> outputs:string list -> returns:(string -> string option) ->
   reserved:(string -> (bool, string) result) -> (decision, string) result
-(** Check the immediate successor against the live timetable and both
-    original wires. [reserved] includes commitments to an unanswered
-    question and queued guest turns in this booth. Read those in the
-    same transaction. No new booking is made. *)
+(** Call only while the station is live. A paused station keeps the
+    request. Retire a removed or disabled channel before making its
+    clock context. Check the immediate successor and both original
+    wires in the same transaction. [reserved] includes unanswered
+    guest questions on every enabled channel and queued guest turns
+    in this booth. No new booking is made. *)

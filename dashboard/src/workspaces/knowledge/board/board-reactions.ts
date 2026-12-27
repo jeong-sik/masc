@@ -7,7 +7,7 @@ import type { BoardReactions_entry$key } from '../../../__generated__/BoardReact
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { hasOpenModalDialog } from '../../../lib/list-keyboard-shortcuts'
-import { tellError, tellRefusal } from './board-entry-write'
+import { useBoardWriteFeedback } from './board-entry-write'
 
 const reactionsFragment = graphql`
   fragment BoardReactions_entry on BoardEntry {
@@ -37,6 +37,7 @@ const toggleMutation = graphql`
 export function BoardReactions(props: { readonly entry: BoardReactions_entry$key; readonly canReact: boolean }) {
   const { id, reactions, supportedReactionEmojis } = useFragment(reactionsFragment, props.entry)
   const [commit, toggling] = useMutation<BoardReactionsToggleMutation>(toggleMutation)
+  const { tellError, tellRefusal } = useBoardWriteFeedback()
   const [picking, setPicking] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -65,10 +66,11 @@ export function BoardReactions(props: { readonly entry: BoardReactions_entry$key
 
   const toggle = (emoji: string) => {
     setPicking(false)
+    const failure = `${emoji} 반응 변경 실패`
     commit({
       variables: { input: { targetId: id, emoji } },
-      onError: (error) => tellError('반응 변경 실패', error),
-      onCompleted: ({ toggleBoardReaction }) => tellRefusal('반응 변경 실패', toggleBoardReaction),
+      onError: (error) => tellError(failure, error),
+      onCompleted: ({ toggleBoardReaction }) => tellRefusal(failure, toggleBoardReaction),
     })
   }
   const used = reactions.filter(({ count }) => count > 0)

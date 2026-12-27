@@ -26,8 +26,6 @@ type t = {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
   tars : (string, Engine.trouble) result Jobs.t;
-  lifts : (Protocol.lifted, Engine.trouble) result Jobs.t;
-  colours : (string list, Engine.trouble) result Jobs.t;
   places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
@@ -45,10 +43,9 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
   let looks = Jobs.create ~sw ~is_final:Engine.is_final and tars = Jobs.create ~sw ~is_final:Engine.is_final in
-  let lifts = Jobs.create ~sw ~is_final:Engine.is_final and colours = Jobs.create ~sw ~is_final:Engine.is_final in
   let places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
-    { store; names; kept; engine; drawings; looks; tars; lifts; colours; places; folder; now; chance;
+    { store; names; kept; engine; drawings; looks; tars; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
 (* What the disk says names folders of this machine. That is for the log. *)
@@ -143,12 +140,6 @@ let words kit (draft : Drafts.t) =
   Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s cannot be read: %s." (address draft) why))
     (Words.get kit.kept draft.words)
 
-(* The engine, too, takes a blank page for none. *)
-let page kit (words : Words.t) =
-  let+ text = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The page %s." why))
-      (Bytes.get kit.kept words.sheet) in
-  if String.equal (String.trim text) "" then None else Some text
-
 let worn kit ~keeper at =
   let* { draft; address; design = _ } = seen kit ~keeper at in
   let* words = words kit draft in
@@ -179,7 +170,7 @@ let remedy = function
      | Browser_ended | Bytes_differ -> Another_try
      (* The worker asks in a way that this engine does not know. *)
      | Bad_question | No_browser | Fault -> The_operator)
-  | Starting | Not_yet | Took_too_long _ | Broke_off _ -> Another_try
+  | Starting | Not_yet | Took_too_long _ | Broke_off _ | Maker_changed -> Another_try
   | Not_here _ | Another_build _ -> The_operator
 
 let refusal trouble =

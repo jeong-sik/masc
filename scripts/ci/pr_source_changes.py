@@ -53,9 +53,8 @@ NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
 # main-minimal-build.yml leaves the file out for the same reason. A rule that
 # starts reading the file has to take it off this list.
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
-# The dashboard check type-checks and tests what sits under this directory,
-# and validates Relay queries against the root GraphQL schema.
-DASHBOARD = "dashboard/"
+# A change to the shared action should exercise it on the PR checkout too.
+DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/")
 GRAPHQL_SCHEMA = "schema.graphql"
 # The package files that pin the Hive CLI the schema check runs.
 HIVE_CLI = "scripts/ci/hive-cli/"
@@ -108,6 +107,7 @@ class Top:
     stack: int
     base_sha: str
     base_ref: str | None
+    size: int
 
 
 type Plan = Alone | Lower | Top
@@ -130,7 +130,7 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
-    return any(path.startswith(DASHBOARD) or path == GRAPHQL_SCHEMA for path in paths)
+    return any(path.startswith(DASHBOARD_INPUTS) or path == GRAPHQL_SCHEMA for path in paths)
 
 
 def is_rocq_input(path: str) -> bool:
@@ -244,7 +244,7 @@ def plan(raw_stack: str) -> Plan:
     if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
         return Alone("the payload stack has no base.sha")
     ref = _field(base, "ref")
-    return Top(number, sha, ref if isinstance(ref, str) else None)
+    return Top(number, sha, ref if isinstance(ref, str) else None, size)
 
 
 def _git(git_dir: str, *args: str) -> str:
@@ -263,8 +263,35 @@ def changed_paths(git_dir: str, old: str, new: str) -> tuple[str, ...]:
     return tuple(path for path in out.split("\0") if path)
 
 
-def fetch_commit(git_dir: str, remote: str, sha: str) -> None:
-    _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, sha)
+def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
+    """Identify the tree GitHub merged the bottom layer into.
+
+    For a native stack on squash-only main, each layer adds a two-parent
+    commit (previous result, layer head). The event's stack.base.sha can
+    predate changes already present in that first parent. A simultaneous
+    push can also leave the event's direct base.sha one revision behind
+    the lower layer in this checkout. Neither SHA identifies the diff.
+    """
+    if top.base_ref != "main":
+        _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, top.base_sha)
+        return top.base_sha
+
+    # Size still includes layers already squash-merged. It bounds the walk,
+    # not the number of merge commits. Read one generation past that bound
+    # so a shallow boundary cannot hide another layer.
+    _git(git_dir, "fetch", "-q", "--no-tags", f"--depth={top.size + 2}", "--filter=blob:none", remote, merge)
+    log = _git(git_dir, "rev-list", "--first-parent", "--parents", f"--max-count={top.size + 1}", merge)
+    for depth, row in enumerate(log.splitlines()):
+        commit, *parents = row.split()
+        if depth > 0 and len(parents) == 1:
+            if depth == 1 and os.environ["GITHUB_BASE_REF"] != top.base_ref:
+                raise ValueError(f"stack #{top.stack}: direct feature base is missing its layer merge")
+            return commit
+        if len(parents) != 2 or depth == top.size:
+            break
+        if depth == 0 and parents[1] != os.environ["HEAD_SHA"]:
+            raise ValueError(f"stack #{top.stack}: top merge does not contain the pull request head")
+    raise ValueError(f"stack #{top.stack}: cannot find squash-only main within {top.size} layer merges")
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,11 +320,11 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
             return Scope(since, paths, f"{reason}; {len(paths)} files in this pull request")
         case Lower(stack):
             return Scope(None, (), f"stack #{stack}: the top pull request checks every layer")
-        case Top(stack, base_sha):
-            fetch_commit(git_dir, remote, base_sha)
-            paths = changed_paths(git_dir, base_sha, merge)
+        case Top():
+            since = stack_base(git_dir, remote, merge, chosen)
+            paths = changed_paths(git_dir, since, merge)
             return Scope(
-                base_sha, paths, f"top of stack #{stack}; {len(paths)} files since {base_sha[:12]}"
+                since, paths, f"top of stack #{chosen.stack}; {len(paths)} files since {since[:12]}"
             )
         case _:
             assert_never(chosen)

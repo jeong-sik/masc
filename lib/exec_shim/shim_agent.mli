@@ -1,9 +1,7 @@
-(** The [masc-exec-shim --serve] guest agent.
+(** The [masc-exec-shim] guest agent.
 
-    The first process of an Apple container Keeper VM. It listens on a unix
-    socket the VM publishes to the host with [container run --publish-socket]
-    and runs one shim request per connection, so a request no longer needs a
-    [container exec -i] of its own.
+    The first process of a Keeper VM. It runs one request per connection
+    over an Apple published socket or a Firecracker vsock.
 
     {!start} runs as root: it makes the socket's directory (root's, mode
     0700), binds and listens, re-mounts [/] read-only, and drops to the
@@ -37,6 +35,8 @@ type start_error =
         root filesystem *)
   | Listen_failed of { socket : string; detail : string }
   | Remount_failed of string
+  | Root_writable
+  | Root_check_failed of string
   | Drop_failed of string
 
 val start_error_to_string : start_error -> string
@@ -61,15 +61,17 @@ val relay :
   host_signal_number:(int -> int) ->
   unit
 (** Serves one connection and returns once the shim child is reaped. Runs
-    [program] for [Run] or [Interactive_run] and [program --probe] for a
-    [Probe], with [env] and the caller's working directory.
+    [program] for [Run], [Interactive_run] or [Vsock_interactive_run],
+    and [program --probe] for [Probe], with [env] and the caller's working directory.
 
     A connection that ends before the kind byte, or sends an unknown one,
     gets the hello and nothing else. For [Run]/[Probe], when the host ends
     its sending side the bytes it sent before still reach the shim and then
     the shim's stdin closes. For [Interactive_run], send-half-close instead
     discards pending input and closes shim stdin immediately, even under
-    input backpressure; output remains deliverable. The shim reads its
+    input backpressure. For [Vsock_interactive_run] the first zero-length
+    input block cancels stdin, and a socket close means disconnection.
+    Both cancellation paths preserve output delivery. The shim reads its
     stdin closing as cancellation. When the host goes away (a failed write
     or a reset), its queued bytes are dropped, the shim's stdin closes, and
     the shim's output is still read to the end and dropped, so the shim never
@@ -105,3 +107,13 @@ val main :
     absolute: it is the shim the relays run, so a shim reinstalled at that
     path serves the next request. Prints the reason and exits [1] when the
     owner, the path or {!start} is refused. *)
+
+val main_vsock :
+  host_signal_number:(int -> int) ->
+  argv0:string ->
+  owner:string ->
+  'a
+(** [masc-exec-shim --serve-vsock UID:GID]. The guest root must be
+    read-only from boot. Binds {!Exec_ssh_protocol.Relay.vsock_port}
+    before dropping privileges. Only connections from the host CID
+    reach the relay. *)

@@ -1,0 +1,9 @@
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "microvm"
+microvm_backend = "firecracker"
+sandbox_image = "base"
+network_mode = "none"
+microvm_memory = "2g"
+microvm_cpus = 2
+instructions = "Inspect the assigned files and report the result."

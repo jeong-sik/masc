@@ -82,18 +82,6 @@ it('leaves a word at its place of the page, in the pixels of the page and not of
   ]))
 })
 
-it('puts a pin where no other one covers its words', async () => {
-  openQuestion()
-  for (const say of ['더 크게', '더 작게', '빼 주세요']) {
-    await press('그림에 말 남기기')
-    await press(say)
-    await screen.findByRole('button', { name: `남긴 말: ${say}` })
-  }
-  await waitFor(() => expect(sentPins()).toHaveLength(3))
-  // The page is drawn at half its size, so 48 pixels of the screen are 96 of the page.
-  expect(sentPins().map(({ x, y }) => [x, y])).toEqual([[195, 550], [195, 646], [195, 454]])
-})
-
 it('puts no pin on a page without a size, and one on it when it has one', async () => {
   drawn = false
   openQuestion()

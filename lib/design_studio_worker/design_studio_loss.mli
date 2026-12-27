@@ -15,10 +15,5 @@ type t = {
 
 val shape : t Argument_shape.t
 
-val to_json : t -> Yojson.Safe.t
-
 val lines : t list -> string list
 (** For a Keeper. What is told alike of several things is told once. *)
-
-val whole : t list -> string list
-(** The same with every name, however many there are. *)

@@ -24,6 +24,7 @@ it('can load the drawing catalogue and stage without a host or a dependency betw
     const to = local(file)
     if (to.startsWith('lib/')) return result
     if (to.startsWith('assets/fonts/') && to.split('?')[0]?.endsWith('.woff2')) return result
+    if (to.startsWith('assets/illustrations/') && to.endsWith('.svg?url&no-inline')) return result
     if (to.startsWith('flow-views/') && from.startsWith('flow-views/')) {
       const target = drawing(to)
       if (from === 'flow-views/catalogue.ts' || (to !== 'flow-views/catalogue.ts' && (!target || target === drawing(from)))) return result

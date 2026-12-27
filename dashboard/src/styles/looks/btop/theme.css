@@ -1,11 +1,4 @@
 /* The monitor's phosphor sits on the glass behind the text. */
-@font-face {
-  font-family: 'Dashboard Martian';
-  src: url('../../../assets/fonts/martian.woff2') format('woff2');
-  font-weight: 100 800;
-  font-display: swap;
-}
-
 :root[data-dashboard-look="btop"] {
   --bg-0: oklch(0.141 0.002 17);
   --bg-1: oklch(0.179 0.006 52);

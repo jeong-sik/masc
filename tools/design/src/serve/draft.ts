@@ -3,7 +3,6 @@ import type { Asset } from '../compose.ts'
 import type { Frame } from '../eyes/look.ts'
 import { readFrame } from '../frames.ts'
 import type { Draft } from '../protocol.ts'
-import { pageFor } from '../specimen.ts'
 import type { Job } from '../studio.ts'
 import type { Bytes } from './bytes.ts'
 import { settled } from './lines.ts'
@@ -17,6 +16,5 @@ export async function jobOf({ lang, foundation, order, sheet, parts, pictures }:
     Promise.all(parts.map(async ({ name, text }) => ({ name, html: (await bytes.find(text, `the part ${name}`)).toString('utf8') }))),
     Promise.all(pictures.map(async ({ name, type, bytes: sha }): Promise<Asset> => ({ name, type, data: await bytes.find(sha, `the picture ${name}`) }))),
   ])
-  const decided = foundation && settled(foundation, order)
-  return { ...pageFor({ html: html.toString('utf8') }, decided, lang), lang, foundation: decided, parts: markup, assets: new Map(assets.map(a => [a.name, a])), frames }
+  return { html: html.toString('utf8'), lang, foundation: foundation && settled(foundation, order), parts: markup, assets: new Map(assets.map(a => [a.name, a])), frames }
 }

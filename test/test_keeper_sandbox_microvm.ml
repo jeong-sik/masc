@@ -4584,7 +4584,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 |} (Filename.quote log) (Filename.quote guest) (Filename.quote state)
-      | Backend.Apple_container -> Alcotest.fail "the Apple runtime has its own test" in
+      | Backend.Apple_container | Backend.Firecracker ->
+        Alcotest.fail "the guest-agent runtimes use a separate boot path" in
     let cli = Filename.concat bin (Backend.cli_name backend) in
     Out_channel.with_open_bin cli (fun out -> output_string out script);
     Unix.chmod cli 0o755;
@@ -5220,7 +5221,9 @@ let test_running_guest_is_a_remote_endpoint () =
   | Error message -> Alcotest.fail message
   | Ok endpoint ->
     (match Masc.Keeper_sandbox_remote.carrier endpoint with
-     | Masc.Keeper_sandbox_remote.Guest_agent { host_socket = reached; expected } ->
+     | Masc.Keeper_sandbox_remote.Guest_agent { host_socket = reached; expected; connection } ->
+       Alcotest.(check bool) "Apple uses its published socket" true
+         (connection = Masc.Keeper_guest_socket.Published_socket);
        Alcotest.(check string) "reaches the socket the guest publishes" host_socket reached;
        (* [create_minimal] runs as 0:0, so this is the runtime's own pair
           the agent's hello must report rather than a value the endpoint

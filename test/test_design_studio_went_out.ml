@@ -19,7 +19,7 @@ let goes_out run =
   let { Kit.store; names; kept; _ } = run.kit in
   let draft = List.find (fun (draft : Drafts.t) -> draft.n = 1) (drafts run) in
   let bytes = String.length tar and tar = ok (Bytes.put kept tar) in
-  match ok (Store.read store (fun db -> Releases.next db names kept draft ~print:None)) with
+  match ok (Store.read store (fun db -> Releases.next db names kept draft)) with
   | Releases.There_already _ -> Alcotest.fail "nothing went out before"
   | Goes_out plan ->
     (match ok (Releases.keep store names kept draft plan ~tar ~bytes ~note:"" ~who:"bakery" ~now:1.) with

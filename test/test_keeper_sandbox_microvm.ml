@@ -4584,7 +4584,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 |} (Filename.quote log) (Filename.quote guest) (Filename.quote state)
-      | Backend.Apple_container -> Alcotest.fail "the Apple runtime has its own test" in
+      | Backend.Apple_container | Backend.Firecracker ->
+        Alcotest.fail "the guest-agent runtimes use a separate boot path" in
     let cli = Filename.concat bin (Backend.cli_name backend) in
     Out_channel.with_open_bin cli (fun out -> output_string out script);
     Unix.chmod cli 0o755;

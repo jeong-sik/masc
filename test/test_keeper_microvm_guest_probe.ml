@@ -33,13 +33,13 @@ let all_backends = Backend.all
 
 (* What each runtime answers, in the shapes masc parses. *)
 let running_inspect = function
-  | Backend.Apple_container -> {|[{"status":{"state":"running"}}]|}
+  | Backend.Apple_container | Backend.Firecracker -> {|[{"status":{"state":"running"}}]|}
   | Backend.Microsandbox -> {|{"name":"g","status":"Running"}|}
   | Backend.Nerdctl_kata -> "true"
 ;;
 
 let stopped_inspect = function
-  | Backend.Apple_container -> {|[{"status":{"state":"stopped"}}]|}
+  | Backend.Apple_container | Backend.Firecracker -> {|[{"status":{"state":"stopped"}}]|}
   | Backend.Microsandbox -> {|{"name":"g","status":"Stopped"}|}
   | Backend.Nerdctl_kata -> "false"
 ;;
@@ -54,7 +54,7 @@ let nerdctl_row ~id ~name =
 
 let listing_of_names backend names =
   match backend with
-  | Backend.Apple_container ->
+  | Backend.Apple_container | Backend.Firecracker ->
     "["
     ^ String.concat
         ","
@@ -200,9 +200,9 @@ let test_the_listing_asked_per_backend () =
     (fun backend ->
        let expected =
          match backend, labelled backend with
-         | (Backend.Apple_container | Backend.Nerdctl_kata), Some argv -> argv
+         | (Backend.Apple_container | Backend.Nerdctl_kata | Backend.Firecracker), Some argv -> argv
          | Backend.Microsandbox, None -> [ "msb"; "list"; "--format"; "json" ]
-         | (Backend.Apple_container | Backend.Nerdctl_kata), None
+         | (Backend.Apple_container | Backend.Nerdctl_kata | Backend.Firecracker), None
          | Backend.Microsandbox, Some _ ->
            Alcotest.failf "unexpected labelled listing for %s" (Backend.to_string backend)
        in
@@ -268,7 +268,7 @@ let mode_listing = function
 (* The listing an empty host answers: nerdctl's is a JSON line per guest, so
    an empty one prints nothing. *)
 let empty_listing = function
-  | Backend.Apple_container | Backend.Microsandbox -> "[]"
+  | Backend.Apple_container | Backend.Firecracker | Backend.Microsandbox -> "[]"
   | Backend.Nerdctl_kata -> ""
 ;;
 

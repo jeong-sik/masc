@@ -9,6 +9,7 @@ module Profile = Keeper_types_profile_sandbox
 
 let check = Alcotest.check
 let fail = Alcotest.fail
+let container_backends = List.filter_map Backend.container Backend.all
 
 (* ── The vocabulary is closed and derived ───────────────────────────── *)
 
@@ -32,7 +33,7 @@ let test_valid_strings_is_derived_not_typed_again () =
 ;;
 
 let test_an_unknown_spelling_is_refused () =
-  match Backend.of_string "firecracker" with
+  match Backend.of_string "unknown-vmm" with
   | None -> ()
   | Some backend ->
     Alcotest.failf
@@ -276,7 +277,7 @@ let test_an_isolation_guarantee_is_never_silently_dropped () =
                       (Backend.guest_constraint_to_string guest_constraint))
                 tokens)
           Backend.all_guest_constraints)
-    Backend.all
+    container_backends
 ;;
 
 (* A guarantee teardown covers by other means is recorded on the guest rather
@@ -348,7 +349,7 @@ let test_the_scratch_the_boot_mounts_is_the_one_the_shim_is_told () =
           (Backend.to_string backend)
           (String.concat " " tokens)
       | Backend.Not_expressible _ -> ())
-    Backend.all
+    container_backends
 ;;
 
 (* Every pair answered, so a runtime added later cannot be half-registered:
@@ -372,7 +373,7 @@ let test_every_runtime_answers_every_guarantee () =
               (Backend.guest_constraint_to_string guest_constraint)
           | Backend.Not_expressible _ -> ())
         Backend.all_guest_constraints)
-    Backend.all
+    container_backends
 ;;
 
 (* ── exec, and the separator that is not a constant ─────────────────── *)
@@ -538,7 +539,7 @@ let test_no_runtime_borrows_anothers_network_spelling () =
         (Backend.to_string backend ^ " emits some closing token")
         true
         (args <> []))
-    Backend.all;
+    container_backends;
   check
     Alcotest.bool
     "msb does not receive Docker's --network"
@@ -782,13 +783,15 @@ let resolve defaults =
 ;;
 
 let test_a_declared_backend_wins () =
-  match resolve (profile_defaults ~backend:Backend.Microsandbox ()) with
+  match resolve (profile_defaults ~backend:Backend.Firecracker ()) with
   | Error detail -> Alcotest.failf "a declared backend was refused: %s" detail
   | Ok meta ->
     (match meta.microvm_backend with
-     | Some Backend.Microsandbox -> ()
+     | Some Backend.Firecracker ->
+       check Alcotest.bool "cannot enter with a container command" true
+         (Option.is_none (Backend.container Backend.Firecracker))
      | Some other ->
-       Alcotest.failf "declared microsandbox, resolved %s" (Backend.to_string other)
+       Alcotest.failf "declared Firecracker, resolved %s" (Backend.to_string other)
      | None -> fail "a declared backend did not reach the meta")
 ;;
 

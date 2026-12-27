@@ -13,6 +13,7 @@ import { OURS } from '../src/expand.ts'
 import { families } from '../src/faces.ts'
 import { openFonts, type WholeFonts } from '../src/fonts.ts'
 import { openFont } from '../src/sfnt.ts'
+import { attributeOf, isElement, nodesOf, partOf } from '../src/tree.ts'
 import { decided } from './decided.ts'
 import { letterless } from './letterless.ts'
 
@@ -183,6 +184,42 @@ test('whoever does what the guide says loads files that are there, each after wh
   const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/b-c.css']
   assert.deepEqual(asked, [...first, 'components/day-row.js', 'components/b-c.js', ...first, 'components/page.css', 'components/Page_.css', 'components/Page_'])
   assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
+})
+
+test('the pasted example loads its picture attributes and slotted images from the unpacked release', async () => {
+  // Both names flatten to the same path. The example must use the names the release assigned.
+  const { files, text } = await carried({
+    sheet: '<day-card photo="asset:day/loaf.webp"><img src="asset:day-loaf.webp" alt=""></day-card>',
+    parts: [{ name: 'day-card', html: '<img src="{photo}" alt=""><slot></slot>' }],
+    assets: new Map([picture('day/loaf.webp', 'image/webp'), picture('day-loaf.webp', 'image/webp')]),
+  })
+  const packed = untar(tar(files))
+  const sample = /`{3}html\n([^]*?)\n`{3}/.exec(text('DESIGN.md'))?.[1]
+  assert.ok(sample)
+  const elements = [...nodesOf(partOf(sample))].filter(isElement)
+  for (const [tag, attr, source] of [['day-card', 'photo', 'day/loaf.webp'], ['img', 'src', 'day-loaf.webp']] as const) {
+    const item = elements.find(node => node.tagName === tag)
+    assert.ok(item)
+    const path = attributeOf(item, attr)
+    assert.ok(path)
+    assert.equal(packed.get(path), source)
+  }
+})
+
+test('parts keep their own default pictures when the page overrides or omits them', async () => {
+  const { files } = await carried({
+    sheet: '<hour-row picture="roll.svg"></hour-row>',
+    parts: [
+      { name: 'hour-row', html: '<img src="asset:{picture=loaf.svg}" alt="">' },
+      { name: 'night-card', html: '<hour-row picture="{cover=moon.svg}"></hour-row>' },
+    ],
+    assets: new Map(['loaf.svg', 'roll.svg', 'moon.svg', 'unused.svg'].map(name => picture(name))),
+  })
+  const packed = untar(tar(files))
+  for (const name of ['loaf.svg', 'roll.svg', 'moon.svg']) {
+    assert.equal(packed.get(`slow-bread/pictures/${name}`), name)
+  }
+  assert.equal(packed.has('slow-bread/pictures/unused.svg'), false)
 })
 
 test('the guide names what the styles of the parts can share with a site', async () => {

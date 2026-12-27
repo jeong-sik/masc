@@ -1,5 +1,6 @@
 // How somebody begins to build with a design: what to open first, and the lines
 // that load it in a page or in a site of React. DESIGN.md has it before the rest.
+import { picture } from '../compose.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
 
@@ -12,15 +13,19 @@ function fenced(language: string, lines: readonly string[]): string {
 /** A longer one says less than sheet.html does. */
 const LONGEST_EXAMPLE = 400
 /** The shortest use of a part in the page that a page without a framework can have as well, and what it needs. */
-function exampleIn(components: Components): { readonly markup: string; readonly needs: readonly Component[] } | undefined {
+function exampleIn(components: Components, address: Begins['address']): { readonly markup: string; readonly needs: readonly Component[] } | undefined {
   const page = components.get(PAGE)
   return [...(page ? nodesOf(page.tree) : [])].flatMap(node => {
     // One that says a slot stands in another part.
     if (!isElement(node) || !partAt(components, node) || attributeOf(node, 'slot') !== undefined) return []
     const alone = partOf(''), needs = withNeeds([...nodesOf(node)].flatMap(n => partAt(components, n)?.name ?? []), components)
     alone.childNodes = [node]
-    const markup = written(alone)
-    return markup.length <= LONGEST_EXAMPLE && needs.every(c => c.element) ? [{ markup, needs }] : []
+    if (!needs.every(c => c.element)) return []
+    // The example is pasted beside the release. Leave the component tree unchanged.
+    const example = partOf(written(alone))
+    if (picture(example, address).length) return []
+    const markup = written(example)
+    return markup.length <= LONGEST_EXAMPLE ? [{ markup, needs }] : []
   }).sort((a, b) => a.markup.length - b.markup.length)[0]
 }
 
@@ -33,10 +38,11 @@ export interface Begins {
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
   readonly files: ReadonlySet<string>
+  readonly address: (picture: string) => string | undefined
 }
 
-export function beginning({ name, foundation, components, called, files }: Begins): string[] {
-  const page = called.get(PAGE) ?? PAGE, hasParts = components.size > 1, example = exampleIn(components), wears = `data-wear="${foundation}"`
+export function beginning({ name, foundation, components, called, files, address }: Begins): string[] {
+  const page = called.get(PAGE) ?? PAGE, hasParts = components.size > 1, example = exampleIn(components, address), wears = `data-wear="${foundation}"`
   const styles = (needs: readonly Component[]) => [
     ...['ground.css', 'foundation.css', 'fonts.css'].filter(file => files.has(file)),
     ...needs.flatMap(c => (c.css ? [`components/${c.name === PAGE ? page : c.name}.css`] : [])),

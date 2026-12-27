@@ -188,16 +188,28 @@ it('keeps the held note at A after a full count-in bar at the new tempo, even in
   expect(printed.sample(lead)[0]).toBe(Math.round(MAXIMUM))
   expect(printed.sample(printed.frames - 1)[0]).toBe(Math.round(MAXIMUM))
   expect(fontWith.mock.calls.map(([part]) => part.bank).sort()).toEqual([0, 128])
-  for (const pass of passes) {
-    expect(pass.struck.map(hit => [hit.key, hit.at])).toEqual([
-      [33, 0], [33, DIVISION], [33, 2 * DIVISION], [60, lead],
-    ])
-  }
+  // The warm-up and the count-in have independent clocks in both passes.
+  const clocks = [[[60, 0]], [[33, 0], [33, DIVISION], [33, 2 * DIVISION]]]
+  expect(passes.map(pass => pass.struck.map(hit => [hit.key, hit.at]))).toEqual([...clocks, ...clocks])
   // Live practice still shortens its last beat to reach the seek point.
   const smf = readSmf(midi)
   const live = songOf(1, smf, new TempoMap(smf.clock, smf.tempos, RATE),
     { speed: 100, metronome: false, countIn: true, repeat: null }, range.startTick)
   expect(live.countIn.end).toBe(2 * DIVISION + 4410)
+})
+
+it('lets the last click release across A without printing the omitted warm-up', async () => {
+  const midi = midiFile(DIVISION, 8192, [meter(0, 1, 7), tempo(0, 250_000)])
+  const drums = async () => ({ id: 'click', bytes: smallFont([128, 0]) })
+  const printed = await audio(await exportWave(midi, drums, signal(), {
+    range: { startTick: 4096, endTick: 8192 }, stems: true, countIn: true,
+  }))
+  // One 128th at 240 BPM. Its release is still ringing at the end of the count.
+  const join = Math.round(RATE / 4 / 32)
+  expect(printed.frames).toBe(join + 2048)
+  expect(printed.sample(join - 1)[0]).toBe(Math.round(MAXIMUM / 2))
+  expect(printed.sample(join)).toEqual(printed.sample(join - 1))
+  expect(printed.sample(join + TAIL)).toEqual([0, 0])
 })
 
 it.each([false, true])('prints only metronome beats inside A–B through meter and tempo changes (count-in %s)', async countIn => {
@@ -211,8 +223,8 @@ it.each([false, true])('prints only metronome beats inside A–B through meter a
   const beats = [22_050, 44_100, 55_125, 66_150, 88_200]
   const prefix = countIn ? [0, DIVISION, 2 * DIVISION, 3 * DIVISION] : []
   expect(printed.frames).toBe(lead + 110_250 - range.startTick)
-  for (const pass of passes)
-    expect(pass.struck.map(hit => hit.at)).toEqual([...prefix, ...beats.map(at => lead + at)])
+  const clocks = countIn ? [beats, prefix] : [beats]
+  expect(passes.map(pass => pass.struck.map(hit => hit.at))).toEqual([...clocks, ...clocks])
   for (const at of beats) {
     const frame = lead + at - range.startTick
     expect(printed.sample(frame - 1)).toEqual([0, 0])

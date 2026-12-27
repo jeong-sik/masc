@@ -284,6 +284,14 @@ function countIn(smf: Smf, map: TempoMap, port: number, tick: number, fullBar: b
 
 const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
 
+/** Place a count-in on its own clock while warming a selected excerpt. */
+export function excerptClocks(song: Song) {
+  return {
+    music: { ...song, countIn: NOTHING },
+    clicks: { ...song, line: song.countIn, countIn: NOTHING },
+  }
+}
+
 type Clicks = Pick<Wish, 'metronome' | 'countIn'>
 
 function linesOf(smf: Smf, map: TempoMap, wish: Clicks, tick: number, excerpt: boolean) {

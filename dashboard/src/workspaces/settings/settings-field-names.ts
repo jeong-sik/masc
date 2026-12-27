@@ -105,7 +105,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 
   // Keeper 기억, TypeSafe AI, 게시판 저장
   'memory_os.recall': ['턴마다 기억 보내기', '켜면 Keeper가 턴마다 자기 기억을 받습니다.'],
-  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 [모델 화면](#/models)의 「기억 정리」에서 정합니다.'],
+  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '서버를 다시 시작하면 적용됩니다. 꺼도 대화와 기존 기억은 남습니다. 다시 켜면 읽지 않은 턴부터 이어갑니다. 모델은 [모델 화면](#/models)의 「기억 정리」에서 고릅니다.'],
   'memory_os.facts_max_bytes': ['바로 쓰는 기억의 최대 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],

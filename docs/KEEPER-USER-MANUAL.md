@@ -1172,6 +1172,19 @@ after creation. The evidence requested here describes what to submit later.
 Open the task details to read the original criteria. A Keeper can also
 look them up with `keeper_tasks_list`, `task_ids` and `projection="full"`.
 
+### Read a saved plan
+
+In **Work → Tasks**, select a task and expand **작업 계획**. This also works
+when you follow a link to an archived task. Opening a task without a run
+leaves it unstarted. A saved revision with an empty body still has a number.
+
+Choose **이전 판** to read the preceding revision. **최신 판 읽기** fetches
+the current one. Neither action changes the saved plan. If a read fails,
+**다시 시도** repeats the same request. Close the section to clear the text.
+
+The section is hidden in shared read-only views. The server checks both
+task inspection and plan access (`CanReadState` and `CanBroadcast`).
+
 ### Hand work to another Keeper
 
 Use `keeper_task_release` with the Task ID, a summary of completed and remaining

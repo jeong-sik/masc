@@ -67,6 +67,9 @@ const FLAGS = [
   // A photograph that its page lets come later, `<img decoding="async">`, is read before the page is shown. Else the first picture of
   // a page, from which its colours and contrasts are read, lacked those that were not read by then.
   '--disable-checker-imaging',
+  // A box that scrolls is drawn as a layer of its own, and a picture that does
+  // not wait for all of them shows such a box without its words.
+  '--run-all-compositor-stages-before-draw',
 ]
 
 /**

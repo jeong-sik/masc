@@ -60,6 +60,21 @@ test('nothing is changed when one of the changes cannot be made', () => {
   assert.ok(!edit('<table><form action="/a"><tr><td>x</td></tr></form></table>', [], [{ remove: 'e2' }]).ok)
 })
 
+test('a refusal tells what stands there instead, and which element holds it', () => {
+  const why = (one: SheetEdit) => refused(one).why, asked = (old: string) => why({ old, new: '' }), names = (said: string, tag: string) => new RegExp(`\\b${markOf(tag)}\\b`).test(said)
+  // A value that is another one by now, a rule on other lines, and words with a tag between them, which whoever only reads the page does not see.
+  for (const [old, has] of [['h1{color:var(--accent)}', 'h1{color:var(--ink)}'], ['h1 {\n  color: var(--ink)\n}', 'h1{color:var(--ink)}'], ['하루 60개만', '하루 <b>60</b>개만']] as const) assert.ok(asked(old).includes(has), asked(old))
+  assert.ok(names(asked('하루 60개만'), 'p'))
+  // Where nothing is like it, no other place is named, and neither where three are as near.
+  for (const old of ['내일은 문을 닫아요', '<li>일']) assert.doesNotMatch(asked(old), /\be\d/)
+  // All that hold it, where it is there more than once, and the one that does, where another was named.
+  assert.deepEqual(['h1', 'li', 'p'].filter(tag => names(asked('<li'), tag)), ['li'])
+  assert.ok(names(why({ in: markOf('h1'), old: '60', new: '48' }), 'b'))
+  // Two texts that are apart by a sign that does not show would read the same.
+  const hidden = edit('<p>저녁\u00a06시</p>', [], [{ old: '저녁 6시', new: '' }])
+  assert.ok(!hidden.ok && hidden.why.includes('\\u00a0'))
+})
+
 test('a change that is not written as one is refused, and does not put the page in twice', () => {
   const put = { put: '<p>x</p>', where: 'last', of: 'e1' }, { where, ...nowhere } = put
   assert.deepEqual(readEdits([put]), [put])

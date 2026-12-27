@@ -11,16 +11,17 @@ export interface Patch { readonly colour: Colour; readonly hex: string; readonly
 
 const SHIFT = 3                       // Colours within 8 steps of 256 in every channel share a bin.
 const SIDE = 256 >> SHIFT
+export const BINS = SIDE ** 3
+export const binOf = (r: number, g: number, b: number): number => ((r >> SHIFT) * SIDE + (g >> SHIFT)) * SIDE + (b >> SHIFT)
 const NEAR = 0.035                    // In OKLab, two patches that look like one colour.
 const SMALLEST = 0.001                // A tenth of a percent of the picture.
 
 const apart = (a: Lab, b: Lab) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 export function tally({ width, height, channels, data }: Pixels): Tally {
-  const count = new Uint32Array(SIDE ** 3), sum = new Float64Array(SIDE ** 3 * 3), end = width * height * channels
+  const count = new Uint32Array(BINS), sum = new Float64Array(BINS * 3), end = width * height * channels
   for (let at = 0; at < end; at += channels) {
-    const r = data[at]!, g = data[at + 1]!, b = data[at + 2]!
-    const bin = ((r >> SHIFT) * SIDE + (g >> SHIFT)) * SIDE + (b >> SHIFT)
+    const r = data[at]!, g = data[at + 1]!, b = data[at + 2]!, bin = binOf(r, g, b)
     count[bin]!++
     sum[bin * 3]! += r; sum[bin * 3 + 1]! += g; sum[bin * 3 + 2]! += b
   }

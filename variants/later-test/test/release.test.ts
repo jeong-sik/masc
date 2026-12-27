@@ -179,9 +179,16 @@ test('a foundation goes out before there is a page, in the same files, and none 
   for (const parts of [[], [...release.parts, { name: 'a-line', html: '<tr><td><day-row></day-row></td></tr>' }]]) {
     const alone = await carried({ sheet: undefined, parts })
     for (const name of ['foundation.txt', 'foundation.css', 'ground.css', 'tailwind.css', 'tokens.json', 'tokens.dark.json']) assert.ok(whole.held.get(name)?.equals(alone.held.get(name) ?? Buffer.alloc(0)), name)
-    assert.equal(alone.text('specimen.html'), release.page)
     for (const file of ['page.html', 'sheet.html', 'Page.tsx', '<Page']) assert.deepEqual([...alone.held].filter(([, data]) => data.includes(file)).map(([name]) => name), [], file)
     assert.equal([...alone.held.keys()].filter(name => name.endsWith('.tsx')).length, parts.length)
+  }
+})
+
+test('the page of a release is the one that was drawn, with a word before its fonts that they are for it alone', async () => {
+  for (const [sheet, file] of [[release.sheet, 'page.html'], [undefined, 'specimen.html']] as const) {
+    const page = (await carried({ sheet })).text(file), word = /(?<=<style data-from="fonts">)\/\*[^*]+\*\/\n(?=@font-face )/.exec(page)
+    assert.ok(word, file)
+    assert.equal(page.replace(word[0], ''), release.page)
   }
 })
 

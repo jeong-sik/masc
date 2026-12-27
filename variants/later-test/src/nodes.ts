@@ -5,7 +5,8 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { PAGE, partKey, STYLES } from './difference/keys.ts'
 import { matched } from './difference/match.ts'
-import { listed, quoted } from './difference/say.ts'
+import { listed } from './difference/say.ts'
+import { nearest, places, said } from './near.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
 
@@ -63,8 +64,6 @@ export function read(source: string, mark: string): string | undefined {
 
 class Refusal extends Error {}
 const refuse = (why: string): never => { throw new Refusal(why) }
-/** Of a text that a refusal repeats. */
-const MOST_SAID = 60
 
 interface Text { readonly source: string; readonly tree: Tree.Document | Tree.DocumentFragment }
 const textOf = (source: string, part: string | undefined): Text => ({ source, tree: part === undefined ? pageOf(source) : partOf(source) })
@@ -130,15 +129,17 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
     if (at > e.from && at < e.to) refuse(`${edit.move} cannot go inside itself`)
     return { text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }
   }
-  const { in: name = SHEET } = edit, { text, e } = find(texts, name), { source } = texts.get(text)!, scope: Span = e ?? { from: 0, to: source.length }, where = e ? name : called(text), said = quoted(edit.old, MOST_SAID)
+  const { in: name = SHEET } = edit, { text, e } = find(texts, name), version = texts.get(text)!, from = e?.from ?? 0, scope = version.source.slice(from, e?.to), where = e ? name : called(text)
   if (!edit.old) refuse('the old text is empty; use put to add something')
-  const at = source.slice(scope.from, scope.to).indexOf(edit.old)
+  const at = scope.indexOf(edit.old)
   if (at < 0) {
     const [other] = [...texts].find(([, t]) => t.source.includes(edit.old)) ?? []
-    refuse(`${said} is not in ${where}${other === undefined ? '' : `; it is in ${called(other)}: ${other === SHEET ? 'leave "in" out' : `send "in":"${other}" with it`}`}`)
+    if (other !== undefined) refuse(`${said(edit.old)} is not in ${where}; it is in ${called(other)}${other === SHEET ? `${places(texts.get(SHEET)!, edit.old)}: leave "in" out` : `: send "in":"${other}" with it`}`)
+    const near = nearest(scope, edit.old)
+    refuse(near ? `${near.asks} is not in ${where}; nearest is ${near.has}${places(version, near.text, e)}` : `${said(edit.old)} is not in ${where}`)
   }
-  if (source.slice(scope.from + at + 1, scope.to).includes(edit.old)) refuse(`${said} is in ${where} more than once; name a smaller element or give more of the text`)
-  return { text, changes: [{ from: scope.from + at, to: scope.from + at + edit.old.length, text: edit.new }] }
+  if (scope.includes(edit.old, at + 1)) refuse(`${said(edit.old)} is in ${where} more than once${places(version, edit.old, e)}; name a smaller element or give more of the text`)
+  return { text, changes: [{ from: from + at, to: from + at + edit.old.length, text: edit.new }] }
 }
 
 /** Everything that somebody wrote, with the mark of the element that holds it. What is in none of them is the page's, under ''. */
@@ -252,8 +253,8 @@ function applied(version: Version, changes: readonly Change[]): Version {
   for (const c of [...changes, { from: source.length, to: source.length, text: '' }]) {
     for (let at = from; at < c.from; at++) {
       if (stood[at] === undefined || stood[at] === stand[at + by] || !source[at]!.trim()) continue
-      const words = /^.[^<]*/s.exec(source.slice(at, at + MOST_SAID + 1))![0].trim()
-      astray(`${quoted(words, MOST_SAID)} would ${stand[at + by] === undefined ? 'be gone' : 'stand somewhere else'}`)
+      const words = /^.[^<]*/s.exec(source.slice(at))![0].trim()
+      astray(`${said(words)} would ${stand[at + by] === undefined ? 'be gone' : 'stand somewhere else'}`)
     }
     from = c.to; by += c.text.length - (c.to - c.from)
   }

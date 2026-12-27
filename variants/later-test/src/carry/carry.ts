@@ -12,7 +12,7 @@ import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
 import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
-import { fontsOf } from './fonts.ts'
+import { fontsOf, handedOn } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
@@ -113,7 +113,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     sheet, lang, parts, components, address: from('pictures/'),
     styles: [...styles, ...inUse.flatMap(c => (c.css ? `components/${c.name}.css` : []))], scripts: inUse.flatMap(c => (c.element ? `components/${c.name}.js` : [])),
   })
-  files.set(drawn, page)
+  files.set(drawn, handedOn(page))
   if (isPage) files.set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)

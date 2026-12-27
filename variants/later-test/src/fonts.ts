@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { Cut } from './compose.ts'
 import { cutFont, toWoff2Aside } from './cut.ts'
 import type { Used } from './eyes/cuts.ts'
-import { families, type Family } from './faces.ts'
+import { families, type Family, namesOf } from './faces.ts'
 import type { CustomFontType } from './protocol.ts'
 import { customFontOf, type Font, fontOf, glyphOf, weightRangeOf, woff2FontOf } from './sfnt.ts'
 
@@ -54,7 +54,7 @@ export interface CustomFontReport {
   readonly missingOther?: string
 }
 
-/** `unfetched` names the families that Google Fonts serves and the folder does not hold. */
+/** `unfetched` names the families that can be had by their name and that the folder does not hold. */
 export interface Worn {
   readonly cuts: readonly Cut[]
   readonly unfetched: readonly Unfetched[]
@@ -116,7 +116,7 @@ export function weightIn(family: Family, words: string, wanted: number): number 
 
 const NOT_HERE = 'it is not in the font folder'
 const HANGUL = /[가-힣]/
-const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+export const digest = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
 const STATUS_RANK: Readonly<Record<FontLoadStatus, number>> = {
   loaded: 0,
@@ -180,6 +180,16 @@ function pickCustomFace(faces: readonly ParsedCustomFace[], wanted: Pick<Used, '
 function cutCovers(cut: Cut, letter: string): boolean {
   const parsed = cut.format === 'woff2' ? woff2FontOf(cut.data) : fontOf(cut.data)
   return parsed !== undefined && glyphOf(parsed, letter) !== 0
+}
+
+/**
+ * The names of a list that are left for the families that come by their name, when fonts came with a draft. `own` has the
+ * names of those, in lower case. Such a font is meant for every name of its family: "Pretendard Variable", Pretendard.
+ */
+export function besides(stack: readonly string[], own: ReadonlySet<string>): readonly string[] {
+  const rows = stack.map(name => ({ name, isOwn: own.has(name.toLowerCase()), family: families.get(name.toLowerCase()) }))
+  const theirs = new Set(rows.flatMap(({ isOwn, family }) => (isOwn && family ? [family] : [])))
+  return rows.flatMap(({ name, isOwn, family }) => (isOwn || (family && theirs.has(family)) ? [] : [name]))
 }
 
 /**
@@ -248,7 +258,7 @@ export function withCustomFonts(
       if (!used.stack.some(name => byFamily.has(name.toLowerCase()))) {
         return base.wear(used, letters, axes, over)
       }
-      const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
+      const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = [], others = new Set(besides(used.stack, new Set(byFamily.keys())))
       const customReports = new Map<string, CustomFontReport>()
       const recordCustom = (report: CustomFontReport) => {
         const key = report.family.toLowerCase()
@@ -295,7 +305,7 @@ export function withCustomFonts(
           } else {
             recordCustom({ family: chosen.asset.family, status: 'loaded', covered })
           }
-        } else {
+        } else if (others.has(name)) {
           const delegated = await base.wear({ ...used, stack: [name], letters: left.join('') }, letters, axes, over)
           cuts.push(...delegated.cuts)
           unfetched.push(...delegated.unfetched)
@@ -371,7 +381,9 @@ export function openFonts(folder: string): FontFolder {
   }
 
   const find = async (family: Family, style: Style): Promise<Font | undefined> => {
-    const kept = (await read())[family.family]?.find(k => same(k, style))
+    // Where the table knows the files of a family, an older one in the folder does not count.
+    const known = family.open?.files.map(f => `${f.sha256}.ttf`)
+    const kept = (await read())[family.family]?.find(k => same(k, style) && (known?.includes(k.file) ?? true))
     const data = kept && await readFile(join(folder, kept.file)).catch(() => undefined)
     // An error page saved under its own digest also passes the name check.
     return data && kept.file === `${digest(data)}.ttf` ? fontOf(data) : undefined
@@ -402,16 +414,21 @@ export function openFonts(folder: string): FontFolder {
     miss(family, why) { missed.set(family.family, why) },
     async wear(used, letters, axes, over) {
       const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
+      const tried = new Set<Family>()
       let left = [...used.letters]
       for (const name of used.stack) {
         const family = families.get(name.toLowerCase())
         // A later family is needed only for letters that no earlier one has.
         if (!left.length) break
-        if (!family) continue
+        // A list can have two names of one family, as in "Pretendard Variable", Pretendard.
+        if (!family || tried.has(family)) continue
+        tried.add(family)
         over?.throwIfAborted()
         const style = styleFor(family, used), one = await trim(family, style, letters, axes)
         if (!one) { unfetched.push({ family: family.family, why: missed.get(family.family) ?? NOT_HERE }); continue }
-        cuts.push({ family: family.family, ...style, stretch: family.axes.wdth?.map(w => `${w}%`).join(' '), level: family.level, data: one.data })
+        // A browser finds it by the name that the page has for it.
+        const called = namesOf(family).find(own => own.toLowerCase() === name.toLowerCase()) ?? family.family
+        cuts.push({ family: called, ...style, stretch: family.axes.wdth?.map(w => `${w}%`).join(' '), level: family.level, data: one.data })
         left = left.filter(letter => one.lacks.has(letter))
         const hangul = family.korean ? left.filter(letter => HANGUL.test(letter)).join('') : ''
         if (hangul) lacking.push({ family: family.family, letters: hangul })

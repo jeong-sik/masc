@@ -125,6 +125,14 @@ test('what a page would fetch by itself is left out and told, and what waits for
   assert.deepEqual([...drawn.matchAll(new RegExp(`<(\\w+)[^>]* ${LOST}="(?:${AT}/)?(\\d+)`, 'g'))].map(([, tag, address]) => `${tag} ${address}`), ['img 6', 'img 7', 'video 8', 'img 14', 'img 15'])
 })
 
+test('a rule for a font that is not here goes as a whole, so that the one that has the font is the only one', () => {
+  const AT = 'https://there.example', rule = (family: string, src: string) => `@font-face { font-family: ${family}; /* it's {here} */ font-weight: 400; src: ${src}; }`
+  const { drawn, outside } = made(`<style>${rule('gone', `local("Rye"), url("${AT}/1") format("woff2"), url(${AT}/2)`)} .a { color: red }
+    ${rule('brought', `url(${AT}/3), url(data:font/woff2;base64,AAAA)`)} ${rule('installed', 'local("Rye")')}</style>`)
+  assert.deepEqual(outside, [1, 2, 3].map(n => `${AT}/${n}`))
+  assert.deepEqual([...drawn.matchAll(/font-family: (\w+)|\.a (\{[^}]*\})/g)].map(([, family, style]) => family ?? style), ['{ color: red }', 'brought', 'installed'])
+})
+
 test('in its head the foundation comes first, then the parts, then what the author wrote', () => {
   const { drawn } = made('<!-- <head> --><html><head><title>빵</title><style>.sheet{}</style></head><body><day-card></day-card><day-card></day-card>', { 'un-used': '<style>.unused{}</style>', 'day-card': '<style>.part{}</style><p>글</p>' })
   const at = [CSS, 'data-from="fonts"', '.part{}', '.sheet{}', '</head>'].map(text => drawn.indexOf(text))

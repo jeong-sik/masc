@@ -302,21 +302,24 @@ let reconcile ~name ~content ~existing (failure : Fs_compat.capability_write_err
           Error reason
 
 let publish ~fs ~registry_root ~attached ~with_outbox ~root ~dev ~ino ~components ~name ~content ~existing =
+  let module Recovery = Fs_compat.Publication_recovery in
   let* target = Fs_compat.capability_publication_target ~allowed_root_path:root
       ~allowed_root_device:dev ~allowed_root_inode:ino ~parent_components:components
       ~target_leaf:name ~permissions:0o600 |> Result.map_error (fun _ -> Unavailable) in
-  (* Each open runs recovery for the same exchange owner. A second open
-     must not reconcile an in-flight record, even if its file will land
-     in a different directory. Hold the registry through lane release.
-     The separate parent lock still covers aliases across registries. *)
+  (* Each open checks the same owner's recovery records. Keep the next
+     check out of an active write through lane release. All local drives
+     registered in one workspace share this wait. Each private room has
+     its own registry. The parent lock covers aliases across registries. *)
   let held = Eio.Path.stat ~follow:true registry_root in
   let key = Filename.concat Filename.dir_sep
       (Printf.sprintf "keeper-exchange-recovery:%Ld:%Ld" held.dev held.ino) in
   File_lock_eio.with_mutex_canonical key @@ fun () ->
   if not (attached ()) then Error Unavailable else
   Eio.Switch.run @@ fun sw ->
-  let* registry = Fs_compat.Publication_recovery.open_registry ~sw ~fs ~registry_root
-      |> Result.map_error (fun _ -> Unavailable) in
+  let* registry = Recovery.open_registry ~sw ~fs ~registry_root
+      |> Result.map_error (fun error ->
+        Log.Keeper.warn "exchange recovery registry unavailable: %s" (Recovery.safe_registry_error error);
+        Unavailable) in
   let write recovery =
     with_outbox @@ fun parent ->
     if not (attached ()) then Error Unavailable else
@@ -324,12 +327,16 @@ let publish ~fs ~registry_root ~attached ~with_outbox ~root ~dev ~ino ~component
     | Ok () -> Ok (entry name content)
     | Error failure -> reconcile ~name ~content ~existing failure
   in
-  let* result = Fs_compat.Publication_recovery.with_lane ~registry ~owner:"exchange" write
-      |> Result.map_error (fun _ -> Unavailable) in
+  let* result = Recovery.with_lane ~registry ~owner:"exchange" write
+      |> Result.map_error (fun error ->
+        Log.Keeper.warn "exchange recovery lane unavailable: %s" (Recovery.safe_lane_open_error error);
+        Unavailable) in
   match result with
-  | Lane_released (Ok _) when not (attached ()) -> Error Publication_uncertain
-  | Lane_released result -> result
-  | Lane_release_failed _ -> Error Publication_uncertain
+  | Lane_released (Ok receipt) -> if attached () then Ok receipt else Error Publication_uncertain
+  | Lane_released (Error reason) -> Error reason
+  | Lane_release_failed { release_failure; value = _ } ->
+      Log.Keeper.warn "exchange recovery release failed: %s" (Recovery.safe_lane_release_failure release_failure);
+      Error Publication_uncertain
 
 let send_private t ~name ~content =
   match Fs_compat.get_fs_opt () with

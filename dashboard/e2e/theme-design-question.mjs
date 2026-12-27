@@ -1,0 +1,183 @@
+// A question of the design studio on the screen: from what to look for to the answer that leaves.
+import assert from 'node:assert/strict'
+import { designQuestionLink } from '../src/routes/paths.ts'
+import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
+
+// 200 characters are the most that `design_show` takes.
+const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
+  + '휴대폰은 버스에서 잠깐 봅니다. 처음 오는 사람도 언제 어디로 가면 되는지 바로 알아야 합니다. '
+  + '매주 같은 모습으로 나가니 쉽게 질리지 않아야 하고, 경기가 끝난 뒤에는 같은 자리에 점수도 함께 적습니다. '
+  + '둘 가운데 우리 동네 리그에 더 어울리는 것은 어느 쪽인가요?'
+
+const games = [
+  ['금 저녁 7시 반', '새벽 대 노을', '우리 체육관'],
+  ['토 오후 2시', '파도 대 언덕', '강변 운동장'],
+  ['일 오전 10시', '골목 대 시장', '시장 옆 공터'],
+].map(([time, teams, place]) => `<li><b>${time}</b><p>${teams}</p><p>${place}</p></li>`).join('')
+
+/** The same games as a list or with the next one first, and by night or at noon. */
+const sheet = (build, look) => `<!doctype html><html lang="ko"><meta charset="utf-8"><style>
+  * { box-sizing:border-box; margin:0; padding:0 }
+  body { min-height:100vh; padding:40px 28px; font:18px/1.5 sans-serif }
+  h1 { font-size:36px } b { font-size:26px }
+  ul { display:grid; gap:16px; margin-top:28px; list-style:none } li { padding:20px }
+  .next ul { grid-template-columns:1fr 1fr }
+  .next li:first-child { grid-column:1 / -1; padding-block:80px } .next li:first-child b { font-size:48px }
+  .night { color:white; background:#152942 } .night li { border-top:1px solid #ffffff80 }
+  .noon { color:#1d1d1b; background:#f4e04d } .noon li { border-radius:28px; background:white }
+</style><body class="${build} ${look}"><h1>이번 주 경기</h1><ul>${games}</ul></body></html>`
+
+/** Each sheet in two frames. They are drawn in a window of their own, since a phone shows a wide page smaller. */
+async function drawn(browser, sheets) {
+  const tab = await browser.newPage()
+  const files = new Map()
+  const drafts = []
+  for (const html of sheets) {
+    const shots = []
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await tab.setViewportSize({ width, height })
+      await tab.setContent(html)
+      const bytes = await tab.screenshot()
+      const picture = await sha256(bytes)
+      files.set(picture, { type: 'image/png', bytes })
+      shots.push({ width, height, picture, glance: picture, frame: String(width) })
+    }
+    drafts.push(shots)
+  }
+  await tab.close()
+  return { files, drafts }
+}
+
+/** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
+ *  scrolls to what it clicks and a person has to do that by hand. */
+const inSight = target => target.evaluate(element => {
+  const { left, right, top, bottom } = element.getBoundingClientRect()
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2]
+  return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
+    .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
+})
+
+/** A strap cuts off what of its label stands out over the edge. */
+const wholeLabel = strap => strap.evaluate(element => {
+  const label = element.querySelector('span')
+  const edge = element.getBoundingClientRect()
+  const { left, right } = label.getBoundingClientRect()
+  return left >= edge.left && right <= edge.right && label.scrollWidth <= label.clientWidth + 1
+})
+
+/** A finger pushes the row to the left, again as long as that moves it. */
+async function pushToTheEnd(page, row) {
+  const finger = await page.context().newCDPSession(page)
+  const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
+  const push = async () => {
+    const { x, y, width, height } = await row.boundingBox()
+    const at = share => ({ x: x + width * share, y: y + height / 2 })
+    await touch('touchStart', at(0.9))
+    for (const share of [0.7, 0.5, 0.3, 0.1]) await touch('touchMove', at(share))
+    // Chromium lets a row run on unless the finger rests for 80 ms first, and a running row swallows the next touch.
+    await page.waitForTimeout(100)
+    await touch('touchEnd')
+    return row.evaluate(element => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.scrollLeft)))))
+  }
+  for (let before = 0, now = await push(); now > before; now = await push()) before = now
+  await finger.detach()
+}
+
+export async function checkDesignQuestion({ page, origin, size, capture }) {
+  const installation = 'studio', owner = 'dawn'
+  const { files, drafts: [list, next, noon] } = await drawn(page.context().browser(),
+    [sheet('list', 'night'), sheet('next', 'night'), sheet('list', 'noon')])
+  const asked = (design, [one, other], round) => ({
+    design, owner, brief: '동네 리그 일정', frames: one.map(({ frame }) => frame),
+    drafts: [aDraft(2, other, { who: owner }), aDraft(1, one, { who: owner })],
+    rounds: [aRound(design, 1, { 1: one, 2: other }, [1, 2], { who: owner, ...round })],
+  })
+  const designs = [
+    asked('next-match', [list, next], {
+      question: '어느 쪽에서 다음 경기를 더 빨리 찾으셨나요?', differ: ['scale', 'space'],
+      decides: { what: 'build', say: '배치를 골라 주세요. 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다.' },
+    }),
+    // The fullest that a question gets: all the words that it may have, and every facet as a reason.
+    asked('match-day', [list, noon], {
+      question: LONGEST_QUESTION, differ: FACETS,
+      decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' },
+    }),
+  ]
+  const studio = designStudio({ installation, files, designs })
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const request = route.request()
+    return graphqlOperation(request.url(), { body: request.postData() }) === 'LaneAddonsRelayQuery'
+      ? route.fulfill({ json: studio.addons() }) : route.fallback()
+  })
+  await page.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/lane-addons/'), async route => {
+    const request = route.request()
+    const answer = await studio.fetch(request.url(), { body: request.postData() })
+    if (answer === undefined) return route.fallback()
+    return route.fulfill({ status: answer.status, json: await answer.json() })
+  })
+
+  const board = page.locator('.db-room')
+  const named = name => board.getByRole('button', { name, exact: true })
+  const press = target => size === 'phone' ? target.tap() : target.click()
+  const ready = {}
+  for (const { design, rounds: [{ round, ask, question, order, decides: { what, say } }] } of designs) {
+    const keep = step => capture(page, `${size}-design-question-${what}-${step}`)
+    await page.goto(origin + '/dashboard/#' + designQuestionLink(installation, { design, round }))
+    const heading = board.getByRole('heading', { name: question, exact: true })
+    await heading.waitFor()
+    for (const draft of order) {
+      await board.locator(`figure[data-draft="${draft}"] img.db-page[src]`).evaluate(image => image.decode())
+    }
+    const line = board.getByText(say, { exact: true })
+    const [first, second] = [await line.boundingBox(), await heading.boundingBox()]
+    assert(first.y + first.height <= second.y, 'What to look for comes before the question')
+    assert(await inSight(line), 'What to look for must be in the window')
+    await keep('asked')
+
+    await press(named('다 별로입니다'))
+    const hand = board.locator('.db-hand')
+    // It takes nothing while it comes up.
+    await hand.evaluate(async element => { await Promise.all(element.getAnimations().map(({ finished }) => finished)) })
+    const row = board.getByRole('group', { name: '자주 하는 말' })
+    const sentences = row.getByRole('button')
+    const scale = named('글자 크기')
+    const handIn = named('맡기기')
+    ready[what] = await sentences.count()
+    assert(await inSight(sentences.first()), 'A no must show what it may mean')
+    assert(await inSight(handIn), 'A no must leave the button that hands it in within the window')
+    assert(await wholeLabel(scale), 'The name of a reason must not be cut off')
+    await keep('none')
+
+    // With two sentences the words need more room.
+    await press(scale)
+    await press(sentences.first())
+    if (size === 'phone') {
+      await pushToTheEnd(page, row)
+      await keep('pushed')
+    }
+    const last = sentences.last()
+    assert(await inSight(last), 'The last sentence must be within reach')
+    await press(last)
+    await last.and(board.getByRole('button', { pressed: true })).waitFor()
+    const words = board.getByRole('textbox', { name: '하고 싶은 말' })
+    const written = await words.inputValue() + ' 제목은 지금이 좋습니다.'
+    await words.fill(written)
+    assert(await inSight(handIn), 'The words must leave the button that hands them in within the window')
+    await keep('words')
+    console.info(size, 'design question', what, { ready: ready[what],
+      hand: await hand.evaluate(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight })) })
+
+    await press(handIn)
+    const said = board.getByRole('group', { name: '답', exact: true })
+    await said.waitFor()
+    const { answers } = studio.answers.find(({ ask_id }) => ask_id === ask)
+    assert.equal(answers.find(({ question_id }) => question_id === 'words').response.text, written)
+    assert(await wholeLabel(said.locator('[data-facet=scale]')), 'The name of a given reason must not be cut off')
+    await keep('answered')
+  }
+  assert(ready.look > ready.build, 'A question about the look has more sentences ready')
+  console.info(size, 'design questions, sentences that lie ready and answers in own words passed')
+}

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
-import { designAskLink, entityPath, ROUTE } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { designAskLink, designBoardPath, entityPath, ROUTE } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { StudyHost } from '../../shell/study-host'
 import { html } from '../../lib/html'
@@ -13,6 +13,7 @@ import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { renderInShell } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
+import { DesignBoard } from '../design-board/design-board'
 import { InboxTab } from './inbox-tab'
 
 /** A question of another Add-on, as `GET /api/v1/lane-addons/asks` lists it. */
@@ -47,6 +48,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  // What was put off for later is forgotten with the session.
+  bumpSessionEpoch()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
   resetShellStateForTests()
@@ -60,6 +63,24 @@ it('opens the exact design board from the shell without reading observations or 
   expect(link.getAttribute('href')).toBe(`#${designAskLink('studio', 'slow-bread:3')}`)
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull()
   expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => isLaneAddonsRelayUrl(String(url)))).toBe(false)
+})
+
+it('offers only the other questions while the board has one open, and that one again to whoever leaves it', async () => {
+  resetRouterForTests(designAskLink('studio', 'slow-bread:3'))
+  renderInShell(html`<div><${StudyHost} />${routed(DesignBoard, { installationId: 'studio' })}</div>`)
+  await screen.findByRole('button', { name: '말로 하기' })
+
+  const later = await screen.findByRole('button', { name: '나중에' })
+  expect(document.querySelector('.study-bar')?.textContent).toContain('Operator Quiz')
+  expect(screen.queryByRole('link', { name: '그림 보고 고르기' })).toBeNull()
+  expect(screen.queryByRole('link', { name: /^전체/ })).toBeNull()
+  fireEvent.click(later)
+  expect(document.querySelector('.study-bar')).toBeNull()
+
+  act(() => { navigate(designBoardPath('studio')) })
+  const link = await screen.findByRole('link', { name: '그림 보고 고르기' })
+  expect(link.getAttribute('href')).toBe(`#${designAskLink('studio', 'slow-bread:3')}`)
+  expect(screen.getByRole('link', { name: /^전체/ }).textContent).toBe('전체 2')
 })
 
 it('leads from the question of a design studio to its board, and from another Add-on\'s to that Add-on', async () => {

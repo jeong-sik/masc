@@ -8,6 +8,7 @@ let () =
        ; Test_app_local_programs.suites
        ; Test_app_reads.suites
        ; Test_app_skill_editor.suites
+       ; Test_app_study.suites
        ; Test_app_streams.suites
        ; Test_app_process.suites
        ; Test_app_dictation.suites

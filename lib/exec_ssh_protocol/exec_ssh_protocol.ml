@@ -709,17 +709,23 @@ module Relay = struct
     | Run
     | Probe
     | Interactive_run
+    | Vsock_interactive_run
 
   let request_kind_byte = function
     | Run -> 'R'
     | Probe -> 'P'
     | Interactive_run -> 'I'
+    | Vsock_interactive_run -> 'V'
 
   let request_kind_of_byte = function
     | 'R' -> Some Run
     | 'P' -> Some Probe
     | 'I' -> Some Interactive_run
+    | 'V' -> Some Vsock_interactive_run
     | _ -> None
+
+  let vsock_input_header_bytes = 2
+  let vsock_input_max_bytes = 0xffff
 
   type exit_status =
     | Exited of int

@@ -483,9 +483,18 @@ module Relay : sig
         (** ['I']: a V3 interactive frame with empty initial payload follows,
             then raw input. Send-half-close cancels immediately, discarding
             queued input while leaving output delivery open. *)
+    | Vsock_interactive_run
+        (** ['V']: the same V3 frame and subsequent input, carried in
+            blocks with a big-endian unsigned 16-bit byte count. A zero
+            count cancels stdin while the relay still owes output and Exit.
+            Firecracker maps a host half-close to a full vsock shutdown. *)
 
   val request_kind_byte : request_kind -> char
   val request_kind_of_byte : char -> request_kind option
+
+  val vsock_input_header_bytes : int
+  val vsock_input_max_bytes : int
+  (** Wire limits for a single {!Vsock_interactive_run} input block. *)
 
   type exit_status =
     | Exited of int

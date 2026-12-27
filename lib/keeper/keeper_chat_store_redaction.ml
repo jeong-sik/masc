@@ -16,21 +16,10 @@ let redaction_for ~base_dir ~keeper_name =
     ~base_path:base_dir
     ~keeper_name
 
-(* A text holds no control character but those of a terminal, as a log with colour codes
-   does. A dump of an environment ends each entry with a NUL, and two of them side by
-   side are the numbers of a program. A text in CP949 has none of these. *)
-let is_text bytes =
-  let is_nul i = i >= 0 && Char.equal bytes.[i] '\000' in
-  let is_text_char = function
-    | '\000' | '\t' | '\n' | '\r' | '\007' | '\b' | '\012' | '\014' | '\015' | '\027' -> true
-    | c -> Char.code c >= 0x20
-  in
-  let rec read i =
-    i = String.length bytes
-    || (is_text_char bytes.[i] && (not (is_nul i && is_nul (i - 1))) && read (i + 1))
-  in
-  read 0
-;;
+(* The numbers in a program or an archive leave two NUL bytes side by side. A dump of an
+   environment ends each entry with one, and a log can hold any other control
+   character. *)
+let is_text bytes = not (String_util.contains_substring bytes "\000\000")
 
 (* A mask inside an archive or a program breaks it. The store names some formats by
    their signature. What it does not name it may not keep as [Text], but people read a

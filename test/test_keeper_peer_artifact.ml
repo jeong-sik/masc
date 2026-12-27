@@ -240,6 +240,9 @@ let test_an_attached_text_file_hides_the_keepers_secret () =
   in
   Alcotest.(check string) "a log with colours" "\027[31mlogin with [REDACTED]\027[0m\nok\n"
     (attached ("\027[31mlogin with " ^ value ^ "\027[0m\nok\n"));
+  Alcotest.(check string) "a log with a control character between the fields"
+    "id=7\001Authorization: Bearer [REDACTED]\001ok\n"
+    (attached ("id=7\001Authorization: Bearer " ^ value ^ "\001ok\n"));
   let script = Printf.sprintf {|curl -H "Authorization: Basic %s" https://example.org/items | jq .|} in
   Alcotest.(check string) "a script with a secret in it" (script "[REDACTED]")
     (attached (script value));

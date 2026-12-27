@@ -14,11 +14,11 @@ val complete : bool -> bool -> bool -> bool -> bool
 val own_voice : bool -> bool -> bool -> bool -> bool -> bool
 
 type bounds =
-| Uncertain
-| Legacy
-| Recorded
+| Incomplete
+| Reversed
+| Recorded of int * int
 
-val interval : bool -> bool -> bool -> bounds
+val interval : int option -> int option -> bounds
 
 val inside : int -> int option -> int -> bool
 

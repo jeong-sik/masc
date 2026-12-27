@@ -3,9 +3,9 @@ From MascRadioAircheck Require Import RadioAircheckLaws.
 Print Assumptions a_cut_recording_does_not_count.
 Print Assumptions a_line_must_have_ended.
 Print Assumptions only_the_presenters_own_voice.
-Print Assumptions no_inference_over_a_replacement.
-Print Assumptions a_bounded_shift_has_both_ends.
-Print Assumptions legacy_needs_an_unbroken_assignment.
+Print Assumptions a_missing_start_never_identifies_a_shift.
+Print Assumptions a_missing_end_never_identifies_a_shift.
+Print Assumptions an_archive_uses_both_recorded_boundaries.
 Print Assumptions the_lower_boundary_belongs_to_the_previous_shift.
 Print Assumptions closed_turns_only.
 Print Assumptions another_programme_closes_the_live_comparison.

@@ -103,7 +103,7 @@ let stored db (kept : Shifts.kept) =
 
 let personal db kept =
   let* mark = Airtime.observation db kept in
-  let* range = match mark with None -> Ok None | Some known -> Airtime.archive db kept known in
+  let* range = match mark with None -> Ok None | Some known -> Airtime.archive kept known in
   match range with
   | None -> Ok None
   | Some span ->

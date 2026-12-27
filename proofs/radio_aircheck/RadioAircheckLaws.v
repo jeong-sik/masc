@@ -2,7 +2,7 @@
     playout order independent of wall time. Read it newest first. A slot
     alone never identifies the speaker of a completed programme. *)
 
-From Stdlib Require Import Bool Arith List.
+From Stdlib Require Import Bool Arith List Lia.
 Import ListNotations.
 
 Definition window : nat := 3.
@@ -35,27 +35,39 @@ Proof.
   intros. unfold own_voice. rewrite !andb_true_iff, !negb_true_iff. tauto.
 Qed.
 
-(** Old shifts without sequence numbers need an unambiguous observation.
-    With the start but no end there may still be another presenter. *)
-Inductive bounds := Uncertain | Legacy | Recorded.
+(** Both ends of the assignment have to be recorded. A wall-clock
+    observation never supplies a missing start number. *)
+Inductive bounds := Incomplete | Reversed | Recorded (first last : nat).
 
-Definition interval (lower upper ambiguous : bool) : bounds :=
-  if lower then if upper then Recorded else Uncertain
-  else if upper || ambiguous then Uncertain else Legacy.
+Definition interval (lower upper : option nat) : bounds :=
+  match lower, upper with
+  | Some lo, Some hi => if lo <=? hi then Recorded lo hi else Reversed
+  | _, _ => Incomplete
+  end.
 
-Theorem no_inference_over_a_replacement :
-  forall upper, interval false upper true = Uncertain.
-Proof. destruct upper; reflexivity. Qed.
+Theorem a_missing_start_never_identifies_a_shift :
+  forall upper, interval None upper = Incomplete.
+Proof. intros. reflexivity. Qed.
 
-Theorem a_bounded_shift_has_both_ends :
-  forall lower upper ambiguous, interval lower upper ambiguous = Recorded <->
-    lower = true /\ upper = true.
-Proof. destruct lower, upper, ambiguous; cbn; intuition discriminate. Qed.
+Theorem a_missing_end_never_identifies_a_shift :
+  forall lower, interval lower None = Incomplete.
+Proof. destruct lower; reflexivity. Qed.
 
-Theorem legacy_needs_an_unbroken_assignment :
-  forall lower upper ambiguous, interval lower upper ambiguous = Legacy <->
-    lower = false /\ upper = false /\ ambiguous = false.
-Proof. destruct lower, upper, ambiguous; cbn; intuition discriminate. Qed.
+Theorem an_archive_uses_both_recorded_boundaries :
+  forall lower upper first last, interval lower upper = Recorded first last <->
+    lower = Some first /\ upper = Some last /\ first <= last.
+Proof.
+  intros [a|] [b|] first last.
+  - unfold interval. destruct (a <=? b) eqn:E.
+    + apply Nat.leb_le in E. split.
+      * intros H. inversion H. subst. auto.
+      * intros [L [U _]]. inversion L. inversion U. subst. reflexivity.
+    + apply Nat.leb_gt in E. split; [discriminate |].
+      intros [L [U H]]. inversion L. inversion U. subst. lia.
+  - cbn. intuition discriminate.
+  - cbn. intuition discriminate.
+  - cbn. intuition discriminate.
+Qed.
 
 Definition inside (floor : nat) (ceiling : option nat) (seq : nat) :=
   (floor <? seq) && match ceiling with

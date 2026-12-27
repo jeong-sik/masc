@@ -24,21 +24,23 @@ let complete finished positive whole ended =
 (** val own_voice : bool -> bool -> bool -> bool -> bool -> bool **)
 
 let own_voice panel fill newsroom recorded spoken =
-  (&&)
-    ((&&) ((&&) ((&&) (negb panel) (negb fill)) (negb newsroom)) recorded)
+  (&&) ((&&) ((&&) ((&&) (negb panel) (negb fill)) (negb newsroom)) recorded)
     spoken
 
 type bounds =
-| Uncertain
-| Legacy
-| Recorded
+| Incomplete
+| Reversed
+| Recorded of int * int
 
-(** val interval : bool -> bool -> bool -> bounds **)
+(** val interval : int option -> int option -> bounds **)
 
-let interval lower upper ambiguous =
-  if lower
-  then if upper then Recorded else Uncertain
-  else if (||) upper ambiguous then Uncertain else Legacy
+let interval lower upper =
+  match lower with
+  | Some lo ->
+    (match upper with
+     | Some hi -> if (<=) lo hi then Recorded (lo, hi) else Reversed
+     | None -> Incomplete)
+  | None -> Incomplete
 
 (** val inside : int -> int option -> int -> bool **)
 
@@ -79,8 +81,8 @@ type access =
 
 let read_report same_channel operator current enabled newsroom own ended completed =
   if same_channel
-  then if (||) operator ((&&) ((&&) current enabled)
-            ((||) newsroom ((&&) own completed)))
+  then if (||) operator
+            ((&&) ((&&) current enabled) ((||) newsroom ((&&) own completed)))
        then if ended
             then if completed
                  then if (&&) own (negb operator) then Personal else Shared

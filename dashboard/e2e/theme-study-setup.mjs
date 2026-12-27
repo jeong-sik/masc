@@ -7,6 +7,7 @@ import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData } from '../src/test-support/gate-graphql.ts'
 import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
+import { checkClosedInstallation } from './installation-settings.mjs'
 
 const modelSave = '/api/v1/runtime/models'
 const scheduleSave = '/api/v1/tools/masc_schedule_lane_act_create'
@@ -144,9 +145,7 @@ export async function checkStudySetup({ page, size, installation, address, captu
     const schedule = page.getByTestId('addon-schedules-card')
     const connect = round.getByRole('button', { name: '미설정 작업 2개 함께 연결' })
     await connect.waitFor()
-    const logs = page.getByTestId('addon-installation-logs')
-    const connections = page.getByTestId('addon-impact')
-    assert(!await logs.isVisible() && !await connections.isVisible(), 'Open a live quiz on study controls')
+    const { checkOpened } = await checkClosedInstallation(page)
     assert(await connect.isDisabled())
     await round.getByRole('combobox', { name: '복사할 모델 순서' }).selectOption('study')
     await round.getByText('example / morning', { exact: true }).waitFor()
@@ -202,8 +201,7 @@ export async function checkStudySetup({ page, size, installation, address, captu
     await form.getByRole('button', { name: '닫기', exact: true }).click()
     await round.getByRole('button', { name: '오답 다시 풀기', pressed: true }).waitFor()
     await page.getByRole('button', { name: '연결과 설정 ↓' }).click()
-    await logs.waitFor()
-    await connections.waitFor()
+    await checkOpened()
     assert.equal(await saved.count(), 1)
     assert.equal(requests.length, 2, 'Opening installation details must not submit a change')
     console.info(size, 'quiz setup', { models: jobs.length, saves: requests.length, scheduled: await saved.count() })

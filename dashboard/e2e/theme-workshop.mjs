@@ -1,6 +1,7 @@
 // A real installation in the gallery's local rack. No production endpoint accepts a request here.
 import assert from 'node:assert/strict'
 import { ROUTE, entityPath } from '../src/routes/paths.ts'
+import { checkClosedInstallation } from './installation-settings.mjs'
 import {
   controls, coverage, instance, options, progress, run, schema,
 } from '../src/workspaces/runtime/addon-workshop.test-fixture.ts'
@@ -151,20 +152,7 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     await question.fill('새가 날개를 접으면 공기는 어떻게 흐를까요?')
     await checkEditor(question, size, 'question')
     await panel.getByRole('button', { name: '기획안 먼저 보기' }).click()
-    const impact = page.getByTestId('addon-impact')
-    const logs = page.getByTestId('addon-installation-logs')
-    // A collapsed disclosure can retain layout boxes. Its nested summary
-    // and refresh button must stay out of keyboard navigation.
-    const settings = page.locator('details.la-fold').filter({ has: impact }).filter({ has: logs })
-    await settings.locator(':scope > summary').waitFor()
-    assert.equal(await settings.evaluate(fold => fold.open), false, 'Start with the installation details collapsed')
-    const details = [logs.locator(':scope > summary'), impact.locator('button').first()]
-    for (const control of details) {
-      assert.equal(await control.evaluate(el => {
-        el.focus({ preventScroll: true })
-        return document.activeElement === el
-      }), false, 'A collapsed installation control received focus')
-    }
+    const { impact, checkOpened } = await checkClosedInstallation(page)
     await capture(page, size + '-workshop-question')
     await panel.getByText(/독자·설명 목표/).click()
     await panel.getByLabel(/표현 예시로 시작/).selectOption('bird')
@@ -221,16 +209,9 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Workshop is wider than its pane')
     await capture(page, size + '-workshop-revision')
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
-    await settings.locator(':scope > summary:focus').waitFor()
-    assert(await settings.evaluate(fold => fold.open))
-    await impact.waitFor()
-    await logs.waitFor()
+    await checkOpened()
     await queue.waitFor()
     assert.equal(await queue.locator('summary time').getAttribute('datetime'), new Date(retry * 1000).toISOString())
-    for (const control of details) {
-      await control.focus()
-      assert(await focused(control), 'Opening the settings should expose the same controls to the keyboard')
-    }
     await checkConnections(page, size, impact, fixtures)
     await capture(page, size + '-workshop-connections')
     assert.equal(await editor.inputValue(), final)

@@ -881,15 +881,31 @@ describe('files', () => {
   }
   const send = () => list().getByRole('button', { name: '게시' })
 
-  it('keeps a file-only draft in its original Hearth after closing the form and moving to another list', async () => {
+  async function startWithOneFile() {
     openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
     await screen.findByText('Body of p-1')
     uploads(uploaded)
     pick('ops')
     press(list().getByRole('button', { name: /새 글/ }))
     fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
-    await list().findByRole('button', { name: 'shot.png 첨부 제거' })
     await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+  }
+
+  it('starts fresh when the only attachment has been removed', async () => {
+    await startWithOneFile()
+    press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'For lab')
+    write(list().getByPlaceholderText(/Markdown/), 'No file')
+    press(send())
+    await list().findByText('For lab')
+    expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: 'lab', attachmentIds: [] } }])
+  })
+
+  it('keeps a file-only draft in its original Hearth after closing the form and moving to another list', async () => {
+    await startWithOneFile()
     press(list().getByRole('button', { name: /닫기$/ }))
     pick('lab')
     await list().findByText('Title of p-2')
@@ -1125,6 +1141,28 @@ describe('a new post', () => {
     expect(board.variablesOf(creation)).toMatchObject([
       { input: { hearth: 'ops' } }, { input: { hearth: 'lab', body: 'Two teams' } },
     ])
+  })
+
+  it('releases an inherited destination when all text is erased but keeps an explicit choice', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    write(body(), 'Will remove')
+    write(body(), '')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    openForm()
+    expect(destination().value).toBe('lab')
+    write(destination(), 'research')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('ops')
+    openForm()
+    write(title(), 'For research')
+    write(body(), 'A note')
+    send()
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: 'research' } }]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
   })
 
   it('preserves an explicitly blank destination even while the current filter is selected', async () => {

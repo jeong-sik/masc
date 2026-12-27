@@ -31,7 +31,7 @@ const createMutation = graphql`
 
 interface Draft {
   readonly title: string
-  readonly hearth: string
+  readonly destination: { readonly source: 'filter' | 'author', readonly hearth: string }
   readonly body: string
 }
 
@@ -48,12 +48,20 @@ export function BoardPostComposer(props: {
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
   if (props.openedAt === null) return null
-  const initial = { title: '', hearth: props.openedAt, body: '' }
-  const { title, hearth, body } = draft ?? initial
-  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...(now ?? initial), ...part }))
+  const initial: Draft = { title: '', destination: { source: 'filter', hearth: props.openedAt }, body: '' }
+  // Erasing everything releases only an inherited destination. Choosing a
+  // destination (even an empty one) is an edit in its own right.
+  const resume = (now: Draft | null): Draft => {
+    if (now === null) return initial
+    if (now.destination.source === 'author' || now.title || now.body || files.items.length) return now
+    return initial
+  }
+  const { title, destination: { hearth }, body } = resume(draft)
+  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...resume(now), ...part }))
+  const choose = (value: string) => change({ destination: { source: 'author', hearth: value } })
   // Dropping a file can start a draft before either text field is touched.
   const changeFiles: AttachmentComposerProps['onChange'] = (update) => {
-    if (form.current) setDraft(now => now ?? initial)
+    if (form.current) setDraft(resume)
     files.setItems(update)
   }
   const empty = title.trim() === '' || body.trim() === ''
@@ -127,13 +135,13 @@ export function BoardPostComposer(props: {
           list=${props.destinations}
           placeholder="Hearth / Sub-board (선택, 예: engineering)"
           value=${hearth}
-          onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ hearth: event.currentTarget.value })}
+          onInput=${(event: ChangeEvent<HTMLInputElement>) => choose(event.currentTarget.value)}
         />
       </label>
       ${props.picked !== '' && props.picked !== hearth.trim() && html`
         <div className="kn-actions">
           <span className="kn-body-sm">지금 보고 있는 게시판은 ${props.picked}입니다.</span>
-          <button type="button" className="btn-ghost" onClick=${() => change({ hearth: props.picked })}>
+          <button type="button" className="btn-ghost" onClick=${() => choose(props.picked)}>
             ${props.picked}에 게시하도록 변경
           </button>
         </div>

@@ -3,7 +3,7 @@
 import { html } from '../../lib/html'
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { RelayEnvironmentProvider } from 'react-relay'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
   resetObserverStateForTests,
@@ -953,6 +953,9 @@ describe('WikiTab Relay index', () => {
   it.each(['finish', 'unavailable', 'cancel', 'same text'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
     const jobs: Array<{ pair: WikiComparisonRequest; finish: () => void; fail: () => void }> = []
     const terminate = vi.fn()
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    let paintOnReply = true
     vi.stubGlobal('Worker', class {
       onmessage: ((event: { data: ReturnType<typeof computeMarkdownLineDiff> }) => void) | null = null
       onmessageerror: (() => void) | null = null
@@ -960,7 +963,10 @@ describe('WikiTab Relay index', () => {
       postMessage(pair: WikiComparisonRequest) {
         jobs.push({
           pair,
-          finish: () => this.onmessage?.({ data: computeMarkdownLineDiff(pair.server, pair.draft) }),
+          finish: () => {
+            this.onmessage?.({ data: computeMarkdownLineDiff(pair.server, pair.draft) })
+            if (paintOnReply) vi.advanceTimersToNextFrame()
+          },
           fail: () => this.onmessageerror?.(),
         })
       }
@@ -1022,7 +1028,28 @@ describe('WikiTab Relay index', () => {
       expect(inputs).toHaveLength(1)
       const next = jobs[1]
       if (!next) throw new Error('missing latest comparison')
-      act(mode === 'unavailable' ? next.fail : next.finish)
+      if (mode === 'finish') {
+        paintOnReply = false
+        act(next.finish)
+        click(retry)
+        expect(inputs).toHaveLength(1)
+        // A new edit can supersede the reply before the browser paints it.
+        fill('Changed before paint')
+        fill(latest)
+        act(() => { vi.advanceTimersToNextFrame() })
+        expect(comparison.getAttribute('aria-busy')).toBe('true')
+        click(retry)
+        expect(inputs).toHaveLength(1)
+        paintOnReply = true
+        const inFlight = jobs[2]
+        if (!inFlight) throw new Error('missing intervening comparison')
+        act(inFlight.finish)
+        const current = jobs[3]
+        if (!current) throw new Error('missing replacement comparison')
+        act(current.finish)
+      } else {
+        act(next.fail)
+      }
       expect(comparison.textContent).toContain(latest)
     }
     expect(comparison.getAttribute('aria-busy')).toBe('false')

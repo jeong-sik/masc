@@ -5,7 +5,10 @@ import midiFiles from 'jzz-midi-smf'
 import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceInfo, midiSourceFromTracks, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
 midiFiles(JZZ)
 test('a missing channel byte cannot become a zero on export or device playback', () => {
-  const from = bytes => midiSourceFromTracks([[{ tick: 0, kind: 'channel', bytes }]], { ppq: 480 })
+  const from = bytes => midiSourceFromTracks([[
+    { tick: 0, kind: 'channel', bytes },
+    { tick: 1, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq: 480 })
   const missingNote = [0x90, 0, 96]
   delete missingNote[1]
   const missingStatus = Array(3)

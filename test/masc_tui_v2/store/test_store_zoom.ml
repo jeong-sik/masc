@@ -1052,7 +1052,6 @@ let suites =
                   reason = None;
                   recovery_id = None;
                   audit_status = None;
-                  preview = None;
                 }
               in
               let m_del, cmds_del =

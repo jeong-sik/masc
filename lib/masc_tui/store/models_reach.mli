@@ -7,6 +7,9 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
+val of_the_spare : Say.t
+(** Who comes to the spare order. *)
+
 val first_names : most:int -> string list -> string * int
 (** The names up to [most], and how many are left out. It is never one that is. *)
 

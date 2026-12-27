@@ -10,8 +10,7 @@ let names_said = 4
 let users (settings : Wire_models.t) name =
   match List.map (fun (k : keeper) -> k.name) (Models_rows.walkers settings name) with
   | [] when Option.equal String.equal settings.spare_order (Some name) ->
-      Say.make ~ko:"다른 순서의 모델이 모두 실패하면 해당 순서의 Keeper가 여기로 넘어옵니다."
-        ~en:"Used as fallback when every model in another order fails."
+      Models_reach.of_the_spare
   | [] ->
       Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다." ~en:"No Keeper uses this order yet."
   | names ->

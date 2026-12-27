@@ -8,6 +8,10 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let of_the_spare =
+  Say.make ~ko:"한 순서의 모델이 모두 실패하면 그 순서의 Keeper가 여기로 넘어옵니다."
+    ~en:"When every model of an order fails, its Keepers come here."
+
 let first_names ~most names =
   let count = List.length names in
   (* "And 1 more" takes the room of the name that it leaves out. *)
@@ -74,9 +78,7 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
       let who = keepers count in
       match count, step with
       | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
-          Some
-            (Say.make ~ko:"다른 순서의 모델이 모두 실패하면 해당 순서의 Keeper가 여기로 넘어옵니다."
-               ~en:"Used as fallback when every model in another order fails.")
+          Some of_the_spare
       | 0, _ ->
           Some
             (Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다."

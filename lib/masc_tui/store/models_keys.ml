@@ -129,7 +129,7 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let replace =
     let finder = Models_find.start settings Replace in
     if is_on_a_model store.place.row || Option.is_none finder.chosen then []
-    else [ on "e" ~ko:"모델 모두 바꾸기" ~en:"Replace a model everywhere" (show (Find finder)) ]
+    else [ on "e" ~ko:"모든 곳에서 모델 바꾸기" ~en:"Replace a model everywhere" (show (Find finder)) ]
   in
   let context =
     on "c" ~ko:"기본 컨텍스트 상한" ~en:"Default context limit"

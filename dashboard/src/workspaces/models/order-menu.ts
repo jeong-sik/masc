@@ -53,7 +53,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
       id: 'spare',
       ...(isSpare
         ? { label: say('예비 순서 해제', 'Clear spare order') }
-        : { label: say('예비 순서로 지정', 'Set as spare order'), description: say('다른 순서가 모두 막히면 이 순서로 넘어옵니다', 'Used when every model of another order is out') }),
+        : { label: say('예비 순서로 지정', 'Set as spare order'), description: say('한 순서의 모델이 모두 막히면 이 순서로 넘어옵니다', 'Used when no model of an order can answer') }),
       separatorBefore: isEverybodys && isDefault,
       ...saves(useAsSpare(isSpare ? null : name)),
     },

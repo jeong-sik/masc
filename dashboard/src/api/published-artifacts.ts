@@ -356,6 +356,7 @@ export async function fetchPublishedArtifactGql(
     readonly signal?: AbortSignal
     readonly workspace?: ArtifactWorkspace
     readonly timeoutMs?: number
+    readonly noStore?: boolean
   } = {},
 ): Promise<Result<RelayPublishedArtifactDocument, ApiError>> {
   const parsedRev = parseRevisionVariable(revision)
@@ -368,6 +369,7 @@ export async function fetchPublishedArtifactGql(
   }
   const fetchOpts = {
     signal: opts.signal,
+    noStore: opts.noStore,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   }
   const res = await fetchRelaySnapshot<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
@@ -450,6 +452,7 @@ export async function fetchWorkspacePublishedArtifact(id: string, revision: stri
     await fetchPublishedArtifactGql(id, revision, {
       signal,
       workspace,
+      noStore: true,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     }),
     DEFAULT_GET_TIMEOUT_MS,

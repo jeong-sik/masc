@@ -1285,7 +1285,8 @@ describe('ArtifactsTab external sharing', () => {
     expect(server.shared).toBe(!shared)
   })
 
-  it('can refresh the body without restoring a link revoked during that read', async () => {
+  it.each([200, 503])('keeps revocation when an older read finishes after HTTP %s', async (status) => {
+    if (status === 503) vi.spyOn(console, 'warn').mockImplementation(() => {})
     const id = `artifact-${'4'.repeat(32)}`
     const doc = revisionOf(id, 1, NEWEST_SHA)
     const before = { shared: true, version: 3 }
@@ -1299,16 +1300,20 @@ describe('ArtifactsTab external sharing', () => {
       }
       if (isPublishedArtifactDetailGqlUrl(url)) {
         const bound = typeof parseGqlVariables(url).expectedBasePath === 'string'
-        const late = !bound && ++reads > 1
+        if (!bound) reads += 1
+        const late = !bound && reads === 2
+        const after = !bound && reads > 2
         if (late) await hold
         return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
-          ...documentOf(doc, late ? 'updated content' : 'first content', [doc], before),
-          share_url: `https://reports.example.test/shared/artifacts/${id}`, workspaceMatched: bound,
+          ...documentOf(doc, late ? 'updated content' : 'first content', [doc],
+            after ? { shared: false, version: 4 } : before),
+          share_url: after ? null : `https://reports.example.test/shared/artifacts/${id}`, workspaceMatched: bound,
         }))
       }
       if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       if (url.endsWith('/api/v1/published-artifact-shares')) {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
+        if (status === 503) return new Response(null, { status })
         return appliedShare(id, sent, before.version + 1)
       }
       return new Response(null, { status: 404 })
@@ -1320,6 +1325,7 @@ describe('ArtifactsTab external sharing', () => {
     await waitFor(() => expect(reads).toBe(2))
     fireEvent.click(view.getByTestId('artifact-share-toggle'))
     await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false'))
+    expect(reads).toBe(status === 503 ? 3 : 2)
     release()
     await waitFor(() => expect(view.container.textContent).toContain('updated content'))
     expect(view.queryByTestId('artifact-share-copy')).toBeNull()

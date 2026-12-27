@@ -1,3 +1,4 @@
+import type { RelayPublishedArtifactDocument } from '../../api/published-artifacts'
 import type { ArtifactReaderLink, ArtifactShareSnapshot, ArtifactShareState } from './types'
 
 export function artifactReaderPath(id: string): string {
@@ -23,6 +24,13 @@ export function shareSnapshot(
   id: string, shared: boolean, version: number, address: string | null | undefined,
 ): ArtifactShareSnapshot {
   return shared ? { shared, version, reader: readerLink(id, address) } : { shared, version }
+}
+
+export function documentShare(id: string, doc: RelayPublishedArtifactDocument): ArtifactShareState {
+  if (typeof doc.shared !== 'boolean' || !Number.isSafeInteger(doc.shareVersion) || doc.shareVersion < 0) {
+    return 'unknown'
+  }
+  return shareSnapshot(id, doc.shared, doc.shareVersion, doc.shareUrl)
 }
 
 /** List refreshes, changes and manual rechecks can finish in any order. */

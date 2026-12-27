@@ -1552,9 +1552,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const infoInSettings = !!guide && (workshopVisible || studying)
   const openStudySettings = studying && settingsFirst
   // A second queue above the editor moves the field whenever a model resumes.
-  // Only workshop runs repeat the waits in the editor.
-  const waits = selectedInstance?.host_requests?.waiting
-  const queueInSettings = workshopVisible && infoInSettings && Array.isArray(waits) && waits.length > 0
+  // A failed delivery is absent from waiting, so even a fully matched
+  // queue can carry a warning that no workshop card repeats.
+  const hostRequests = selectedInstance?.host_requests
+  const waits = hostRequests?.waiting
+  const queueInSettings = workshopVisible && infoInSettings && hostRequests?.issue == null
+    && Array.isArray(waits) && waits.length > 0
     && observedRuns.filter(run => run.progress.modelWait).length === waits.length
   const queue = !rackError && selectedInstance && html`
     <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />`

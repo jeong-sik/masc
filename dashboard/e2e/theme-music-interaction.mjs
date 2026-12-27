@@ -3,14 +3,14 @@ import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 
 const tracks = 12, measures = 64
-function project() {
+function project(title = 'Track scroll') {
   const reader = new engine.importer.AlphaTexImporter()
   const part = Array(measures).fill(':4 0.1 r 0.1 r').join(' | ')
   reader.initFromString(Array.from({ length: tracks }, (_, i) =>
     '\\track "Part ' + (i + 1) + '" \\instrument 25 ' + part).join(' '), new engine.Settings())
   const score = reader.readScore()
-  score.title = 'Track scroll'
-  return { name: 'Scroll.gp', mimeType: 'application/octet-stream',
+  score.title = title
+  return { name: title + '.gp', mimeType: 'application/octet-stream',
     buffer: Buffer.from(new engine.exporter.Gp7Exporter().export(score)) }
 }
 
@@ -85,8 +85,6 @@ export async function checkInteraction(page, app, directory) {
   for (const fraction of [0.08, 0.22, 0.42])
     meter.push(await sample(app, () => lane.click({ position: { x: width * fraction, y: 16 } })))
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
-  position.up = await wheel(page, rows, -1200)
-  assert.equal(position.up[0], 0)
   const height = () => source.evaluate(element => element.clientHeight)
   const initial = await height()
   await el('toggleTracks').click()
@@ -94,6 +92,9 @@ export async function checkInteraction(page, app, directory) {
   assert(await height() > initial)
   await el('toggleTracks').click()
   assert.equal(await height(), initial)
+  assert.equal(await rows.evaluate(node => node.scrollTop), position.afterTrack)
+  position.up = await wheel(page, rows, -1200)
+  assert.equal(position.up[0], 0)
   const grip = el('trackSize')
   await grip.press('Home')
   assert(await height() > initial)
@@ -170,5 +171,13 @@ export async function checkInteraction(page, app, directory) {
   await el('toggleTracks').click()
   assert.equal(await rows.isVisible(), false)
   await app.screenshot({ path: join(directory, 'phone-music-scroll.png') })
+  await el('file').setInputFiles(project('Another score'))
+  await el('name').filter({ hasText: 'Another score' }).waitFor()
+  await source.locator('svg').first().waitFor()
+  assert.equal(await source.evaluate(node => node.scrollTop), 0)
+  await el('toggleTracks').click()
+  assert.equal(await rows.isVisible(), true)
+  assert.equal(await rows.evaluate(node => node.scrollTop), 0)
+  assert.equal(await el('trackName').innerText(), 'Part 1')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks }))
 }

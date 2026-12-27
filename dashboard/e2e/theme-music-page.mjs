@@ -39,7 +39,12 @@ function project({ name, data }) {
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
-export async function checkStudioPage(parent, { prefix, url, serveScore, directory }) {
+export async function checkStudioPage(parent, options) {
+  await studioSession(parent, options)
+  await studioSession(parent, options, checkInteraction)
+}
+
+async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
@@ -95,6 +100,11 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     const app = page.locator('.rt-music-studio .music-studio')
+    if (exercise) {
+      await exercise(page, app, directory)
+      assert.deepEqual(errors, [])
+      return
+    }
     const el = key => app.locator('[data-el="' + key + '"]')
     const tab = key => app.locator('[data-tab="' + key + '"]')
     const text = ['E','B','G','D','A','E'].map((label, index) =>
@@ -155,9 +165,6 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
-    await gp('close').click()
-    await checkInteraction(page, app, directory)
-    assert.deepEqual(errors, [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })

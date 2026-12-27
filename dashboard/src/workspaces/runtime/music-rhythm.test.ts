@@ -362,7 +362,7 @@ it('lets a cancelled vertical touch scroll past another track without moving the
   if (!lane) throw new Error('Expected a second track canvas')
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
   Object.defineProperty(lane, 'setPointerCapture', { value() {} })
-  function touch(type: string, y: number) {
+  const touch = (type: string, y: number) => {
     const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: 40, clientY: y })
     Object.defineProperty(event, 'pointerType', { value: 'touch' })
     lane.dispatchEvent(event)

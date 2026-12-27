@@ -1460,7 +1460,8 @@ export function mountStudio(host, bridge) {
     waveEditor?.deactivate()
     if (song?.id !== s.id || song.revision !== s.revision || song.source?.data !== s.source?.data) {
       rangeAnchor = rangeFocus = 0
-      for (const pane of [ui.document, ui.score, ui.tracks, ui.paper]) pane.scrollTop = pane.scrollLeft = 0
+      panel.reset()
+      for (const pane of [ui.document, ui.score, ui.paper]) pane.scrollTop = pane.scrollLeft = 0
     }
     written = undefined
     song = s

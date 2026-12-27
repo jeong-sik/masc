@@ -82,7 +82,7 @@ function extend(tree, score, count) {
 function reflow(tree, { rows, staffSlot, voice }) {
   // Resolve shared rows in one batch before replacing any voice links.
   const counts = new Map()
-  const edits = rows.map(row => {
+  const edits = rows.filter(row => row.parts.length).map(row => {
     const bar = tree.at(tree.masters[row.pos.bar], 'Bars', staffSlot, true, counts)
     if (!bar) problem(row, '기보 파일에 해당하는 마디가 없습니다.')
     return { row, bar, line: tree.at(bar, 'Voices', voice, true, counts) }
@@ -155,11 +155,11 @@ function verify(score, next, { rows, stave, voice }) {
     if (!after || after.bars.length !== count) throw new Error('다시 연 보표의 마디 수가 달라졌습니다.')
     for (const bar of after.bars) {
       const before = staff.bars[bar.index]?.voices ?? []
-      const row = staff === stave && rows[bar.index - rows[0].pos.bar]
-      if (row && !bar.voices[voice]) problem(row, '다시 연 악보에서 정리한 성부를 찾을 수 없습니다.')
+      const row = staff === stave ? rows[bar.index - rows[0].pos.bar] : undefined
+      if (row?.parts.length && !bar.voices[voice]) problem(row, '다시 연 악보에서 정리한 성부를 찾을 수 없습니다.')
       for (let slot = 0; slot < Math.max(before.length, bar.voices.length); slot++) {
         const actual = bar.voices[slot]
-        if (row && slot === voice) {
+        if (row?.parts.length && slot === voice) {
           if (actual?.beats.length !== row.parts.length || writtenCapacity(next, row.pos).status !== 'full')
             problem(row, '정리한 마디의 박자가 맞지 않습니다.')
           row.parts.forEach((part, i) => checkPart(row, part, actual.beats[i], chains))

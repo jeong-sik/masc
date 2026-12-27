@@ -122,6 +122,39 @@ it('balances septuplets by exact fractions and completes a mixed tuplet remainde
   expect(played(incomplete)).toHaveLength(2)
 })
 
+function sparseVoice(first) {
+  const archive = guitar(String.raw`\ts 2 4 :2 0.1 | :2 0.1 | :2 0.1`)
+  for (const bar of [0, 2]) {
+    archive.edit(editBeat({ ...at, bar }, 'voice', bar ? { duration: 'Half' } : first))
+    archive.edit(editPitch({ ...at, bar, voice: 1 }, 'add', { string: 3, fret: bar }))
+  }
+  return archive
+}
+
+it('keeps an unwritten voice between complete measures without creating a new revision', () => {
+  const archive = sparseVoice({ duration: 'Half' })
+  const before = archive.current
+  expect(() => archive.edit(rebarVoice({ ...at, voice: 1 }, 0, 2))).toThrow(/이미 마디마다/)
+  expect(archive.current).toBe(before)
+  expect(beats(reopen(archive), 1, 1)[0].isEmpty).toBe(true)
+})
+
+it.each([
+  [{ duration: 'Quarter' }, q, true],
+  [{ duration: 'Half', dots: 1 }, 3 * q, false],
+])('keeps the next attack aligned after a vacant voice when correcting %j', (duration, held, vacant) => {
+  const archive = sparseVoice(duration)
+  const before = archive.current.id
+  archive.edit(rebarVoice({ ...at, voice: 1 }, 0, 2))
+  const copy = reopen(archive)
+  expect(beats(copy, 1, 1)[0].isEmpty).toBe(vacant)
+  expect(played(copy).filter(row => row[2] !== 64)).toEqual([[0, 0, 55, held], [0, 4 * q, 57, 2 * q]])
+  expect(played(copy).filter(row => row[2] === 64).map(row => row[1])).toEqual([0, 2 * q, 4 * q])
+  archive.undo()
+  expect(archive.current.id).toBe(before)
+  expect(beats(archive, 1, 1)[0].isEmpty).toBe(true)
+})
+
 it('materializes the chosen empty voice slot without changing another voice or track', () => {
   const archive = guitar(String.raw`\ts 2 4 :4 0.1 r | :4 0.1 r \track "Other" \instrument 25 :4 0.2 r | :4 0.2 r`)
   const other = { ...at, voice: 1 }

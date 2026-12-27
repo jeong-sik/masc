@@ -574,7 +574,7 @@ let test_build_argv_and_strict_permission_posture () =
   check bool "still denies masc_ execute under Allow_read_and_masc_mcp" false
     (allow ~driver:Mistral_vibe ~policy:read_and_mcp ~title:"masc_rm_rf" ~kind:(Some Tool_execute));
   (* Monotonic merge_tool_kind partial-order security join *)
-  let merge = Runtime_acp_tool_call.merge_tool_kind in
+  let merge = Runtime_acp_tool_frame.merge_kind in
   let check_kind label expected actual =
     check bool label true (Option.equal Runtime_acp_protocol.equal_tool_kind expected actual)
   in

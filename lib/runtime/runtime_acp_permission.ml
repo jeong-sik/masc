@@ -156,7 +156,7 @@ let should_allow_permission ~driver ~policy ~title ~kind =
     | Allow_all | Allow_host_image_generation | Deny_all -> None
   in
   let wire =
-    { Runtime_acp_tool_call.tool_call_id = ""
+    { Runtime_acp_tool_frame.tool_call_id = ""
     ; title = String_util.option_trim (Some title)
     ; name = None
     ; kind

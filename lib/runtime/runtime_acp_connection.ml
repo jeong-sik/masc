@@ -22,7 +22,7 @@ type active_turn_hooks =
   { session_id : string
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; mcp_server_name : string option
-  ; tool_calls_by_id : (string, Runtime_acp_tool_call.tool_call_wire) Hashtbl.t
+  ; tool_calls_by_id : (string, Runtime_acp_tool_frame.t) Hashtbl.t
   ; on_event : Runtime_acp_protocol.stream_event -> unit
   }
 
@@ -368,18 +368,18 @@ let enqueue_outbound t json =
       close_internal t))
 ;;
 
-let record_turn_tool_call_wire (turn : active_turn_hooks) (incoming : Runtime_acp_tool_call.tool_call_wire) =
-  if incoming.Runtime_acp_tool_call.tool_call_id = ""
+let record_turn_tool_call_wire (turn : active_turn_hooks) (incoming : Runtime_acp_tool_frame.t) =
+  if incoming.Runtime_acp_tool_frame.tool_call_id = ""
   then incoming
   else (
-    match Hashtbl.find_opt turn.tool_calls_by_id incoming.Runtime_acp_tool_call.tool_call_id with
+    match Hashtbl.find_opt turn.tool_calls_by_id incoming.Runtime_acp_tool_frame.tool_call_id with
     | Some prior ->
-      let merged = Runtime_acp_tool_call.merge_tool_call_wire ~prior ~incoming in
-      Hashtbl.replace turn.tool_calls_by_id incoming.Runtime_acp_tool_call.tool_call_id merged;
+      let merged = Runtime_acp_tool_frame.merge ~prior ~incoming in
+      Hashtbl.replace turn.tool_calls_by_id incoming.Runtime_acp_tool_frame.tool_call_id merged;
       merged
     | None ->
       if Hashtbl.length turn.tool_calls_by_id < max_tracked_tool_calls
-      then Hashtbl.replace turn.tool_calls_by_id incoming.Runtime_acp_tool_call.tool_call_id incoming;
+      then Hashtbl.replace turn.tool_calls_by_id incoming.Runtime_acp_tool_frame.tool_call_id incoming;
       incoming)
 ;;
 
@@ -398,7 +398,7 @@ let agent_activity_of_update ~update_kind = function
 let handle_permission_request t ~id ~params =
   let req_session_id = Runtime_acp_protocol.json_string_opt "sessionId" params in
   let tool_call = Option.value (Runtime_acp_protocol.json_field "toolCall" params) ~default:(`Assoc []) in
-  let incoming_wire = Runtime_acp_tool_call.parse_tool_call_wire tool_call in
+  let incoming_wire = Runtime_acp_tool_frame.parse tool_call in
   let allow, effective_wire, denied_implicit_mcp =
     let matched_turn =
       with_state_lock t (fun () ->
@@ -411,7 +411,7 @@ let handle_permission_request t ~id ~params =
     match matched_turn with
     | None -> false, incoming_wire, false
     | Some (policy, mcp_server_name, effective_wire) ->
-      note_activity t (Runtime_acp_error.Agent_permission_request effective_wire.Runtime_acp_tool_call.title);
+      note_activity t (Runtime_acp_error.Agent_permission_request effective_wire.Runtime_acp_tool_frame.title);
       let identity =
         Runtime_acp_tool_call.classify_tool_call
           ~driver:t.driver
@@ -446,11 +446,11 @@ let handle_permission_request t ~id ~params =
       (driver_to_string t.driver)
       (Runtime_acp_driver.show_mcp_server_isolation t.mcp_server_isolation)
       (if denied_implicit_mcp then " reason=implicit_mcp_kind_unisolated" else "")
-      (if effective_wire.Runtime_acp_tool_call.tool_call_id <> "" then effective_wire.Runtime_acp_tool_call.tool_call_id else "<none>")
-      (Option.value effective_wire.Runtime_acp_tool_call.meta_tool_name ~default:"<none>")
-      (Option.value effective_wire.Runtime_acp_tool_call.name ~default:"<none>")
-      (Option.value effective_wire.Runtime_acp_tool_call.title ~default:"")
-      (Option.fold ~none:"<none>" ~some:Runtime_acp_protocol.tool_kind_to_string effective_wire.Runtime_acp_tool_call.kind)
+      (if effective_wire.Runtime_acp_tool_frame.tool_call_id <> "" then effective_wire.Runtime_acp_tool_frame.tool_call_id else "<none>")
+      (Option.value effective_wire.Runtime_acp_tool_frame.meta_tool_name ~default:"<none>")
+      (Option.value effective_wire.Runtime_acp_tool_frame.name ~default:"<none>")
+      (Option.value effective_wire.Runtime_acp_tool_frame.title ~default:"")
+      (Option.fold ~none:"<none>" ~some:Runtime_acp_protocol.tool_kind_to_string effective_wire.Runtime_acp_tool_frame.kind)
       (Option.value req_session_id ~default:"<none>");
   let options = Option.value (Runtime_acp_protocol.json_list_opt "options" params) ~default:[] in
   let outcome =
@@ -534,10 +534,10 @@ let dispatch_incoming_message t msg =
           match t.active_turn, req_session_id, update_kind with
           | Some turn, Some sid, Some "tool_call"
             when String.equal sid turn.session_id ->
-            Some (record_turn_tool_call_wire turn (Runtime_acp_tool_call.parse_tool_call_wire update))
+            Some (record_turn_tool_call_wire turn (Runtime_acp_tool_frame.parse update))
           | Some turn, Some sid, Some "tool_call_update"
             when String.equal sid turn.session_id ->
-            Some (record_turn_tool_call_wire turn (Runtime_acp_tool_call.parse_tool_call_wire update))
+            Some (record_turn_tool_call_wire turn (Runtime_acp_tool_frame.parse update))
           | _ -> None
         in
         let observer =

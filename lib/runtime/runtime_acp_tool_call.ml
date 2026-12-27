@@ -1,173 +1,316 @@
+open Runtime_acp_protocol
 open Runtime_acp_driver
 open Runtime_acp_profile
+module Frame = Runtime_acp_tool_frame
 
-let is_allowed_mcp_kind = function
-  | None | Some (Runtime_acp_protocol.Tool_vendor_mcp | Runtime_acp_protocol.Tool_other) -> true
-  | Some
-      ( Runtime_acp_protocol.Tool_read
-      | Runtime_acp_protocol.Tool_edit
-      | Runtime_acp_protocol.Tool_delete
-      | Runtime_acp_protocol.Tool_move
-      | Runtime_acp_protocol.Tool_search
-      | Runtime_acp_protocol.Tool_execute
-      | Runtime_acp_protocol.Tool_think
-      | Runtime_acp_protocol.Tool_fetch
-      | Runtime_acp_protocol.Tool_switch_mode
-      | Runtime_acp_protocol.Tool_unknown _ ) -> false
+let is_one_word text = Option.is_some (Frame.one_word (Some text))
+
+(* --- What a call is called --- *)
+
+(* Where a call's MCP identifier was read. The host fills [_meta.tool_name]
+   and [name] with the name it registered the tool under. It writes [title]
+   for display, often from the call's arguments ("Reading <path>",
+   "bash: <command>"), so the model can shape it. *)
+type identifier =
+  | Host_tool_name of string
+  | Display_title of string
+
+let identifier_text = function
+  | Host_tool_name text | Display_title text -> text
 ;;
 
-let is_allowed_explicit_mcp_wrapper_kind = function
-  | None | Some (Runtime_acp_protocol.Tool_vendor_mcp | Runtime_acp_protocol.Tool_other | Runtime_acp_protocol.Tool_execute) -> true
-  | Some
-      ( Runtime_acp_protocol.Tool_read
-      | Runtime_acp_protocol.Tool_edit
-      | Runtime_acp_protocol.Tool_delete
-      | Runtime_acp_protocol.Tool_move
-      | Runtime_acp_protocol.Tool_search
-      | Runtime_acp_protocol.Tool_think
-      | Runtime_acp_protocol.Tool_fetch
-      | Runtime_acp_protocol.Tool_switch_mode
-      | Runtime_acp_protocol.Tool_unknown _ ) -> false
+let identifier_among ~meta_tool_name ~name ~title =
+  match meta_tool_name, name, title with
+  | Some text, _, _ | None, Some text, _ -> Some (Host_tool_name text)
+  | None, None, Some text -> Some (Display_title text)
+  | None, None, None -> None
 ;;
 
-let is_read_only_tool_kind = function
-  | Some (Runtime_acp_protocol.Tool_read | Runtime_acp_protocol.Tool_search | Runtime_acp_protocol.Tool_think) -> true
-  | Some
-      ( Runtime_acp_protocol.Tool_edit
-      | Runtime_acp_protocol.Tool_delete
-      | Runtime_acp_protocol.Tool_move
-      | Runtime_acp_protocol.Tool_execute
-      | Runtime_acp_protocol.Tool_fetch
-      | Runtime_acp_protocol.Tool_switch_mode
-      | Runtime_acp_protocol.Tool_other
-      | Runtime_acp_protocol.Tool_vendor_mcp
-      | Runtime_acp_protocol.Tool_unknown _ )
-  | None -> false
+let identifier (call : Frame.t) =
+  identifier_among ~meta_tool_name:call.meta_tool_name ~name:call.name ~title:call.title
 ;;
 
-(* Partial-order security-restriction join for monotonic tool-kind merging:
-   - [Branch_read_only]: [Tool_read] < ({!Tool_search}, {!Tool_think})
-     ([Tool_read] additionally permits managed schema reads).
-   - [Branch_mcp]: [Tool_vendor_mcp] < [Tool_other] < [Tool_execute]
-     (progressively narrower MCP authorization predicates).
-   - [Branch_restricted]: Edit/Delete/Move/Fetch/Switch_mode < Unknown —
-     a native tool of these kinds is denied and effect-fenced everywhere.
-     [Tool_unknown] is never admitted, so it ranks above the others: a
-     conflict {!merge_tool_call_wire} marks on an [edit] frame is not lost
-     (an MCP tool named by the host's tool-name field is admitted under every
-     other kind, see {!kind_admits_mcp_identifier}).
-   Merging within a branch takes the more restrictive kind; any cross-branch
-   conflict (empty policy intersection, e.g. Read+Execute, Read+Other,
-   Execute+Read) escalates to [Tool_unknown "conflict:<prior>-><incoming>"].
-   Thus for every non-empty pair [(Some p, Some i)], every authorization
-   predicate P satisfies [P(merge(Some p, Some i)) => P(Some p) && P(Some i)]. *)
-type tool_kind_branch =
-  | Branch_read_only
-  | Branch_mcp
-  | Branch_restricted
-
-let branch_of_tool_kind = function
-  | Runtime_acp_protocol.Tool_read | Runtime_acp_protocol.Tool_search | Runtime_acp_protocol.Tool_think -> Branch_read_only
-  | Runtime_acp_protocol.Tool_vendor_mcp | Runtime_acp_protocol.Tool_other | Runtime_acp_protocol.Tool_execute -> Branch_mcp
-  | Runtime_acp_protocol.Tool_edit | Runtime_acp_protocol.Tool_delete | Runtime_acp_protocol.Tool_move | Runtime_acp_protocol.Tool_fetch | Runtime_acp_protocol.Tool_switch_mode | Runtime_acp_protocol.Tool_unknown _ ->
-    Branch_restricted
+(* Whether a call of [kind] may name an MCP tool through this identifier. A
+   title needs the kind hosts give an MCP call: a native tool whose title
+   reads like an MCP name still carries the native tool's kind. A host's tool
+   name needs only a kind the client knows, because a host may kind an MCP
+   tool by what the tool does. muse acp asked permission for MASC's
+   keeper_artifact_read and Read with kind [read], for keeper_memory_search,
+   keeper_capability_search, masc_board_search and Grep with kind [search],
+   and for Write with kind [edit] (56 frames, 2026-11-26 and 27).
+   [Tool_unknown] is also the mark of a conflict
+   {!Runtime_acp_tool_frame.merge} found, so it never admits.
+   This decides which kinds may carry an MCP call. *)
+let kind_admits_mcp_identifier ~kind identifier =
+  match identifier, kind with
+  | (Host_tool_name _ | Display_title _), (None | Some (Tool_vendor_mcp | Tool_other)) -> true
+  | ( Host_tool_name _
+    , Some
+        ( Tool_read | Tool_edit | Tool_delete | Tool_move | Tool_search | Tool_execute | Tool_think
+        | Tool_fetch | Tool_switch_mode ) ) -> true
+  | ( Display_title _
+    , Some
+        ( Tool_read | Tool_edit | Tool_delete | Tool_move | Tool_search | Tool_execute | Tool_think
+        | Tool_fetch | Tool_switch_mode ) ) -> false
+  | (Host_tool_name _ | Display_title _), Some (Tool_unknown _) -> false
 ;;
 
-(* [Tool_unknown] ranks above the other restricted
-   kinds, so a conflict mark survives a merge with an [edit] frame. *)
-let within_branch_rank = function
-  | Runtime_acp_protocol.Tool_read -> 0
-  | Runtime_acp_protocol.Tool_search | Runtime_acp_protocol.Tool_think -> 1
-  | Runtime_acp_protocol.Tool_vendor_mcp -> 0
-  | Runtime_acp_protocol.Tool_other -> 1
-  | Runtime_acp_protocol.Tool_execute -> 2
-  | Runtime_acp_protocol.Tool_edit | Runtime_acp_protocol.Tool_delete | Runtime_acp_protocol.Tool_move | Runtime_acp_protocol.Tool_fetch | Runtime_acp_protocol.Tool_switch_mode -> 3
-  | Runtime_acp_protocol.Tool_unknown _ -> 4
+(* --- The paths a call reads --- *)
+
+let read_path_keys =
+  [ "Path"
+  ; "path"
+  ; "file_path"
+  ; "filePath"
+  ; "AbsolutePath"
+  ; "absolute_path"
+  ; "target_file"
+  ; "TargetFile"
+  ; "DirectoryPath"
+  ; "directory_path"
+  ; "SearchPath"
+  ; "search_path"
+  ]
 ;;
 
-let merge_tool_kind ~(prior : Runtime_acp_protocol.tool_kind option) ~(incoming : Runtime_acp_protocol.tool_kind option)
-  : Runtime_acp_protocol.tool_kind option
-  =
-  match prior, incoming with
-  | None, inc -> inc
-  | (Some _ as prev), None -> prev
-  | Some p, Some i ->
-    if Runtime_acp_protocol.equal_tool_kind p i
-    then Some p
-    else (
-      match branch_of_tool_kind p, branch_of_tool_kind i with
-      | Branch_restricted, (Branch_read_only | Branch_mcp) -> Some p
-      | (Branch_read_only | Branch_mcp), Branch_restricted -> Some i
-      | Branch_read_only, Branch_read_only
-      | Branch_mcp, Branch_mcp
-      | Branch_restricted, Branch_restricted ->
-        if within_branch_rank i > within_branch_rank p then Some i else Some p
-      | Branch_read_only, Branch_mcp | Branch_mcp, Branch_read_only ->
-        Some
-          (Runtime_acp_protocol.Tool_unknown
-             (Printf.sprintf
-                "conflict:%s->%s"
-                (Runtime_acp_protocol.tool_kind_to_string p)
-                (Runtime_acp_protocol.tool_kind_to_string i))))
+(* Every path the call names, or [None] when it names none or its input holds
+   something that is not understood: then MASC cannot tell all it reads. *)
+let read_paths (call : Frame.t) =
+  let open Option.Syntax in
+  let* paths_in_input =
+    match call.raw_input with
+    | None | Some (`Assoc []) -> Some []
+    | Some (`Assoc fields) ->
+      let named = List.filter (fun (key, _) -> List.mem key read_path_keys) fields in
+      let paths =
+        List.filter_map
+          (function
+            | _, `String path when String.trim path <> "" -> Some path
+            | _ -> None)
+          named
+      in
+      if List.is_empty named || List.compare_lengths paths named <> 0 then None else Some paths
+    | Some _ -> None
+  in
+  match call.locations @ paths_in_input with
+  | [] -> None
+  | _ :: _ as paths -> Some paths
 ;;
 
-let index_of_sub ~needle haystack =
-  let h_len = String.length haystack in
-  let n_len = String.length needle in
-  if n_len = 0 || n_len > h_len
+(* A path a [Native_read] host may read: absolute, resolvable, and inside one
+   of its folders once resolved, so a link or [..] that leads out is
+   refused. A relative path or one that does not resolve is refused: MASC
+   cannot tell what the host would open. *)
+let read_path_within ~read_roots raw =
+  (not (Filename.is_relative raw))
+  && (not (String.contains raw '\000'))
+  &&
+  match Unix.realpath raw with
+  | exception Unix.Unix_error _ -> false
+  | canonical ->
+    List.exists
+      (fun root -> Runtime_antigravity_policy.path_is_within ~root canonical)
+      read_roots
+;;
+
+let is_file_read (call : Frame.t) =
+  match call.name with
+  | None | Some "read_file" -> Option.equal equal_tool_kind call.kind (Some Tool_read)
+  | Some _ -> false
+;;
+
+(* --- The ways hosts write an MCP tool's name --- *)
+
+let mcp_tool (server, tool_name) = Mcp_tool { server = Explicit_server server; tool_name }
+
+(* [<server><between><tool>], cut at the first [between]. *)
+let server_and_tool ~between text =
+  match String_util.find_substring text between with
+  | Some at when at > 0 && at + String.length between < String.length text ->
+    let tool_at = at + String.length between in
+    Some (String.sub text 0 at, String.sub text tool_at (String.length text - tool_at))
+  | Some _ | None -> None
+;;
+
+let after ~prefix text =
+  if String.starts_with ~prefix text
+  then (
+    let from = String.length prefix in
+    Some (String.sub text from (String.length text - from)))
+  else None
+;;
+
+(* [<server>_<tool>] for the one server MASC gave the host. An underscore may
+   also be inside either name, so the server has to be known. *)
+let tool_of_our_server ~mcp_server_name text =
+  match mcp_server_name with
+  | None | Some "" -> None
+  | Some server ->
+    (match after ~prefix:(server ^ "_") text with
+     | None | Some "" -> None
+     | Some tool -> Some (server, tool))
+;;
+
+(* [mcp(<server>/<tool>)] or [mcp(<server>:<tool>)], which Antigravity ACP
+   writes (including with [kind = "execute"]). *)
+let read_paren_wrapper text =
+  let text = String.trim text in
+  match after ~prefix:"mcp(" text with
+  | Some rest when String.ends_with ~suffix:")" rest && is_one_word text ->
+    let inside = String.sub rest 0 (String.length rest - 1) in
+    let holds_any marks name = String.exists (String.contains marks) name in
+    let cut_at between =
+      match server_and_tool ~between inside with
+      | Some (server, tool) when not (holds_any "/:" server || holds_any "/:()" tool) ->
+        Some (mcp_tool (server, tool))
+      | Some _ | None -> None
+    in
+    (match cut_at "/" with
+     | Some _ as call -> call
+     | None -> cut_at ":")
+  | Some _ | None -> None
+;;
+
+let read_syntax ~mcp_server_name ~kind text = function
+  (* These are more than a name: see the readers of whole calls below. *)
+  | Mcp_call_wrapper | Mcp_paren_wrapper | Grok_use_tool_wrapper -> None
+  | Mcp_double_underscore ->
+    Option.bind (after ~prefix:"mcp__" text) (server_and_tool ~between:"__") |> Option.map mcp_tool
+  | Mcp_dot_prefix ->
+    Option.bind (after ~prefix:"mcp_" text) (server_and_tool ~between:".") |> Option.map mcp_tool
+  | Mcp_underscore_prefix ->
+    Option.bind (after ~prefix:"mcp_" text) (tool_of_our_server ~mcp_server_name)
+    |> Option.map mcp_tool
+  | Server_underscore_prefix -> tool_of_our_server ~mcp_server_name text |> Option.map mcp_tool
+  | Implicit_vendor_mcp_kind ->
+    if Option.equal equal_tool_kind kind (Some Tool_vendor_mcp)
+    then Some (Mcp_tool { server = Implicit_mcp_kind; tool_name = text })
+    else None
+;;
+
+let declares driver syntax =
+  List.exists
+    (equal_mcp_identifier_syntax syntax)
+    (profile_of_driver driver).mcp_identifier_syntaxes
+;;
+
+let warn_undeclared ~driver ~candidate syntax =
+  Log.Runtime_agent.warn
+    "rejecting cross-driver ACP MCP identifier %S (syntax %s not declared for driver %s)"
+    candidate
+    (show_mcp_identifier_syntax syntax)
+    (driver_to_string driver)
+;;
+
+(* The prefixes that can only be an MCP tool's, whichever host writes them. *)
+let mcp_prefixes = [ Mcp_double_underscore; Mcp_dot_prefix; Mcp_underscore_prefix ]
+
+let read_qualified_name ~driver ~mcp_server_name ~kind text =
+  let text = String.trim text in
+  if String.equal text "" || (not (is_one_word text)) || String.starts_with ~prefix:"mcp(" text
   then None
   else (
-    let rec scan i =
-      if i > h_len - n_len
-      then None
-      else if String.sub haystack i n_len = needle
-      then Some i
-      else scan (i + 1)
+    let read = read_syntax ~mcp_server_name ~kind text in
+    let of_the_kind_alone = equal_mcp_identifier_syntax Implicit_vendor_mcp_kind in
+    let declared =
+      List.filter
+        (fun syntax -> not (of_the_kind_alone syntax))
+        (profile_of_driver driver).mcp_identifier_syntaxes
     in
-    scan 0)
+    match List.find_map read declared with
+    | Some _ as call -> call
+    | None ->
+      (* Another driver's prefix is refused before the kind is looked at, so
+         that one paired with [kind = "mcp"] cannot skip the warning. What the
+         driver declares did not read the name, so a prefix that does is one
+         it does not declare. *)
+      let foreign =
+        List.filter (fun syntax -> Option.is_some (read syntax)) mcp_prefixes
+      in
+      List.iter (warn_undeclared ~driver ~candidate:text) foreign;
+      if List.is_empty foreign && declares driver Implicit_vendor_mcp_kind
+      then read Implicit_vendor_mcp_kind
+      else None)
 ;;
 
-(* What Mistral Vibe says in [_meta.checkpoint_kind] of a tool call that stands
-   for a checkpoint of its session and not for a tool. *)
-type checkpoint =
-  | Compaction_checkpoint
-  | Other_checkpoint of string
-[@@deriving eq]
+(* --- Whole calls ---
 
-let checkpoint_of_string = function
-  | "compaction" -> Compaction_checkpoint
-  | other -> Other_checkpoint other
+   Each reader below knows one form of call. [None] is a call of another form.
+   A call that has the form and breaks its rules is the host's own tool, and
+   is not offered to the readers after it. *)
+
+let native_tool (call : Frame.t) =
+  Native_tool
+    { name = Option.map identifier_text (identifier call)
+    ; kind = call.kind
+    ; read_paths = read_paths call
+    }
 ;;
 
-type tool_call_wire =
-  { tool_call_id : string
-  ; title : string option
-  ; name : string option
-  ; kind : Runtime_acp_protocol.tool_kind option
-  ; meta_server_name : string option
-  ; meta_tool_name : string option
-  ; checkpoint : checkpoint option
-  ; raw_input : Yojson.Safe.t option
-  ; locations : string list
-  }
+(* Mistral Vibe's own names in [_meta.tool_name] for the tools that stay inside
+   its session (vibe 3.1.0, 2026-12-23). It names an MCP tool after its server,
+   and below [Native_full] the allowlist admits MASC's server alone
+   ({!vibe_enabled_tools}), so no other tool carries one of these names there. *)
+let vibe_session_tool_of_name = function
+  | "vibe.todo" -> Some Plan_list
+  | "search_tool_functions" -> Some Mcp_tool_search
+  | "self.sleep" | "self.wait" -> Some Session_wait
+  | _ -> None
+;;
 
-(* The structured proxy name Antigravity carries for its MCP call.
-   Downstream branches on the closed sum, never on the wire string. *)
-type antigravity_proxy_call =
-  | Call_mcp_tool
-  | Not_call_mcp_tool
+let grok_session_tool_of_name name =
+  match Runtime_grok_home.host_tool_of_name name with
+  | Some Runtime_grok_home.Todo_write -> Some Plan_list
+  | Some Runtime_grok_home.Search_tool -> Some Mcp_tool_search
+  | Some Runtime_grok_home.(Use_tool | Read_file | Grep | Image_gen) | None -> None
+;;
 
-let call_mcp_tool_name = "call_mcp_tool"
+(* A host tool that touches only the host's own session.
 
-let antigravity_proxy_call_of_wire (wire : tool_call_wire) : antigravity_proxy_call =
-  let candidate =
-    match wire.meta_tool_name with
-    | Some _ as candidate -> candidate
-    | None -> (match wire.name with Some _ as candidate -> candidate | None -> wire.title)
+   Grok Build asks before its plan list ([todo_write], kind think) and its
+   MCP tool search ([search_tool], kind other) once an [ask] rule applies
+   (Runtime_grok_home, grok 1.0.92, 2026-11-30). Neither reads a file, runs a
+   command or reaches the network; [search_tool] reads the schemas of the MCP
+   servers the session has. Mistral Vibe reports the same tools with kind
+   other, and its own compaction as a checkpoint with kind think.
+   Only the host's structured name in [_meta] counts, and only with no kind,
+   think or other: a kind that reads, edits, runs or fetches, or the conflict
+   mark [Tool_unknown], leaves the call native. The kind alone says nothing:
+   Vibe's sub-agents are think too. Muse Code's compaction carries no such
+   name ({!report_muse_compactions}). *)
+let host_session_tool ~driver (call : Frame.t) =
+  let tool =
+    match call.kind, driver with
+    | (None | Some (Tool_think | Tool_other)), Grok_build ->
+      Option.bind call.meta_tool_name grok_session_tool_of_name
+    | (None | Some (Tool_think | Tool_other)), Mistral_vibe ->
+      (match call.checkpoint, call.meta_tool_name with
+       | Some Frame.Compaction_checkpoint, None when Option.is_none call.name ->
+         Some Context_compaction
+       | None, Some name -> vibe_session_tool_of_name name
+       | Some Frame.(Compaction_checkpoint | Other_checkpoint _), (Some _ | None) | None, None ->
+         None)
+    | (None | Some (Tool_think | Tool_other)), (Antigravity | Kimi_code | Muse_code) -> None
+    | ( Some
+          ( Tool_read | Tool_edit | Tool_delete | Tool_move | Tool_search | Tool_execute
+          | Tool_fetch | Tool_switch_mode | Tool_vendor_mcp | Tool_unknown _ )
+      , (Grok_build | Mistral_vibe | Antigravity | Kimi_code | Muse_code) ) -> None
   in
-  match candidate with Some name when String.equal name call_mcp_tool_name -> Call_mcp_tool | _ -> Not_call_mcp_tool
+  Option.map (fun tool -> Host_session_tool { tool; name = call.meta_tool_name }) tool
+;;
 
-let grok_tool_meta_key = "x.ai/tool"
+(* A read of what the host itself saved for its session: every path the call
+   names is a file inside [saved_results_root], once links and [..] are
+   resolved. A call that names an MCP server is that server's. *)
+let saved_result_read ~saved_results_root (call : Frame.t) =
+  match saved_results_root with
+  | Some root when is_file_read call && Option.is_none call.meta_server_name ->
+    (match read_paths call with
+     | Some (_ :: _ as paths) when List.for_all (read_path_within ~read_roots:[ root ]) paths ->
+       Some (Host_session_tool { tool = Saved_result_read; name = call.name })
+     | Some _ | None -> None)
+  | Some _ | None -> None
+;;
 
 (* The native tool through which Grok Build calls an MCP tool. *)
 let grok_use_tool_name = Runtime_grok_home.host_tool_name Runtime_grok_home.Use_tool
@@ -176,197 +319,89 @@ let grok_use_tool_name = Runtime_grok_home.host_tool_name Runtime_grok_home.Use_
    call, so no kind the host sent can make it pass as a read. *)
 let grok_unread_use_tool_kind = "use_tool:unread"
 
-let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
-  let tool_call_id =
-    Option.value (String_util.option_trim (Runtime_acp_protocol.json_string_opt "toolCallId" json)) ~default:""
-  in
-  let title = String_util.option_trim (Runtime_acp_protocol.json_string_opt "title" json) in
-  let name = String_util.option_trim (Runtime_acp_protocol.json_string_opt "name" json) in
-  let kind = Option.map Runtime_acp_protocol.tool_kind_of_string (String_util.option_trim (Runtime_acp_protocol.json_string_opt "kind" json)) in
-  let meta = Runtime_acp_protocol.json_field "_meta" json in
-  let meta_server_name =
-    Option.bind
-      meta
-      (Runtime_acp_protocol.first_non_empty_json_string [ "server_name"; "serverName"; "mcp_server"; "mcpServer" ])
-  in
-  (* Grok Build names the tool in [_meta."x.ai/tool".name] on the tool_call,
-     its updates and the permission frame (grok 1.0.92, 2026-11-30). *)
-  let grok_tool_meta = Option.bind meta (Runtime_acp_protocol.json_field grok_tool_meta_key) in
-  let meta_tool_name =
-    match Option.bind meta (Runtime_acp_protocol.first_non_empty_json_string [ "tool_name"; "toolName" ]) with
-    | Some _ as named -> named
-    | None -> Option.bind grok_tool_meta (Runtime_acp_protocol.first_non_empty_json_string [ "name" ])
-  in
-  let checkpoint =
-    Option.bind meta (Runtime_acp_protocol.first_non_empty_json_string [ "checkpoint_kind" ])
-    |> Option.map checkpoint_of_string
-  in
-  let raw_input =
-    match Runtime_acp_protocol.json_field "rawInput" json with
-    | Some _ as v -> v
-    | None -> Runtime_acp_protocol.json_field "args" json
-  in
-  (* Grok Build sends the tool's input bare on the tool_call and adds the
-     input's type as [variant] on the updates and the permission frame
-     ({"variant": "UseTool", "tool_name": ..., "tool_input": ...} after
-     {"tool_name": ..., "tool_input": ...}). The tag names the shape and is
-     not an input, so it is read off here; left in, every Grok call would
-     look like two frames disagreeing on the input. *)
-  let raw_input =
-    match grok_tool_meta, raw_input with
-    | Some _, Some (`Assoc fields) ->
-      Some (`Assoc (List.filter (fun (key, _) -> not (String.equal key "variant")) fields))
-    | Some _, (Some _ | None) | None, (Some _ | None) -> raw_input
-  in
-  let locations =
-    match Runtime_acp_protocol.json_list_opt "locations" json with
-    | None -> []
-    | Some entries ->
-      List.filter_map
-        (fun item -> String_util.option_trim (Runtime_acp_protocol.json_string_opt "path" item))
-        entries
-  in
-  { tool_call_id
-  ; title
-  ; name
-  ; kind
-  ; meta_server_name
-  ; meta_tool_name
-  ; checkpoint
-  ; raw_input
-  ; locations
-  }
-;;
-
-let is_non_empty_raw_input = function
-  | None | Some (`Assoc []) | Some `Null -> false
-  | Some _ -> true
-;;
-
-let has_ascii_whitespace s =
-  String.exists (function ' ' | '\t' | '\n' | '\r' -> true | _ -> false) s
-;;
-
-let string_opt_conflicts prev inc =
-  match prev, inc with
-  | Some p, Some i -> not (String.equal p i)
-  | Some _, None | None, (Some _ | None) -> false
-;;
-
-let mcp_title_identifier_conflicts prev inc =
-  match prev, inc with
-  | Some p, Some i ->
-    (not (String.equal p i))
-    && (not (has_ascii_whitespace p))
-    && not (has_ascii_whitespace i)
-  | Some _, None | None, (Some _ | None) -> false
-;;
-
-let raw_input_conflicts prev inc =
-  if is_non_empty_raw_input prev && is_non_empty_raw_input inc
+(* Grok Build's [use_tool] (see the Grok_build profile): the host names the
+   MCP tool as [<server>__<tool>] in [rawInput.tool_name]. Only a call whose
+   host name is [use_tool] and only under a driver that declares the wrapper
+   is read this way. [rawInput.tool_name] is the call's identity;
+   {!Runtime_acp_tool_frame.merge} marks frames that disagree on it. The title
+   is checked only as the merge kept it, which is the first frame's: it
+   catches a lone permission frame whose title names another tool. A call that
+   is not read as an MCP tool stays a native [use_tool] of kind
+   [Tool_unknown], which only [Allow_all] admits, whatever kind the host sent.
+   This decides which server and tool a Grok MCP call is judged as. *)
+let grok_use_tool ~driver (call : Frame.t) =
+  if declares driver Grok_use_tool_wrapper
+     && Option.equal String.equal call.meta_tool_name (Some grok_use_tool_name)
   then (
-    match prev, inc with
-    | Some p, Some i -> not (Yojson.Safe.equal (Yojson.Safe.sort p) (Yojson.Safe.sort i))
-    | (Some _ | None), (Some _ | None) -> false)
-  else false
+    let title_agrees tool =
+      match call.title with
+      | None -> true
+      | Some title -> String.equal title grok_use_tool_name || String.equal title tool
+    in
+    let named =
+      match Option.bind call.raw_input (first_non_empty_json_string [ "tool_name" ]) with
+      | Some tool when Frame.kind_may_wrap_mcp_call call.kind && is_one_word tool && title_agrees tool
+        -> server_and_tool ~between:"__" tool
+      | Some _ | None -> None
+    in
+    match named with
+    | Some named -> Some (mcp_tool named)
+    | None ->
+      Some
+        (Native_tool
+           { name = Some grok_use_tool_name
+           ; kind = Some (Tool_unknown grok_unread_use_tool_kind)
+           ; read_paths = read_paths call
+           }))
+  else None
 ;;
 
-(* Monotonic merge: first-observed identity fields (meta_server_name,
-   meta_tool_name, name, title, non-empty raw_input) are immutable, while [kind]
-   follows {!merge_tool_kind}'s security-restriction lattice so neither a later
-   downgrade (e.g. Execute -> Read) nor an initial placeholder (e.g. Other ->
-   Execute/Edit) can weaken policy enforcement. Missing fields may still be
-   enriched and locations are unioned. Any conflicting non-empty structured
-   identity field ([name], [_meta.server_name], [_meta.tool_name],
-   [_meta.checkpoint_kind], key-order-insensitive [raw_input]), a [name] that
-   differs from the other frame's
-   [_meta.tool_name] (either order), conflicting whitespace-free MCP identifier [title]
-   (under any MCP- or wrapper-eligible kind including [Tool_execute] for
-   Antigravity [mcp(<srv>/<tool>)], while preserving live ACP human-display
-   title progress such as [kimi acp 2.7.2] "Read" -> "Reading hello.txt"), or
-   late introduction of a differing structured name after an identifier-like
-   [title] escalates [kind] to [Tool_unknown "conflict:identity"]. *)
-let merge_tool_call_wire ~(prior : tool_call_wire) ~(incoming : tool_call_wire) : tool_call_wire =
-  let keep_first prev inc = match prev with Some _ -> prev | None -> inc in
-  let has_structured_tool_name =
-    Option.is_some prior.meta_tool_name
-    || Option.is_some incoming.meta_tool_name
-    || Option.is_some prior.name
-    || Option.is_some incoming.name
-  in
-  let merged_kind = merge_tool_kind ~prior:prior.kind ~incoming:incoming.kind in
-  (* A host's tool name names an MCP call under any kind the client knows
-     ([kind_admits_mcp_identifier]), so one that arrives after an
-     identifier-like title and differs from it conflicts under every kind. *)
-  let structured_name_introduced_conflict =
-    Option.is_none prior.name
-    && Option.is_none prior.meta_tool_name
-    &&
-    match prior.title with
-    | Some p when not (has_ascii_whitespace p) ->
-      let differs = function
-        | Some s -> not (String.equal p s)
-        | None -> false
-      in
-      differs incoming.name || differs incoming.meta_tool_name
-    | Some _ | None -> false
-  in
-  (* The host writes both [name] and [_meta.tool_name], and
-     {!classify_tool_call} reads [_meta.tool_name] first. If one frame's
-     [name] differs from another frame's [_meta.tool_name], the later frame
-     would switch which tool the call is judged as. So the two fields
-     conflict across frames in either order. *)
-  let cross_field_name_conflict =
-    string_opt_conflicts prior.name incoming.meta_tool_name
-    || string_opt_conflicts prior.meta_tool_name incoming.name
-  in
-  let checkpoint_conflict =
-    match prior.checkpoint, incoming.checkpoint with
-    | Some prior, Some incoming -> not (equal_checkpoint prior incoming)
-    | Some _, None | None, (Some _ | None) -> false
-  in
-  (* Decides when two frames of one call disagree on
-     which tool runs. A conflict sets [kind] to [Tool_unknown], so the call
-     classifies as a native tool that only [Allow_all] admits. *)
-  let identity_conflict =
-    string_opt_conflicts prior.name incoming.name
-    || string_opt_conflicts prior.meta_server_name incoming.meta_server_name
-    || string_opt_conflicts prior.meta_tool_name incoming.meta_tool_name
-    || cross_field_name_conflict
-    || checkpoint_conflict
-    || raw_input_conflicts prior.raw_input incoming.raw_input
-    || structured_name_introduced_conflict
-    || ((not has_structured_tool_name)
-        && is_allowed_explicit_mcp_wrapper_kind merged_kind
-        && mcp_title_identifier_conflicts prior.title incoming.title)
-  in
-  let raw_input =
-    if is_non_empty_raw_input prior.raw_input
-    then prior.raw_input
-    else if is_non_empty_raw_input incoming.raw_input
-    then incoming.raw_input
-    else keep_first prior.raw_input incoming.raw_input
-  in
-  let locations =
-    prior.locations
-    @ List.filter (fun p -> not (List.mem p prior.locations)) incoming.locations
-  in
-  let kind =
-    if identity_conflict
-    then merge_tool_kind ~prior:merged_kind ~incoming:(Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"))
-    else merged_kind
-  in
-  { tool_call_id =
-      if prior.tool_call_id <> "" then prior.tool_call_id else incoming.tool_call_id
-  ; title = keep_first prior.title incoming.title
-  ; name = keep_first prior.name incoming.name
-  ; kind
-  ; meta_server_name = keep_first prior.meta_server_name incoming.meta_server_name
-  ; meta_tool_name = keep_first prior.meta_tool_name incoming.meta_tool_name
-  ; checkpoint = keep_first prior.checkpoint incoming.checkpoint
-  ; raw_input
-  ; locations
-  }
+(* The structured proxy Antigravity calls an MCP tool through. *)
+let call_mcp_tool_name = "call_mcp_tool"
+
+let antigravity_mcp_call ~driver (call : Frame.t) =
+  let name = Option.map identifier_text (identifier call) in
+  let input keys = Option.bind call.raw_input (first_non_empty_json_string keys) in
+  if not (Option.equal String.equal name (Some call_mcp_tool_name))
+  then None
+  else if not (declares driver Mcp_call_wrapper)
+  then (
+    Log.Runtime_agent.warn
+      "rejecting cross-driver call_mcp_tool wrapper under driver %s"
+      (driver_to_string driver);
+    Some (native_tool call))
+  else (
+    match
+      ( input [ "ServerName"; "serverName"; "server_name"; "mcp_server" ]
+      , input [ "ToolName"; "toolName"; "tool_name"; "name" ] )
+    with
+    | Some server, Some tool
+      when Frame.kind_may_wrap_mcp_call call.kind
+           && is_one_word server
+           && is_one_word tool
+           && Option.fold ~none:true ~some:(String.equal server) call.meta_server_name ->
+      Some (mcp_tool (server, tool))
+    | (Some _ | None), (Some _ | None) -> Some (native_tool call))
+;;
+
+(* A call whose [_meta] names a server is that server's or native. It is not
+   read any further, so a foreign server cannot pass as
+   [Implicit_mcp_kind] by leaving out [_meta.tool_name].
+   This admits [_meta.server_name]'s server for any driver. No recorded host
+   sends that field. *)
+let call_of_named_server (call : Frame.t) =
+  Option.map
+    (fun server ->
+       match
+         identifier_among
+           ~meta_tool_name:(Frame.one_word call.meta_tool_name)
+           ~name:(Frame.one_word call.name)
+           ~title:(Frame.one_word call.title)
+       with
+       | Some tool when kind_admits_mcp_identifier ~kind:call.kind tool ->
+         mcp_tool (server, identifier_text tool)
+       | Some _ | None -> native_tool call)
+    call.meta_server_name
 ;;
 
 let canonical_managed_schema_file ~schema_dir raw_path =
@@ -390,555 +425,56 @@ let canonical_managed_schema_file ~schema_dir raw_path =
     | Unix.Unix_error _ -> None)
 ;;
 
-let schema_read_path_keys =
-  [ "Path"
-  ; "path"
-  ; "file_path"
-  ; "filePath"
-  ; "AbsolutePath"
-  ; "absolute_path"
-  ; "target_file"
-  ; "TargetFile"
-  ; "DirectoryPath"
-  ; "directory_path"
-  ; "SearchPath"
-  ; "search_path"
-  ]
+(* A read-only look at an MCP tool's schema: one file, a direct child of this
+   client's MASC-owned [<gemini_dir>/antigravity-cli/mcp/<server>] folder. *)
+let managed_schema_read ~managed_schema_root (call : Frame.t) =
+  let open Option.Syntax in
+  match managed_schema_root with
+  | Some (mcp_server_name, schema_dir) when is_file_read call ->
+    let* paths = read_paths call in
+    (match List.map (canonical_managed_schema_file ~schema_dir) paths with
+     | Some path :: rest when List.for_all (Option.equal String.equal (Some path)) rest ->
+       Some (Managed_mcp_schema_read { mcp_server_name; path })
+     | Some _ :: _ | None :: _ | [] -> None)
+  | Some _ | None -> None
 ;;
 
-let extract_schema_read_paths (wire : tool_call_wire) =
-  let raw_input_paths =
-    match wire.raw_input with
-    | None -> Ok []
-    | Some (`Assoc []) -> Ok []
-    | Some (`Assoc fields) ->
-      let matched =
-        List.filter_map
-          (fun (k, v) ->
-             if List.mem k schema_read_path_keys
-             then Some v
-             else None)
-          fields
-      in
-      if matched = []
-      then Error ()
-      else (
-        let parsed =
-          List.map
-            (function
-              | `String s when String.trim s <> "" -> Some s
-              | _ -> None)
-            matched
-        in
-        if List.for_all Option.is_some parsed
-        then Ok (List.filter_map Fun.id parsed)
-        else Error ())
-    | Some _ -> Error ()
-  in
-  match raw_input_paths with
-  | Error () -> None
-  | Ok input_paths ->
-    let combined = wire.locations @ input_paths in
-    if combined = [] then None else Some combined
-;;
-
-(* Explicit [mcp(<server>/<tool>)] or [mcp(<server>:<tool>)] wrapper emitted by
-   Antigravity ACP (including with [kind = "execute"]). *)
-let parse_explicit_mcp_wrapper candidate =
-  let trimmed = String.trim candidate in
-  let len = String.length trimmed in
-  if len > 5
-     && not (has_ascii_whitespace trimmed)
-     && String.starts_with ~prefix:"mcp(" trimmed
-     && trimmed.[len - 1] = ')'
-  then (
-    let inner = String.sub trimmed 4 (len - 5) in
-    let split_at sep =
-      match String.index_opt inner sep with
-      | Some idx when idx > 0 && idx + 1 < String.length inner ->
-        let srv = String.sub inner 0 idx in
-        let tool = String.sub inner (idx + 1) (String.length inner - idx - 1) in
-        if String.contains srv '/'
-           || String.contains srv ':'
-           || String.contains tool '/'
-           || String.contains tool ':'
-           || String.contains tool '('
-           || String.contains tool ')'
-        then None
-        else Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name = tool })
-      | _ -> None
-    in
-    match split_at '/' with
-    | Some _ as m -> m
-    | None -> split_at ':')
-  else None
-;;
-
-let driver_allows_mcp_syntax driver syntax =
-  let profile = profile_of_driver driver in
-  List.exists (equal_mcp_identifier_syntax syntax) profile.mcp_identifier_syntaxes
-;;
-
-let accept_syntax_or_warn ~driver ~syntax ~candidate parsed =
-  if driver_allows_mcp_syntax driver syntax
-  then Some parsed
-  else (
-    Log.Runtime_agent.warn
-      "rejecting cross-driver ACP MCP identifier %S (syntax %s not declared for driver %s)"
-      candidate
-      (Runtime_acp_driver.show_mcp_identifier_syntax syntax)
-      (driver_to_string driver);
-    None)
-;;
-
-let match_mcp_identifier_syntax ?mcp_server_name ~(kind : Runtime_acp_protocol.tool_kind option) trimmed syntax =
-  match syntax with
-  | Runtime_acp_driver.Mcp_call_wrapper | Runtime_acp_driver.Mcp_paren_wrapper | Runtime_acp_driver.Grok_use_tool_wrapper -> None
-  | Runtime_acp_driver.Mcp_double_underscore ->
-    if String.starts_with ~prefix:"mcp__" trimmed
-    then (
-      let rest = String.sub trimmed 5 (String.length trimmed - 5) in
-      match index_of_sub ~needle:"__" rest with
-      | Some idx when idx > 0 && idx + 2 < String.length rest ->
-        let srv = String.sub rest 0 idx in
-        let tool = String.sub rest (idx + 2) (String.length rest - idx - 2) in
-        Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name = tool })
-      | Some _ | None -> None)
-    else None
-  | Runtime_acp_driver.Mcp_dot_prefix ->
-    if String.starts_with ~prefix:"mcp_" trimmed
-    then (
-      let rest = String.sub trimmed 4 (String.length trimmed - 4) in
-      match String.index_opt rest '.' with
-      | Some idx when idx > 0 && idx + 1 < String.length rest ->
-        let srv = String.sub rest 0 idx in
-        let tool = String.sub rest (idx + 1) (String.length rest - idx - 1) in
-        Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name = tool })
-      | Some _ | None -> None)
-    else None
-  | Runtime_acp_driver.Mcp_underscore_prefix ->
-    if String.starts_with ~prefix:"mcp_" trimmed
-    then (
-      let rest = String.sub trimmed 4 (String.length trimmed - 4) in
-      match mcp_server_name with
-      | Some expected_srv
-        when expected_srv <> ""
-             && String.starts_with ~prefix:(expected_srv ^ "_") rest
-             && String.length rest > String.length expected_srv + 1 ->
-        let prefix_len = String.length expected_srv + 1 in
-        let tool = String.sub rest prefix_len (String.length rest - prefix_len) in
-        Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server expected_srv; tool_name = tool })
-      | Some _ | None -> None)
-    else None
-  | Runtime_acp_driver.Server_underscore_prefix ->
-    (match mcp_server_name with
-     | Some expected_srv
-       when expected_srv <> ""
-            && String.starts_with ~prefix:(expected_srv ^ "_") trimmed
-            && String.length trimmed > String.length expected_srv + 1 ->
-       let prefix_len = String.length expected_srv + 1 in
-       let tool = String.sub trimmed prefix_len (String.length trimmed - prefix_len) in
-       Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server expected_srv; tool_name = tool })
-     | Some _ | None -> None)
-  | Runtime_acp_driver.Implicit_vendor_mcp_kind ->
-    (match kind with
-     | Some Runtime_acp_protocol.Tool_vendor_mcp ->
-       Some (Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Implicit_mcp_kind; tool_name = trimmed })
-     | Some
-         ( Runtime_acp_protocol.Tool_read
-         | Runtime_acp_protocol.Tool_edit
-         | Runtime_acp_protocol.Tool_delete
-         | Runtime_acp_protocol.Tool_move
-         | Runtime_acp_protocol.Tool_search
-         | Runtime_acp_protocol.Tool_execute
-         | Runtime_acp_protocol.Tool_think
-         | Runtime_acp_protocol.Tool_fetch
-         | Runtime_acp_protocol.Tool_switch_mode
-         | Runtime_acp_protocol.Tool_other
-         | Runtime_acp_protocol.Tool_unknown _ )
-     | None -> None)
-;;
-
-let parse_qualified_mcp_identifier ~driver ?mcp_server_name ~(kind : Runtime_acp_protocol.tool_kind option) candidate =
-  let trimmed = String.trim candidate in
-  if trimmed = "" || has_ascii_whitespace trimmed || String.starts_with ~prefix:"mcp(" trimmed
-  then None
-  else (
-    let profile = profile_of_driver driver in
-    let explicit_declared =
-      List.filter
-        (fun s -> not (equal_mcp_identifier_syntax s Runtime_acp_driver.Implicit_vendor_mcp_kind))
-        profile.mcp_identifier_syntaxes
-    in
-    match
-      List.find_map
-        (match_mcp_identifier_syntax ?mcp_server_name ~kind trimmed)
-        explicit_declared
-    with
-    | Some _ as matched -> matched
-    | None ->
-      (* Warn and fail closed on unambiguous cross-driver MCP prefixes
-         (mcp__, mcp_<srv>., mcp_<srv>_) BEFORE considering
-         [Implicit_vendor_mcp_kind] so foreign-driver prefixes paired with
-         [kind = "mcp"] cannot silently skip the cross-driver warning. *)
-      let explicit_cross_driver_syntaxes =
-        [ Runtime_acp_driver.Mcp_double_underscore; Runtime_acp_driver.Mcp_dot_prefix; Runtime_acp_driver.Mcp_underscore_prefix ]
-      in
-      let matched_cross_driver =
-        List.fold_left
-          (fun matched syntax ->
-             if not (driver_allows_mcp_syntax driver syntax)
-             then (
-               match match_mcp_identifier_syntax ?mcp_server_name ~kind trimmed syntax with
-               | Some _ ->
-                 Log.Runtime_agent.warn
-                   "rejecting cross-driver ACP MCP identifier %S (syntax %s not declared for driver %s)"
-                   trimmed
-                   (Runtime_acp_driver.show_mcp_identifier_syntax syntax)
-                   (driver_to_string driver);
-                 true
-               | None -> matched)
-             else matched)
-          false
-          explicit_cross_driver_syntaxes
-      in
-      if matched_cross_driver
-      then None
-      else if driver_allows_mcp_syntax driver Runtime_acp_driver.Implicit_vendor_mcp_kind
-      then match_mcp_identifier_syntax ?mcp_server_name ~kind trimmed Runtime_acp_driver.Implicit_vendor_mcp_kind
-      else None)
-;;
-
-(* Where a frame's MCP identifier was read. The host fills [_meta.tool_name]
-   and [name] with the name it registered the tool under. It writes [title]
-   for display, often from the call's arguments ("Reading <path>",
-   "bash: <command>"), so the model can shape it. *)
-type identifier_field =
-  | Host_tool_name of string
-  | Display_title of string
-
-let identifier_text = function
-  | Host_tool_name text | Display_title text -> text
-;;
-
-(* Whether a frame of [kind] may name an MCP tool through [field]. A title
-   needs the kind hosts give an MCP call ({!is_allowed_mcp_kind}): a native
-   tool whose title reads like an MCP name still carries the native tool's
-   kind. A host's tool name needs only a kind the client knows, because a
-   host may kind an MCP tool by what the tool does. muse acp asked permission
-   for MASC's keeper_artifact_read and Read with kind [read], for
-   keeper_memory_search, keeper_capability_search, masc_board_search and Grep
-   with kind [search], and for Write with kind [edit] (56 frames, 2026-11-26
-   and 27). [Tool_unknown] is also the mark of a conflict
-   {!merge_tool_call_wire} found, so it never admits.
-   This decides which kinds may carry an MCP call. *)
-let kind_admits_mcp_identifier ~kind = function
-  | Display_title _ -> is_allowed_mcp_kind kind
-  | Host_tool_name _ ->
-    (match kind with
-     | None
-     | Some
-         ( Runtime_acp_protocol.Tool_read
-         | Runtime_acp_protocol.Tool_edit
-         | Runtime_acp_protocol.Tool_delete
-         | Runtime_acp_protocol.Tool_move
-         | Runtime_acp_protocol.Tool_search
-         | Runtime_acp_protocol.Tool_execute
-         | Runtime_acp_protocol.Tool_think
-         | Runtime_acp_protocol.Tool_fetch
-         | Runtime_acp_protocol.Tool_switch_mode
-         | Runtime_acp_protocol.Tool_other
-         | Runtime_acp_protocol.Tool_vendor_mcp ) -> true
-     | Some (Runtime_acp_protocol.Tool_unknown _) -> false)
-;;
-
-(* Mistral Vibe's own names in [_meta.tool_name] for the tools that stay inside
-   its session (vibe 3.1.0, 2026-12-23). It names an MCP tool after its server,
-   and below [Native_full] the allowlist admits MASC's server alone
-   ({!vibe_enabled_tools}), so no other tool carries one of these names there. *)
-let vibe_session_tool_of_name = function
-  | "vibe.todo" -> Some Runtime_acp_protocol.Plan_list
-  | "search_tool_functions" -> Some Runtime_acp_protocol.Mcp_tool_search
-  | "self.sleep" | "self.wait" -> Some Runtime_acp_protocol.Session_wait
-  | _ -> None
-;;
-
-(* Grok Build asks before its plan list ([todo_write], kind think) and its
-   MCP tool search ([search_tool], kind other) once an [ask] rule applies
-   (Runtime_grok_home, grok 1.0.92, 2026-11-30). Neither reads a file, runs a
-   command or reaches the network; [search_tool] reads the schemas of the MCP
-   servers the session has. Mistral Vibe reports the same tools with kind
-   other, and its own compaction as a checkpoint with kind think.
-   Only the host's structured name in [_meta] counts, and only with no kind,
-   think or other: a kind that reads, edits, runs or fetches, or the conflict
-   mark [Tool_unknown], leaves the call native. The kind alone says nothing:
-   Vibe's sub-agents are think too. Muse Code's compaction carries no such
-   name ({!report_muse_compactions}). *)
-let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
-  match wire.kind with
-  | None | Some (Runtime_acp_protocol.Tool_think | Runtime_acp_protocol.Tool_other) ->
-    (match driver with
-     | Runtime_acp_driver.Grok_build ->
-       (match Option.bind wire.meta_tool_name Runtime_grok_home.host_tool_of_name with
-        | Some Runtime_grok_home.Todo_write -> Some Runtime_acp_protocol.Plan_list
-        | Some Runtime_grok_home.Search_tool -> Some Runtime_acp_protocol.Mcp_tool_search
-        | Some Runtime_grok_home.(Use_tool | Read_file | Grep | Image_gen) | None -> None)
-     | Runtime_acp_driver.Mistral_vibe ->
-       (match wire.checkpoint, wire.meta_tool_name with
-        | Some Compaction_checkpoint, None when Option.is_none wire.name ->
-          Some Runtime_acp_protocol.Context_compaction
-        | None, Some tool_name -> vibe_session_tool_of_name tool_name
-        | Some (Compaction_checkpoint | Other_checkpoint _), (Some _ | None) | None, None ->
-          None)
-     | Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Muse_code -> None)
-  | Some
-      ( Runtime_acp_protocol.Tool_read
-      | Runtime_acp_protocol.Tool_edit
-      | Runtime_acp_protocol.Tool_delete
-      | Runtime_acp_protocol.Tool_move
-      | Runtime_acp_protocol.Tool_search
-      | Runtime_acp_protocol.Tool_execute
-      | Runtime_acp_protocol.Tool_fetch
-      | Runtime_acp_protocol.Tool_switch_mode
-      | Runtime_acp_protocol.Tool_vendor_mcp
-      | Runtime_acp_protocol.Tool_unknown _ ) -> None
-;;
-
-(* A path a [Native_read] host may read: absolute, resolvable, and inside
-   one of its folders once resolved, so a link or [..] that leads out is
-   refused. A relative path or one that does not resolve is refused: MASC
-   cannot tell what the host would open. *)
-let read_path_within ~read_roots raw =
-  (not (Filename.is_relative raw))
-  && (not (String.contains raw '\000'))
-  &&
-  match Unix.realpath raw with
-  | exception Unix.Unix_error _ -> false
-  | canonical ->
-    List.exists
-      (fun root -> Runtime_antigravity_policy.path_is_within ~root canonical)
-      read_roots
-;;
-
-let is_file_read (wire : tool_call_wire) =
-  match wire.name with
-  | None | Some "read_file" -> Option.equal Runtime_acp_protocol.equal_tool_kind wire.kind (Some Runtime_acp_protocol.Tool_read)
-  | Some _ -> false
-;;
-
-(* A read of what the host itself saved for its session: every path the call
-   names is a file inside [saved_results_root], once links and [..] are
-   resolved. A call that names an MCP server is that server's. *)
-let reads_saved_results ~saved_results_root (wire : tool_call_wire) =
-  match saved_results_root with
-  | Some root when is_file_read wire && Option.is_none wire.meta_server_name ->
-    (match extract_schema_read_paths wire with
-     | Some (_ :: _ as paths) -> List.for_all (read_path_within ~read_roots:[ root ]) paths
-     | Some [] | None -> false)
-  | Some _ | None -> false
-;;
-
-let classify_tool_call
-      ~driver
-      ?managed_schema_root
-      ?saved_results_root
-      ?mcp_server_name
-      (wire : tool_call_wire)
-  : Runtime_acp_protocol.tool_call_identity
-  =
-  let fallback () =
-    let name =
-      match wire.meta_tool_name with
-      | Some _ as n -> n
-      | None ->
-        (match wire.name with
-         | Some _ as n -> n
-         | None -> wire.title)
-    in
-    Runtime_acp_protocol.Native_tool { name; kind = wire.kind; read_paths = extract_schema_read_paths wire }
-  in
-  (* The proxy name Antigravity carries for its structured MCP call.
-     Parsed once to a closed sum; downstream branches never compare the
-     wire string again. *)
-  let is_call_mcp_tool = antigravity_proxy_call_of_wire wire = Call_mcp_tool in
-  (* 0. Grok Build's [use_tool] (see the Grok_build profile): the host names
-        the MCP tool as [<server>__<tool>] in [rawInput.tool_name]. Only a
-        frame whose [_meta."x.ai/tool".name] is [use_tool] and only under a
-        driver that declares the wrapper is read this way. [rawInput.tool_name]
-        is the call's identity; {!merge_tool_call_wire} marks frames that
-        disagree on it. The title is checked only as the frames' merge kept
-        it, which is the first frame's: it catches a lone permission frame
-        whose title names another tool. A call that is not read as an MCP
-        tool stays a native [use_tool] of kind [Tool_unknown], which only
-        [Allow_all] admits, whatever kind the host sent.
-        This decides which server and tool a Grok MCP call
-        is judged as. The host's tool name is [_meta.tool_name] or
-        [_meta.toolName] when present, else [_meta."x.ai/tool".name]
-        ({!parse_tool_call_wire}); Grok sends the last. *)
-  let is_grok_use_tool =
-    driver_allows_mcp_syntax driver Runtime_acp_driver.Grok_use_tool_wrapper
-    && (match wire.meta_tool_name with
-        | Some name -> Runtime_grok_home.host_tool_of_name name = Some Runtime_grok_home.Use_tool
-        | None -> false)
-  in
-  (* -1. A host tool that touches only the host's own session
-         ({!host_session_tool_of_wire}). *)
-  match host_session_tool_of_wire ~driver wire with
-  | Some tool -> Runtime_acp_protocol.Host_session_tool { tool; name = wire.meta_tool_name }
-  | None ->
-  if reads_saved_results ~saved_results_root wire
-  then Runtime_acp_protocol.Host_session_tool { tool = Runtime_acp_protocol.Saved_result_read; name = wire.name }
-  else
-  if is_grok_use_tool
-  then (
-    let qualified =
-      Option.bind wire.raw_input (Runtime_acp_protocol.first_non_empty_json_string [ "tool_name" ])
-    in
-    let title_agrees qualified =
-      match wire.title with
-      | None -> true
-      | Some title -> String.equal title grok_use_tool_name || String.equal title qualified
-    in
-    let unread () =
-      Runtime_acp_protocol.Native_tool
-        { name = Some grok_use_tool_name
-        ; kind = Some (Runtime_acp_protocol.Tool_unknown grok_unread_use_tool_kind)
-        ; read_paths = extract_schema_read_paths wire
-        }
-    in
-    match qualified with
-    | Some qualified
-      when is_allowed_explicit_mcp_wrapper_kind wire.kind
-           && (not (has_ascii_whitespace qualified))
-           && title_agrees qualified ->
-      (match index_of_sub ~needle:"__" qualified with
-       | Some idx when idx > 0 && idx + 2 < String.length qualified ->
-         let srv = String.sub qualified 0 idx in
-         let tool_name = String.sub qualified (idx + 2) (String.length qualified - idx - 2) in
-         Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name }
-       | Some _ | None -> unread ())
-    | Some _ | None -> unread ())
-  else if is_call_mcp_tool
-  then (
-    if not (driver_allows_mcp_syntax driver Runtime_acp_driver.Mcp_call_wrapper)
-    then (
-      Log.Runtime_agent.warn
-        "rejecting cross-driver call_mcp_tool wrapper under driver %s"
-        (driver_to_string driver);
-      fallback ())
-    else if not (is_allowed_explicit_mcp_wrapper_kind wire.kind)
-    then fallback ()
+(* An MCP tool by its name alone, in one of the ways the driver declares
+   ([driver_profile.mcp_identifier_syntaxes]). *)
+let call_by_name ~driver ~mcp_server_name (call : Frame.t) =
+  let open Option.Syntax in
+  let* identifier = identifier call in
+  let text = identifier_text identifier in
+  match read_paren_wrapper text with
+  | Some tool ->
+    if not (Frame.kind_may_wrap_mcp_call call.kind)
+    then None
+    else if declares driver Mcp_paren_wrapper
+    then Some tool
     else (
-      let server =
-        Option.bind
-          wire.raw_input
-          (Runtime_acp_protocol.first_non_empty_json_string
-             [ "ServerName"; "serverName"; "server_name"; "mcp_server" ])
-      in
-      let tool =
-        Option.bind
-          wire.raw_input
-          (Runtime_acp_protocol.first_non_empty_json_string [ "ToolName"; "toolName"; "tool_name"; "name" ])
-      in
-      match server, tool with
-      | Some srv, Some tool_name
-        when (not (has_ascii_whitespace srv))
-             && not (has_ascii_whitespace tool_name)
-             && (match wire.meta_server_name with
-                 | None -> true
-                 | Some meta_srv -> String.equal meta_srv srv) ->
-        Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name }
-      | _ -> fallback ()))
-  else (
-    (* 2. Structured [_meta] server identity: whenever [_meta] names a server,
-          NEVER fall through to [Implicit_mcp_kind] so a foreign server cannot
-          bypass server checks by omitting [_meta.tool_name]. *)
-    match wire.meta_server_name with
-    | Some srv ->
-      let candidate_tool =
-        let pick_non_empty = function
-          | Some s ->
-            let t = String.trim s in
-            if t <> "" && not (has_ascii_whitespace t) then Some t else None
-          | None -> None
-        in
-        match
-          pick_non_empty wire.meta_tool_name, pick_non_empty wire.name, pick_non_empty wire.title
-        with
-        | Some tool, _, _ | None, Some tool, _ -> Some (Host_tool_name tool)
-        | None, None, Some tool -> Some (Display_title tool)
-        | None, None, None -> None
-      in
-      (* Admits [_meta.server_name]'s server for any
-         driver. No recorded host sends that field. *)
-      (match candidate_tool with
-       | Some field when kind_admits_mcp_identifier ~kind:wire.kind field ->
-         Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Explicit_server srv; tool_name = identifier_text field }
-       | Some _ | None -> fallback ())
-    | None ->
-      (* 3. Read-only lazy MCP schema read strictly targeting a single direct
-            child file inside this client's MASC-owned
-            [<gemini_dir>/antigravity-cli/mcp/<server>] folder. *)
-      let schema_read =
-        match managed_schema_root with
-        | Some (srv, schema_dir) when is_file_read wire ->
-          (match extract_schema_read_paths wire with
-           | None -> None
-           | Some paths ->
-             let canonicalized =
-               List.map (canonical_managed_schema_file ~schema_dir) paths
-             in
-             (match canonicalized with
-              | Some first :: rest
-                when List.for_all
-                       (function
-                         | Some p -> String.equal p first
-                         | None -> false)
-                       rest ->
-                Some (Runtime_acp_protocol.Managed_mcp_schema_read { mcp_server_name = srv; path = first })
-              | Some _ :: _ | None :: _ | [] -> None))
-        | Some _ | None -> None
-      in
-      (match schema_read with
-       | Some id -> id
-       | None ->
-         (* 4. Driver-scoped protocol-qualified MCP tool identifiers:
-               4a. Explicit [mcp(<srv>/<tool>)] / [mcp(<srv>:<tool>)] wrapper
-                   (Antigravity only, permitted across None/mcp/other/execute).
-               4b. Driver-declared qualified identifiers gated strictly on
-                   [kind_admits_mcp_identifier] and
-                   [driver_profile.mcp_identifier_syntaxes]. *)
-         let field =
-           match wire.meta_tool_name, wire.name, wire.title with
-           | Some text, _, _ | None, Some text, _ -> Some (Host_tool_name text)
-           | None, None, Some text -> Some (Display_title text)
-           | None, None, None -> None
-         in
-         let candidate = Option.map identifier_text field in
-         (match Option.bind candidate parse_explicit_mcp_wrapper with
-          | Some id ->
-            if is_allowed_explicit_mcp_wrapper_kind wire.kind
-            then (
-              let cand_str = Option.value candidate ~default:"" in
-              match accept_syntax_or_warn ~driver ~syntax:Runtime_acp_driver.Mcp_paren_wrapper ~candidate:cand_str id with
-              | Some accepted -> accepted
-              | None -> fallback ())
-            else fallback ()
-          | None ->
-            (* A driver-qualified name becomes an MCP
-               call here. *)
-            (match field with
-             | Some field when kind_admits_mcp_identifier ~kind:wire.kind field ->
-               (match
-                  parse_qualified_mcp_identifier
-                    ~driver
-                    ?mcp_server_name
-                    ~kind:wire.kind
-                    (identifier_text field)
-                with
-                | Some id -> id
-                | None -> fallback ())
-             | Some _ | None -> fallback ()))))
+      warn_undeclared ~driver ~candidate:text Mcp_paren_wrapper;
+      None)
+  | None ->
+    if kind_admits_mcp_identifier ~kind:call.kind identifier
+    then read_qualified_name ~driver ~mcp_server_name ~kind:call.kind text
+    else None
+;;
+
+let classify_tool_call ~driver ?managed_schema_root ?saved_results_root ?mcp_server_name call =
+  (* The first that knows the call decides. *)
+  let readers =
+    [ host_session_tool ~driver
+    ; saved_result_read ~saved_results_root
+    ; grok_use_tool ~driver
+    ; antigravity_mcp_call ~driver
+    ; call_of_named_server
+    ; managed_schema_read ~managed_schema_root
+    ; call_by_name ~driver ~mcp_server_name
+    ]
+  in
+  match List.find_map (fun read -> read call) readers with
+  | Some identity -> identity
+  | None -> native_tool call
 ;;
 
 let classify_tool_call_json
@@ -948,7 +484,7 @@ let classify_tool_call_json
       ?mcp_server_name
       json
   =
-  parse_tool_call_wire json
+  Frame.parse json
   |> classify_tool_call ~driver ?managed_schema_root ?saved_results_root ?mcp_server_name
 ;;
 
@@ -964,7 +500,7 @@ let is_acp_image_generation_tool_name raw =
 ;;
 
 let acp_tool_identity_emits_generated_media = function
-  | Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _ | Runtime_acp_protocol.Host_session_tool _ -> false
-  | Runtime_acp_protocol.Native_tool { name = Some name; _ } -> is_acp_image_generation_tool_name name
-  | Runtime_acp_protocol.Native_tool { name = None; _ } -> false
+  | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false
+  | Native_tool { name = Some name; _ } -> is_acp_image_generation_tool_name name
+  | Native_tool { name = None; _ } -> false
 ;;

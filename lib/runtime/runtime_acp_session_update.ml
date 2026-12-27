@@ -3,15 +3,15 @@ open Runtime_acp_profile
 open Runtime_acp_usage
 open Runtime_acp_media
 
-let tool_call_wire_has_identity_fields (w : Runtime_acp_tool_call.tool_call_wire) =
-  Option.is_some w.Runtime_acp_tool_call.title
-  || Option.is_some w.Runtime_acp_tool_call.name
-  || Option.is_some w.Runtime_acp_tool_call.kind
-  || Option.is_some w.Runtime_acp_tool_call.meta_server_name
-  || Option.is_some w.Runtime_acp_tool_call.meta_tool_name
-  || Option.is_some w.Runtime_acp_tool_call.checkpoint
-  || Option.is_some w.Runtime_acp_tool_call.raw_input
-  || w.Runtime_acp_tool_call.locations <> []
+let tool_call_wire_has_identity_fields (w : Runtime_acp_tool_frame.t) =
+  Option.is_some w.Runtime_acp_tool_frame.title
+  || Option.is_some w.Runtime_acp_tool_frame.name
+  || Option.is_some w.Runtime_acp_tool_frame.kind
+  || Option.is_some w.Runtime_acp_tool_frame.meta_server_name
+  || Option.is_some w.Runtime_acp_tool_frame.meta_tool_name
+  || Option.is_some w.Runtime_acp_tool_frame.checkpoint
+  || Option.is_some w.Runtime_acp_tool_frame.raw_input
+  || w.Runtime_acp_tool_frame.locations <> []
 ;;
 
 (* A tool call names its saved file once in the prompt's result, however
@@ -62,8 +62,8 @@ let parse_session_update_with
     in
     Option.map (fun s -> Runtime_acp_protocol.Thought_delta s) text
   | Some "tool_call" ->
-    let wire = Option.value merged_wire ~default:(Runtime_acp_tool_call.parse_tool_call_wire update) in
-    let title = Option.value wire.Runtime_acp_tool_call.title ~default:"tool_call" in
+    let wire = Option.value merged_wire ~default:(Runtime_acp_tool_frame.parse update) in
+    let title = Option.value wire.Runtime_acp_tool_frame.title ~default:"tool_call" in
     let status =
       Runtime_acp_protocol.json_string_opt "status" update
       |> Option.map Runtime_acp_protocol.parse_tool_status
@@ -74,16 +74,16 @@ let parse_session_update_with
     in
     Some
       (Runtime_acp_protocol.Tool_call_started
-         { tool_call_id = wire.Runtime_acp_tool_call.tool_call_id
+         { tool_call_id = wire.Runtime_acp_tool_frame.tool_call_id
          ; title
-         ; kind = wire.Runtime_acp_tool_call.kind
+         ; kind = wire.Runtime_acp_tool_frame.kind
          ; status
-         ; raw_input = wire.Runtime_acp_tool_call.raw_input
+         ; raw_input = wire.Runtime_acp_tool_frame.raw_input
          ; identity
          })
   | Some "tool_call_update" ->
-    let wire = Option.value merged_wire ~default:(Runtime_acp_tool_call.parse_tool_call_wire update) in
-    let tool_call_id = wire.Runtime_acp_tool_call.tool_call_id in
+    let wire = Option.value merged_wire ~default:(Runtime_acp_tool_frame.parse update) in
+    let tool_call_id = wire.Runtime_acp_tool_frame.tool_call_id in
     let title = Runtime_acp_protocol.json_string_opt "title" update in
     let status = Option.map Runtime_acp_protocol.parse_tool_status (Runtime_acp_protocol.json_string_opt "status" update) in
     let raw_output = Runtime_acp_protocol.json_field "rawOutput" update in
@@ -125,9 +125,9 @@ let parse_session_update_with
       (Runtime_acp_protocol.Tool_call_updated
          { tool_call_id
          ; title
-         ; kind = wire.Runtime_acp_tool_call.kind
+         ; kind = wire.Runtime_acp_tool_frame.kind
          ; status
-         ; raw_input = wire.Runtime_acp_tool_call.raw_input
+         ; raw_input = wire.Runtime_acp_tool_frame.raw_input
          ; raw_output
          ; identity
          ; media_outputs

@@ -7,7 +7,7 @@ type host_saved_key =
 val parse_session_update_with :
   driver:Runtime_acp_driver.driver -> ?managed_schema_root:string * string ->
   ?saved_results_root:string ->
-  ?mcp_server_name:string -> ?merged_wire:Runtime_acp_tool_call.tool_call_wire ->
+  ?mcp_server_name:string -> ?merged_wire:Runtime_acp_tool_frame.t ->
   Yojson.Safe.t -> Runtime_acp_protocol.stream_event option
 
 val parse_session_update :

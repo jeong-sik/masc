@@ -1,6 +1,6 @@
 (** A short quotation from the exact submission that a judge saw.
     The caller checks workspace administrator access before reading. *)
-type t = private string
+type t = Harness_note.t
 
 type error =
   | Original_missing

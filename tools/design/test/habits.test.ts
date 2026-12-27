@@ -47,7 +47,7 @@ test('a drawing says what it shares with many that models drew, and not what is 
 test('what a page has, and what it has nothing of, is read from its drawing', { skip: !program, timeout: 240_000 }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const hand = openHand(browser, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) }), frames = ['390', '1440'].map(name => readFrame(name)!)
+    const hand = openHand(browser, { wear: async () => ({ cuts: [], unfetched: [], lacking: [], unheld: [] }) }), frames = ['390', '1440'].map(name => readFrame(name)!)
     const readOf = async (html: string) => {
       const { shown } = await hand.make({ html, lang: 'en', foundation: undefined, parts: [], assets: new Map(), frames })
       return shown.map(({ seen }) => { const { has, lacks } = habitsOf(seen); return { has: has.map(({ key }) => key), lacks } })

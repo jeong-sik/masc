@@ -10,12 +10,12 @@ import { SMALL } from '../src/flashes.ts'
 import type { Strip } from '../src/moments.ts'
 import { openHand } from '../src/studio.ts'
 import { idsIn } from './ids.ts'
-import { browser as program, drawing, start } from './program.ts'
+import { browser as program, drawing, noFonts, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 600, height: 500, fixed: false, dark: false }
 const sheetOf = (styles: string, body: string): string => `<style>${styles}</style><body style="margin:60px 20px 20px;background:#fff;color:#222;font:18px/1.5 sans-serif">${body}`
 
-const after = (eyes: Browser, html: string, moments: readonly number[], at?: string) => openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
+const after = (eyes: Browser, html: string, moments: readonly number[], at?: string) => openHand(eyes, noFonts)
   .after({ html, lang: 'en', foundation: undefined, parts: [], assets: new Map(), frames: [] }, FRAME, { moments, at, scale: 1 })
 async function opened(...asked: Parameters<typeof after>): Promise<Strip> {
   const came = await after(...asked)

@@ -13,7 +13,7 @@ import { MARK, type Part } from './expand.ts'
 import { families } from './faces.ts'
 import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
-  mergeCustomReport, type Unfetched, withCustomFonts,
+  mergeCustomReport, type Unfetched, type Unheld, withCustomFonts,
 } from './fonts.ts'
 import type { Foundation, Keep } from './foundation.ts'
 import { nameOf, readFrame } from './frames.ts'
@@ -79,6 +79,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly carried: readonly string[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
+  readonly unheld: readonly Unheld[]
   readonly stray: readonly Stray[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
@@ -211,6 +212,7 @@ interface Dressed {
   readonly cuts: readonly Cut[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
+  readonly unheld: readonly Unheld[]
   readonly custom: readonly CustomFontReport[]
   readonly leads: Leads
 }
@@ -225,7 +227,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
-      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
+      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), unheld = new Map<string, Unheld>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
       let leads: Leads = new Map()
       const dress = async (frame: Frame): Promise<void> => {
         // Lines that are set in another font can end elsewhere and ask for more.
@@ -239,6 +241,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
             for (const u of worn.unfetched) unfetched.set(u.family, u)
             for (const l of worn.lacking) lacking.set(l.family, l)
+            for (const u of worn.unheld) {
+              // The same list is asked once for each weight.
+              const list = `${u.first}|${u.last}`
+              unheld.set(list, { ...u, letters: [...new Set(`${unheld.get(list)?.letters ?? ''}${u.letters}`)].join('') })
+            }
             for (const r of worn.custom ?? []) custom.set(r.family.toLowerCase(), mergeCustomReport(custom.get(r.family.toLowerCase()), r))
           }
           if (cuts.size === before) return
@@ -260,7 +267,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         // The frame that was asked for last stays the last one, since the fonts are read from it.
         for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
-      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], custom: [...custom.values()], leads })
+      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], unheld: [...unheld.values()], custom: [...custom.values()], leads })
     } finally { await drawing.close() }
   }
 
@@ -278,7 +285,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           // Only a page that is cut into columns has to be put together again.
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
-        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, custom, leads }): Promise<Made> => {
+        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, unheld, custom, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
           const customByFamily = new Map(custom.map(r => [r.family.toLowerCase(), r]))
           const seenCustom = new Set<string>()
@@ -341,7 +348,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             fonts: resolvedFonts,
             stray: specimen ? [] : strays(await drawing.styles(), values),
             page: leaving(rules(cuts, leads, true)),
-            shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, carried: [...carried],
+            shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, unheld, carried: [...carried],
             between: { measured: glimpsed.map(g => g.frame), left },
             bounds: [...(job.foundation?.read.promises ?? []).flatMap(promise => hold([promise], values, specimen && !isJudged(promise) ? [] : all)), ...house(all)],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),

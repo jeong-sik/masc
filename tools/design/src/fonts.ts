@@ -32,6 +32,8 @@ function indexIn(text: string): Index {
 export interface Unfetched { readonly family: string; readonly why: string }
 /** Hangul that a font with other Hangul does not have, so that the next font of its list draws it. */
 export interface Lacking { readonly family: string; readonly letters: string }
+/** Letters that no font has which comes with the page. `first` is the font that they ask for before all others, and `last` the last one of its list that is here. */
+export interface Unheld { readonly first: string; readonly last: string; readonly letters: string }
 
 /** Load outcome for an uploaded custom/brand font family. */
 export type FontLoadStatus = 'loaded' | 'partial_fallback' | 'partial_hangul_fallback' | 'corrupt'
@@ -59,7 +61,16 @@ export interface Worn {
   readonly cuts: readonly Cut[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
+  readonly unheld: readonly Unheld[]
   readonly custom?: readonly CustomFontReport[]
+}
+
+/** Nothing is seen of most of these, and an emoji has a font of its own. */
+const NO_LETTER = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\p{Emoji_Presentation}]/u
+/** What is `left` of the letters once every font of their list was asked. One that did not come may have them. */
+export function unheldIn({ stack: [first = ''] }: Used, left: readonly string[], { cuts, unfetched }: Pick<Worn, 'cuts' | 'unfetched'>): Unheld[] {
+  const letters = left.filter(letter => !NO_LETTER.test(letter)).join(''), last = cuts.at(-1)
+  return last && letters && !unfetched.length ? [{ first, last: last.family, letters }] : []
 }
 
 /** A font with the letters of one drawing alone, and those of them that it does not have. */
@@ -316,7 +327,8 @@ export function withCustomFonts(
         }
       }
       return {
-        cuts, unfetched, lacking,
+        // An uploaded font tells all the letters that it does not have, and those that no other one has are among them.
+        cuts, unfetched, lacking, unheld: [],
         ...(customReports.size ? { custom: [...customReports.values()] } : {}),
       }
     },
@@ -433,7 +445,7 @@ export function openFonts(folder: string): FontFolder {
         const hangul = family.korean ? left.filter(letter => HANGUL.test(letter)).join('') : ''
         if (hangul) lacking.push({ family: family.family, letters: hangul })
       }
-      return { cuts, unfetched, lacking }
+      return { cuts, unfetched, lacking, unheld: unheldIn(used, left, { cuts, unfetched }) }
     },
     async whole(name, style) {
       const at = (file: string) => readFile(join(folder, file)).catch(() => undefined), family = families.get(name.toLowerCase())

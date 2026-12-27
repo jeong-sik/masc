@@ -8,6 +8,7 @@ import { quoted } from './difference/say.ts'
 import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
+import type { Unheld } from './fonts.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
@@ -74,8 +75,15 @@ const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unse
 export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[] =>
   (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
 
+/** A picture says little about these: they can be missing from it, and stand on another machine in any font. */
+function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): string {
+  const all = [...letters], them = all.length > 1 ? 'them' : 'it'
+  const at = [...new Set(shown.flatMap(({ seen }) => seen.nodes.filter(n => n.family === first && all.some(letter => n.words.includes(letter))).map(n => n.mark)))]
+  return `no font that comes with the page has ${few(all)}${at.length ? ` at ${few(at)}` : ''}: each machine draws ${them} in a font of its own, or not at all; name one that has ${them} after "${last}"`
+}
+
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
+export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
@@ -93,7 +101,9 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
     ...fonts.filter(f => f.named && f.status === undefined && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
     ...fonts.filter(f => f.named && f.status === undefined && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
-    ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
+    ...unheld.map(u => sayUnheld(u, shown)),
+    ...lacking.map(l => ({ ...l, letters: [...l.letters].filter(letter => !unheld.some(u => u.letters.includes(letter))) })).filter(l => l.letters.length)
+      .map(({ family, letters }) => `"${family}" has no ${letters.join(', ')}; another font draws ${letters.length > 1 ? 'them' : 'it'}`),
   ]),
   ...group('a11y', specimen ? [] : some([...new Set(a11y.filter(c => !isA11yPass(c)).map(c => c.say))])),
   ...group('not in the brief', specimen ? [] : some(briefFindings.map(f => f.say))),

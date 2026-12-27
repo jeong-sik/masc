@@ -1,8 +1,8 @@
 // The places of a picture with nothing on them: one colour from side to side.
 // A page can keep every promise and leave half of a wide screen empty.
 // Only places count that are wide and high enough, since the margin beside a
-// long page can take more room than any of them. The margins of something that
-// stands in the middle do not, however wide they are.
+// long page can take more room than any of them. What is as empty on the other
+// side of the page is its margin, and no part of a place, however wide it is.
 import type { Pixels } from './png.ts'
 
 /** A picture is looked at in squares of so many pixels. */
@@ -24,13 +24,17 @@ export function largestRoom(picture: Pixels, least: Pick<Room, 'width' | 'height
   }
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) colours[row * columns + column] = only(column, row)
 
-  /** The same place on the other side is as empty. What stands between the two can begin within a square, so the inner one is passed over. */
-  const isMargin = (from: number, to: number, top: number, bottom: number): boolean => {
-    const isLeft = to * 2 <= columns, colour = colours[bottom * columns + from]
-    if (!isLeft && from * 2 < columns) return false
-    const first = columns - to + (isLeft ? 1 : 0), last = columns - from - (isLeft ? 0 : 1)
-    for (let row = top; row <= bottom; row++) for (let column = first; column < last; column++) if (colours[row * columns + column] !== colour) return false
-    return true
+  /** A place without the margin at its outer side. What stands between the two margins can begin within a square, so one that is left alone is none. */
+  const inside = (from: number, to: number, top: number, bottom: number): Pick<Room, 'x' | 'width'> => {
+    const isRight = columns - to <= from, colour = colours[bottom * columns + from]
+    const isBare = (column: number): boolean => { for (let row = top; row <= bottom; row++) if (colours[row * columns + column] !== colour) return false; return true }
+    let margin = 0
+    for (; margin < to - from; margin++) {
+      const other = isRight ? columns - to + margin : columns - 1 - from - margin
+      if ((other >= from && other < to) || !isBare(other)) break
+    }
+    const width = to - from - margin
+    return { x: isRight ? from : from + margin, width: width > 1 ? width : 0 }
   }
 
   let best = { x: 0, y: 0, width: 0, height: 0 }
@@ -45,8 +49,12 @@ export function largestRoom(picture: Pixels, least: Pick<Room, 'width' | 'height
       let from = column
       for (let last = open.at(-1); last && (other || last.tall >= high); last = open.at(-1)) {
         open.pop()
-        const wide = column - last.from, top = row + 1 - last.tall, isEnough = wide * SQUARE >= least.width && last.tall * SQUARE >= least.height
-        if (isEnough && last.tall * wide > best.width * best.height && !isMargin(last.from, column, top, row)) best = { x: last.from, y: top, width: wide, height: last.tall }
+        const { from: start, tall: height } = last, top = row + 1 - height
+        const isMore = (width: number) => width * SQUARE >= least.width && height * SQUARE >= least.height && width * height > best.width * best.height
+        if (isMore(column - start)) {
+          const { x, width } = inside(start, column, top, row)
+          if (isMore(width)) best = { x, y: top, width, height }
+        }
         if (!other) from = last.from
       }
       if (high) open.push({ from, tall: high })

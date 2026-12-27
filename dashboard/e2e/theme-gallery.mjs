@@ -337,7 +337,7 @@ try {
   console.info('Audio output on hosted runner', { status: outputs.status, missing: outputs.error?.code,
     sinks: outputs.stdout, soundDevices: existsSync('/dev/snd') })
   for (const journey of ['studio']) {
-    for (const mobile of [false]) {
+    for (const mobile of [engine === webkit]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

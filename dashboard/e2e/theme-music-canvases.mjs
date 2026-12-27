@@ -1,4 +1,30 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
+
+async function toolbarMetrics(studio, label) {
+  const data = await studio.evaluate(root => {
+    const box = node => {
+      const { left, top, width, height } = node.getBoundingClientRect()
+      const style = getComputedStyle(node)
+      return [node.dataset.tool ?? node.className, left, top, width, height, node.scrollTop, node.scrollLeft,
+        node.scrollWidth, node.clientWidth, style.position, style.fontSize, style.flexBasis, style.transform]
+    }
+    const pick = root.querySelector('[data-tool=pick]')
+    const area = pick.getBoundingClientRect()
+    const point = [area.x + area.width / 2, area.y + area.height / 2]
+    const palette = root.querySelector('[data-tool=palette]')
+    const shots = Array.from(palette.children, item => [item.title, ...box(item)])
+    const ancestors = []
+    for (let node = pick; node; node = node.parentElement) ancestors.push(box(node))
+    return {
+      size: [innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY],
+      viewport: [visualViewport.width, visualViewport.height, visualViewport.offsetLeft, visualViewport.offsetTop, visualViewport.scale],
+      ancestors, palette: box(palette), shots,
+      hits: document.elementsFromPoint(...point).slice(0, 4).map(box),
+    }
+  })
+  console.info('Studio toolbar ' + label, JSON.stringify(data))
+}
 
 async function openStudio(base) {
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
@@ -56,7 +82,7 @@ async function cycle({ host }, { selectors, palettes }) {
   return { before, samples, restored: read(), preset: root.dataset.themePreset }
 }
 
-export async function checkStudioCanvases(page, url, size) {
+export async function checkStudioCanvases(page, url, size, directory) {
   // Use distinct solid colours at the add-on boundary so that a real
   // canvas pixel can be compared to the supplied colour without rounding.
   const style = await page.addStyleTag({ content: `
@@ -75,7 +101,17 @@ export async function checkStudioCanvases(page, url, size) {
     const studio = page.locator('.studio-canvas-host')
     await studio.locator('.ms-track-lane canvas').waitFor()
     await studio.locator('[data-el=scoreView]').click()
-    await studio.locator('[data-tool=pick]').click()
+    const pick = studio.locator('[data-tool=pick]')
+    await toolbarMetrics(studio, 'opened')
+    await page.screenshot({ path: join(directory, 'canvas-open.png') })
+    try {
+      await pick.click()
+      await toolbarMetrics(studio, 'selected')
+    } catch (error) {
+      await toolbarMetrics(studio, 'intercepted')
+      await page.screenshot({ path: join(directory, 'canvas-hit.png') })
+      throw error
+    }
     const picked = studio.locator('[data-part=staff].is-picked')
     assert.equal(await picked.getAttribute('data-note-id'), 'open')
     await studio.locator('[data-el=rollView]').click()

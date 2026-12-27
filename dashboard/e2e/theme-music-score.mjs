@@ -171,7 +171,7 @@ export async function checkMusicScore(page, choose, directory, size, journey) {
     assert.deepEqual(restored.actual, restored.expected)
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
     await choose('dark')
-    await checkStudioCanvases(page, url, size)
+    await checkStudioCanvases(page, url, size, directory)
     if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
   } finally {
     await score.evaluate(({ host, surface, face }) => {

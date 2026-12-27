@@ -5,8 +5,6 @@
     {!Gate_connector_observability} existed the two modules each declared
     their own copy and [Slack_observability]'s docstring described itself as
     a mirror of Discord's — a mirror the compiler could not check.
-    [test_discord_observability] pinned eight of the mappings from one side;
-    the rest were unpinned.
 
     The [same_type_as_*] bindings below are the point of the module: they only
     compile while both connectors name the same constructor of the same type.

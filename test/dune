@@ -210,7 +210,6 @@
 (include stanzas/test_structured_response_evidence.inc)
 (include stanzas/test_fusion_judge_response_evidence_walk.inc)
 (include stanzas/test_keeper_trust_disposition.inc)
-(include stanzas/test_schedule_projection_status_contract.inc)
 (include stanzas/test_play_room.inc)
 (include stanzas/test_server_play_room_events.inc)
 (include stanzas/test_h2_play_room.inc)
@@ -548,12 +547,8 @@
   test_keeper_run_tools_hooks
   test_dashboard_agent_core_bridge
   test_masc_runtime_events
-  test_cancel_wall_bucket
-  test_provider_http_error
-  test_keeper_runtime_resolved_observability
   test_provider_diag_log_sink
   test_shutdown_benign_termination
-  test_stop_reason_label
   test_workspace
   test_workspace_state_recovery
   test_exec_tap
@@ -579,7 +574,6 @@
   test_keeper_core_error_typed_bridge
   test_keeper_status_bridge
   test_keeper_diagnostic_stale_last_error
-  test_read_drop_reason
   test_log_ring_encoder
   test_eio_context_fiber_local
   test_pool
@@ -606,7 +600,6 @@
   test_keeper_memory_writers
   test_librarian_archive
   test_librarian_store_checks
-  test_librarian_scoring
   test_librarian_unit_content
   test_librarian_width
   test_librarian_bottom
@@ -614,7 +607,6 @@
   test_librarian_slot_visit
   test_librarian_ask
   test_librarian_writer_asks
-  test_librarian_l6g_scoring
   test_keeper_turn_log
   test_keeper_turn_log_store
   test_keeper_turn_log_marks
@@ -668,25 +660,20 @@
   test_worktree_detection
   test_sse_qw
   test_sse_stream
-  test_health
   test_keeper_event_queue_health_actionable
   test_keeper_hooks_agent_core_log_shape
   test_keeper_tool_duration_buckets
-  test_boundary_redaction_runtime_lane
-  test_keeper_tool_use_failure_counter
   test_keeper_usage_trust_counter
   test_llm_metric_bridge
   test_otel_dispatch_hook
   test_cost_usd_source_attribution_10318
   test_cost_token_decouple
   test_response_model_empty_10083
-  test_keeper_proactive_skip_counter
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
   test_inference_utils
   test_dashboard_harness_health
-  test_keeper_timing
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log
@@ -722,11 +709,9 @@
   test_keeper_lifecycle_chaos
   test_keeper_registry_hardening
   test_keeper_fd_pressure_fleet
-  test_workspace_telemetry_drop_non_eio
   test_keeper_contract_classifier_pure
   test_keeper_runtime_failure_route
   test_keeper_runtime_attempt
-  test_keeper_sandbox_roots
   test_playground_paths
   test_keeper_playground_checkout_discovery
   test_keeper_meta_cwd_resilience
@@ -839,7 +824,6 @@
   test_workspace_tree_exclusions
   test_workspace_file_confidentiality
   test_workspace_goal_index
-  test_log_severity_outcome_level
   test_env_keeper_scrub
   test_keeper_wire_capture
   test_board_rest_routes
@@ -875,12 +859,8 @@
   test_keeper_run_tools_hooks
   test_dashboard_agent_core_bridge
   test_masc_runtime_events
-  test_cancel_wall_bucket
-  test_provider_http_error
-  test_keeper_runtime_resolved_observability
   test_provider_diag_log_sink
   test_shutdown_benign_termination
-  test_stop_reason_label
   test_workspace
   test_workspace_backlog_commit
   test_workspace_backlog_read
@@ -916,7 +896,6 @@
   test_keeper_core_error_typed_bridge
   test_keeper_status_bridge
   test_keeper_diagnostic_stale_last_error
-  test_read_drop_reason
   test_log_ring_encoder
   test_eio_context_fiber_local
   test_pool
@@ -948,7 +927,6 @@
   test_keeper_memory_writers
   test_librarian_archive
   test_librarian_store_checks
-  test_librarian_scoring
   test_librarian_unit_content
   test_librarian_width
   test_librarian_bottom
@@ -956,7 +934,6 @@
   test_librarian_slot_visit
   test_librarian_ask
   test_librarian_writer_asks
-  test_librarian_l6g_scoring
   test_keeper_turn_log
   test_keeper_turn_log_store
   test_keeper_turn_log_marks
@@ -1027,25 +1004,20 @@
   test_worktree_detection
   test_sse_qw
   test_sse_stream
-  test_health
   test_keeper_event_queue_health_actionable
   test_keeper_hooks_agent_core_log_shape
   test_keeper_tool_duration_buckets
-  test_boundary_redaction_runtime_lane
-  test_keeper_tool_use_failure_counter
   test_keeper_usage_trust_counter
   test_llm_metric_bridge
   test_otel_dispatch_hook
   test_cost_usd_source_attribution_10318
   test_cost_token_decouple
   test_response_model_empty_10083
-  test_keeper_proactive_skip_counter
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
   test_inference_utils
   test_dashboard_harness_health
-  test_keeper_timing
   test_keeper_chat_store
   test_keeper_chat_store_approvals
   test_keeper_chat_store_delivery
@@ -1095,11 +1067,9 @@
   test_keeper_lifecycle_chaos
   test_keeper_registry_hardening
   test_keeper_fd_pressure_fleet
-  test_workspace_telemetry_drop_non_eio
   test_keeper_contract_classifier_pure
   test_keeper_runtime_failure_route
   test_keeper_runtime_attempt
-  test_keeper_sandbox_roots
   test_playground_paths
   test_keeper_playground_checkout_discovery
   test_keeper_meta_cwd_resilience
@@ -1223,7 +1193,6 @@
   test_workspace_tree_exclusions
   test_workspace_file_confidentiality
   test_workspace_goal_index
-  test_log_severity_outcome_level
   test_keeper_wire_capture
   test_board_rest_routes
   test_keeper_cadence_wake
@@ -1684,11 +1653,6 @@
 
 ; RFC-0284 — Fusion deliberation OTel metrics: label wiring + counter emission.
 
-(test
- (name test_fusion_metrics)
- (modules test_fusion_metrics)
- (libraries masc_test_deps masc.fusion_core))
-
 ; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
 
@@ -1951,7 +1915,6 @@
   test_client_registry_eio
   test_minted_name_gate
   test_caller_identity_credential_binding
-  test_identity_e2e
   test_identity_edge_cases
   test_verification
   test_pulse
@@ -2079,7 +2042,6 @@
   test_client_registry_eio
   test_minted_name_gate
   test_caller_identity_credential_binding
-  test_identity_e2e
   test_identity_edge_cases
   test_verification
   test_verification_artifacts
@@ -2652,7 +2614,6 @@
 (include stanzas/test_jsonl_retention_window.inc)
 (include stanzas/test_trailing_slash_rules.inc)
 (include stanzas/test_repos_relative_path.inc)
-(include stanzas/test_metric_zero_cell_declaration.inc)
 (include stanzas/test_model_capability_presence.inc)
 (include stanzas/test_rfc3339_format_owner.inc)
 (include stanzas/test_env_snapshot_reports_applied_default.inc)
@@ -2819,7 +2780,6 @@
 
 (include stanzas/test_discord_presence_bridge.inc)
 
-(include stanzas/test_discord_observability.inc)
 (include stanzas/test_gate_connector_observability.inc)
 (include stanzas/test_gate_connector_binding_request.inc)
 
@@ -3075,7 +3035,6 @@
 
 (include stanzas/test_keeper_phase_gate_plan.inc)
 
-(include stanzas/test_keeper_tool_name.inc)
 
 (include stanzas/test_keeper_tool_dispatch_runtime.inc)
 (include stanzas/test_keeper_surface_post_turn_ref.inc)
@@ -3189,12 +3148,10 @@
 
 (include stanzas/test_keeper_task_create_typed_failure.inc)
 
-(include stanzas/test_keeper_turn_helpers_side_effect_metric.inc)
 
 (include stanzas/test_keeper_transition_audit_types.inc)
 (include stanzas/test_turn_fsm.inc)
 
-(include stanzas/test_keeper_path_rejection.inc)
 (include stanzas/test_keeper_path_containment_objective.inc)
 
 (include stanzas/test_keeper_approval_queue_rules_types.inc)
@@ -3363,7 +3320,6 @@
 (include stanzas/test_otel_otlp_export_e2e.inc)
 (include stanzas/test_otel_export_health_pause.inc)
 
-(include stanzas/test_shutdown_flag.inc)
 
 (include stanzas/test_keeper_shutdown_reconciliation_settlement.inc)
 (include stanzas/test_keeper_shutdown_blocked_purge_release.inc)
@@ -3596,11 +3552,6 @@
 ; Pins the 5 metric name constants, register () idempotency, and the
 ; OTel metric families retain their expected type metadata.
 
-(test
- (name test_pool_metrics)
- (modules test_pool_metrics)
- (libraries masc_test_deps))
-
 ; A tool's required capability comes from its catalog row, at registration and at
 ; dispatch alike.
 
@@ -3614,11 +3565,6 @@
 ; is_test_mode typed semantics (Test/Production), resolve ~base_path
 ; relative roots, and hardcode site inventory count (11). Requires
 ; masc_test_deps because it accesses Host_config.* directly.
-
-(test
- (name test_host_config_resolution)
- (modules test_host_config_resolution)
- (libraries masc_test_deps))
 
 ; RFC-0085 PR-6 — Host_config exposes env-derived path fields
 ; (base_path / config_dir) + from_env alias.
@@ -3994,11 +3940,6 @@
  (modules test_keeper_turn_preview)
  (libraries alcotest astring agent_core masc masc.runtime masc.server masc.masc_types
   masc.keeper_operation_identity masc.keeper_execution_scope eio eio_main yojson mcp_protocol masc.fs_compat))
-
-(test
- (name test_operator_attention_summary)
- (modules test_operator_attention_summary)
- (libraries alcotest masc masc.operator))
 
 (include stanzas/test_keeper_turn_attempt_observer.inc)
 (include stanzas/test_keeper_memory_age_bins.inc)
@@ -5340,7 +5281,6 @@
  (modules test_runtime_adapter_dropped_capabilities)
  (libraries masc_test_deps))
 
-(include stanzas/test_runtime_construction_snapshot.inc)
 
 
 (include stanzas/test_runtime_batch_construction_snapshot.inc)

@@ -177,7 +177,7 @@ let file (s : G.model_settings) =
   | true, None, None -> Ok Running
   | is_running, Some revision, None -> Ok (Unread { revision; is_running })
   | false, None, Some why -> Ok (Rejected why)
-  | false, None, None -> Error "running: nothing runs, and nothing says why"
+  | false, None, None -> Ok No_model_yet
   | true, None, Some _ | (true | false), Some _, Some _ ->
       Error "refusal: only a file that nothing runs is refused"
 

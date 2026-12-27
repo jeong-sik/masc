@@ -162,8 +162,8 @@ plan_model_step() {
 # Connects the service of --provider. Without one, the only login or key of this
 # computer needs no choice; with none or several the choice is a person's. A key
 # that a client here runs on is found for its API too, and is one choice. Where
-# Keepers call one of several already, as in a new workspace, nothing has to be
-# connected: one account that answers is enough.
+# Keepers call one of several already, nothing has to be connected: one account
+# that answers is enough.
 connect_model() {
   local service="$WIZARD_PROVIDER" status=0 found called here
   if [ -z "$service" ]; then
@@ -176,7 +176,7 @@ if "error" in answer:
     sys.exit("warn: " + answer["error"])
 rows = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
 accounts = {row["account"] for row in rows}
-here = [row for row in rows if not accounts.intersection(row["sameLoginAs"])]
+here = [row for row in rows if not row["sameKeyAs"] and not accounts.intersection(row["sameLoginAs"])]
 labels = {row["name"]: row["label"] for row in answer["accounts"]}
 calls = answer["default"]["calls"] if answer["default"] else []
 called = dict.fromkeys(step["accounts"][0] for step in calls if step["accounts"][0] in accounts)

@@ -29,24 +29,29 @@ let judged_orders_on_disk ?order_names ~config_path () =
         | Some names -> Runtime_order_admission.under_names names judged))
 ;;
 
-(* The runtime half of the save precondition: TOML parse, config
-   materialization, and dispatch-cap validation, with no write and no
-   [set_loaded]. [validate_save_text] also checks the Skill sources.
-   [called] is what a refusal calls the file, here and in the checks of a save:
+(* [called] is what a refusal calls the file, here and in the checks of a save:
    an answer over HTTP holds no path of this computer. *)
-let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
-  let* cfg =
-    Runtime_toml.parse_string content
-    |> Result.map_error (fun errs ->
-      Printf.sprintf
-        "runtime config parse failed (%s): %s"
-        called
-        (Runtime_config_file.runtime_parse_errors_to_string errs))
-  in
+let parse ~called content =
+  Runtime_toml.parse_string content
+  |> Result.map_error (fun errs ->
+    Printf.sprintf
+      "runtime config parse failed (%s): %s"
+      called
+      (Runtime_config_file.runtime_parse_errors_to_string errs))
+;;
+
+let materialize ~config_path ?order_names config =
   Runtime_config_load.materialize_config
     ~purpose:(Runtime_config_load.Save { on_disk = judged_orders_on_disk ?order_names ~config_path })
-    cfg
-  |> Result.map_error (to_diagnostic_text ~config_path:called)
+    config
+;;
+
+(* The runtime half of the save precondition: TOML parse, config
+   materialization, and dispatch-cap validation, with no write and no
+   [set_loaded]. [validate_save_text] also checks the Skill sources. *)
+let parse_and_validate_config_text ~config_path ?(called = config_path) content =
+  let* config = parse ~called content in
+  materialize ~config_path config |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
 
 (* Whether [toml] has the top-level table [name] as the file on disk has it.
@@ -152,15 +157,16 @@ let validate_account_change
     Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id added))
 ;;
 
+let config_on_disk ~config_path () =
+  match Runtime_config_file.load_file_result config_path with
+  | Error _ -> None
+  | Ok text -> Runtime_toml.parse_string text |> Result.to_option
+;;
+
 (* Two names on disk that differ only in case stay, and the server runs on both.
    A save adds no other. *)
-let validate_name_change ~config_path ~validated:((loaded : Runtime_config_load.materialized_config), _) =
-  let on_disk () =
-    match Runtime_config_file.load_file_result config_path with
-    | Error _ -> None
-    | Ok text -> Runtime_toml.parse_string text |> Result.to_option
-  in
-  match Runtime_name_case.added ~on_disk loaded.Runtime_config_load.source_config with
+let validate_name_change ~config_path config =
+  match Runtime_name_case.added ~on_disk:(config_on_disk ~config_path) config with
   | [] -> Ok ()
   | _ :: _ as added -> Error (Names_differ_only_in_case added)
 ;;
@@ -208,17 +214,40 @@ let validate_table_redefinition_change ~config_path ~called content =
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
+type checked =
+  | Loads of Runtime_config_load.materialized_config * Runtime_schema.exact_output_lane_decl list
+  | No_model_yet
+
+(* The models of a server of one's own are read once it is connected, so its
+   account is there before the first order. A save that takes the models away
+   is refused. *)
+let stays_without_a_model ~config_path failure =
+  failure = Runtime_config_error.No_model_yet
+  && Option.fold ~none:false ~some:Runtime_schema.has_no_model_yet (config_on_disk ~config_path ())
+;;
+
 (* Preview and commit use the same save precondition. *)
 let validate_save_text ~config_path ?(called = config_path) ?order_names ?(key_files = Are_here) content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
   let* () = validate_skill_change ~config_path ~called content in
-  let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
+  let* config = parse ~called content in
+  let said = to_diagnostic_text ~config_path:called in
+  let* checked =
+    match materialize ~config_path ?order_names config with
+    | Ok (loaded, lanes) -> Ok (Loads (loaded, lanes))
+    | Error failure when stays_without_a_model ~config_path failure -> Ok No_model_yet
+    | Error failure -> Error (said failure)
+  in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let+ () =
-    (let* () = validate_name_change ~config_path ~validated in
-     let* () = validate_account_change ~config_path ~key_files ~validated in
-     validate_exact_slot_body_deadline_change ~config_path ~validated)
-    |> Result.map_error (to_diagnostic_text ~config_path:called)
+    (let* () = validate_name_change ~config_path config in
+     match checked with
+     | No_model_yet -> Ok ()
+     | Loads (loaded, lanes) ->
+       let validated = loaded, lanes in
+       let* () = validate_account_change ~config_path ~key_files ~validated in
+       validate_exact_slot_body_deadline_change ~config_path ~validated)
+    |> Result.map_error said
   in
-  validated
+  checked
 ;;

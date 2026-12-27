@@ -297,7 +297,7 @@ let read (settings : Wire_models.t) t =
         | Wire_models.Unread { is_running = false; _ } -> t
         (* It goes on with what it has, and the person is asked. *)
         | Wire_models.Unread { is_running = true; _ }
-        | Wire_models.Running | Wire_models.Rejected _ ->
+        | Wire_models.Running | Wire_models.Rejected _ | Wire_models.No_model_yet ->
             without_file t
       in
       goes_on (resume settings t)

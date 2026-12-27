@@ -298,12 +298,14 @@ print('init complete')
 
     def test_without_a_terminal_only_what_needs_no_choice_is_connected(self):
         login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN',
-                 'account': 'claude-code', 'sameLoginAs': []}
+                 'account': 'claude-code', 'sameLoginAs': [], 'sameKeyAs': []}
         other_login = dict(login, service='codex', label='Codex', account='codex')
         key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT', 'account': None,
-               'sameLoginAs': []}
+               'sameLoginAs': [], 'sameKeyAs': []}
         other_key = dict(key, service='openrouter', label='OpenRouter')
-        its_key = dict(key, service='claude', label='Claude API', sameLoginAs=['claude-code'])
+        its_key = dict(key, service='claude', label='Claude API', sameKeyAs=['Claude Code'])
+        # As in a new workspace.
+        new_login, new_other_login = (dict(row, account=None) for row in (login, other_login))
         server = {'service': 'ollama', 'label': 'Ollama', 'source': 'LOCAL_SERVER'}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -312,12 +314,12 @@ print('init complete')
 import json, os, sys
 from pathlib import Path
 if sys.argv[1:3] == ['models', 'found']:
-    # A new workspace calls these two already.
-    first = {'claude-code': 'Claude Code', 'codex': 'Codex'}
+    found = json.loads(os.environ['FOUND'])
+    called = [row for row in found if row.get('account')]
     print(json.dumps({
-        'found': json.loads(os.environ['FOUND']),
-        'accounts': [{'name': name, 'label': label} for name, label in first.items()],
-        'default': {'calls': [{'accounts': [name]} for name in first]}}))
+        'found': found,
+        'accounts': [{'name': row['account'], 'label': row['label']} for row in called],
+        'default': {'calls': [{'accounts': [row['account']]} for row in called]} if called else None}))
 else:
     Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps(sys.argv[1:]))
     sys.exit(int(os.environ['SETUP_STATUS']))
@@ -325,7 +327,8 @@ else:
             binary.chmod(0o755)
             for wizard, provider, found, status, connected, code in (
                 ('auto', '', [login, server], 0, 'claude-code', 0),
-                ('auto', '', [login, its_key], 0, 'claude-code', 0),
+                ('auto', '', [new_login, its_key], 0, 'claude-code', 0),
+                ('1', '', [new_login, new_other_login], 0, None, 1),
                 ('auto', '', [key, other_key], 0, None, 0),
                 ('1', '', [key, other_key], 0, None, 1),
                 # Several, and Keepers call one of them already.

@@ -453,15 +453,15 @@ let types ~standing ~request_value ~job_lack =
         ; field "running" (req bool) (fun settings ->
             match settings.view.file with
             | Runs | Runs_another _ -> true
-            | Would_run _ | Refused _ -> false)
+            | Would_run _ | No_model_yet | Refused _ -> false)
         ; field "changedRevision" string (fun settings ->
             match settings.view.file with
             | Runs_another text | Would_run text -> Some (revision text)
-            | Runs | Refused _ -> None)
+            | Runs | No_model_yet | Refused _ -> None)
         ; field "refusal" string (fun settings ->
             match settings.view.file with
             | Refused why -> Some why
-            | Runs | Runs_another _ | Would_run _ -> None)
+            | Runs | Runs_another _ | Would_run _ | No_model_yet -> None)
         ; field "contextCap" int (fun settings -> settings.view.context_cap)
         ; field "defaultOrder" string (fun settings -> settings.view.default_order)
         ; field "spareOrder" string (fun settings -> settings.view.spare_order)

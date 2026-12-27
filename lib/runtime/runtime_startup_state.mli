@@ -1,5 +1,6 @@
 (** Model availability is separate from owner/auth/store readiness. *)
 type reason =
+  | No_model  (** Nobody has connected one yet, as in a new workspace. *)
   | Config_missing
   | Config_unreadable of { detail : string }
   | Config_invalid of { detail : string }

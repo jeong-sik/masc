@@ -94,7 +94,7 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
       <legend>${missing.length > 0 ? '연결할 모델 선택' : '연결한 모델'}</legend>
       ${existing.map(job => html`<${ExistingJob} key=${job.name} job=${job}
         suffix=${blocked ? '확인 필요' : jobStatus(job, settings.running)} />`)}
-      ${!settings.running && html`<p role="status">서버가 모델 설정을 아직 적용하지 못했습니다.</p>`}
+      ${!settings.running && settings.orders.length > 0 && html`<p role="status">서버가 모델 설정을 아직 적용하지 못했습니다.</p>`}
       ${blocked && html`<p role="alert">현재 적용 중인 모델 설정을 확인할 수 없습니다. Models에서 설정을 확인하세요.</p>`}
       ${missing.length > 0 && html`
         ${options.length ? html`

@@ -14,7 +14,7 @@ import { closeConnect, connectMissed, connectOpening, dismissMissed, type Openin
 import { goToOrder, ToOrders } from './to-orders'
 
 /** The focus goes back to what the window was opened by. Once an account is let in again, the button that asked for that is gone. */
-function focusHome(): void {
+export function focusHome(): void {
   const home = document.querySelector<HTMLElement>('.mdl-head [data-focus-home]')
   if (home && isFocusLost(home)) home.focus({ preventScroll: true })
 }

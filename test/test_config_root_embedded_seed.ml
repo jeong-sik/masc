@@ -78,26 +78,6 @@ let test_backfill_repairs_only_startup_required () =
   check int "second call is a no-op" 0
     (Seed.backfill_startup_required_from_embedded ~config_root)
 
-(* The operator copies the runtime.toml this release ships to the path the
-   account server reads ([Server_runtime_setup_actions.config_path]) before
-   [masc auth bootstrap] (account-server-setup.md, step 2). That file, as this
-   build embeds it, offers a person a provider with a model. *)
-let test_shipped_runtime_toml_is_what_people_connect () =
-  let base_path = fresh_dst () in
-  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
-  Fs_compat.mkdir_p (Filename.dirname path);
-  (match Embedded_config.read "runtime.toml" with
-   | None -> fail "this build embeds no runtime.toml"
-   | Some content -> Fs_compat.save_file path content);
-  match Masc.Server_runtime_setup_actions.config ~base_path with
-  | Error error -> fail (Masc.Server_runtime_setup_actions.error_message error)
-  | Ok config ->
-    check bool "a person may connect a provider that offers a model" true
-      (List.exists
-         (fun (integration : Masc.Server_person_integrations.integration) ->
-            integration.models <> [])
-         (Masc.Server_person_integrations.of_config config))
-
 (* The packages the binary ships are whatever the embedded listing holds, so
    the expectation is read from that listing rather than typed in: a typed
    count went stale twice as packages were added (#34256 shipped five,
@@ -309,9 +289,5 @@ let () =
     ; ( "backfill_startup_required_from_embedded"
       , [ test_case "repairs only the startup-required files" `Quick
             test_backfill_repairs_only_startup_required
-        ] )
-    ; ( "shipped runtime.toml"
-      , [ test_case "is what people connect" `Quick
-            test_shipped_runtime_toml_is_what_people_connect
         ] )
     ]

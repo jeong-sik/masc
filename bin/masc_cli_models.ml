@@ -73,22 +73,13 @@ let settings_of ~path text =
   |> or_unavailable
 ;;
 
-(* The settings a new workspace starts with. *)
-let first_settings () =
-  let path = Config_dir_resolver.runtime_toml_filename in
-  Embedded_config.read path
-  |> Option.to_result ~none:"this binary carries no runtime.toml"
-  |> or_unavailable
-  |> Fun.flip Result.bind (settings_of ~path)
-;;
-
 let order_called (config : Schema.config) name =
   List.find_opt
     (fun (order : Schema.order) -> String.equal order.id name)
     config.orders.declared
 ;;
 
-(* [None] is a file that says nothing yet. Any other default that is no order
+(* [None] is a file that nobody has connected a model in. Any other default that is no order
    stays with the person who wrote it: an order put in its place would change
    what every Keeper calls. *)
 let default_order ~path (config : Schema.config) =
@@ -145,45 +136,13 @@ let calls_of (config : Schema.config) (order : Schema.order) =
     order.steps
 ;;
 
-(* The accounts the settings came with, while nobody has decided on them.
-   Somebody who changed the order or made another has, and so has somebody
-   whose own account answers a step, or who said who answers for the service of
-   one of them: setup says that of those it keeps. *)
-let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
-  let is_said (account : Schema.provider) =
-    List.exists
-      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
-         Runtime_service.equal name (Schema.service_of_provider account)
-         &&
-         match accounts with
-         | In_order _ -> true
-         | Only _ | Nobody | Undecided _ -> false)
-      config.orders.services
-  in
-  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
-  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
-    let accounts, others =
-      List.partition
-        (fun account -> List.exists (Schema.equal_provider account) first.providers)
-        config.providers
-    in
-    let answers (account : Schema.provider) =
-      List.exists (fun (called, _) -> String.equal called account.id) (calls_of config order)
-    in
-    if List.exists is_said accounts || List.exists answers others
-    then []
-    else List.map (fun (account : Schema.provider) -> account.id) accounts
-  | (Some _ | None), ([] | _ :: _) -> []
-;;
-
-let default_json ~first config (order : Schema.order) : Yojson.Safe.t =
+let default_json config (order : Schema.order) : Yojson.Safe.t =
   let call ((_ : string), step) = Wire.step_to_yojson step in
   `Assoc
     [ "order", text order.id
     ; "contextLimit", Json_encode.option (fun tokens -> `Int tokens) order.max_context
     ; "steps", `List (List.map Wire.step_to_yojson (steps_of order))
     ; "calls", `List (List.map call (calls_of config order))
-    ; "firstAccounts", texts (first_accounts ~first config order)
     ]
 ;;
 
@@ -203,16 +162,24 @@ let account_json (account : Schema.provider) : Yojson.Safe.t =
     ]
 ;;
 
-let found_json ({ service; source; account; login; same_login_as } : Connect.found)
+(* The clients of this computer that run on the key, connected or not. *)
+let clients_on variable =
+  List.filter_map (fun ({ service; source; _ } : Connect.found) ->
+    match source with
+    | Own_login (Some read) when String.equal read variable -> Some service.label
+    | Own_login (Some _ | None) | Kept_login _ | Environment _ | Local_server _ -> None)
+;;
+
+let found_json here ({ service; source; account; login; same_login_as } : Connect.found)
   : Yojson.Safe.t
   =
-  let kept_login, variable, server =
+  let kept_login, variable, same_key_as, server =
     match source with
-    | Own_login variable -> `Null, Json_encode.option text variable, []
-    | Kept_login login -> text login, `Null, []
-    | Environment variable -> `Null, text variable, []
+    | Own_login variable -> `Null, Json_encode.option text variable, [], []
+    | Kept_login login -> text login, `Null, [], []
+    | Environment variable -> `Null, text variable, clients_on variable here, []
     | Local_server { address; models } ->
-      `Null, `Null, [ "address", text address; "models", Answer.listed models ]
+      `Null, `Null, [], [ "address", text address; "models", Answer.listed models ]
   in
   `Assoc
     ([ "service", text (Runtime_service.name service.service)
@@ -222,6 +189,7 @@ let found_json ({ service; source; account; login; same_login_as } : Connect.fou
      ; "variable", variable
      ; ("login", Json_encode.option (fun login -> text (Runtime_account_email.to_string login)) login)
      ; "sameLoginAs", texts same_login_as
+     ; "sameKeyAs", texts same_key_as
      ; "account", Json_encode.option text account
      ]
      @ server)
@@ -286,16 +254,15 @@ let found base_path port =
            observation.source_text, observation.source_revision, path
        in
        let* config = settings_of ~path content in
-       let* default = default_order ~path config in
-       let+ first = first_settings () in
+       let+ default = default_order ~path config in
        let here = Connect.load ~base_path config in
        let jobs = View.job_lacks config ~called:(Runtime.called_by_jobs config) in
        print
          (`Assoc
              [ "revision", revision_json revision
-             ; "default", Json_encode.option (default_json ~first config) default
+             ; "default", Json_encode.option (default_json config) default
              ; "accounts", `List (List.map account_json config.providers)
-             ; "found", `List (List.map found_json here.found)
+             ; "found", `List (List.map (found_json here.found) here.found)
              ; "services", `List (List.map service_json here.services)
              ; "jobs", `List (List.map job_json jobs)
              ])))
@@ -505,7 +472,8 @@ let last_check ~base_path ~port =
 (* --- The server setup leaves running --- *)
 
 (* Setup checked the file under [config_root]. The server loads it by a save
-   with no change, and what waited for a model starts with that save. *)
+   with no change, and what waited for a model starts with that save. A file
+   without a model has nothing to load. *)
 let load_saved ~config_root ~base_path ~port =
   let checked = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   let loaded =
@@ -516,7 +484,7 @@ let load_saved ~config_root ~base_path ~port =
         | Remote.Running_server server -> Ok server
         | No_server -> Error "No server runs this workspace, so nothing read the saved settings."
       in
-      let* { Remote.text = _; revision; path } = Remote.fetch ~clock server in
+      let* { Remote.text; revision; path } = Remote.fetch ~clock server in
       let* () =
         if Fs_compat.same_path path checked
         then Ok ()
@@ -525,20 +493,24 @@ let load_saved ~config_root ~base_path ~port =
             "The running server reads its settings from a different configuration directory. \
              Stop it with masc stop and run setup again."
       in
-      let* status, answer =
-        Remote.post_json
-          ~clock
-          server
-          ~path:Routes.models_path
-          (`Assoc [ "expected_revision", revision_json revision; "changes", `List [] ])
-        |> Result.map_error Remote.send_error_message
-      in
-      if status = Httpun.Status.to_code `OK
-      then Ok (Json_util.get_string_list (Yojson.Safe.from_string answer) "warnings")
-      else Error (Remote.refusal ~action:"the saved model settings" ~status answer))
+      match Runtime_toml.read_text text with
+      | Ok config when Schema.has_no_model_yet config -> Ok None
+      | Ok (_ : Schema.config) | Error (_ : Runtime_toml.unread) ->
+        let* status, answer =
+          Remote.post_json
+            ~clock
+            server
+            ~path:Routes.models_path
+            (`Assoc [ "expected_revision", revision_json revision; "changes", `List [] ])
+          |> Result.map_error Remote.send_error_message
+        in
+        if status = Httpun.Status.to_code `OK
+        then Ok (Some (Json_util.get_string_list (Yojson.Safe.from_string answer) "warnings"))
+        else Error (Remote.refusal ~action:"the saved model settings" ~status answer))
   in
   match loaded with
-  | Ok warnings ->
+  | Ok None -> 0
+  | Ok (Some warnings) ->
     print_endline "The running workspace has loaded your saved model settings.";
     List.iter print_endline warnings;
     0

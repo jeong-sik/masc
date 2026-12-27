@@ -313,6 +313,22 @@ let test_no_key_is_not_a_refused_key () =
   Alcotest.(check bool) "and not in the same words" true
     (said [ missing ] <> said [ refused ])
 
+let test_a_workspace_without_a_model_begins_with_the_window () =
+  let empty = { Fixture.blank with file = No_model_yet } in
+  let arrives settings before =
+    Models_connect_keys.at_the_first_read ~before settings (fst (read settings before))
+  in
+  let first, sent = arrives empty Models_store.empty in
+  Alcotest.check requests "what there is to connect is looked up" [ Connections ] sent;
+  ignore (open_now first);
+  let closed = told (press [ escape ]) first in
+  let later, sent = arrives { empty with revision = "r2" } closed in
+  Alcotest.(check bool) "what a person has closed stays closed" true
+    (later.panel = None && sent = []);
+  let with_accounts = { empty with services = Fixture.settings.services } in
+  Alcotest.check requests "nor does it open where an account is connected" []
+    (snd (arrives with_accounts Models_store.empty))
+
 (* Nothing is connected on this screen yet, and there are two Keepers. *)
 let test_the_first_account () =
   let connect settings = press (letters "claude" @ [ enter ]) (looking settings) in
@@ -1281,6 +1297,8 @@ let () =
           case "a service no order calls" test_a_service_no_order_calls;
           case "a service that is called by name" test_a_service_that_is_called_by_name;
           case "where its step is" test_where_the_step_for_a_new_account_is;
+          case "a workspace without a model begins with the window"
+            test_a_workspace_without_a_model_begins_with_the_window;
           case "the first one there is" test_the_first_account;
           case "a key" test_a_key;
           case "a key that is not taken" test_a_key_stays_until_it_is_taken;

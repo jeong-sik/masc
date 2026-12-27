@@ -209,13 +209,14 @@ export function followersOf(settings: ModelSettings, order: string): readonly Mo
   return settings.defaultOrder === order ? followingJobs(settings) : []
 }
 
-/** Why the server answers no Keeper and does no job: it refuses the settings, or has not read them yet. */
-export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' }
+/** Why the server answers no Keeper and does no job: it refuses the settings, has not read them yet, or no order is in them so far. */
+export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' } | { readonly kind: 'no_model' }
 
 /** `null` while the server runs some settings. */
-export function haltOf({ running, refusal }: ModelSettings): Halt | null {
+export function haltOf({ running, refusal, changedRevision }: ModelSettings): Halt | null {
   if (running) return null
-  return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
+  if (typeof refusal === 'string') return { kind: 'refused', why: refusal }
+  return { kind: typeof changedRevision === 'string' ? 'unread' : 'no_model' }
 }
 
 /** Whether a Keeper walks an order. One that does not has no model: its settings name no order, or one that is not there. */

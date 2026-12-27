@@ -288,14 +288,16 @@ let test_lsp_servers_refuses_a_stray_lsp_key () =
 ;;
 
 let test_runtime_lsp_servers_answers_the_operator_then_the_table () =
-  let seed = Filename.concat (repo_root ()) "config/runtime.toml" in
-  let text = In_channel.with_open_bin seed In_channel.input_all in
+  let shipped = Filename.concat (repo_root ()) "config/runtime.toml" in
+  let text =
+    Masc_test_deps.with_a_model (In_channel.with_open_bin shipped In_channel.input_all)
+  in
   let path = Filename.temp_file "lsp_servers_" ".toml" in
   Out_channel.with_open_bin path (fun oc ->
     Out_channel.output_string oc
       (text ^ "\n[lsp.servers]\npython = [\"pylsp\"]\n"));
   match Runtime.init_default ~config_path:path with
-  | Error msg -> failf "the seed config plus one override should init: %s" msg
+  | Error msg -> failf "the settings plus one override should init: %s" msg
   | Ok () ->
     let servers = Runtime.lsp_servers () in
     check (pair string (list string)) "the operator's command for python"

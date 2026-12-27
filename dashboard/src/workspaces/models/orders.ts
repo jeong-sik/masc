@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
+import { usableOffers } from './connect/step-to-ask'
 import { goToOrder } from './connect/to-orders'
-import { inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder } from './model-types'
+import { haltOf, inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { NewOrder, type NewOrderUsers } from './new-order'
 import { OrderCard } from './order-card'
@@ -31,11 +32,18 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
   `
 }
 
+/**
+ * Whether the first order can only be made by hand: there is an account, and nothing says which model of it to begin with.
+ * A server of one's own lists its models once it is connected, and the form of a new order is where they are.
+ */
+const isToBeginByHand = (settings: ModelSettings): boolean =>
+  haltOf(settings)?.kind === 'no_model' && settings.services.length > 0 && settings.services.every(({ offers }) => usableOffers(offers).length === 0)
+
 export function Orders() {
   const { stored, shown, mayChange, canChange, change } = useModels()
   const noteSpot = useNoteSpot()
   /** Whom the order is for that is being made. */
-  const [adds, setAdds] = useState<NewOrderUsers | null>(null)
+  const [adds, setAdds] = useState<NewOrderUsers | null>(() => (isToBeginByHand(stored) ? 'nobody' : null))
   /** The order that was just made. Its card can be below the window, or under the line that says it is saved. */
   const [saved, setSaved] = useState<{ readonly name: string } | null>(null)
   useEffect(() => { if (saved !== null) goToOrder(saved.name) }, [saved])

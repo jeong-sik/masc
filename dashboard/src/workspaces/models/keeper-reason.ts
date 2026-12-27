@@ -222,13 +222,17 @@ function NextTurn({ keeper }: { readonly keeper: ModelKeeper }) {
 /** Who answers a Keeper, or what has to be there first. */
 function Turn({ keeper }: { readonly keeper: ModelKeeper }) {
   const halt = haltOf(useModels().stored)
-  if (halt !== null) {
-    return html`<p className="mdl-why-now" data-tone="bad">${halt.kind === 'refused'
-      ? say('서버가 이 설정을 받지 않아서 응답하지 않습니다.', 'It does not answer: the server refuses these settings.')
-      : say('서버가 설정을 아직 읽지 않아서 응답하지 않습니다.', 'It does not answer: the server has not read the settings yet.')}</p>`
+  switch (halt?.kind) {
+    case 'refused':
+      return html`<p className="mdl-why-now" data-tone="bad">${say('서버가 이 설정을 받지 않아서 응답하지 않습니다.', 'It does not answer: the server refuses these settings.')}</p>`
+    case 'unread':
+      return html`<p className="mdl-why-now" data-tone="bad">${say('서버가 설정을 아직 읽지 않아서 응답하지 않습니다.', 'It does not answer: the server has not read the settings yet.')}</p>`
+    case 'no_model':
+    case undefined:
+      return walksAnOrder(keeper)
+        ? html`<${NextTurn} keeper=${keeper} />`
+        : html`<p className="mdl-why-now">${say('아직 모델을 정하지 않았습니다.', 'No model has been chosen for it yet.')}</p>`
   }
-  if (walksAnOrder(keeper)) return html`<${NextTurn} keeper=${keeper} />`
-  return html`<p className="mdl-why-now">${say('아직 모델을 정하지 않았습니다.', 'No model has been chosen for it yet.')}</p>`
 }
 
 export function KeeperReason({ name }: { readonly name: string }) {

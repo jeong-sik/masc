@@ -162,6 +162,7 @@ type file =
   | Running
   | Unread of { revision : string; is_running : bool }
   | Rejected of string
+  | No_model_yet
 
 type job_steps = Own of step list | Followed of step list | No_steps
 type job_lack = Output_limit | Model | Able_account | Table
@@ -238,4 +239,4 @@ let equal_spec (a : spec) (b : spec) =
 let unread settings =
   match settings.file with
   | Unread { revision; _ } -> Some revision
-  | Running | Rejected _ -> None
+  | Running | Rejected _ | No_model_yet -> None

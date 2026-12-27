@@ -192,7 +192,7 @@ let check_original_calls ~enabled = with_fixture (fun fixture ->
   in
   let saved = context.snapshot () in
   let shown reads_results =
-    Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved |> fst |> operations
+    (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved).shown |> operations
   in
   let retained = if enabled then ["before setup"; "before reading"] else ["before setup"] in
   check (list string) "calls retained when the original was made" retained (operations saved);

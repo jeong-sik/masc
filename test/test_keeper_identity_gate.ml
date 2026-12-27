@@ -663,7 +663,7 @@ let test_every_ending_reaches_the_evidence_of_the_turn () =
   in
   let saved = (Evidence.for_judge ~base_path ~keeper_name turn).snapshot () in
   let shown reads_results =
-    Masc.Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved |> fst
+    (Masc.Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved).shown
   in
   let check_ordinary snapshot =
     check Alcotest.bool "no attached requests" true

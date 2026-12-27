@@ -1435,8 +1435,8 @@ let test_the_judge_reads_the_calls_of_the_reader_and_the_listing () =
       in
       let evidence = context.snapshot () in
       let shown reads_results =
-        Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 evidence
-        |> fst |> Yojson.Safe.Util.member "completed_tool_calls" |> Yojson.Safe.Util.to_list
+        (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 evidence).shown
+        |> Yojson.Safe.Util.member "completed_tool_calls" |> Yojson.Safe.Util.to_list
       in
       check (list (testable Yojson.Safe.pp Yojson.Safe.equal))
         "no Skill or listing inputs after opt-out" [] (shown false);

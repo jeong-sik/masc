@@ -9,11 +9,19 @@ val drop_thinking_blocks
     Keeper's own reasoning, but for the [keep_newest] blocks it wrote last (none
     by default), and how many blocks that left out. *)
 
+type judge_view =
+  { shown : Yojson.Safe.t
+  ; thinking_dropped : int
+  ; tells_results : bool
+        (** The judge may read results and each visible call has result text.
+            An empty window counts only for a complete turn before its first call. *)
+  }
+
 val shown_to_judge
   :  reads_results:bool
   -> keep_newest:int
   -> Yojson.Safe.t
-  -> Yojson.Safe.t * int
+  -> judge_view
 (** {!drop_thinking_blocks} for the question to a judge. Unless it [reads_results],
     what {!Keeper_gate_causal_context.for_judge} added to the turn is left out too:
     additional calls and their inputs, what the finished calls gave back, and
@@ -30,17 +38,12 @@ val instructions_told : Yojson.Safe.t -> Yojson.Safe.t option
 val request_context_told : Yojson.Safe.t -> Yojson.Safe.t option
 (** The turn shown to the judge, after selecting and redacting its evidence. *)
 
-val results_told : reads_results:bool -> Yojson.Safe.t -> bool
-(** Whether a judge of this turn, as it was saved, is told where to read what the finished
-    calls gave back: the judge may read it, and each call that {!shown_to_judge} leaves holds
-    it. With no call there, whether the turn was saved with everything such a judge may read
-    and none was left out. *)
-
 val capture_context_bundle
   :  reads_results:bool
   -> entry:Keeper_approval_queue_rules_types.pending_approval
   -> Yojson.Safe.t * bool
-(** The masked bundle and what {!results_told} says of its turn.
+(** The masked bundle and the [tells_results] flag of its {!judge_view}.
+    A request without a saved turn carries [false].
 
     Acquire the host-observed task/repository/execution facts and the Keeper's
     instructions, then the configured thinking retention when request context is

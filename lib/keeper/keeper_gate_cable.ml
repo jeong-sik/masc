@@ -126,7 +126,7 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
       | None -> `Null
       | Some { Keeper_gate_types.snapshot; _ } -> snapshot ()
     in
-    let turn = fst (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest saved) in
+    let view = Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest saved in
     let call =
       `Assoc
         ([ "tool", `String request.operation
@@ -140,7 +140,7 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
          @ Option.to_list
              (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
-    masked turn, masked call, Hitl_summary_request.results_told ~reads_results saved)
+    masked view.shown, masked call, view.tells_results)
 ;;
 
 let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =

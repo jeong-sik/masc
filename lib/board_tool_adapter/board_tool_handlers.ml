@@ -18,26 +18,6 @@ let agent_id_arg ~field args =
   else Board.Agent_id.of_string raw
 ;;
 
-let same_agent_id left right =
-  String.equal (Board.Agent_id.to_string left) (Board.Agent_id.to_string right)
-;;
-
-(* Only the author closes and reopens a post. No setting names another agent
-   for it: a Keeper given that job by name loses it, or keeps it, by being
-   renamed, moved or deleted (RFC the-server-names-no-keeper-for-its-own-work). *)
-let post_close_authorization ~reader ~action ~post_id ~actor =
-  fun (post : Board.post) ->
-    if not (Board_access.can_read ~reader post) then Error (Board.Post_not_found post_id)
-    else if same_agent_id post.author actor then Ok ()
-    else
-      Error
-        (Board.Unauthorized
-           (Printf.sprintf
-              "agent %s cannot %s post %s owned by %s: not its author"
-              (Board.Agent_id.to_string actor) action post_id
-              (Board.Agent_id.to_string post.author)))
-;;
-
 let resolve_board_post_kind (raw_kind : string option)
   : (Board.post_kind, string) Stdlib.result
   =
@@ -435,8 +415,7 @@ let post_state_change_error ~failure_prefix ~tool_name ~start_time = function
          (Board_tool_format.board_error_to_string error))
 ;;
 
-(** Close a post (task-1758/#39356). Only the author closes it, through
-    this agent-facing tool, the one close path. The storage boundary
+(** Close a post (task-1758/#39356). Only the author closes it. The storage boundary
     requires a non-empty [summary]. Without [successor_id] no post continues the thread. *)
 let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
   let post_id = String.trim (get_string args "post_id" "") in
@@ -451,7 +430,7 @@ let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
     match agent_id_arg ~field:"closed_by" args with
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok closed_by ->
-    let authorize = post_close_authorization ~reader ~action:"close" ~post_id ~actor:closed_by in
+    let authorize = Board_access.authorize_closure ~reader ~action:`Close ~actor:closed_by in
     (* A non-author learns the refusal before the successor and summary
        checks, as before the in-lock check; set_closed checks again under
        the lock. *)
@@ -488,8 +467,7 @@ let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
          post_state_change_error ~failure_prefix:"Close" ~tool_name ~start_time error))
 ;;
 
-(** Reopen a closed post (task-1758/#39356). Only the author reopens it,
-    through this tool, the one reopen path. Idempotent on an already-open post, same as {!Board_votes.reopen}. *)
+(** Reopen a closed post (task-1758/#39356). Idempotent on an already-open post. *)
 let handle_reopen ~reader ~tool_name ~start_time args : Tool_result.result =
   let post_id = String.trim (get_string args "post_id" "") in
   if String.equal post_id ""
@@ -503,7 +481,7 @@ let handle_reopen ~reader ~tool_name ~start_time args : Tool_result.result =
     match agent_id_arg ~field:"reopened_by" args with
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok reopened_by ->
-    let authorize = post_close_authorization ~reader ~action:"reopen" ~post_id ~actor:reopened_by in
+    let authorize = Board_access.authorize_closure ~reader ~action:`Reopen ~actor:reopened_by in
     match Board_dispatch.reopen ~authorize ~post_id with
     | Ok () ->
       Tool_result.make_ok

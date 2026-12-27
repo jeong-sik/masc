@@ -66,10 +66,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   const practice = writtenPractice(ui.practice, {
     adjust() { if (playing) player.change(playing.make, practice.wish(playing.range)) },
-    start() {
-      if (pending || !entry.commit()) throw new Error('현재 입력을 확인한 뒤 다시 시작하세요.')
-      playback(true, true)
-    }, fail,
+    start() { playback(true, true) }, fail,
   })
   function ended() {
     practice.stopped()
@@ -101,7 +98,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else player.play(make, wish, range?.startTick ?? 0)
   }
   function playback(repeat, restart = false) {
-    if (pending || !entry.commit()) return
+    if (pending || !entry.commit()) {
+      if (restart) throw new Error('현재 입력을 확인한 뒤 다시 시작하세요.')
+      return
+    }
     const toggling = playing && playing.repeat === repeat
     stop()
     if (toggling && !restart) return

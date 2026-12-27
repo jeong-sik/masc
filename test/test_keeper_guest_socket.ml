@@ -623,10 +623,10 @@ let read_interactive_request flow =
     check string "no initial payload" "" initial
   | Error _ -> fail "host sent an invalid frame"
 
-let stdio_call ~net ~clock ~socket ?(on_dispatch = fun () -> Ok ())
+let stdio_call ~net ~clock ~socket ?connection ?(on_dispatch = fun () -> Ok ())
     ?(on_request_write = ignore) ?(on_stderr_chunk = ignore)
     ?(on_stdout_tail = ignore) ?(budget_sec = 5.) use =
-  Guest.with_stdio ~net ~clock ~expected:{Guest.uid=502;gid=20} ~socket
+  Guest.with_stdio ~net ~clock ?connection ~expected:{Guest.uid=502;gid=20} ~socket
     ~connect_budget_sec:1. ~budget_sec ~frame:(interactive_frame ())
     ~on_dispatch ~on_request_write ~on_stderr_chunk ~on_stdout_tail use
 
@@ -712,19 +712,44 @@ let test_stdio_duplex_drains_after_send_shutdown () =
   check string "unread binary tail" "unread\000tail" (Buffer.contents tail);
   check string "separate stderr" "stderr\255" (Buffer.contents stderr)
 
-let test_stdio_missing_exit_is_incomplete () =
+let test_stdio_missing_exit_is_incomplete connection () =
   with_temp_dir @@ fun dir -> with_eio @@ fun ~net ~clock ->
+  within ~clock 10. @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let socket = Filename.concat dir "incomplete.sock" in
-  let (_ : unit Eio.Promise.t) = fake_agent ~sw ~net socket (fun peer ->
-    Eio.Flow.copy_string (good_hello ()) peer;
-    read_interactive_request peer;
+  let connections = ref 0 and input_ended = ref false in
+  let served = fake_agent ~sw ~net socket (fun peer ->
+    incr connections;
+    let block_length () =
+      String.get_uint16_be (stdio_read peer Relay.vsock_input_header_bytes) 0 in
+    (match connection with
+     | Guest.Published_socket ->
+       Eio.Flow.copy_string (good_hello ()) peer;
+       read_interactive_request peer
+     | Guest.Firecracker_vsock ->
+       read_vsock_connect peer;
+       Eio.Flow.copy_string ("OK 1073741824\n" ^ good_hello ()) peer;
+       check string "framed input" "V" (stdio_read peer 1);
+       let expected = interactive_frame () and received = Buffer.create 256 in
+       while Buffer.length received < String.length expected do
+         let length = block_length () in
+         if length = 0 then fail "stdin ended inside the request frame";
+         Buffer.add_string received (stdio_read peer length)
+       done;
+       check string "interactive frame" expected (Buffer.contents received));
     Eio.Flow.copy_string (Relay.encode (Relay.Stdout "ready")) peer;
-    match Eio.Flow.single_read peer (Cstruct.create 1) with
-    | _ -> fail "input should be closed"
-    | exception End_of_file -> ()) in
-  let result = stdio_call ~net ~clock ~socket (fun ~input ~output:_ ->
+    (match connection with
+     | Guest.Published_socket ->
+       (match Eio.Flow.single_read peer (Cstruct.create 1) with
+        | _ -> fail "input should be closed"
+        | exception End_of_file -> ())
+     | Guest.Firecracker_vsock -> check int "stdin end marker" 0 (block_length ()));
+    input_ended := true) in
+  let result = stdio_call ~net ~clock ~socket ~connection (fun ~input ~output:_ ->
     check string "response before disconnect" "ready" (stdio_read input 5)) in
+  Eio.Promise.await served;
+  check bool "stdin cancellation reached the peer" true !input_ended;
+  check int "disconnect after request cannot replay" 1 !connections;
   check bool "missing Exit remains incomplete" true
     (result = Error (Guest.Transport_failed Guest.Ended_before_exit))
 
@@ -858,7 +883,10 @@ let () =
       , [ test_case "actual hello precedes every request" `Quick test_stdio_checks_actual_hello_before_request
         ; test_case "owner decline sends nothing" `Quick test_stdio_decline_sends_no_request
         ; test_case "duplex closes send and drains exact output" `Quick test_stdio_duplex_drains_after_send_shutdown
-        ; test_case "missing Exit remains incomplete" `Quick test_stdio_missing_exit_is_incomplete
+        ; test_case "missing Exit remains incomplete" `Quick
+            (test_stdio_missing_exit_is_incomplete Guest.Published_socket)
+        ; test_case "Firecracker disconnect after stdin cancellation cannot replay" `Quick
+            (test_stdio_missing_exit_is_incomplete Guest.Firecracker_vsock)
         ; test_case "user Eio.Io remains primary" `Quick test_stdio_user_io_exception_stays_primary
         ; test_case "cancellation releases backpressured decoder" `Quick test_stdio_cancellation_releases_blocked_decoder
         ; test_case "post-write budget closes without replay" `Quick test_stdio_budget_after_write_closes_connection ] )

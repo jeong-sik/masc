@@ -115,9 +115,9 @@ let skip_hello upstream =
   let header = read_exact upstream 5 in
   ignore (read_exact upstream (Int32.to_int (String.get_int32_be header 1)) : string)
 
-(* When the host closes, the agent's end closes too: that is how the agent
-   learns the host left. *)
-let relay ~net ~agent_socket ~answers client =
+(* Firecracker maps host EOF to both shutdown flags on the guest connection.
+   A request that depended on a send-only shutdown could lose its reply. *)
+let relay ~net ~agent_socket ~on_host_eof ~answers client =
   Eio.Switch.run
   @@ fun connection ->
   let upstream = Eio.Net.connect ~sw:connection net (`Unix agent_socket) in
@@ -126,7 +126,7 @@ let relay ~net ~agent_socket ~answers client =
   Eio.Fiber.both
     (fun () ->
       quietly (fun () -> Eio.Flow.copy client upstream);
-      quietly (fun () -> Eio.Flow.shutdown upstream `Send))
+      quietly (fun () -> Eio.Flow.shutdown upstream on_host_eof))
     (fun () -> answers upstream client)
 
 let relay_answers upstream client =
@@ -135,19 +135,20 @@ let relay_answers upstream client =
 
 let drop_answers upstream _client = drain upstream
 
-let rec serve ~net ~agent_socket mode index client =
+let rec serve ~net ~agent_socket ~on_host_eof mode index client =
+  let forward answers = relay ~net ~agent_socket ~on_host_eof ~answers client in
   match mode with
-  | Relay_all -> relay ~net ~agent_socket ~answers:relay_answers client
-  | Drop_answers -> relay ~net ~agent_socket ~answers:drop_answers client
+  | Relay_all -> forward relay_answers
+  | Drop_answers -> forward drop_answers
   | Close_after_request ->
     send_forged_hello client;
     quietly (fun () -> ignore (read_exact client 1 : string))
   | Late_hello { answered_first; silent_connections } ->
     if answered_first <= index && index < answered_first + silent_connections
     then drain client
-    else relay ~net ~agent_socket ~answers:relay_answers client
+    else forward relay_answers
   | After_the_probe mode ->
-    serve ~net ~agent_socket (if index = 0 then Relay_all else mode) index client
+    serve ~net ~agent_socket ~on_host_eof (if index = 0 then Relay_all else mode) index client
 
 (* Each connection is closed when its handler returns. *)
 let proxy ~sw ~net ~connection ~agent_socket ~mode socket =
@@ -158,13 +159,16 @@ let proxy ~sw ~net ~connection ~agent_socket ~mode socket =
       Eio.Net.accept_fork ~sw listening ~on_error:ignore (fun client _ ->
         let index = !accepted in
         incr accepted;
-        (match connection with
-         | Keeper_guest_socket.Published_socket -> ()
-         | Keeper_guest_socket.Firecracker_vsock ->
-           let request = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
-           check string "vsock request" request (read_exact client (String.length request));
-           Eio.Flow.copy_string "OK 1073741824\n" client);
-        serve ~net ~agent_socket mode index client);
+        let on_host_eof =
+          match connection with
+          | Keeper_guest_socket.Published_socket -> `Send
+          | Keeper_guest_socket.Firecracker_vsock ->
+            let request = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
+            check string "vsock request" request (read_exact client (String.length request));
+            Eio.Flow.copy_string "OK 1073741824\n" client;
+            `All
+        in
+        serve ~net ~agent_socket ~on_host_eof mode index client);
       loop ()
     in
     loop ());
@@ -288,6 +292,55 @@ let test_a_probe_reads_the_shim_through_the_agent () =
     check int "the shim's major" Exec_ssh_protocol.protocol_version
       (Exec_ssh_protocol.int_of_major major)
   | Error detail -> fail detail
+
+(* A live interactive shim cancels its payload when the relay closes stdin.
+   Wait for an actual round trip first, then have the payload report terminal
+   output only after cancellation. The socket must remain open for it. *)
+let test_firecracker_closes_stdin_and_reads_the_shim_exit () =
+  need_effect_box ();
+  with_proxy ~connection:Keeper_guest_socket.Firecracker_vsock
+  @@ fun session ->
+  let script = {|import os, signal, sys
+def finish(*_):
+    os.write(1, b"tail\x00")
+    os.write(2, b"finished\n")
+    os._exit(7)
+signal.signal(signal.SIGTERM, finish)
+data = sys.stdin.buffer.read(int(sys.argv[1]))
+sys.stdout.buffer.write(data)
+sys.stdout.buffer.flush()
+while True:
+    signal.pause()
+|} in
+  let bytes = String.init (Relay.vsock_input_max_bytes + 1) (fun i -> Char.chr (i mod 256)) in
+  let final = "\255\000\n" in
+  let size = String.length bytes + String.length final in
+  let argv = [ "python3"; "-c"; script; string_of_int size ] in
+  let prepared =
+    match Remote.Stdio_request.prepare ~timeout_sec session.endpoint ~argv ~env:[||] ~cwd:None with
+    | Ok prepared -> prepared
+    | Error _ -> fail "could not prepare Firecracker stdio"
+  in
+  let tail = Buffer.create 16 and stderr = Buffer.create 16 in
+  let result =
+    Keeper_sandbox_remote_stdio.with_stdio prepared
+      ~on_dispatch:(fun () -> Ok ()) ~on_receipt:ignore
+      ~on_stderr_chunk:(Buffer.add_string stderr) ~on_stdout_tail:(Buffer.add_string tail)
+      (fun ~input ~output ->
+        Eio.Flow.write output [ Cstruct.empty; Cstruct.of_string bytes; Cstruct.of_string final ];
+        read_exact input size)
+  in
+  match result with
+  | Error _ -> fail "Firecracker stdio did not complete"
+  | Ok (echo, completion) ->
+    check bool "all bytes crossed the block boundary" true (String.equal (bytes ^ final) echo);
+    check string "stdout after cancellation" "tail\000" (Buffer.contents tail);
+    check string "stderr after cancellation" "finished\n" (Buffer.contents stderr);
+    (match completion.dispatch with
+     | Remote.Payload_finished { status = Unix.WEXITED 7; _ } -> ()
+     | Remote.Payload_finished _ | Remote.Dispatch_failed _ ->
+       fail "the cancellation handler's exit was lost");
+    check int "one probe and one request" 2 (session.connections ())
 
 (* The shim stops the payload at the request's own budget. *)
 let test_the_payload_budget_is_the_shims () =
@@ -554,6 +607,8 @@ let () =
             (test_a_request_runs_through_the_agent Keeper_guest_socket.Published_socket)
         ; test_case "a Firecracker request reaches the shim over vsock" `Quick
             (test_a_request_runs_through_the_agent Keeper_guest_socket.Firecracker_vsock)
+        ; test_case "Firecracker cancellation preserves final output and exit" `Quick
+            test_firecracker_closes_stdin_and_reads_the_shim_exit
         ; test_case "a probe reads the shim through the agent" `Quick
             test_a_probe_reads_the_shim_through_the_agent
         ; test_case "the payload budget is the shim's" `Quick

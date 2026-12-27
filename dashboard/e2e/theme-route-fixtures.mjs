@@ -1,5 +1,6 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
+import { readJournal, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
@@ -30,15 +31,20 @@ const documentRow = {
 // saved installation for each one, including the second one it opens.
 function installations() {
   const rack = browserScheduleRack()
-  const declarations = rack.instances.map(instance => ({
+  const studio = workshopRack()
+  const workers = [...rack.instances, studio.worker]
+  const declarations = workers.map(instance => ({
     ...rack.configuration.declarations[0],
     id: instance.instance_id, instance_id: instance.instance_id, run_id: instance.run_id,
+    title: instance.title, ui_category: instance.package.ui_category,
+    ...(instance === studio.worker && { applied_revision: 'sample' }),
     source_path: 'preview/' + instance.instance_id + '.toml',
     application: { kind: 'applied', instance_id: instance.instance_id },
     package: instance.package, binding: instance.binding, visibility: instance.visibility,
   }))
-  const instances = rack.instances.map(worker => ({ ...worker, stopping: false }))
-  return { ...rack, instances, configuration: { ...rack.configuration, declarations } }
+  const instances = workers.map(worker => ({ ...worker, stopping: false }))
+  return { ...rack, instances, rows: [...rack.rows, ...studio.rows], coverage: [...rack.coverage, ...studio.coverage],
+    configuration: { ...rack.configuration, declarations } }
 }
 
 export function routeQuery(request) {
@@ -120,6 +126,9 @@ export function routeQuery(request) {
 }
 
 export function routeResponse(url, init, instance) {
+  if (init.method === 'POST' && url.pathname === '/api/v1/lane-addons/operator' && init.body) {
+    return readJournal(JSON.parse(init.body))
+  }
   if (init.method === 'POST' && url.pathname === '/api/v1/lane-addons/subscriptions' &&
       init.body && JSON.parse(init.body).operation === 'inspect') {
     return Response.json({ source_path: '/preview/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
@@ -152,7 +161,7 @@ export function routeResponse(url, init, instance) {
       if (!row) return null
       return Response.json({
         file_name: row.id + '.toml', source_path: row.source_path, installation_id: row.id,
-        source_text: 'id = "' + row.id + '"\npackage = "browser-ego"\n',
+        source_text: 'id = "' + row.id + '"\npackage = "' + (row.package.service === 'browser' ? 'browser-ego' : 'lab') + '"\n',
         source_revision: row.source_revision, desired_revision: row.desired_revision,
         validation: { valid: true, messages: [] }, enabled: row.enabled,
         run_id: row.run_id, binding: row.binding, webhook_ports: [],

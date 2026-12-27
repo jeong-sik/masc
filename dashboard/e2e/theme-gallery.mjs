@@ -12,6 +12,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
+import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
@@ -190,7 +191,9 @@ async function scenario(origin, mobile) {
     }
 
     await checkExtension(page, choose, PICTURE_THEMES)
-    if (!mobile) await checkLanesPicture(page, choose)
+    // On the phone, finish editing before the schedule success toast appears.
+    if (mobile) await checkWorkshop({ page, size, capture })
+    else await checkLanesPicture(page, choose)
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await page.reload()
@@ -234,6 +237,7 @@ async function scenario(origin, mobile) {
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
+      await checkWorkshop({ page, size, capture })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
     await checkCustomPalettes(page, choose, size, capture)

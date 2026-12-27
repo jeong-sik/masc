@@ -18,9 +18,9 @@ const messages = {
   unavailable: '저장된 페이지를 열 수 없습니다. Add-on 연결과 관리자 권한을 확인하세요.',
 }
 
-interface Selection { run: string; revision: string; worker: string }
+interface Selection { run: string; revision: string; worker: string; views?: number }
 type Result = { document: string } | keyof typeof messages
-const Open = createContext<((run: string, revision: string) => void) | null>(null)
+const Open = createContext<((run: string, revision: string, views?: number) => void) | null>(null)
 
 export function WorkshopDeliverySteps({ delivery, failed, closed }: { delivery: WorkshopDelivery; failed: boolean; closed: boolean }) {
   const { page, gate, review, upload } = delivery
@@ -44,12 +44,17 @@ export function WorkshopDeliverySteps({ delivery, failed, closed }: { delivery: 
 export function WorkshopLinks({ progress, run }: { progress: Progress; run: string | null }) {
   const open = useContext(Open)
   const { preview, delivery, href } = progress
-  const read = run && preview && open ? () => open(run, preview) : null
-  if (!read && !delivery?.job && !href) return null
+  const read = run && preview && open ? () => open(run, preview, progress.views) : null
+  if (!read && !delivery?.job && !delivery?.serviceRun && !href) return null
   return html`<div className="lw-links">
-    ${read && html`<button type="button" className="btn-primary" aria-haspopup="dialog" onClick=${read}>전체 페이지 미리보기</button>`}
+    ${read && html`<button type="button" className="btn-primary" aria-haspopup="dialog" onClick=${read}>
+      전체 페이지 미리보기${progress.views && progress.views > 1 && html`<span className="lw-view-count">그림 ${progress.views}개</span>`}
+    </button>`}
     ${href && html`<a className="lw-link" href=${href} target="_blank" rel="noopener noreferrer">
       공개 페이지 열기 · ${new URL(href).hostname} ↗
+    </a>`}
+    ${delivery?.serviceRun && html`<a className="lw-link" href=${delivery.serviceRun} target="_blank" rel="noopener noreferrer">
+      서버 실행 기록 ↗
     </a>`}
     ${delivery?.job && html`<a className="lw-link" href=${delivery.job} target="_blank" rel="noopener noreferrer">
       서버 작업 기록 · ${new URL(delivery.job).hostname} ↗
@@ -95,11 +100,11 @@ function PageFrame({ page, epoch, phone, failed }: {
       ref=${frame} referrerPolicy="no-referrer" data-phone=${phone}></iframe>`
 }
 
-async function readPreview(target: QuestionTarget, { run, revision }: Selection, signal: AbortSignal): Promise<Result> {
+async function readPreview(target: QuestionTarget, { run, revision, views }: Selection, index: number, signal: AbortSignal): Promise<Result> {
   const { instance, epoch } = target
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
   const response = await callOperator(epoch, signal, address, { mode: 'invoke', arguments: {
-    tool: 'workshop_preview_v1', arguments: { operation: 'read', run, expected_revision: revision },
+    tool: 'workshop_preview_v1', arguments: { operation: 'read', run, expected_revision: revision, ...(views !== undefined && { view: index }) },
   } })
   if (!response || !isRecord(response.result)) return 'unavailable'
   const r = response.result
@@ -108,6 +113,7 @@ async function readPreview(target: QuestionTarget, { run, revision }: Selection,
     if (r.code === 'preview_too_large') return 'large'
   }
   if (response.status !== 'confirmed') return 'unavailable'
+  if (views === undefined ? r.view !== undefined || r.view_count !== undefined : r.view !== index || r.view_count !== views) return 'invalid'
   if (r.schema !== previewSchema || r.run !== run || r.revision !== revision || r.encoding !== 'base64'
     || typeof r.data !== 'string' || !r.data || typeof r.sha256 !== 'string' || !crypto.subtle) return 'invalid'
   if (r.data.length > MAX_PREVIEW_BASE64) return 'large'
@@ -128,20 +134,31 @@ function PageDialog({ target, selection, close }: { target: QuestionTarget; sele
   const dialog = useRef<HTMLDialogElement>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [phone, setPhone] = useState(false)
+  const [index, setIndex] = useState(0)
   useLayoutEffect(() => {
     const box = dialog.current!
     box.showModal()
+    return () => box.close()
+  }, [])
+  useLayoutEffect(() => {
+    setResult(null)
     const controller = new AbortController()
     const finish = (value: Result) => {
       if (!controller.signal.aborted && currentAdmin(target.epoch)) setResult(value)
     }
-    void readPreview(target, selection, controller.signal).then(finish, () => finish('unavailable'))
-    return () => { controller.abort(); box.close() }
-  }, [selection])
+    void readPreview(target, selection, index, controller.signal).then(finish, () => finish('unavailable'))
+    return () => controller.abort()
+  }, [selection, index])
   return html`
     <dialog className="lw-preview" aria-label="페이지 미리보기" ref=${dialog} onCancel=${close}>
       <div className="lw-preview-head">
         <b>전체 페이지 미리보기</b>
+        ${selection.views && selection.views > 1 && html`
+          <nav className="lw-plates" aria-label="그림 이동">
+            <button type="button" className="btn-ghost" onClick=${() => setIndex(index - 1)} disabled=${index === 0}>이전 그림</button>
+            <span aria-live="polite">${index + 1} / ${selection.views}</span>
+            <button type="button" className="btn-ghost" onClick=${() => setIndex(index + 1)} disabled=${index + 1 === selection.views}>다음 그림</button>
+          </nav>`}
         ${result && typeof result !== 'string' && html`
           <button type="button" className="btn-ghost lw-phone" aria-pressed=${phone}
             onClick=${() => setPhone(!phone)}>모바일 크기</button>`}
@@ -165,9 +182,9 @@ export function WorkshopPreviews({ target, runs, current, progress, children }: 
   const [selection, select] = useState<Selection | null>(null)
   const { epoch, instance } = target
   const admin = sessionEpoch.value === epoch && canManageWorkspaceContent(authSession.value) && currentAdmin(epoch) && isServingWorker(instance)
-  const open = admin ? (run: string, revision: string) => select({ run, revision, worker: instance.run_id }) : null
+  const open = admin ? (run: string, revision: string, views?: number) => select({ run, revision, views, worker: instance.run_id }) : null
   const visible = selection?.run === current ? progress : runs.find(r => r.id === selection?.run)?.progress
-  const valid = admin && selection && selection.worker === instance.run_id && selection.revision === visible?.preview
+  const valid = admin && selection && selection.worker === instance.run_id && selection.revision === visible?.preview && selection.views === visible.views
   useLayoutEffect(() => { if (selection && !valid) select(null) }, [selection, valid])
   return html`<${Open.Provider} value=${open}>
     ${children}

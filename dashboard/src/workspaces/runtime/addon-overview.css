@@ -309,6 +309,16 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
 .la-more .la-fold > summary small { color: var(--fg-3); }
 .la-schedule > details.wka-card { padding: var(--sp-1) var(--sp-2); box-shadow: none; }
 .la-schedule > details[open] { padding: var(--sp-3); }
+.la-detail > .lw-shell ~ .la-fold,
+.la-detail > .lw-shell ~ .la-schedule > details.wka-card {
+  border: 0;
+  border-top: 1px solid var(--line-1);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+.la-detail > .lw-shell ~ .la-fold > summary { padding-inline: var(--sp-2); }
 .la-detail .lw-name { font-size: var(--fs-18,18px); letter-spacing: -.02em; }
 @container lane-details (max-width: 460px) {
   .la-body, .la-fold > summary { padding: var(--sp-3); }

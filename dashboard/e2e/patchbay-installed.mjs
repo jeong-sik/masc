@@ -31,6 +31,366 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+// Run only on the second phase of each isolated installation. The production
+// client writes through its own controls to the installed loopback server.
+async function readAgain() {
+  const begin = step => {
+    stage = 'knowledge-' + step
+    check = stage
+    writeFileSync(output + '/knowledge-progress.json', JSON.stringify({
+      stage, checks: receipt.checks.filter(x => x.startsWith('knowledge-')),
+      results: receipt.continuedWrites ?? [], counts: requests,
+    }))
+  }
+  const requests = { edits: 0, closes: 0, reopens: 0, posts: 0, comments: 0, votes: 0, errors: 0, rateLimited: 0 }
+  page.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
+  page.on('pageerror', () => { requests.errors++ })
+  page.on('request', req => {
+    if (req.method() !== 'POST' || req.url() !== origin + '/graphql') return
+    switch (req.postDataJSON().operationName) {
+      case 'BoardPostComposerCreateMutation': requests.posts++; break
+      case 'BoardCommentWriteMutation': requests.comments++; break
+      case 'BoardVotesCastMutation': requests.votes++; break
+      case 'BoardPostClosureCloseMutation': requests.closes++; break
+      case 'BoardPostClosureReopenMutation': requests.reopens++; break
+      case 'BoardPostEditMutation': requests.edits++; break
+    }
+  })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const post = page.getByLabel('게시글 상세', { exact: true })
+  const comments = post.getByLabel('댓글 스레드', { exact: true })
+  const first = '동쪽 창고 점검'
+  const second = '서쪽 창고 점검'
+  const note = '입구부터 진열대를 셌습니다.'
+  const body = title => title + '을 시작합니다.'
+  const open = async title => {
+    await list.getByText(title, { exact: true }).click()
+    await post.getByText(body(title), { exact: true }).waitFor()
+  }
+  const write = async title => {
+    await list.getByRole('button', { name: /새 글/ }).click()
+    await list.getByPlaceholder('제목', { exact: true }).fill(title)
+    await list.getByPlaceholder(/Markdown 본문/).fill(body(title))
+    await button(list, '게시').click()
+    await open(title)
+  }
+  begin('board-first')
+  await page.goto(origin + '/dashboard/#/knowledge/board', { waitUntil: 'domcontentloaded' })
+  const readId = () => post.locator('.kn-board-reference code').getAttribute('title')
+  await write(first)
+  const firstId = await readId()
+  assert.ok(firstId)
+  await post.getByRole('textbox').fill(note)
+  await button(post, '댓글 등록').click()
+  await comments.getByText(note, { exact: true }).waitFor()
+  begin('board-second')
+  await write(second)
+  const secondId = await readId()
+  assert.ok(secondId && secondId !== firstId)
+  assert.equal(await post.getByText(note, { exact: true }).count(), 0)
+  begin('board-back')
+  await open(first)
+  await comments.getByText(note, { exact: true }).waitFor()
+  assert.equal(await post.getByRole('button', { name: /^(추천 \d+|비추천)$/ }).count(), 0)
+  await capture('board-return')
+  receipt.checks.push('knowledge-board-comment-returned')
+  const outcome = async (operation, field, trigger, wanted) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(res => res.url() === origin + '/graphql'
+        && res.request().method() === 'POST' && res.request().postDataJSON().operationName === operation),
+      trigger(),
+    ])
+    begin('board-receipt-' + operation + '-' + wanted)
+    assert.equal(response.status(), 200)
+    const result = await response.json()
+    check = 'board-receipt-' + operation + '-answer'
+    assert.deepEqual(result.errors ?? [], [])
+    assert.equal(result.data[field].__typename, wanted)
+  }
+  begin('board-close-invalid')
+  await button(post, '글 닫기').click()
+  const closeForm = post.locator('form[aria-label="글 닫기"]')
+  const summary = closeForm.locator('textarea')
+  const successor = closeForm.locator('input[type=text]')
+  const reason = '동쪽 점검을 마쳤습니다. 다음 글에서 서쪽 기록을 확인하세요.'
+  const close = () => button(post, '닫기 확인').click()
+  await summary.fill('   ')
+  assert.equal(await button(post, '닫기 확인').isDisabled(), true)
+  assert.equal(requests.closes, 0)
+  await summary.fill(reason)
+  await successor.fill(firstId)
+  await outcome('BoardPostClosureCloseMutation', 'closeBoardPost', close, 'BoardWriteFailed')
+  begin('board-self-alert')
+  await closeForm.getByRole('alert').waitFor()
+  begin('board-self-retained')
+  assert.equal(await summary.inputValue(), reason)
+  assert.equal(await successor.inputValue(), firstId)
+  begin('board-self-comments')
+  await button(post, '댓글 등록').waitFor()
+  await capture('board-refusal')
+  receipt.checks.push('knowledge-board-self-link-refused-kept-draft')
+  begin('board-close')
+  await successor.fill(secondId)
+  await outcome('BoardPostClosureCloseMutation', 'closeBoardPost', close, 'BoardEntryWritten')
+  const checkClosed = async () => {
+    check = stage + '-summary'
+    await post.getByText(reason, { exact: true }).waitFor()
+    await button(post, '글 다시 열기').waitFor()
+    await comments.getByText(note, { exact: true }).waitFor()
+    check = stage + '-next'
+    await button(post, second).waitFor()
+    assert.equal(await button(post, '댓글 등록').count(), 0)
+    assert.equal(await button(post, '답글').count(), 0)
+    assert.equal(await readId(), firstId)
+    check = stage + '-feed'
+    await list.getByText(second, { exact: true }).waitFor()
+    await list.getByText(first, { exact: true }).waitFor({ state: 'detached' })
+  }
+  await checkClosed()
+  receipt.checks.push('knowledge-board-closed-no-new-comment')
+  begin('board-follow')
+  await button(post, second).click()
+  await post.getByText(body(second), { exact: true }).waitFor()
+  assert.equal(await readId(), secondId)
+  begin('board-predecessor')
+  await post.getByRole('button', { name: '이전 체인 펼치기' }).click()
+  await post.getByRole('button').filter({ has: page.getByText(first, { exact: true }) }).click()
+  check = 'board-back-from-successor'
+  await checkClosed()
+  receipt.checks.push('knowledge-board-follows-both-directions')
+  begin('board-closed-reload')
+  await page.goto(origin + '/dashboard/#/knowledge/board/' + encodeURIComponent(firstId), { waitUntil: 'domcontentloaded' })
+  await post.getByText(reason, { exact: true }).waitFor()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await checkClosed()
+  await capture('board-closed')
+  receipt.checks.push('knowledge-board-closed-after-reload')
+  begin('board-reopen')
+  await button(post, '글 다시 열기').click()
+  await post.locator('form[aria-label="글 다시 열기"]').getByRole('button', { name: '취소' }).click()
+  assert.equal(requests.reopens, 0)
+  await button(post, '글 다시 열기').click()
+  await outcome('BoardPostClosureReopenMutation', 'reopenBoardPost', () => button(post, '다시 열기 확인').click(), 'BoardEntryWritten')
+  await button(post, '댓글 등록').waitFor()
+  await list.getByText(first, { exact: true }).waitFor()
+  assert.equal(await post.getByText(reason, { exact: true }).count(), 0)
+  assert.equal(await button(post, second).count(), 0)
+  const followup = '다시 연 뒤에 확인한 내용입니다.'
+  await post.getByRole('textbox').fill(followup)
+  await button(post, '댓글 등록').click()
+  await comments.getByText(followup, { exact: true }).waitFor()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await comments.getByText(followup, { exact: true }).waitFor()
+  await comments.getByText(note, { exact: true }).waitFor()
+  await button(post, '글 닫기').waitFor()
+  await capture('board-reopened')
+  receipt.checks.push('knowledge-board-reopened-both-comments-after-reload')
+  begin('board-tab-race')
+  const peer = await context.newPage()
+  const peerPanel = peer.getByLabel('게시글 상세', { exact: true })
+  await peer.goto(page.url(), { waitUntil: 'domcontentloaded' })
+  await button(peerPanel, '글 닫기').waitFor()
+  await button(post, '글 닫기').click()
+  const previous = '이 결론은 다른 창에서 이미 재검토했습니다.'
+  await summary.fill(previous)
+  // Only delay an actual request. Both writes and every response come
+  // from the installed server. The peer can finish while this tab waits.
+  const held = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const intercept = async route => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postDataJSON().operationName !== 'BoardPostClosureCloseMutation') {
+      await route.fallback()
+      return
+    }
+    held.resolve()
+    await resume.promise
+    await route.continue()
+  }
+  await page.route(origin + '/graphql', intercept)
+  const late = outcome('BoardPostClosureCloseMutation', 'closeBoardPost', close, 'BoardWriteFailed')
+  try {
+    await Promise.race([held.promise, late.then(() => { throw Error('request was not held') })])
+    begin('board-peer-close')
+    await button(peerPanel, '글 닫기').click()
+    await peerPanel.locator('form[aria-label="글 닫기"] textarea').fill('검토 중입니다.')
+    await button(peerPanel, '닫기 확인').click()
+    await button(peerPanel, '글 다시 열기').waitFor()
+    begin('board-peer-reopen')
+    await button(peerPanel, '글 다시 열기').click()
+    await button(peerPanel, '다시 열기 확인').click()
+    await button(peerPanel, '글 닫기').waitFor()
+  } finally {
+    resume.resolve()
+    await late
+    await page.unroute(origin + '/graphql', intercept)
+    await peer.close()
+  }
+  begin('board-peer-reviewed')
+  await closeForm.getByRole('alert').waitFor()
+  await button(post, '현재 글을 확인했습니다').waitFor()
+  assert.equal(await summary.inputValue(), previous)
+  assert.equal(await button(post, '닫기 확인').isDisabled(), true)
+  await button(post, '댓글 등록').waitFor()
+  await capture('board-older-tab')
+  await button(closeForm, '취소').click()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await button(post, '글 닫기').waitFor()
+  await comments.getByText(followup, { exact: true }).waitFor()
+  receipt.checks.push('knowledge-board-reopened-during-write-stays-open')
+  begin('board-edit-tabs')
+  const author = await context.newPage()
+  const other = author.getByLabel('게시글 상세', { exact: true })
+  await author.goto(page.url(), {waitUntil:'domcontentloaded'})
+  const formOf = panel => panel.locator('form[aria-label="글 수정"]')
+  const editTitle = panel => formOf(panel).locator('input[type=text]')
+  const editBody = panel => formOf(panel).locator('textarea')
+  const changedTitle = '동쪽 점검 결과'
+  const competing = '다른 탭의 본문입니다.'
+  const paragraph = '진열대 두 곳의 수량을 다시 확인했습니다.'
+  await button(other, '글 수정').click()
+  await button(post, '글 수정').click()
+  assert.equal(await editTitle(post).inputValue(), first)
+  assert.equal(await editBody(post).inputValue(), body(first))
+  assert.equal(await button(post, '수정 저장').isDisabled(), true)
+  await editBody(post).fill('   ')
+  assert.equal(await button(post, '수정 저장').isDisabled(), true)
+  await editBody(post).fill(paragraph)
+  await editTitle(other).fill(changedTitle)
+  await editBody(other).fill(competing)
+  const hasEdit = Promise.withResolvers()
+  const sendEdit = Promise.withResolvers()
+  const holdEdit = async route => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postDataJSON().operationName !== 'BoardPostEditMutation') return route.fallback()
+    hasEdit.resolve()
+    await sendEdit.promise
+    await route.continue()
+  }
+  await page.route(origin + '/graphql', holdEdit)
+  const saveMine = () => button(post, '수정 저장').click()
+  const olderEdit = outcome('BoardPostEditMutation', 'editBoardPost', saveMine, 'BoardWriteFailed')
+  try {
+    await Promise.race([hasEdit.promise, olderEdit.then(() => { throw Error('edit was not held') })])
+    begin('board-edit-peer')
+    await button(other, '수정 저장').click()
+    await button(other, '글 수정').waitFor()
+    await other.getByText(competing, { exact: true }).waitFor()
+  } finally {
+    sendEdit.resolve()
+    await olderEdit
+    await page.unroute(origin + '/graphql', holdEdit)
+    await author.close()
+  }
+  begin('board-edit-conflict')
+  const edited = formOf(post)
+  await edited.getByRole('alert').waitFor()
+  await button(edited, '내 본문 유지').waitFor()
+  const reconcile = button(edited, '비교한 내용 반영')
+  assert.equal(await editBody(post).inputValue(), paragraph)
+  assert.equal(await reconcile.isDisabled(), true)
+  assert.equal(await button(edited, '수정 저장').isDisabled(), true)
+  await capture('board-conflict')
+  await button(edited, '내 본문 유지').click()
+  await reconcile.click()
+  assert.equal(await editBody(post).inputValue(), paragraph)
+  assert.equal(await editTitle(post).inputValue(), changedTitle)
+  receipt.checks.push('knowledge-board-title-from-peer-and-body-from-editor')
+  begin('board-edit-commit')
+  await outcome('BoardPostEditMutation', 'editBoardPost', saveMine, 'BoardPostEdited')
+  await button(post, '글 수정').waitFor()
+  await post.getByText(paragraph, { exact: true }).waitFor()
+  await page.reload({waitUntil:'domcontentloaded'})
+  await post.getByRole('heading', { name: changedTitle, exact:true }).waitFor()
+  await list.getByText(changedTitle, {exact:true}).waitFor()
+  await post.getByText(paragraph, {exact:true}).waitFor()
+  await comments.getByText(note, {exact:true}).waitFor()
+  await comments.getByText(followup, {exact:true}).waitFor()
+  assert.equal(await readId(), firstId)
+  await capture('board-edited')
+  receipt.checks.push('knowledge-board-edit-reload-same-id-and-both-comments')
+  begin('board-lost-response')
+  const recovered = await context.newPage()
+  const panel = recovered.getByLabel('게시글 상세', { exact: true })
+  const finalReason = '확인 후 보류합니다.'
+  await button(post, '글 닫기').click()
+  await summary.fill(finalReason)
+  const persisted = Promise.withResolvers()
+  const discard = Promise.withResolvers()
+  const rereading = Promise.withResolvers()
+  const sendRead = Promise.withResolvers()
+  let blockReads = false
+  const loseResponse = async route => {
+    const req = route.request()
+    const op = req.method() === 'POST' ? req.postDataJSON().operationName : new URL(req.url()).searchParams.get('operationName')
+    if (op === 'BoardPostClosureCloseMutation') {
+      try {
+        const committed = await route.fetch({maxRetries:0})
+        assert.equal(committed.status(), 200)
+        const json = await committed.json()
+        assert.deepEqual(json.errors ?? [], [])
+        assert.equal(json.data.closeBoardPost.__typename, 'BoardEntryWritten')
+        blockReads = true
+        persisted.resolve()
+        await discard.promise
+      } catch (error) {
+        persisted.reject(error)
+      }
+      return route.abort('failed')
+    }
+    if (blockReads && op === 'BoardPostQuery') {
+      rereading.resolve()
+      await sendRead.promise
+    }
+    return route.continue()
+  }
+  await page.route(origin + '/graphql**', loseResponse)
+  try {
+    await close()
+    await Promise.race([persisted.promise, closeForm.getByRole('alert').waitFor().then(() => { throw Error('close failed before commit') })])
+    begin('board-lost-reopen')
+    await recovered.goto(page.url(), {waitUntil:'domcontentloaded'})
+    await panel.getByText(finalReason, {exact:true}).waitFor()
+    await button(panel, '글 다시 열기').click()
+    await button(panel, '다시 열기 확인').click()
+    await button(panel, '글 닫기').waitFor()
+    discard.resolve()
+    begin('board-lost-await-thread')
+    await closeForm.getByRole('alert').waitFor()
+    await Promise.race([rereading.promise, button(closeForm, '현재 글을 확인했습니다').waitFor().then(() => { throw Error('no thread held') })])
+    assert.equal(await button(post, '닫기 확인').isDisabled(), true)
+    assert.equal(await summary.inputValue(), finalReason)
+    await closeForm.evaluate(node => node.requestSubmit())
+    assert.equal(requests.closes, 4)
+    await capture('board-waiting-read')
+    sendRead.resolve()
+    begin('board-lost-returned')
+    await button(closeForm, '현재 글을 확인했습니다').waitFor()
+    await button(post, '댓글 등록').waitFor()
+    assert.equal(await summary.inputValue(), finalReason)
+    assert.equal(await button(post, '닫기 확인').isDisabled(), true)
+    await capture('board-lost-reopened')
+    await button(closeForm, '취소').click()
+  } finally {
+    discard.resolve()
+    sendRead.resolve()
+    await page.unroute(origin + '/graphql**', loseResponse)
+    await recovered.close()
+  }
+  await page.reload({waitUntil:'domcontentloaded'})
+  await button(post, '글 닫기').waitFor()
+  await post.getByText(paragraph, {exact:true}).waitFor()
+  await comments.getByText(note, {exact:true}).waitFor()
+  await comments.getByText(followup, {exact:true}).waitFor()
+  assert.equal(await readId(), firstId)
+  receipt.checks.push('knowledge-board-lost-close-reopened-before-reread')
+  begin('board-write-counts')
+  assert.deepEqual(requests, { edits: 2, closes: 4, reopens: 1, posts: 2, comments: 2, votes: 0, errors: 0, rateLimited: 0 })
+  receipt.boardCounts = requests
+  receipt.checks.push('knowledge-board-no-retry-or-browser-error')
+  begin('board-complete')
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -351,9 +711,13 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+    await readAgain()
   }
   receipt.passed = true
 } catch (error) {
+  if (stage.startsWith('knowledge-')) {
+    await page.screenshot({ path: `${output}/knowledge-failure.png` }).catch(() => {})
+  }
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)

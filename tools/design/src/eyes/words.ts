@@ -1,7 +1,7 @@
 // The words of a page, line by line as they were set. Runs inside the page.
 import { type Broken, breaks } from './breaks.ts'
 import type { Inside, Rect } from './inside.ts'
-import { setting, type Setting, type Tint } from './setting.ts'
+import { type Laid, setting, type Setting, type Tint } from './setting.ts'
 
 /** Words in one colour and one size: a line of a text, or what stands in a field. */
 export interface Writing {
@@ -69,6 +69,7 @@ export interface Line extends Writing {
   readonly space: number
   /** Its author takes it back, in `s` or `del`, so a line through it is meant. */
   readonly withdrawn: boolean
+  readonly digits: Laid['digits']
 }
 export type Point = readonly [number, number]
 /** What is known of a line once it is set again. */
@@ -197,7 +198,7 @@ export function readWords(tools: Inside): Words {
       if (last && isBeside && Math.min(last.y + last.h, y + h) - Math.max(last.y, y) > Math.min(last.h, h) * LEVEL) {
         last.x = Math.min(last.x, q.left); last.right = Math.max(last.right, q.right); last.chars += words.length; last.h = Math.max(last.h, h)
       } else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
-      const { ink: letters, space, setting } = layOf(e, s, words, q)
+      const { ink: letters, space, setting, digits } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
       const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
       const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
@@ -213,7 +214,7 @@ export function readWords(tools: Inside): Words {
           ? brokenAt(own, q.to, host) : null,
         lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
-        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null, past: rooms.map(one => tenth(one + scrollX)).filter(one => right > one + 1), space, withdrawn,
+        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null, past: rooms.map(one => tenth(one + scrollX)).filter(one => right > one + 1), space, withdrawn, digits,
       })
       block.chars += words.length
     })

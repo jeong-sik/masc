@@ -368,7 +368,10 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await engine.launch({ headless: !values.headed })
-  const runtime = { browser: engine.name(), version: browser.version(), built: Boolean(values.built), headed: Boolean(values.headed) }
+  const runtime = {
+    browser: engine.name(), version: browser.version(), platform: process.platform, arch: process.arch,
+    built: Boolean(values.built), headed: Boolean(values.headed),
+  }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   for (const journey of ['navigation', 'editor', 'saved']) {

@@ -20,7 +20,8 @@ val substitute :
   closing:(unit -> (bool, string) result) -> room:(unit -> (bool, string) result) ->
   (decision, string) result
 (** The original programme, one free substitute and room behind the full
-    queue. [closing] means the current presenter has signed off. *)
+    queue. [busy] includes open guest questions on other enabled channels.
+    [closing] means the current presenter has signed off. *)
 
 val cancel_offer :
   Radio_store_database.writing -> Radio_store_signal.kept -> at:float -> (unit, string) result
@@ -32,6 +33,8 @@ val panel :
   outputs:string list -> early:bool -> on_duty:(Radio_store_ask.kept -> (bool, string) result) ->
   fits:(Radio_store_piece.kept -> (bool, string) result) ->
   matches:(Radio_store_piece.kept -> (bool, string) result) -> (decision, string) result
-(** [on_duty] checks a still open question and its guest. A recorded
-    reply belongs to the original presenter after the guest leaves.
-    A prepared decline can itself have withdrawn the question. *)
+(** [on_duty] checks the guest, the presenter's voice, the conversation
+    and the time left to answer. A reply stays with the original presenter
+    after the guest leaves. Even after the question airs, an answer
+    cancelled before playback cannot be announced. A prepared decline
+    can itself have withdrawn the question. *)

@@ -26,7 +26,7 @@ let ended ended =
 (* The response has returned when it cancels the shift alarm. Commit a
    preemption during that alarm's cleanup, before the race can return.
    Yield behind the stop waiter we just woke, without sleeping or polling.
-   The HTTP client's own timeouts still use the real clock. *)
+   Only the shift deadline is controlled here. Other waits use the real clock. *)
 let preempt_on_answer db kept clock ~at ~deadline send =
   let stop, cancel = Eio.Promise.create () in
   let interrupted = ref (Ok false) in

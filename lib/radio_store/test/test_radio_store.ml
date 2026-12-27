@@ -455,4 +455,5 @@ let () =
         station "a substitute is needed elsewhere" (Radio_assignment_cases.substitute ~expired:false);
         station "timeout takes precedence over withdrawal" (Radio_assignment_cases.substitute ~expired:true);
         station "a guest declines before the question airs" Radio_assignment_cases.early_decline;
+        station "a recorded reply is withdrawn before airing" Radio_assignment_cases.cancelled_reply;
       ] ]

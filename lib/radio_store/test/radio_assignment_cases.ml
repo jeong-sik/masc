@@ -49,10 +49,10 @@ let decision label (expected : Recipients.decision) result =
     | Recipients.Wait -> "wait" in
   Alcotest.(check string) label (show expected) (show (ok result))
 
-let post db kind ~binding fields =
+let post ?(at = now) db kind ~binding fields =
   let posted = write db (fun writer ->
     Signals.post writer ~binding kind (("channel", `String channel) :: fields)
-      ~key:"notice" ~returns:(fun _ -> None) ~at:now ()) in
+      ~key:"notice" ~returns:(fun _ -> None) ~at ()) in
   match ok (Signal.find db posted.id) with
   | Some notice -> notice
   | None -> Alcotest.fail "the posted notice disappeared"
@@ -119,19 +119,20 @@ let substitute ~expired db =
     (Some (if expired then "timeout" else "assignment_changed")) saved.reason;
   decision "the old offer cannot be sent after the substitute is free" Recipients.Retire (check at [])
 
-let early_decline db =
-  let station = settings "Second" in
-  let ctx = context db station now in
-  let programme = ok (Option.to_result ~none:"missing programme" ctx.programme) in
-  (* The playout queue is written by the station. The question is still
-     unheard when the guest declines and the station removes it. *)
-  let ask = write db (fun writer ->
+let invite db programme =
+  write db (fun writer ->
     let* (_ : int) = Database.change writer
       "INSERT INTO segments(id, channel, kind, status, speaker, thread_id, programme_key, text, \
        audio_file, duration, created_at) VALUES ('question', 'main', 'voice', 'queued', 'rin', \
        'discussion', ?, 'A question', 'voice', 2, ?)"
       [ Addon_database.text programme; Addon_database.real (now -. 2.) ] in
-    Panel.ask writer ~question:"question" ~guest:"yun" ~prompt:"Your thoughts?" ~review:false ~at:(now -. 1.)) in
+    Panel.ask writer ~question:"question" ~guest:"yun" ~prompt:"Your thoughts?" ~review:false ~at:(now -. 1.))
+
+let early_decline db =
+  let station = settings "Second" in
+  let ctx = context db station now in
+  let programme = ok (Option.to_result ~none:"missing programme" ctx.programme) in
+  let ask = invite db programme in
   let changed = write db (fun writer ->
     let* decided = Panel.decide writer ask.ask.ak_id (Declines "pass") ~at:now in
     let+ removed = Database.change writer
@@ -146,3 +147,33 @@ let early_decline db =
   decision "the host learns of an early refusal" Recipients.Deliver (check ());
   write db (fun writer -> Radio_store.Talk.close writer ~channel);
   decision "a closed conversation cannot be revived" Recipients.Retire (check ())
+
+let cancelled_reply db =
+  let station = settings "Second" in
+  let programme = ok (Option.to_result ~none:"missing programme" (context db station now).programme) in
+  let ask = invite db programme in
+  let decided = write db (fun writer ->
+    let* (_ : int) = Database.change writer
+      "UPDATE segments SET status = 'finished', started_at = ?1, ends_at = ?2, start_seq = 1 \
+       WHERE id = 'question'" [ Addon_database.real now; Addon_database.real (now +. 2.) ] in
+    let* (_ : int) = Database.change writer
+      "INSERT INTO segments(id, channel, kind, status, is_panel, speaker, thread_id, programme_key, \
+       text, audio_file, duration, created_at) VALUES ('answer', 'main', 'voice', 'queued', 1, \
+       'yun', 'discussion', ?, 'An answer', 'recording', 2, ?)"
+      [ Addon_database.text programme; Addon_database.real (now +. 3.) ] in
+    Panel.decide writer ask.ask.ak_id
+      (Answers { reply = "answer"; callout = None; shared = false }) ~at:(now +. 3.)) in
+  Alcotest.(check bool) "guest answered after the question aired" true decided;
+  let notice = post ~at:(now +. 3.) db Panel_reply ~binding:"mic-rin"
+      [ "ask_id", `String ask.ask.ak_id ] in
+  let unused _ = Alcotest.fail "a reply does not request another guest slot" in
+  let check at =
+    Assignments.panel db (context db station at) notice ~outputs:[ Signal.cue; "mic-rin" ]
+      ~early:false ~on_duty:unused ~fits:unused
+      ~matches:(fun question -> Ok (String.equal question.piece.pc_id "question")) in
+  decision "the original answer is queued" Recipients.Deliver (check (now +. 4.));
+  let removed = write db (fun writer ->
+    Database.change writer
+      "UPDATE segments SET status = 'cancelled' WHERE id = 'answer' AND started_at IS NULL" []) in
+  Alcotest.(check int) "only the unheard answer was withdrawn" 1 removed;
+  decision "the decision alone cannot announce the answer" Recipients.Retire (check (now +. 5.))

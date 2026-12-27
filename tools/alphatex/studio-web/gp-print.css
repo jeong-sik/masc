@@ -1,7 +1,14 @@
 .ms-gp-print [data-gp-print=toggle] { display: none }
 .ms-gp-print .ms-print-browser { min-width: 0 }
-.ms-gp-print .ms-print-options input { min-width: 0; width: 100% }
+.ms-gp-print .ms-print-options input:not([type=checkbox]) { min-width: 0; width: 100% }
 .ms-gp-print .ms-print-tracks label { display: flex; align-items: center; gap: 5px; min-width: 0 }
+.ms-gp-print .ms-print-tracks .ms-print-options {
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, 44%);
+  align-items: center;
+  padding: 2px 0;
+}
+.ms-gp-print .ms-print-tracks select { width: 100%; text-overflow: ellipsis }
+.ms-gp-print .ms-print-tracks select:disabled { opacity: .55 }
 .ms-gp-print .ms-print-marks label { display: flex; align-items: center; gap: 5px }
 .ms-gp-print details > summary { padding: 7px 9px; font-weight: 600 }
 .ms-gp-print details > div { margin-top: 10px }

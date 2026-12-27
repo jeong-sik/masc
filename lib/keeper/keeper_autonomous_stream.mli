@@ -12,13 +12,6 @@ val create :
 val current : base_path:string -> keeper_name:string -> Ids.Turn_ref.t option
 (** In-flight autonomous journal, absent once its producer closes. *)
 
-val journal_grew :
-  base_path:string -> keeper_name:string -> turn_ref:Ids.Turn_ref.t -> Eio.Condition.t option
-(** The signal broadcast after each append to [turn_ref]'s journal and once
-    when the turn closes; [None] unless [turn_ref] is the Keeper's running
-    turn. A reader that waits with {!Eio.Condition.loop_no_mutex} reads the
-    journal again after every change, including the last. *)
-
 (** {!Keeper_turn_stream} takes the turn's reports and ignores those that
     arrive after [finish]. A report it could not map to a call has been
     published as an error, and the turn goes on. *)

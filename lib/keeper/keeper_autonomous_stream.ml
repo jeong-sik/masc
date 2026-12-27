@@ -9,17 +9,12 @@ type t =
   ; turn_ref : Ids.Turn_ref.t
   ; events : Events.t option
   ; redact_text : string -> string
-  ; grew : Eio.Condition.t
   ; stream : Stream.t
   ; finished : bool Atomic.t
   }
 
-(* A running turn and the signal its journal readers wait on. The signal is
-   broadcast after each append and once more when the turn leaves this
-   table, so a waiting reader always reads again after the last change. *)
-type current_turn = { current_ref : Ids.Turn_ref.t; journal_grew : Eio.Condition.t }
-
-let current_turns : ((string * string), current_turn) Hashtbl.t = Hashtbl.create 16
+(* The turn each Keeper runs now, from the opening of its journal to the end. *)
+let current_turns : ((string * string), Ids.Turn_ref.t) Hashtbl.t = Hashtbl.create 16
 let current_mutex = Mutex.create ()
 
 let with_current f =
@@ -27,22 +22,13 @@ let with_current f =
   Fun.protect ~finally:(fun () -> Mutex.unlock current_mutex) f
 
 let current ~base_path ~keeper_name =
-  with_current (fun () ->
-    Option.map (fun turn -> turn.current_ref)
-      (Hashtbl.find_opt current_turns (base_path, keeper_name)))
-
-let journal_grew ~base_path ~keeper_name ~turn_ref =
-  with_current (fun () ->
-    match Hashtbl.find_opt current_turns (base_path, keeper_name) with
-    | Some turn when Ids.Turn_ref.equal turn.current_ref turn_ref -> Some turn.journal_grew
-    | Some _ | None -> None)
+  with_current (fun () -> Hashtbl.find_opt current_turns (base_path, keeper_name))
 
 let publish_to events event = Option.iter (fun events -> Events.publish events event) events
 
 let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   let journal = Journal.open_turn_journal ~base_dir:base_path ~keeper_name ~turn_ref () in
   let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
-  let grew = Eio.Condition.create () in
   let events = match Journal.next_sequence journal with
     | Error failure ->
       let detail = match failure with
@@ -62,13 +48,12 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
       let record batch =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
           let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
-          Journal.append_batch journal (List.map (public redaction) batch));
-        (* Only the reader following this turn's journal hears the append; no
-           observer is told (RFC an-idle-tui-receives-only-changes-it-draws T3). *)
-        Eio.Condition.broadcast grew in
+          (* No observer is told of the append (RFC
+             an-idle-tui-receives-only-changes-it-draws T3). *)
+          Journal.append_batch journal (List.map (public redaction) batch)) in
       Some (Events.create ~first_seq ~recorder:{ sw; record } ()) in
-  (* This producer has no channel adapter: its only reader is the authenticated
-     journal endpoint. Disable queue backpressure while retaining the recorder. *)
+  (* This producer has no channel adapter: what reads the turn reads its
+     journal. Disable queue backpressure while retaining the recorder. *)
   Option.iter Events.reader_gone events;
   let run_id = Ids.Turn_ref.to_string turn_ref in
   let content_generation = match events with
@@ -83,11 +68,10 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   in
   Option.iter (fun _ ->
     with_current (fun () ->
-      Hashtbl.replace current_turns (base_path, keeper_name)
-        { current_ref = turn_ref; journal_grew = grew });
+      Hashtbl.replace current_turns (base_path, keeper_name) turn_ref);
     Keeper_turn_broadcast.changed ~keeper_name) events;
   publish_to events (Events.Text_message_start { message_id = run_id ^ ":assistant"; role = Events.Assistant });
-  { base_path; keeper_name; turn_ref; events; grew; stream; finished = Atomic.make false
+  { base_path; keeper_name; turn_ref; events; stream; finished = Atomic.make false
   ; redact_text = Keeper_secret_redaction.redact_text redaction })
 
 let publish t event = publish_to t.events event
@@ -140,11 +124,10 @@ let close_journal t =
   Option.iter Events.close t.events;
   let removed = with_current (fun () ->
     match Hashtbl.find_opt current_turns (t.base_path, t.keeper_name) with
-    | Some turn when Ids.Turn_ref.equal turn.current_ref t.turn_ref ->
+    | Some running when Ids.Turn_ref.equal running t.turn_ref ->
         Hashtbl.remove current_turns (t.base_path, t.keeper_name);
         true
     | Some _ | None -> false) in
-  Eio.Condition.broadcast t.grew;
   if removed then
     Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name
 

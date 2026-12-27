@@ -166,20 +166,19 @@ async function readDocument(page, main) {
   await action.waitFor(wait)
   const frame = await (await iframe.elementHandle()).contentFrame()
   return async () => {
-    const { fill, surface } = await page.evaluate(() => {
+    const { fill, surface, hover } = await page.evaluate(() => {
       const sample = document.createElement('span')
       sample.hidden = true
       sample.style.cssText = 'background-color:var(--cta-bg);color:var(--cta-fg);box-shadow:var(--look-shadow);background-image:var(--look-panel)'
       document.body.append(sample)
       try {
         const style = getComputedStyle(sample)
-        return {
-          fill: style.getPropertyValue('--cta-bg').trim(),
-          surface: {
-            action: style.backgroundColor, text: style.color,
-            shadow: style.boxShadow, texture: style.backgroundImage,
-          },
+        const surface = {
+          action: style.backgroundColor, text: style.color,
+          shadow: style.boxShadow, texture: style.backgroundImage,
         }
+        sample.style.backgroundColor = 'var(--cta-bg-hover)'
+        return { fill: style.getPropertyValue('--cta-bg').trim(), surface, hover: style.backgroundColor }
       } finally {
         sample.remove()
       }
@@ -188,11 +187,22 @@ async function readDocument(page, main) {
       const link = document.querySelector('.masc-action')
       return link && getComputedStyle(link).getPropertyValue('--cta-bg').trim() === expected
     }, fill, wait)
+    // Dismissing a picture tile can leave the pointer over the document link.
+    // Exercise both states explicitly, including on a touch-capable viewport.
+    await action.hover(wait)
+    await waitForColours(action)
+    const hovered = await action.evaluate(link => ({
+      over: link.matches(':hover'), action: getComputedStyle(link).backgroundColor,
+    }))
+    assert.deepEqual(hovered, { over: true, action: hover })
+    assert.notEqual(hover, surface.action)
+    await page.locator('.dl-trigger').hover(wait)
+    await waitForColours(action)
     const actual = await action.evaluate(link => {
       const card = getComputedStyle(link.closest('.masc-card'))
       const style = getComputedStyle(link)
       return {
-        action: style.backgroundColor, text: style.color,
+        over: link.matches(':hover'), action: style.backgroundColor, text: style.color,
         shadow: card.boxShadow, texture: card.backgroundImage,
       }
     })
@@ -200,8 +210,8 @@ async function readDocument(page, main) {
     assert.notEqual(actual.text, actual.action)
     assert.notEqual(actual.texture, 'none')
     assert.notEqual(actual.shadow, 'none')
-    assert.deepEqual(actual, surface, 'The sandboxed card and action render the selected colours and shadow')
-    return actual
+    assert.deepEqual(actual, { over: false, ...surface }, 'The sandboxed card and action render the selected colours and shadow')
+    return { ...actual, hover: hovered.action }
   }
 }
 

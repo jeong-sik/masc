@@ -11,6 +11,7 @@ import { whyNoPicture } from './design-frames'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
 import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
+import { RevisionRequest } from './design-revision'
 import { useSheets } from './design-sheets'
 import { DesignStage } from './design-stage'
 import { troubleIn, type Design } from './design-store'
@@ -62,7 +63,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState<'findings' | 'reference' | null>(null)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | null>(null)
   const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
@@ -102,6 +103,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
       ${pinning.pointed === null && open === 'reference' && html`
         <${ReferenceEditor} reference=${reference}
           onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}
+      ${pinning.pointed === null && open === 'revision' && html`
+        <${RevisionRequest} board=${board} design=${design} draft=${draft.n} reference=${reference} />`}
       ${missing === null && pinning.pointed === null && open === 'findings' && html`<${Findings} draft=${draft} />`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
@@ -110,11 +113,18 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
-        ${missing === null && html`
-          <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
-            onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
-            ${open === 'findings' ? '접기' : '자세히'}
-          </button>`}
+        ${pinning.pointed === null && html`
+          <div className="db-revision-actions">
+            ${missing === null && html`
+              <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
+                onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
+                ${open === 'findings' ? '접기' : '자세히'}
+              </button>`}
+            <button type="button" className="db-key" aria-expanded=${open === 'revision'}
+              onClick=${() => setOpen(open === 'revision' ? null : 'revision')}>
+              ${open === 'revision' ? '요청 접기' : '수정 요청'}
+            </button>
+          </div>`}
       </div>
     </footer>`
 }

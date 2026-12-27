@@ -1,0 +1,221 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as images from '../../components/attachments/validation'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { html } from '../../lib/html'
+import { designDraftLink } from '../../routes/paths'
+import { resetRouterForTests } from '../../routes/router'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { aDraft, designStudio } from '../../test-support/design-worker'
+import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
+import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
+import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import { DesignBoard } from './design-board'
+
+const design = 'game-time'
+const owner = 'court'
+const id = 'att_' + 'b'.repeat(64)
+const original = 'https://example.org/card?round=2#game'
+const image = new File(['screen'], 'scoreboard.png', { type: 'image/png' })
+const attachment = { attachment_id: id, url: '/api/v1/attachments/' + id, mime_type: image.type, filename: image.name, bytes: image.size }
+const shot = { frame: '390', width: 390, height: 844, picture: 'c'.repeat(64), glance: 'd'.repeat(64) }
+const pin = { draft: 2, frame: '390', x: 25, y: 130, say: '중계가 어디야?', id: 2, at: 1_798_000_000 }
+const press = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+const sending = () => screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
+const enter = (name: string, value: string) => fireEvent.input(screen.getByLabelText(name), { target: { value } })
+
+let counter = 0
+let studio: ReturnType<typeof designStudio>
+let messages: Record<string, unknown>[]
+let uploads: unknown[]
+let respond: (body: Record<string, unknown>) => Response
+let upload: () => Response | Promise<Response>
+let allowed: boolean
+let install: string
+
+beforeEach(() => {
+  messages = []
+  uploads = []
+  allowed = true
+  install = 'design-review-' + ++counter
+  authSession.value = makeSignedInSession()
+  studio = designStudio({ installation: install, designs: [{
+    design, owner, brief: '경기 표지', frames: ['390'], rounds: [],
+    drafts: [aDraft(2, [shot]), aDraft(1, [shot])],
+    pins: [pin, { ...pin, id: 3, say: '선택 해제' }, { ...pin, id: 4, draft: 1, say: '다른 시안' }],
+  }] })
+  upload = () => Response.json(attachment)
+  respond = body => chatResponse([chatFrame(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))])
+  vi.spyOn(images, 'readImageDimensions').mockResolvedValue({ width: 780, height: 1688 })
+  vi.spyOn(images, 'createLocalPreviewUrl').mockReturnValue('blob:board-review')
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (isLaneAddonsRelayUrl(url)) return Response.json(studio.addons())
+    if (isKeepersRosterGqlUrl(url, init)) return Response.json(makeKeepersRosterGqlEnvelope({
+      keepers: [{ name: owner, ownership: allowed ? { kind: 'operator' } : { kind: 'person', owner_account_id: 'someone-else' } }],
+    }))
+    const path = new URL(url, 'https://dashboard.invalid').pathname
+    if (path === '/api/v1/attachments/limits') return Response.json({ data: { max_bytes: 2048, max_video_bytes: 2048 } })
+    if (path === '/api/v1/attachments') { uploads.push(init?.body); return upload() }
+    if (path === '/api/v1/keepers/chat/stream') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      messages.push(body)
+      return respond(body)
+    }
+    return await studio.fetch(url, init) ?? Response.json({})
+  }))
+})
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  resourceCache.clearAll()
+  resetRouterForTests()
+  resetAuthStateForTests()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function openDraft(n = 2) {
+  resetRouterForTests(designDraftLink(install, design, n))
+  render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${install} />`)
+}
+
+async function bringReference() {
+  await press('화면 가져오기')
+  enter('원본 링크', original)
+  fireEvent.change(screen.getByLabelText('이미지 선택'), { target: { files: [image] } })
+  await press('가져오기')
+  return screen.findByRole('figure', { name: '참고 화면' })
+}
+
+async function ask() {
+  await press('수정 요청')
+  await waitFor(() => expect(sending().disabled).toBe(false))
+}
+
+it('compares a local image without an upload or a draft, and keeps the original link on this board', async () => {
+  openDraft()
+  const reference = await bringReference()
+  expect(reference.hasAttribute('data-draft')).toBe(false)
+  expect(reference.querySelector('img')?.getAttribute('src')).toBe('blob:board-review')
+  expect(screen.getByRole('link', { name: /원본 열기/ }).getAttribute('href')).toBe(original)
+  expect(fetch).not.toHaveBeenCalledWith(original, expect.anything())
+  fireEvent.click(reference.querySelector('img')!)
+  expect(screen.queryByLabelText('직접 쓰기')).toBeNull()
+  expect(uploads).toHaveLength(0)
+  cleanup()
+  openDraft(1)
+  await screen.findByRole('link', { name: /원본 열기/ })
+  await press('참고 화면 변경')
+  await press('참고 화면 빼기')
+  expect(screen.queryByRole('link', { name: /원본 열기/ })).toBeNull()
+  expect(studio.calls.every(action => action.kind === 'design' || action.kind === 'picture')).toBe(true)
+})
+
+it('keeps a previous link when a replacement is unsafe or undecodable', async () => {
+  openDraft()
+  await press('화면 가져오기')
+  enter('원본 링크', original)
+  await press('가져오기')
+  await press('참고 화면 변경')
+  for (const link of ['javascript:alert(1)', 'https://user@example.org', '//other.example.org']) {
+    enter('원본 링크', link)
+    await press('가져오기')
+    expect(screen.getByRole('link', { name: /원본 열기/ }).getAttribute('href')).toBe(original)
+  }
+  enter('원본 링크', 'https://other.example.org')
+  vi.mocked(images.readImageDimensions).mockResolvedValueOnce(null)
+  fireEvent.change(screen.getByLabelText('이미지 선택'), { target: { files: [image] } })
+  await press('가져오기')
+  await screen.findByText(/이미지를 읽지 못했습니다/)
+  expect(screen.getByRole('link', { name: /원본 열기/ }).getAttribute('href')).toBe(original)
+  expect(uploads).toHaveLength(0)
+})
+
+it('queues the chosen pins for the design owner with no implicit transfer or answer', async () => {
+  openDraft()
+  await bringReference()
+  await ask()
+  fireEvent.click(screen.getByRole('checkbox', { name: /선택 해제/ }))
+  enter('수정할 내용', '경기장 옆에 붙여줘')
+  expect(messages).toHaveLength(0)
+  fireEvent.click(sending())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ name: owner, message: expect.stringContaining('game-time/2') })
+  const text = messages[0]?.message
+  for (const include of [pin.say, pin.frame, '(25, 130)', '경기장 옆에 붙여줘']) expect(text).toContain(include)
+  for (const omit of ['선택 해제', '다른 시안', original]) expect(text).not.toContain(omit)
+  expect(messages[0]).not.toHaveProperty('attachments')
+  expect(messages[0]).not.toHaveProperty('admission_intent')
+  expect(uploads).toHaveLength(0)
+  expect(studio.answers).toHaveLength(0)
+})
+
+it('retains the same message and attachment after an uncertain acceptance across a comparison change', async () => {
+  const accept = respond
+  respond = body => messages.length === 1 ? chatResponse([]) : accept(body)
+  openDraft()
+  await bringReference()
+  await ask()
+  fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+  fireEvent.click(sending())
+  await screen.findByText(/접수 여부를 확인하지 못했습니다/)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } })
+  await press('수정 요청')
+  await press('같은 요청 다시 보내기')
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(uploads).toEqual([image])
+  expect(messages).toHaveLength(2)
+  expect(messages[1]).toEqual(messages[0])
+  expect(messages[0]).toMatchObject({
+    request_id: expect.any(String), message: expect.stringContaining(original),
+    user_blocks: [expect.objectContaining({ type: 'text' }), { type: 'attachment', attachment_id: id }],
+  })
+})
+
+it('keeps the request editable without sending a partial message when the upload fails', async () => {
+  upload = () => Response.json({ error: 'invalid image' }, { status: 400 })
+  openDraft()
+  await bringReference()
+  await ask()
+  enter('수정할 내용', '먼저 확인해줘')
+  fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+  fireEvent.click(sending())
+  await screen.findByText(/첨부하지 못해/)
+  expect(messages).toHaveLength(0)
+  expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('먼저 확인해줘')
+})
+
+it('does not pass a pending attachment, reference or message to another session', async () => {
+  let finish!: (response: Response) => void
+  upload = () => new Promise<Response>(resolve => { finish = resolve })
+  openDraft()
+  await bringReference()
+  await ask()
+  fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+  fireEvent.click(sending())
+  await waitFor(() => expect(uploads).toHaveLength(1))
+  await act(async () => {
+    authSession.value = makeSignedInSession({ accountId: 'other-account' })
+    bumpSessionEpoch()
+    finish(Response.json(attachment))
+  })
+  await screen.findByRole('button', { name: '화면 가져오기' })
+  expect(screen.queryByRole('link', { name: /원본 열기/ })).toBeNull()
+  expect(messages).toHaveLength(0)
+})
+
+it('keeps comparison usable without permission to chat with the designer', async () => {
+  allowed = false
+  openDraft()
+  await bringReference()
+  await press('수정 요청')
+  await screen.findByText(/대화할 수 있는지 확인하지 못했습니다/)
+  expect(sending().disabled).toBe(true)
+  expect(screen.queryByRole('link', { name: '대화 보기' })).toBeNull()
+  expect(screen.getByRole('figure', { name: '참고 화면' })).toBeTruthy()
+  expect(messages).toHaveLength(0)
+})

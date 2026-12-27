@@ -24,8 +24,8 @@ let transport ?(bot_id=777) ~offsets ids ~url ~body =
   | method_name -> fail ("unexpected API method " ^ method_name)
 let receipt ?(status=Gate_protocol.Queued) operation_id : Gate_protocol.outbound_message =
   {keeper_name="keeper";content="accepted";structured=None;turn_stats=None;
-   message_request=Some {request_id=operation_id;destination_type="keeper";destination_id="keeper";
-     channel="telegram";actor_id=None;status;modalities=["text"];transport=Some "telegram";metadata=[]}}
+   message_request=Some {request_id=operation_id;destination_id="keeper";
+     channel="telegram";status;metadata=[]}}
 let accept ~operation_id _ = Ok (C.Accepted(receipt operation_id))
 let offset_on_disk path = Yojson.Safe.Util.member "next_offset" (Yojson.Safe.from_string(Fs_compat.load_file path))
 let test_frontier_restart_and_rotation () = with_cursor (fun ~clock path ->

@@ -32,13 +32,9 @@ type message_request_status =
 
 type message_request = {
   request_id : string;
-  destination_type : string;
   destination_id : string;
   channel : string;
-  actor_id : string option;
   status : message_request_status;
-  modalities : string list;
-  transport : string option;
   metadata : (string * string) list;
 }
 

@@ -86,7 +86,7 @@ let check_receipt ~operation_id (outbound : Gate_protocol.outbound_message) =
   | None -> Error "missing durable operation receipt"
   | Some request ->
     if request.request_id <> operation_id || request.channel <> "telegram"
-       || request.destination_type <> "keeper" || request.destination_id <> outbound.keeper_name
+       || request.destination_id <> outbound.keeper_name
        || String.trim outbound.keeper_name = ""
     then Error "receipt does not identify its original update and Keeper"
     else match request.status with

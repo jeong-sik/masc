@@ -428,14 +428,9 @@ let accept_connector_source ~model_choice ~delivery ~config ~channel ~channel_us
              let status,phase,fields = receipt_fields acceptance in
              let message_request : Gate_protocol.message_request =
                { request_id = operation_id
-               ; destination_type = "keeper"
                ; destination_id = keeper_name
                ; channel
-               ; actor_id = String_util.trim_nonempty channel_user_id
                ; status
-               ; modalities =
-                   (match delivery.attachments with [] -> [ "text" ] | _ -> [ "text"; "image" ])
-               ; transport = String_util.trim_nonempty channel
                ; metadata = receipt_metadata fields metadata
                }
              in

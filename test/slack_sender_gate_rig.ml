@@ -178,10 +178,8 @@ let with_rig ?(on_lookup = fun () -> ()) f =
       { content = "queued"; structured = None; stats = None
       ; message_request =
           Some
-            { Gate_protocol.request_id = idempotency_key; destination_type = "keeper"
-            ; destination_id = keeper_name; channel; actor_id = None
-            ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
-            ; metadata = [] } }
+            { Gate_protocol.request_id = idempotency_key; destination_id = keeper_name; channel
+            ; status = Gate_protocol.Queued; metadata = [] } }
   in
   let ephemerals = ref [] in
   let slack_calls = ref [] in

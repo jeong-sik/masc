@@ -69,13 +69,9 @@ let mock_dispatch_unavailable ~channel:_ ~channel_user_id:_ ~channel_user_name:_
 let queued_request : Gate_protocol.message_request =
   {
     request_id = "kmsg-queued";
-    destination_type = "keeper";
     destination_id = "luna";
     channel = "discord";
-    actor_id = Some "user-1";
     status = Gate_protocol.Queued;
-    modalities = [ "text" ];
-    transport = Some "discord";
     metadata =
       [ ("status_source", "keeper_chat_operation")
       ; ("operation_id", "kmsg-queued")

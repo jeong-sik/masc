@@ -30,8 +30,7 @@ let test_producer_exact_route_and_receipt () = with_claim_root (fun claim_root -
       ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id ~keeper_name ~idempotency_key ~metadata:_ ~content =
     observed:=Some(delivery,channel_user_id,channel_workspace_id,content);
     Gate_protocol.Reply{content="queued";structured=None;stats=None;message_request=Some {
-      request_id=idempotency_key;destination_type="keeper";destination_id=keeper_name;channel;actor_id=Some channel_user_id;
-      status=Queued;modalities=["text"];transport=Some channel;metadata=[]}} in
+      request_id=idempotency_key;destination_id=keeper_name;channel;status=Queued;metadata=[]}} in
   let result=Gateway.accept_update ~claim_root ~resolve:(fun ~channel_id -> check string "binding uses signed chat id" "-1001234567890" channel_id;Ok(Some "k"))
     ~dispatch_for_delivery ~bot_user_id:777L ~operation_id:"telegram-exact-update90" (parsed inbound) |> ok in
   (match result with Telegram_poll_custody.Accepted {message_request=Some receipt;_} -> check string "receipt conserved" "telegram-exact-update90" receipt.request_id
@@ -271,12 +270,11 @@ let test_prepared_claim_conflicts_and_uncertain_write () = with_claim_root (fun 
   let module Claim = Keeper_telegram_ingress_claim in
   let delivered=ref [] in
   let recipient=ref (Some "A") in
-  let dispatch_for_delivery _ ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id:_
+  let dispatch_for_delivery _ ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
       ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
     delivered:=keeper_name::!delivered;
     Gate_protocol.Reply {content="queued";structured=None;stats=None;message_request=Some {
-      request_id=idempotency_key;destination_type="keeper";destination_id=keeper_name;channel;
-      actor_id=Some channel_user_id;status=Queued;modalities=["text"];transport=Some channel;metadata=[]}} in
+      request_id=idempotency_key;destination_id=keeper_name;channel;status=Queued;metadata=[]}} in
   let accept update=Gateway.accept_update ~claim_root ~resolve:(fun ~channel_id:_ -> Ok !recipient)
     ~dispatch_for_delivery ~bot_user_id:777L ~operation_id:"telegram-bot-777-generation-0-update-90" update in
   let update=parsed inbound in
@@ -406,16 +404,14 @@ let test_accept_update_remembers_group_title () =
   let claims = Filename.concat dir "claims" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let u = parsed {|{"ok":true,"result":[{"update_id":42,"message":{"message_id":7,"chat":{"id":-100777,"title":"운영팀 그룹"},"from":{"id":123,"is_bot":false,"first_name":"Ada"},"text":"ping"}}]}|} in
-    let dispatch _delivery ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id:_
+    let dispatch _delivery ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
         ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
       Gate_protocol.Reply
         { content = "accepted"; structured = None; stats = None
         ; message_request =
             Some
-              { request_id = idempotency_key; destination_type = "keeper"
-              ; destination_id = keeper_name; channel
-              ; actor_id = Some channel_user_id; status = Queued
-              ; modalities = [ "text" ]; transport = Some channel; metadata = [] } } in
+              { request_id = idempotency_key; destination_id = keeper_name; channel
+              ; status = Queued; metadata = [] } } in
     (match Gateway.accept_update ~base_dir:dir
              ~claim_root:claims ~resolve:(fun ~channel_id:_ -> Ok (Some "keeper-tg"))
              ~dispatch_for_delivery:dispatch ~bot_user_id:777L ~operation_id:"op-tg-42" u with

@@ -92,9 +92,8 @@ let expect_ingress = function
 
 let queued_receipt ~channel ~keeper_name ~idempotency_key =
   Gate_protocol.Reply { content="queued"; structured=None; stats=None;
-    message_request=Some {Gate_protocol.request_id=idempotency_key; destination_type="keeper";
-      destination_id=keeper_name; channel; actor_id=Some "U123"; status=Gate_protocol.Queued;
-      modalities=["text"]; transport=Some channel; metadata=[]} }
+    message_request=Some {Gate_protocol.request_id=idempotency_key;
+      destination_id=keeper_name; channel; status=Gate_protocol.Queued; metadata=[]} }
 
 (* luna's own Slack app: every event it receives is luna's. *)
 let luna_app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "T123"; bot_token = "xoxb-test" }

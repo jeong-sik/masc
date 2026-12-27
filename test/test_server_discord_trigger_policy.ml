@@ -566,13 +566,9 @@ let check_delivery_outcome ~content ~message_request ~expected =
 
 let queued_request request_id =
   { Gate_protocol.request_id
-  ; destination_type = "keeper"
   ; destination_id = "luna"
   ; channel = State.channel
-  ; actor_id = Some "U123"
   ; status = Gate_protocol.Queued
-  ; modalities = [ "text" ]
-  ; transport = Some State.channel
   ; metadata = []
   }
 ;;

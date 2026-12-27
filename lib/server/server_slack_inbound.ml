@@ -249,7 +249,6 @@ let operation_receipt ~keeper_name ~operation_id
     Server_slack_gateway_app.ingress_refusal "connector dispatch returned no durable operation receipt"
   | Ok { message_request = Some request; _ } ->
     if not (String.equal request.request_id operation_id
-      && String.equal request.destination_type "keeper"
       && String.equal request.destination_id keeper_name
       && String.equal request.channel State.channel) then
       Server_slack_gateway_app.ingress_refusal "connector operation receipt does not identify its original event and Keeper"

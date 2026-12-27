@@ -506,6 +506,9 @@ let corrections_field =
         ; Schema.field "timestamp" ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (label : Eval_calibration.label_record) -> label.timestamp)
+        ; Schema.field "sharesSubmittedNote" ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (label : Eval_calibration.label_record) -> Option.is_some label.shared_note)
         ]
   in
   let correction_typ =

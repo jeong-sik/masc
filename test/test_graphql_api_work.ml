@@ -309,7 +309,7 @@ let test_harness_corrections () =
     harnessCorrections {
       recent {
         verdict { taskId notesHash decision reason }
-        latestReadableLabel { decision timestamp }
+        latestReadableLabel { decision timestamp sharesSubmittedNote }
       }
       unreadableRecordCount
     }
@@ -356,6 +356,8 @@ let test_harness_corrections () =
     (latest |> member "verdict" |> member "notesHash" |> to_string);
   let human row = row |> member "latestReadableLabel" |> member "decision" |> to_string in
   Alcotest.(check string) "latest human judgment" "REJECT" (human latest);
+  Alcotest.(check bool) "a judgment alone does not share the note" false
+    (latest |> member "latestReadableLabel" |> member "sharesSubmittedNote" |> to_bool);
   label Cal.Approve_label;
   let reread = find "second" (recent (read ())) in
   Alcotest.(check string) "reread after a correction" "APPROVE" (human reread);
@@ -472,7 +474,32 @@ let test_harness_submission_preview () =
     (String_util.contains_substring shown "private_fixture");
   let long = String.concat "" (List.init 200 (fun _ -> "날")) in
   let clipped = judge ~retain:true "vrf-long" [ "note:" ^ long ^ "짜" ] in
-  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string)
+  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string);
+  let shared_note = match Masc.Harness_note.of_string (read original |> to_string) with
+    | Ok note -> Some note
+    | Error detail -> Alcotest.fail detail
+  in
+  let read_sharing expected =
+    let snapshot = exec_ok ~config ~allow_mutations:false
+      {|{ harnessCorrections { recent { latestReadableLabel { sharesSubmittedNote } } } }|} in
+    let rows = snapshot |> member "data" |> member "harnessCorrections" |> member "recent" |> to_list in
+    let sharing = List.filter_map (fun row ->
+      match member "latestReadableLabel" row with
+      | `Null -> None
+      | label -> Some (label |> member "sharesSubmittedNote" |> to_bool)) rows
+    in
+    Alcotest.(check (list bool)) "latest sharing choice" [ expected ] sharing;
+    Alcotest.(check bool) "the list alone contains no note" false
+      (String_util.contains_substring (Yojson.Safe.to_string snapshot) "첫째 줄")
+  in
+  let correct shared_note =
+    Cal.record_human_label ~base_path ~shared_note ~notes_hash:original
+      ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"private"
+  in
+  correct shared_note;
+  read_sharing true;
+  correct None;
+  read_sharing false
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->

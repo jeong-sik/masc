@@ -153,6 +153,7 @@ def checkout(root, built=lambda machine: elf(machine, BUILD_SOURCE), build_fails
     subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
     (scripts / "remote-ssh").mkdir()
     shutil.copy2(local_build.SCRIPT, scripts / local_build.SCRIPT.name)
+    shutil.copy2(local_build.REPO / "scripts/release-companions.json", scripts / "release-companions.json")
     shutil.copy2(local_build.REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
     local_build.executable(scripts / "check-runtime-deployment-preflight.sh", "fixture-preflight")
     stub = scripts / "remote-ssh/build-shim.sh"

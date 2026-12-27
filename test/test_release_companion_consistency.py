@@ -19,6 +19,7 @@ import ast
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tomllib
 import unittest
@@ -39,6 +40,8 @@ RELEASE_WORKFLOW_STEPS = {}
 PROBE_WORKFLOW_STEPS = {}
 INSTALLER_UNINSTALL = []
 INSTALLER_COMPANIONS = []
+LOCAL_INSTALLER_SCRIPT = ''
+LOCAL_INSTALLER_BUILD_TARGETS = []
 BUNDLE_COMPANIONS = set()
 BUNDLE_FALLBACK_COMPANIONS = set()
 NATIVE_PROGRAMS = []
@@ -197,6 +200,16 @@ def read_installer(path):
             _checked(path, 'installed companions', companions))
 
 
+def read_local_installer(path):
+    """scripts/install-local-build.sh reads release-companions.json and prints its Dune targets."""
+    text = path.read_text(encoding='utf-8')
+    if MANIFEST_NAME not in text:
+        raise AssertionError(f'{path}: expected to read {MANIFEST_NAME}')
+    raw = subprocess.check_output(['bash', str(path), '--print-build-targets'], text=True).splitlines()
+    targets = [line.removeprefix('./') for line in raw]
+    return text, _checked(path, '--print-build-targets', targets)
+
+
 def read_bundle_companions(path):
     """scripts/release-dashboard-bundle.py runtime COMPANIONS and standalone fallback."""
     text = path.read_text(encoding='utf-8')
@@ -332,6 +345,11 @@ class CompanionListConsistency(unittest.TestCase):
                              'install.sh install_release_companion calls')
         self.assertSameNames(MANIFEST_NAMES, INSTALLER_UNINSTALL, 'install.sh uninstall list')
 
+    def test_local_installer_reads_manifest_and_builds_every_dune_target(self):
+        self.assertIn(MANIFEST_NAME, LOCAL_INSTALLER_SCRIPT)
+        self.assertSameNames(self.dune_targets(), LOCAL_INSTALLER_BUILD_TARGETS,
+                             'install-local-build.sh --print-build-targets')
+
     def test_bundle_helper_and_fallback_match_manifest_companions(self):
         self.assertSameNames(self.companions(), BUNDLE_COMPANIONS,
                              'release-dashboard-bundle.py COMPANIONS')
@@ -371,6 +389,8 @@ def main():
                         help='.github/workflows/release-build.yml')
     parser.add_argument('--installer', type=Path, required=True,
                         help='scripts/install.sh')
+    parser.add_argument('--local-installer', type=Path, default=None,
+                        help='scripts/install-local-build.sh')
     parser.add_argument('--bundle', type=Path, required=True,
                         help='scripts/release-dashboard-bundle.py')
     parser.add_argument('--runtime-probe', type=Path, required=True,
@@ -386,6 +406,7 @@ def main():
     global GATE_PLATFORMS, GATE_EXPECTED, PARSER_ALLOWLIST, LINUX_BUILD_TARGETS
     global RELEASE_WORKFLOW_STEPS, PROBE_WORKFLOW_STEPS
     global INSTALLER_UNINSTALL, INSTALLER_COMPANIONS
+    global LOCAL_INSTALLER_SCRIPT, LOCAL_INSTALLER_BUILD_TARGETS
     global BUNDLE_COMPANIONS, BUNDLE_FALLBACK_COMPANIONS
     global NATIVE_PROGRAMS, BROWSER_WORKERS
 
@@ -417,6 +438,8 @@ def main():
         )
     }
     INSTALLER_UNINSTALL, INSTALLER_COMPANIONS = read_installer(args.installer)
+    local_installer_path = args.local_installer or args.installer.with_name('install-local-build.sh')
+    LOCAL_INSTALLER_SCRIPT, LOCAL_INSTALLER_BUILD_TARGETS = read_local_installer(local_installer_path)
     BUNDLE_COMPANIONS, BUNDLE_FALLBACK_COMPANIONS = read_bundle_companions(args.bundle)
     NATIVE_PROGRAMS = read_native_programs(args.native_programs)
     BROWSER_WORKERS = read_browser_workers(args.browser_packages)

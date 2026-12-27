@@ -308,7 +308,7 @@ let prepare_agent_setup
       ?hitl_resolutions
       ?on_gate_deferred
       ()
-  : (Keeper_run_tools_hooks.agent_setup * Keeper_tool_approval_gate.review_handler,
+  : (Keeper_run_tools_hooks.agent_setup * Keeper_outside_text.review_handler,
      Agent_core.Error.t) result
   =
   let open Result.Syntax in

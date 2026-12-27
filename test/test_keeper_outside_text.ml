@@ -344,7 +344,9 @@ let test_unread_account_asks () =
 
 let live_gate base turn =
   Gate.attach base turn ~identity_tool_index
-    ~on_review:(fun _ -> fail "this question must stay in the live chat")
+    ~on_review:(fun ~live review ->
+      Outside.gate review ?live ~causal_context:None
+        ~on_deferred:(fun ~approval_id:_ -> fail "this question must stay in the live chat") ())
 ;;
 
 let check_chat_question ?(before_request = fun call -> call ())
@@ -1289,8 +1291,8 @@ let test_judge_releases_a_chat_call () =
   let event = Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None } in
   let ids = ref [] in
   let run ?cycle_grant () =
-    let on_review review =
-      Outside.gate review ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
+    let on_review ~live review =
+      Outside.gate review ?live ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
         ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
     let gate = Gate.attach base turn ~identity_tool_index ~on_review in
     gate.pre_tool_use ~identity_tool_index event
@@ -1400,7 +1402,7 @@ let test_the_row_holds_the_tools_own_words () =
   let row_of ~tool_name ~input =
     waiting := None;
     let decision =
-      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+      Outside.before_call turn ~identity_tool_index ~on_review:(bundle.gate_outside_text ~live:None)
         (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
     in
     match decision, !waiting with
@@ -1469,7 +1471,7 @@ let test_a_turn_makes_every_approved_call () =
     f (fun directory ->
       let input =
         `Assoc ["argv", `List [`String "ls"; `String directory]; "cwd", `String "."] in
-      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+      Outside.before_call turn ~identity_tool_index ~on_review:(bundle.gate_outside_text ~live:None)
         (Agent_core.Hooks.PreToolUse
            { invocation = invocation (); tool_name; input; usage = None }))
   in
@@ -1577,8 +1579,8 @@ let test_an_approval_from_a_persons_turn wake () =
       ~publish:(fun _ -> fail "no second question is opened on the stream")
   in
   let call ?cycle_grant ~origin turn =
-    let on_review review =
-      Outside.gate review ~cycle_grants:(Option.to_list cycle_grant)
+    let on_review ~live review =
+      Outside.gate review ?live ~cycle_grants:(Option.to_list cycle_grant)
         ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = (fun () -> `Assoc []) })
         ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
     in
@@ -1587,7 +1589,7 @@ let test_an_approval_from_a_persons_turn wake () =
       | None ->
         let gate = Gate.attach chat turn ~identity_tool_index ~on_review in
         gate.pre_tool_use ~identity_tool_index
-      | Some _ -> Outside.before_call turn ~identity_tool_index ~on_review
+      | Some _ -> Outside.before_call turn ~identity_tool_index ~on_review:(on_review ~live:None)
     in
     let decision =
       hook (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
@@ -1665,16 +1667,16 @@ let test_slack_queued_review scenario () =
         ~keeper_name ~clock ~timeout_sec:(fun () -> !wait) ~redact_text:Fun.id
         ~late_approvals:(Keeper_late_approval.create ())
         ~publish:(fun _ -> fail "the chat must not wait on a queued review") in
-    let on_review review =
+    let on_review ~live review =
       check bool "only a person can answer" true (Outside.answerer review = L.Asks_person);
-      Outside.gate review ~cycle_grants:(Option.to_list grant) ~causal_context:None
+      Outside.gate review ?live ~cycle_grants:(Option.to_list grant) ~causal_context:None
         ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
     in
     Gate.attach base turn ~identity_tool_index ~on_review
   in
   let gate = attached ~registry ~channel turn in
   (match gate.pre_tool_use ~identity_tool_index event, scenario with
-   | Block _, (`Approve | `Reject | `Replace) -> ()
+   | Block _, (`Approve | `Reject | `Replace | `Set_wait) -> ()
    | ElicitToolApproval prompt, `Change_wait ->
      wait := None;
      check bool "the live callback cannot release the deferred call" true
@@ -1731,14 +1733,20 @@ let test_slack_queued_review scenario () =
     (match Queue.approved_resolution_request ~base_path ~id with
      | Error (Store.Grant_resolution_not_approved rejected) -> check string "refused" id rejected
      | Ok _ | Error _ -> fail "a rejection must not supply a grant")
-  | `Approve | `Replace | `Change_wait ->
+  | `Approve | `Replace | `Change_wait | `Set_wait ->
     if scenario = `Replace then (revoke (); ignore (reinvite ()));
+    if scenario = `Set_wait then wait := Some 1.;
     let grant = Keeper_gate.cycle_grant_of_resolution
         { approval_id = id; channel; decision = Hitl_approved } |> Option.get in
     let resumed = attached ~grant ~registry:(Registry.create ()) ~channel
         (restart ~continuation:(Some channel) ()) in
     match resumed.pre_tool_use ~identity_tool_index event, scenario with
     | Block _, `Replace -> ()
+    | Continue, `Set_wait ->
+      check int "the answer from Gate suffices after setting a deadline" 1 (List.length !ids);
+      (match resumed.pre_tool_use ~identity_tool_index event with
+       | ElicitToolApproval _ -> ()
+       | _ -> fail "only a new question uses the live deadline")
     | Continue, (`Approve | `Change_wait) ->
       check int "release does not open a second review" 1 (List.length !ids);
       (match resumed.pre_tool_use ~identity_tool_index event, !ids with
@@ -1761,8 +1769,8 @@ let test_unavailable_chat_queue () =
       ~late_approvals:(Keeper_late_approval.create ()) ~redact_text:Fun.id
       ~publish:(fun _ -> fail "storage failure must not open a live wait")
   in
-  let on_review review =
-    Outside.gate review ~causal_context:None
+  let on_review ~live review =
+    Outside.gate review ?live ~causal_context:None
       ~on_deferred:(fun ~approval_id:_ -> fail "no durable question was recorded") ()
   in
   let gate = Gate.attach base turn ~identity_tool_index ~on_review in
@@ -1995,6 +2003,8 @@ let () =
                   (test_slack_queued_review `Replace)
               ; test_case "a wait removed before the callback goes to the Gate" `Quick
                   (test_slack_queued_review `Change_wait)
+              ; test_case "setting a live deadline keeps an existing Gate approval" `Quick
+                  (test_slack_queued_review `Set_wait)
               ; test_case "unavailable storage neither grants nor parks a live chat" `Quick
                   test_unavailable_chat_queue
               ; test_case "no chat parks the call" `Quick test_no_chat

@@ -14,12 +14,10 @@ type answer =
   | Displaced_wait
   | Wait_expired
 
-type review_handler = Outside.review -> Agent_core.Hooks.hook_decision
-
 type t =
   { for_session :
       t -> Outside.t -> identity_tool_index:Keeper_identity_tool_index.t ->
-      on_review:review_handler -> t
+      on_review:Outside.review_handler -> t
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
@@ -382,7 +380,7 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
             (match outside with
              | None -> Agent_core.Hooks.Denied
              | Some (_, on_review) ->
-               match on_review review with
+               match on_review ~live:None review with
                | Agent_core.Hooks.Continue -> Agent_core.Hooks.Approved
                | Block _ | AdjustParams _ | ElicitInput _ | ElicitToolApproval _
                | HookFailed _ | Nudge _ -> Agent_core.Hooks.Denied)
@@ -433,25 +431,27 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
         (match Outside.check ~before_review:verify turn ~identity_tool_index ~tool_name ~input with
          | Outside.Run -> ordinary ()
          | Outside.Reject reason -> Agent_core.Hooks.Block reason
-         | Outside.Ask review when queue review (timeout_sec ()) ->
-           (match verify () with
-            | Error why -> Agent_core.Hooks.Block why
-            | Ok () when not (matches_origin review) ->
-              Agent_core.Hooks.Block "The approval owner could not be verified. The tool did not run."
-            | Ok () -> on_review review)
          | Outside.Ask review ->
+           let prompt () : Agent_core.Hooks.tool_approval_prompt =
+             { question = Policy.question_for ~redact_text ~tool_name ~input
+             ; because = Outside.because review }
+           in
            match Outside.answerer review with
            | Outside_text_laws.Asks_judge ->
              (* A separate ordinary question still takes precedence. *)
              (match ordinary () with
-              | Continue -> on_review review
+              | Continue -> on_review ~live:None review
               | (Block _ | AdjustParams _ | ElicitInput _ | ElicitToolApproval _
                 | HookFailed _ | Nudge _) as held -> held)
-           | Asks_person | No_question ->
-             Agent_core.Hooks.ElicitToolApproval
-               { question = Policy.question_for ~redact_text ~tool_name ~input
-               ; because = Outside.because review
-               })
+           | Asks_person ->
+             (match verify () with
+              | Error why -> Agent_core.Hooks.Block why
+              | Ok () when not (matches_origin review) ->
+                Agent_core.Hooks.Block "The approval owner could not be verified. The tool did not run."
+              | Ok () ->
+                let live = if queue review (timeout_sec ()) then None else Some (prompt ()) in
+                on_review ~live review)
+           | No_question -> Agent_core.Hooks.ElicitToolApproval (prompt ()))
       | BeforeTurn _ | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _
       | PostToolUse _ | PostToolUseFailure _ | OnToolError _ | OnError _ | OnStop _ ->
         ordinary ()

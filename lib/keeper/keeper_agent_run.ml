@@ -613,7 +613,7 @@ let run_turn
     let identity_tool_index = s.Keeper_run_tools_hooks.identity_tool_index in
     let unattended =
       Keeper_outside_text.before_call ?clock:(Eio_context.get_clock_opt ()) outside_text
-        ~identity_tool_index ~on_review
+        ~identity_tool_index ~on_review:(on_review ~live:None)
     in
     let chat = Option.map
       (fun (gate : Keeper_tool_approval_gate.t) ->

@@ -18,12 +18,10 @@
     hook that asks with no callback to answer rejects every call it stops; a
     callback with no hook is never reached. *)
 
-type review_handler = Keeper_outside_text.review -> Agent_core.Hooks.hook_decision
-
 type t =
   { for_session :
       t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
-      on_review:review_handler -> t
+      on_review:Keeper_outside_text.review_handler -> t
       (** Prepare the original route for a selected Patchbay effect. *)
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
@@ -115,14 +113,14 @@ val create :
 
 val attach :
   t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
-  on_review:review_handler -> t
+  on_review:Keeper_outside_text.review_handler -> t
 (** Attach the current turn and its own tool index before any pre-tool call.
     Calls outside the patch still go through the supplied policy. If it
     asks, only the registered owner of the original Slack request can answer.
     An ordinary question retains its reason and has its own replay scope.
-    For a Patchbay question requiring a person and no live deadline, [on_review]
-    hands the call to the turn's Gate, including any grants it holds.
-    A finite live wait keeps its existing registry and late-answer workflow. *)
+    [on_review] rechecks grants held by this turn before asking again.
+    A new human question without a deadline goes to Gate. A finite live
+    wait keeps its existing registry and late-answer workflow. *)
 
 type protection =
   { chat : t option

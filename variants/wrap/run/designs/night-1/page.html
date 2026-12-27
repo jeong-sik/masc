@@ -1,0 +1,206 @@
+<title>12월 14일 밤 정산이 232분 걸렸습니다</title>
+<style>
+/* One minute of the night is --min long everywhere. On the phone the night runs down, on the wide screen across. */
+.page{--min:var(--minute);--top:30px;--share:.2797;display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+h1,h2,h3,p,ol,ul,figure{margin:0;padding:0}
+ol,ul{list-style:none}
+h1{font:var(--title-weight) var(--title-size)/var(--title-lead) var(--title-face);letter-spacing:var(--title-track)}
+h1 span,h2 span{display:inline-block}
+h2,h3,.big{font-weight:var(--head-weight);font-size:var(--head-size);line-height:1.32;letter-spacing:var(--title-track)}
+small,.note{font-size:var(--note-size);line-height:1.4}
+time,b{font-variant-numeric:tabular-nums}
+
+.head{grid-area:1/1;background:var(--paper-alt);color:var(--night-ink);padding:var(--gap-wide) var(--edge) var(--gap-wide)}
+.head p{margin-top:var(--gap)}
+.head a{color:inherit;text-underline-offset:.28em;text-decoration-thickness:1px}
+
+.night{grid-area:2/1;color:var(--night-ink);padding:var(--top) var(--edge) 0;
+  background:linear-gradient(var(--paper-alt) calc(var(--top) + 300*var(--min)),transparent 0)}
+.scale{position:relative;height:calc(386*var(--min))}
+
+/* the six nights that ended early */
+.nights li{position:absolute;top:0;left:calc(var(--i)*17px);width:17px;height:calc(var(--d)*var(--min));text-align:center}
+.nights li::before{content:"";position:absolute;inset:0 4px;background:var(--night-ink)}
+.nights .day{position:absolute;bottom:100%;left:0;right:0;margin-bottom:4px}
+.nights b{position:absolute;top:100%;left:0;right:0;margin-top:4px;font-weight:var(--text-weight)}
+.nights .day i,.nights b i{display:none;font-style:normal}
+
+/* the seventh: solid where it worked, one dot for each try where it waited */
+.long{position:absolute;top:0;right:0;width:calc(100%*var(--share));height:calc(232*var(--min))}
+.long .day{position:absolute;bottom:100%;left:0;margin-bottom:4px;white-space:nowrap}
+.long .work{position:absolute;left:0;right:0;top:calc(var(--a)*var(--min));height:calc((var(--z) - var(--a))*var(--min));background:var(--night-ink)}
+.long svg{position:absolute;left:0;width:100%;top:calc(12*var(--min));height:calc(188*var(--min))}
+.long svg path{fill:none;stroke:var(--accent);stroke-width:.76;stroke-linecap:round;stroke-dasharray:0 1}
+.long .across{display:none}
+.long .sum{position:absolute;top:100%;left:0;margin-top:4px;white-space:nowrap}
+
+.events li{position:absolute;right:calc(100%*var(--share) + 16px);top:calc(var(--m)*var(--min) + var(--s,0px));white-space:nowrap}
+.events time{margin-right:.3em}
+.leads{position:absolute;right:calc(100%*var(--share) + 3px);top:0;width:10px;height:64px;overflow:visible}
+.leads path{fill:none;stroke:var(--night-soft);stroke-width:1}
+
+.notes{grid-area:2/1;position:relative;color:var(--night-ink);
+  margin:calc(var(--top) + 60*var(--min)) calc(var(--edge) + (100% - 2*var(--edge))*var(--share) + 16px) 0 var(--edge)}
+.notes p + p,.notes .big + p{margin-top:var(--gap-tight)}
+.notes div + div{margin-top:var(--gap-wide)}
+
+/* 06:00: from here on it is late, and it is morning */
+.six{position:absolute;left:0;right:calc(100%*var(--share) + 16px);top:calc(300*var(--min));transform:translateY(calc(-100% - 8px))}
+.late{position:absolute;right:0;top:calc(300*var(--min));width:calc(100%*var(--share));height:calc(86*var(--min));background:var(--accent)}
+.missed{position:absolute;left:0;right:calc(100%*var(--share) + 16px);top:calc(300*var(--min) + 14px);color:var(--ink)}
+.missed .huge{font:var(--title-weight) var(--title-size)/1.1 var(--title-face);letter-spacing:var(--title-track)}
+.missed .huge + p{margin-top:var(--gap-tight)}
+.last{position:absolute;right:calc(100%*var(--share) + 16px);top:calc(386*var(--min));transform:translateY(-100%);color:var(--ink)}
+
+.fixed{grid-area:3/1;padding:var(--gap-section) var(--edge) 0}
+.fixed li{display:grid;grid-template-columns:3.4em minmax(0,1fr);margin-top:var(--gap)}
+.fixed time{font-weight:var(--head-weight)}
+
+.decide{grid-area:4/1;padding:var(--gap-section) var(--edge) var(--gap-section)}
+.ask{font:var(--title-weight) var(--title-size)/var(--title-lead) var(--title-face)}
+.decide h2 + p{margin-top:var(--gap)}
+/* both choices are drawn on one ruler, so what differs stands under each other */
+.choice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:var(--gap-wide);
+  margin:0 calc(-1*var(--edge));padding:var(--gap-wide) var(--edge)}
+.choice h3{grid-column:1/-1;margin-bottom:var(--gap)}
+.choice p{margin-top:var(--gap-tight);line-height:1.45}
+.choice svg{display:block;width:100%;height:auto;overflow:visible}
+.choice .hit{stroke:var(--accent)}
+.choice .gone{stroke:var(--night-soft);opacity:.45}
+.choice path{fill:none;stroke-width:.62;stroke-linecap:round;stroke-dasharray:0 1}
+.choice .six-apart{stroke-dasharray:0 6}
+.choice .usual{fill:currentColor}
+.choice .more{fill:var(--accent)}
+.new{background:var(--paper-alt);color:var(--night-ink)}
+.decide h2 + p + .choice{padding-top:var(--gap-wide)}
+
+@media (min-width:900px){
+  /* the night lies down: 60% of the screen is 01:00 to 06:00, and the morning is a column of its own */
+  body{background:linear-gradient(90deg,var(--paper-alt) 60vw,var(--paper) 0)}
+  .page{--x0:calc(var(--edge) + 42px);--min:calc((60vw - var(--x0))/300);--dot:calc(var(--min)*188/97);
+    --bar:calc(24*var(--dot));--all:calc(var(--bar)/var(--share));--row:34px;
+    grid-template-columns:60vw minmax(0,1fr);grid-template-rows:auto auto auto 1fr}
+  .head{grid-area:1/1;background:none;padding:var(--gap-section) var(--gap-wide) var(--gap-section) var(--x0)}
+  .night{grid-area:2/1/3/3;background:none;padding:0 0 0 var(--x0)}
+  .scale{height:var(--all);width:calc(386*var(--min))}
+
+  .nights li{left:0;top:calc(var(--i)*var(--row));width:calc(var(--d)*var(--min));height:16px}
+  .nights li::before{inset:0}
+  .nights .day,.nights b{line-height:16px;margin:0;white-space:nowrap}
+  .nights .day{bottom:auto;top:0;left:auto;right:100%;margin-right:10px}
+  .nights b{top:0;left:100%;right:auto;margin-left:8px}
+  .nights .day i,.nights b i{display:inline}
+
+  .long{top:auto;bottom:0;left:0;right:auto;width:calc(232*var(--min));height:var(--bar)}
+  .long .day{left:auto;right:100%;bottom:auto;top:0;margin:0 10px 0 0}
+  .long .work{top:0;bottom:0;height:auto;left:calc(var(--a)*var(--min));right:auto;width:calc((var(--z) - var(--a))*var(--min))}
+  .long svg{top:0;height:100%;left:calc(12*var(--min));width:calc(188*var(--min))}
+  .long .down{display:none}
+  .long .across{display:block}
+  .long .sum{top:auto;bottom:0;left:100%;margin:0 0 0 12px}
+
+  .events li{right:auto;left:calc(var(--m)*var(--min));top:auto;bottom:calc(var(--bar) + 8px + var(--r)*24px);padding-left:8px}
+  .events li::before{content:"";position:absolute;left:0;top:4px;height:calc(16px + 8px + var(--r)*24px);border-left:1px solid var(--night-soft)}
+  .leads{display:none}
+
+  .notes{grid-area:3/1;margin:var(--gap-section) var(--gap-wide) var(--gap-section) var(--x0);
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);column-gap:var(--gap-section);align-content:start}
+  .notes div + div{margin:0}
+
+  .six{left:auto;right:calc(86*var(--min) + 14px);top:0;transform:none;text-align:right}
+  .late{top:auto;bottom:0;left:calc(300*var(--min));right:auto;width:calc(86*var(--min));height:var(--bar)}
+  .missed{left:calc(300*var(--min) + var(--gap-wide));right:auto;top:0;width:24em}
+  .last{right:auto;left:calc(386*var(--min) + 12px);top:auto;bottom:0;transform:none;white-space:nowrap}
+
+  .fixed{grid-area:4/1;color:var(--night-ink);padding:0 var(--gap-wide) var(--gap-section) var(--x0)}
+  .decide{grid-area:3/2/5/3;padding:var(--gap-section) var(--edge) var(--gap-section) var(--gap-wide)}
+  .choice{margin:0 calc(-1*var(--gap));padding:var(--gap-wide) var(--gap)}
+}
+</style>
+<main class="page">
+<header class="head">
+  <h1><span>12월 14일 밤 정산이</span> <span>232분 걸렸습니다.</span> <span>평소에는 38분쯤입니다.</span></h1>
+  <p>금액이 틀린 건은 없습니다. 전부 맞춰 봤습니다. <a href="#decide">마지막에 하나만 정해 주세요.</a></p>
+</header>
+
+<section class="night" aria-label="최근 일곱 밤 정산에 걸린 시간과 14일 밤에 있었던 일">
+  <div class="scale">
+    <ol class="nights note">
+      <li style="--i:0;--d:37"><span class="day">8<i>일</i></span><b>37<i>분</i></b></li>
+      <li style="--i:1;--d:39"><span class="day">9<i>일</i></span><b>39<i>분</i></b></li>
+      <li style="--i:2;--d:38"><span class="day">10<i>일</i></span><b>38<i>분</i></b></li>
+      <li style="--i:3;--d:36"><span class="day">11<i>일</i></span><b>36<i>분</i></b></li>
+      <li style="--i:4;--d:41"><span class="day">12<i>일</i></span><b>41<i>분</i></b></li>
+      <li style="--i:5;--d:38"><span class="day">13<i>일</i></span><b>38<i>분</i></b></li>
+    </ol>
+    <div class="long note">
+      <span class="day">14일</span>
+      <i class="work" style="--a:0;--z:12"></i>
+      <svg class="down" viewBox="0 0 24 97" preserveAspectRatio="none" aria-hidden="true"><path d="M.5 .5h23.01M.5 1.5h23.01M.5 2.5h23.01M.5 3.5h23.01M.5 4.5h23.01M.5 5.5h23.01M.5 6.5h23.01M.5 7.5h23.01M.5 8.5h23.01M.5 9.5h23.01M.5 10.5h23.01M.5 11.5h23.01M.5 12.5h23.01M.5 13.5h23.01M.5 14.5h23.01M.5 15.5h23.01M.5 16.5h23.01M.5 17.5h23.01M.5 18.5h23.01M.5 19.5h23.01M.5 20.5h23.01M.5 21.5h23.01M.5 22.5h23.01M.5 23.5h23.01M.5 24.5h23.01M.5 25.5h23.01M.5 26.5h23.01M.5 27.5h23.01M.5 28.5h23.01M.5 29.5h23.01M.5 30.5h23.01M.5 31.5h23.01M.5 32.5h23.01M.5 33.5h23.01M.5 34.5h23.01M.5 35.5h23.01M.5 36.5h23.01M.5 37.5h23.01M.5 38.5h23.01M.5 39.5h23.01M.5 40.5h23.01M.5 41.5h23.01M.5 42.5h23.01M.5 43.5h23.01M.5 44.5h23.01M.5 45.5h23.01M.5 46.5h23.01M.5 47.5h23.01M.5 48.5h23.01M.5 49.5h23.01M.5 50.5h23.01M.5 51.5h23.01M.5 52.5h23.01M.5 53.5h23.01M.5 54.5h23.01M.5 55.5h23.01M.5 56.5h23.01M.5 57.5h23.01M.5 58.5h23.01M.5 59.5h23.01M.5 60.5h23.01M.5 61.5h23.01M.5 62.5h23.01M.5 63.5h23.01M.5 64.5h23.01M.5 65.5h23.01M.5 66.5h23.01M.5 67.5h23.01M.5 68.5h23.01M.5 69.5h23.01M.5 70.5h23.01M.5 71.5h23.01M.5 72.5h23.01M.5 73.5h23.01M.5 74.5h23.01M.5 75.5h23.01M.5 76.5h23.01M.5 77.5h23.01M.5 78.5h23.01M.5 79.5h23.01M.5 80.5h23.01M.5 81.5h23.01M.5 82.5h23.01M.5 83.5h23.01M.5 84.5h23.01M.5 85.5h23.01M.5 86.5h23.01M.5 87.5h23.01M.5 88.5h23.01M.5 89.5h23.01M.5 90.5h23.01M.5 91.5h23.01M.5 92.5h23.01M.5 93.5h23.01M.5 94.5h23.01M.5 95.5h23.01M.5 96.5h6.01"/></svg>
+      <svg class="across" viewBox="0 0 97 24" preserveAspectRatio="none" aria-hidden="true"><path d="M.5 .5v23.01M1.5 .5v23.01M2.5 .5v23.01M3.5 .5v23.01M4.5 .5v23.01M5.5 .5v23.01M6.5 .5v23.01M7.5 .5v23.01M8.5 .5v23.01M9.5 .5v23.01M10.5 .5v23.01M11.5 .5v23.01M12.5 .5v23.01M13.5 .5v23.01M14.5 .5v23.01M15.5 .5v23.01M16.5 .5v23.01M17.5 .5v23.01M18.5 .5v23.01M19.5 .5v23.01M20.5 .5v23.01M21.5 .5v23.01M22.5 .5v23.01M23.5 .5v23.01M24.5 .5v23.01M25.5 .5v23.01M26.5 .5v23.01M27.5 .5v23.01M28.5 .5v23.01M29.5 .5v23.01M30.5 .5v23.01M31.5 .5v23.01M32.5 .5v23.01M33.5 .5v23.01M34.5 .5v23.01M35.5 .5v23.01M36.5 .5v23.01M37.5 .5v23.01M38.5 .5v23.01M39.5 .5v23.01M40.5 .5v23.01M41.5 .5v23.01M42.5 .5v23.01M43.5 .5v23.01M44.5 .5v23.01M45.5 .5v23.01M46.5 .5v23.01M47.5 .5v23.01M48.5 .5v23.01M49.5 .5v23.01M50.5 .5v23.01M51.5 .5v23.01M52.5 .5v23.01M53.5 .5v23.01M54.5 .5v23.01M55.5 .5v23.01M56.5 .5v23.01M57.5 .5v23.01M58.5 .5v23.01M59.5 .5v23.01M60.5 .5v23.01M61.5 .5v23.01M62.5 .5v23.01M63.5 .5v23.01M64.5 .5v23.01M65.5 .5v23.01M66.5 .5v23.01M67.5 .5v23.01M68.5 .5v23.01M69.5 .5v23.01M70.5 .5v23.01M71.5 .5v23.01M72.5 .5v23.01M73.5 .5v23.01M74.5 .5v23.01M75.5 .5v23.01M76.5 .5v23.01M77.5 .5v23.01M78.5 .5v23.01M79.5 .5v23.01M80.5 .5v23.01M81.5 .5v23.01M82.5 .5v23.01M83.5 .5v23.01M84.5 .5v23.01M85.5 .5v23.01M86.5 .5v23.01M87.5 .5v23.01M88.5 .5v23.01M89.5 .5v23.01M90.5 .5v23.01M91.5 .5v23.01M92.5 .5v23.01M93.5 .5v23.01M94.5 .5v23.01M95.5 .5v23.01M96.5 .5v6.01"/></svg>
+      <i class="work" style="--a:201;--z:232"></i>
+      <b class="sum">232분</b>
+    </div>
+    <ol class="events note">
+      <li style="--m:0;--s:-2px;--r:2"><time>01:00</time>정산 시작</li>
+      <li style="--m:10;--s:-4px;--r:1"><time>01:10</time>색인 작업 시작</li>
+      <li style="--m:12;--s:11px;--r:0"><time>01:12</time>첫 잠금 대기</li>
+      <li style="--m:201;--s:-9px;--r:1"><time>04:21</time>당직자가 색인 작업을 멈춤</li>
+      <li style="--m:232;--s:-9px;--r:0"><time>04:52</time>정산 끝</li>
+    </ol>
+    <svg class="leads" aria-hidden="true"><path d="M0 7.5L10 .5M0 26L10 20.5M0 45L10 25M0 415h10M0 479h10"/></svg>
+    <p class="six note"><time>06:00</time> 입금 안내 문자 18,240건이 나가 있어야 할 때</p>
+    <div class="missed">
+      <p class="huge">5,102건</p>
+      <p>6시를 넘겨 나갔습니다.</p>
+    </div>
+    <div class="late"></div>
+    <p class="last note"><time>07:26</time> 가장 늦은 문자</p>
+  </div>
+</section>
+
+<div class="notes">
+  <div>
+    <p class="big">2,311번</p>
+    <p>잠금이 풀리지 않아 04:20까지 다시 시도했습니다. 점 하나가 한 번입니다.</p>
+  </div>
+  <div>
+    <p><b>12월 9일에 색인 다시 만들기를 01:10으로 옮기면서 정산과 겹쳤습니다.</b> 13일까지는 자료가 적어 드러나지 않았습니다.</p>
+  </div>
+</div>
+
+<section class="fixed">
+  <h2>고친 것</h2>
+  <ol>
+    <li><time>14일</time><p>색인 작업을 05:30으로 옮겼습니다.</p></li>
+    <li><time>15일</time><p>정산이 도는 동안에는 색인 작업이 시작되지 않게 했습니다.</p></li>
+  </ol>
+</section>
+
+<section class="decide" id="decide">
+  <h2 class="ask"><span>다시 시도하는 간격을</span> <span>5초에서 30초로</span> <span>늘릴까요?</span></h2>
+  <p>저희 의견은 늘리는 쪽입니다.</p>
+  <div class="choice">
+    <h3>5초 그대로 둔다</h3>
+    <div>
+      <svg viewBox="0 0 12 1" aria-hidden="true"><path class="hit" d="M.5 .5H11.51"/></svg>
+      <p>잠금이 풀리지 않을 때 헛도는 시도가 지금과 같습니다.</p>
+    </div>
+    <div>
+      <svg viewBox="0 0 12 1" aria-hidden="true"><rect class="usual" y=".19" width="10.364" height=".62"/></svg>
+      <p>평소 정산이 끝나는 때도 지금과 같습니다.</p>
+    </div>
+  </div>
+  <div class="choice new">
+    <h3>30초로 늘린다</h3>
+    <div>
+      <svg viewBox="0 0 12 1" aria-hidden="true"><path class="gone" d="M.5 .5H11.51"/><path class="hit six-apart" d="M.5 .5H11"/></svg>
+      <p>잠금이 풀리지 않을 때 헛도는 시도가 6분의 1로 줍니다.</p>
+    </div>
+    <div>
+      <svg viewBox="0 0 12 1" aria-hidden="true"><rect class="usual" y=".19" width="10.364" height=".62"/><rect class="more" x="10.364" y=".19" width=".545" height=".62"/></svg>
+      <p>대신 평소에도 정산이 최대 2분 늦게 끝날 수 있습니다.</p>
+    </div>
+  </div>
+</section>
+</main>

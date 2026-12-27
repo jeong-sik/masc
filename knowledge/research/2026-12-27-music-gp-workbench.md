@@ -185,3 +185,24 @@ Studio에서는 180 Hz, 1 kHz, 4.5 kHz를 기준으로 삼는다.
 [WAI-ARIA 창 분리선](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)의
 조작 원칙을 따라 악보 아래 도구의 높이를 포인터와 키보드로 바꾼다.
 높이를 바꿔도 악보 폭이 그대로라면 음표와 마디 좌표를 다시 만들지 않는다.
+
+## 박과 성부로 편집하기
+
+[복사할 단위](https://www.guitar-pro.com/docs/gp8/score/assistant/copy-paste)가
+한 트랙이면 박과 성부를 다룬다. 모든 트랙을 선택하면 박자표와
+마디 경계도 움직인다. 여러 번 붙이거나 가사 이외의 문구, 구간과
+변화 지점을 뺄 때 원본의 포함 여부를 바꾸지 않아야 한다.
+타악기와 선율 악기 사이에서는 리듬만 옮길 수 있다.
+
+[음표 입력](https://www.guitar-pro.com/docs/gp8/score/note/note-input)에서는
+한 번 눌러 커서를 옮기고 다음 입력으로 음표를 바꾼다.
+[성부](https://www.guitar-pro.com/docs/gp8/score/voices)의 위치는
+같은 보표 안에서 서로 다르다. 한 성부에 빈 박을 넣을 때에도
+다른 성부의 첫 음과 마지막 음은 원래 자리에 남아야 한다.
+
+[편집 보조](https://www.guitar-pro.com/docs/gp8/score/assistant/note-score-assistants)의
+줄별 팜 뮤트와 울림, 자동 운지, 성부 교환과 박자 검사를 구분한다.
+[마디 관리](https://www.guitar-pro.com/docs/gp8/score/bars)에서는
+여러 트랙이 마디를 공유한다. 마디를 넘는 음을 버리면 사용자가 쓴
+선율이 변한다. 필요한 시간은 정확한 분수로 계산하고, 다음 마디가
+필요하면 붙임줄로 연결할 수 있는지 확인한다.

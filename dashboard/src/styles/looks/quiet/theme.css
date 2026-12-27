@@ -1,0 +1,37 @@
+/* Pale rice paper. Dark moss ink, with the first sun reserved for actions. */
+:root[data-dashboard-look="quiet"] {
+  --bg-0: oklch(0.975 0.010 94);
+  --bg-1: oklch(0.990 0.006 104);
+  --bg-2: oklch(0.956 0.013 133);
+  --bg-3: oklch(0.931 0.019 150);
+  --bg-4: oklch(0.898 0.023 155);
+  --line-1: oklch(0.850 0.021 152);
+  --line-2: oklch(0.712 0.029 156);
+  --line-3: oklch(0.545 0.034 161);
+  --fg-1: oklch(0.282 0.041 166);
+  --fg-2: oklch(0.354 0.036 159);
+  --fg-3: oklch(0.418 0.032 161);
+  --fg-4: oklch(0.456 0.024 164);
+  --cta-bg: oklch(0.460 0.106 45);
+  --cta-bg-hover: oklch(0.397 0.093 42);
+  --cta-fg: oklch(0.995 0.004 90);
+  --field-border: var(--line-2);
+  --input-edge-border: var(--line-3);
+  --button-ghost-border: var(--line-1);
+  --card-border: var(--line-1);
+  --card-radius: var(--r-2);
+  --button-radius: var(--r-2);
+  --look-heading: 'Dashboard Hahmlet', AppleMyungjo, Batang, serif;
+  --look-paper: linear-gradient(155deg, var(--bg-1), transparent 62%);
+  --look-panel: linear-gradient(132deg, oklch(1 0 0 / 0.12), transparent 65%);
+  --look-active: linear-gradient(100deg, var(--bg-4), var(--bg-2));
+  --look-rule: linear-gradient(90deg, var(--line-1), var(--brass-1) 58%, var(--line-1));
+  --look-shadow: 0 1px 0 var(--line-1);
+}
+
+:root[data-dashboard-look="quiet"][data-accent="brass"] {
+  --brass-1: var(--cta-bg);
+  --brass-2: var(--cta-bg-hover);
+  --brass-3: oklch(0.342 0.074 44);
+  --focus: var(--cta-bg-hover);
+}

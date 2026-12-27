@@ -211,15 +211,11 @@
 }
 
 .kp-chat-main[data-illustration="quiet"] {
-  --chat-art: radial-gradient(ellipse at 12% 130%, var(--ok) 0%, transparent 54%),
-    radial-gradient(ellipse at 100% 80%, var(--line-2), transparent 52%);
   --chat-corner: var(--radius-lg);
   --chat-rule: linear-gradient(90deg, var(--line-1), transparent);
 }
 
 .kp-chat-main[data-illustration="dusk"] {
-  --chat-art: radial-gradient(ellipse at 74% 46%, var(--brass-1), var(--stalled) 16%, var(--info) 28%, transparent 58%),
-    linear-gradient(0deg, var(--bg-1) 49%, var(--line-3) 50%, var(--bg-0) 51%);
   --chat-corner: 1.25rem 1.25rem 1.25rem var(--r-1);
   --chat-depth: 0 0 1.5rem var(--chat-faint);
 }

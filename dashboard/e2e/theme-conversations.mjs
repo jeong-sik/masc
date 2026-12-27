@@ -124,6 +124,18 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     if (id === null) await page.locator('.kp-chat-main:not([data-illustration])').waitFor()
     else await page.locator(`.kp-chat-main[data-illustration="${id}"]`).waitFor()
   }
+  const checkInherited = async id => {
+    await waitForPicture(id)
+    assert.equal(await field.inputValue(), '')
+    await chat.locator('.kp-msg[data-role=assistant]').first().waitFor()
+    const actual = await readChat(chat)
+    console.info('Inherited chat', size, JSON.stringify(actual))
+    assert.equal(actual.dashboard, id)
+    assert.equal(actual.artwork, id !== null)
+    assert.ok(actual.contrast >= 4.5)
+    assert(!actual.overlap && !actual.outside && !actual.overflow)
+    if (id) await capture(page, size + '-inherited-' + id)
+  }
   if (mobile) {
     // The Keeper owns the phone header while its detail is open. Choose
     // dashboard themes on the roster, then enter using the real row.
@@ -134,8 +146,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
       await page.locator(row).tap()
       await page.locator('[data-keeper-pane=detail] .kp-chat-feed .kp-msg').first().waitFor()
       assert.equal(await page.evaluate(() => location.hash), '#' + address)
-      await waitForPicture(preset === 'dark' ? null : preset)
-      assert.equal(await field.inputValue(), '')
+      await checkInherited(preset === 'dark' ? null : preset)
     }
   } else {
     await checkReadingPosition(page, visit)
@@ -172,10 +183,21 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   if (!mobile) {
     for (const id of PICTURE_THEMES) {
       await choose(id)
-      await waitForPicture(id)
+      await checkInherited(id)
       await kept()
-      assert.equal(await field.inputValue(), '')
     }
+    // A linked conversation owns its picture until the reader clears it.
+    await field.selectOption('dusk')
+    await choose('quiet')
+    await waitForPicture('dusk')
+    assert.equal(await field.inputValue(), 'dusk')
+    assert.equal((await readChat(chat)).dashboard, 'quiet')
+    await kept()
+    await field.selectOption('')
+    await waitForPicture('quiet')
+    await chat.locator('.kp-chat-jump').press('Enter')
+    assert.ok(await firstAnswer.evaluate(node => node === document.activeElement))
+    await kept()
     await choose('dark')
     await waitForPicture(null)
   }

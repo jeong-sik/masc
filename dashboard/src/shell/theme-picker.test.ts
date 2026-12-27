@@ -4,7 +4,7 @@ import { PICTURE_THEMES, THEMES, type ThemePreset } from '../lib/appearance-name
 import { readArtifactFoundationTheme } from '../lib/artifact-theme-tokens'
 import { h } from '../lib/html'
 import {
-  activeTheme, initUserPrefs, resetUserPrefs, sanitizeUserPrefs, updateUserPrefs,
+  activeTheme, initUserPrefs, pictureChoice, resetUserPrefs, sanitizeUserPrefs, updateUserPrefs,
   USER_PREFS_STORAGE_KEY, userPrefs,
 } from '../lib/user-prefs'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -67,6 +67,28 @@ describe('dashboard theme selection', () => {
     fireEvent.click(tile(screen.getByRole('dialog'), 'dark'))
     expect(root.dataset.dashboardLook).toBeUndefined()
     expect(userPrefs.value).toMatchObject({ theme: 'dark', lanesLook: 'machine', accent: 'jade' })
+  })
+
+  it('keeps the linked picture and saved workflow separate when choosing a quiet theme', () => {
+    updateUserPrefs({ lanesLook: 'lodge', accent: 'jade' })
+    render(h(ThemePicker, {}))
+    const select = (id: 'quiet' | 'dusk') => {
+      fireEvent.click(screen.getByRole('button'))
+      fireEvent.click(tile(screen.getByRole('dialog'), id))
+    }
+    select('quiet')
+    expect(activeTheme.value).toBe('light')
+    expect(pictureChoice().artwork).toBe('quiet')
+    expect(pictureChoice('dusk').artwork).toBe('dusk')
+    act(() => { updateUserPrefs({ contrast: 'high' }) })
+    select('dusk')
+    expect(activeTheme.value).toBe('dark')
+    expect(pictureChoice()).toEqual({ selected: 'dusk', artwork: null })
+    expect(pictureChoice('quiet')).toEqual({ selected: 'quiet', artwork: null })
+    act(() => { updateUserPrefs({ contrast: 'normal' }) })
+    expect(pictureChoice().artwork).toBe('dusk')
+    expect(pictureChoice('quiet').artwork).toBe('quiet')
+    expect(userPrefs.value).toMatchObject({ theme: 'dusk', accent: 'jade', lanesLook: 'lodge' })
   })
 
   it('visits samples by keyboard and restores the opener on Escape without saving', () => {

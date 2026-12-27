@@ -859,9 +859,34 @@ pressure, swap, and tool execution latency on the machines involved.
 
 ### Changing Docker limits
 
-Set `memory`, `pids_limit`, `nofile_limit` and `tmpfs_size` in the workspace's
-`[sandbox]` section of `runtime.toml`. The minimum effective values are 32 PIDs
-and 1024 open files. These settings apply to every Docker Keeper in the workspace.
+Set the workspace defaults in the `[sandbox]` section of `runtime.toml`.
+An administrator can override any of the four settings in the existing
+`[keeper]` section of one Docker Keeper's file.
+
+```toml
+# <base>/.masc/config/keepers/report-reader.toml
+[keeper]
+sandbox_profile = "docker"
+sandbox_image = "base"
+docker_memory = "512m"
+docker_pids_limit = 96
+```
+
+This Keeper still inherits the workspace limits for open files and temporary
+space. Remove a key to follow that workspace setting again. The Keeper file
+can raise or lower a limit. Allow enough memory for all running containers.
+
+| Keeper setting | Workspace default key | Accepted Keeper value |
+| --- | --- | --- |
+| `docker_memory` | `memory` | Whole MiB or GiB with `m` or `g`, at least `6m` |
+| `docker_pids_limit` | `pids_limit` | Integer of 32 or more, including threads |
+| `docker_nofile_limit` | `nofile_limit` | Integer of 1024 or more per process, soft and hard |
+| `docker_tmpfs_size` | `tmpfs_size` | Positive whole MiB or GiB with `m` or `g` for `/tmp` |
+
+An invalid Keeper value prevents saving through the settings editor. If you
+edit a file by hand, the loader reports the field and refuses the profile.
+Check `resource_config` in the Keeper sandbox status for the next launch.
+When reverting to a version that predates these keys, remove them first.
 
 After MASC loads a change, a new turn uses a container with the requested
 limits. A running turn keeps its container. The mounted workspace files remain

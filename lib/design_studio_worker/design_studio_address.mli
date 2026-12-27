@@ -28,6 +28,14 @@ val on_the_page : element -> (string, string) result
 val mark_of_text : string -> (string, string) result
 (** Of an element that is {!on_the_page}. *)
 
+(** What a picture shows alone. *)
+type place =
+  | Marked of string  (** The mark of an element that is {!on_the_page}. *)
+  | Found of string  (** A selector, for the first element that it finds. *)
+
+val place_of_text : string -> (place, string) result
+val place_text : place -> string
+
 val marks : (string * string) Argument_shape.t
 (** An element that is in two drafts: its mark in the first and in the second. *)
 

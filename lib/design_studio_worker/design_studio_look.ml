@@ -11,24 +11,28 @@ open Result.Syntax
 let wrong why = Error (Reply.Wrong why)
 
 (* A draft, or an element of it, at a frame. *)
-type shot = { seen : Kit.seen; mark : string option; frame : string }
+type shot = { seen : Kit.seen; place : Address.place option; frame : string }
 
-let called { seen = { address; _ }; mark; frame } =
-  Printf.sprintf "%s at %s" (Option.fold mark ~none:address ~some:(Address.element address)) frame
+(* An address has the mark of an element in it, and no selector. *)
+let called { seen = { address; _ }; place; frame } =
+  let what = match place with
+    | Some (Address.Marked mark) -> Address.element address mark
+    | Some (Found _) | None -> address in
+  Printf.sprintf "%s at %s" what frame
 
 let shot kit ~keeper ~frame ~at address =
-  let of_draft at mark =
+  let of_draft at place =
     let* seen = Kit.seen kit ~keeper at in
     let+ frame = match frame, seen.draft.frames with
       | Some frame, known -> Kit.frame kit ~known frame
       | None, first :: _ -> Ok first
       | None, [] -> Error (Reply.only_the_operator (seen.address ^ " has no frame.")) in
-    { seen; mark; frame } in
+    { seen; place; frame } in
   match address, at with
-  | Address.Draft (design, which), mark -> of_draft { design; which } mark
+  | Address.Draft (design, which), place -> of_draft { design; which } place
   | Element (design, which, element), None ->
     let* mark = Result.map_error (fun why -> Reply.Wrong (why ^ ".")) (Address.on_the_page element) in
-    of_draft { design; which } (Some mark)
+    of_draft { design; which } (Some (Address.Marked mark))
   | Element (_, _, element), Some _ ->
     wrong (Printf.sprintf "at goes with a whole draft, and this address names %s." (Address.mark element))
   | Design name, _ -> wrong (Printf.sprintf "Say which draft of %s to look at. %s lists them." name (Tools.to_read name))
@@ -41,9 +45,9 @@ let asked (kit : Kit.t) question = match Kit.ask_for_long kit kit.looks question
   | Some answer -> Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
 
 (* The first line names what is seen, and the others go on from there. *)
-let drawn_anew (kit : Kit.t) { seen; mark; frame } ~scale how =
+let drawn_anew (kit : Kit.t) { seen; place; frame } ~scale how =
   let* to_draw = Drawings.to_draw kit.drawings seen.draft in
-  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:mark ~scale how) in
+  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:(Option.map Address.place_text place) ~scale how) in
   let says = match picture.says with
     | [] -> []
     | first :: more -> (seen.address ^ ": " ^ first) :: more in
@@ -56,9 +60,9 @@ let of_its_drawing shot (drawn : Protocol.drawn) (shown : Protocol.shown) =
   { picture = { bytes = shown.picture; across = shown.width; down = shown.height; says = size :: lacks };
     glance = shown.glance }
 
-let take (kit : Kit.t) ({ seen = { design; draft; address = _ }; mark; frame } as shot) ~scale how =
+let take (kit : Kit.t) ({ seen = { design; draft; address = _ }; place; frame } as shot) ~scale how =
   let is_here (shown : Protocol.shown) = String.equal shown.frame frame in
-  match mark, scale, how with
+  match place, scale, how with
   | None, 1, Protocol.At_rest when List.mem frame draft.frames ->
     let* made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:false ~until:kit.until in
     (match List.find_opt is_here made.drawn.shown with

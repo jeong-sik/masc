@@ -64,7 +64,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
   const palette = commandPalette(host, {
-    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection }),
+    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
     focus: focusPaper, commit: entry.commit, fail,
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })

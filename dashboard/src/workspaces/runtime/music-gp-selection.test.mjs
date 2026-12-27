@@ -89,6 +89,56 @@ it('checks and fills only the selected voice on the stored measures in one undo 
   expect(voice().beats).toHaveLength(3)
 })
 
+it('loops two beats, cuts them into rests, pastes them twice, and restores the loop on undo', () => {
+  const { pick, action, field, key, plays, current } = editor()
+  const notes = () => current().tracks[0].staves[0].bars[0].voices[0].beats.map(b => b.notes.length)
+  pick('unit').value = 'beats'
+  pick('unit').dispatchEvent(new Event('change'))
+  key('ArrowRight', { shiftKey: true })
+  pick('repeat').click()
+  expect(plays[0]).toEqual({ start: 0, repeat: { startTick: 0, endTick: 1920 } })
+  pick('repeat').click()
+  key('x', { metaKey: true })
+  expect(notes()).toEqual([0, 0, 0, 0])
+  field('pasteMode').value = 'replace'
+  field('beatCopies').value = '2'
+  action('pasteBeats').click()
+  expect(notes()).toEqual([1, 0, 1, 0])
+  expect(current().masterBars).toHaveLength(3)
+  pick('undo').click()
+  expect(notes()).toEqual([0, 0, 0, 0])
+  pick('undo').click()
+  expect(notes()).toEqual([1, 0, 0, 0])
+  pick('repeat').click()
+  expect(plays[1]).toEqual(plays[0])
+})
+
+it('marks only chosen strings, copies into a fourth voice, and checks all staves from the passage panel', () => {
+  const { host, pick, action, field, key, current } = editor()
+  const first = () => current().tracks[0].staves[0].bars[0]
+  host.querySelector('[data-panel=passage]').click()
+  for (const b of host.querySelectorAll('[data-passage=lines] input')) b.checked = b.value === '1'
+  action('markStrings').click()
+  expect(first().voices[0].beats[0].notes[0].isPalmMute).toBe(true)
+  field('otherVoice').value = '3'
+  action('copyVoice').click()
+  expect(pick('voice').value).toBe('3')
+  expect(first().voices[3].beats[0].notes[0].realValue).toBe(64)
+  action('clearStrings').click()
+  expect(first().voices[3].beats[0].notes[0].isPalmMute).toBe(false)
+  expect(first().voices[0].beats[0].notes[0].isPalmMute).toBe(true)
+  key('Delete', { shiftKey: true })
+  action('scanBars').click()
+  const result = host.querySelector('[data-selection=meters] [data-meter=under]')
+  expect(result).toBeTruthy()
+  result.click()
+  expect(pick('voice').value).toBe('3')
+  action('rebar').click()
+  expect(pick('meter').dataset.meter).toBe('full')
+  key('1', { ctrlKey: true })
+  expect(pick('voice').value).toBe('0')
+})
+
 it('confirms pending frets before applying the assigned command and rejects collisions', () => {
   const storageKey = 'masc.music.gp.shortcuts'
   onTestFinished(() => window.localStorage.removeItem(storageKey))

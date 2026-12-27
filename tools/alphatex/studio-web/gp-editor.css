@@ -116,6 +116,18 @@
 .ms-gp-main [data-gp=tools] p { color:var(--fg-2); font-size:12px; line-height:1.55 }
 .ms-gp-selected-bar { background:var(--brass-soft); border-bottom:2px solid var(--brass-1) }
 .ms-gp-selected-note { outline:2px solid var(--focus); outline-offset:3px; border-radius:3px; background:var(--brass-soft) }
+.ms-gp-main .ms-score[data-unit=beats],.ms-gp-main .ms-score[data-unit=string] { touch-action:pinch-zoom }
+.ms-gp-main [data-unit=string] svg { cursor:ns-resize }
+.ms-gp-string {
+  position:absolute; box-sizing:border-box; pointer-events:none; outline:1px solid var(--focus);
+  outline-offset:2px; border-radius:2px; background:var(--selection-bg-inactive);
+}
+.ms-gp-string.is-target { outline:2px solid var(--brass-1); background:var(--brass-soft) }
+.ms-gp-main [data-unit=beats] .ms-gp-range-bar { border:1px solid var(--brass-border); border-bottom:2px solid var(--brass-1) }
+.ms-gp-main .ms-gp-strings { display:flex; gap:6px; flex-wrap:wrap }
+.ms-gp-main .ms-gp-strings label { display:flex; width:auto; gap:4px; padding:4px 6px; background:var(--bg-2); border-radius:4px }
+.ms-gp-main .ms-gp-strings input { margin:0 }
+.ms-gp-location [data-gp=span] { max-width:14rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ms-gp-playing { background:var(--selection-bg-inactive); border-inline:2px solid var(--focus) }
 @container (max-width: 47rem) {
   .ms-gp-editor > :is(header,footer,.ms-gp-location) { padding:5px; gap:4px }

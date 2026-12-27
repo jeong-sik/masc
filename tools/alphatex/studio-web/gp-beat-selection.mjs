@@ -14,14 +14,11 @@ export function beatSpan(pos) {
 export function withBeatAnchor(score, pos, previous, change, mode) {
   if (mode !== 'beats') return pos
   const reset = () => ({ ...pos, anchor: pos.bar, anchorBeat: pos.beat })
-  if (change.anchorBeat !== undefined) {
-    const origin = { ...pos, bar: pos.anchor, beat: change.anchorBeat }
-    if (!beatIn(score, origin)) return reset()
-    return { ...pos, anchorBeat: origin.beat }
-  }
-  if (!isBeatRange(previous) || change.bar !== undefined || change.beat !== undefined ||
-      change.anchor !== undefined || !sameVoice(pos, previous)) return reset()
-  return withBeatAnchor(score, pos, previous, { anchorBeat: previous.anchorBeat }, mode)
+  const keep = isBeatRange(previous) && change.bar === undefined && change.beat === undefined &&
+    change.anchor === undefined && sameVoice(pos, previous)
+  const anchorBeat = change.anchorBeat ?? (keep ? previous.anchorBeat : undefined)
+  if (anchorBeat === undefined || !beatIn(score, { ...pos, bar: pos.anchor, beat: anchorBeat })) return reset()
+  return { ...pos, anchorBeat }
 }
 
 export function passageName(pos) {

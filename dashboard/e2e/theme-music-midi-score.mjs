@@ -5,20 +5,30 @@ import * as engine from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 
-function take() {
+function take(secondPitch = 55) {
   const part = (channel, key, start) => [
     { kind: 'channel', tick: start, bytes: [0xc0 + channel, 25] },
     { kind: 'channel', tick: start, bytes: [0x90 + channel, key, 80] },
     { kind: 'channel', tick: start + 480, bytes: [0x80 + channel, key, 0] },
     { kind: 'meta', type: 0x2f, tick: 1920, data: [] },
   ]
-  return Buffer.from(exportMidiSource(midiSourceFromTracks([part(0, 64, 17), part(1, 55, 0)], { ppq: 480 })))
+  return Buffer.from(exportMidiSource(midiSourceFromTracks([part(0, 64, 17), part(1, secondPitch, 0)], { ppq: 480 })))
 }
 
-async function save(page, button) {
+async function save(page, button, filename) {
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()])
   assert.equal(await download.failure(), null)
+  if (filename) assert.equal(download.suggestedFilename(), filename)
   return readFile(await download.path())
+}
+
+function readPart(bytes) {
+  const score = engine.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes))
+  assert.equal(score.tracks.length, 1)
+  const output = scorePerformance(engine, { score, settings: new engine.Settings() })
+  const notes = midiSourcePattern(output.midi).notes.map(n => [n.pitch, n.start, n.duration])
+    .sort((a, b) => a[0] - b[0])
+  return { tuning: score.tracks[0].staves[0].tuning, notes }
 }
 
 export async function checkMidiScore(page, app, directory) {
@@ -76,13 +86,10 @@ export async function checkMidiScore(page, app, directory) {
     assert(await ui('recovery').isHidden())
   } finally { await page.setViewportSize(prior) }
   await ui('paper').locator('svg').first().waitFor()
-  const bytes = await save(page, ui('download'))
-  const score = engine.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes))
-  assert.equal(score.tracks.length, 1)
-  assert.equal(score.tracks[0].staves[0].tuning.at(-1), 38)
-  const output = scorePerformance(engine, { score, settings: new engine.Settings() })
-  assert.deepEqual(midiSourcePattern(output.midi).notes.map(n => [n.pitch, n.start, n.duration])
-    .sort((a, b) => a[0] - b[0]), [[55, 0, 960], [64, 0, 960]])
+  const bytes = await save(page, ui('download'), 'Signal.gp')
+  const merged = readPart(bytes)
+  assert.equal(merged.tuning.at(-1), 38)
+  assert.deepEqual(merged.notes, [[55, 0, 960], [64, 0, 960]])
   await stage.screenshot({ path: join(directory, 'desktop-midi-score.png') })
   try {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -114,10 +121,34 @@ export async function checkMidiScore(page, app, directory) {
   await gp('close').click()
   await panel.waitFor({ state: 'detached' })
   assert.equal(await ui('tuning').inputValue(), 'Drop D')
+  // Selecting a format-2 file only presents a menu. Rebuild the first
+  // song with its own settings before committing to a different pattern.
+  const patterns = take(60)
+  patterns.writeUInt16BE(2, 8) // SMF format field, independent sequences
+  await ui('file').setInputFiles({ name: 'Parts.mid', mimeType: 'audio/midi', buffer: patterns })
+  await ui('pattern').waitFor()
+  assert.equal(await ui('pattern').inputValue(), '')
+  assert(await ui('settings').isVisible())
+  assert(await ui('reason').isHidden())
+  for (const key of ['edit', 'download', 'converted']) assert(await ui(key).isDisabled())
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await ui('rebuild').scrollIntoViewIfNeeded()
+    assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await stage.screenshot({ path: join(directory, 'phone-midi-score-pattern-choice.png') })
+    await ui('rebuild').click()
+    await ui('paper').locator('svg').first().waitFor()
+    assert.deepEqual(readPart(await save(page, ui('download'), 'Signal.gp')), merged)
+  } finally { await page.setViewportSize(prior) }
   await ui('grid').selectOption('0')
   await stage.locator('[data-midi=status][role=alert]').waitFor()
   for (const key of ['edit', 'download', 'converted']) assert(await ui(key).isDisabled())
   assert.equal(await ui('paper').locator('svg').count(), 0)
+  await ui('pattern').selectOption('1')
+  await ui('paper').locator('svg').first().waitFor()
+  const replacement = readPart(await save(page, ui('download'), 'Parts.gp'))
+  assert.deepEqual(replacement.notes, [[60, 0, 960]])
+  console.info('Independent MIDI pattern replaced the retained song', { before: merged.notes, after: replacement.notes })
   await ui('close').click()
   await stage.waitFor({ state: 'detached' })
   console.info('MIDI transcription, merged tracks, mobile preview and exact GP handoff', { bytes: bytes.length })

@@ -146,12 +146,13 @@ val read_journal_rows_path : string -> (string, read_failure) result
     ['\n']. {!page_of_rows} decodes the rows one page needs. Never raises
     except [Eio.Cancel.Cancelled]. *)
 
-val next_sequence : ?require_existing:bool -> journal -> (int, read_failure) result
-(** Cursor for a new producer segment of the same operation. Missing journals
-    start at zero unless [require_existing] is true for a retained continuation;
-    corrupt, unreadable, unsupported-epoch or torn journals refuse resume. A retained continuation
-    also requires a durable last Run_finished/Event_error boundary, so a dropped
-    final append cannot reuse a sequence already delivered to a live reader. *)
+val next_sequence : journal -> (int, read_failure) result
+(** The number of the first event of the next run that writes this journal: one
+    past its last row, and 0 when there is no journal. The end of the process
+    can leave the last run without its [Run_finished] or [Event_error], and a
+    fragment of an append after the last row. The next run follows both. A
+    journal that cannot be read, holds a bad row or belongs to another epoch is
+    the error. *)
 
 (** What {!record_terminal_error} left in the journal. *)
 type terminal_error_receipt =

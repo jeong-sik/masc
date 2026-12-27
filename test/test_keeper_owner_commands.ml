@@ -794,7 +794,15 @@ let test_stopping_rejects_new_commands () =
   | Ok _ -> fail "stopping owner accepted a chat operation"
 ;;
 
-let test_stopping_cancels_and_joins_active_child () =
+(* Who stops the running turn. *)
+type stopped_by =
+  | The_server
+  | A_person
+
+(* Both stops cancel the turn and wait for what it holds. A person's stop ends
+   the request. The server's ends the run, so the request keeps its input for
+   the next start, and nobody is told that it failed. *)
+let test_a_stop_cancels_and_joins_the_active_child stopped_by () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   let child_started, resolve_child_started = Eio.Promise.create () in
@@ -845,48 +853,51 @@ let test_stopping_cancels_and_joins_active_child () =
           ~source:operation_source
           ~input:(operation_input "cancel me")));
   Eio.Promise.await child_started;
-  ignore (owner_ok (Keeper_owner.begin_stopping owner));
+  (match stopped_by with
+   | The_server -> ignore (owner_ok (Keeper_owner.begin_stopping owner))
+   | A_person ->
+     (match fst (owner_ok (Keeper_owner.interrupt_turn owner (Keeper_turn_slot.Direct_operation operation_id))) with
+      | Keeper_turn_slot.Interrupt_result Keeper_turn_slot.Operation_interrupt_signalled ->
+        ignore (await_terminal owner operation_id 1_000)
+      | Keeper_turn_slot.Interrupt_result
+          ( Keeper_turn_slot.Operation_not_current _
+          | Keeper_turn_slot.Operation_settling
+          | Keeper_turn_slot.Operation_maintenance_running
+          | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn
+          | Keeper_turn_slot.Operation_interrupt_failed _ )
+      | Keeper_turn_slot.Pending_admission_paused -> fail "the person's stop did not reach the turn"));
   Eio.Promise.await child_released;
   check (option string) "the stopped turn can still name itself on its rows"
     (Some (Ids.Turn_ref.to_string original_turn))
     (Option.map Ids.Turn_ref.to_string !named_when_stopped);
   let operation = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
-  (match operation.state with
-   | Chat_operation.Failed { failure = { kind; outcome_ref; _ }; _ } ->
-     check (option string) "cancelled operation retains the original producer turn"
-       (Some (Ids.Turn_ref.to_string original_turn)) outcome_ref;
-     check string
-       "stopped active child is terminal"
-       "Interrupted_by_restart"
-       (Chat_operation.failure_kind_to_string kind)
-   | state ->
-     fail
-       ("stopping returned before terminal persistence: "
-        ^ Chat_operation.state_to_string state));
-  match !settled with
-  | Some (settled_keeper, Some claimed_id, Keeper_operation_runner.Operation_failed { kind; detail; _ })
-    ->
+  match stopped_by, operation.state, !settled with
+  | The_server, Chat_operation.Running _, None ->
+    check bool "the request keeps its input for the next start" true (Option.is_some operation.input)
+  | ( A_person
+    , Chat_operation.Failed { failure; _ }
+    , Some (settled_keeper, Some claimed_id, Keeper_operation_runner.Operation_failed reported) ) ->
+    check (option string) "cancelled operation retains the original producer turn"
+      (Some (Ids.Turn_ref.to_string original_turn)) failure.outcome_ref;
     check string "settle hook keeper" "stopping-active-child" settled_keeper;
     check
       string
       "settle hook operation id"
       (Chat_operation.Operation_id.to_string operation_id)
       (Chat_operation.Operation_id.to_string claimed_id);
-    check
-      string
-      "settle hook failure kind"
-      "Interrupted_by_restart"
-      (Chat_operation.failure_kind_to_string kind);
-    check
-      string
-      "settle hook detail"
-      "Keeper owner stopped the active turn"
-      detail
-  | Some (_, None, _) -> fail "settle hook fired without a claimed operation id"
-  | Some (_, _, (Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _)) ->
-    fail "cancelled turn settled as success"
-  | Some (_, _, Keeper_operation_runner.Operation_deferred) -> fail "cancelled turn settled as deferred"
-  | None -> fail "settle hook did not fire before stop completed"
+    List.iter (fun (who, kind) ->
+        check string who
+          (Chat_operation.failure_kind_to_string Chat_operation.Turn_cancelled)
+          (Chat_operation.failure_kind_to_string kind))
+      [ "the request ends as the person's cancel", failure.kind
+      ; "settle hook failure kind", reported.kind
+      ]
+  | (The_server | A_person), state, settled ->
+    fail
+      (Printf.sprintf
+         "the stop left the request %s and %s the settle hook"
+         (Chat_operation.state_to_string state)
+         (if Option.is_some settled then "called" else "did not call"))
 ;;
 
 (* The runner had its result when the stop cancelled it. The operation keeps
@@ -1325,9 +1336,13 @@ let suites =
             `Quick
             test_stopping_rejects_new_commands
       ; test_case
-            "stopping cancels and joins active child"
+            "stopping cancels and joins active child, and leaves its request"
             `Quick
-            test_stopping_cancels_and_joins_active_child
+            (test_a_stop_cancels_and_joins_the_active_child The_server)
+      ; test_case
+            "a person's stop cancels and joins active child, and ends its request"
+            `Quick
+            (test_a_stop_cancels_and_joins_the_active_child A_person)
       ; test_case
             "stopping keeps a result the runner returned"
             `Quick

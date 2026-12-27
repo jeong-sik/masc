@@ -412,7 +412,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
         (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun owner exn ->
              Eio.Promise.resolve mark_faulted (owner, exn))
-           ~stored_answer:(fun _ -> None)
+           ~stored_answer:(fun _ -> Keeper_operation_runner.Empty)
            ~sw:pool_sw
            ~base_path:temp_dir
            ~store:
@@ -431,7 +431,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
         (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun _owner exn ->
              failf "sibling bulkhead unexpectedly faulted: %s" (Printexc.to_string exn))
-           ~stored_answer:(fun _ -> None)
+           ~stored_answer:(fun _ -> Keeper_operation_runner.Empty)
            ~sw:pool_sw
            ~base_path:temp_dir
            ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }

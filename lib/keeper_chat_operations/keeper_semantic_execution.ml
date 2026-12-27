@@ -772,14 +772,16 @@ let apply ~now action current =
       | Suspend_input_restart restart ->
           (* Only a running execution with no saved continuation restarts from
              its input: a Gate obligation or an input branch is a decision the
-             restart would drop. *)
+             restart would drop. A run that a server restart sent back to its
+             input still stands in the phase of the wait an earlier run took
+             up. *)
           (match current.phase with
-           | Running ->
+           | Running | Resuming_runtime_retry _ | Resuming_gate _ ->
              if current.gate_obligations = [] && Option.is_none current.input_branch
              then unchanged (Recovering {origin = Input_restart restart;
                diagnostic = "stalled turn awaits a run from its admitted input"})
              else reject ()
-           | Preparing | Ready | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
+           | Preparing | Ready | Preparing_checkpoint _
            | Recovering _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resume_input_restart observed ->
           (match current.phase with

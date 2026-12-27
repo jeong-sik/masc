@@ -22,16 +22,18 @@ type resumed
 
 type admission =
   | No_pending
+      (** The operation has no call, or its call ended with every effect known.
+          The next call replaces the receipt of one that ended ({!prepare}). *)
   | Resume of resumed
-  | Terminal_pending of
-      Keeper_native_call.t * Agent_core.Agent.execution_terminal_disposition
+  | Effect_unknown
+      (** Its call ended, and nobody knows what one of its tools did. *)
 
 val load : binding:binding -> (admission, string) result
 (** Read Owner authority and exact retained checkpoints. An Active Owner call
     whose Core journal already terminated is reconciled to an unacknowledged
-    terminal receipt, without fabricating its lost response. A terminal pending
-    call is not a restartable provider attempt. No canonical-history fallback
-    is used for missing or inconsistent retained evidence. *)
+    terminal receipt, without fabricating its lost response. No
+    canonical-history fallback is used for missing or inconsistent retained
+    evidence. *)
 
 val journal_terminal :
   runtime:Agent_core.Agent.execution_runtime ->

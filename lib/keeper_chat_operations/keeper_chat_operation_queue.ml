@@ -174,9 +174,10 @@ let blocked_queued_scopes ?moving_last ?released store ~now ~release_due =
 ;;
 
 (* The queued operation whose execution is still open. A restart leaves one:
-   it puts the operation back in the queue and keeps its native call Active.
-   The store holds one open execution at a time ([semantic_single_running]),
-   so no other operation can open its own before this one has run. *)
+   it puts the operation back in the queue and keeps its execution, with the
+   native call if that is open. The store holds one open execution at a time
+   ([semantic_single_running]), so no other operation can open its own before
+   this one has run. *)
 let interrupted_operation store executions =
   let open_direct (execution : Semantic.t) =
     if Keeper_chat_execution_record.semantic_is_running execution.phase

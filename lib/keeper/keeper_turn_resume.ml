@@ -33,10 +33,11 @@ let load ~config ~meta ~(binding : Native.binding) =
   let* native = Native.load ~binding |> unloadable in
   match native with
   | Native.Resume resumed -> with_owed_approval (Native_call resumed)
-  | Native.Terminal_pending _ ->
+  | Native.Effect_unknown ->
     Error
       (Unloadable
-         "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again")
+         "nobody knows what a tool of the request's last model call did, so the request does not \
+          run again")
   | Native.No_pending ->
     let* decided =
       Gate.load ~config ~meta ~operation_id ~session_dir
@@ -54,7 +55,7 @@ let load ~config ~meta ~(binding : Native.binding) =
             Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id |> unloadable in
           (match retry with
            | Some admission -> with_owed_approval (Runtime_retry admission)
-           | None -> Ok (Admitted_input, None))))
+           | None -> with_owed_approval Admitted_input)))
 ;;
 
 let goes_on = function

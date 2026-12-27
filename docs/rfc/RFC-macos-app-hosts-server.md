@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-03
 updated: 2026-12-23
 author: claude
-related: ["native-keeper-chat-clients", "server-exit-status-is-recorded-by-its-parent", "restart-resumes-running-chat-operations", "host-and-shim-share-one-build-identity"]
+related: ["native-keeper-chat-clients", "server-exit-status-is-recorded-by-its-parent", "a-restart-ends-the-run-not-the-request", "host-and-shim-share-one-build-identity"]
 ---
 
 # macOS 앱은 서버를 찾거나 띄우고, 그 판단은 masc CLI 가 한다
@@ -71,7 +71,7 @@ related: ["native-keeper-chat-clients", "server-exit-status-is-recorded-by-its-p
 ### 1.4 멈추기와 업데이트
 
 - **[사실]** 서버만 멈추는 단독 명령은 없다. `masc setup-stop-previous-owner` 가 주인을 멈춘다(`bin/main_eio.ml:3671`). 이 명령은 `--expected-version` 을 요구한다(`:3668`). 그 값은 `setup-server` 답의 서버 판이다.
-- **[사실]** SIGTERM 을 받으면 정리 hook 과 Board flush 를 하고, 10초 안에 끝나지 않으면 강제로 끝난다(`lib/shutdown.ml:15-16`). 돌던 Keeper 턴은 이어 받지 않고 "graceful drop" 으로 적는다(`:195`). RFC-restart-resumes-running-chat-operations 가 이것을 고치는 중이다.
+- **[사실]** SIGTERM 을 받으면 정리 hook 과 Board flush 를 하고, 10초 안에 끝나지 않으면 강제로 끝난다(`lib/shutdown.ml:15-16`). 돌던 Keeper 턴은 끊긴다. 그 턴이 답하던 요청은 다음 기동이 다시 돌린다([RFC](RFC-a-restart-ends-the-run-not-the-request.md)).
 - **[사실]** 문서의 업데이트 길은 `install.sh --version <tag> --force --no-wizard` 다(`docs/INSTALL.md:733`). 설치만으로는 도는 서버가 바뀌지 않는다(`:769-770`). 이전 판으로 `--force` 하면 설정이 초기화될 수 있다(`:771-774`). 판 문자열만으로는 파일을 가를 수 없다(`:738-739`).
 - **[사실]** `masc --version` 은 앞의 `v` 없이 판을 찍는다(`scripts/install.sh:1878-1880`). 판이 없는 빌드는 `dev` 다(`lib/build_version/build_version.ml:11`).
 
@@ -141,7 +141,7 @@ related: ["native-keeper-chat-clients", "server-exit-status-is-recorded-by-its-p
 - **[제안]** 새 앱이 열리면 자기 tag 와 `masc --version` 을 비교한다. 비교 전에 앞의 `v` 를 떼고, `dev` 는 "모름"으로 본다(§1.4).
   - 앱 tag 가 더 새로우면 `install.sh --version <tag> --base-path <b> --prefix <p> --force --no-wizard` 를 돌린다.
   - 같거나, 설치된 판이 더 새롭거나, 모르면 설치하지 않는다. 이전 판 `--force` 는 설정을 초기화할 수 있다(§1.4).
-- 설치만으로는 도는 서버가 바뀌지 않는다(§1.4). 앱은 "다시 시작하면 돌던 턴이 끝난다"를 보이고, 사용자가 고를 때 `<prefix>/masc restart` 를 부른다. `restart` 는 부른 실행 파일을 띄우므로 새 판이 뜬다(§1.3). RFC-restart-resumes-running-chat-operations 가 들어오면 이 문구를 바꾼다.
+- 설치만으로는 도는 서버가 바뀌지 않는다(§1.4). 앱은 "다시 시작하면 돌던 턴은 끊기고, 받은 요청은 다시 돈다"를 보이고, 사용자가 고를 때 `<prefix>/masc restart` 를 부른다. `restart` 는 부른 실행 파일을 띄우므로 새 판이 뜬다(§1.3).
 - 설치된 판이 앱보다 새로우면 앱은 대화만 막고 앱 업데이트를 안내한다. 대화 wire 는 ATD 생성 타입이라 판이 다르면 읽지 못할 수 있다.
 
 ### D7. 모델과 sandbox 는 서버가 뜬 뒤에 고른다

@@ -164,11 +164,7 @@ let test_tui_and_journal failure () =
     check (list string) (label ^ ": no final reply invented") [] (replies ());
     check (testable Audit.pp_verdict Audit.equal_verdict)
       (label ^ ": journal has no turn terminal") Audit.Journal_truncated
-      (Audit.compare (entries ()) []);
-    match Journal.next_sequence ~require_existing:true journal with
-    | Error (Journal.Journal_corrupt _) -> ()
-    | Error _ -> fail "the journal refused continuation for an unrelated read failure"
-    | Ok _ -> fail "the unfinished turn was admitted as a completed journal segment" in
+      (Audit.compare (entries ()) []) in
   List.iter (E.publish events) fixture.failed_attempt;
   before_completion "candidate failure";
   let diagnostics = frames () |> List.filter (fun json ->
@@ -192,9 +188,6 @@ let test_tui_and_journal failure () =
   let terminal_count = List.fold_left (fun count (entry : Journal.journaled_event) ->
     if Signal.is_terminal entry.event then count + 1 else count) 0 persisted in
   check int "the journal records one turn settlement" 1 terminal_count;
-  (match Journal.next_sequence ~require_existing:true journal with
-   | Ok seq -> check int "continuation starts after the completed segment" (List.length persisted) seq
-   | Error _ -> fail "the authoritative completion did not close the journal segment");
   let delivery_key = match Keeper_chat_delivery_identity.Request_id.of_string operation_id with
     | Ok request_id -> Keeper_chat_delivery_identity.Operation request_id
     | Error detail -> fail detail in

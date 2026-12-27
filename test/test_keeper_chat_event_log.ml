@@ -427,7 +427,6 @@ let test_persisted_epoch_is_preserved () =
         write original;
         check_version actual (L.read_journal_path_result path);
         check_version actual (L.next_sequence journal);
-        check_version actual (L.next_sequence ~require_existing:true journal);
         check_page actual (L.page_of_rows ~path ~since_seq:L.Whole_turn
           ~start:L.first_row ~limit:10 complete);
         (match L.read_page_path ~path ~since_seq:L.Whole_turn ~start:L.first_row ~limit:10 with
@@ -1574,14 +1573,41 @@ let test_golden_replay_matches_live_stream_bytes () =
          5
          (List.length adapter_blocks))
 
+(* The end of the process leaves a run without its last event, and can leave a
+   fragment of the append it was in. The next run follows the last whole row,
+   and its own first row takes the place of the fragment. *)
+let test_the_next_run_follows_a_cut_one () =
+  let base_dir = temp_base_path "keeper-chat-cut-run" in
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
+    let keeper_name = "k" and operation_id = "cut" in
+    let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
+    let starts_at label expected =
+      match L.next_sequence journal with
+      | Ok seq -> Alcotest.(check int) label expected seq
+      | Error _ -> Alcotest.fail (label ^ ": the journal refused the next run") in
+    let run_starts = E.Run_started {run_id="run"; thread_id="keeper:k"} in
+    starts_at "no journal" 0;
+    append_event journal ~seq:0 ~ts:1. run_starts;
+    append_event journal ~seq:1 ~ts:1. (E.Text_delta {text="wor"; response=Server_text});
+    starts_at "a run without its last event" 2;
+    let whole = L.journaled_event_to_string
+        {seq=2; ts=1.; event=E.Text_delta {text="king"; response=Server_text}} in
+    let channel = open_out_gen [ Open_append; Open_wronly; Open_binary ] 0o600
+        (L.journal_path ~base_dir ~keeper_name ~operation_id) in
+    output_string channel (String.sub whole 0 (String.length whole / 2));
+    close_out channel;
+    starts_at "an append that did not complete" 2;
+    append_event journal ~seq:2 ~ts:2. run_starts;
+    Alcotest.(check (list int)) "the runs follow each other without a gap" [0; 1; 2]
+      (List.map (fun (entry : L.journaled_event) -> entry.seq) (read_ok (L.read_journal journal))))
+;;
+
 let test_continued_short_reply_uses_monotonic_journal_ids () =
   let base_dir = temp_base_path "keeper-chat-continued-seq" in
   Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     Eio.Switch.run @@ fun sw ->
     let journal = L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"continued" () in
-    (match L.next_sequence ~require_existing:true journal with
-     | Error L.Journal_missing -> () | _ -> Alcotest.fail "missing retained journal must not reset the cursor");
     let cursor () = match L.next_sequence journal with
       | Ok seq -> seq | Error _ -> Alcotest.fail "journal cursor unavailable" in
     let first = E.create ~first_seq:(cursor ()) ~recorder:{ sw; record = L.append_batch journal } () in
@@ -1590,12 +1616,7 @@ let test_continued_short_reply_uses_monotonic_journal_ids () =
       @ List.init 20 (fun _ -> E.Text_delta {text="working"; response=Server_text})
       @ [E.Continuation_checkpoint {message=""; request_id=Some "continued"};
          E.Text_message_end; E.Run_finished {run_id="run"}] in
-    let before_terminal = List.filter (function E.Run_finished _ -> false | _ -> true) first_events in
-    List.iter (E.publish first) before_terminal;
-    (match L.next_sequence ~require_existing:true journal with
-     | Error (L.Journal_corrupt _) -> ()
-     | _ -> Alcotest.fail "missing terminal append must not reuse a possibly delivered cursor");
-    E.publish first (E.Run_finished {run_id="run"});
+    List.iter (E.publish first) first_events;
     let after = L.After_seq (cursor () - 1) in
     let live = ref [] in
     let resumed = E.create ~first_seq:(cursor ()) ~recorder:{ sw; record = (fun batch ->
@@ -1907,6 +1928,7 @@ let () =
       , [ Alcotest.test_case "text owner validates and roundtrips" `Quick test_text_owner_codec
         ; Alcotest.test_case "journaled server text rows read as server text" `Quick test_journaled_server_text_rows
         ; Alcotest.test_case "continued short reply keeps monotonic journal IDs" `Quick test_continued_short_reply_uses_monotonic_journal_ids
+        ; Alcotest.test_case "the next run follows a cut one" `Quick test_the_next_run_follows_a_cut_one
         ; Alcotest.test_case
             "round trip all constructors"
             `Quick

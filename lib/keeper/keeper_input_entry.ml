@@ -148,22 +148,22 @@ let speaker_value = function
   | Keeper_input_speaker.Host_prompt _ as speaker ->
     Keeper_input_speaker.header_value (Keeper_input_speaker.Present speaker)
 
-let tag ~index ~total entry =
-  let key = Prompt_names.keeper_context_input_entry_tag in
-  match
-    Prompt_registry.render_prompt_template key
-      [ "index", string_of_int index
-      ; "total", string_of_int total
-      ; "speaker", speaker_value entry.speaker
-      ; "surface", surface_value entry.surface
-      ; "received_at", Masc_domain.iso8601_of_unix_seconds entry.received_at
-      ; "reply_to", reply_value entry.reply_to
-      ]
-  with
+let host_line key values =
+  match Prompt_registry.render_prompt_template key values with
   | Ok text -> String.trim text
   | Error detail ->
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
+
+let tag ~index ~total entry =
+  host_line Prompt_names.keeper_context_input_entry_tag
+    [ "index", string_of_int index
+    ; "total", string_of_int total
+    ; "speaker", speaker_value entry.speaker
+    ; "surface", surface_value entry.surface
+    ; "received_at", Masc_domain.iso8601_of_unix_seconds entry.received_at
+    ; "reply_to", reply_value entry.reply_to
+    ]
 
 (* The other kinds do not say whether a reply was written. A restart or a stop
    can cut a delivery short after the history took the reply, and that gives no
@@ -186,21 +186,16 @@ let undelivered_reply (operation : Keeper_chat_operation.t) =
       | Ok source -> reply_value source.continuation_channel
       | Error problem -> Printf.sprintf "unreadable(%S)" problem
     in
-    let key = Prompt_names.keeper_context_undelivered_reply in
-    let line =
-      match
-        Prompt_registry.render_prompt_template key
-          [ "received_at", Masc_domain.iso8601_of_unix_seconds operation.created_at
-          ; "reply_to", reply_to
-          ; "reason", Keeper_request_failure.sanitize_person_text detail
-          ]
-      with
-      | Ok text -> String.trim text
-      | Error problem ->
-        Log.Keeper.warn "keeper context prompt %s did not render: %s" key problem;
-        key ^ ": " ^ problem
-    in
-    Some (Host_note line)
+    Some
+      (Host_note
+         (host_line Prompt_names.keeper_context_undelivered_reply
+            [ "received_at", Masc_domain.iso8601_of_unix_seconds operation.created_at
+            ; "reply_to", reply_to
+            ; "reason", Keeper_request_failure.sanitize_person_text detail
+            ]))
+
+let earlier_run_cut_off () =
+  Host_note (host_line Prompt_names.keeper_context_earlier_run_cut_off [])
 
 (* The tag and quoted lines open the input, each a host line that opens
    with the turn's marker. A quoted line carries a writer's words after its

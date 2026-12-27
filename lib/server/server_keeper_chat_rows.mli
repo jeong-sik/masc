@@ -47,14 +47,17 @@ val create :
   base_path:string ->
   keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
+  run:Server_keeper_operation_transcript.run ->
   surface:Surface_ref.t ->
   conversation_id:string option ->
   t
-(** The rows of one run of an operation. Call it before the turn is dispatched:
-    it reads which run this is from the claim, and the dispatch consumes that. A
-    claim that cannot be read is the error of every later write. *)
+(** The rows of one run of an operation. *)
 
 val request_id : t -> (Keeper_chat_delivery_identity.Request_id.t, string) result
+
+val keep_calls_of_cut_runs : t -> (unit, string) result
+(** {!Server_keeper_operation_transcript.keep_calls_of_cut_runs} for this run.
+    Call it before the turn, so the calls stand ahead of its own. *)
 
 val write :
   t ->

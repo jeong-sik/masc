@@ -245,17 +245,17 @@ let settle_reopened_store (a : Actor.t) =
   let* () = Keeper_chat_preparation_wait.block_preparing_operations store ~now:(a.now ()) in
   (* No chat child is in flight. An active native call may have been
      left by an outage while closing it. Store recovery closes it as
-     unknown, while a durable continuation may return to the queue. *)
+     unknown, while a stored wait returns to the queue. *)
   let* running = run a ~label:"read operation before store recovery" Keeper_chat_operation_store.running_operation_id in
   remember_projection a running;
-  let* () =
-    Keeper_operation_runner.settle_answered store ~keeper_name:(Actor.keeper_name a)
-      ~stored_answer:a.stored_answer ~now:(a.now ())
+  let cause = Keeper_chat_operation_settlement.After_store_recovery in
+  let* concluded =
+    Keeper_operation_runner.settle_concluded store ~keeper_name:(Actor.keeper_name a)
+      ~stored_answer:a.stored_answer ~cause ~now:(a.now ())
   in
   let* settled =
     run a ~label:"settle Keeper chat operations after store recovery" (fun store ->
-      Keeper_chat_operation_settlement.settle_running_without_executor store
-        ~cause:Keeper_chat_operation_settlement.After_store_recovery ~now:(a.now ()))
+      Keeper_chat_operation_settlement.settle_running_without_executor store ~cause ~now:(a.now ()))
   in
   let* projection = read_projection_of a store in
   match projection.Keeper_operation_inventory.running_operation_id with
@@ -270,7 +270,7 @@ let settle_reopened_store (a : Actor.t) =
         run a ~label:"read store recovery settlement" (fun store ->
           Keeper_operation_runner.read_pending_projection store id)
     in
-    Ok (projection, pending, List.length settled)
+    Ok (projection, pending, List.length concluded + List.length settled)
 ;;
 
 let recover (a : Actor.t) =

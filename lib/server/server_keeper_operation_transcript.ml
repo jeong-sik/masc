@@ -10,29 +10,30 @@ type settlement =
       ; failure_kind : Keeper_request_failure.Failure_kind.t option
       }
 
+type earlier_run =
+  | Stored_wait
+  | Open_call
+  | Cut_off
+
 type run =
   | First_run
-  | Reopened of Keeper_native_call.t
-  | Resumed of Keeper_semantic_execution.gate_checkpoint
-  | Restarted of Keeper_semantic_execution.input_restart
+  | Later_run of
+      { first_seq : int
+      ; earlier : earlier_run
+      }
 
-(* An operation whose native call is still open has no stored continuation, so
-   the call alone tells its next run from a first one. *)
-let run_of_claim ~pending ~native_call =
-  match pending with
-  | Some (Keeper_direct_gate_continuation.Bound_checkpoint checkpoint) ->
-    Resumed (Keeper_semantic_execution.Agent_core checkpoint)
-  | Some (Keeper_direct_gate_continuation.Bound_official_client checkpoint) ->
-    Resumed (Keeper_semantic_execution.Official_client checkpoint)
-  | Some (Keeper_direct_gate_continuation.Input_restart restart) -> Restarted restart
-  | Some
-      ( Keeper_direct_gate_continuation.Input_wait _
-      | Keeper_direct_gate_continuation.Checkpoint_reconciliation )
-  | None ->
-    (match native_call with
-     | Keeper_native_call.Active call -> Reopened call
-     | Keeper_native_call.No_native_call
-     | Keeper_native_call.Terminal_unacknowledged _ -> First_run)
+let run_of_claim ~first_seq ~(pending : Keeper_direct_gate_continuation.pending option)
+    ~native_call =
+  let later earlier = Later_run { first_seq; earlier } in
+  match pending, native_call with
+  | Some _, _ -> later Stored_wait
+  | None, Keeper_native_call.Active _ -> later Open_call
+  | None, (Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _) ->
+    if first_seq = 0 then First_run else later Cut_off
+
+let takes_its_input_again = function
+  | Later_run { earlier = Cut_off; _ } -> true
+  | Later_run { earlier = Stored_wait | Open_call; _ } | First_run -> false
 
 (* JSON framing preserves arbitrary identifiers without ambiguous string
    concatenation. *)
@@ -51,25 +52,14 @@ let words_before_waiting_key ~operation_id ~turn_ref =
     ; Ids.Turn_ref.to_string turn_ref ]
 
 let tool_delivery_key ~operation_id ~run =
-  let named_run = named_run ~operation_id in
   match run with
-    | First_run -> Ok (Keeper_chat_delivery_identity.Operation operation_id)
-    | Reopened call -> named_run [ "native_call"; call.call_id ]
-    | Resumed (Keeper_semantic_execution.Agent_core checkpoint) ->
-      Ok (Keeper_chat_delivery_identity.Operation_checkpoint {operation_id; checkpoint})
-    | Resumed (Keeper_semantic_execution.Official_client checkpoint) ->
-      (* The captured native turn distinguishes attempts. *)
-      named_run
-        [ Keeper_semantic_execution.official_client_kind_to_string checkpoint.client_kind
-        ; checkpoint.runtime_id; checkpoint.session_id; checkpoint.turn_id ]
-    | Restarted restart ->
-      named_run
-        [ Keeper_turn_outcome.to_label Keeper_turn_outcome.Input_restart
-        ; string_of_int restart.attempt ]
+  | First_run -> Ok (Keeper_chat_delivery_identity.Operation operation_id)
+  | Later_run { first_seq; earlier = _ } ->
+    named_run ~operation_id [ "run"; string_of_int first_seq ]
 
-(* A reopened run restores the calls of the turn that was cut without the
-   executions of their results. The journal has them from the run that got the
-   results. *)
+(* A run that goes on with an open call restores the calls of the turn that was
+   cut without the executions of their results. The journal has them from the
+   run that got the results. *)
 let name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls =
   let operation_id = Keeper_chat_delivery_identity.Request_id.to_string operation_id in
   let names_one_call call_id =
@@ -92,7 +82,7 @@ let name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls =
       tool_calls
   | Error detail ->
     Log.Keeper.error ~keeper_name
-      "reopened operation %s: its journal cannot be read, so its restored tool calls keep no execution: %s"
+      "operation %s goes on with an open call: its journal cannot be read, so its restored tool calls keep no execution: %s"
       operation_id detail;
     tool_calls
 
@@ -100,12 +90,34 @@ let name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls =
    already, from the run that was cut. *)
 let row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls =
   match run with
-  | First_run | Resumed _ | Restarted _ -> Ok tool_calls
-  | Reopened _ ->
+  | First_run | Later_run { earlier = Stored_wait | Cut_off; _ } -> Ok tool_calls
+  | Later_run { earlier = Open_call; _ } ->
     let open Result.Syntax in
     let* delivery_key = tool_delivery_key ~operation_id ~run in
     name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls
     |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+
+let keep_calls_of_cut_runs ~base_dir ~keeper_name ~operation_id ~run ?surface ?conversation_id () =
+  match run with
+  | First_run | Later_run { earlier = Stored_wait; _ } -> Ok ()
+  | Later_run { first_seq; earlier = Open_call | Cut_off } ->
+    let open Result.Syntax in
+    let* trail =
+      Keeper_chat_failure_projection.journal_trail ~base_path:base_dir ~keeper_name
+        ~operation_id:(Keeper_chat_delivery_identity.Request_id.to_string operation_id)
+    in
+    let* delivery_key =
+      named_run ~operation_id [ "before_run"; string_of_int first_seq ] in
+    let* tool_calls =
+      Keeper_chat_tool_trail.executed_calls trail
+      |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+    in
+    (match tool_calls with
+     | [] -> Ok ()
+     | _ :: _ ->
+       Keeper_chat_store.append_tool_calls_once ~base_dir ~keeper_name ~delivery_key ~tool_calls
+         ?surface ?conversation_id ()
+       |> Result.map (fun (_ : Keeper_chat_store.append_once_result) -> ()))
 
 let committed_tool_events ~base_dir ~keeper_name ~operation_id ~run tool_calls =
   let open Result.Syntax in
@@ -140,7 +152,7 @@ let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
   let terminal append =
     let* terminal_tools = match run with
       | First_run -> Ok tool_calls
-      | Reopened _ | Resumed _ | Restarted _ -> let* () = tools_only () in Ok [] in
+      | Later_run _ -> let* () = tools_only () in Ok [] in
     append terminal_tools |> Result.map (fun _ -> ()) in
   match settlement with
   | Runtime_deferred -> tools_only ()

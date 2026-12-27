@@ -66,10 +66,12 @@ let check_failures store ~kind ~issue ids =
   check (list string) "failed operations" (List.map Operation.Operation_id.to_string ids)
     (List.map stored (Keeper_chat_operation_store.list_failed store |> ok))
 
+(* The calls whose request ends with the run that the restart took away:
+   somebody stopped the call, or nobody knows what a tool of it did. *)
 let check_restart_receipts test =
-  List.iter (fun (recovery, issue) -> with_store (test recovery issue))
-    [ Agent.Retire, None
-    ; Agent.Operator_repair_required Agent.Effect_outcome_unknown, Some Connector_laws.Check_effect
+  List.iter (fun (ended, issue) -> with_store (test ended issue))
+    [ {Agent.outcome=Agent.Terminal_cancelled; recovery=Agent.Retire}, None
+    ; disposition (Agent.Operator_repair_required Agent.Effect_outcome_unknown), Some Connector_laws.Check_effect
     ]
 
 let test_startup_defers_active_until_journal_observed () = with_store @@ fun _path store operation ->
@@ -133,17 +135,17 @@ let test_restart_observation_rejects_duplicate_identity () = with_store @@ fun _
     (original = (Keeper_chat_operation_store.get store operation_id |> ok))
 
 let test_journal_terminal_gates_active_restart () =
-  check_restart_receipts @@ fun recovery issue path store operation ->
+  check_restart_receipts @@ fun ended issue path store operation ->
   bind store operation (make_call operation);
   with_reopened path store @@ fun reopened ->
   let gated = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
-    ~observations:(List.map (fun observed -> observed, Ok (Some (disposition recovery)))
+    ~observations:(List.map (fun observed -> observed, Ok (Some ended))
       (Keeper_chat_operation_settlement.running_native_calls reopened |> ok))
     ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok in
   check int "a journal terminal is interrupted at boot" 1 (List.length gated);
   check bool "the journal disposition is recorded on the receipt" true
     (match read reopened with
-     | Native.Terminal_unacknowledged (_, actual) -> actual = disposition recovery
+     | Native.Terminal_unacknowledged (_, actual) -> actual = ended
      | Native.No_native_call | Native.Active _ -> false);
   check bool "a gated call is never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id]
@@ -252,9 +254,9 @@ let test_active_restart_preserves_seed_and_exact_identity () = with_store @@ fun
   commit reopened resumed (Native.Bind {observed=before; call})
 
 let test_terminal_restart_never_dispatches () =
-  check_restart_receipts @@ fun recovery issue path store operation ->
+  check_restart_receipts @@ fun ended issue path store operation ->
   bind store operation (make_call operation);
-  terminal store operation recovery;
+  commit store operation (Native.Terminal {call_id; disposition=ended});
   let before = read store in
   with_reopened path store @@ fun reopened ->
   check int "terminal call lacks an Owner receipt" 1 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
@@ -266,9 +268,37 @@ let test_terminal_restart_never_dispatches () =
   | Keeper_chat_operation_inspection.Stored_operations _ | Keeper_chat_operation_inspection.Missing_store ->
     fail "the settled execution was still outstanding"
 
-let test_restart_without_native_call () = with_store @@ fun _path store _operation ->
-  ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok);
-  check_failures store ~kind:Operation.Interrupted_by_restart ~issue:None [operation_id]
+(* The request takes its input again. Whether the end of the call is on the
+   record or only in the call's journal, the record names it afterwards and a
+   new call may follow it. *)
+let test_a_request_outlives_the_call_that_ended () =
+  List.iter (fun (on_record, outcome) -> with_store @@ fun path store operation ->
+    let ended = {Agent.outcome; recovery=Agent.Retire} in
+    bind store operation (make_call operation);
+    if on_record then commit store operation (Native.Terminal {call_id; disposition=ended});
+    with_reopened path store @@ fun reopened ->
+    let observations = List.map (fun observed -> observed, Ok (Some ended))
+      (Keeper_chat_operation_settlement.running_native_calls reopened |> ok) in
+    check int "the restart fails nothing" 0
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+         ~observations ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
+    let again = claim reopened in
+    check bool "the same request runs again with its input" true
+      (Operation.Operation_id.equal again.operation_id operation_id && again.input = operation.input);
+    check bool "the next run has no call to go on with" true
+      (Native.equal_state Native.No_native_call (read reopened));
+    commit reopened again (Native.Bind {observed=Native.No_native_call; call=make_call ~id:next_call_id again}))
+    [ true, Agent.Terminal_succeeded; true, Agent.Terminal_failed
+    ; false, Agent.Terminal_succeeded; false, Agent.Terminal_failed ]
+
+let test_restart_without_native_call () = with_store @@ fun path store operation ->
+  with_reopened path store @@ fun reopened ->
+  check int "the restart fails nothing" 0
+    (List.length (Keeper_chat_operation_settlement.settle_running_without_executor
+       ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
+  let again = claim reopened in
+  check bool "the same request runs again with its input" true
+    (Operation.Operation_id.equal again.operation_id operation_id && again.input = operation.input)
 
 let test_unknown_effect_survives_failure_and_rejects_retry () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
@@ -728,12 +758,15 @@ let test_only_a_committed_transaction_releases () = with_store @@ fun _path stor
   advance store operation ~observed:3 ~next:4;
   released "the next commit releases only what it stopped naming" [checkpoint 3] store
 
-(* A restart settles a call that had no Owner receipt and keeps the receipt.
-   The settled execution never resumes, so the receipt keeps the call's
-   identity and the settlement releases both of its checkpoints. *)
+(* A restart ends the request of a call that somebody stopped and keeps the
+   receipt. The settled execution never resumes, so the receipt keeps the
+   call's identity and the settlement releases both of its checkpoints. *)
 let test_a_restart_settlement_releases_the_receipt_checkpoints () =
   with_store @@ fun path store operation ->
-  retired_after_advancing store operation;
+  bind store operation (make_call operation);
+  advance store operation ~observed:1 ~next:2;
+  commit store operation (Native.Terminal
+    {call_id; disposition={Agent.outcome=Agent.Terminal_cancelled; recovery=Agent.Retire}});
   let receipt = read store in
   ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok : Operation.t list);
   released "the restart releases the receipt's seed and latest checkpoint"
@@ -820,7 +853,8 @@ let test_the_release_selection_matches_the_sweep () =
     let commit change = Keeper_chat_native_call.update_direct_native_call store ~now:5. ~operation_id:interrupted
         ~execution_digest:operation.Operation.execution_digest change |> ok in
     commit (Native.Bind {observed=Native.No_native_call; call});
-    commit (Native.Terminal {call_id=next_call_id; disposition=disposition Agent.Retire});
+    commit (Native.Terminal
+      {call_id=next_call_id; disposition={Agent.outcome=Agent.Terminal_cancelled; recovery=Agent.Retire}});
     ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok : Operation.t list);
     let suspended = id "native-suspended-operation" in
     submit store suspended "suspend me";
@@ -1152,11 +1186,12 @@ let () = run "native-call-owner-store" ["input ownership", [
     test_cancelling_a_cut_operation_lets_the_next_one_run;
   test_case "active calls cover Running and requeued operations" `Quick
     test_active_calls_cover_running_and_requeued_operations;
-  test_case "terminal restart keeps its receipt without dispatch" `Quick test_terminal_restart_never_dispatches;
-  test_case "restart without a native call leaves the failure unclassified" `Quick test_restart_without_native_call;
+  test_case "a stopped or unknown call ends its request at a restart" `Quick test_terminal_restart_never_dispatches;
+  test_case "a request outlives the call that ended" `Quick test_a_request_outlives_the_call_that_ended;
+  test_case "a request without a native call runs again after a restart" `Quick test_restart_without_native_call;
   test_case "store recovery closes the call and classifies the batch atomically" `Quick
     test_store_recovery_closes_and_classifies_the_batch_atomically;
-  test_case "a journal terminal is interrupted at boot instead of requeued" `Quick test_journal_terminal_gates_active_restart;
+  test_case "a journal terminal of such a call ends its request too" `Quick test_journal_terminal_gates_active_restart;
   test_case "startup preserves Active Running until the journal is observed" `Quick test_startup_defers_active_until_journal_observed;
   test_case "restart observation refuses a changed call and revision" `Quick test_restart_observation_rejects_changed_call;
   test_case "restart observation cannot cross Store handles" `Quick test_restart_observation_cannot_cross_store_handles;

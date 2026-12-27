@@ -232,6 +232,29 @@ let test_a_request_that_goes_on_takes_its_approval_along () = with_path (fun pat
     check bool "it owes nothing more" true (told store = None);
     Keeper_chat_operation_settlement.succeed_running store ~now:13. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
 
+(* A restart takes the run away that went on with the decision. The request
+   takes its input again and is told the decision again, which it still owes:
+   it cannot finish before it is past the approval. *)
+let test_a_cut_run_leaves_its_approval_to_the_next () = with_path (fun path ->
+  with_store path (fun store ->
+    suspend store (admit store) |> ignore;
+    let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+    claim store |> ignore;
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok);
+  with_store path (fun store ->
+    let told () = Keeper_chat_gate_wait.direct_gate_told store ~operation_id:original |> ok in
+    check int "the restart fails nothing" 0
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor
+         ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok));
+    let again = claim store |> Option.get in
+    check bool "the run takes the admitted input" true (again.input = Some input);
+    check bool "it is told the decision and owes it" true (told () = Some obligation);
+    rejected (Keeper_chat_operation_settlement.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"premature-success");
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:8. ~operation_id:original ~obligation |> ok;
+    check bool "it owes nothing more" true (told () = None);
+    Keeper_chat_operation_settlement.succeed_running store ~now:9. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
+
 let test_unconfirmed_checkpoint_survives_restart () = with_path (fun path ->
   with_store path (fun store ->
     let operation = admit store in
@@ -446,4 +469,5 @@ let () = run "direct Gate waiting" ["journal", [
   test_case "a lost approval survives restart as the answer" `Quick (test_wait_restart_resolution Semantic.Gate_record_lost);
   test_case "a recorded answer is not taken back" `Quick test_a_recorded_answer_is_not_taken_back;
   test_case "an ended request answers for its approval" `Quick test_an_ended_request_answers_for_its_approval;
-  test_case "a request that goes on takes its approval along" `Quick test_a_request_that_goes_on_takes_its_approval_along]]
+  test_case "a request that goes on takes its approval along" `Quick test_a_request_that_goes_on_takes_its_approval_along;
+  test_case "a cut run leaves its approval to the next" `Quick test_a_cut_run_leaves_its_approval_to_the_next]]

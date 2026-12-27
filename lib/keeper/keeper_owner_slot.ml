@@ -96,7 +96,10 @@ let ended_by_exception ~returned exn =
     (match exn with
      (* This came from a switch above the turn, which only the end of the
         server cancels. Nobody called the request off. *)
-     | Eio.Cancel.Cancelled cause -> stopped_by_owner (Printexc.to_string cause)
+     | Eio.Cancel.Cancelled cause when Eio.Fiber.is_cancelled () ->
+       stopped_by_owner (Printexc.to_string cause)
+     (* A cancellation that is not this fiber's is the turn's own. The process
+        lives on, and a row left for the next start would hold the queue. *)
      | exn ->
        ( failed_on_exit ~returned Chat_operation.Turn_exception (Printexc.to_string exn)
        , Runner.Child_raised ))
@@ -141,10 +144,8 @@ let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =
              });
         (* Only the server shutdown hook stops an Owner
            ([begin_stopping_all]), so both stop branches name the
-           restart. The settlement leaves the row Running while its
-           native call is Active, and the next start resumes it. A row
-           without one succeeds with its stored answer, or fails as the
-           kind the next start gives a row whose process died. *)
+           restart. The settlement leaves the row Running, and the next
+           start decides what becomes of its request. *)
         if (Handle.projection a.owner).Keeper_owner_reducer.stopping
         then (
           close_chat_claim a;

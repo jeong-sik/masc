@@ -28,10 +28,11 @@
       fleet-wide [Restart]), proving all 5 safety invariants across the fleet
       plus concurrent cross-Keeper [Running] reachability and simultaneous
       fleet-wide [Restart] failure.
-    - [Cmd_requeue_continuation] is proved in the reducer decision laws (1-10)
-      and symbolic record law (11) for multi-turn live continuation; it is
-      intentionally absent from [koo_step] / [koo_fleet_step] because
-      crash [Restart] is modeled as terminal [Failed] ([RestartNoRequeue]). *)
+    - A lost run ends in one of two ways. [Koo_come_back] puts its request
+      back where it stood, and [a_lost_run_is_next] shows that it is the next
+      one to start. [Koo_restart] ends it as [Failed] for good
+      ([RestartNoRequeue]). Which of the two it is, [Restart.verdict_of] of
+      [receipt_wait_state] says. *)
 
 From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
@@ -933,6 +934,21 @@ Inductive koo_step : koo_state -> koo_state -> Prop :=
             (Koo_op (effect_next_state eff))
             (ks_interrupted (koo_get s id)))
          (koo_next_seq s))
+| Koo_come_back : forall s id cur eff,
+    ks_status (koo_get s id) = Koo_op cur ->
+    decide_command Role_standalone cur Cmd_requeue_continuation = Outcome_ok eff ->
+    koo_step s
+      (koo_set s id
+         (mk_koo_slot
+            (Koo_op (effect_next_state eff))
+            (ks_sequence (koo_get s id))
+            (ks_input_version (koo_get s id))
+            (ks_prepared_version (koo_get s id))
+            (ks_execution_version (koo_get s id))
+            (ks_terminal_seen (koo_get s id))
+            (ks_terminal_kind (koo_get s id))
+            (ks_interrupted (koo_get s id)))
+         (koo_next_seq s))
 | Koo_restart : forall s id,
     ks_status (koo_get s id) = Koo_op St_running ->
     koo_step s
@@ -1333,6 +1349,43 @@ Proof.
       destruct id; simpl in *; intros Ha Hb;
         [ exact (Hdist ltac:(simpl; congruence) Hb)
         | exact (Hdist Ha ltac:(simpl; congruence)) ].
+  - (* Koo_come_back *)
+    destruct cur; simpl in H0; try discriminate.
+    inversion H0; subst eff; clear H0.
+    assert (Hflags : ks_terminal_seen (koo_get s id) = false /\
+                     ks_interrupted (koo_get s id) = false).
+    { eapply koo_non_terminal_flags_false; eauto. }
+    destruct Hflags as [Hts Hintr].
+    split; [| split; [| split; [| split; [| split; [| split]]]]].
+    + intros id1 id2 H1 H2.
+      destruct id, id1, id2; simpl in *; try discriminate;
+        try reflexivity; by_slot2 Hsr H1 H2.
+    + intros id1 Hseen.
+      destruct id, id1; simpl in *;
+        try (rewrite Hts in Hseen; discriminate);
+        by_slot1 Hti Hseen.
+    + intros id1 Hi.
+      destruct id, id1; simpl in *;
+        try (rewrite Hintr in Hi; discriminate);
+        by_slot1 Hrnr Hi.
+    + (* The lost run was the only one, so nothing runs beside its row. *)
+      intros id_r id_q Hr Hq.
+      destruct id, id_r, id_q; simpl in *; try congruence;
+        try (pose proof (Hsr Slot_a Slot_b H Hr) as Same; discriminate Same);
+        try (pose proof (Hsr Slot_a Slot_b Hr H) as Same; discriminate Same);
+        by_slot2 Hfifo Hr Hq.
+    + intros id1 Hr.
+      destruct id, id1; simpl in *; try discriminate; by_slot1 Hexec Hr.
+    + intros id1 Hna.
+      destruct id, id1; simpl in *;
+        [ exact (Hlt Slot_a ltac:(simpl; congruence))
+        | exact (Hlt Slot_b Hna)
+        | exact (Hlt Slot_a Hna)
+        | exact (Hlt Slot_b ltac:(simpl; congruence)) ].
+    + unfold koo_seq_distinct.
+      destruct id; simpl in *; intros Ha Hb;
+        [ exact (Hdist ltac:(simpl; congruence) Hb)
+        | exact (Hdist Ha ltac:(simpl; congruence)) ].
   - (* Koo_restart *)
     assert (Hno_run_after : forall sl, ks_status (koo_restart_slot sl) <> Koo_op St_running).
     { intros sl. unfold koo_restart_slot.
@@ -1404,6 +1457,33 @@ Proof.
   destruct (koo_strong_inv_reachable _ _ koo_strong_inv_init Hreach)
     as [H1 [H2 [H3 [H4 [H5 _]]]]].
   exact (conj H1 (conj H2 (conj H3 (conj H4 H5)))).
+Qed.
+
+(** A lost run leaves its request where it stood. Everything that still waits
+    came after it, so the request is the next one to start, with the same
+    input. *)
+Theorem a_lost_run_is_next :
+  forall s id,
+    koo_reachable koo_init s ->
+    ks_status (koo_get s id) = Koo_op St_running ->
+    exists s',
+      koo_step s s' /\
+      koo_is_head s' id /\
+      ks_input_version (koo_get s' id) = ks_input_version (koo_get s id).
+Proof.
+  intros s id Hreach Hrun.
+  destruct (owner_operation_safety_invariants s Hreach) as [_ [_ [_ [Hfifo _]]]].
+  eexists.
+  split; [exact (Koo_come_back s id St_running Eff_requeue_continuation Hrun eq_refl) |].
+  split.
+  - split.
+    + destruct id; reflexivity.
+    + intros other Hq.
+      destruct id, other; simpl in *; try lia;
+        [ pose proof (Hfifo Slot_a Slot_b Hrun Hq) as Hlt
+        | pose proof (Hfifo Slot_b Slot_a Hrun Hq) as Hlt ];
+        simpl in Hlt; lia.
+  - destruct id; reflexivity.
 Qed.
 
 (** The stale-start counterexample executes the

@@ -23,6 +23,7 @@ type queued_turn_outcome =
 
 type submission =
   { operation_id : Keeper_owner.Chat_operation.Operation_id.t
+  ; run : Transcript.run
   ; admission_token : Keeper_turn_dispatch_authority.token
   ; surface : Surface_ref.t
   ; speaker : Keeper_chat_store.speaker
@@ -543,8 +544,15 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission ~state ~cloc
   let generation = publish_start events ~run_id ~thread_id ~message_id ~batch_binding payload in
   let rows =
     Rows.create ~base_path ~keeper_name ~operation_id:submission.operation_id
-      ~surface:submission.surface ~conversation_id:submission.conversation_id
+      ~run:submission.run ~surface:submission.surface
+      ~conversation_id:submission.conversation_id
   in
+  Result.iter_error
+    (fun detail ->
+       Log.Keeper.error ~keeper_name
+         "keeper_stream: tool rows of the cut runs of operation %s were not kept: %s"
+         (Keeper_owner.Chat_operation.Operation_id.to_string submission.operation_id) detail)
+    (Rows.keep_calls_of_cut_runs rows);
   let stream =
     Keeper_turn_stream.create ~base_path ~redaction ~generation
       ~stored_attachments:(fun execution_id ->

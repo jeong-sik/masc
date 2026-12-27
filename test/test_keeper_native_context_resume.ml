@@ -103,8 +103,8 @@ let run_phase ~child root =
               | Native.Continue_from_checkpoint -> fail "the call began with an input"));
         Native.restored_context resumed, Keeper_turn_history.Full (Native.checkpoint resumed),
         Native.input resumed
-      | true, (Native.Resume _ | Native.Terminal_pending _)
-      | false, (Native.No_pending | Native.Terminal_pending _) ->
+      | true, (Native.Resume _ | Native.Effect_unknown)
+      | false, (Native.No_pending | Native.Effect_unknown) ->
         fail "expected a fresh child scope and an Active parent continuation" in
     check bool "checkpoint entries restored before tool setup" true
       (Agent_core.Context.get context "before-restart" = Some (`String "retained"));

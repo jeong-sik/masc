@@ -39,8 +39,12 @@ let match_events =
   ; E.Run_finished { run_id = "run-1" }
   ]
 
-let match_entries =
-  List.mapi (fun i event -> journaled ~seq:i ~ts:(100.0 +. (Float.of_int i *. 0.1)) event) match_events
+let entries_from first_seq events =
+  List.mapi
+    (fun i event -> journaled ~seq:(first_seq + i) ~ts:(100.0 +. (Float.of_int i *. 0.1)) event)
+    events
+
+let match_entries = entries_from 0 match_events
 
 let chat_message
     ?(id = "m-1")
@@ -199,6 +203,56 @@ let test_seq_gap () =
     "seq gap"
     (Audit.Mismatch [ Audit.Seq_gap ])
     (Audit.compare entries rows)
+
+(* A process ended in the middle of the first run, and the request ran again.
+   The stop kept the row of a result whose event was still queued. *)
+let test_a_cut_run_before_the_one_that_answered () =
+  let cut_run =
+    [ E.Run_started { run_id = "run-0"; thread_id = "thread-1" }
+    ; E.Text_message_start { message_id = "msg-0"; role = E.Assistant }
+    ; E.Text_delta {text="hel"; response=Server_text}
+    ]
+  in
+  let cut_execution = Ids.Execution_id.of_string "exec-cut" in
+  let with_the_cut_result =
+    match match_rows with
+    | [ user; assistant; tool ] ->
+      [ user; { tool with Store.id = "m-tool-cut"; execution_id = Some cut_execution }; assistant; tool ]
+    | _ -> Alcotest.fail "match_rows shape"
+  in
+  List.iter
+    (fun (name, events, rows, expected) ->
+       Alcotest.(check verdict) name expected (Audit.compare (entries_from 0 events) rows))
+    [ "both runs are in the journal", cut_run @ match_events, match_rows, Audit.Match
+    ; ( "the cut run explains the row without an event"
+      , cut_run @ match_events
+      , with_the_cut_result
+      , Audit.Results_cut_by_stop [ Ids.Execution_id.to_string cut_execution ] )
+    ; ( "a run that ended by itself does not"
+      , cut_run @ [ E.Run_finished { run_id = "run-0" } ] @ match_events
+      , with_the_cut_result
+      , Audit.Mismatch [ Audit.Tool_rows ] )
+    ]
+
+(* A message can join a request whose earlier run was cut. Its journal then
+   starts with the number the shared run started with. *)
+let test_a_journal_that_starts_with_a_later_run () =
+  let joined = 5 in
+  Alcotest.(check verdict)
+    "the shared run is all of it"
+    Audit.Match
+    (Audit.compare (entries_from joined match_events) match_rows);
+  List.iter
+    (fun (name, entries) ->
+       Alcotest.(check verdict) name
+         (Audit.Mismatch [ Audit.Seq_gap ])
+         (Audit.compare entries match_rows))
+    [ "the start of the run is missing", entries_from joined (List.tl match_events)
+    ; ( "a number inside the run is missing"
+      , List.filter
+          (fun (entry : L.journaled_event) -> entry.seq <> joined + 2)
+          (entries_from joined match_events) )
+    ]
 
 let test_truncated () =
   let entries =
@@ -857,6 +911,14 @@ let () =
             `Quick
             test_tool_rows_duplicate_execution_id
         ; Alcotest.test_case "seq gap" `Quick test_seq_gap
+        ; Alcotest.test_case
+            "a cut run before the one that answered"
+            `Quick
+            test_a_cut_run_before_the_one_that_answered
+        ; Alcotest.test_case
+            "a journal that starts with a later run"
+            `Quick
+            test_a_journal_that_starts_with_a_later_run
         ; Alcotest.test_case "truncated journal" `Quick test_truncated
         ; Alcotest.test_case "missing terminal row" `Quick test_missing_terminal_row
         ; Alcotest.test_case

@@ -689,6 +689,22 @@ let test_branch_store_promotes_exact_intent_and_pins_after_resume () = with_path
     check bool "branch survives actual SQLite close/reopen" true (Option.is_some (branch_reference store));
     List.iter (fun reference -> check bool "restored running branch pins original evidence" true
       (names reference (Semantic.checkpoint_references (semantic store)))) [owned;response_candidate])
+(* The answer went into the run that a restart took away, and the admitted input
+   does not hold it: the request ends with that run. *)
+let test_a_cut_run_that_took_an_answer_ends_its_request () = with_path @@ fun path ->
+  with_store path (fun store ->
+    let operation,_=prepare_branch_with_newer_input store in
+    prepare store operation (branch_intent ()) |> ok;
+    respond store operation (branch_intent ()) |> ok;
+    ignore (Keeper_chat_operation_queue.claim_next store ~now:9. |> ok |> Option.get);
+    Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:10. ~operation_id:original
+      ~observed:(Semantic.Agent_core response_candidate) |> ok);
+  with_store path (fun store ->
+    check int "the restart ends the request" 1
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor
+         ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:11. |> ok));
+    check bool "it does not run again" true
+      (Keeper_chat_operation_queue.claim_next store ~now:12. |> ok = None))
 let test_branch_store_promotion_commit_uncertainty after_commit () = with_path @@ fun path ->
   let newer=with_store path (fun store ->
     let operation,newer=prepare_branch_with_newer_input store in
@@ -747,6 +763,7 @@ let () = run "durable original input wait"
     test_case "old canonical receipt cannot consume a promoted intent" `Quick test_installed_destination_cannot_follow_promotion;
     test_case "exact input response releases behind waiting input once" `Quick test_response_release_goes_behind_waiting_input;
     test_case "branch Store promotion and resume preserve independent input" `Quick test_branch_store_promotes_exact_intent_and_pins_after_resume;
+    test_case "a cut run that took an answer ends its request" `Quick test_a_cut_run_that_took_an_answer_ends_its_request;
     test_case "branch promotion precommit failure preserves canonical intent" `Quick (test_branch_store_promotion_commit_uncertainty false);
     test_case "uncertain committed branch promotion survives reopen" `Quick (test_branch_store_promotion_commit_uncertainty true);
     test_case "branch resolution precommit failure preserves blocked wait" `Quick (test_branch_store_resolution_commit_uncertainty false);

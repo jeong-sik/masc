@@ -299,7 +299,7 @@ let start_owner pool ~keeper_name ~initial_meta =
        Keeper_owner.start_supervised
          ~on_bulkhead_fault:(quarantine_faulted_owner pool ~keeper_name)
          ~stored_answer:
-           (Keeper_chat_stored_answer.hand_over ~base_path:pool.config.base_path ~keeper_name)
+           (Keeper_chat_stored_answer.place ~base_path:pool.config.base_path ~keeper_name)
          ~sw:pool.sw
          ~base_path:pool.config.base_path
          ~store:(store_for pool keeper_name)

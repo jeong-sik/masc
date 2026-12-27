@@ -57,7 +57,7 @@ val start
 
 val start_supervised
   :  on_bulkhead_fault:(t -> exn -> unit)
-  -> stored_answer:(Chat_operation.t list -> string option)
+  -> stored_answer:(Chat_operation.t list -> Keeper_operation_runner.answer_place)
   -> sw:Eio.Switch.t
   -> base_path:string
   -> store:Keeper_meta_commit.store
@@ -74,12 +74,13 @@ val start_supervised
     removes, under it, the retained checkpoints that commit released
     ({!Keeper_chat_operation_store.take_released_checkpoints}).
 
-    [stored_answer] is asked about a batch that a stop, a restart or an outage
-    of the operation store cut off, when no fiber of its turn is left and
-    before the batch is failed. It returns the outcome reference of the answer
-    the batch already has ({!Keeper_chat_stored_answer.hand_over}); the batch
-    then succeeds with it. It must not call this Owner. {!start} knows of no
-    answers.
+    [stored_answer] is asked about a batch that a restart or an outage of the
+    operation store cut off, when no fiber of its turn is left and before
+    anything decides whether the batch runs again. It says what stands in the
+    place of the batch's answer ({!Keeper_chat_stored_answer.place}); only a
+    batch whose place is empty can run again
+    ({!Keeper_operation_runner.settle_concluded}). It must not call this Owner.
+    {!start} knows of no answers.
 
     Active calls inherited from another process remain Running until
     {!complete_restart_settlement} reads their journals with the application
@@ -115,9 +116,9 @@ val wake_operation_drain : t -> (unit, Keeper_owner_error.error) result
     An idle Owner whose operation store became unavailable first closes and
     reopens the existing database and continues from its durable queued and
     terminal rows. Metadata and integrity faults stay fenced. The same wake
-    settles each Running row that no chat child holds, as boot does: a row whose
+    settles each Running row that no chat child holds: a row whose
     answer the [stored_answer] of {!start_supervised} knows succeeds, a row with
-    a durable continuation is queued again, and the rest fail as
+    a stored wait is queued again, and the rest fail as
     [Store_unavailable]. What ended reaches the runner's
     [on_execution_settled]. This call never replays a failed mutation. *)
 

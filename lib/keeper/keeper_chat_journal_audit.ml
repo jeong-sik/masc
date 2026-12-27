@@ -106,14 +106,65 @@ let last_reply_details entries =
   | [] -> None
 ;;
 
-(* Rule 1: seqs must be exactly 0..n-1 in journal order. *)
+let starts_run (entry : Journal.journaled_event) =
+  match entry.event with
+  | Events.Run_started _ -> true
+  | Events.Tool_result_ready _
+  | Events.Text_message_end | Events.Agent_core_stream_connected
+  | Events.Agent_core_stream_ping | Events.Batch_bound _ | Events.Text_message_start _
+  | Events.Text_delta _ | Events.External_effect_completed _
+  | Events.Run_finished _ | Events.Event_error _
+  | Events.Reply_details _ | Events.Continuation_checkpoint _
+  | Events.Provider_retry_observed _
+  | Events.Agent_core_runtime_attempt_started _
+  | Events.Agent_core_stream_message_start _
+  | Events.Agent_core_stream_message_delta _
+  | Events.Agent_core_stream_message_stop _
+  | Events.Agent_core_content_block_start _
+  | Events.Agent_core_content_block_stop _
+  | Events.Model_content_activity _
+  | Events.Agent_core_thinking_delta _ | Events.Agent_core_thinking_snapshot _
+  | Events.Agent_core_thinking_signature_delta _
+  | Events.Agent_core_media_delta _
+  | Events.Agent_core_stream_protocol_error _
+  | Events.Tool_call_start _ | Events.Tool_call_admitted _ | Events.Tool_call_args _
+  | Events.Tool_call_args_snapshot _ | Events.Tool_call_end _
+  | Events.Native_tool_start _ | Events.Native_tool_end (_, _)
+  | Events.Native_tool_progress (_, _)
+  | Events.Tool_approval_requested _ | Events.Tool_approval_settled _
+  | Events.Tool_transcript_committed _ | Events.Link_block _
+  | Events.Attachment_emitted _ | Events.Image_block _
+  | Events.Status_block _ | Events.Audio_block _ | Events.Tool_context_block _ -> false
+;;
+
+(* The end of a process cuts a run before its terminal event, and the request
+   runs again: its next run starts while the journal still has that one open. *)
+let a_run_was_cut entries =
+  let _, cut =
+    List.fold_left
+      (fun (open_, cut) (entry : Journal.journaled_event) ->
+         if starts_run entry then true, cut || open_
+         else if Option.is_some (terminal_of_event entry.event) then false, cut
+         else open_, cut)
+      (false, false)
+      entries
+  in
+  cut
+;;
+
+(* Rule 1: seqs must run without a gap in journal order, from 0 or from the
+   start of a run. A message that joins a request whose earlier run was cut
+   shares the numbers of the run that takes both. *)
 let seqs_are_contiguous entries =
   let rec check expected = function
     | [] -> true
     | (entry : Journal.journaled_event) :: rest ->
       entry.seq = expected && check (expected + 1) rest
   in
-  check 0 entries
+  match entries with
+  | [] -> true
+  | (first : Journal.journaled_event) :: _ ->
+    (first.seq = 0 || starts_run first) && check first.seq entries
 ;;
 
 let lifecycle_terminal (row : Store.chat_message) =
@@ -388,6 +439,7 @@ let compare ?(interrupted = false) entries rows =
     (match last_terminal entries with
      | None -> Journal_truncated
      | Some terminal ->
+       let interrupted = interrupted || a_run_was_cut entries in
        let cut_by_stop, tool_rows_mismatch =
          match compare_tool_rows entries joined with
          | Same_executions -> [], []
@@ -451,10 +503,11 @@ let delivery_key_operation_id = function
 
 (* Tool rows belong to one turn execution: on a coalesced batch the execution
    leader owns them once under [Batch_bound.execution_id] rather than copying
-   them under every member's id, and on a resumed, reopened or restarted attempt
-   {!Server_keeper_operation_transcript.tool_delivery_key} writes them under
-   [Operation_checkpoint] or [Operation_native] (or records the exact key in
-   [Tool_transcript_committed]). Only tool rows are joined by these owners:
+   them under every member's id, and a run after the first writes them under
+   the [Operation_native] key of
+   {!Server_keeper_operation_transcript.tool_delivery_key} (or records the
+   exact key in [Tool_transcript_committed]). Only tool rows are joined by these
+   owners:
    terminal rows (assistant / request_failure) remain bound to [operation_id]
    so a batch leader's terminal row can never hide a missing member row. *)
 let tool_row_owners ~operation_id entries =

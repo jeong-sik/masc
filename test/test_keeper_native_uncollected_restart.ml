@@ -129,8 +129,8 @@ let run_phase ~cut root =
             fail "the requeued operation holds no Active native call" in
         Native.restored_context resumed, Some (Native.checkpoint resumed),
         Native.input resumed, Some (cut, retained_messages ~session_dir cut.checkpoint)
-      | true, (Native.Resume _ | Native.Terminal_pending _)
-      | false, (Native.No_pending | Native.Terminal_pending _) ->
+      | true, (Native.Resume _ | Native.Effect_unknown)
+      | false, (Native.No_pending | Native.Effect_unknown) ->
         fail "expected a fresh child call and an Active call after the restart" in
     let config = Runtime_agent.default_config
         ~media_store:(Agent_core.History.Memory_store.create ()) ~name:keeper_name ~provider_cfg

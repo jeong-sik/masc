@@ -1541,15 +1541,38 @@ the Owner then starts the waiting message. Use the interrupt controls to stop
 the running turn sooner.
 
 A direct operation can also end at a checkpoint instead of an answer, for
-example when a tool result arrives later. The retained continuation survives
-restart while queued or claimed before resume admission. A crash after resume
-authority has been consumed remains an interrupted execution; MASC does not
-silently replay potentially completed effects. A changed conversation, or on Codex
-and the ACP clients a changed tool list, also requires recovery instead
-of replaying the original input into a new session. Once the restart has failed
-its operation, an interrupted execution that holds no native call, checkpoint
-or Gate approval no longer holds back clearing the Keeper's history or retiring
-the Keeper.
+example when a tool result arrives later. The retained continuation survives a
+restart until a run takes it up. A changed conversation, or on Codex and the ACP
+clients a changed tool list, requires recovery instead of replaying the original
+input into a new session.
+
+## Requests that a server restart cuts
+
+A restart ends the run of a request and not the request. The next start puts the
+request back where it stood in the Keeper's queue, ahead of the ones that came
+after it, and it runs again:
+
+- An Agent API call that was still open goes on from its last checkpoint. A tool
+  that was running is not run again; the model is told that its result is
+  unknown.
+- Every other run starts again from the message. The Keeper is told that an
+  earlier run was cut off and that what it did stays done. Its history and the
+  retained results of MASC tools show part of that work. What an official client
+  did with its own tools, such as a file it edited, is not listed there.
+
+The request fails instead, and its line in the chat says so, when:
+
+- somebody had stopped the run,
+- nobody knows what one of its tools did outside MASC,
+- the run had taken a person's answer that nothing else holds, or
+- the chat already holds something in the place of the answer, such as a reply to
+  Slack or Discord that is not known to have been sent.
+
+To drop a cut request, cancel it in the queue. One that ends the server each time
+it runs is taken up again after every start, so cancel it or pause the Keeper.
+Once the restart has failed an operation, an interrupted execution that
+holds no native call, checkpoint or Gate approval no longer holds back clearing
+the Keeper's history or retiring the Keeper.
 
 ## Retrieve memory for a purpose
 

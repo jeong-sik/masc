@@ -107,23 +107,37 @@ val project_interrupted_at_start : operation_runner:operation_runner option -> k
 
 val accepted_execution : Chat_operation.t -> operation_execution option
 
-val settleable_batch :
-  Keeper_chat_operation_store.t -> (Chat_operation.t list, Keeper_chat_operation_store.error) result
-(** The Running batch, the operation that ran first. Empty when nothing runs,
-    and when its native call is still open or of unknown effect: an operation
-    cannot succeed over either. *)
+(** What stands where the conversation of a Keeper keeps the answer of a
+    request. There is one such place, and the line that says a request failed
+    goes there too. *)
+type answer_place =
+  | Empty
+  | Answered of
+      { outcome_ref : string
+      ; tell_the_asker : unit -> (unit, string) result
+          (** When another Keeper asked, puts the answer in that Keeper's
+              queue, once, however often it is called. *)
+      }
+  | Not_an_answer
+      (** A failure line, an answer that is not known to have reached the one
+          who asked, or a conversation that does not read. *)
 
-val settle_answered :
+val settle_concluded :
   Keeper_chat_operation_store.t ->
   keeper_name:string ->
-  stored_answer:(Chat_operation.t list -> string option) ->
+  stored_answer:(Chat_operation.t list -> answer_place) ->
+  cause:Keeper_chat_operation_settlement.running_settlement ->
   now:float ->
-  (unit, Keeper_chat_operation_store.error) result
-(** Settles the {!settleable_batch} as succeeded when [stored_answer] knows its
-    answer ({!Keeper_owner.start_supervised}). For a store in which no child
-    runs, before what is still Running there is failed. A batch without an
-    answer stays as it is, and so does one whose success the store refuses,
-    which is logged. A store that cannot be read or written is an error. *)
+  (Chat_operation.t list, Keeper_chat_operation_store.error) result
+(** Ends the Running operation when [stored_answer] finds the place of its
+    answer taken ({!Keeper_owner.start_supervised}): run again, it could not
+    store an answer there. An answer that was given settles it as succeeded.
+    Anything else fails it as [cause] says, and so does an answer whose
+    success the store refuses, because the native call is still open or of
+    unknown effect, and one that the Keeper that asked cannot be told. Returns
+    what it failed. For a store in which no child runs, before
+    {!Keeper_chat_operation_settlement} judges what is still Running there. An
+    operation whose place is empty stays as it is. *)
 
 val settled_execution : reported:operation_execution -> Chat_operation.t -> operation_execution option
 (** {!accepted_execution} of a row that this settlement has just written.

@@ -32,7 +32,7 @@ type resumed =
 type admission =
   | No_pending
   | Resume of resumed
-  | Terminal_pending of Native.t * Agent.execution_terminal_disposition
+  | Effect_unknown
 
 type prepared =
   { config : Runtime_agent.config
@@ -251,17 +251,20 @@ let retains_settled_results binding ~front (call : Native.t) ~messages = functio
 
 let load ~binding =
   let* observed = state binding in
+  let ended = function
+    | {Agent.recovery=Retire; _} -> No_pending
+    | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} -> Effect_unknown in
   match observed with
   | Native.No_native_call -> Ok No_pending
   | Native.Active call ->
     let* terminal = reconcile_terminal binding call in
     (match terminal with
-     | Some terminal -> Ok (Terminal_pending (call, terminal.disposition))
+     | Some terminal -> Ok (ended terminal.disposition)
      | None -> restore binding call |> Result.map (fun resumed -> Resume resumed))
   | Native.Terminal_unacknowledged (call, disposition) ->
     let* () = if call.operation_digest = binding.execution_digest then Ok ()
       else Error "terminal native call operation input changed" in
-    Ok (Terminal_pending (call, disposition))
+    Ok (ended disposition)
 
 (* A cut is proven on whole histories. This reads what comes before the
    turn's list. *)

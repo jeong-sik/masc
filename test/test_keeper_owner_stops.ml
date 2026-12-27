@@ -453,16 +453,20 @@ let test_operator_interrupt_settles_as_typed_cancel () =
   | _ -> fail "operator interrupt did not settle the operation as failed"
 ;;
 
-(* Only the end of the server cancels a switch above the turn. The request was
-   not called off, so its row says what a restart says. *)
-let test_a_cancelled_parent_settles_as_a_restart () =
+(* A cancellation can come out of a turn that nothing cancelled. No restart
+   follows it, so the request ends as the turn's own failure and the Owner goes
+   on with the next one. *)
+let test_a_cancellation_of_the_turns_own_fails_the_request () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
+  let raised = operation_id "kmsg-own-cancellation" and next = operation_id "kmsg-after-own-cancellation" in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match owner_ok (claim ()) with
     | None -> fail "expected claim"
-    | Some (_ : Chat_operation.t) ->
-      raise (Eio.Cancel.Cancelled (Failure "the server switch ended"))
+    | Some (operation : Chat_operation.t) ->
+      if Chat_operation.Operation_id.equal operation.operation_id raised
+      then raise (Eio.Cancel.Cancelled (Failure "left over from a finished race"))
+      else Keeper_operation_runner.Operation_succeeded { outcome_ref = "answered" }
   in
   let owner =
     owner_ok
@@ -470,26 +474,31 @@ let test_a_cancelled_parent_settles_as_a_restart () =
          ~sw
          ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
          ~operation_executor:(Some operation_executor)
-         ~keeper_name:"cancelled-parent"
-         ~initial_meta:(Some (make_meta "cancelled-parent"))
+         ~keeper_name:"own-cancellation"
+         ~initial_meta:(Some (make_meta "own-cancellation"))
          ())
   in
-  let operation_id = operation_id "kmsg-cancelled-parent" in
-  ignore
-    (owner_ok
-       (Keeper_owner.submit_operation
-          owner
-          ~operation_id
-          ~source:operation_source
-          ~input:(operation_input "keep working")));
-  match (await_terminal owner operation_id 1_000).state with
-  | Chat_operation.Failed { failure = { kind; issue; _ }; _ } ->
-    check bool "cancellation before return supplies no effect evidence" true (issue = None);
-    check string
-      "failure kind"
-      (Chat_operation.failure_kind_to_string Chat_operation.Interrupted_by_restart)
-      (Chat_operation.failure_kind_to_string kind)
-  | _ -> fail "a cancelled parent did not settle the operation as failed"
+  List.iter
+    (fun operation_id ->
+       ignore
+         (owner_ok
+            (Keeper_owner.submit_operation
+               owner
+               ~operation_id
+               ~source:operation_source
+               ~input:(operation_input "keep working"))))
+    [ raised; next ];
+  (match (await_terminal owner raised 1_000).state with
+   | Chat_operation.Failed { failure = { kind; issue; _ }; _ } ->
+     check bool "cancellation before return supplies no effect evidence" true (issue = None);
+     check string
+       "failure kind"
+       (Chat_operation.failure_kind_to_string Chat_operation.Turn_exception)
+       (Chat_operation.failure_kind_to_string kind)
+   | state -> fail ("the request ended as " ^ Chat_operation.state_to_string state));
+  match (await_terminal owner next 1_000).state with
+  | Chat_operation.Succeeded _ -> ()
+  | state -> fail ("the next request ended as " ^ Chat_operation.state_to_string state)
 ;;
 
 let test_exact_operation_interrupt_cannot_cancel_its_replacement () =
@@ -1345,9 +1354,9 @@ let suites =
             `Quick
             test_operator_interrupt_settles_as_typed_cancel
       ; test_case
-            "a cancelled parent settles as a restart"
+            "a cancellation of the turn's own fails the request"
             `Quick
-            test_a_cancelled_parent_settles_as_a_restart
+            test_a_cancellation_of_the_turns_own_fails_the_request
       ; test_case
             "stale exact interrupt cannot cancel replacement"
             `Quick

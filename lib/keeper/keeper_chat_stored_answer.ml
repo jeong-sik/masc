@@ -1,6 +1,12 @@
 open Result.Syntax
 module Identity = Keeper_chat_delivery_identity
 module Operation = Keeper_chat_operation
+module Runner = Keeper_operation_runner
+
+type stored =
+  | Nothing
+  | Answer of Keeper_chat_store.chat_message * Ids.Turn_ref.t
+  | Other_words
 
 (* A turn that failed leaves its notice in the same slot, under another role. *)
 let find ~base_path ~keeper_name (ran : Operation.t) =
@@ -14,7 +20,7 @@ let find ~base_path ~keeper_name (ran : Operation.t) =
       }
   in
   match row_id with
-  | None -> Ok None
+  | None -> Ok Nothing
   | Some row_id ->
     let* row =
       Keeper_chat_store.find_back ~base_dir:base_path ~keeper_name
@@ -25,12 +31,12 @@ let find ~base_path ~keeper_name (ran : Operation.t) =
      | None -> Error (Printf.sprintf "transcript row %s does not read" row_id)
      | Some row ->
        (match row.role, row.turn_ref with
-        | Keeper_chat_store.Role.Assistant, Some turn_ref -> Ok (Some (row, turn_ref))
+        | Keeper_chat_store.Role.Assistant, Some turn_ref -> Ok (Answer (row, turn_ref))
         | Keeper_chat_store.Role.Assistant, None
         | ( Keeper_chat_store.Role.User
           | Keeper_chat_store.Role.System
           | Keeper_chat_store.Role.Request_failure
-          | Keeper_chat_store.Role.Tool ), _ -> Ok None))
+          | Keeper_chat_store.Role.Tool ), _ -> Ok Other_words))
 ;;
 
 (* {!Keeper_chat_run_signal.visible_text} read off the row: a turn that stopped
@@ -62,48 +68,56 @@ let delegate_terminal (row : Keeper_chat_store.chat_message) =
     else Keeper_event_queue.Delegate_replied row.content
 ;;
 
-let answered ~base_path ~keeper_name (ran : Operation.t) batch =
-  let* source = Keeper_chat_operation_payload.source_of_json ran.source in
-  let settled_with hand =
-    let* answer = find ~base_path ~keeper_name ran in
-    match answer with
-    | None -> Ok None
-    | Some (row, turn_ref) ->
-      let+ () = hand row in
-      Some (Ids.Turn_ref.to_string turn_ref)
-  in
-  match source.Keeper_chat_operation_payload.continuation_channel with
-  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Gate _ ->
-    settled_with (fun (_ : Keeper_chat_store.chat_message) -> Ok ())
-  | Keeper_continuation_channel.Keeper { keeper_name = asked_by } ->
-    settled_with (fun row ->
-      let terminal = delegate_terminal row in
-      List.fold_left
-        (fun handed (member : Operation.t) ->
-           let* () = handed in
-           Keeper_delegate_completion_wake.deliver ~not_before:member.created_at ~base_path
-             ~asked_by
-             ~operation_id:(Operation.Operation_id.to_string member.operation_id)
-             ~delegate:keeper_name ~terminal ())
-        (Ok ()) batch)
-  | Keeper_continuation_channel.Discord _
-  | Keeper_continuation_channel.Slack _
-  | Keeper_continuation_channel.Telegram _
-  | Keeper_continuation_channel.Imessage _
-  | Keeper_continuation_channel.Unrouted _ -> Ok None
+let tell_the_asker ~base_path ~keeper_name ~asked_by ~batch row () =
+  let terminal = delegate_terminal row in
+  match
+    List.fold_left
+      (fun told (member : Operation.t) ->
+         let* () = told in
+         Keeper_delegate_completion_wake.deliver ~not_before:member.created_at ~base_path
+           ~asked_by
+           ~operation_id:(Operation.Operation_id.to_string member.operation_id)
+           ~delegate:keeper_name ~terminal ())
+      (Ok ()) batch
+  with
+  | told -> told
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
 ;;
 
-let hand_over ~base_path ~keeper_name = function
-  | [] -> None
+let read_place ~base_path ~keeper_name (ran : Operation.t) batch =
+  let* source = Keeper_chat_operation_payload.source_of_json ran.source in
+  let+ stored = find ~base_path ~keeper_name ran in
+  match stored with
+  | Nothing -> Runner.Empty
+  | Other_words -> Runner.Not_an_answer
+  | Answer (row, turn_ref) ->
+    let answered tell_the_asker =
+      Runner.Answered { outcome_ref = Ids.Turn_ref.to_string turn_ref; tell_the_asker }
+    in
+    (match source.Keeper_chat_operation_payload.continuation_channel with
+     | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Gate _ ->
+       answered (fun () -> Ok ())
+     | Keeper_continuation_channel.Keeper { keeper_name = asked_by } ->
+       answered (tell_the_asker ~base_path ~keeper_name ~asked_by ~batch row)
+     | Keeper_continuation_channel.Discord _
+     | Keeper_continuation_channel.Slack _
+     | Keeper_continuation_channel.Telegram _
+     | Keeper_continuation_channel.Imessage _
+     | Keeper_continuation_channel.Unrouted _ -> Runner.Not_an_answer)
+;;
+
+let place ~base_path ~keeper_name = function
+  | [] -> Runner.Empty
   | (ran : Operation.t) :: _ as batch ->
     let unread detail =
       Log.Keeper.error ~keeper_name
-        "chat operation %s is settled as unanswered: its stored answer cannot be read or handed over: %s"
+        "the conversation does not say whether chat operation %s was answered: %s"
         (Operation.Operation_id.to_string ran.operation_id) detail;
-      None
+      Runner.Not_an_answer
     in
-    (match answered ~base_path ~keeper_name ran batch with
-     | Ok turn_ref -> turn_ref
+    (match read_place ~base_path ~keeper_name ran batch with
+     | Ok place -> place
      | Error detail -> unread detail
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn -> unread (Printexc.to_string exn))

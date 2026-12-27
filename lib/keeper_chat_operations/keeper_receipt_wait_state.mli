@@ -35,9 +35,28 @@ val placement : now:float -> Keeper_semantic_execution.t -> placement
 (** A transition to an eligible place from a wait joins the queue tail once. *)
 val release_at_tail : before:placement -> after:placement -> bool
 
-(** Only for a running row after handling native calls and interrupted
-    checkpoint preparation. Retaining a continuation does not claim it. *)
-val requeue_on_restart : now:float -> Keeper_semantic_execution.t option -> bool
+(** What took the run of a request away. *)
+type lost_to =
+  | Process_ended
+  | Store_lost  (** The process lives on, and only its store was lost. *)
+
+(** What becomes of a request whose run is gone. *)
+type lost_run =
+  | Left_running  (** Only the journal of its open call can tell. *)
+  | Comes_back
+      (** It is queued again where it stood, with its input and its receipts.
+          A stored wait and an open call go on from there. *)
+  | Fails
+      (** Somebody stopped its call, nobody knows what one of its tools did,
+          or the lost run alone had what a person answered. *)
+
+(** [Restart.verdict_of] in [ReceiptWaitStateLaws], read off the record of the
+    request. [None] is a request that left no record: it has its input.
+    [journal_read] is whether the journal of an open call was read and holds
+    no end of the call; an end that it does hold is written into the record
+    first. *)
+val lost_run :
+  lost_to -> journal_read:bool -> now:float -> Keeper_semantic_execution.t option -> lost_run
 
 type task =
   | Queued  (** No receipts. Other waits can still block a claim. *)

@@ -1174,15 +1174,9 @@ let log_torn_tail ~path ~rows_end ~end_offset =
    append cuts it before writing, so any later row follows exactly those
    rows. Missing, unreadable, malformed current rows, and unsupported persisted
    epochs remain distinct failures. *)
-let read_complete_rows ~allow_torn_tail path =
+let read_complete_rows path =
   let of_rows = function
     | Fs_compat.Private_jsonl_rows.Rows_missing -> Error Journal_missing
-    | Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset }
-      when rows_end < end_offset && not allow_torn_tail ->
-      (* A foreign epoch remains a version refusal even when its tail is torn. *)
-      (match decode_rows ~path rows with
-       | Error failure -> Error failure
-       | Ok _ -> Error (Journal_corrupt "cannot resume a journal with an incomplete final row"))
     | Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset } ->
       log_torn_tail ~path ~rows_end ~end_offset;
       Ok rows
@@ -1203,13 +1197,12 @@ let read_complete_rows ~allow_torn_tail path =
 (* A turn that ran many tools leaves a journal of megabytes (13.5 MB in one
    live turn, 2026-12-24). The functions below that read and decode a journal
    whole do it, and what they conclude from its rows, as one pool job. *)
-let read_journal_path ~allow_torn_tail path =
+let read_journal_path_result path =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Result.bind (read_complete_rows ~allow_torn_tail path) (decode_rows ~path))
+    Result.bind (read_complete_rows path) (decode_rows ~path))
 ;;
 
-let read_journal_rows_path path = read_complete_rows ~allow_torn_tail:true path
-let read_journal_path_result path = read_journal_path ~allow_torn_tail:true path
+let read_journal_rows_path path = read_complete_rows path
 let read_journal journal = read_journal_path_result journal.path
 
 (* The complete rows of a journal with their envelopes, for a caller that ends
@@ -1219,7 +1212,7 @@ let read_journal journal = read_journal_path_result journal.path
 let read_journal_envelopes journal =
   match
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      Result.bind (read_complete_rows ~allow_torn_tail:true journal.path)
+      Result.bind (read_complete_rows journal.path)
         (decode_rows_with journaled_envelope_of_string ~path:journal.path))
   with
   | Ok entries -> Ok entries
@@ -1229,10 +1222,9 @@ let read_journal_envelopes journal =
 ;;
 
 (* The sequence the next row takes after [entries], the complete rows of a
-   journal in order: one past the last. Their sequences must increase, and
-   [require_existing] asks that the last of them ends a segment. [Error] says
-   what is wrong with the rows. *)
-let sequence_after ~require_existing entries =
+   journal in order: one past the last. Their sequences must increase. [Error]
+   says what is wrong with the rows. *)
+let sequence_after entries =
   let rec last previous = function
     | [] -> Ok previous
     | entry :: rest ->
@@ -1241,30 +1233,23 @@ let sequence_after ~require_existing entries =
          Error "operation journal sequences are not increasing"
        | Some _ | None -> last (Some entry) rest) in
   Result.bind (last None entries) (fun latest ->
-    let complete = match latest with
-      | Some { event; _ } -> Keeper_chat_run_signal.is_terminal event
-      | None -> false in
-    if require_existing && not complete then
-      Error "continuation journal has no durable terminal segment boundary"
-    else
-      let highest = Option.fold ~none:(-1) ~some:(fun entry -> entry.seq) latest in
-      if highest = max_int then Error "journal sequence space exhausted"
-      else Ok (highest + 1))
+    let highest = Option.fold ~none:(-1) ~some:(fun entry -> entry.seq) latest in
+    if highest = max_int then Error "journal sequence space exhausted"
+    else Ok (highest + 1))
 ;;
 
-(* A fragment after the last newline is not a row. A producer resuming a
-   segment must refuse a journal that ends in one (the cursor may sit past a
-   frame a live reader already holds), so this read does not allow a torn
-   tail. Recovery that ends the journal after a crash reads the complete rows
-   ([read_journal_envelopes]) and its append cuts the fragment. *)
-let next_sequence ?(require_existing = false) journal =
+(* A reader gets an event after the journal has its row. One past the last row
+   is then past every event a reader holds, wherever the end of the process cut
+   the run or its last append. Only an append that failed while the run went on
+   can leave a reader ahead of the rows, and that is no reason to refuse the
+   request its next run. *)
+let next_sequence journal =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
-  match read_journal_path ~allow_torn_tail:false journal.path with
-  | Error Journal_missing when not require_existing -> Ok 0
-  | Error (Journal_missing | Journal_unreadable _ | Journal_corrupt _ | Journal_unsupported_version _) as error -> error
+  match read_journal_path_result journal.path with
+  | Error Journal_missing -> Ok 0
+  | Error (Journal_unreadable _ | Journal_corrupt _ | Journal_unsupported_version _) as error -> error
   | Ok entries ->
-    sequence_after ~require_existing entries
-    |> Result.map_error (fun detail -> Journal_corrupt detail)
+    sequence_after entries |> Result.map_error (fun detail -> Journal_corrupt detail)
 ;;
 
 type terminal_error_receipt =
@@ -1379,7 +1364,7 @@ let record_terminal_error_from_journal ~segment ~issue journal ~ts ~message =
   let* seq, recorded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let* entries = read_journal_envelopes journal in
-      let+ seq = sequence_after ~require_existing:false (List.map fst entries) in
+      let+ seq = sequence_after (List.map fst entries) in
       seq, Option.bind (last_row entries) (terminal_of_last_row segment))
   in
   match recorded with

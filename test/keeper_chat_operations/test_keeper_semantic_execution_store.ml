@@ -329,8 +329,9 @@ let test_admission_commit_faults () =
 
 (* #46918: the interrupted record keeps its input and the fact that its effect
    is unknown, and still does not hold back history clear or the Keeper
-   retirement check once the restart has failed its operation. *)
-let test_restart_interrupted_execution_releases_the_running_slot () =
+   retirement check once its operation has failed. Losing the store does that
+   to a run: a commit it refused may have been the run's own end. *)
+let test_a_recovered_store_releases_the_running_slot () =
   with_store (fun path store ->
     let input = `Assoc ["message", `String "resume the checkpointed work"] in
     let cp = checkpoint () in
@@ -343,16 +344,16 @@ let test_restart_interrupted_execution_releases_the_running_slot () =
     check string "resumed continuation holds the running slot" "running" (Execution.phase_name running.phase);
     Keeper_chat_operation_store.close store |> store_ok;
     with_open path (fun reopened ->
-      let _failed = Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:30. |> store_ok in
+      let _failed = Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_store_recovery reopened ~now:30. |> store_ok in
       let recovered = get reopened running.id in
       (match recovered.phase with
        | Execution.Recovering {origin = Execution.Interrupted_execution; _} -> ()
        | _ -> fail "interrupted Running was not marked Recovering");
-      check bool "restart preserved execution identity" true (Scope.equal (Execution.scope running) (Execution.scope recovered));
+      check bool "recovery preserved execution identity" true (Scope.equal (Execution.scope running) (Execution.scope recovered));
       check bool "the interrupted record keeps its input" true (Option.is_some recovered.input);
       (match Keeper_chat_operation_store.get reopened a.operation_id |> store_ok with
-       | Some {Chat.state = Chat.Failed {failure = {kind = Chat.Interrupted_by_restart; _}; _}; _} -> ()
-       | Some _ | None -> fail "the restart did not fail the operation");
+       | Some {Chat.state = Chat.Failed {failure = {kind = Chat.Store_unavailable; _}; _}; _} -> ()
+       | Some _ | None -> fail "the recovery did not fail the operation");
       ignore (Keeper_chat_input_checkpoint.history_clear_input_checkpoint reopened ~trace_id:cp.trace_id |> store_ok
               : Keeper_checkpoint_ref.t option);
       (match Keeper_chat_operation_inspection.inspect_outstanding ~path |> store_ok with
@@ -362,12 +363,12 @@ let test_restart_interrupted_execution_releases_the_running_slot () =
       (match Keeper_chat_operation_inspection.inspect_native_history ~path ~operation_id:a.operation_id |> store_ok with
        | Some {Keeper_chat_operation_inspection.calls = []; _} -> ()
        | Some _ | None -> fail "the failed operation's native history is unreadable");
-      submit reopened ~now:31. "after-restart" input;
+      submit reopened ~now:31. "after-recovery" input;
       let b = claim reopened ~now:32. in
       ignore (defer_checkpoint reopened ~now:33. b cp);
       let b = claim reopened ~now:34. in
       resume_checkpoint reopened ~now:35. b cp;
-      check string "unrelated work runs after restart" "running"
+      check string "unrelated work runs after the recovery" "running"
         (Execution.phase_name (get reopened (direct_scope b)).phase)))
 
 (* Nothing interrupts an execution while its operation still runs, so this
@@ -982,7 +983,7 @@ let () =
         test_case "waiting adds a request and resolving moves a pending entry once" `Quick test_await_and_resolve_receipt_actions;
         test_case "waiting is admitted only while the execution holds the slot" `Quick test_await_receipt_is_admitted_only_while_the_execution_holds_the_slot ];
       "owner isolation", [
-        test_case "startup marks an interrupted execution and releases the running slot" `Quick test_restart_interrupted_execution_releases_the_running_slot;
+        test_case "a recovered store marks a lost execution and releases the running slot" `Quick test_a_recovered_store_releases_the_running_slot;
         test_case "an interruption of a running operation holds work back" `Quick test_interruption_of_a_running_operation_holds_work_back;
         test_case "readonly inventory includes every unsettled phase" `Quick test_readonly_inventory_includes_every_unsettled_phase;
         test_case "corrupt owned frame refuses unsafe inspection" `Quick test_corrupt_semantic_frame_refuses_unsafe_inspection;

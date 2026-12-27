@@ -488,8 +488,12 @@ let handle_keeper_msg_admitted
            From_admitted_input
              { on_input_restart =
                  (fun () ->
+                   (* The store takes no restart from a request that still
+                      owes an approval. *)
                    let admitted =
-                     Keeper_direct_input_restart.admits ~restarts_so_far:start.input_restarts_used
+                     Option.is_none approval
+                     && Keeper_direct_input_restart.admits
+                          ~restarts_so_far:start.input_restarts_used
                    in
                    if admitted then asked_to_start_over := true;
                    admitted)

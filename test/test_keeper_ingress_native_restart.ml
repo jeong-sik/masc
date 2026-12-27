@@ -3,7 +3,9 @@
    the durable effect; no guest sandbox is acquired. The empty-terminal case
    additionally follows the same message through durable Owner settlement. In
    the approved case the message stops for a person's review first, and the
-   server stops after the call that the review allowed. *)
+   server stops after the call that the review allowed. In the terminal case
+   the process dies after the run answered and before the Owner heard of it,
+   so the message runs again. *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
@@ -186,14 +188,14 @@ let check_history_redaction (event : Projection.event) =
      | Turn_ready _ | Checkpoint_snapshot _ | Provider_event _ | Provider_request_snapshot _
      | Provider_response_snapshot _ | Output_delta _ | Tool_input_delta _ | Tool_progress _ -> ())
 
-let check_original_input (checkpoint : Agent_core.Checkpoint.t) =
+let check_original_input ?(runs = 1) (checkpoint : Agent_core.Checkpoint.t) =
   let original = List.filter (fun (message : Agent_core.Types.message) ->
     message.role = Agent_core.Types.User && Agent_core.Types.text_of_content message.content = goal)
       checkpoint.messages in
-  check int "original User input occurs once" 1 (List.length original);
-  let message = List.hd original in
-  check bool "original speaker metadata survives" true
-    (Keeper_input_speaker.classify message.metadata = Keeper_input_speaker.Present speaker)
+  check int "original User input occurs once for each run that took it" runs (List.length original);
+  List.iter (fun (message : Agent_core.Types.message) ->
+    check bool "original speaker metadata survives" true
+      (Keeper_input_speaker.classify message.metadata = Keeper_input_speaker.Present speaker)) original
 
 let check_repetition (checkpoint : Agent_core.Checkpoint.t) =
   let frame = Keeper_repetition_context.load checkpoint.context |> require "direct repetition context" in
@@ -320,6 +322,7 @@ let make_reviewed_call root =
 
 let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   let fresh = child || empty_terminal in
+  let runs_again = not fresh && cut = Returned_turn in
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
@@ -360,19 +363,20 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
           let request = Yojson.Safe.from_string body in
           let messages = Yojson.Safe.Util.(request |> member "messages" |> to_list) in
           let results = List.filter (fun message -> Yojson.Safe.Util.member "tool_call_id" message = `String target_id) messages in
-          check int "real ingress resumes with exactly one target ToolResult" 1 (List.length results);
-          let proof = match !resumed_proof with
-            | Some proof -> proof
-            | None -> fail "provider ran before canonical recovery evidence was checked" in
-          let canonical_content = match proof.canonical_result with
-            | Agent_core.Types.ToolResult {content; _} -> content
-            | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _
-            | Image _ | Document _ | Audio _ -> fail "canonical recovery evidence is not a ToolResult" in
-          check bool "provider receives the canonically settled result, not a repair placeholder" true
-            (Yojson.Safe.Util.member "content" (List.hd results) = `String canonical_content);
-          let tools = Yojson.Safe.Util.(request |> member "tools" |> to_list) in
-          check bool "loaded target schema survives real tool setup" true
-            (List.exists (fun tool -> Yojson.Safe.Util.(tool |> member "function" |> member "name") = `String tool_name) tools);
+          check int "the run after the restart reads exactly one target ToolResult" 1 (List.length results);
+          if not runs_again then (
+            let proof = match !resumed_proof with
+              | Some proof -> proof
+              | None -> fail "provider ran before canonical recovery evidence was checked" in
+            let canonical_content = match proof.canonical_result with
+              | Agent_core.Types.ToolResult {content; _} -> content
+              | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _
+              | Image _ | Document _ | Audio _ -> fail "canonical recovery evidence is not a ToolResult" in
+            check bool "provider receives the canonically settled result, not a repair placeholder" true
+              (Yojson.Safe.Util.member "content" (List.hd results) = `String canonical_content);
+            let tools = Yojson.Safe.Util.(request |> member "tools" |> to_list) in
+            check bool "loaded target schema survives real tool setup" true
+              (List.exists (fun tool -> Yojson.Safe.Util.(tool |> member "function" |> member "name") = `String tool_name) tools));
           `OK, final_response))) in
   let runtime_path = Filename.concat root "runtime.toml" in
   write runtime_path (Printf.sprintf {|[runtime]
@@ -438,7 +442,6 @@ streaming = false
   let settled = Eio.Stream.create 1 in
   let execute ~sw:turn_sw ~keeper_name:_ ~claim =
     record root "ingress";
-    if not fresh && cut = Returned_turn then fail "Owner redispatched a terminal native operation";
     let operation : Keeper_chat_operation.t = claim () |> require "claim" |> Option.get in
     check bool "Owner claims the original input" true (operation.input = Some (original_input ()));
     check bool "Owner preserves original source" true
@@ -450,19 +453,26 @@ streaming = false
     else check string "execution digest is unchanged after restart" (read digest_path) operation.execution_digest;
     let binding : Native.binding = {base_path=root;keeper_name;operation_id;
       execution_digest=operation.execution_digest;session_dir;session_id} in
-    if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
-    (* The stream route asks the same two questions before it dispatches the
-       claimed run. *)
+    if runs_again then
+      check bool "the call of the run that ended is not the next run's" true
+        (Keeper_native_call.equal_state Keeper_native_call.No_native_call (native_state binding))
+    else if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
+    (* The stream route asks the same questions before it dispatches the
+       claimed run. This fixture writes no event journal, and the process that
+       died would have left events in it. *)
     let run =
       Server_keeper_operation_transcript.run_of_claim
+        ~first_seq:(if fresh then 0 else 1)
         ~pending:
           (Keeper_direct_gate_continuation.pending ~base_path:root ~keeper_name ~operation_id
            |> require "pending continuation")
         ~native_call:(native_state binding) in
-    check bool "after a process died, the claim reopens the call it left open" (not fresh)
+    check bool "the claim says how the run before it ended" true
       (match run with
-       | Server_keeper_operation_transcript.Reopened (_ : Keeper_native_call.t) -> true
-       | First_run | Resumed _ | Restarted _ -> false);
+       | Server_keeper_operation_transcript.First_run
+       | Later_run {earlier=Stored_wait; _} -> fresh
+       | Later_run {earlier=Open_call; _} -> not fresh && not runs_again
+       | Later_run {earlier=Cut_off; _} -> runs_again);
     if approved && child && not (Sys.file_exists (approval_path root)) then (
       stop_for_review ~config ~session_dir root;
       Keeper_operation_runner.Operation_deferred)
@@ -567,7 +577,7 @@ streaming = false
     let checkpoint = retained ~session_dir terminal_call.checkpoint in
     check (list string) "the call's checkpoint holds the messages the turn did not read"
       (texts saved_history) (texts (List.take (List.length saved_history) checkpoint.messages));
-    check_original_input checkpoint;
+    check_original_input ~runs:(if runs_again then 2 else 1) checkpoint;
     check int "final checkpoint includes target result once" 1 (List.length (target_results checkpoint));
     (match !resumed_proof with
      | None -> ()
@@ -612,45 +622,30 @@ streaming = false
      | Operation_succeeded _ | Operation_handed_over _ -> fail "the operation did not stop for its review"
      | Operation_failed {detail;_} -> fail detail);
     approve_review ~config ~meta root);
-  if child || cut = Settled_result then (
-    (match next_settled () with
-     | Keeper_operation_runner.Operation_succeeded _ -> ()
-     | Operation_failed {detail;_} -> fail detail
-     | Operation_handed_over _ | Operation_deferred -> fail "fixture unexpectedly deferred");
-    let operation = Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "final operation" |> Option.get in
-    check bool "Owner committed the exact terminal receipt" true
-      (match operation.state with
-       | Keeper_chat_operation.Succeeded {outcome_ref;_} -> outcome_ref = "real-ingress-native-recovered"
+  (match next_settled () with
+   | Keeper_operation_runner.Operation_succeeded _ -> ()
+   | Operation_failed {detail;_} -> fail detail
+   | Operation_handed_over _ | Operation_deferred -> fail "fixture unexpectedly deferred");
+  let operation = Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "final operation" |> Option.get in
+  check bool "Owner committed the exact terminal receipt" true
+    (match operation.state with
+     | Keeper_chat_operation.Succeeded {outcome_ref;_} -> outcome_ref = "real-ingress-native-recovered"
+     | Queued | Running _ | Failed _ | Cancelled _ -> false);
+  check bool "Owner atomically acknowledged native authority" true
+    (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "final native state"
+     |> Keeper_native_call.equal_state Keeper_native_call.No_native_call);
+  if empty_terminal then (
+    let duplicate = Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
+        ~source ~input:(original_input ()) |> require "duplicate completed message" in
+    check bool "duplicate admission recognizes the completed original" true duplicate.existing;
+    check int "duplicate admission does not queue another turn" 0 duplicate.queued_count;
+    check bool "duplicate retains terminal success" true
+      (match duplicate.operation.state with
+       | Keeper_chat_operation.Succeeded _ -> true
        | Queued | Running _ | Failed _ | Cancelled _ -> false);
-    check bool "Owner atomically acknowledged native authority" true
-      (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "final native state"
-       |> Keeper_native_call.equal_state Keeper_native_call.No_native_call);
-    if empty_terminal then (
-      let duplicate = Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
-          ~source ~input:(original_input ()) |> require "duplicate completed message" in
-      check bool "duplicate admission recognizes the completed original" true duplicate.existing;
-      check int "duplicate admission does not queue another turn" 0 duplicate.queued_count;
-      check bool "duplicate retains terminal success" true
-        (match duplicate.operation.state with
-         | Keeper_chat_operation.Succeeded _ -> true
-         | Queued | Running _ | Failed _ | Cancelled _ -> false);
-      Eio.Fiber.yield ();
-      check int "duplicate does not reenter the admitted message" 1 (count root "ingress");
-      check int "duplicate does not call the provider again" 3 (count root "provider");
-      check_effect_counts root))
-  else (
-    let operation = Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "interrupted terminal operation" |> Option.get in
-    check bool "unacknowledged terminal never infers successful delivery" true
-      (match operation.state with
-       | Keeper_chat_operation.Failed {failure={kind=Interrupted_by_restart;_};_} -> true
-       | Queued | Running _ | Succeeded _ | Failed _ | Cancelled _ -> false);
-    let binding : Native.binding = {base_path=root;keeper_name;operation_id;
-      execution_digest=operation.execution_digest;session_dir;session_id} in
-    (match Native.load ~binding |> require "terminal admission" with
-     | Native.Terminal_pending _ -> ()
-     | No_pending | Resume _ -> fail "terminal receipt became replayable");
-    check int "terminal restart does not invoke ingress again" 1 (count root "ingress");
-    check int "terminal restart admits no provider request" 0 (Exact_output_fixture.post_count server));
+    Eio.Fiber.yield ();
+    check int "duplicate does not reenter the admitted message" 1 (count root "ingress");
+    check int "duplicate does not call the provider again" 3 (count root "provider"));
   check_effect_counts root;
   effect_counts root
 
@@ -668,7 +663,10 @@ let test_restart ?(approved = false) cut () =
       | `Exited code -> check int "hard process cut at the requested boundary" (exit_code cut) code
       | `Signaled signal -> failf "child died from signal %d" signal));
     let article_rows, target_tool_log_rows = run_phase ~approved ~child:false ~cut root in
-    check int "only two original requests and one final response" 3 (count root "provider");
+    (* A run asks for the tool, calls it and answers. The run that starts from
+       the message again finds the result and answers. *)
+    check int "provider requests of every run" (match cut with Settled_result -> 3 | Returned_turn -> 4)
+      (count root "provider");
     let executable_after = executable_sha256 () in
     check string "the child and parent used an unchanged executable" executable_before executable_after;
     let case = if approved then "approved" else cut_name cut in
@@ -742,6 +740,7 @@ let () = match Array.to_list Sys.argv with
       test_case "settled result resumes through the original Keeper turn" `Quick (test_restart Settled_result);
       test_case "an approved call made before the stop keeps its answer" `Quick
         (test_restart ~approved:true Settled_result);
-      test_case "unacknowledged terminal does not reexecute ingress" `Quick (test_restart Returned_turn);
+      test_case "a run whose answer the Owner never got runs again without repeating its tool" `Quick
+        (test_restart Returned_turn);
       test_case "empty terminal completes the original message without tool replay" `Quick
         test_empty_terminal_completes_message_without_replay]]

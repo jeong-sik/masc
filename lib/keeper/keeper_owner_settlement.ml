@@ -64,10 +64,12 @@ let fail_running (a : Actor.t) ~operation_id { Chat_operation.kind; detail; outc
 ;;
 
 (* The server's stop ended the run and not the request. The row stays Running
-   with its call open, and the next start puts it back in the queue. *)
+   and nothing is written about it: the next start reads what is durable by
+   then and judges the request in one place, whether this process stopped or
+   died. *)
 let left_for_restart a ~operation_id ~reported =
   Log.Keeper.info ~keeper_name:(Actor.keeper_name a)
-    "keeper_owner: the server stopped the run of operation %s (%s); its native call stays open for the next start"
+    "keeper_owner: the server stopped the run of operation %s (%s); the next start takes the request up"
     (Operation_id.to_string operation_id) reported;
   Ok ()
 ;;
@@ -164,35 +166,30 @@ let retain_refused_preparation (a : Actor.t) ~operation_id = function
      | None, (Some _ | None) -> Ok false)
 ;;
 
-let settle_failed a ~operation_id ~policy ~preparation_wait failure =
+(* A failure that carries an issue is evidence that the run did something
+   outside: its request does not run again, so it is written down also when
+   the server's stop is what ended the run. A native call that is still open
+   has that evidence in its journal, and the next start goes on from there. *)
+let settle_failed a ~operation_id ~policy ~preparation_wait ~ended failure =
   let open Result.Syntax in
   let* retained = retain_refused_preparation a ~operation_id preparation_wait in
   if retained
   then Ok ()
   else
-    let* native_call = settle_native_call a ~operation_id ~policy in
-    match native_call with
-    | Runner.Native_call_left_for_restart_recovery ->
-      left_for_restart a ~operation_id ~reported:"failure"
-    | Runner.Native_call_settleable
-    | Runner.Native_call_effect_unknown
-    | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure
-;;
-
-(* A stop can reach the child after its turn stored the answer and before the
-   runner returned. No fiber of the child is left here, so the transcript says
-   for good whether the request was answered. *)
-let answer_before_stop (a : Actor.t) = function
-  | Chat_operation.Interrupted_by_restart ->
-    Store.read a ~label:"read interrupted Keeper chat batch" Runner.settleable_batch
-    |> Result.map a.stored_answer
-  | Chat_operation.Turn_cancelled
-  | Chat_operation.Turn_exception
-  | Chat_operation.Store_unavailable
-  | Chat_operation.No_queued_operation
-  | Chat_operation.Invalid_input
-  | Chat_operation.Turn_invariant
-  | Chat_operation.Delivery_failed -> Ok None
+    match ended, failure.Chat_operation.issue with
+    | Runner.Child_stopped_by_owner, None -> left_for_restart a ~operation_id ~reported:"failure"
+    | Runner.Child_stopped_by_owner, Some _
+    | ( ( Runner.Child_returned
+        | Runner.Child_interrupted_by_operator
+        | Runner.Child_raised )
+      , (Some _ | None) ) ->
+      let* native_call = settle_native_call a ~operation_id ~policy in
+      (match native_call with
+       | Runner.Native_call_left_for_restart_recovery ->
+         left_for_restart a ~operation_id ~reported:"failure"
+       | Runner.Native_call_settleable
+       | Runner.Native_call_effect_unknown
+       | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure)
 ;;
 
 let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
@@ -211,11 +208,7 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
     settle_unfailed a ~write:Keeper_chat_operation_settlement.hand_over_running
       ~operation_id ~policy ~outcome_ref
   | Some operation_id, Runner.Operation_failed failure ->
-    Result.bind (answer_before_stop a failure.Chat_operation.kind) (function
-      | Some outcome_ref ->
-        settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
-          ~operation_id ~policy ~outcome_ref
-      | None -> settle_failed a ~operation_id ~policy ~preparation_wait failure)
+    settle_failed a ~operation_id ~policy ~preparation_wait ~ended failure
 ;;
 
 (* Hands the batch, as its settlement committed it, to the runner. *)

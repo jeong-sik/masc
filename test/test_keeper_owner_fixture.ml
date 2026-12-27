@@ -247,6 +247,39 @@ let with_native_restart_store name f =
   Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path) (fun () -> f path)
 ;;
 
+let native_call ~name ~call_id (operation : Chat_operation.t) =
+  let checkpoint = Keeper_checkpoint_ref.of_persisted
+    ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
+    ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string (name ^ " seed")) |> Result.get_ok in
+  let locator = Agent_core.Agent.execution_locator_of_yojson
+    (`Assoc ["version", `Int 1; "run_id", `String ("execution-run-" ^ name)]) |> Result.get_ok in
+  Keeper_native_call.create ~call_id ~runtime_id:"native.primary"
+    ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
+    ~seed_checkpoint:checkpoint ~locator |> Result.get_ok
+;;
+
+let change_native_call store (operation : Chat_operation.t) change =
+  Keeper_chat_native_call.update_direct_native_call store ~now:12. ~operation_id:operation.operation_id
+    ~execution_digest:operation.execution_digest change |> Result.get_ok
+;;
+
+(* Somebody stopped the call of the running operation, and the server ended
+   before the request did. Such a request does not run again: the next start
+   ends it. *)
+let leave_a_stopped_call store (operation : Chat_operation.t) ~name ~call_id =
+  let call = native_call ~name ~call_id operation in
+  change_native_call store operation
+    (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call});
+  change_native_call store operation
+    (Keeper_native_call.Terminal
+       { call_id
+       ; disposition =
+           { Agent_core.Agent.outcome = Agent_core.Agent.Terminal_cancelled
+           ; recovery = Agent_core.Agent.Retire
+           }
+       })
+;;
+
 (* A store file as a process that died inside a native call leaves it: one
    claimed operation holding an Active call. [requeued] also runs the restart
    settlement of an earlier start, which found no journal terminal and put the
@@ -257,17 +290,9 @@ let seed_active_native_call ~path ~name ~call_id ~requeued =
   ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
     ~source:operation_source ~input:(operation_input "native input") |> Result.get_ok);
   let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
-  let checkpoint = Keeper_checkpoint_ref.of_persisted
-    ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string (name ^ " seed")) |> Result.get_ok in
-  let locator = Agent_core.Agent.execution_locator_of_yojson
-    (`Assoc ["version", `Int 1; "run_id", `String ("execution-run-" ^ name)]) |> Result.get_ok in
-  let call = Keeper_native_call.create ~call_id ~runtime_id:"native.primary"
-    ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
-    ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-  Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
-    ~execution_digest:operation.execution_digest
-    (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
+  let call = native_call ~name ~call_id operation in
+  change_native_call seed operation
+    (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call});
   if requeued then
     check int "the earlier restart interrupts nothing" 0
       (List.length (Keeper_chat_operation_settlement.settle_running_without_executor seed

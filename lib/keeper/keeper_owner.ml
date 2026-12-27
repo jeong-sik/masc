@@ -174,7 +174,8 @@ let start_with
   Ok t
 ;;
 
-let start = start_with ~on_bulkhead_fault:None ~stored_answer:(fun _ -> None)
+let start =
+  start_with ~on_bulkhead_fault:None ~stored_answer:(fun _ -> Keeper_operation_runner.Empty)
 
 let start_supervised ~on_bulkhead_fault =
   start_with ~on_bulkhead_fault:(Some on_bulkhead_fault)

@@ -1,22 +1,21 @@
-(** The answer a request already has in its Keeper's transcript.
+(** What a Keeper's transcript holds in the place of a request's answer.
 
     A turn stores its answer before its runner returns, so a server that stops
     in between leaves an answered operation Running. The answer row is the
     record that the request was answered. *)
 
-val hand_over :
-  base_path:string -> keeper_name:string -> Keeper_chat_operation.t list -> string option
-(** The outcome reference of the answer that [keeper_name] stored for a batch,
-    whose first operation is the one that ran. Call it once no fiber of that
-    turn is left: a turn that still runs can store its answer after this
-    looked.
+val place :
+  base_path:string ->
+  keeper_name:string ->
+  Keeper_chat_operation.t list ->
+  Keeper_operation_runner.answer_place
+(** For a batch of [keeper_name], whose first operation is the one that ran.
+    Call it once no fiber of that turn is left: a turn that still runs can
+    store its answer after this looked.
 
-    When another Keeper asked, the answer is in that Keeper's queue before this
-    returns, once, however often this is called.
-
-    [None] when the transcript holds no answer, and after an error in the log
-    when the transcript cannot be read or the asking Keeper cannot be told.
-    [None] also when the row is not the delivery: an answer for Discord, Slack,
-    Telegram or iMessage is stored before it is sent and no record says whether
-    it went out, and an unrouted one is never sent. Raises only the cancellation
-    of the calling fiber. *)
+    An answer for the dashboard, a Gate client or another Keeper is given once
+    it is in the transcript. One for Discord, Slack, Telegram or iMessage is
+    stored before it is sent, no record says whether it went out, and an
+    unrouted one is never sent: those are [Not_an_answer]. So is a transcript
+    that does not read, which is logged as an error. Raises only the
+    cancellation of the calling fiber. *)

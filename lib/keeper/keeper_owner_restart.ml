@@ -13,23 +13,52 @@ type opened =
   ; inherited_calls : Keeper_native_call.t list
   }
 
+(* [interrupted_count] in the inventory is cumulative, so it cannot answer
+   "did this restart cut anything off". That is the question asked right
+   after a bad swap, and the answer is only available here. *)
+let log_cut_off ~keeper_name ~cut_off ~interrupted =
+  match cut_off, interrupted with
+  | _, _ :: _ ->
+    Log.Keeper.routine ~keeper_name "restart interrupted %d running chat operation(s)"
+      (List.length interrupted)
+  | Some { Chat_operation.operation_id; state = Chat_operation.Queued; _ }, [] ->
+    Log.Keeper.info ~keeper_name
+      "restart cut the run of chat operation %s off; it is back in the queue"
+      (Operation_id.to_string operation_id)
+  | ( Some
+        { Chat_operation.state =
+            ( Chat_operation.Running _ | Chat_operation.Succeeded _ | Chat_operation.Failed _
+            | Chat_operation.Cancelled _ )
+        ; _
+        }
+    | None ), [] -> ()
+;;
+
 let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
   let open Result.Syntax in
   let run = Keeper_operation_inventory.run_operation_store in
-  let* () = Keeper_operation_runner.settle_answered store ~keeper_name ~stored_answer ~now in
-  let* interrupted =
+  let cause = Settlement.After_process_restart in
+  let* cut_off =
+    run ~label:"read the operation the last process ran" (fun () ->
+      Keeper_chat_operation_store.running_operation_id store)
+  in
+  let* concluded =
+    Keeper_operation_runner.settle_concluded store ~keeper_name ~stored_answer ~cause ~now
+  in
+  let* unable =
     run ~label:"settle Keeper chat operations after restart" (fun () ->
       Settlement.settle_running_without_executor_with_journal_terminal
-        ~observations:[] ~cause:Settlement.After_process_restart store ~now)
+        ~observations:[] ~cause store ~now)
   in
-  (* [interrupted_count] in the inventory is cumulative, so it cannot answer
-     "did this restart cut anything off". That is the question asked right
-     after a bad swap, and the number is only available here. *)
-  (match interrupted with
-   | [] -> ()
-   | _ :: _ ->
-     Log.Keeper.routine ~keeper_name "restart interrupted %d running chat operation(s)"
-       (List.length interrupted));
+  let interrupted = concluded @ unable in
+  let* cut_off =
+    match cut_off with
+    | None -> Ok None
+    | Some operation_id ->
+      run ~label:"read what became of it" (fun () ->
+        Keeper_chat_operation_store.get store operation_id)
+  in
+  log_cut_off ~keeper_name ~cut_off ~interrupted;
   let* inventory =
     Keeper_operation_inventory.read_operation_projection ~meta ~base_path ~keeper:keeper_name store ~now
   in
@@ -106,9 +135,12 @@ let settle_pending (a : Actor.t) ~prior_writers ~journal_terminal pending =
     List.exists (fun (operation : Chat_operation.t) ->
         Operation_id.equal operation.operation_id observed.operation.operation_id) interrupted in
   let closed =
-    List.filter interrupted_here pending
-    |> List.map (fun (observed : Settlement.restart_native_call) ->
-      observed.call.Keeper_native_call.call_id)
+    List.filter_map (fun ((observed : Settlement.restart_native_call), terminal) ->
+      match terminal with
+      | Ok None -> None
+      | Ok (Some (_ : Agent_core.Agent.execution_terminal_disposition)) | Error (_ : string) ->
+        Some observed.call.Keeper_native_call.call_id)
+      observations
     |> Actor.Call_id_set.of_list
   in
   admit_exited_writers a ~prior_writers ~closed;

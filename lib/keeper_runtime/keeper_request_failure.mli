@@ -135,8 +135,8 @@ type cause =
   | Operator_cancelled
   | Server_not_initialized
   | Server_restarted
-      (** The server restarted while the request was in flight, so the turn
-          that would have answered it died with the process. *)
+      (** The server restarted while a turn answered the request, and the
+          request could not run again. *)
   | Keeper_meta_unresolved of
       { keeper : string
       ; detail : string

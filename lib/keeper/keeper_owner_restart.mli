@@ -19,7 +19,7 @@ val open_store :
   base_path:string ->
   meta:Keeper_meta_contract.keeper_meta option ->
   operation_runner:Keeper_operation_runner.operation_runner option ->
-  stored_answer:(Keeper_chat_operation.t list -> string option) ->
+  stored_answer:(Keeper_chat_operation.t list -> Keeper_operation_runner.answer_place) ->
   now:(unit -> float) ->
   (opened, Keeper_owner_error.error) result
 (** [stored_answer] is {!Keeper_owner.start_supervised}'s. *)

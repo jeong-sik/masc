@@ -31,8 +31,9 @@ type mismatch_kind =
           joined tool row has no [Tool_result_ready] and
           {!Results_cut_by_stop} does not explain it. *)
   | Seq_gap
-      (** Journal seqs are not contiguous [0..n-1]: a swallowed hook exception
-          consumed a seq without writing a line. *)
+      (** Journal seqs have a gap, or start neither at 0 nor with a
+          [Run_started]: a swallowed hook exception consumed a seq without
+          writing a line. *)
   | Missing_terminal_row
       (** Terminal events are present in the journal but no store rows join
           the operation at all. *)
@@ -41,12 +42,13 @@ type mismatch_kind =
 type verdict =
   | Match
   | Results_cut_by_stop of string list
-      (** The registry says that a stop or a restart of the server ended the
-          turn, and the only difference is that the tool rows of these
-          executions have no [Tool_result_ready]. The turn accepts a result
-          and then queues its event; a stop writes the row of every accepted
-          result and drops the events that are still queued. The transcript
-          has every result. *)
+      (** A stop or a restart of the server cut a run of the operation, and
+          the only difference is that the tool rows of these executions have no
+          [Tool_result_ready]. The registry knows whether the last run was cut.
+          An earlier one was when the journal starts the next run before that
+          one ended. The turn accepts a result and then queues its event; a
+          stop writes the row of every accepted result and drops the events
+          that are still queued. The transcript has every result. *)
   | Mismatch of mismatch_kind list
   | Journal_missing
       (** Fail-open append may never have created the file. *)
@@ -119,8 +121,8 @@ val is_surface_post_row :
     operation delivery key). Rows without join keys are dropped from
     consideration when {!is_surface_post_row} accepts them; every other row
     passed in is treated as joined. [interrupted] (default [false]) says that
-    a stop or a restart of the server ended the turn; without it the verdict
-    is never {!Results_cut_by_stop}. *)
+    a stop or a restart of the server ended the last run. Without it, only a
+    journal that holds an earlier cut run gives {!Results_cut_by_stop}. *)
 val compare :
   ?interrupted:bool ->
   Keeper_chat_event_log.journaled_event list ->

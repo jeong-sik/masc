@@ -16,6 +16,7 @@ Print Assumptions running_commands_and_validation_precedence_iff.
 Print Assumptions error_not_queued_and_not_running_iff.
 Print Assumptions symbolic_record_invariants_preserved.
 Print Assumptions owner_operation_safety_invariants.
+Print Assumptions a_lost_run_is_next.
 Print Assumptions bug_start_uses_stale_prepared_input_refuted.
 Print Assumptions bug_fifo_inversion_and_double_start_refuted.
 Print Assumptions koo_composite_reachability_guards.
@@ -26,6 +27,9 @@ Print Assumptions Composition.Claim.position.
 Print Assumptions Composition.Claim.starts.
 Print Assumptions Composition.Claim.admitted_freeze.
 Print Assumptions Composition.Claim.recover.
+Print Assumptions Composition.Claim.any_number_of_restarts.
+Print Assumptions Composition.Claim.a_request_that_comes_back_can_be_answered.
+Print Assumptions Composition.Claim.nobody_starts_before_the_lost_request.
 Print Assumptions Composition.Claim.checkpoint_reclaim.
 Print Assumptions Composition.Claim.terminal.
 Print Assumptions Composition.Claim.last_release.

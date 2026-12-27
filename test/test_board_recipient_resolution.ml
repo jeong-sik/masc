@@ -189,6 +189,47 @@ let persisted_text_contains marker =
 
 (* A lookup that cannot answer refuses the write: recording "no recipient" for
    a name that may be declared would lose the address for good. *)
+let test_direct_preview_matches_the_recipients_actually_written () =
+  let directory = ref table in
+  let resolutions = ref 0 in
+  let lookup =
+    Recipient_lookup.make_per_write (fun () ->
+      incr resolutions;
+      declared_from !directory)
+  in
+  started ~lookup (fun () ->
+    let title = "For @a-team" and body = "@bob zzmarker-confirm" in
+    let preview body = Board_dispatch.preview_direct_recipients ~title ~body in
+    let expected = get (preview body) in
+    check (list string) "title and body name the actual Keepers" ["alice"; "bob"]
+      (List.map Board.Agent_id.to_string expected);
+    check bool "refuse a preview that misses a reader" true
+      (Result.is_error (preview "@typo"));
+    check bool "the preview is a read" false (persisted_text_contains "zzmarker-confirm");
+    let submit ?(visibility = Board.Direct) ?(content = body) confirmed_direct_targets =
+      Board_dispatch.create_post_with_unresolved ~confirmed_direct_targets
+        ~author:"writer" ~title ~content ~post_kind:Board.Human_post ~visibility ()
+    in
+    directory := ["a-team", "carol"; "bob", "bob"];
+    ignore (refused_before_publication (submit expected));
+    directory := table;
+    ignore (refused_before_publication (submit ~visibility:Board.Internal expected));
+    ignore (refused_before_publication (submit ~content:"@bob @missing" expected));
+    ignore (refused_before_publication (submit [agent "alice"]));
+    ignore (refused_before_publication (submit []));
+    check bool "neither redirection nor a partial send reached disk" false
+      (persisted_text_contains "zzmarker-confirm");
+    check int "nothing was published" 0
+      (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()));
+    let before = !resolutions in
+    let { Board.post; _ } = creation (submit (List.rev expected)) in
+    check int "the committed write resolved its names once" (before + 1) !resolutions;
+    let saved = get (Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator
+                       ~post_id:(post_id post)) in
+    check (list string) "the saved recipients are the approved ones" ["alice"; "bob"]
+      (target_names saved.audience)) ()
+;;
+
 let test_a_lookup_failure_refuses_the_write_and_stores_nothing =
   let failing =
     Recipient_lookup.make (fun candidate ->
@@ -942,6 +983,10 @@ let () =
             "a comment resolves the same way"
             `Quick
             test_a_comment_resolves_the_same_way
+        ; test_case
+            "direct post compares the preview with the actual recipients before publishing"
+            `Quick
+            test_direct_preview_matches_the_recipients_actually_written
         ; test_case
             "a lookup failure refuses the write and stores nothing"
             `Quick

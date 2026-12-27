@@ -99,6 +99,12 @@ module Deletion_id : sig
   (** One decision identity: [d-] and 32 lowercase hexadecimal characters. *)
 end
 
+module Author_change_id : sig
+  type t
+  val of_string : string -> (t, string) result
+  val to_string : t -> string
+end
+
 module Agent_id : sig
   type t
   val parse : string -> (t, board_error) result
@@ -179,6 +185,9 @@ type post = {
   (** Persisted write-boundary audience. [None] grants no recipient access. *)
   created_at : float;
   content_updated_at: float; (* Last title, body or author change. *)
+  author_change_id : Author_change_id.t option;
+  (** Last recorded edit, close or reopen. A new post has no such change.
+      Votes, comments and pins do not replace this identity. *)
   updated_at : float;
   expires_at : float;
   votes_up : int;
@@ -197,6 +206,10 @@ type post = {
   (** Canonical [att_<64hex>] identifiers persisted in {!Attachment_store}.
       Empty when absent on read. *)
 }
+
+val record_author_change : post -> post
+(** Give a new identity to the author's change, even if the text and
+    open/closed state have returned to a value a reader saw earlier. *)
 
 (** Whether a post takes another comment. Derived from its closed state on
     every read; nothing stores it. *)

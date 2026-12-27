@@ -89,6 +89,11 @@ let post_to_yojson (p : post) : Yojson.Safe.t =
     | None -> tail
   in
   let tail =
+    match p.author_change_id with
+    | None -> tail
+    | Some id -> ("author_change_id", `String (Author_change_id.to_string id)) :: tail
+  in
+  let tail =
     match p.closed with
     | Some c -> ("closed", post_close_state_to_yojson c) :: tail
     | None -> tail
@@ -202,6 +207,13 @@ let required_bool = function
 let optional_string = function
   | None -> Ok None
   | Some (`String value) -> Ok (Some value)
+  | Some _ -> Error ()
+;;
+
+let optional_author_change = function
+  | None -> Ok None
+  | Some (`String id) ->
+      Author_change_id.of_string id |> Result.map Option.some |> Result.map_error (fun _ -> ())
   | Some _ -> Error ()
 ;;
 
@@ -405,6 +417,7 @@ type raw_post_fields =
   ; mutable p_audience : Yojson.Safe.t option
   ; mutable p_created_at : Yojson.Safe.t option
   ; mutable p_content_updated_at : Yojson.Safe.t option
+  ; mutable p_author_change_id : Yojson.Safe.t option
   ; mutable p_updated_at : Yojson.Safe.t option
   ; mutable p_expires_at : Yojson.Safe.t option
   ; mutable p_votes_up : Yojson.Safe.t option
@@ -431,6 +444,7 @@ let extract_post_fields fields =
     ; p_audience = None
     ; p_created_at = None
     ; p_content_updated_at = None
+    ; p_author_change_id = None
     ; p_updated_at = None
     ; p_expires_at = None
     ; p_votes_up = None
@@ -503,6 +517,12 @@ let extract_post_fields fields =
           | Some _ -> None
           | None ->
             s.p_content_updated_at <- Some value;
+            fill rest)
+       | "author_change_id" ->
+         (match s.p_author_change_id with
+          | Some _ -> None
+          | None ->
+            s.p_author_change_id <- Some value;
             fill rest)
        | "updated_at" ->
          (match s.p_updated_at with
@@ -609,6 +629,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
           , required_string s.p_visibility
           , required_float s.p_created_at
           , required_float s.p_content_updated_at
+          , optional_author_change s.p_author_change_id
           , required_float s.p_updated_at
           , required_expiry s.p_expires_at
           , required_int s.p_votes_up
@@ -632,6 +653,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
           , Some vis_str
           , Some created_at
           , Some content_updated_at
+          , Ok author_change_id
           , Some updated_at
           , Some expires_at
           , Some votes_up
@@ -672,6 +694,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
                 ; audience
                 ; created_at
                 ; content_updated_at
+                ; author_change_id
                 ; updated_at
                 ; expires_at
                 ; votes_up

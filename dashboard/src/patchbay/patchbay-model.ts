@@ -1381,7 +1381,10 @@ export function canConnectJacks(
       return { ok: false, reason: 'output_only_target' }
   }
 
-  if (existingCables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
+  // The dock draws these before the writer or effect is chosen. Only the
+  // server sees every enabled patch and can reject overlapping selections.
+  const hasInputFilter = isConnectorOutPort(from.port) || from.port.kind === 'tool_input'
+  if (!hasInputFilter && existingCables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
     return { ok: false, reason: 'duplicate_cable' }
   }
 

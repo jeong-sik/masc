@@ -1,0 +1,68 @@
+.ms-line {
+  container:line-input / inline-size;
+  display:grid;
+  min-width:0;
+  gap:8px;
+  color:var(--fg-1);
+  font-size:12px;
+  line-height:1.45;
+}
+.ms-line [data-line=controls] {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:9px;
+  border-top:1px solid var(--line-2);
+  padding-top:9px;
+}
+.ms-line :is(p,[role=status]) {color:var(--fg-2);overflow-wrap:anywhere}
+.ms-line [role=status].is-error,.ms-line [data-line=clip] {color:var(--err-fg)}
+.ms-line-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
+.music-studio .ms-line-row label {min-width:0;max-width:100%;color:var(--fg-2)}
+.music-studio .ms-line-row .ms-line-device {display:grid;grid-template-columns:max-content minmax(0,1fr);width:100%}
+.ms-line-row .ms-line-device select {width:100%;text-overflow:ellipsis}
+.ms-line-row [data-line=connect] {flex:auto}
+.music-studio .ms-line [data-line=monitor] {width:100%;font-weight:600}
+.music-studio .ms-line button[aria-pressed=true] {
+  border-color:var(--brass-border);
+  background:var(--brass-soft);
+  color:var(--brass-1);
+}
+.music-studio .ms-line input[type=checkbox] {
+  width:1rem;
+  min-height:1rem;
+  margin:0;
+  accent-color:var(--brass-1);
+}
+.ms-line-meter {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:3px 10px;
+  background:var(--bg-0);
+  padding:7px 9px;
+  border:1px solid var(--line-1);
+  border-radius:5px;
+  color:var(--fg-2);
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+}
+.ms-line-meter b {color:var(--fg-1);font-weight:500}
+.ms-line-meter meter {width:100%;height:1.1rem;accent-color:var(--ok-fg)}
+.ms-line-meter:has([data-line=clip]:not([hidden])) {border-color:var(--err-fg)}
+.ms-line-eq {display:grid;gap:4px 18px}
+.music-studio .ms-line .ms-line-slider {
+  display:grid;
+  grid-template-columns:4.1rem minmax(0,1fr) 3.6rem;
+  gap:4px;
+  color:var(--fg-2);
+}
+.music-studio .ms-line-slider input {width:100%;padding:0;accent-color:var(--brass-1)}
+.ms-line-slider span {text-align:end;font-variant-numeric:tabular-nums}
+.music-studio .ms-line .ms-line-slider:has(input:disabled) {color:var(--fg-3)}
+@container line-input (min-width:35rem) {
+  .music-studio .ms-line-row .ms-line-device {width:auto;flex:1 1 17rem}
+  .ms-line-eq {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (forced-colors:active) {
+  .music-studio .ms-line button[aria-pressed=true] {outline:2px solid Highlight;outline-offset:-3px}
+}

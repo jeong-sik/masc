@@ -46,7 +46,7 @@ export interface Leaf {
   readonly refused: readonly string[]
 }
 
-export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
+export interface Made extends Omit<Composed, 'source' | 'drawn' | 'leaving' | 'outside' | 'leads'> {
   /** Nobody has written a page yet. Then nothing is held to a promise about one, and nothing is told of the styles of the specimen, which no author can mend. */
   readonly specimen: boolean
   /** The decided leads at which its lines lay on each other, before they were moved apart. */

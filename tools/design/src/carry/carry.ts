@@ -6,6 +6,7 @@ import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
+import { NAME } from '../page-name.ts'
 import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
@@ -41,7 +42,8 @@ export interface Release {
 }
 
 /** What a release can be called, and its version. Both name files. */
-export const NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/, VERSION = /^\d+\.\d+\.\d+$/
+export { NAME }
+export const VERSION = /^\d+\.\d+\.\d+$/
 
 const ENDINGS: Readonly<Record<string, readonly string[]>> = { 'image/jpeg': ['jpg', 'jpeg'], 'image/svg+xml': ['svg'] }
 const LONGEST_NAME = 60

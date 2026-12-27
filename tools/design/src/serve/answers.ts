@@ -35,7 +35,7 @@ export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly font
 type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
-const MARKED = /^e\d+(\/e\d+)*$/
+const MARKED = /^(?:[a-z][a-z\d-]*:)?e\d+(\/e\d+)*$/
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
@@ -101,7 +101,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     look: ({ draft, frame, at: place, scale, state, stress, moments, cases }) => inTurn(async hand => {
       if ([state, stress, moments, cases].filter(Boolean).length > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
       const odd = (cases ?? []).find(one => one.at !== undefined && !MARKED.test(one.at))?.at
-      if (odd !== undefined) return refuse('no_place', `"${odd}" is not the mark of an element; write one such as e12`)
+      if (odd !== undefined) return refuse('no_place', `"${odd}" is not the mark of an element; write one such as e12, or menu:e12 on the page menu`)
       const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || MARKED.test(place) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
       if (state) {
         const came = await hand.during(job, frameOf(frame), { state, at, scale })

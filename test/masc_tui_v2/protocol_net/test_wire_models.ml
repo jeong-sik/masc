@@ -191,7 +191,7 @@ let test_what_is_not_said_stays_unsaid () =
     (Some "main: nobody can be called")
     (match settings.file with
     | Rejected why -> Some why
-    | Running | Unread _ -> None);
+    | Running | Unread _ | No_model_yet -> None);
   Alcotest.(check bool) "and of what the settings no longer have only the id is left" true
     ((List.hd settings.keepers).last_answered
      = Some

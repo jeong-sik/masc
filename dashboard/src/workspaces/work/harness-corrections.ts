@@ -4,7 +4,7 @@ import { graphql } from 'react-relay'
 import type { HarnessCorrectionsQuery } from '../../__generated__/HarnessCorrectionsQuery.graphql'
 import { DialogOverlay } from '../../components/common/dialog'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { authSession, canManageWorkspaceContent, isEpochCurrent } from '../../core/auth'
+import { authSession, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { accessLost, apiMutate } from '../../core/transport'
@@ -68,7 +68,13 @@ function receiptText(panel: Panel, saved: FollowUp): string | null {
   return `${prefix} 다시 읽은 판정과 일치합니다.`
 }
 
-export function HarnessCorrections({ epoch }: { epoch: number }) {
+export function HarnessCorrections() {
+  if (!canManageWorkspaceContent(authSession.value)) return null
+  const epoch = sessionEpoch.value
+  return html`<${CorrectionDialog} key=${epoch} epoch=${epoch} />`
+}
+
+function CorrectionDialog({ epoch }: { epoch: number }) {
   const read = useLatestRead()
   const write = useOneWrite<'save'>()
   const [panel, setPanel] = useState<Panel | null>(null)

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -35,7 +35,10 @@ function pending() {
 function serve(...responses: (Response | Promise<Response>)[]) {
   const read = vi.fn<(init?: RequestInit) => void>()
   const write = vi.fn<(body: unknown) => void>()
+  const principal = { kind: 'human', id: makeSignedInSession().accountId }
+  const whoami = vi.fn(() => Response.json({ principal, role: 'admin' }))
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    if (String(input).endsWith('/api/v1/auth/whoami')) return whoami()
     if (graphqlOperation(input, init) === 'HarnessCorrectionsQuery') {
       read(init)
     } else if (String(input).endsWith('/api/v1/dashboard/harness-label') && init?.method === 'POST') {
@@ -48,7 +51,7 @@ function serve(...responses: (Response | Promise<Response>)[]) {
     return response
   })
   vi.stubGlobal('fetch', fetch)
-  return { read, write, fetch }
+  return { read, write, fetch, whoami, principal }
 }
 
 function button(name: string) {
@@ -56,14 +59,12 @@ function button(name: string) {
 }
 
 function trigger() {
-  const epoch = currentSessionEpoch()
-  return html`<${HarnessCorrections} key=${epoch} epoch=${epoch} />`
+  return html`<${HarnessCorrections} />`
 }
 
 function open() {
-  const view = render(trigger())
+  render(trigger())
   fireEvent.click(button('모델 판정 바로잡기'))
-  return view
 }
 
 async function draft() {
@@ -194,7 +195,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('retains only confirmation when access is lost after an accepted write', async () => {
-    const { write } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
+    const { write, whoami } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
     open()
     fireEvent.click(await draft())
     const notice = await screen.findByRole('alert')
@@ -204,6 +205,18 @@ describe('reviewing a model decision in Tasks', () => {
     expect(panel.textContent).not.toContain('반려')
     expect(panel.textContent).not.toContain('task-one')
     expect(panel.querySelector('textarea')).toBeNull()
+    await waitFor(() => expect(whoami).toHaveBeenCalledTimes(1))
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('withdraws the entire dialog on a confirmed role change after a saved correction', async () => {
+    const { principal, whoami, write } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
+    whoami.mockReturnValueOnce(Response.json({ principal, role: 'worker' }))
+    open()
+    fireEvent.click(await draft())
+    await waitFor(() => expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: '모델 판정 바로잡기' })).toBeNull()
     expect(write).toHaveBeenCalledTimes(1)
   })
 
@@ -237,7 +250,7 @@ describe('reviewing a model decision in Tasks', () => {
   it('discards the old read on close and on account change', async () => {
     const firstRead = pending()
     const { read } = serve(firstRead.promise, history([other]))
-    const view = open()
+    open()
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
     fireEvent.click(button('닫기'))
     await waitFor(() => expect(read.mock.calls[0]?.[0]?.signal?.aborted).toBe(true))
@@ -246,7 +259,6 @@ describe('reviewing a model decision in Tasks', () => {
     await act(async () => { firstRead.resolve(history()) })
     expect(screen.queryByText('task-one의 근거가 부족합니다.')).toBeNull()
     act(() => { bumpSessionEpoch() })
-    view.rerender(trigger())
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText('task-two의 근거가 부족합니다.')).toBeNull()
   })
@@ -254,11 +266,10 @@ describe('reviewing a model decision in Tasks', () => {
   it('does not start a read in the next workspace after a delayed save', async () => {
     const delayed = pending()
     const { read, write } = serve(history(), delayed.promise)
-    const view = open()
+    open()
     fireEvent.click(await draft())
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
     act(() => { bumpSessionEpoch() })
-    view.rerender(trigger())
     await act(async () => { delayed.resolve(Response.json({ ok: true })) })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(read).toHaveBeenCalledTimes(1)

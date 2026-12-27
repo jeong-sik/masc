@@ -920,7 +920,7 @@ export function TasksTab(props: TasksTabProps) {
           />
           ${canWriteTasks && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreateTask((v) => !v)}>${createFace.content}</button>`}
         </div>
-        ${canAdminTask && html`<${HarnessCorrections} key=${epoch} epoch=${epoch} />`}
+        <${HarnessCorrections} />
       </div>
 
       ${canWriteTasks && showCreateTask && html`

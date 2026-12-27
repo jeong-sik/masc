@@ -1,4 +1,5 @@
 import { gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { gpifPosition } from '../score-mix.mjs'
 import { makeOption } from './gp-option.mjs'
 import { notationTools } from './gp-notation-panel.mjs'
 import { lyricTools } from './gp-lyrics-panel.mjs'
@@ -200,6 +201,7 @@ function annotations(options) {
   position.min = '0'
   position.max = '99.99'
   position.step = 'any'
+  const markerRatio = () => gpifPosition(place.bar.masterBar, number(position) / 100)
   const tempo = tempoAt(tree, pos.bar)
   const bpm = box(timing, 'tempo', 'BPM', tempo.bpm)
   bpm.type = 'number'
@@ -207,11 +209,11 @@ function annotations(options) {
   const unit = box(timing, 'unit', '기준 음표', tempo.unit, tempoUnits)
   const linear = box(timing, 'linear', '점차 변경', tempo.linear)
   button(timing, 'tempo', '빠르기 적용', () =>
-    live(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked, unit.value)))
-  button(timing, 'removeTempo', '해당 빠르기 지우기', () => live(setAutomation(pos, 'Tempo', number(position) / 100, null)))
+    live(setAutomation(pos, 'Tempo', markerRatio(), number(bpm), linear.checked, unit.value)))
+  button(timing, 'removeTempo', '해당 빠르기 지우기', () => live(setAutomation(pos, 'Tempo', markerRatio(), null)))
   const pedal = box(timing, 'pedal', '서스테인', pedalAt(place, pos.bar), { down: '밟기', up: '떼기', '': '해제' })
   position.onchange = () => {
-    const ratio = number(position) / 100, current = tempoAt(tree, pos.bar, ratio)
+    const ratio = markerRatio(), current = tempoAt(tree, pos.bar, ratio)
     bpm.value = current.bpm
     if (!Array.from(unit.options).some(item => item.value === current.unit))
       unit.append(makeOption('기존 값 · ' + current.unit, current.unit))
@@ -219,7 +221,7 @@ function annotations(options) {
     linear.checked = current.linear
     pedal.value = pedalAt(place, pos.bar, ratio)
   }
-  button(timing, 'pedal', '페달 적용', () => live(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
+  button(timing, 'pedal', '페달 적용', () => live(setAutomation(pos, 'SustainPedal', markerRatio(), pedal.value || null)))
   lyricTools(options)
 }
 function credits({ host, tree, apply }) {

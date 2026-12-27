@@ -3,6 +3,7 @@ module Config = Radio_station.Config
 module Db = Addon_database
 module Shifts = Radio_store.Shifts
 module Field = Radio_store.Fields
+module Rota = Radio_store.Rota
 
 open Radio_desk_fixture
 
@@ -11,14 +12,15 @@ let id n = Printf.sprintf "%064x" n
 let host = "rin"
 let owner = Some host
 let editor = Some "editor"
-let station = ok (Config.of_toml {|
+let schedule presenter = ok (Config.of_toml (Printf.sprintf {|
 station = { timezone = "UTC" }
 participants = { newsroom = ["editor"] }
 [[channels]]
 id = "main"
 name = "Main"
-shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" } ]
-|})
+shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = %S } ]
+|} presenter))
+let station = schedule host
 
 let line db programme n =
   change db
@@ -69,9 +71,14 @@ let ended = 200.
 let panels = 32
 let cut_turn = 4
 let final_start = cut_turn + panels
-let shift = "active"
-let prepare db =
+let shift = id 0
+let on_air db =
   Radio_break_cases.on_air db;
+  (* The worker requires a 64-digit shift identifier. *)
+  change db "UPDATE shifts SET id=? WHERE id='active'" [ Db.text shift ]
+
+let prepare db =
+  on_air db;
   let speak = line db "show" in
   speak 1;
   write db (fun writer -> Shifts.observe writer shift ~programme:"show" ~now:102.);
@@ -101,11 +108,13 @@ let report db actor =
   let _, fields = accepted (read db actor) in
   List.assoc_opt "my_aircheck" fields
 
-let reflect db ~effects ~actor ~fits n revision change =
-  let correction = ok (Aircheck.correction [
-    "reflection_revision", `Int revision;
+let review n revision change =
+  [ "reflection_revision", `Int revision;
     "self_review", `Assoc [ "voice_segment_id", `String (id n);
-                            "observation", `String "A pause"; "change", `String change ] ]) in
+                            "observation", `String "A pause"; "change", `String change ] ]
+
+let reflect db ~effects ~actor ~fits n revision change =
+  let correction = ok (Aircheck.correction (review n revision change)) in
   Command.in_one_piece db ~now:(fun () -> ended) (fun writer ~now ->
     Aircheck.reflect writer station ~current:true ~actor ~channel:None ~id:shift ~at:now
       ~fits:(fun _ -> fits) ~mark_effect:(fun () -> incr effects) correction)
@@ -128,7 +137,7 @@ let incomplete db =
   Alcotest.(check int) "no hidden revision" 0 (field Field.as_whole "reflection_revision" view)
 
 let corrupt db =
-  Radio_break_cases.on_air db;
+  on_air db;
   write db (fun writer -> Shifts.observe writer shift ~programme:"show" ~now:101.);
   line db "show" 1;
   Alcotest.(check int) "finish the first turn" 1
@@ -154,15 +163,35 @@ let corrupt db =
 
 let retry reopen =
   let effects = ref 0 in
-  let send db = reflect db ~effects ~actor:owner ~fits:true 3 in
-  let view db = require "missing private report" (report db owner) in
+  let invoke db ~by ~roster ~fits action fields =
+    let request = accepted (Rota.request (`Assoc
+      (("action", `String action) :: ("shift_id", `String shift) :: fields))) in
+    Rota.invoke db ~load:(fun () -> Ok roster) ~by ~now:(fun () -> ended)
+      ~mic:(fun _ -> Alcotest.fail "a closed shift does not send invitations")
+      ~returns:(fun _ -> None) ~fits ~mark_effect:(fun () -> incr effects) request in
+  let request db by = invoke db ~by ~roster:station ~fits:(fun _ -> true) in
+  let send db revision change =
+    request db owner "reflect" (review 3 revision change) in
+  let page db by =
+    let reply = accepted (request db by "report" []) in
+    ok (Field.as_object Result.ok "shift report" reply) in
+  let view db = require "missing private report" (List.assoc_opt "my_aircheck" (page db owner)) in
   reopen (fun db ->
     prepare db;
     check_lines [3; 2] (view db);
-    refused "forbidden" (reflect db ~effects ~actor:editor ~fits:true 3 0 "Listen");
-    refused "stale_self_review" (reflect db ~effects ~actor:owner ~fits:true cut_turn 0 "Listen");
-    refused "response_too_large" (reflect db ~effects ~actor:owner ~fits:false 3 0 "Listen");
+    let clock = require "missing report clock" (List.assoc_opt "clock" (page db owner)) in
+    Alcotest.(check int) "the first and post-shift starts are outside the recorded interval"
+      (final_start - 1) (field Field.as_whole "starts" clock);
+    let removed = invoke db ~by:owner ~roster:(schedule "sangsu") ~fits:(fun _ -> true) in
+    refused "unauthorized_participant" (removed "report" []);
+    refused "unauthorized_participant" (removed "reflect" (review 3 0 "Listen"));
+    refused "forbidden" (request db editor "reflect" (review 3 0 "Listen"));
+    refused "stale_self_review" (request db owner "reflect" (review cut_turn 0 "Listen"));
+    let too_small = invoke db ~by:owner ~roster:station ~fits:(fun _ -> false) in
+    refused "response_too_large" (too_small "report" []);
+    refused "response_too_large" (too_small "reflect" (review 3 0 "Listen"));
     Alcotest.(check int) "no effects before a fitting reply" 0 !effects;
+    Alcotest.(check int) "no saved note after refusal" 0 (field Field.as_whole "reflection_revision" (view db));
     ignore (accepted (send db 0 "Listen")));
   reopen (fun db ->
     let retry = accepted (send db 0 "Listen") in
@@ -176,6 +205,7 @@ let retry reopen =
     let correction = Field.as_object (Field.need Field.as_text "change") in
     Alcotest.(check string) "saved correction" "Pause"
       (field correction "reflection" private_view);
+    let shared = List.remove_assoc "my_aircheck" (page db owner) in
     List.iter (fun reader ->
       Alcotest.(check bool) "other readers get only the shared report" true
-        (Option.is_none (report db reader))) [ None; editor ])
+        (Yojson.Safe.equal (`Assoc shared) (`Assoc (page db reader)))) [ None; editor ])

@@ -266,7 +266,7 @@ describe('WikiTab body links', () => {
 
     const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
     const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
-    expect(warning).toBe('이 페이지에 Lint 경고 1건이 있습니다: 출처 없음')
+    expect(warning).toBe('이 페이지에 Lint 경고 1건이 있습니다: 본문에 참고 자료 없음')
     expect(information).toBe('정보성 Lint 진단 72건은 전체 Lint에서 확인할 수 있습니다.')
   })
 
@@ -285,7 +285,7 @@ describe('WikiTab body links', () => {
     await openWikiWithPageA(pageALinks, pageABody, [repeated('MISSING_SOURCES'), repeated('BROKEN_LINK'), repeated('MISSING_SOURCES')])
 
     const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
-    expect(warning).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음 2건, 깨진 링크')
+    expect(warning).toBe('이 페이지에 Lint 경고 3건이 있습니다: 본문에 참고 자료 없음 2건, 깨진 링크')
   })
 
   it('A phone opens one page at a time: no strip of open pages, and no content hash', async () => {

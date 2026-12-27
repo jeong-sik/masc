@@ -926,7 +926,7 @@ describe('WikiTab Relay index', () => {
     expect(attempted).toHaveLength(0)
   })
 
-  it('keeps a draft without a summary and retries a create conflict with the returned revision and SHA', async () => {
+  it.each(['finish', 'keep typing'])('retains an incomplete draft and retries a create conflict with the server revision and SHA (%s)', async (mode) => {
     const saveInputs: Fixture[] = []
     let detailCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -1020,13 +1020,22 @@ describe('WikiTab Relay index', () => {
     const retry = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Rebase & Retry'))!
     act(() => retry.click())
+    if (mode === 'keep typing') fireEvent.input(body, { target: { value: 'Another paragraph' } })
     await settle()
 
     expect(saveInputs).toHaveLength(2)
     expect(saveInputs[1]).toMatchObject({ expectedSha256: 'sha-server-3', expectedRevision: 3 })
     expect(saveInputs[1]).not.toHaveProperty('source')
     expect(detailCalls).toBe(0)
-    expect(container.querySelector('textarea[aria-label="Markdown 본문 편집기"]')).toBeNull()
+    if (mode === 'finish') {
+      expect(container.querySelector('textarea[aria-label="Markdown 본문 편집기"]')).toBeNull()
+    } else {
+      expect(within(container).getByDisplayValue('Another paragraph')).toBe(within(container).getByLabelText('Markdown 본문 편집기'))
+      const committedSource = container.querySelector<HTMLSelectElement>('#wiki-source')!
+      expect(committedSource.disabled).toBe(true)
+      expect(committedSource.value).toBe('observation')
+      expect(container.querySelector('.kn-conflict-box')).toBeNull()
+    }
   })
 
   it('refreshes an open Lint report once after saving without detail or search reads', async () => {

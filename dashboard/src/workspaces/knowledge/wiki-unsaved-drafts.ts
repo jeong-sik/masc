@@ -10,6 +10,7 @@
  */
 
 import { batch, signal } from '@preact/signals-react'
+import type { WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
 import { holdUnsaved } from '../../core/unsaved'
 import type { WikiPageData, WikiSource } from './types'
 
@@ -82,7 +83,7 @@ export function updateNewWikiPageDraft(
  * include someone else's changes, which this editor has never seen. */
 export function acceptWikiSave(
   submitted: WikiDraftState,
-  { slug, revision, sha256 }: { readonly slug: string; readonly revision: number; readonly sha256: string },
+  { action, slug, revision, sha256 }: Extract<WikiTabSaveMutation$data['saveWikiPage'], { __typename: 'SaveWikiPageSuccess' }>,
 ): void {
   const creating = submitted.base.kind === 'new'
   const current = creating ? newPage.peek() : drafts.peek().get(slug)
@@ -94,10 +95,14 @@ export function acceptWikiSave(
   }
   // Never replace an independently opened editor with the new page draft.
   if (creating && drafts.peek().has(slug)) return
+  const source = action === 'UPDATED' && submitted.casConflict
+    ? submitted.casConflict.serverPage.frontmatter.source
+    : submitted.source
+  if (source === null) return
   batch(() => {
     if (creating) newPage.value = null
     updateWikiDraft(slug, () => ({
-      ...current, slug, base: { kind: 'saved', revision, sha256 }, casConflict: null,
+      ...current, slug, source, base: { kind: 'saved', revision, sha256 }, casConflict: null,
     }))
   })
 }

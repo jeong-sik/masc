@@ -3,7 +3,6 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { movesSaid } from './context-drop'
 import { landed } from './dragging'
 import type { Edit } from './edit'
 import { useOpener } from './inline-field'
@@ -54,7 +53,7 @@ function WindowField({ text, isWrong, onType }: { readonly text: string; readonl
 export type NewOrderUsers = 'nobody' | 'everybody' | { readonly keeper: string }
 
 /** What making it does, and to whom. */
-function UsersOfNew({ name, users, edit }: { readonly name: string; readonly users: NewOrderUsers; readonly edit: Edit }) {
+function UsersOfNew({ name, users }: { readonly name: string; readonly users: NewOrderUsers }) {
   const { stored } = useModels()
   const { orders, keepers } = stored
   const makes = say(`「${name}」 순서를 만듭니다.`, `Makes “${name}”.`)
@@ -70,13 +69,9 @@ function UsersOfNew({ name, users, edit }: { readonly name: string; readonly use
   }
   const served = usersWords(keepers.length, followingJobs(stored).length)
   const released = releasedWords(stored, false)
-  return html`
-    <p className="mdl-hint">
-      ${makes}${served && ` ${say(`${served.ko} 모두 이 순서를 씁니다.`, `It is used by ${served.en}.`)}`}
-      ${released && ` ${resolveCopy(released)}`}
-      ${movesSaid(stored, edit).map((words) => html`<span key=${words.en} className="mdl-reach mdl-drop" data-tone="rest"> ${resolveCopy(words)}</span>`)}
-    </p>
-  `
+  return html`<p className="mdl-hint">${[
+    makes, served && say(`${served.ko} 모두 이 순서를 씁니다.`, `It is used by ${served.en}.`), released && resolveCopy(released),
+  ].filter(Boolean).join(' ')}</p>`
 }
 
 export function NewOrder({ users, onClose, onMade, onSaved }: {
@@ -121,7 +116,7 @@ export function NewOrder({ users, onClose, onMade, onSaved }: {
           <${WindowField} text=${size} isWrong=${isSizeWrong} onType=${setSize} />
           ${isMade
             ? html`<p className="ap-field-error" role="alert">${say(`「${sent}」 순서는 이미 만들어졌습니다.`, `“${sent}” has been made already.`)}</p>`
-            : html`<${UsersOfNew} name=${nameOf(drafts)} users=${users} edit=${making(drafts)} />`}
+            : html`<${UsersOfNew} name=${nameOf(drafts)} users=${users} />`}
         `}
         onClose=${close}
         edit=${making}

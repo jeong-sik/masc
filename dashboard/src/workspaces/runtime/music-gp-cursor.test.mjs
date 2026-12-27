@@ -65,6 +65,35 @@ function editor() {
   return { host, pick, paper, panel, key, click, pointer, closed, drawScore, fret, view, tab }
 }
 
+it('reuses mixer controls between beats, clears the grid and curve together and permits a direct mute', () => {
+  const { host, pick, panel, paper, key, tab } = editor()
+  if (pick('overview').hidden) pick('showOverview').click()
+  if (pick('inspector').hidden) pick('showInspector').click()
+  tab('mix')
+  const button = field => host.querySelector('[data-strip="1"] [data-strip-field="' + field + '"]')
+  const curve = host.querySelector('[data-mix=curve]')
+  const volume = button('volume')
+  const cell = pick('overview').querySelector('[data-overview=cell][data-track="0"][data-bar="1"]')
+  cell.click()
+  expect(button('volume') === volume).toBe(true)
+  expect(pick('bar').value).toBe('2')
+  expect(cell.getAttribute('aria-selected')).toBe('true')
+  key('Escape')
+  expect(paper.dataset.selected).toBe('false')
+  expect(curve.hidden).toBe(true)
+  expect(pick('overview').querySelector('[aria-current=true],[aria-selected=true]')).toBeNull()
+  expect(pick('mix').querySelector('[data-strip-field=select][aria-pressed=true]')).toBeNull()
+  expect(panel.dirty()).toBe(false)
+  button('Mute').click()
+  expect(button('Mute').getAttribute('aria-pressed')).toBe('true')
+  expect(curve.hidden).toBe(true)
+  expect(paper.dataset.selected).toBe('false')
+  button('select').click()
+  expect(curve.hidden).toBe(false)
+  expect(button('select').getAttribute('aria-pressed')).toBe('true')
+  expect(pick('track').value).toBe('1')
+})
+
 it('clears all ranges and the fret timer on a blank click, blocks edits, then accepts a new note target', () => {
   const { host, pick, paper, panel, key, click, fret } = editor()
   pick('showPalette').click()

@@ -4,7 +4,7 @@ import { pointEditor } from './gp-automation-panel.mjs'
 import { masterPanel } from './gp-master-panel.mjs'
 import { lineInput } from './line-input.mjs'
 
-function strip({ tree, score }, track, selected, { select, apply }) {
+function strip({ tree, score }, track, { select, apply }) {
   const index = track.index, position = { track: index, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
   const values = trackFields(gpPlace(tree, score, position))
   const row = document.createElement('div')
@@ -14,7 +14,7 @@ function strip({ tree, score }, track, selected, { select, apply }) {
   name.dataset.stripField = 'select'
   name.title = track.name
   name.textContent = (index + 1) + ' · ' + track.name
-  name.setAttribute('aria-pressed', String(selected))
+  name.setAttribute('aria-pressed', 'false')
   name.style.borderInlineStartColor = values.color
   name.onclick = () => select({ track: index, staff: 0, voice: 0, beat: 0, note: 0 })
   row.append(name)
@@ -58,15 +58,49 @@ export function mixer(host, actions) {
     </div>
     <div data-mix="automation" class="ms-gp-mix-layout">
       <div data-mix="tracks" aria-label="트랙 시작 설정"></div>
+      <p data-mix="hint" hidden>음량이나 악기를 바꿀 마디를 선택하세요.</p>
       <div data-mix="curve"></div>
     </div>
     <div data-mix="master" hidden></div>
     <div data-mix="input" hidden></div>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-mix]')].map(el => [el.dataset.mix, el]))
   const tabs = [...host.querySelectorAll('[data-mix-mode]')]
-  const drawPoints = pointEditor(ui.curve, actions.engine, actions.apply, actions.report)
+  const drawPoints = pointEditor(ui.curve, actions.engine, (...args) =>
+    visible && mode === 'automation' && pos.selected !== false && actions.apply(...args), actions.report)
   masterPanel(ui.master, actions.settings(), { change: actions.master, fail: actions.fail })
   let line, mode = 'automation', snapshot, pos, visible = false
+  let rendered, activeTrack, points
+  function showTracks() {
+    if (rendered !== snapshot) {
+      const old = document.activeElement
+      const slot = old?.closest('[data-strip]')?.dataset.strip, field = old?.dataset.stripField
+      const scroll = ui.tracks.scrollTop
+      rendered = snapshot
+      activeTrack = undefined
+      ui.tracks.replaceChildren(...snapshot.score.tracks.map(t => strip(snapshot, t, actions)))
+      if (slot && field) ui.tracks.children[Number(slot)]?.querySelector('[data-strip-field="' + field + '"]')?.focus({ preventScroll: true })
+      ui.tracks.scrollTop = scroll
+    }
+    const next = pos.selected === false ? undefined : pos.track
+    if (activeTrack !== next) {
+      const name = index => ui.tracks.children[index].querySelector('[data-strip-field=select]')
+      if (activeTrack !== undefined) name(activeTrack).setAttribute('aria-pressed', 'false')
+      if (next !== undefined) name(next).setAttribute('aria-pressed', 'true')
+      activeTrack = next
+    }
+    ui.curve.hidden = ui.curve.inert = next === undefined
+    ui.hint.hidden = next !== undefined
+    if (next === undefined) {
+      points = undefined
+      return
+    }
+    // A chord can contain several notes with the same automation position.
+    const at = [snapshot, pos.track, pos.staff, pos.voice, pos.bar, pos.beat, pos.anchor]
+    if (!points || at.some((value, i) => value !== points[i])) {
+      drawPoints(snapshot, pos)
+      points = at
+    }
+  }
   function detach() {
     line?.destroy()
     line = undefined
@@ -81,15 +115,7 @@ export function mixer(host, actions) {
     }
     if (mode === 'input') {
       line ??= lineInput(ui.input, { signal: actions.signal, report: actions.report })
-    } else if (mode === 'automation') {
-      const old = document.activeElement
-      const slot = old?.closest('[data-strip]')?.dataset.strip, field = old?.dataset.stripField
-      const scroll = ui.tracks.scrollTop
-      ui.tracks.replaceChildren(...snapshot.score.tracks.map(t => strip(snapshot, t, t.index === pos.track, actions)))
-      if (slot && field) ui.tracks.children[Number(slot)]?.querySelector('[data-strip-field="' + field + '"]')?.focus({ preventScroll: true })
-      ui.tracks.scrollTop = scroll
-      drawPoints(snapshot, pos)
-    }
+    } else if (mode === 'automation') showTracks()
   }
   for (const tab of tabs) tab.onclick = () => {
     const next = tab.dataset.mixMode

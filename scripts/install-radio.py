@@ -1517,6 +1517,65 @@ def _options(command: list[str]) -> list[str]:
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
 
 
+def _webhooks_by_id(webhooks: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    indexed: dict[str, dict[str, object]] = {}
+    for webhook in webhooks:
+        name = webhook.get("id")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("The station has a webhook without an id.")
+        if name in indexed:
+            raise ValueError(f"The station has a duplicate webhook id: {name}.")
+        indexed[name] = webhook
+    return indexed
+
+
+def _webhook_changes(old: dict[str, dict[str, object]], new: dict[str, dict[str, object]]) -> str:
+    """Explain the ordered comparison made again by _publish_pair before writing."""
+    # Inserting or removing one name does not reorder the remaining webhooks.
+    before = (name for name in old if name in new)
+    after = (name for name in new if name in old)
+    found = {
+        "add": [name for name in new if name not in old],
+        "remove": [name for name in old if name not in new],
+        "change": [name for name in old if name in new and old[name] != new[name]],
+        "reorder": [target for source, target in zip(before, after, strict=True) if source != target],
+    }
+    return "; ".join(f"{verb} {', '.join(names)}" for verb, names in found.items() if names)
+
+
+def _upgrade_steer(installation: str, station: StationConfig, webhooks: list[dict[str, object]]) -> bool:
+    """Only an exact match can be published without asking the operator."""
+    def offered(steer: bool) -> list[dict[str, object]]:
+        _, blocks, _, _ = _render_outputs_and_cables(installation, station, steer=steer)
+        return tomllib.loads(blocks)["webhooks"]
+
+    plain = offered(False)
+    if webhooks == plain:
+        return False
+    steered = offered(True)
+    if webhooks == steered:
+        return True
+
+    old = _webhooks_by_id(webhooks)
+    regular = _webhooks_by_id(plain)
+    with_returns = _webhooks_by_id(steered)
+    # A single surviving return line still matters when many new guests join.
+    returns = with_returns.keys() - regular.keys()
+    subject = "The station's webhooks"
+    publish = "Publish it once by hand with its options"
+    if old.keys() & returns:
+        changes = _webhook_changes(old, with_returns)
+        publish += " and --steer"
+    else:
+        changes = _webhook_changes(old, regular)
+        if returns and old.keys() - regular.keys():
+            # With a completely new roster neither list may identify the old mode.
+            subject = "Without --steer the station's webhooks"
+            publish += (". If you used --steer, keep it. With --steer the changes are: "
+                        + _webhook_changes(old, with_returns))
+    raise ValueError(f"{subject} would change: {changes}. {publish}. After that it follows MASC again.")
+
+
 def upgrade_radio(args) -> str:
     """Publish this checkout's radio with the options and wiring of the installed one."""
     installation = slug(args.installation, "installation")
@@ -1559,15 +1618,9 @@ def upgrade_radio(args) -> str:
 
     station = StationConfig.load(options.data_dir / "station.toml" if options.data_dir else None)
     webhooks = tomllib.loads(text).get("webhooks", [])
-    # Return lines leave no option behind, only their webhooks.
-    for steer in (False, True):
-        offered = tomllib.loads(_render_outputs_and_cables(installation, station, steer=steer)[1])["webhooks"]
-        if all(webhook in offered for webhook in webhooks):
-            options.steer = steer
-            break
-    else:
-        lost = [webhook.get("id") for webhook in webhooks if webhook not in offered]
-        raise ValueError(f"The upgrade would drop these webhooks of the installed radio: {lost}.")
+    if not isinstance(webhooks, list) or any(not isinstance(row, dict) for row in webhooks):
+        raise ValueError("The station's webhooks must be a list of tables.")
+    options.steer = _upgrade_steer(installation, station, webhooks)
 
     options.dry_run = True
     plan = install_radio(options, upgrade_from=text)

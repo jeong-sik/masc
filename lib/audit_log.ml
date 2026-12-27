@@ -10,8 +10,6 @@
     @since 0.6.0 - MASC Social v4 Tier 1
 *)
 
-module StringMap = Set_util.StringMap
-
 (** {1 Types} *)
 
 type outcome =
@@ -125,35 +123,12 @@ let entry_to_json (e : audit_entry) : Yojson.Safe.t =
 
 type config = Workspace_utils.config
 
-(** Date-split store: [.masc/audit/YYYY-MM/DD.jsonl].
-    Cached per base_dir so all callers share the same Eio.Mutex.
-
-    The cache itself is protected by [audit_store_cache_mu] so that
-    two concurrent [get_audit_store] calls for the same base dir
-    cannot install two [Dated_jsonl.t] records with different inner
-    [Eio.Mutex] instances — otherwise file I/O to the same
-    [YYYY-MM/DD.jsonl] path would serialise through two different
-    mutexes and racing appends could interleave on disk.  Under the
-    current single-domain Eio with a non-yielding [Dated_jsonl.open_store]
-    this race does not fire today, but the fix is cheap and removes a
-    fragile implicit invariant. *)
-let audit_store_cache : Dated_jsonl.t StringMap.t ref = ref StringMap.empty
-let audit_store_cache_mu = Eio.Mutex.create ()
-
-let get_audit_store (config : config) : Dated_jsonl.t =
-  let location =
-    Dated_jsonl.Store.at
-      (Workspace_utils.dated_store_root config)
-      Dated_jsonl.Store.Root.Audit
-  in
-  let base = Dated_jsonl.Store.dir location in
-  Eio_guard.with_mutex audit_store_cache_mu (fun () ->
-    match StringMap.find_opt base !audit_store_cache with
-    | Some store -> store
-    | None ->
-      let store = Dated_jsonl.open_store location in
-      audit_store_cache := StringMap.add base store !audit_store_cache;
-      store)
+(** Date-split store: [.masc/audit/YYYY-MM/DD.jsonl]. *)
+let get_audit_store (config : config) =
+  Dated_jsonl.open_store
+    (Dated_jsonl.Store.at
+       (Workspace_utils.dated_store_root config)
+       Dated_jsonl.Store.Root.Audit)
 
 let task_transition_action : Masc_domain.task_action -> action = function
   | Claim -> ClaimTask | Start -> StartTask | Done_action -> DoneTask | Cancel -> CancelTask

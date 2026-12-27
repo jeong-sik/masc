@@ -8,7 +8,6 @@
     [rotate] maintenance entry point.
 
     Internal helpers ([empty_tool_usage_stats], [update_tool_usage],
-    the [telemetry_store_cache] Hashtbl + mutex,
     [get_telemetry_store], [telemetry_eio_surface] /
     [observe_telemetry_drop] / [report_telemetry_drop],
     [event_to_json], [track], and the [nonempty_opt] string utility) are hidden

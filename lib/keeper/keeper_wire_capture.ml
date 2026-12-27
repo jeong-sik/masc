@@ -16,34 +16,6 @@ let wire_capture_location masc_root =
 
 let wire_capture_dir masc_root = Dated_jsonl.Store.dir (wire_capture_location masc_root)
 
-(** Cache [Dated_jsonl.t] handles per MASC root so the diagnostic harness does
-    not recreate the store (and re-scan/re-prune) on every request/response
-    capture. The cache is keyed by the effective root path and invalidated when
-    the byte budget changes. *)
-type store_entry =
-  { store : Dated_jsonl.t
-  ; max_bytes : int
-  }
-
-let store_cache : (string, store_entry) Hashtbl.t = Hashtbl.create 16
-let store_cache_mu = Stdlib.Mutex.create ()
-
-let store_for ~masc_root =
-  let max_bytes = Env_config_keeper.KeeperWireCapture.max_bytes () in
-  Stdlib.Mutex.protect store_cache_mu (fun () ->
-    match Hashtbl.find_opt store_cache masc_root with
-    | Some entry
-      when entry.max_bytes = max_bytes ->
-      entry
-    | _ ->
-      let store =
-        Dated_jsonl.open_store ~max_bytes (wire_capture_location masc_root)
-      in
-      let entry = { store; max_bytes } in
-      Hashtbl.replace store_cache masc_root entry;
-      entry)
-;;
-
 type record_skip_reason =
   | Rotation_sequence_exhausted
   | Append_guard_refused
@@ -89,7 +61,8 @@ let record_skip ~store ~keeper_name ~turn_label reason detail =
 let segments_per_byte_budget = 8
 
 let write_payload ~masc_root ~keeper_name ~turn_label (payload : Yojson.Safe.t) =
-  let { store; max_bytes; _ } = store_for ~masc_root in
+  let max_bytes = Env_config_keeper.KeeperWireCapture.max_bytes () in
+  let store = Dated_jsonl.open_store ~max_bytes (wire_capture_location masc_root) in
   let segment_bytes = Stdlib.Int.max 1 (max_bytes / segments_per_byte_budget) in
   match
     Dated_jsonl.append_rotating

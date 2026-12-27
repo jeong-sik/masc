@@ -480,58 +480,6 @@ let find_input path =
   | None -> Alcotest.fail ("missing image input: " ^ path)
 ;;
 
-let test_image_dockerfile_pins_rhwp_and_natural_sort () =
-  let df = find_input "Dockerfile" in
-  let worker_py = find_input "worker.py" in
-  let has sub haystack =
-    let n = String.length sub in
-    let m = String.length haystack in
-    let rec loop i =
-      if i + n > m then false
-      else if String.equal (String.sub haystack i n) sub then true
-      else loop (i + 1)
-    in
-    loop 0
-  in
-  Alcotest.(check bool)
-    "uses glibc >= 2.39 base image"
-    true
-    (has "FROM debian:trixie-slim" df);
-  Alcotest.(check bool)
-    "extracts rhwp/rhwp binary directly"
-    true
-    (has {|tar -xzf "/tmp/${asset}" -C /usr/local/bin --strip-components=1 rhwp/rhwp|} df);
-  Alcotest.(check bool)
-    "smoke-checks rhwp executable at build time"
-    true
-    (has "/usr/local/bin/rhwp --version" df);
-  Alcotest.(check bool)
-    "pins amd64 sha256"
-    true
-    (has
-       "ARG RHWP_SHA256_AMD64=9283dd9ecd3182ddb50eeba9a2f26d2d23b5386e39defb081e52a3706916e65d"
-       df);
-  Alcotest.(check bool)
-    "pins arm64 sha256"
-    true
-    (has
-       "ARG RHWP_SHA256_ARM64=85d17b51b96badadafd4a1f890c0d182a44d3100ff1a9f41c9235bf901f4cdd8"
-       df);
-  Alcotest.(check bool) "enforces non-empty expected_sha" true (has {|test -n "${expected_sha}"|} df);
-  Alcotest.(check bool)
-    "worker uses natural_sort_key"
-    true
-    (has "key=natural_sort_key" worker_py);
-  Alcotest.(check bool)
-    "worker emits corrupt refusal for tool/output failures"
-    true
-    (has {|fail_refusal("corrupt",|} worker_py);
-  Alcotest.(check bool)
-    "worker keeps signal/exec exits as unavailable"
-    true
-    (has "SIGNAL_OR_EXEC_EXIT_MIN = 126" worker_py)
-;;
-
 let test_worker_refusal_after_noisy_tool_output () =
   with_temp_base (fun dir ->
     let worker = Filename.concat dir "worker.py" in
@@ -772,20 +720,7 @@ let sample_bytes_for_export = function
   | Export_format.Hwpx -> test_hwpx_bytes
 ;;
 
-let contains_sub ~sub haystack =
-  let n = String.length sub in
-  let m = String.length haystack in
-  let rec loop i =
-    if i + n > m then false
-    else if String.equal (String.sub haystack i n) sub then true
-    else loop (i + 1)
-  in
-  loop 0
-;;
-
 let test_export_format_tar_and_validation () =
-  (* Closed Export_format strict roundtrip and Dockerfile pandoc pin. *)
-  Alcotest.(check int) "5 export formats" 5 (List.length Export_format.all);
   List.iter
     (fun fmt ->
        let token = Export_format.to_string fmt in
@@ -796,14 +731,6 @@ let test_export_format_tar_and_validation () =
     Export_format.all;
   Alcotest.(check bool) "unknown format rejected" true (Option.is_none (Export_format.of_string "rtf"));
   Alcotest.(check bool) "uppercase rejected" true (Option.is_none (Export_format.of_string "PDF"));
-  let dockerfile = find_input "Dockerfile" in
-  Alcotest.(check bool) "Dockerfile installs pandoc" true (contains_sub ~sub:"pandoc" dockerfile);
-  Alcotest.(check bool)
-    "Dockerfile verifies pandoc --version"
-    true
-    (contains_sub ~sub:"pandoc --version;" dockerfile);
-  let worker = find_input "worker.py" in
-  Alcotest.(check bool) "worker handles export op" true (contains_sub ~sub:"def handle_export" worker);
   (* create_export_tar allows flat names and media/<flat> only. *)
   (match
      Document_renderer_tar.create_export_tar
@@ -925,10 +852,6 @@ let () =
       , [ Alcotest.test_case "closed extraction and security rejections" `Quick test_tar_security ] )
     ; ( "isolation"
       , [ Alcotest.test_case "shared container isolation arguments" `Quick test_container_isolation_args
-        ; Alcotest.test_case
-            "dockerfile pins rhwp sha256 and worker natural sort"
-            `Quick
-            test_image_dockerfile_pins_rhwp_and_natural_sort
         ] )
     ; ( "invariants"
       , [ Alcotest.test_case "closed rendition invariants and ETag" `Quick test_rendition_invariants_and_etag

@@ -1,0 +1,111 @@
+"""What the document renderer's worker does without its container."""
+
+import contextlib
+import io
+from pathlib import Path
+import runpy
+import tarfile
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+import zipfile
+
+PROGRAM = Path(__file__).resolve().parents[1] / "assets/document-renderer/worker.py"
+WORKER = runpy.run_path(str(PROGRAM))
+
+TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+
+
+def tar_of(entries: list[tarfile.TarInfo]) -> bytes:
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for entry in entries:
+            entry.size = 1 if entry.isfile() else 0
+            archive.addfile(entry, io.BytesIO(b"x"))
+    return packed.getvalue()
+
+
+def link(name: str, target: str) -> tarfile.TarInfo:
+    entry = tarfile.TarInfo(name)
+    entry.type = tarfile.SYMTYPE
+    entry.linkname = target
+    return entry
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def refusal(self, entries: list[tarfile.TarInfo]) -> str:
+        workdir = self.root / "work"
+        workdir.mkdir(exist_ok=True)
+        said = io.StringIO()
+        with self.assertRaises(SystemExit) as ended, contextlib.redirect_stderr(said):
+            WORKER["extract_export_input_tar"](tar_of(entries), str(workdir))
+        self.assertEqual(ended.exception.code, 2)
+        self.assertEqual([path for path in self.root.rglob("*") if path.name == "evil"], [])
+        return said.getvalue()
+
+    def test_export_input_stays_in_its_folder(self) -> None:
+        for entry in (
+            tarfile.TarInfo("../evil"),
+            tarfile.TarInfo("/evil"),
+            tarfile.TarInfo("media/../evil"),
+            tarfile.TarInfo("media/deep/evil"),
+            tarfile.TarInfo("other/evil"),
+            link("evil", "/etc/passwd"),
+        ):
+            with self.subTest(entry.name, link=entry.linkname):
+                self.assertTrue(self.refusal([entry]).startswith("MASC_DOC_REFUSAL:corrupt:"))
+
+    def test_export_input_names_each_file_once(self) -> None:
+        twice = [tarfile.TarInfo("document.md"), tarfile.TarInfo("document.md")]
+        self.assertIn("duplicate entry", self.refusal(twice))
+
+    def test_export_input_unpacks_the_document_and_its_media(self) -> None:
+        entries = [tarfile.TarInfo("document.md"), tarfile.TarInfo("media/a.png")]
+        files = WORKER["extract_export_input_tar"](tar_of(entries), str(self.root))
+        self.assertEqual(sorted(files), ["document.md", "media/a.png"])
+        self.assertEqual((self.root / "media/a.png").read_bytes(), b"x")
+
+    def test_pages_are_in_the_order_of_their_numbers(self) -> None:
+        pages = ["p-10.png", "p-2.png", "p-1.png"]
+        self.assertEqual(
+            sorted(pages, key=WORKER["natural_sort_key"]), ["p-1.png", "p-2.png", "p-10.png"]
+        )
+
+    def test_a_cell_cannot_break_its_table(self) -> None:
+        table = WORKER["csv_to_markdown_table"]('name,note\na|b,"two\nlines"\nshort\n')
+        self.assertEqual(
+            table.splitlines(),
+            ["| name | note |", "| --- | --- |", "| a\\|b | two lines |", "| short |  |"],
+        )
+
+    def test_a_workbook_keeps_its_text_and_gives_each_sheet_a_name(self) -> None:
+        long_name = "가" * 40
+        path = self.root / "tables.ods"
+        WORKER["build_ods_from_tables"](
+            [
+                {"name": "Sales", "rows": [["<b>&", 7]]},
+                {"name": "sales", "rows": []},
+                {"name": "a/b", "rows": []},
+                {"name": long_name, "rows": []},
+                {"name": long_name, "rows": []},
+            ],
+            str(path),
+        )
+        with zipfile.ZipFile(path) as book:
+            content = ET.fromstring(book.read("content.xml"))
+        sheets = list(content.iter(TABLE + "table"))
+        names = [sheet.attrib[TABLE + "name"] for sheet in sheets]
+        self.assertEqual(
+            names, ["Sales", "sales (2)", "a b", "가" * 31, "가" * 27 + " (2)"]
+        )
+        cells = ["".join(cell.itertext()) for cell in sheets[0].iter(TABLE + "table-cell")]
+        self.assertEqual(cells, ["<b>&", "7"])
+
+
+if __name__ == "__main__":
+    unittest.main()

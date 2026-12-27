@@ -1,0 +1,63 @@
+# MASC isolated document renderer (RFC workspace-documents-arrive-as-pages-and-text §3.2).
+# Converts HWP/HWPX/DOC/DOCX/XLS/XLSX/PPT/PPTX/PDF into PDF, page PNGs, and extracted text
+# with --network none, --read-only, --cap-drop ALL, and tmpfs /tmp.
+FROM debian:trixie-slim
+
+ARG TARGETARCH
+ARG RHWP_VERSION=0.9.1
+ARG RHWP_SHA256_AMD64=9283dd9ecd3182ddb50eeba9a2f26d2d23b5386e39defb081e52a3706916e65d
+ARG RHWP_SHA256_ARM64=85d17b51b96badadafd4a1f890c0d182a44d3100ff1a9f41c9235bf901f4cdd8
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    RHWP_WEBFONT_OFFLINE=1 \
+    HOME=/tmp
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      fontconfig \
+      fonts-nanum \
+      fonts-noto-cjk \
+      libreoffice-calc \
+      libreoffice-impress \
+      libreoffice-writer \
+      pandoc \
+      poppler-utils \
+      python3 \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) rhwp_arch="x86_64"; expected_sha="${RHWP_SHA256_AMD64}" ;; \
+      arm64) rhwp_arch="aarch64"; expected_sha="${RHWP_SHA256_ARM64}" ;; \
+      *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    test -n "${expected_sha}"; \
+    base_url="https://github.com/edwardkim/rhwp/releases/download/v${RHWP_VERSION}"; \
+    asset="rhwp-v${RHWP_VERSION}-linux-${rhwp_arch}.tar.gz"; \
+    curl -fsSL "${base_url}/SHA256SUMS.txt" -o /tmp/SHA256SUMS.txt; \
+    curl -fsSL "${base_url}/${asset}" -o "/tmp/${asset}"; \
+    grep "  ${asset}\$" /tmp/SHA256SUMS.txt | (cd /tmp && sha256sum -c -); \
+    printf '%s  /tmp/%s\n' "${expected_sha}" "${asset}" | sha256sum -c -; \
+    tar -xzf "/tmp/${asset}" -C /usr/local/bin --strip-components=1 rhwp/rhwp; \
+    test -f /usr/local/bin/rhwp; \
+    chmod 0755 /usr/local/bin/rhwp; \
+    /usr/local/bin/rhwp --version; \
+    soffice --version; \
+    pandoc --version; \
+    pdfinfo -v; \
+    pdftoppm -v; \
+    pdftotext -v; \
+    python3 --version; \
+    rm -f /tmp/SHA256SUMS.txt "/tmp/${asset}"
+
+RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer
+WORKDIR /opt/masc-document-renderer
+COPY worker.py /opt/masc-document-renderer/worker.py
+RUN chmod 0555 /opt/masc-document-renderer/worker.py
+
+USER 10001:10001
+ENTRYPOINT ["python3", "/opt/masc-document-renderer/worker.py"]

@@ -5,6 +5,7 @@ import './design-look.css'
 import { html } from '../../lib/html'
 import type { Frame } from './design-frames'
 import type { Shelf } from './design-pictures'
+import { ReferencePicture } from './design-reference'
 import type { Sheet } from './design-stage'
 import type { Stand } from './design-stand'
 
@@ -35,10 +36,11 @@ function useTapOrStay(tap: () => void, stay: () => void, letGo: () => void) {
   }
 }
 
-function Thumb({ shelf, sheet: { name, number, shot }, index, stand, held }: {
+function Thumb({ shelf, sheet, index, stand, held }: {
   shelf: Shelf; sheet: Sheet; index: number; stand: Stand; held: boolean
 }) {
-  const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
+  const { name, number } = sheet
+  const picture = sheet.draft === null || sheet.shot === undefined ? undefined : shelf.picture(sheet.shot.picture).value
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
   const stands = stand.standing.includes(index)
   const thumb = useRef<HTMLButtonElement>(null)
@@ -50,6 +52,7 @@ function Thumb({ shelf, sheet: { name, number, shot }, index, stand, held }: {
       data-chosen=${held || undefined} ...${touch}
     >
       <span className="db-thumb-face">
+        ${sheet.draft === null && html`<${ReferencePicture} image=${sheet.shot} thumbnail />`}
         ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
       </span>
       <span className="db-thumb-name" aria-hidden="true">${number}</span>
@@ -63,7 +66,7 @@ export function DesignThumbs({ shelf, sheets, stand, chosen, tied }: {
   return html`
     <div className="db-thumbs" role="group" aria-label="시안 고르기" data-tied=${tied}>
       ${sheets.map((sheet, index) => html`
-        <${Thumb} key=${sheet.draft} shelf=${shelf} sheet=${sheet} index=${index} stand=${stand} held=${chosen === index} />`)}
+        <${Thumb} key=${sheet.draft ?? 'reference'} shelf=${shelf} sheet=${sheet} index=${index} stand=${stand} held=${chosen === index} />`)}
     </div>`
 }
 

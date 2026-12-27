@@ -139,14 +139,16 @@ function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: strin
 }
 
 /** It says who chose the draft by the time it went out, and stays so. */
-function Out({ shelf, design, release }: { shelf: Shelf; design: string; release: Release }) {
+function Out({ board, design, release }: { board: Board; design: string; release: Release }) {
+  const { installationId, shelf } = board
   const { version, draft, chosen, who, at, tar, bytes } = release
   return html`
     <li className="db-across">
       <div className="db-swing">
         <h2>${version}</h2>
-        <p>시안 ${draft} · ${chosen === null ? '고른 사람 없음' : `고른 사람 ${chosen.who}, ${formatRelativeTime(chosen.at)}`}</p>
+        <p>${chosen === null ? '고른 사람 없음' : `고른 사람 ${chosen.who}, ${formatRelativeTime(chosen.at)}`}</p>
         <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
+        <a className="db-key db-soft" href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
         <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
       </div>
     </li>`
@@ -182,7 +184,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
           switch (event.kind) {
             case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${design} draft=${event.draft} />`
             case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
-            case 'release': return html`<${Out} key=${`release-${event.release.version}`} shelf=${shelf} design=${name} release=${event.release} />`
+            case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
           }
         })}
       </ol>

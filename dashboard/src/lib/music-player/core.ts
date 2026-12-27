@@ -15,6 +15,7 @@ import type { Arithmetic } from './arithmetic'
 import { MasterBus, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
 import { backingTime, mixBacking, type BackingAudio } from './backing'
+import { PulseCursor, type ReportPulse } from './pulse'
 import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
 
 export type Order =
@@ -164,9 +165,11 @@ export class PlayerCore {
   private now: Now | null = null
   private backing: BackingAudio | null = null
   private master: MasterBus | null = null
+  private readonly pulses: PulseCursor | null
 
-  constructor(private readonly arithmetic: Arithmetic, private readonly rate: number) {
+  constructor(private readonly arithmetic: Arithmetic, private readonly rate: number, reportPulse?: ReportPulse) {
     this.rules = accepted(musicRules.player(rate))
+    this.pulses = reportPulse ? new PulseCursor(reportPulse) : null
   }
 
   get ringing(): boolean {
@@ -216,6 +219,7 @@ export class PlayerCore {
         // A seek replaces the running timeline. Silence it before budgeting
         // preparation work so the next block cannot replay its old position.
         this.now = null
+        this.pulses?.reset()
         this.master?.reset()
         this.arithmetic.follow(this.rules.stop())
         this.turns = null
@@ -232,6 +236,7 @@ export class PlayerCore {
       }
       case 'stop':
         this.master?.reset()
+        this.pulses?.reset()
         this.turns = null
         this.next = null
         if (this.now === null) return
@@ -255,6 +260,7 @@ export class PlayerCore {
     if (now !== null) {
       const { timeline, training } = now
       const audio = this.backing
+      const pulses = now.song.line.pulses ? this.pulses : null
       const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
       const songEnd = now.song.repeat?.upto ?? now.song.line.end
       let start = 0
@@ -264,7 +270,7 @@ export class PlayerCore {
         let position: number | null = null
         const speed = training?.progress.speed ?? now.song.speed
         const advancing = training && speed !== training.plan.target
-        if (advancing || path) {
+        if (advancing || path || pulses) {
           const place = timeline.place()
           if (place.length === 0) break
           const [lane, whole, part] = place
@@ -273,6 +279,10 @@ export class PlayerCore {
           const end = lane === SONG ? songEnd : now.song.countIn.end
           const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
           length = Math.min(length, until)
+          if (pulses) {
+            pulses.read(now.song.id, lane === SONG ? now.song.line : now.song.countIn, whole, part, speed, start, length)
+            if (length === until) pulses.reset()
+          }
           if (lane === SONG) {
             position = whole + part / FULL_SPEED
             completed = !!advancing && length === until
@@ -442,6 +452,7 @@ export class PlayerCore {
     const speed = training?.progress.speed ?? song.speed
     if (speed === preparedSpeed) change.follow()
     else accepted(playing.timeline.change({ ...asked, speed })).follow()
+    if (!song.line.pulses) this.pulses?.reset()
     this.now = { timeline: playing.timeline, song, again, training }
   }
 }

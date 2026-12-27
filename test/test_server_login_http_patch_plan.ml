@@ -105,10 +105,12 @@ let call tools key input =
   | None -> Alcotest.failf "missing tool %s" key
   | Some tool -> tool.call ~call_id:"test" input
 
-let addition ?(source="domain:tasks.out.task_submitted") keeper =
-  `Assoc ["from", `String source;
-          "to", `String ("keeper:" ^ keeper ^ ".in.inbox");
+let connection source target =
+  `Assoc ["from", `String source; "to", `String target;
           "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "gate", `Null]
+
+let addition ?(source="domain:tasks.out.task_submitted") keeper =
+  connection source ("keeper:" ^ keeper ^ ".in.inbox")
 
 let changes ?(remove=[]) ?(extra=[]) add =
   `Assoc (["add", `List add; "remove", `List remove; "explanation", `String "제출 시 알림"] @ extra)
@@ -201,6 +203,12 @@ let codex_handoff ~isolated ~existing () =
           Alcotest.(check string) "the selected base" (if existing then "Stored" else "Work") doc.name
       | _ -> Alcotest.fail "unexpected delivery of the plan"))
 
+let admit (t : installation) gate =
+  let current () =
+    Runtime.caller t.routes ~expected:(R.expected_user_of_values []) gate |> Result.map_error (fun _ -> "denied")
+  in
+  get_ok (Runtime.admit ~current ~runtime_id:(get_ok (Authz_types.Runtime_id.of_string runtime)))
+
 let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
   with_person (fun t router me csrf ->
     with_zone_published t @@ fun () ->
@@ -217,11 +225,7 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
         internal_token = []; session_cookies = []; query_credential = false };
       method_ = Q.Unsafe; origin = Q.No_origin; csrf = None }
     in
-    let current () =
-      Runtime.caller t.routes ~expected:(R.expected_user_of_values []) gate |> Result.map_error (fun _ -> "denied")
-    in
-    let authorized = get_ok (Runtime.admit ~current
-      ~runtime_id:(get_ok (Authz_types.Runtime_id.of_string runtime))) in
+    let authorized = admit t gate in
     let plan ?(current = fun () -> Runtime.refresh authorized) ?expected_revision ?(draft_toml=draft) turn =
       Http_plan.plan ~base_path:t.base ~current ~turn ~patch_id ~expected_revision ~draft_toml ~plan:instruction
     in
@@ -321,6 +325,96 @@ secret_name = "signing"
       expect "cannot inspect a known installation of another owner" false (query "theirs");
       Ok "No changes") in
     if answer.status <> R.Ok_200 then Alcotest.fail answer.body)
+
+let panel_draft preset =
+  Printf.sprintf {|[patch]
+name = "Review"
+operator_authority = true
+enabled = false
+[[utilities]]
+id = "question"
+kind = "fusion_input"
+preset = %S
+[[utilities]]
+id = "reader"
+kind = "fusion_panel"
+preset = %S
+seat = "expert"
+instructions = "Private reader instructions"
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = %S
+instructions = "Private judge instructions"
+[[utilities]]
+id = "result"
+kind = "fusion_output"
+preset = %S
+|} preset preset preset preset
+
+let local_panels () =
+  with_person (fun t router me csrf ->
+    with_zone_published t @@ fun () ->
+    let keeper = M.make_the_keeper router (pat_with router me ~csrf editing) in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    Fs_compat.mkdir_p (P.patches_dir ~config_root);
+    Fs_compat.save_file (P.patch_file_path ~config_root ~id:"neighbor") (panel_draft "elsewhere");
+    let authorized = admit t {
+      Masc.Auth_gate.credentials = { Authz_credential_presentation.authorization = [];
+        internal_token = []; session_cookies = [List.assoc Q.session_cookie me.cookies]; query_credential = false };
+      method_ = Q.Unsafe; origin = Q.Same_origin; csrf = Some csrf }
+    in
+    let plan draft_toml turn =
+      Http_plan.plan ~base_path:t.base ~current:(fun () -> Runtime.refresh authorized)
+        ~turn ~patch_id ~expected_revision:None ~draft_toml ~plan:instruction
+    in
+    let inspect tools name = call tools "patchbay_catalog" (`Assoc ["module", `String name]) in
+    let incoming = connection "domain:tasks.out.task_done" "fusion:review.in.deliberate" in
+    let outgoing = addition ~source:"fusion:review.out.settled" keeper in
+    let turn ~prompt ~tools =
+      let index = call tools "patchbay_catalog" (`Assoc []) in
+      expect "operator reads the draft catalog" true index;
+      let modules = U.to_list (U.member "modules" (Yojson.Safe.from_string index.content)) in
+      let addresses = List.concat_map (fun group -> U.to_list (U.member "addresses" group)) modules in
+      Alcotest.(check int) "one panel for all its seats" 1
+        (List.length (List.filter (fun addr -> addr = `String "fusion:review") addresses));
+      Alcotest.(check bool) "other patches are absent" false (List.mem (`String "fusion:elsewhere") addresses);
+      let ports = inspect tools "fusion:review" in
+      expect "the panel is addressable" true ports;
+      expect "no cross-patch lookup" false (inspect tools "fusion:elsewhere");
+      expect "no seat lookup" false (inspect tools "utility:reader");
+      expect "no cross-patch wiring" false (propose tools [addition ~source:"fusion:elsewhere.out.settled" keeper]);
+      let proposal = propose tools [incoming; outgoing] in
+      expect "wire both ends of this panel" true proposal;
+      List.iter (fun text ->
+        Alcotest.(check bool) "no seat instructions in model input" false
+          (contains ~sub:"Private reader instructions" text || contains ~sub:"Private judge instructions" text))
+        [prompt; index.content; ports.content; proposal.content];
+      Ok "Review before saving"
+    in
+    let result = plan (panel_draft "review") turn in
+    if result.status <> R.Ok_200 then Alcotest.fail result.body;
+    let toml = U.to_string (U.member "toml" (Yojson.Safe.from_string result.body)) in
+    let patch = get_ok (P.parse_toml ~id:patch_id toml) in
+    let ends (c : Patchbay_signal.cable) =
+      Patchbay_first_class.out_jack_to_string c.from_jack,
+      Patchbay_first_class.in_jack_to_string c.to_jack
+    in
+    Alcotest.(check (list (pair string string))) "both connections reach the reviewed draft"
+      ["domain:tasks.out.task_done", "fusion:review.in.deliberate";
+       "fusion:review.out.settled", "keeper:" ^ keeper ^ ".in.inbox"]
+      (List.map ends patch.cables);
+    Alcotest.(check bool) "the editor retains its instructions" true (contains ~sub:"Private judge instructions" toml);
+    let plain = plan draft (fun ~prompt:_ ~tools ->
+      expect "the next draft cannot reuse the panel" false (inspect tools "fusion:review");
+      Ok "No changes") in
+    if plain.status <> R.Ok_200 then Alcotest.fail plain.body;
+    Alcotest.(check bool) "planning never writes a patch" false
+      (Sys.file_exists (P.patch_file_path ~config_root ~id:patch_id)));
+  with_editor (fun ~plan ~keeper:_ ~file:_ ~revoke:_ ~save:_ ->
+    let result : R.answer = plan ~draft_toml:(panel_draft "review")
+      (fun ~prompt:_ ~tools:_ -> Alcotest.fail "a PAT must not start a panel turn") in
+    Alcotest.(check bool) "operator's PAT has no operator session" true (result.status = R.Forbidden_403))
 
 let schedule_targets () =
   let module F = Patchbay_first_class in
@@ -426,6 +520,7 @@ let suites =
   [ "Patch plan", [
       Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
+      Alcotest.test_case "plan with the current panel ports without disclosing seat instructions" `Quick local_panels;
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
       Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;
       Alcotest.test_case "a personal isolated client proposes through the HTTP route" `Quick

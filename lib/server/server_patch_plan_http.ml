@@ -3,6 +3,7 @@ module T = Patchbay_toml
 module Plan = Server_patch_plan
 module Runtime = Server_patch_plan_runtime
 module Store = Patchbay_patch_store
+module Offered = Patchbay_offered_jacks
 
 open Result.Syntax
 
@@ -55,10 +56,29 @@ let submission (sections : T.sections) (doc : T.patch_doc) =
   ^ (if sections.has_judges && List.is_empty doc.judges then "judges = []\n" else "")
   ^ T.to_toml_string doc
 
-let catalog ~config ~current () =
+(* The same panel name can be wired differently in two patches. Only the
+   panel's ports belong in the planning tools, never the seats or prompts. *)
+let draft_panels (base : T.patch_doc) (offer : Offered.t) =
+  match Patchbay_fusion_wiring.presets ~utilities:base.utilities with
+  | [] -> offer
+  | presets ->
+      let rings = Patchbay_jack_rings.can_ring ~installed:offer.installed
+        (In_patch { patch = base; others = [] }) in
+      List.fold_right (fun preset (acc : Offered.t) ->
+        let module_addr = Patchbay_first_class.Mod_fusion preset in
+        let module_out_jacks = Offered.offered_out_jacks_of_owner ~rings module_addr in
+        let panel = { Offered.module_addr; finished = false; module_out_jacks } in
+        { acc with modules = panel :: acc.modules; out_jacks = module_out_jacks @ acc.out_jacks })
+        presets offer
+
+let catalog ~config ~current ~base () =
   let* (caller : Runtime.caller) = current () in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let access, offer = Server_person_patches.offered ~config caller.who in
+    let* offer =
+      if Patchbay_caller.can_read ~access base then Ok (draft_panels base offer)
+      else Error "You cannot read this patch."
+    in
     let at = Patchbay_offered_in_jacks.jacks_at offer in
     let module F = Patchbay_first_class in
     let schedule (id, target) =
@@ -107,7 +127,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~pla
       let* doc = checked caller (submit candidate) |> Result.map_error snd in
       delivery ~config ~caller ~base doc
     in
-    let result = Plan.ask ~read:(catalog ~config ~current) ~check ~turn ~plan base in
+    let result = Plan.ask ~read:(catalog ~config ~current ~base) ~check ~turn ~plan base in
     let* caller = recheck () in
     (* A conflict or a lost grant can also have caused a tool to fail.
        Report it as such instead of blaming the selected client. *)

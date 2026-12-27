@@ -4,8 +4,6 @@ open Masc_tui_protocol
 open Update_action_modals
 open Update_action_steps
 
-let info ~now say m = (Model.with_toast ~now ~level:Model.Toast_info say m, [])
-
 let naming_a_keeper (m : Model.t) =
   m.config
   |> Config_store.set_target Wire_config.Target_keeper_create
@@ -30,7 +28,7 @@ let in_settings ~now (m : Model.t) =
     if Cmd.reads schema cmds then (next, cmds)
     else (next, Cmd.Http_get { epoch = next.epoch; req = schema } :: cmds)
   else
-    info ~now
+    Notice.info ~now
       (Say.make ~ko:"설정 저장은 Ctrl+S를 사용하세요" ~en:"Use Ctrl+S to save config changes")
       m
 
@@ -53,7 +51,7 @@ let in_work ~now (m : Model.t) =
   | Work_harness ->
       open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_reject ~now m
   | Work_inbox | Work_candle_scorecard ->
-      info ~now
+      Notice.info ~now
         (Say.make
            ~ko:"Goal 생성은 Goal, Task 생성은 Task, 예약 생성은 예약 탭에서 [n]을 누르세요"
            ~en:
@@ -69,7 +67,7 @@ let in_runtime ~now (m : Model.t) =
       | Catalog -> (
           match Runtime_addons_store.catalog_action_preview m.runtime with
           | Ok selection -> open_addon_attach_modal (`Package selection) m
-          | Error reason -> info ~now reason m)
+          | Error reason -> Notice.info ~now reason m)
       | Logs _ | History | Browser -> m, [])
   | Runtime_tools_usage -> (
       match m.runtime.tools_subview with

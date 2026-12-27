@@ -3,7 +3,6 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 open Update_action_modals
 open Update_action_reads
-open Update_action_steps
 
 let info ~now say m = Model.with_toast ~now ~level:Model.Toast_info say m
 
@@ -181,7 +180,7 @@ let edit_or_export ~now (m : Model.t) =
 
 let in_editor ~now (m : Model.t) target say =
   match Rbac_policy.decide_editor_target m.auth_session target with
-  | Denied reason -> rbac_denied_toast ~now reason m
+  | Denied reason -> Notice.denied ~now reason m
   | Allowed -> (info ~now say m, [ Cmd.Open_editor_escape_hatch target ])
 
 let open_external_editor ~now (m : Model.t) =

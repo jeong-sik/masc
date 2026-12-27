@@ -17,7 +17,7 @@ let key_of_event (event : Keymap.Input.key_event) =
 let permitted ~now right (m : Model.t) act =
   match Rbac.decide m.auth_session right with
   | Allowed -> act ()
-  | Denied reason -> Update_action_steps.rbac_denied_toast ~now reason m
+  | Denied reason -> Notice.denied ~now reason m
 
 let saying ~now ~ko ~en m = Model.with_toast ~now ~level:Model.Toast_info (Say.make ~ko ~en) m
 

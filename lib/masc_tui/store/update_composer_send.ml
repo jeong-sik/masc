@@ -151,7 +151,7 @@ and send_draft ~now ~mode (m : Model.t) =
   else if String.starts_with ~prefix:"/" text then Update_slash.submit_text ~now m text
   else
     match Rbac_policy.can_chat_with_keeper m.auth_session with
-    | Denied reason -> rbac_denied_toast ~now reason m
+    | Denied reason -> Notice.denied ~now reason m
     | Allowed -> (
         match leading_mention m text with
         | Some (keeper, "") -> switch_to_mentioned ~now m keeper

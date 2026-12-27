@@ -82,7 +82,7 @@ let execute ~now (m : Model.t) cmd =
     else Rbac_policy.decide_slash_parsed m.auth_session cmd
   in
   match verdict with
-  | Denied reason -> rbac_denied_toast ~now reason m
+  | Denied reason -> Notice.denied ~now reason m
   | Allowed -> run ~now m cmd
 
 let submit ~now (m : Model.t) cmd =

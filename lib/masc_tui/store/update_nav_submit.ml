@@ -99,10 +99,7 @@ let submit_inline_modal ~now (m : Model.t) =
       match Rbac_policy.decide_inline_action m.auth_session modal.kind with
       | Rbac.Denied reason ->
           let nav = { m.nav with overlay = None; return_overlay = None } in
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Rbac.deny_reason_say reason)
-              { m with nav; inline_modal = None }
-          , [] )
+          Notice.denied ~now reason { m with nav; inline_modal = None }
       | Rbac.Allowed ->
           let form = { Form.now; modal; m } in
           let sent =

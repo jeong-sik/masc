@@ -34,9 +34,7 @@ let preview_skill ~now (m : Model.t) modal =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Allowed -> Update_submit_runtime.preview_skill { now; modal; m }
   | Rbac.Denied reason ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Rbac.deny_reason_say reason) m
-      , [] )
+      Notice.denied ~now reason m
 
 let edit ~now (m : Model.t) (modal : Model.inline_modal_state)
     (norm : Keymap.Input.key_event) =

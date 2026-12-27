@@ -2,9 +2,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 let rbac_denied_nav (m : Model.t) reason =
-  ( Model.with_toast ~now:m.freshness.last_mono ~level:Model.Toast_warning
-      (Rbac.deny_reason_say reason) m
-  , [] )
+  Notice.denied ~now:m.freshness.last_mono reason m
 
 let open_overlay (m : Model.t) overlay =
   match Rbac_policy.decide_overlay m.auth_session overlay with

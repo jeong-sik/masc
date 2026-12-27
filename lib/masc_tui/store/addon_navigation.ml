@@ -20,7 +20,7 @@ let logs ~now (m : Model.t) =
   | Installations | History ->
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason ->
-          Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, []
+          Notice.denied ~now reason m
       | Rbac.Allowed ->
           match Runtime_addon_rows.log_target m.runtime with
           | Some _ ->

@@ -70,9 +70,7 @@ let build_chat_submit_cmd (m : Model.t) (tx : Drafts.pending_message) ~mode
 let start_btw_query ~now ~prompt (m : Model.t) =
   match Rbac_policy.can_chat_with_keeper m.auth_session with
   | Rbac.Denied reason ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Rbac.deny_reason_say reason) m
-      , [] )
+      Notice.denied ~now reason m
   | Rbac.Allowed ->
   let trimmed = String.trim prompt in
   if String.equal trimmed "" then Nav_forms.open_inline_modal m Nav.Btw_query

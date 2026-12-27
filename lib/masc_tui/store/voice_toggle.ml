@@ -5,7 +5,7 @@ let toggle_voice ~now (m : Model.t) =
   | Drafts.Voice_off | Drafts.Voice_error _ -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason ->
-          (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
+          Notice.denied ~now reason m
       | Rbac.Allowed ->
           let device =
             match Observed.to_option m.config.preferences with

@@ -17,7 +17,7 @@ let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Mo
       (Rbac.Keeper_answer { viewer_can_answer = ask.viewer_can_answer })
   with
   | Rbac.Denied reason ->
-      (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
+      Notice.denied ~now reason m
   | Rbac.Allowed ->
   match ask.questions with
   | [] ->
@@ -112,9 +112,7 @@ let submit_ask_modal ~now (m : Model.t) =
   match modal_access with
   | None -> (m, [])
   | Some (Rbac.Denied reason, _) ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Rbac.deny_reason_say reason) m
-      , [] )
+      Notice.denied ~now reason m
   | Some (Rbac.Allowed, modal) -> (
       match Ask_modal_draft.ask_live_status m modal with
       | Model.Ask_live_closed ->
@@ -204,7 +202,7 @@ let fast_approve_top ~now (m : Model.t) =
   let entry, access = Rbac_policy.fast_approval_target m in
   match Rbac.decide m.auth_session access with
   | Rbac.Denied reason ->
-      (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
+      Notice.denied ~now reason m
   | Rbac.Allowed ->
   match entry with
   | None -> (m, [])
@@ -257,7 +255,7 @@ let fast_deny_top ~now (m : Model.t) =
   let entry, access = Rbac_policy.fast_approval_target m in
   match Rbac.decide m.auth_session access with
   | Rbac.Denied reason ->
-      (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
+      Notice.denied ~now reason m
   | Rbac.Allowed ->
   match entry with
   | None -> (m, [])

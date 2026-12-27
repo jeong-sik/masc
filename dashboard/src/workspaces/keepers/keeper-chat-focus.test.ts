@@ -176,6 +176,54 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
+it('follows a smaller viewport after a late scroll event, but respects a move up by one pixel', () => {
+  const observers = new Map<Element, () => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly resize: () => void) {}
+    observe(element: Element) { observers.set(element, this.resize) }
+    disconnect() { observers.clear() }
+  })
+  function Feed() {
+    const scroll = useTranscriptScroll()
+    return html`
+      <div role="log" ref=${scroll.listRef} onScroll=${scroll.onScroll}>
+        <div ref=${scroll.feedRef} />
+      </div>
+      ${scroll.latest && html`<button onClick=${scroll.latest.go}>Latest</button>`}
+    `
+  }
+  render(html`<${Feed} />`)
+  const list = screen.getByRole('log')
+  const resize = observers.get(list)
+  if (!resize) throw new Error('the transcript viewport must be observed')
+  let height = 290
+  let top = 0
+  const end = () => list.scrollHeight - height
+  Object.defineProperties(list, {
+    scrollHeight: { value: 477 },
+    clientHeight: { get: () => height },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, end()) } },
+  })
+  fireEvent.scroll(list)
+  fireEvent.click(screen.getByRole('button'))
+  expect(list.scrollTop).toBe(end())
+
+  // A multi-line draft shrinks the list before the browser reports the jump.
+  height = 193
+  fireEvent.scroll(list)
+  act(resize)
+  expect(list.scrollTop).toBe(end())
+  expect(screen.queryByRole('button')).toBeNull()
+
+  const earlier = end() - 1
+  list.scrollTop = earlier
+  fireEvent.scroll(list)
+  height -= 1
+  act(resize)
+  expect(list.scrollTop).toBe(earlier)
+  expect(screen.getByRole('button')).toBeTruthy()
+})
+
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {
   open()
   expect(document.activeElement).toBe(box())

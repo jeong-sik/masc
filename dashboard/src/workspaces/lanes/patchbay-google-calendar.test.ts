@@ -10,7 +10,7 @@ const position = 'masc_calendar_position'
 type Reply = { readonly status: number; readonly body: unknown }
 type Options = {
   readonly method: 'get' | 'post'
-  readonly headers: { readonly Authorization: string }
+  readonly headers: { readonly Authorization: string; readonly 'Idempotency-Key'?: string }
   readonly muteHttpExceptions: boolean
   readonly followRedirects: boolean
   readonly payload?: string
@@ -18,12 +18,12 @@ type Options = {
 
 const page = (fields: Record<string, unknown>): Reply =>
   ({ status: 200, body: { kind: 'calendar#events', ...fields } })
-const retained = { status: 202, body: { event_id: 'webhook:received', state: 'retained' } }
-const replay = { status: 202, body: { event_id: 'webhook:received', state: 'already_retained' } }
+const retained = { status: 202, body: { state: 'retained' } }
+const replay = { status: 202, body: { state: 'already_retained' } }
 const expired = { status: 410, body: { error: { code: 410 } } }
 
 // Execute the same source copied from the wizard. Both HTTP destinations are local stand-ins.
-function project(url = target) {
+function project(url = target, installation = 'webhook', binding = 'google-calendar') {
   const properties = new Map<string, string>()
   const secrets = new Map([['MASC_WEBHOOK_TOKEN', 'masc-fixture']])
   const replies: Reply[] = []
@@ -50,8 +50,8 @@ function project(url = target) {
       Charset: { UTF_8: 'utf8' },
       DigestAlgorithm: { SHA_256: 'sha256' },
       computeDigest: (algorithm: string, text: string, encoding: BufferEncoding) =>
-        createHash(algorithm).update(text, encoding).digest(),
-      base64EncodeWebSafe: (bytes: Buffer) => bytes.toString('base64url'),
+        new Int8Array(createHash(algorithm).update(text, encoding).digest()),
+      base64EncodeWebSafe: (bytes: Int8Array) => Buffer.from(bytes).toString('base64url'),
     },
     LockService: { getUserLock: () => ({
       tryLock: () => {
@@ -73,19 +73,28 @@ function project(url = target) {
         calls.push({ url, options })
         const response = replies.shift()
         if (!response) throw new Error('missing HTTP response')
+        // Bearer ingress uses the first ID header before the body. Our stand-in
+        // proxy assigns a different request ID to every attempt.
+        if (response === retained || response === replay) {
+          const delivery = options.headers['Idempotency-Key'] ?? `proxy-${calls.length}`
+          const name = JSON.stringify(['lane-webhook-named-v1', installation, binding, delivery])
+          const event_id = 'webhook:' + createHash('sha256').update(name).digest('hex')
+          const state = response === retained ? 'retained' : 'already_retained'
+          return { getResponseCode: () => 202, getContentText: () => JSON.stringify({ event_id, state }) }
+        }
         return { getResponseCode: () => response.status, getContentText: () => JSON.stringify(response.body) }
       },
     },
   }
   const load = new Function(...Object.keys(services),
-    `${buildCalendarExample(url)}\nreturn { installCalendarEvents, checkCalendarEvents }`)
+    `${buildCalendarExample(url, installation, binding)}\nreturn { installCalendarEvents, checkCalendarEvents, receiptId_ }`)
   const script = load(...Object.values(services)) as {
-    installCalendarEvents: () => void; checkCalendarEvents: () => void
+    installCalendarEvents: () => void; checkCalendarEvents: () => void; receiptId_: (id: string) => string
   }
   const reads = () => calls.filter(c => c.options.method === 'get').map(c => new URL(c.url))
   const writes = () => calls.filter(c => c.options.method === 'post').map(c => c.options.payload)
   return {
-    install: script.installCalendarEvents, run: script.checkCalendarEvents,
+    install: script.installCalendarEvents, run: script.checkCalendarEvents, receiptId: script.receiptId_,
     calls, reads, writes, timers, properties, secrets, replies,
     bodies: () => writes().map(raw => JSON.parse(raw ?? '') as Record<string, unknown>),
     lock: () => { locked = true }, locked: () => locked,
@@ -93,6 +102,13 @@ function project(url = target) {
 }
 
 describe('Calendar changes sent to a Bearer webhook', () => {
+  it('matches the server wire examples from test_webhook_protocol.ml for signed bytes and Unicode', () => {
+    expect(project(target, 'radio', 'script_review').receiptId('d1'))
+      .toBe('webhook:57a02dd98410f7482314191d8346f15c4a927a3332b6443f272a0fffac85ca1a')
+    expect(project(target, '거실 카메라', 'changes').receiptId('d1'))
+      .toBe('webhook:40788653aa2bc89c992758acca9df65732fb6544d7fc5cd713a51414de5ac64b')
+  })
+
   it('establishes a paginated baseline without announcing old events, then identifies changes by account and event', () => {
     const p = project()
     p.replies.push(
@@ -145,6 +161,7 @@ describe('Calendar changes sent to a Bearer webhook', () => {
       } else {
         expect(url).toBe(target)
         expect(options.headers.Authorization).toBe('Bearer masc-fixture')
+        expect(options.headers['Idempotency-Key']).toBe((JSON.parse(options.payload ?? '') as { id: string }).id)
       }
     }
     p.replies.push(page({ nextSyncToken: 'new-empty' }))
@@ -162,13 +179,32 @@ describe('Calendar changes sent to a Bearer webhook', () => {
       retained, last, retained, { status: 503, body: {} })
     expect(p.run).toThrow(/503/)
     expect(p.locked()).toBe(false)
-    p.replies.push(last, replay, retained)
+    p.replies.push(last, replay)
     p.run()
     expect(p.reads().at(-1)?.searchParams.get('pageToken')).toBe('part-2')
     expect(p.reads().at(-1)?.searchParams.get('syncToken')).toBe('prior')
-    expect(p.writes().slice(3)).toEqual(p.writes().slice(1, 3))
-    expect(p.writes()).toHaveLength(5)
+    expect(p.writes()[3]).toBe(p.writes()[2])
+    expect(p.writes()).toHaveLength(4)
     p.replies.push(page({ nextSyncToken: 'all-done' }))
+    p.run()
+    expect(p.reads().at(-1)?.searchParams.get('syncToken')).toBe('done')
+  })
+
+  it('reaches the last change when each run can confirm just one, even after reordering', () => {
+    const p = project()
+    const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+    const interrupted = { status: 503, body: {} }
+    p.replies.push(page({ nextSyncToken: 'start' }))
+    p.install()
+    p.replies.push(page({ items, nextSyncToken: 'done' }), retained, interrupted)
+    expect(p.run).toThrow(/503/)
+    p.replies.push(page({ items: [...items].reverse(), nextSyncToken: 'done' }), retained, interrupted)
+    expect(p.run).toThrow(/503/)
+    p.replies.push(page({ items, nextSyncToken: 'done' }), retained)
+    p.run()
+    expect(p.bodies().map(b => b.detail)).toEqual(['a', 'b', 'c', 'b', 'b'].map(event_id =>
+      ({ event_id, calendar_id: account })))
+    p.replies.push(page({ nextSyncToken: 'later' }))
     p.run()
     expect(p.reads().at(-1)?.searchParams.get('syncToken')).toBe('done')
   })
@@ -211,7 +247,11 @@ describe('Calendar changes sent to a Bearer webhook', () => {
     p.replies.push(page({ nextSyncToken: 'prior' }))
     p.install()
     const old = p.properties.get(position)
-    for (const response of [{ status: 302, body: {} }, { status: 200, body: 'login' }, { status: 202, body: { state: 'offered', event_id: 'x' } }]) {
+    for (const response of [
+      { status: 302, body: {} }, { status: 200, body: 'login' },
+      { status: 202, body: { state: 'retained', event_id: 'x' } },
+      { status: 202, body: { state: 'retained', event_id: p.receiptId('a-different-delivery') } },
+    ]) {
       p.replies.push(page({ items: [{ id: 'a' }], nextSyncToken: 'done' }), response)
       expect(p.run).toThrow()
       expect(p.properties.get(position)).toBe(old)

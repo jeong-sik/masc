@@ -4,7 +4,7 @@ import { buildGoogleFormsExample } from './patchbay-google-forms'
 
 // Runs the generated script against stand-ins for the Google services it
 // calls, the way one person would run it for one form.
-interface Sent { readonly url: string; readonly authorization: string; readonly payload: string }
+interface Sent { readonly url: string; readonly authorization: string; readonly payload: string; readonly delivery: string }
 interface FakeItem { readonly title: string; readonly type?: string; readonly rows?: readonly string[] }
 interface FakeAnswer { readonly question: string; readonly answer: string | readonly (string | readonly string[])[] }
 interface FakeTrigger { readonly handler: string; readonly getHandlerFunction: () => string }
@@ -39,8 +39,9 @@ function form(code: string, items: readonly FakeItem[]) {
   }
   const services = {
     UrlFetchApp: {
-      fetch: (url: string, options: { headers: { Authorization: string }; payload: string }) => {
-        sent.push({ url, authorization: options.headers.Authorization, payload: options.payload })
+      fetch: (url: string, options: { headers: { Authorization: string; 'Idempotency-Key': string }; payload: string }) => {
+        sent.push({ url, authorization: options.headers.Authorization, payload: options.payload,
+          delivery: options.headers['Idempotency-Key'] })
       },
     },
     Utilities: {
@@ -100,6 +101,7 @@ describe('the script a Google Form runs', () => {
     submit('r1', NOON, answers)
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ url: URL_, authorization: 'Bearer secret' })
+    expect(sent.map(s => s.delivery)).toEqual(bodies().map(body => body.id))
     expect(bodies()[0]).toMatchObject({
       kind: 'form_answered',
       detail: {

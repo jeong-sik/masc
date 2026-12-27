@@ -90,7 +90,7 @@ function receiptId_(deliveryId) {
   const name = ['lane-webhook-named-v1', MASC_INSTALLATION, MASC_BINDING, deliveryId];
   const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
     JSON.stringify(name), Utilities.Charset.UTF_8);
-  return 'webhook:' + bytes.map(function (b) { return (b & 255).toString(16).padStart(2, '0'); }).join('');
+  return 'webhook:' + Array.from(bytes, function (b) { return (b & 255).toString(16).padStart(2, '0'); }).join('');
 }
 
 function change_(position, kind, detail) {

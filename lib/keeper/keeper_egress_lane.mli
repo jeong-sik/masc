@@ -23,10 +23,14 @@ val read_allowlist
     because then nothing is known -- including whether an allowlist was
     meant. The caller decides what to serve while that lasts. *)
 
-val listen_backlog : int
-(** How many guest connections may queue before the accept loop takes them.
-    One guest is behind this listener and a turn's tool calls are serial, so
-    the queue exists for the burst a single turn makes, not for a fleet. *)
+val open_rules
+  :  base_path:string
+  -> keeper_name:string
+  -> on_unreadable:(string -> unit)
+  -> (int * (unit -> Egress_proxy_net.ruleset), string) result
+(** Return the initial count and the per-request reader for this workspace.
+    The first read must succeed. Later read failures serve the most recent
+    valid rules and report their freshness with each decision. *)
 
 val request_line_read_timeout_s : float
 (** How long a connected client has to send its CONNECT line. Bounds a client
@@ -39,7 +43,6 @@ type endpoint =
   { address : address
   ; auth : string
   }
-
 (** [Tcp] is the port on the container's host-only gateway. [Vsock] is the
     private Unix socket to which Firecracker forwards guest connections.
     The credential belongs to this listener only. *)

@@ -358,16 +358,12 @@ let fork_egress_proxy
   | Keeper_types_profile_sandbox.Network_policy, None ->
     Log.Keeper.error "egress proxy not started keeper=%s: no microVM backend" keeper_name
   | Keeper_types_profile_sandbox.Network_policy, Some backend ->
-    (* Settled once, so a later read cannot answer from a different file. *)
-    (match
-       Result.bind
-         (Keeper_egress_lane.resolve_config_path
-            ~base_path:ctx.config.base_path
-            ~keeper_name)
-         (fun config_path ->
-            Keeper_egress_lane.read_allowlist ~config_path ~keeper_name
-            |> Result.map (fun rules -> config_path, rules))
-     , ctx.net
+    let on_unreadable detail =
+      Log.Keeper.warn ~keeper_name
+        "egress allowlist unreadable, serving the last rules that parsed: %s" detail
+    in
+    (match Keeper_egress_lane.open_rules ~base_path:ctx.config.base_path
+             ~keeper_name ~on_unreadable, ctx.net
      with
      | Error detail, _ ->
        Log.Keeper.error
@@ -383,46 +379,7 @@ let fork_egress_proxy
          "egress proxy not started keeper=%s: this lane has no network \
           capability (the lane stays closed)"
          keeper_name
-     | Ok (config_path, initial_rules), Some net ->
-       (* Re-read per request, so an operator's edit reaches the next
-          connection instead of waiting for a lane restart -- the sibling SSH
-          lane already re-reads its registry on every dispatch, and one file
-          behaving two ways is worse than the cost of a parse.
-
-          A read that fails keeps the last rules that parsed. That is
-          fail-closed-to-previous, not fail-open: the keeper keeps the reach
-          an operator last successfully granted, and a typo does not widen
-          it. The first read is different -- there is no previous, and the
-          lane is refused above rather than served an empty allowlist that
-          would look like a policy decision.
-
-          The file itself is not re-chosen. Only its contents are read, so a
-          save that briefly unlinks it is a read failure held as stale rather
-          than a silent switch to whichever other runtime.toml exists. *)
-       let last_good = Atomic.make initial_rules in
-       (* One read at a time: a worker parses the file, and of two reads that
-          overlap the one that began before an edit must not be the last to
-          say which rules parsed last. *)
-       let reading = Eio.Mutex.create () in
-       let rules () =
-         Eio.Mutex.use_ro reading @@ fun () ->
-         match Keeper_egress_lane.read_allowlist ~config_path ~keeper_name with
-         | Ok rules ->
-           Atomic.set last_good rules;
-           { Egress_proxy_net.rules; freshness = Egress_proxy_net.Fresh }
-         | Error detail ->
-           Log.Keeper.warn
-             ~keeper_name
-             "egress allowlist unreadable, serving the last rules that parsed: %s"
-             detail;
-           (* The freshness travels with the rules, so every event this
-              request produces says the file could not be read. The warning
-              alone did not: a stale set hashes to an ordinary generation,
-              and a keeper with no traffic writes no warning at all. *)
-           { Egress_proxy_net.rules = Atomic.get last_good
-           ; freshness = Egress_proxy_net.Serving_last_good
-           }
-       in
+     | Ok (rule_count, rules), Some net ->
        Eio.Fiber.fork ~sw (fun () ->
          try
            Keeper_egress_lane.with_listener ~net ~backend ~slot:reg.egress_proxy
@@ -431,7 +388,7 @@ let fork_egress_proxy
              | Tcp port -> Printf.sprintf "port=%d" port
              | Vsock _ -> "transport=vsock" in
            Log.Keeper.info "egress proxy listening keeper=%s %s rules=%d"
-             keeper_name route (List.length initial_rules);
+             keeper_name route rule_count;
            Eio.Fiber.first
              (fun () ->
                 (* Cancelling the accept loop must also cancel its handlers.

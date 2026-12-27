@@ -124,6 +124,33 @@ let test_an_edit_reaches_the_next_read_from_a_fiber () =
   check int "each read is a worker's" 2 (config_reads_on_a_worker () - before)
 ;;
 
+let test_a_listener_holds_only_the_last_valid_rules () =
+  let base_path = temp_base () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let path = Resolver.runtime_toml_path_for_base_path ~base_path in
+  Eio_main.run @@ fun _ ->
+  let warnings = ref 0 in
+  let start () =
+    Lane.open_rules ~base_path ~keeper_name:"pinned"
+      ~on_unreadable:(fun _ -> incr warnings)
+  in
+  check bool "a lane with no file cannot open" true (Result.is_error (start ()));
+  write path allowlist_toml;
+  let count, read = match start () with
+    | Ok opened -> opened
+    | Error detail -> fail detail in
+  check int "initial allowlist" 1 count;
+  Sys.remove path;
+  let stale = read () in
+  check bool "a vanished config keeps the previous rule and reports it"
+    true (stale.freshness = Egress_proxy_net.Serving_last_good
+          && List.map Egress_host.rule_to_string stale.rules = ["github.com"] && !warnings = 1);
+  write path "[egress.keepers.another]\nallow = [\"github.com\"]\n";
+  let fresh = read () in
+  check bool "another keeper's rule cannot preserve the old grant" true
+    (fresh.rules = [] && fresh.freshness = Egress_proxy_net.Fresh && !warnings = 1)
+;;
+
 let () =
   run "egress_lane_config_pinning"
     [ ( "pinning"
@@ -133,6 +160,8 @@ let () =
             test_a_vanished_file_fails_rather_than_finding_another
         ; test_case "another workspace never answers" `Quick
             test_another_workspace_never_answers
+        ; test_case "a listener holds only the last valid rules" `Quick
+            test_a_listener_holds_only_the_last_valid_rules
         ; test_case "an edit reaches the next read from a fiber" `Quick
             test_an_edit_reaches_the_next_read_from_a_fiber
         ] )

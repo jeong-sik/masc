@@ -30,6 +30,26 @@ let read_allowlist ~config_path ~keeper_name =
   | Some entry -> Ok entry.Egress_allowlist.allow
 ;;
 
+(* Pin the source once, then read it for each CONNECT. Serializing the reads
+   prevents an older parse finishing after an edit and becoming the last
+   good rule set. A first read failure cannot start a listener. *)
+let open_rules ~base_path ~keeper_name ~on_unreadable =
+  let* config_path = resolve_config_path ~base_path ~keeper_name in
+  let* initial = read_allowlist ~config_path ~keeper_name in
+  let last_good = ref initial and reading = Eio.Mutex.create () in
+  let rules () =
+    Eio.Mutex.use_ro reading @@ fun () ->
+    match read_allowlist ~config_path ~keeper_name with
+    | Ok rules ->
+      last_good := rules;
+      { Egress_proxy_net.rules; freshness = Fresh }
+    | Error detail ->
+      on_unreadable detail;
+      { Egress_proxy_net.rules = !last_good; freshness = Serving_last_good }
+  in
+  Ok (List.length initial, rules)
+;;
+
 type address = Tcp of int | Vsock of string
 
 type endpoint =

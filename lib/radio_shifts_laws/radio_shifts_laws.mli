@@ -321,3 +321,16 @@ val incoming : slot -> slot -> string option -> microphone -> string option
 val private_line : bool -> bool -> string option -> string -> bool
 
 val after_reading : (bool * int) option -> int option
+
+type commitment =
+| From_plan of string option
+| From_record of string option
+
+val at_handover : bool -> bool -> microphone -> commitment
+
+val always_busy : string list list -> string -> bool
+
+val available_for_relief :
+  string list -> string list list -> string list -> string list
+
+val choose_relief : bool -> string list -> string list -> string option

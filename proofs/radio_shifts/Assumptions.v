@@ -50,3 +50,9 @@ Print Assumptions preparing_only_the_next_presenter.
 Print Assumptions no_preparation_after_a_clock_rollback.
 Print Assumptions a_preparation_needs_both_lines.
 Print Assumptions a_reading_hands_over_its_own_hours.
+Print Assumptions a_plan_alone_cannot_fill_in_the_past.
+Print Assumptions a_finished_shift_names_its_actual_presenter.
+Print Assumptions no_offer_to_an_excluded_presenter.
+Print Assumptions a_free_handover_keeps_the_substitute.
+Print Assumptions no_failed_relief_report_without_a_reply.
+Print Assumptions the_only_invitation_is_to_the_first_available.

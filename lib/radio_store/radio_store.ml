@@ -12,6 +12,7 @@ module Seed = Radio_store_seed
 module Shifts = Radio_store_shifts
 module Standby = Radio_store_standby
 module Presenters = Radio_store_presenters
+module Relief = Radio_store_relief
 module Command = Radio_store_command
 module Rota = Radio_store_rota
 module Signal = Radio_store_signal

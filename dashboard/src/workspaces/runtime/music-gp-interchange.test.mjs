@@ -37,7 +37,7 @@ function unpackScore(bytes) {
 
 it.each([false, true])('retains the written parts, both voices and a tied chord in MusicXML (compressed %s)', compressed => {
   const editor = fixture()
-  const title = 'A & B <연습>'
+  const title = 'A & B\u00a0<연습>  1'
   editor.edit(setCredits({ Title: title }))
   editor.edit(setMeasure(start, { start: true }))
   editor.edit(setMeasure({ ...start, bar: 1 }, { times: 2 }))
@@ -64,6 +64,9 @@ it.each([false, true])('retains the written parts, both voices and a tied chord 
   expect(first.voices[0].beats[0].lyrics).toEqual(['음'])
   // alphaTab displays work titles with non-breaking spaces.
   expect(target.title).toBe(title.replaceAll(' ', '\u00a0'))
+  const copy = openGpArchive(bytes, { engine, zip })
+  expect(copy.current.score.title).toBe(title)
+  expect(read(copy.current.bytes).title).toBe(title)
   expect(editor.current).toBe(source)
   if (compressed) expect(read(scoreBytes).tracks[1].name).toBe('Low')
 })

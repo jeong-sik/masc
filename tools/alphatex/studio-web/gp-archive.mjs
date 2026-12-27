@@ -1,5 +1,6 @@
 import { gpTree } from './gp-tree.mjs'
 import { parseAlphaTex } from './score-formats.mjs'
+import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
 import { exportMidiSource } from '../midi-source.mjs'
 
@@ -40,6 +41,8 @@ export function openGpArchive(source, { engine, zip }) {
   const converted = !packed || (!packed.entries.length && Object.hasOwn(packed.files, 'META-INF/container.xml'))
   const input = typeof source === 'string'
     ? parseAlphaTex(engine, source) : converted ? read(source) : null
+  if (converted && typeof source !== 'string' && (packed || hasXmlOpening(source)))
+    sourceHeadings(input, source, packed?.files)
   const original = converted ? new engine.exporter.Gp7Exporter().export(input) : source
   const { files, entries } = converted ? unpack(original, zip, limit) : packed
   if (entries.length !== 1) throw new Error('GP 파일에는 편집할 악보가 하나 있어야 합니다.')

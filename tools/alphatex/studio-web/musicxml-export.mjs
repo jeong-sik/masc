@@ -1,5 +1,6 @@
 import { writeMusicXml, packMusicXml } from './musicxml.mjs'
 import { drumKey, quarterLength } from './musicxml-note.mjs'
+import { sourceHeadings } from './musicxml-header.mjs'
 
 function attacks(bar) {
   const list = []
@@ -53,6 +54,9 @@ export function exportMusicXml(score, { engine, zip, compressed }) {
   const xml = writeMusicXml(score, engine.model)
   const bytes = compressed ? packMusicXml(xml, zip) : xml
   const result = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  sourceHeadings(result, bytes, compressed ? zip.unzipSync(bytes) : null)
+  if (score.title && result.title !== score.title)
+    throw new Error('다시 읽은 MusicXML의 제목이 달라졌습니다.')
   compareWrittenScore(score, result)
   return bytes
 }

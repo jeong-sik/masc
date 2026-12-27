@@ -239,14 +239,16 @@ let release_call action fresh story unsent =
 (** val batch :
     ('a1 -> string) -> 'a1 list -> string list -> int -> 'a1 list **)
 
-let rec batch line ordered busy free =
-  match ordered with
-  | [] -> []
-  | item :: rest ->
-    (fun z s n -> if n <= 0 then z () else s (n - 1))
-      (fun _ -> [])
-      (fun remaining ->
-      if existsb ((=) (line item)) busy
-      then batch line rest busy free
-      else item :: (batch line rest ((line item) :: busy) remaining))
-      free
+let batch line =
+  let rec batch0 ordered busy free =
+    match ordered with
+    | [] -> []
+    | item :: rest ->
+      ((fun z s n -> if n <= 0 then z () else s (n - 1))
+         (fun _ -> [])
+         (fun remaining ->
+         if existsb ((=) (line item)) busy
+         then batch0 rest busy free
+         else item :: (batch0 rest ((line item) :: busy) remaining))
+         free)
+  in batch0

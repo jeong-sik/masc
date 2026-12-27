@@ -157,10 +157,21 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
     const viewport = page.viewportSize()
     if (mobile) await page.setViewportSize(smallPhone)
-    const preview = bar.getByRole('status').locator('span')
+    const intro = bar.getByRole('status')
+    const preview = intro.locator('span')
     await fits(bar)
+    await fits(intro)
     assert(await preview.isVisible(), 'Show the question count and first topic before opening the quiz')
-    await fits(preview)
+    // Inline spans have no clientWidth. Check the rendered text against
+    // its clipping parent, including the block layout on a narrow phone.
+    assert(await preview.evaluate(el => {
+      const line = el.parentElement.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const text = range.getBoundingClientRect()
+      return text.width > 0 && text.left >= line.left && text.right <= line.right
+    }), 'Show the entire topic inside the quiz invitation')
+    if (mobile) await fits(preview)
     await reachable(start)
     await capture(page, size + '-study-invite')
     if (mobile) await page.setViewportSize(viewport)

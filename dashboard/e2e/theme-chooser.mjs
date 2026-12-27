@@ -109,8 +109,12 @@ export async function checkNarrowChooser(page, capture) {
 export async function checkSavedThemes(page, choose, card) {
   const dialog = page.locator('[role=dialog].dl-gallery')
   const read = async () => {
+    // The choice under the pointer disappears on selection. Move away
+    // from the card under it before comparing its resting colour.
+    await page.locator('.dl-trigger').hover()
     await waitForColours(card)
     return card.evaluate(el => {
+      if (el.matches(':hover')) throw new Error('The saved card is still hovered')
       const root = document.documentElement
       const style = getComputedStyle(el)
       return {

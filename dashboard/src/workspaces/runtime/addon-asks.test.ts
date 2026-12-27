@@ -15,7 +15,7 @@ import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { AddonAskCard } from './addon-asks'
 import { DecisionPreview } from './addon-workshop'
 import { workshopOffer, workshopRuns } from './addon-workshop-model'
-import { instance, progress, run, schema } from './addon-workshop.test-fixture'
+import { controls, instance, progress, run, schema } from './addon-workshop.test-fixture'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
 const question = (id: string, fields: Record<string, unknown> = {}) => ({
@@ -274,21 +274,27 @@ it('shares a draft and one submission with the dialog even when the account chan
 
 const guide = { ...ask('guide', '검토할 글', [question('act')]), addon_id: instance.addon_id }
 
-function openRevision() {
-  const waiting = { ...run, fields: { ...run.fields, publication: null,
-    workshop: { ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' } } } }
+function revisionPanel(sequence = controls.sequence) {
+  const waiting = { ...run, fields: { ...run.fields, publication: null, workshop: {
+    ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' },
+    controls: { ...controls, sequence }, journal: { ...progress.journal, sequence },
+  } } }
   const [decision] = workshopRuns(instance.instance_id, [waiting])
   if (!decision) throw new Error('Expected a workshop run')
   const target = {
     epoch: sessionEpoch.peek(), enabled: true, offer: workshopOffer(schema), refresh: vi.fn(),
     instance: { ...instance, configuration: { id: 'guide', revision: 'rev' } },
   }
-  const panel = html`<${DecisionPreview} target=${target} run=${decision} />`
+  return html`<${DecisionPreview} target=${target} run=${decision} />`
+}
+
+function openRevision() {
+  const panel = revisionPanel()
   const preview = render(panel)
   fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
   const revision = within(preview.getByRole('region', { name: '수정 요청' }))
   fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
-  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 범위/ })
+  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /동의하고 수정 요청/ })
   return { preview, revise, panel }
 }
 
@@ -324,18 +330,52 @@ it('does not revise a workshop while an answer for the same decision is in fligh
   expect(answered).toHaveLength(1)
 })
 
+function holdRevision(state: string) {
+  const fetch = globalThis.fetch
+  let finish!: () => void
+  globalThis.fetch = async (input, init) => {
+    if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+    const request = JSON.parse(String(init.body))
+    return new Promise<Response>(resolve => {
+      finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
+    })
+  }
+  return () => finish()
+}
+
+it.each(['before', 'after'])('preserves both drafts when the workshop changes %s refusing a revision', async order => {
+  const { card, preview, revise } = await prepareWorkshopDecision()
+  const refuse = holdRevision('failed_before_effect')
+  fireEvent.click(revise)
+  const advance = () => preview.rerender(revisionPanel(controls.sequence + 1))
+  if (order === 'before') advance()
+  const send = { name: '질문 응답 제출' }
+  expect(card.queryByRole('button', send)).toBeNull()
+  await act(async () => { refuse() })
+  if (order === 'after') advance()
+  const workshop = within(preview.container)
+  fireEvent.click(await workshop.findByRole('button', { name: '작성한 요청 다시 열기' }))
+  const note = workshop.getByRole<HTMLTextAreaElement>('textbox', { name: '무엇을 바꿀까요?' })
+  const submit = workshop.getByRole<HTMLButtonElement>('button', { name: /동의하고 수정 요청/ })
+  expect(note.value).toBe('그림을 크게')
+  expect(card.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+
+  let finish!: () => void
+  record = () => new Promise(resolve => { finish = () => resolve(json({ error: 'store busy' }, 503)) })
+  fireEvent.click(card.getByRole('button', send))
+  expect(submit.disabled).toBe(true)
+  fireEvent.input(note, { target: { value: '화살표를 크게' } })
+  await act(async () => { finish() })
+  await waitFor(() => expect(submit.disabled).toBe(false))
+  expect(note.value).toBe('화살표를 크게')
+  expect(card.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+  expect(answered).toHaveLength(1)
+})
+
 it.each(['queued', 'running', 'outcome_unknown', 'confirmed', 'failed_before_effect'])(
   'shares a pending revision with the dialog for just that installation (%s)', async state => {
     const { card, other, preview, revise, pending } = await prepareWorkshopDecision()
-    const fetch = globalThis.fetch
-    let finish!: () => void
-    globalThis.fetch = async (input, init) => {
-      if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
-      const request = JSON.parse(String(init.body))
-      return new Promise<Response>(resolve => {
-        finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
-      })
-    }
+    const finish = holdRevision(state)
     fireEvent.click(revise)
     const action = { name: '질문 응답 제출' }
     expect(card.queryByRole('button', action)).toBeNull()

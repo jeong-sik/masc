@@ -285,6 +285,17 @@ individual receipt returns `study: null` until a worker can supply the results.
 Check the current installation before showing that worker's rows.
 Multiline text is escaped as text.
 
+For an ordinary question the list can include the serving package's `addon_id`.
+Only an operator sees `answer_instance_id`, and only after one ready worker
+has committed an observation. It identifies the current worker. The answer
+still uses `declaration_id` and `ask_id`, so a restart preserves the question.
+
+In one Dashboard tab a workshop revision and an answer to the same question
+share the submission state. An explicit refusal lets the operator answer or
+reopen the revision text. A replacement worker releases the old request
+when a fresh read started after that request shows the same question with
+a new `answer_instance_id`. A failed read or a missing address cannot do so.
+
 The common package JSON includes both contracts. A display-only package can omit
 `binding_schema`; a package without display metadata uses the generic row view.
 The shipped `dos-world` package declares one, so its checked-in declaration is

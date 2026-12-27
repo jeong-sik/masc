@@ -28,6 +28,16 @@ it('tells a Keeper that may get no answer from one that has nobody to call', () 
   expect(allCanAnswer(calling('BLOCKED'))).toBe(false)
 })
 
+it('tells the jobs that only wait for the default order from one with a reason of its own', () => {
+  const luna = makeStep('codex', 'luna')
+  const about = (answersNow: { step: number; account: string } | null) => aboutsOf(makeSettings({
+    orders: [makeOrder('main', [luna], { answersNow })], jobs: [makeJob('follows', [luna], { followsDefault: true })],
+  }))
+  expect(about(null)).toEqual(['waiting rest'])
+  // The order answers and the job does not: none of its accounts can do this job.
+  expect(about({ step: 0, account: 'a' })).toEqual(['jobs rest'])
+})
+
 it('blames the server alone while it runs no settings', () => {
   const luna = makeStep('codex', 'luna')
   const halted = calling('BLOCKED', { running: false, refusal: 'orders.main step 1', jobs: [makeJob('stuck', [luna])] })

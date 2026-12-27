@@ -596,11 +596,15 @@ let test_a_job_somebody_does_is_folded () =
   let on_now =
     List.filter_map (fun (j : job) -> if j.enabled then Some j.name else None) jobs
   in
+  Alcotest.(check (list string)) "one is in sight when its order answers and it does not" on_now
+    (in_sight { Fixture.settings with jobs });
   let orders = List.map (fun (o : order) -> { o with answers_now = None }) Fixture.settings.orders in
-  Alcotest.(check (list string)) "nor is one folded when its order does not answer either" on_now
-    (in_sight { Fixture.settings with jobs; orders });
-  Alcotest.(check (list string)) "or while the server runs no settings" on_now
-    (in_sight { Fixture.settings with jobs; file = Rejected "no such effort" });
+  let silent = { Fixture.settings with jobs; orders } in
+  let waiting = List.map (fun (j : job) -> j.name) (Models_rows.with_the_default silent) in
+  Alcotest.(check bool) "those that go by the default order wait with it" true (waiting <> []);
+  Alcotest.(check (list string)) "and there is nothing to do about them"
+    (List.filter (fun name -> not (List.mem name waiting)) on_now)
+    (in_sight silent);
   let with_seat seat ~answered =
     let of_reader (m : media) =
       { m with seat; answers_now = (if answered then m.answers_now else None) }

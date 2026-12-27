@@ -124,8 +124,27 @@ let is_unfilled (settings : Wire_models.t) ({ seat; step; picked; answers_now = 
   | Reads_images, None, None -> settings.orders <> [] && Option.is_none (halt settings)
   | Reads_images, (None | Some _), (None | Some _) | Makes_images, _, _ -> false
 
+let default_answers (settings : Wire_models.t) =
+  List.exists
+    (fun (o : order) ->
+      Option.equal String.equal settings.default_order (Some o.name)
+      && Option.is_some o.answers_now)
+    settings.orders
+
+(* Whatever helps the default order helps the job, and there is nothing to do about
+   the job itself. *)
+let only_waits settings (job : job) =
+  is_undone (Internal job) && follows_default job && Option.is_none job.lacks
+  && not (default_answers settings)
+
+let with_the_default (settings : Wire_models.t) =
+  List.filter (only_waits settings) settings.jobs
+
 let asks settings work =
-  is_undone work
+  let waits =
+    match work with Internal job -> only_waits settings job | Image_seat _ -> false
+  in
+  (is_undone work && not waits)
   ||
   match work with
   | Internal job ->

@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
-import { countUndone } from './job-gap'
+import { countToSettle } from './job-gap'
 import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, patchesAstray, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { showEverything } from './sought'
@@ -121,7 +121,7 @@ export function Headline() {
   const [firstAstray] = astray
   const strayWords = firstAstray && patchesWords(astray.map(({ name }) => name))
   // With the number a person knows that the links are all there is, and need not look for more further down.
-  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits + astray.length
+  const asks = (unassigned ? 1 : 0) + (undone ? countToSettle(stored) : 0) + absent.length + waiting.length + misfits + astray.length
   return html`
     <p className="mdl-headline">
       ${troubles.filter(({ about }) => about === 'halt').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
@@ -132,7 +132,7 @@ export function Headline() {
       ${allCanAnswer(stored) && html`<span>${count === 1
         ? say('Keeper가 응답할 수 있습니다.', 'Your Keeper can answer.')
         : say(`Keeper ${count}명 모두 응답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
-      ${troubles.filter(({ about }) => about === 'keepers').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
+      ${troubles.filter(({ about }) => about === 'keepers' || about === 'waiting').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
       ${passedOnWords && html`<span>${say(
         `${passedOnWords.ko} 앞 모델이 응답하지 못해 다음 모델이 응답합니다.`,
         `In ${passedOnWords.en} the first model cannot answer, so a later one does.`,

@@ -15,7 +15,7 @@ import { Chain, StepRefusal } from './chain'
 import { stepKeys } from './chain-edits'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { allRun, isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
+import { allRun, isAway, isToSettle, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
 import { jobPlaces } from './job-places'
 import { callAt, hasJobTable, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
@@ -106,7 +106,7 @@ function JobRow({ job, stuck, isFolded, title }: {
   readonly isFolded: boolean
   readonly title: Ref<HTMLHeadingElement>
 }) {
-  const { mayChange, canChange, change } = useModels()
+  const { shown, mayChange, canChange, change } = useModels()
   const [writes, setWrites] = useState(false)
   // Whether the steps of the default order are laid out here, for the first of them to be changed.
   const [chooses, setChooses] = useState(false)
@@ -114,7 +114,7 @@ function JobRow({ job, stuck, isFolded, title }: {
   const words = jobWords(job.name)
   const about = [job.description, words.about && resolveCopy(words.about)].filter(Boolean).join(' ')
   return html`
-    <li className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
+    <li className="mdl-job" data-testid="models-job" data-undone=${isToSettle(shown, job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3 ref=${title} tabIndex=${-1}>${resolveCopy(words.name)}</h3>
         ${about && html`<p className="mdl-hint">${about}</p>`}
@@ -267,7 +267,7 @@ export function Jobs({ linked }: {
         spot,
         name: resolveCopy(jobWords(job.name).name),
         about: job.description ?? null,
-        asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
+        asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isToSettle(stored, entry)),
         isFound: looks === null || isLinked || noteSpot === spot || isJobFound(looks, shown, job),
         draw: (isFolded, title) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} title=${title} />`,
       }

@@ -99,11 +99,12 @@ type jobs = {
       (** Before the first order: the jobs without a model. It brings them one, and
           there is nothing else to do about them, so nobody can stand on them. *)
   asking : work list;
-      (** On, and nobody does it now or the server goes past one of its steps. Where
-          the job itself does not say why, the default order or the headline does.
-          A seat whose own model is away is here too, and the one that reads images
-          when nobody chose a model for it and MASC finds none. *)
-  quiet : work list;  (** The rest: somebody does them now, or they are off. *)
+      (** On, and nobody does it now or the server goes past one of its steps. A seat
+          whose own model is away is here too, and the one that reads images when
+          nobody chose a model for it and MASC finds none. *)
+  quiet : work list;
+      (** The rest: somebody does them now, they are off, or they only wait for the
+          default order, as {!with_the_default} has them. *)
 }
 
 val is_away : media -> bool
@@ -112,6 +113,13 @@ val is_away : media -> bool
 val is_undone : work -> bool
 (** On, and nobody does it now. Only the chosen model reads images. While the one that
     makes them is away, it is not done only when MASC finds no other. *)
+
+val default_answers : Wire_models.t -> bool
+(** Somebody in the default order answers now. *)
+
+val with_the_default : Wire_models.t -> job list
+(** The jobs nobody does now for the one reason that nobody in the default order
+    answers. *)
 
 val all_run : Wire_models.t -> bool
 (** Some job is on, and somebody does each one that is. [false] too while MASC finds

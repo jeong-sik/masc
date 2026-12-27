@@ -1924,7 +1924,7 @@ let all =
        Blank copies the host's first resolver; a guest is refused when that resolver \
        is zone-scoped, link-local, loopback or multicast"
   ; shipped_file_setting
-      ~range:(int_range ~min:32 ())
+      ~range:(int_range ~min:Env_config_sandbox.Hardening.min_pids_limit ())
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.pids_limit ())))
       ~env_name:Env_config_sandbox.Hardening.pids_limit_env
       ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
@@ -1933,7 +1933,7 @@ let all =
       ~category:Sandbox
       "PID limit for hardened keeper containers"
   ; shipped_file_setting
-      ~range:(int_range ~min:1024 ())
+      ~range:(int_range ~min:Env_config_sandbox.Hardening.min_nofile_limit ())
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.nofile_limit ())))
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key

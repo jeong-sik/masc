@@ -17,12 +17,14 @@ module Hardening : sig
 
   val pids_limit_env : string
   val pids_limit_toml_key : string
+  val min_pids_limit : int
 
   val pids_limit : unit -> int
   (** Docker [--pids-limit].  Floored at 32. *)
 
   val nofile_limit_env : string
   val nofile_limit_toml_key : string
+  val min_nofile_limit : int
 
   val nofile_limit : unit -> int
   (** Soft and hard [nofile] inside the container.  Floored at 1024. *)

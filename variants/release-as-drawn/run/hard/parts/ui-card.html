@@ -1,0 +1,22 @@
+<!-- A card. Its head */ is a slot. -->
+<style media="screen">
+  .card { border: 2px solid var(--tint); display: grid; gap: 6px; max-width: 420px }
+  .card::before { content: "}</style"; }
+</style>
+<article class="card" id="{id}" style="--tint: {tint=tomato}; padding: {pad=12px}; color: {ink}; color: #123; -webkit-line-clamp: 2; background-image: url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22/>'); outline: 1px solid red !important">
+  <header><slot name="head"><b>No head</b> &amp; {{title}} {title=Untitled} “{title}”</slot></header>
+  <div class="body"><slot></slot></div>
+  <ui-button tone="{tone}" title="{title}" type="submit"><svg slot="icon" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1 1
+    L9 9" stroke="currentColor" stroke-width="{w=2}" fill="none" stroke-linecap="round"/><title>x &lt; y</title></svg>{action=Go} &rarr;</ui-button>
+  <label for="{id}-in">Name</label> <input id="{id}-in" value="{value}" type="{kind=text}" maxlength="10" readonly> <input type="checkbox" checked aria-label="on">
+  <textarea rows="2">
+ one {title}
+ two</textarea>
+  <pre>
+a  {title}
+  b</pre>
+  <foreign-thing data-x="{x}" foo="{foo}" class="f">?</foreign-thing>
+  <select><option value="1">One</option><option selected value="2">Two</option></select>
+  <p hidden="{hide}">Braces {not a hole} { a } {} \ ` ${x} &lt;i&gt; &nbsp;end</p>
+  <a href="{href}">Read <em>more</em> of it</a>
+</article>

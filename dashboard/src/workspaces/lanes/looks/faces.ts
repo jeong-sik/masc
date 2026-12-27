@@ -4,7 +4,7 @@ import { signal } from '@preact/signals-react'
 import { keeperPortraitUrl } from '../../../components/keeper-badge'
 import { subscribeObserverReconnect } from '../../../core/observer'
 import { loadAuthenticatedPortrait } from '../../../lib/portrait-cache'
-import type { Faces } from './open-stage'
+import type { Faces } from '../../../flow-views/open-stage'
 
 const FACE_PX = 160
 /** The server draws a portrait it does not hold, and it holds only some of them. */

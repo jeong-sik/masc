@@ -26,13 +26,13 @@ import { dayCounts, passageOver, type PassageDay } from './read-passage'
 import {
   DAY_SLOTS,
   HALF_HOUR_SEC,
-  type LanesScene,
+  type FlowScene,
   type SceneAsk,
   type SceneEnd,
   type SceneFlow,
   type SceneGroup,
   type SceneKeeper,
-} from './scene'
+} from '../../../flow-views/scene'
 
 export interface SceneInput {
   /** The roster, each Keeper joined with its running turn and its queue. */
@@ -43,7 +43,7 @@ export interface SceneInput {
   readonly asks: readonly OpenKeeperAsk[] | null
   readonly diskPct: number | null
   readonly tints: ReadonlyMap<string, number>
-  readonly laying: LanesScene['laying']
+  readonly laying: FlowScene['laying']
   /** The account that reads. */
   readonly reader: string | null
   /** The time, whether or not anything is read any more. */
@@ -173,7 +173,6 @@ function readFlow(
       id, from, to,
       carries: [...events.keys()],
       silent: [...events].flatMap(([event, sent]) => (sent ? [] : [event])),
-      wakes: [...new Set(cables.map((cable) => cable.wake))],
       ...passageOver(cables, day),
     })),
     receivers: [...receivers.values()].map(({ end, cables }) => ({ end, ...passageOver(cables, day) })),
@@ -225,7 +224,7 @@ function readFlows(
       const key = moduleAddrKey(addr)
       return {
         key,
-        kind: addr.kind,
+        kind: addr.kind === 'keeper' || addr.kind === 'group' ? addr.kind : 'other',
         title: addonTitle.get(key) || humanModuleTitle(addr, groupNameById, utilities),
         keepers: addr.kind === 'keeper' ? [addr.name].filter((name) => listed.has(name))
           : addr.kind === 'group' ? groupById.get(addr.id)?.members ?? []
@@ -256,7 +255,7 @@ function readAsks(asks: readonly OpenKeeperAsk[]): SceneAsk[] {
 }
 
 /** `before` is the scene drawn now: it gives the flows their order, and what did not change its identity. */
-export function readScene(input: SceneInput, before: LanesScene | null): LanesScene {
+export function readScene(input: SceneInput, before: FlowScene | null): FlowScene {
   const dayStartsAt = dayStart(input.nowSec)
   const keepers = keepSame(before?.keepers ?? [], readKeepers(input, dayStartsAt), (keeper) => keeper.name)
   const groups = keepSame(before?.groups ?? [], readGroups(keepers, input.patches), (group) => group.id)

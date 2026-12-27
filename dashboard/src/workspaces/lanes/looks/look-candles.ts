@@ -19,7 +19,7 @@ import { sessionEpoch } from '../../../core/auth'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
 import type { KeeperPortraitStyle } from '../../../lib/keeper-portrait'
 import type { KeeperRosterItem } from '../../keepers/types'
-import type { Candle, Eyes, Flame, HornColour, Horns, Mouth, Wax } from './candle'
+import type { Candle, Eyes, Flame, HornColour, Horns, Mouth, Wax } from '../../../flow-views/candle'
 
 const lookCandlesQuery = graphql`
   query LookCandlesQuery($offset: Int) {

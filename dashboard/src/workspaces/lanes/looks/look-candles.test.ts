@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import type { KeeperEquipment } from '../../../lib/keeper-portrait'
 import type { KeeperRosterItem } from '../../keepers/types'
-import type { Candle } from './candle'
+import type { Candle } from '../../../flow-views/candle'
 
 const read = vi.hoisted(() => vi.fn())
 vi.mock('../../../core/relay-environment', async (original) => ({

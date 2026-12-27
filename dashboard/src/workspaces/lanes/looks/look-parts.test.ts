@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { countedSpan } from './look-parts'
-import { DAY_SLOTS, HALF_HOUR_SEC } from './scene'
+import { DAY_SLOTS, HALF_HOUR_SEC } from '../../../flow-views/scene'
 
 /** A day whose last half hour begins at 16:00 where the test runs. */
 const startsAt = new Date(2026, 11, 25, 16, 0).getTime() / 1000 - (DAY_SLOTS - 1) * HALF_HOUR_SEC

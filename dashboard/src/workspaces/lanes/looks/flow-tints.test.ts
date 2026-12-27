@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseFlowTints, tintFlows } from './flow-tints'
-import { FLOW_TINTS } from './scene'
+import { FLOW_TINTS } from '../../../flow-views/scene'
 
 const NONE = new Map<string, number>()
 const ids = (count: number, prefix = 'f') => Array.from({ length: count }, (_, i) => `${prefix}${i}`)

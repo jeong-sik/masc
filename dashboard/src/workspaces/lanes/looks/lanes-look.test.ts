@@ -17,11 +17,11 @@ import {
 import { routed } from '../../../test-support/routed-screen'
 import { WorkflowsTab } from '../workflows-tab'
 import { resetWorkflowsTabReadsForTest } from '../workflows-tab-reads'
-import { NoGpu, type LookModule, type LookStage } from './look'
+import { NoGpu, type LookModule, type LookStage } from '../../../flow-views/look'
 import './look-card-ask'
 
 const made = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }))
-vi.mock('./catalogue', async () => {
+vi.mock('../../../flow-views/catalogue', async () => {
   const { LANES_LOOK_PREFS } = await import('../../../lib/user-prefs')
   const look = { name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '', load: () => made.load?.() }
   return { LOOKS: Object.fromEntries(LANES_LOOK_PREFS.filter((id) => id !== 'list').map((id) => [id, look])) }

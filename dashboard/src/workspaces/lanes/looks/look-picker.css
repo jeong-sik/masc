@@ -33,7 +33,7 @@
   grid-template-columns: repeat(var(--lk-in-a-row), minmax(0, var(--lk-tile)));
   gap: var(--lk-gap);
   width: max-content;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 2 * var(--lk-edge));
   max-height: calc(100dvh - 160px);
   padding: var(--lk-gap);
   overflow-y: auto;

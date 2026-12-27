@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { html } from '../../../lib/html'
 import type { MoveQuestion, MoveWords } from './lane-moves'
-import type { Box, Thing } from './look'
+import type { Box, Thing } from '../../../flow-views/look'
 import { placeByCard, placeOf, useEachFrame, useHang, type Corner, type Point } from './look-hang'
 import './look-moves.css'
 

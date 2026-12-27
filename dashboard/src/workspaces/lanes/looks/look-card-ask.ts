@@ -14,7 +14,7 @@ import { answersOf, type AskAnswerDraft } from '../../work/ask-answer'
 import { AskQuestionEditor } from '../../work/ask-question-editor'
 import { formatRelativeTimeKo } from '../patchbay-model'
 import { Face } from './look-parts'
-import type { Faces } from './open-stage'
+import type { Faces } from '../../../flow-views/open-stage'
 import './look-card-ask.css'
 
 export interface AskCardProps {

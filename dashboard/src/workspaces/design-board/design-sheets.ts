@@ -31,7 +31,7 @@ export function useSheets(
   const frame = shown?.name ?? ''
   const known = board.store.design(lot.design).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
-  const pinning = usePinning(board, lot.design)
+  const pinning = usePinning(board, lot, frame)
   const beforeOf = (draft: number): Sheet['before'] => {
     const from = drafts.find(({ n }) => n === draft)?.from
     const before = drafts.find(({ n }) => n === from)

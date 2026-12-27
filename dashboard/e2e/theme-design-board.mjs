@@ -3,6 +3,7 @@ import { designBoardPath, designDraftLink, keeperPath } from '../src/routes/path
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
+import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 
 // Produce real PNG files locally in the same browser. No project data leaves the fixture.
 async function card(page, colour, title) {
@@ -17,7 +18,22 @@ async function card(page, colour, title) {
   const bytes = await box.screenshot()
   const { width, height } = await box.boundingBox()
   const picture = await sha256(bytes)
-  return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) } }
+  // Measure the same heading that is in the PNG. Only this fixture knows the
+  // sample markup. The application receives the public projection of a point.
+  const heading = await box.locator('h1').evaluate(element => {
+    const style = getComputedStyle(element)
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return {
+      mark: 'e2', within: 'e1', tag: 'h1', words: element.textContent, reads: element.textContent,
+      x, y, w: width, h: height, size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+      family: style.fontFamily, ink: '#ffffff',
+    }
+  })
+  const facts = {
+    nodes: [{ mark: 'e1', tag: 'article', words: '', x: 0, y: 0, w: width, h: height, fill: colour }, heading],
+    built: { places: {} }, worn: { looks: {} },
+  }
+  return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
 }
 
 export async function checkDesignBoard({ page, origin, size, capture }) {
@@ -46,6 +62,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
+    const { action } = request.postDataJSON().arguments
+    if (action.kind === 'inspect') {
+      const card = cards[action.draft - 1]
+      assert.equal(action.picture, card.shot.picture)
+      assert.equal(action.frame, card.shot.frame)
+      const result = inspectAt(card.facts, action.x, action.y)
+      assert.equal(result.path.at(-1)?.mark, placeAt(card.facts, action.x, action.y).mark)
+      return route.fulfill({ json: { status: 'confirmed', result } })
+    }
     const result = await studio.fetch(request.url(), { body: request.postData() })
     await route.fulfill({ status: result.status, json: await result.json() })
   })
@@ -91,9 +116,33 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   if (size === 'phone') await press('참고 화면 보기')
   await capture(page, size + '-design-reference')
   if (size === 'phone') await press('시안 1 보기')
-  await primary.locator('img.db-page').click()
+  const { heading, shot } = cards[0]
+  const picture = primary.locator('img.db-page')
+  const scale = (await picture.boundingBox()).width / shot.width
+  await picture.click({ position: { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale } })
+  const properties = board.getByRole('region', { name: '요소 속성' })
+  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  assert((await properties.innerText()).includes(heading.size + 'px'))
+  assert.equal(await board.locator('button.db-pin[data-way=kept]').count(), 0)
+  assert.equal(await board.locator('.db-selection-box').count(), 1)
+  const outline = primary.locator('.db-selection-box')
+  const selected = await outline.boundingBox()
+  const drawn = await picture.boundingBox()
+  for (const [actual, measured] of [[selected.x - drawn.x, heading.x], [selected.y - drawn.y, heading.y],
+    [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
+  assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await capture(page, size + '-design-inspect')
+  await press('본문')
+  assert((await outline.boundingBox()).height > selected.height)
+  await press(heading.reads)
+  assert.equal(messages.length, 0)
   await press('더 크게')
-  await primary.locator('button.db-pin[data-way=kept]').waitFor()
+  const savedPin = primary.locator('button.db-pin[data-way=kept]')
+  await savedPin.click()
+  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
+  await press('그만두기')
+  await properties.waitFor({ state: 'hidden' })
   if (size === 'phone') await press('참고 화면 보기')
   await press('수정 요청')
   await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')

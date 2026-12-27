@@ -17,13 +17,14 @@ type t = {
   id : int;
   design : string;
   place : place;
+  picture : string option;  (** The picture the person saw. A position alone identifies no element. *)
   say : string;
   at : float;
   there : there option;
 }
 
-val put : Store.t -> design:string -> place -> string -> now:float -> (t, string) result
-(** The same words at the same place are one pin, until somebody takes them away. *)
+val put : Store.t -> design:string -> picture:string option -> place -> string -> now:float -> (t, string) result
+(** The same words at the same place on the same picture are one pin until taken away. *)
 
 val lies_on : Store.t -> t -> there -> (unit, string) result
 (** The first one that is written down stays. *)

@@ -33,6 +33,7 @@ function answered(by: Answerer, question: Exclude<Question, Hello>): Promise<Ans
     case 'draw': return by.draw(question)
     case 'differ': return by.differ(question)
     case 'place': return by.place(question)
+    case 'inspect': return by.inspect(question)
     case 'look': return by.look(question)
     case 'beside': return by.beside(question)
     case 'carry': return by.carry(question)

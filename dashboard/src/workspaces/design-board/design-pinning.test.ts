@@ -2,16 +2,18 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import answers from '../../api/fixtures/design-studio-answers.json'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { bumpSessionEpoch } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { html } from '../../lib/html'
-import { designQuestionLink } from '../../routes/paths'
+import { designDraftLink, designQuestionLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, aRound, designStudio, type Between } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import type { Shot } from './design-answers'
+import type { Draft, Shot } from './design-answers'
 import { DesignBoard } from './design-board'
 
 const originalFetch = globalThis.fetch
@@ -22,6 +24,8 @@ let board: string
 let count = 0
 let between: Between
 let studio: ReturnType<typeof designStudio>
+let drafts: Draft[]
+let bread: KeptDesign
 /** The pages have a size on the screen. */
 let drawn: boolean
 
@@ -35,11 +39,13 @@ beforeEach(() => {
     if (!drawn) return new DOMRect()
     return this.classList.contains('db-page') ? new DOMRect(100, -100, 195, 450) : new DOMRect(0, 0, 800, 600)
   })
+  drafts = [aDraft(4, shot(4)), aDraft(2, shot(2))]
+  bread = {
+    design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
+    drafts, rounds: [aRound('slow-bread', 3, { 2: shot(2), 4: shot(4) }, [4, 2])],
+  }
   studio = designStudio({
-    designs: [{
-      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
-      drafts: [aDraft(4, shot(4)), aDraft(2, shot(2))], rounds: [aRound('slow-bread', 3, { 2: shot(2), 4: shot(4) }, [4, 2])],
-    }],
+    designs: [bread],
     installation: board,
     between: (path, body) => between(path, body),
   })
@@ -71,6 +77,139 @@ const signIn = (accountId: string) => act(async () => { authSession.value = make
 const sentPins = () => studio.calls.filter(({ kind }) => kind === 'pin')
 const kindOf = (body: Record<string, unknown>) => (body.arguments as { action?: { kind: string } } | undefined)?.action?.kind
 
+// The sample heading is at y=40. Our scrolled page puts it at y=550.
+const properties = () => Response.json({
+  status: 'confirmed', result: { path: answers.inspect.path.map(box => ({ ...box, y: box.y + 510 })) },
+})
+const box = () => document.querySelector<HTMLElement>('.db-selection-box')
+
+const openDraft = () => {
+  const readings: unknown[] = []
+  between = async (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    readings.push(body.arguments)
+    return properties()
+  }
+  resetRouterForTests(designDraftLink(board, bread.design, 4))
+  render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
+  return readings
+}
+
+it('keeps the unsent text but requires a new position after the same draft is redrawn', async () => {
+  const readings = openDraft()
+  await press('그림에 말 남기기')
+  await screen.findByRole('region', { name: '요소 속성' })
+  const entry = screen.getByLabelText('직접 쓰기')
+  fireEvent.input(entry, { target: { value: '제목을 줄여 주세요' } })
+  drafts[0] = aDraft(4, shot(5))
+  act(rereadMountedViews)
+  await screen.findByText(/위치를 다시 골라/)
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  expect(box()).toBeNull()
+  expect(readings).toHaveLength(1)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '남기기' }).disabled).toBe(true)
+  fireEvent.keyDown(entry, { key: 'Enter' })
+  expect(sentPins()).toHaveLength(0)
+  await press('그림에 말 남기기')
+  await screen.findByRole('region', { name: '요소 속성' })
+  await press('남기기')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ say: '제목을 줄여 주세요', picture: shot(5)[0]!.picture }]))
+  expect(readings).toMatchObject([{ action: { picture: shot(4)[0]!.picture } }, { action: { picture: shot(5)[0]!.picture } }])
+})
+
+it('never uses a replacement picture to explain a saved or unverified note', async () => {
+  const at = { draft: 4, frame: '390', x: 195, y: 550, at: 1, on: '처음 본 제목' }
+  bread.pins = [
+    { ...at, say: '첫 메모', id: 1, picture: shot(4)[0]!.picture },
+    { ...at, say: '위치만', id: 2, x: 100 },
+  ]
+  const readings = openDraft()
+  await press('남긴 말: 첫 메모')
+  await screen.findByRole('region', { name: '요소 속성' })
+  drafts[0] = aDraft(4, shot(5))
+  act(rereadMountedViews)
+  await screen.findByText('다른 그림에 남긴 메모입니다.')
+  expect(box()).toBeNull()
+  await press('그만두기')
+  for (const say of ['첫 메모', '위치만']) {
+    await press('남긴 말: ' + say)
+    expect(screen.getByRole('group', { name: '남긴 말' }).textContent).toContain(say)
+    expect(screen.queryByText(/처음 본 제목/)).toBeNull()
+    expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+    expect(box()).toBeNull()
+    await press('그만두기')
+  }
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+})
+
+it('reads the picture behind a shuffled choice, highlights its parents and keeps the memo at the original point', async () => {
+  const readings: unknown[] = []
+  between = async (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    readings.push(body.arguments)
+    return properties()
+  }
+  openQuestion()
+  await press('그림에 말 남기기')
+  const area = await screen.findByRole('region', { name: '요소 속성' })
+  expect(readings).toEqual([{ action: {
+    kind: 'inspect', design: 'slow-bread', draft: 4, frame: '390', x: 195, y: 550, picture: shot(4)[0]!.picture,
+  } }])
+  expect(sentPins()).toHaveLength(0)
+  expect(studio.answers).toHaveLength(0)
+  expect(box()?.closest('figure')?.dataset.draft).toBe('4')
+  for (const measured of ['system-ui', '28px', '700', '기울임', '#26384D', 'shop-title']) expect(area.textContent).toContain(measured)
+  const width = box()?.style.width
+  await press('화면')
+  expect(area.textContent).toContain('#FAFAFA')
+  expect(area.textContent).not.toContain('system-ui')
+  expect(box()?.style.width).not.toBe(width)
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+  await press('느린빵')
+  await press('더 크게')
+  await press('남긴 말: 더 크게')
+  await screen.findByRole('region', { name: '요소 속성' })
+  expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 195, y: 550, say: '더 크게' }])
+  expect(studio.answers).toHaveLength(0)
+})
+
+it('does not show a late answer for the previous spot or send superseded moves to the worker', async () => {
+  let finish!: (response: Response) => void
+  const readings: unknown[] = []
+  between = (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    readings.push(body.arguments)
+    if (readings.length === 1) return new Promise<Response>(resolve => { finish = resolve })
+    return Promise.resolve(Response.json({ status: 'confirmed', result: { path: [] } }))
+  }
+  openQuestion()
+  await press('그림에 말 남기기')
+  await waitFor(() => expect(readings).toHaveLength(1))
+  const pin = screen.getByRole('button', { name: /핀. 화살표/ })
+  fireEvent.keyDown(pin, { key: 'ArrowRight' })
+  fireEvent.keyDown(pin, { key: 'ArrowRight' })
+  await act(async () => finish(properties()))
+  await screen.findByText(/측정한 요소가 없습니다/)
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  expect(box()).toBeNull()
+  expect(readings).toMatchObject([{ action: { x: 195 } }, { action: { x: 211 } }])
+  expect(sentPins()).toHaveLength(0)
+})
+
+it('keeps comments usable if the exact drawing is no longer measurable', async () => {
+  between = async (_, body) => kindOf(body) === 'inspect'
+    ? Response.json({ status: 'failed_before_effect', result: { code: 'missing', message: '그림이 바뀌었습니다.' } })
+    : undefined
+  openQuestion()
+  await press('그림에 말 남기기')
+  await screen.findByText(/그림이 바뀌었습니다/)
+  expect(box()).toBeNull()
+  await press('더 작게')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ say: '더 작게', draft: 4 }]))
+})
+
 it('leaves a word at its place of the page, in the pixels of the page and not of the screen', async () => {
   openQuestion()
   await press('그림에 말 남기기')
@@ -78,7 +217,7 @@ it('leaves a word at its place of the page, in the pixels of the page and not of
 
   await screen.findByRole('button', { name: '남긴 말: 더 크게' })
   await waitFor(() => expect(sentPins()).toEqual([
-    { kind: 'pin', design: 'slow-bread', draft: 4, frame: '390', x: 195, y: 550, say: '더 크게' },
+    { kind: 'pin', design: 'slow-bread', draft: 4, frame: '390', picture: shot(4)[0]!.picture, x: 195, y: 550, say: '더 크게' },
   ]))
 })
 

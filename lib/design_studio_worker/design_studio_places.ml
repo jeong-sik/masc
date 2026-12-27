@@ -38,14 +38,14 @@ let ask (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Prot
   Option.join (Jobs.ask kit.places name ~until act)
 
 let known (kit : Kit.t) (design : Designs.t) ~until ({ place = { draft; frame; _ }; there; _ } as pin : Pins.t) =
-  match there with
-  | Some _ -> pin
-  | None ->
+  match there, pin.picture with
+  | Some _, _ | None, None -> pin
+  | None, Some original ->
     (match Store.read kit.store (fun db -> Drafts.find db ~design:design.name draft) with
      | Ok (Some draft) ->
        (match picture kit design draft frame with
-        | Some shown -> { pin with there = ask kit pin shown ~until }
-        | None -> pin)
+        | Some shown when String.equal original shown.picture -> { pin with there = ask kit pin shown ~until }
+        | Some _ | None -> pin)
      (* The store tells its own trouble. *)
      | Ok None | Error (_ : string) -> pin)
 

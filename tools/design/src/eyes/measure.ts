@@ -1,6 +1,7 @@
 // Measures a drawing for all that every drawing promises. Nothing is judged:
 // every place is handed on with its number.
 import type { A11yCheck } from '../a11y.ts'
+import { measureBars } from './bars.ts'
 import { measureBeside } from './beside.ts'
 import { type Check, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
 import { whyMeant } from './meant.ts'
@@ -36,5 +37,6 @@ export function measure(sight: Sight): Measured[] {
   measureStruck(sight, note)
   measureThings(sight, note)
   measureBeside(sight, note)
+  measureBars(sight, note)
   return found
 }

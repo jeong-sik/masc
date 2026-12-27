@@ -37,6 +37,17 @@ const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20
 /** Words close to the upper and lower side of a box, and such at the left and right side of one, on a band that does not hold them. */
 const onBand = (band: string, fill: string) => `<div style="position:relative;padding:20px"><i style="position:absolute;inset:0;background:${band}"></i>
   ${['1px 12px', '12px 0'].map(room => capitals('b', `position:relative;width:max-content;margin-bottom:20px;padding:${room};background:${fill}`, 'FRESH BREAD')).join('')}</div>`
+const strip = (style: string) => `<i style="display:block;height:14px;background:${DARK};${style}"></i>`
+type Row = readonly [bar: string, says: string]
+/** Rows of a bar and what is written after it. */
+const chart = (rows: readonly Row[]) =>
+  `<section>${rows.map(([bar, says]) => `<p style="display:flex;align-items:center;gap:10px;margin:6px 0">${bar}${says}</p>`).join('')}</section>`
+const onTrack = (part: number): Row => [`<span style="width:200px;background:#d9cdb8">${strip(part ? `width:${part}%` : 'background:none')}</span>`, `${part}%`]
+const stacked = (first: number, next: number, whole: number): Row =>
+  [`<span style="display:flex">${strip(`width:${first}px`)}${strip(`width:${next}px;background:#b5532a`)}</span>`, `${whole}`]
+const pillar = (high: number, year: number) => `<b style="width:50px">${year}${strip(`height:${high}px`)}</b>`
+const drawnPillar = (at: number, high: number, part: number) =>
+  `<rect x="${at}" y="${230 - high}" width="40" height="${high}"/><text x="${at}" y="${220 - high}">${part}%</text>`
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
@@ -173,6 +184,14 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['two surfaces that touch half way between two pixels', [], `<div style="padding-top:.24px">${surface(`height:30.24px;background:${DARK}`)}${surface('background:#b5532a')}</div>`],
   ['a line that is drawn between two surfaces, and one between each two of a row', [],
     surface(`background:${DARK}`) + surface('height:1px;background:#6b7280') + surface('margin-bottom:20px;background:#b5532a') + row(1, 1, 1)],
+  ['a bar that its style cuts short, beside four that are as long as their prices', ['bars'],
+    chart([[245, '$0.0245'], [98, '$0.0098'], [49, '$0.0049'], [24.5, '$0.00245'], [18, '$0.0018']].map(([long, price]): Row => [strip(`width:${long}px;max-width:120px`), `${price}`]))],
+  ['pillars of a drawing, of which the higher ones stand for less', ['bars'],
+    `<svg width="200" height="240">${drawnPillar(0, 60, 72)}${drawnPillar(60, 120, 48)}${drawnPillar(120, 190, 30)}</svg>`],
+  ['tracks of which one holds no bar, parts of bars with the number of the whole, labels as long as their words, and pillars with nothing but their years', [],
+    `${chart([72, 48, 30, 0].map(onTrack))}${chart([stacked(30, 60, 120), stacked(50, 15, 95), stacked(20, 40, 80), stacked(44, 7, 61)])}
+      ${['Oat milk 3', 'Rye 12', 'Wholemeal 7'].map(label => `<p style="width:max-content;padding:4px 12px;background:#eadfce">${label}</p>`).join('')}
+      <div style="display:flex;align-items:flex-end;gap:24px">${pillar(200, 2019)}${pillar(170, 2021)}${pillar(60, 2026)}</div>`],
   ['two cards in a box that shows one of them and nothing of the other', ['sideways'],
     `<div style="display:flex;overflow-x:auto">${['One', 'Two'].map(word => `<p style="flex:0 0 100%;box-sizing:border-box;padding:12px;background:#eadfce">${word}</p>`).join('')}</div>`],
   ['a text that is cut off at the side of a box that can be scrolled, in a page that cannot', [],

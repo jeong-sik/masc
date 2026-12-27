@@ -52,6 +52,12 @@ const narrowed = (marked: (page: Right) => string) => added((_, page) => {
   const columns = 'display:grid;grid-template-columns:20px 1fr;gap:8px;margin:16px 0;font-size:16px;overflow-wrap:anywhere'
   return `<p ${PLANTED} style="${columns}"><b${marked(page)}>${oneOf(page, ['14일', '17:50', '2026'])}</b><span>${words(page, 12)}</span></p>`
 })
+/** Rows of a bar and its number. */
+const chart = (...rows: readonly (readonly [part: number, long: number])[]) => added(({ ink }) => {
+  const strip = (long: number) => `<i style="width:${long}px;height:14px;background:${ink}"></i>`
+  const bar = ([part, long]: readonly [number, number]) => `<div style="display:flex;align-items:center;gap:10px;margin:6px 0">${strip(long)}${part}%</div>`
+  return `<div ${PLANTED} style="margin:16px 0">${row(rows, bar)}</div>`
+})
 const paler = (wanted: number) => (page: Right, { mark }: Both) => { const { ink, ground } = pair(page, mark); return `color:${thinned(ink, ground, wanted)}` }
 export const PLANTS: readonly Plant[] = [
   { kind: 'the lines of a text on each other', checks: ['tight'], unseen: 'lines that run into each other', plant: styled(() => 'line-height:.6') },
@@ -231,12 +237,10 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'words on the upper and the lower line of their box', checks: ['touch.line'], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
-  { kind: 'bars whose lengths contradict their numbers', checks: [], unseen: 'numbers that contradict each other or their chart',
-    plant: added(({ ink }) => {
-      const strip = (long: number) => `<i style="width:${long}px;height:14px;background:${ink}"></i>`
-      const bar = ([part, long]: readonly [number, number]) => `<div style="display:flex;align-items:center;gap:10px;margin:6px 0">${strip(long)}${part}%</div>`
-      return `<div ${PLANTED} style="margin:16px 0">${row([[72, 60], [48, 120], [30, 200]], bar)}</div>`
-    }) },
+  { kind: 'bars whose lengths contradict their numbers', checks: ['bars'], unseen: 'bars that contradict their numbers', plant: chart([72, 60], [48, 120], [30, 200]) },
+  { kind: 'one bar that is cut short', checks: ['bars'], unseen: 'bars that are cut short', plant: chart([90, 110], [45, 90], [30, 60], [15, 30]) },
+  { kind: 'a total that is not the sum of its numbers', checks: [], unseen: 'numbers that contradict each other or a chart without plain bars',
+    plant: added(() => `<div ${PLANTED} style="margin:16px 0;font-size:16px">${row(['12', '9', '14', '= 45'], part => `<p style="margin:4px 0">${part}</p>`)}</div>`) },
   { kind: 'two boxes that run into each other', checks: [], unseen: 'boxes that run into each other',
     plant: added(({ ink, ground }, page) => {
       const SIZE = 'width:150px;height:90px;padding:12px', upper = `<div style="${SIZE};margin:22px 0 0 -46px;background:${ink};color:${ground}">${words(page, 7)}</div>`

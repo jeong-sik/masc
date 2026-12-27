@@ -89,7 +89,7 @@ function answered(lists: readonly Emptied[], words: ReadonlyMap<string, string>)
 }
 
 /** It depends on the words, and those were made by rule. */
-const CHANCE: ReadonlySet<Check> = new Set(['lone', 'loose', 'uneven'])
+const CHANCE: ReadonlySet<Check> = new Set(['lone', 'loose', 'uneven', 'bars'])
 const TAKEN: ReadonlySet<Check> = new Set(['picture', 'picture.named'])
 /** A flaw that this program brought about, and not the page. */
 const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(check) || (stress === 'empty' && TAKEN.has(check)) ||

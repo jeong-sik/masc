@@ -1,0 +1,15 @@
+foundation tides
+screen = 390px..1440px
+colour
+  paper = #ffffff
+  ink = #16202b
+  quiet = #5b6875
+  line = #dfe4e9
+  accent = #0b62c4
+type
+  text.face = "Pretendard Variable", "Pretendard", "Noto Sans KR", sans-serif
+  code.face = "D2Coding", monospace
+  text.size = 16px
+  title.size = 28px..44px
+space
+  gap = 16px..24px

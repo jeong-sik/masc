@@ -1,5 +1,8 @@
 ;; Opt-in Linux/KVM exercise. No hypervisor dependency in @runtest.
 (executable
+ ;; Link the server package's version into the driver without installing it.
+ (public_name -)
+ (package masc)
  (name test_firecracker_smoke)
  (modules test_firecracker_smoke)
  (libraries masc_test_deps masc.tool_projection eio_main exec_ssh_protocol cstruct unix))

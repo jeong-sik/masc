@@ -7,9 +7,9 @@ independent of `alias_prebuild_deps.py` so stubbing the prebuild reader never
 affects suite discovery or resolution) so `TARGET_SUITES` resolution and the
 pull-request suite selection (`pr_targeted_suites.py`) agree with Dune's actual
 declarations:
-  - Only `(test (name X))` and `(tests (names ...))` stanzas are enumerated for
-    OCaml suites — helper `.ml` modules (like `test_operator_control_support.ml`
-    or `test_exact_output_catalog_precedence_fixture.ml`) are never emitted.
+  - OCaml suites use `(test (name X))` or `(tests (names ...))`. Manual runs
+    also accept an executable X in test/ when its runtest-X rule runs X.exe
+    directly. Helper modules and tools passed as arguments stay out.
   - Subdirectory paths are preserved (`test/<dir>/<name>`,
     `packages/agent_core/test/<name>`, `lib/exec/test/<name>`,
     `tools/rtev_trace/<name>`) instead of stripping `<dir>/` or emitting bare
@@ -369,30 +369,53 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     return selected
 
 
-def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:
-    """Return the `(test)`/`(tests)` stanza of every OCaml test in `rel_dir/dune`."""
+def _runs_driver(action: Sexp, name: str) -> bool:
+    if isinstance(action, str):
+        return False
+    if len(action) >= 2 and action[0] == "run":
+        return action[1] == f"%{{exe:{name}.exe}}"
+    return any(_runs_driver(child, name) for child in action[1:])
+
+
+def _manual_suites(
+    repo_root: pathlib.Path, rel_dir: str
+) -> tuple[dict[str, list[Sexp]], set[str]]:
+    """Map OCaml drivers and the remaining named root rules for manual runs."""
     dune_file = repo_root / rel_dir / "dune"
     if not dune_file.is_file():
-        return {}
-    return {
-        name: form
-        for form in included_forms(str(dune_file))
-        for name in stanza_test_names(form)
+        return {}, set()
+    forms = list(included_forms(str(dune_file)))
+    tests = {name: form for form in forms for name in stanza_test_names(form)}
+    if rel_dir != "test":
+        return tests, set()
+
+    # A driver that needs package metadata is an executable with its own
+    # runtest rule. Give both spellings the directory-local OCaml alias.
+    # A tool passed as an argument to a script is still just a dependency.
+    executables = {
+        name: form for form in forms for name in _declared_names(form, "executable")
     }
+    aliases: set[str] = set()
+    for form in forms:
+        if form[0] != "rule":
+            continue
+        for field in fields(form, "alias"):
+            for alias in atoms(field):
+                if not alias.startswith("runtest-"):
+                    continue
+                name = alias.removeprefix("runtest-")
+                if name in executables and any(
+                    _runs_driver(action, name) for action in fields(form, "action")
+                ):
+                    tests[name] = executables[name]
+                else:
+                    aliases.add(name)
+    return tests, aliases.difference(tests)
 
 
 def declared_runtest_aliases(repo_root: pathlib.Path) -> list[str]:
-    """Return sorted `runtest-<name>` suffixes declared as rules in `test/dune`."""
-    dune_file = repo_root / "test" / "dune"
-    if not dune_file.is_file():
-        return []
-    aliases: set[str] = set()
-    for form in included_forms(str(dune_file)):
-        if form and form[0] == "rule":
-            for af in fields(form, "alias"):
-                for alias_name in atoms(af):
-                    if alias_name.startswith("runtest-"):
-                        aliases.add(alias_name[len("runtest-") :])
+    """Root rules dispatched by name without looking up an OCaml driver."""
+    _, aliases = _manual_suites(repo_root, "test")
     return sorted(aliases)
 
 
@@ -405,7 +428,7 @@ def ocaml_suite_sources(
     for suite_path in suite_paths:
         rel_dir, name = os.path.split(suite_path)
         if rel_dir and rel_dir not in declared:
-            declared[rel_dir] = declared_tests_in_dir(repo_root, rel_dir)
+            declared[rel_dir], _ = _manual_suites(repo_root, rel_dir)
         form = declared.get(rel_dir, {}).get(name)
         sources = (
             () if form is None
@@ -506,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ runtest-* rule suffixes")
+    p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ rule aliases without an OCaml driver")
     p_aliases.add_argument("--repo-root", default=".", help="repository checkout root")
 
     p_shards = sub.add_parser("root-shard-targets", help="print the default test/dune targets for sharding")

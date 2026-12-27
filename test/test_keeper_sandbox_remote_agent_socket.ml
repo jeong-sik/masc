@@ -284,14 +284,21 @@ let test_a_request_runs_through_the_agent connection () =
        fail "the shim's receipt was not observed")
   | outcome, _ -> fail (describe outcome)
 
-let test_a_probe_reads_the_shim_through_the_agent () =
-  with_proxy
-  @@ fun session ->
-  match Remote.For_testing.run_probe session.endpoint with
+let check_real_shim endpoint =
+  match Remote.For_testing.run_probe endpoint with
+  | Error detail -> fail detail
   | Ok major ->
     check int "the shim's major" Exec_ssh_protocol.protocol_version
-      (Exec_ssh_protocol.int_of_major major)
-  | Error detail -> fail detail
+      (Exec_ssh_protocol.int_of_major major);
+    (match (Remote.report endpoint).probe with
+     | Remote.Probe_answered { release; _ } ->
+       check (option string) "the agent relayed the Keeper's release"
+         (Some Build_version.current) release
+     | Remote.Probe_not_asked | Remote.Probe_failed _ ->
+       fail "the successful probe left no release observation")
+
+let test_a_probe_reads_the_shim_through_the_agent () =
+  with_proxy (fun session -> check_real_shim session.endpoint)
 
 (* A live interactive shim cancels its payload when the relay closes stdin.
    Wait for an actual round trip first, then have the payload report terminal
@@ -531,11 +538,7 @@ let test_firecracker_checks_and_retires_the_boot () =
       ~connect_budget_sec:(float_of_int connect_timeout_sec) ~budget_sec:timeout_sec with
    | Agent.Agent_answered -> ()
    | other -> fail (describe_check other));
-  (match Remote.For_testing.run_probe session.endpoint with
-   | Ok major ->
-     check int "probe over negotiated vsock" Exec_ssh_protocol.protocol_version
-       (Exec_ssh_protocol.int_of_major major)
-   | Error detail -> fail detail);
+  check_real_shim session.endpoint;
   let probe_state () = (Remote.report (endpoint ~connection ~host_socket ())).probe in
   Remote.forget_firecracker_guest ~base_path:root ~container_name:"different-guest";
   (match probe_state () with

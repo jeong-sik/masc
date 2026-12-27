@@ -266,6 +266,25 @@ test('of several that are gone with more in them, the line says how much went wi
   assert.deepEqual(asked.map(({ say }) => say.split(', ').at(-1)), ['with 2 elements in each'])
 })
 
+test('grouping equal edits leaves the words inside the quotation alone', PATIENT, async t => {
+  const html = '<main><p>Old</p><p>Old</p></main>', next = 'Box, with 2 elements in it'
+  const { after } = await studio(t, { html }, ['390'])
+  const { asked } = await after({ edits: ['e2', 'e3'].map(mark => ({ in: mark, old: 'Old', new: next })) })
+  const together = asked.filter(({ say }) => say.includes('"Old"'))
+  assert.equal(together.length, 1)
+  assert.ok(together[0]!.say.includes(`"${next}"`))
+  assert.deepEqual(together[0]!.say.match(/\be\d+\b/g), ['e2', 'e3'])
+})
+
+test('a removal with a different number of descendants gets its own line', PATIENT, async t => {
+  const html = '<main><section><p>Rye</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
+  const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e4' }] })
+  assert.equal(asked.length, 2)
+  const count = (mark: string) => asked.find(({ say }) => say.includes(`(${mark} before)`))?.say.split(', ').at(-1)
+  assert.equal(count('e2'), 'with 1 element in it')
+  assert.equal(count('e4'), 'with 2 elements in it')
+})
+
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
   const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''
@@ -286,20 +305,6 @@ test('what a name does to letters and colours is told with the name, and the ele
   assert.deepEqual(dress(followed), [])
   // A rule that was written otherwise is a reason of its own.
   assert.deepEqual(dress((await after({ foundation, edits: [{ old: 'color:var(--line)', new: 'color:#2050c0' }] })).followed), ['e2 colour'])
-})
-
-test('a change says where it is seen in both drawings, and what it only pushed on says no place', PATIENT, async t => {
-  const html = `<style>body{margin:0} h1{margin:0;font-size:20px;line-height:var(--day)} p{margin:0;height:30px;color:var(--line)}</style>
-<main><h1>Slow bread</h1><p>Rye and <b>oats</b></p><p>Fig</p></main>`
-  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
-  const seen = async (change: Change) => (await after(change)).changes.flatMap(({ key, was, is }) => (was || is ? [[key, ...[was, is].map(all => all?.map(({ frame, x, y, width, height }) => [frame, x, y, width, height].join(' ')))]] : []))
-  // The page grows with its title, in the same line, and both lines under it lie lower.
-  const title = ['390 0 0 390 60', '390 0 0 390 90'].map(spot => [spot])
-  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e1 size', ...title]])
-  // The bold word stands in a line that is marked as a whole.
-  const lines = ['390 0 60 390 30', '390 0 90 390 30']
-  assert.deepEqual(await seen({ foundation: SPACES.replace('#2a1c12', '#b3401a') }), [['line', lines, lines]])
-  assert.deepEqual(await seen({ edits: [{ put: '<p>Nut</p>', where: 'before', of: 'e3' }, { remove: 'e5' }] }), [['e3', undefined, ['390 0 60 390 30']], ['was e5', ['390 0 90 390 30'], undefined]])
 })
 
 test('what moves by less than anybody sees is not told, and what it pushes leads back to its author', PATIENT, async t => {

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
-import { mixPath, performedSteps, stepped, stripAt } from '../../../../tools/alphatex/score-mix.mjs'
+import { mixPath, performedSteps, stepped, stripAt, tempoSteps } from '../../../../tools/alphatex/score-mix.mjs'
 import { scorePerformance } from '../../../../tools/alphatex/score-performance.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
@@ -100,6 +100,17 @@ it('plays the last of coincident imported tempo marks on both passes without rew
   const written = [{ tick: 0, end: 3840 }]
   expect(() => stepped([{ bar: 0, position: 0, value: 120 },
     { bar: 0, position: 0.00001, value: 150 }], written)).toThrow(/MIDI/)
+})
+
+it('finishes a tempo ramp at the first coincident mark and starts the next at the last mark', () => {
+  const points = [[0, 100], [0.5, 140], [0.50001, 80], [0.75, 100]]
+    .map(([position, value]) => ({ bar: 0, position, value, linear: true }))
+  const changes = tempoSteps(points, [{ tick: 0, end: 3840 }])
+  const at = tick => changes.filter(change => change.tick === tick).map(change => change.value)
+  expect(at(960)).toEqual([120])
+  expect(at(1872)).toEqual([139])
+  expect(at(1920)).toEqual([80])
+  expect(at(2400)).toEqual([90])
 })
 
 it('honors progressive tempo without changing the time signature or copying stale values into the next pass', () => {

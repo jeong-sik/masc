@@ -404,6 +404,35 @@ class CallsInOcaml(unittest.TestCase):
         self.assertIsNone(saved["stopped"])
         self.assertEqual((untouched["attempts"], untouched["next"]), (0, until))
 
+    def check_newsroom_receipt(self, *, dismiss: bool) -> None:
+        until = float(int(time.time()) + 3600)
+        with answering(Masc(["another", "kept before"])) as server:
+            [result] = records.ask(self.state, [
+                ["newsroom receipt", str(self.workspace), server.server_port, until, dismiss],
+            ])
+            self.assertIn("ok", result, result)
+            report = result["ok"]
+            assert isinstance(report, dict)
+            self.assertEqual((report["current"], report["reassigned"], report["again"]), (1, 0, 1))
+            self.assertTrue(report["read_only"])
+            self.assertEqual((report["restarted"], report["remaining"]), (0, 0))
+            deliveries = [json.loads(body)["delivery_id"] for _, _, _, body in server.calls]
+            self.assertEqual(deliveries, [report["id"]] * (1 if dismiss else 2))
+        [saved] = self.done([["signal", report["id"]]])
+        assert isinstance(saved, dict)
+        self.assertEqual(saved["attempts"], report["attempts"])
+        if dismiss:
+            self.assertIsNone(saved["receipt"])
+            self.assertEqual((saved["attempts"], saved["next"]), (1, until))
+        else:
+            self.assertEqual(saved["receipt"], patchbay_signal.event_id(STATION, "cue", report["id"]))
+
+    def test_a_mismatched_receipt_is_counted_until_the_controller_accepts_the_notice(self) -> None:
+        self.check_newsroom_receipt(dismiss=False)
+
+    def test_dismissing_the_story_ends_the_watch_without_retrying_or_editing_the_call(self) -> None:
+        self.check_newsroom_receipt(dismiss=True)
+
     def test_only_a_committed_reservation_publishes_its_new_time(self) -> None:
         before, now, later = 1.0, 5.0, 60.0
         with answering(Masc(["kept"])) as server:

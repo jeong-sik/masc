@@ -9,6 +9,8 @@ export interface Cell extends Sized { readonly label: string }
 
 // A model sees a picture of at most this many pixels, and on its longer side.
 const GAP = 24, EDGE = 1568, PIXELS = 1_500_000, LABEL = 44, MOST = 6
+/** A place up to this size has room in a picture at twice its size. */
+export const AT_TWICE = `${Math.floor(EDGE / 2)}x${Math.floor(PIXELS / EDGE / 2)}px`
 
 /** In how many columns a page is shown largest, and at what scale. */
 export function folded(width: number, height: number): { readonly columns: number; readonly scale: number } {

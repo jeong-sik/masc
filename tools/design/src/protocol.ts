@@ -158,7 +158,7 @@ export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
   readonly frame: string
-  /** An element such as e12. Left out for the whole drawing. */
+  /** An element: its mark, such as e12, or a selector, which stands for the first that it finds. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
   /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */

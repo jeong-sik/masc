@@ -180,7 +180,12 @@ let receive ~generation result t =
          | Ok (Wire_study.Latest_answer (Some target)) ->
              let t, request = start (Wire_study.Snapshot target) { t with page = Loading } in
              { t with read }, Some request
-         | Ok (Wire_study.Recorded_awaiting_worker _ | Latest_answer None) ->
+         | Ok (Wire_study.Recorded_awaiting_worker { declaration_id; ask_id }) ->
+             (* F9 chose this answer. The next notice must not move the
+                operator to a different quiz whose worker woke up first. *)
+             let query = Wire_study.Resolve { declaration_id; ask_id } in
+             finish { t with request = { t.request with query }; page = Loading }
+         | Ok (Latest_answer None) ->
              let page = match t.request.query with
                | Resolve _ -> Loading
                | Latest | Snapshot _ -> No_answers

@@ -265,6 +265,12 @@ let test_history_and_failures () =
   let history = request reads in
   let target : Wire_study.target =
     { declaration_id = "learning"; ask_id = "round"; title = "Course"; study = presentation } in
+  let dormant, none = answer latest history
+      (Recorded_awaiting_worker { declaration_id = target.declaration_id; ask_id = target.ask_id }) in
+  let _, resumed = grade_changed dormant in
+  Alcotest.(check bool) "a new worker resumes the latest answer by id, without polling" true
+    (dormant.runtime.study_session.page = Loading && study_reads none = []
+     && (request resumed).query = Resolve { declaration_id = target.declaration_id; ask_id = target.ask_id });
   let reading, reads = answer latest history (Latest_answer (Some target)) in
   let pending = request reads in
   let failed, _ = receive reading (Msg.Reply_study

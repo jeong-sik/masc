@@ -39,14 +39,15 @@ val answer_installation_question :
     a second answer never gets here. *)
 
 type study_address = string * Lane_addon_presentation.study
-type question_target = Study of study_address | Package of string
+type question_target = Study of study_address | Study_waiting | Package of string
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;
   target : question_target option;
 }
-(** A single visible worker identifies the screen that can answer.
-    Only the operator receives study addresses. *)
+(** A declared study can still take answers while its worker is down.
+    Only an operator can see the study screen, and only one ready worker
+    can supply an address for its results. *)
 
 val installation_questions :
   config:Workspace.config -> reader:Lane_addon_visibility.reader -> (question_group list, string) result

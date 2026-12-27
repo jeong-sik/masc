@@ -144,6 +144,14 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
          check string "the installation" "quiz" (text "declaration_id" row);
          check string "asked by its title" "Operator quiz" (text "title" row);
          check bool "a stopped installation has no package screen" true (member "addon_id" row = `Null);
+         check bool "no study affordance from the package title alone" true (member "study" row = `Null);
+         let waiting = Routes.installation_ask_json
+             ~target:Masc.Lane_addon_host_cycle.Study_waiting
+             ~declaration_id:"quiz" ("q", (ask "q", Ask.Open)) in
+         check string "the operator can still open the quiz" "waiting_for_worker"
+           (text "state" (member "study" waiting));
+         check bool "no address to read until the worker is ready" true
+           (member "instance_id" (member "study" waiting) = `Null);
          let at_board = Routes.installation_ask_json
              ~target:(Masc.Lane_addon_host_cycle.Package "design-studio")
              ~declaration_id:"studio" ("q", (ask ~declaration_id:"studio" "q", Ask.Open)) in

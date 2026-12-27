@@ -464,7 +464,7 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
     result)
 
 type study_address = string * Lane_addon_presentation.study
-type question_target = Study of study_address | Package of string
+type question_target = Study of study_address | Study_waiting | Package of string
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;
@@ -487,13 +487,23 @@ let serving_question_worker ~readable live declaration_id =
 let study_of_worker (entry : Lane_addon_instance.entry) =
   Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
 
-(* A question can outlive its installation. The log names the original
-   author, while the current worker says which screen can take the answer.
-   Opening the queue should not require a snapshot of every worker's rows. *)
-let question_group ~(reader : Lane_addon_visibility.reader) live declaration_id rows =
+(* A declaration describes the answering screen even before a worker
+   starts. It never supplies a result address. The configuration reader
+   already omits ambiguous ids. *)
+let declared_studies (m : Lane_addon_instance.manager) =
+  match m.configuration_status with
+  | None -> String_set.empty
+  | Some reading ->
+      List.fold_left (fun ids (d : Lane_addon_config.declaration) ->
+          if d.package.operator_asks && Option.is_some d.package.presentation.study
+          then String_set.add d.id ids else ids) String_set.empty reading.snapshot.declarations
+
+let question_group ~(reader : Lane_addon_visibility.reader) ~studies live declaration_id rows =
   let readable = Lane_addon_visibility.reads reader in
   let target =
     match serving_question_worker ~readable live declaration_id with
+    | None when reader.access = Lane_addon_sources.Operator_configuration
+                && String_set.mem declaration_id studies -> Some Study_waiting
     | None -> None
     | Some entry ->
         match study_of_worker entry, reader.access with
@@ -511,8 +521,9 @@ let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
     | Lane_addon_sources.Operator_configuration ->
         let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
         let live = Lane_addon_instance.entries m in
+        let studies = declared_studies m in
         Ok (List.map (fun (declaration_id, rows) ->
-            question_group ~reader live declaration_id rows) groups)
+            question_group ~reader ~studies live declaration_id rows) groups)
     | Keeper _ | Unauthenticated ->
         (* Do not open a log for an installation the reader cannot see.
            A public replacement may share a log with private questions. *)
@@ -537,7 +548,7 @@ let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
                   Lane_addon_visibility.reads reader ask.visibility) rows in
               match rows with
               | [] -> None
-              | _ :: _ -> Some (question_group ~reader live declaration_id rows)) groups))
+              | _ :: _ -> Some (question_group ~reader ~studies:String_set.empty live declaration_id rows)) groups))
 
 type study_status =
   | Installation of study_address option

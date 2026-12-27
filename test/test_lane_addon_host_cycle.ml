@@ -2376,8 +2376,9 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
            ~access:helper "quiz");
       check_private ();
       (match groups Lane_addon_sources.Operator_configuration with
-       | [{rows = ["first", (_, Keeper_ask.Answered_by _)]; _}] -> ()
-       | _ -> fail "lost operator answer");
+       | [{rows = ["first", (_, Keeper_ask.Answered_by _)];
+           target = Some Lane_addon_host_cycle.Study_waiting; _}] -> ()
+       | _ -> fail "a dormant quiz keeps its answer and study screen without a worker address");
       check bool "retirement withholds the worker without losing the answer" true
         (lookup None = Lane_addon_host_cycle.Installation None
          && lookup (Some "first") = Lane_addon_host_cycle.Answered_question None);

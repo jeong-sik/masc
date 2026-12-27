@@ -36,6 +36,12 @@ class RequestRefusal(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class ListenerReceipt:
+    row: dict[str, object]
+    repeated: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ListenerSubmission:
     channel: str
     listener: str
@@ -818,7 +824,7 @@ class PanelStoreMixin(StoreSession):
             raise ValueError("Listener request queue is full for this channel")
         if isinstance(result, RequestRefusal):
             raise RuntimeError(f"Unexpected refusal of a new request: {result.value}")
-        return result
+        return result.row
 
     def submit_listener_request(
         self,
@@ -829,7 +835,7 @@ class PanelStoreMixin(StoreSession):
         now: float,
         max_pending: int = DEFAULT_MAX_PENDING_REQUESTS,
         notify: Callable[[dict[str, object]], None] | None = None,
-    ) -> dict[str, object] | RequestRefusal:
+    ) -> ListenerReceipt | RequestRefusal:
         cid = slug(submission.channel, "channel")
         if submission_id is None:
             req_id = identity("radio-req-v2", cid, submission.listener, submission.query, now, os.urandom(8).hex())
@@ -841,7 +847,9 @@ class PanelStoreMixin(StoreSession):
             if submission_id is not None:
                 previous = self.get_listener_request(req_id)
                 if previous is not None:
-                    return previous if submission.matches(previous) else RequestRefusal.MISMATCH
+                    if not submission.matches(previous):
+                        return RequestRefusal.MISMATCH
+                    return ListenerReceipt(previous, repeated=True)
             if not accepting:
                 return RequestRefusal.CLOSED
             pending = self.db.execute(
@@ -866,7 +874,7 @@ class PanelStoreMixin(StoreSession):
             # Save the presenter's signal in the same transaction as the receipt.
             if notify is not None:
                 notify(row)
-            return row
+            return ListenerReceipt(row, repeated=False)
 
     def get_listener_request(self, req_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM listener_requests WHERE id = ?", (req_id,)).fetchone()

@@ -1611,6 +1611,11 @@ def build_app(
         submission_id = body.get("submission_id")
         if "submission_id" in body and not isinstance(submission_id, str):
             raise ValueError("submission_id must be a string")
+        receipt_only = body.get("receipt_only", False)
+        if not isinstance(receipt_only, bool):
+            raise ValueError("receipt_only must be a boolean")
+        if receipt_only and submission_id is None:
+            raise ValueError("receipt_only requires a submission_id")
         now = float(air.clock())
         show, _, _ = config.station.channel(cid).current_show(now, config.station.tz())
         accepting = show is None or show.format is not SlotFormat.READING
@@ -1678,10 +1683,14 @@ def build_app(
 
         result = store.submit_listener_request(
             ListenerSubmission(cid, listener, query_text, note, track_id),
-            submission_id=submission_id, accepting=accepting, now=now,
+            submission_id=submission_id, accepting=accepting and not receipt_only, now=now,
             notify=lambda row: air.notify_listener_request(cid, row, now),
         )
         if result is RequestRefusal.CLOSED:
+            if receipt_only:
+                return web.json_response(
+                    {"error": "No receipt yet for this submission", "reason": "receipt_not_found"}, status=404,
+                )
             return reading_closed()
         if result is RequestRefusal.FULL:
             return web.json_response({"error": "Listener request queue is full for this channel"}, status=429)
@@ -1689,10 +1698,11 @@ def build_app(
             return web.json_response(
                 {"error": "This submission is for another request", "reason": result.value}, status=409,
             )
-        return web.json_response(
-            {"accepted": True, "request_id": result["id"], "channel": cid, "query": result["query_text"]},
-            status=201,
-        )
+        receipt = {"accepted": True, "request_id": result.row["id"], "channel": cid,
+                   "query": result.row["query_text"]}
+        if submission_id is not None:
+            receipt["repeated"] = result.repeated
+        return web.json_response(receipt, status=201)
 
     async def handle_react(request: web.Request) -> web.Response:
         check_write_origin(request)

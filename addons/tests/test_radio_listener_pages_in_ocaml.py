@@ -360,17 +360,23 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             entry = {"channel": "main", "query": "a request", "listener": "Ana", "note": "here\nwe go"}
             submission = {**entry, "submission_id": "b" * 32}
 
-            async def send(body: dict[str, str]) -> pages.Page:
-                return await both.both("POST", "/request", [pages.JSON, ("Origin", f"https://{both.host}")],
-                                       json.dumps(body).encode())
-
-            # Each POST opens a fresh connection. Neither tab has received a receipt yet.
-            first, second = await asyncio.gather(send(submission), send(submission))
-            self.assertEqual((first.status, second.status), (201, 201))
-            receipt = json.loads(first.body)
-            self.assertTrue(receipt["accepted"])
-            self.assertTrue(receipt["request_id"])
-            self.assertEqual(json.loads(second.body), receipt)
+            headers = [pages.JSON, ("Origin", f"https://{both.host}")]
+            data = json.dumps(submission).encode()
+            request = pages.written("POST", "/request",
+                                    [("Host", both.host), *headers, ("Content-Length", str(len(data)))], data)
+            # Either socket can get there first, independently at each station.
+            recovered = []
+            for port in (both.python, both.ocaml):
+                replies = await asyncio.gather(pages.ask(port, request), pages.ask(port, request))
+                self.assertEqual([answer.status for answer in replies], [201, 201])
+                new, known = sorted((json.loads(answer.body) for answer in replies), key=lambda r: r["repeated"])
+                self.assertIs(new["accepted"], True)
+                self.assertIs(new["repeated"], False)
+                self.assertTrue(new["request_id"])
+                self.assertEqual(known, {**new, "repeated": True})
+                recovered.append(known)
+            receipt, other = recovered
+            self.assertEqual(receipt, other)
             requests, signals, *_ = self.same_rows(both)
             self.assertEqual((len(requests), len(signals), await self.woken(both)), (1, 1, 1))
 
@@ -378,13 +384,33 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 status, reason = await self.sends(both, "/request", {**submission, **change})
                 self.assertEqual((status, reason), (409, {"reason": "submission_mismatch"}))
             self.assertEqual((await self.sends(both, "/request", {**entry, "submission_id": "c" * 32}))[0], 201)
-            retry = await send({**submission, "note": "here we go"})
+            check = {**submission, "note": "here we go", "receipt_only": True}
+            retry = await both.both("POST", "/request", headers, json.dumps(check).encode())
             self.assertEqual((retry.status, json.loads(retry.body)), (201, receipt))
             self.assertEqual(len(self.same_rows(both)[0]), 2)
             self.assertEqual(await self.woken(both), 2)
             ids = [row[0] for row in both.store.db.execute(REQUESTS)]
             self.assertEqual(ids[0], receipt["request_id"])
             self.assertNotEqual(ids[0], ids[1])
+
+    async def test_receipt_lookup_does_not_admit_an_unseen_request(self) -> None:
+        async with self.stations() as both:
+            submission = {"query": "night", "submission_id": "a" * 32}
+            for channel in ("main", "books"):
+                check = {**submission, "channel": channel, "receipt_only": True}
+                self.assertEqual(await self.sends(both, "/request", check), (404, {"reason": "receipt_not_found"}))
+            for invalid in ({"query": "night", "receipt_only": True}, {**submission, "receipt_only": 1},
+                            {**submission, "receipt_only": None}):
+                self.assertEqual((await self.sends(both, "/request", invalid))[0], 400)
+            self.assertEqual(self.same_rows(both)[:2], [[], []])
+            self.assertEqual(await self.woken(both), 0)
+            status, original = await self.sends(both, "/request", submission)
+            self.assertEqual(status, 201)
+            assert isinstance(original, dict)
+            self.assertIs(original["repeated"], False)
+            status, recovered = await self.sends(both, "/request", {**submission, "receipt_only": True})
+            self.assertEqual((status, recovered), (201, {**original, "repeated": True}))
+            self.assertEqual(await self.woken(both), 1)
 
     async def test_invalid_submission_never_becomes_a_new_request(self) -> None:
         async with self.stations() as both:

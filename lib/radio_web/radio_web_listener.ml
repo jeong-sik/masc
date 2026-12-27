@@ -236,12 +236,21 @@ let submission_of sent =
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) ->
     Error "submission_id must be a text"
 
+let receipt_only sent submission =
+  match one_of sent "receipt_only" with
+  | None | Some (`Bool false) -> Ok false
+  | Some (`Bool true) ->
+    if Option.is_some submission then Ok true else Error "receipt_only requires a submission_id"
+  | Some (`Assoc _ | `String _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) ->
+    Error "receipt_only must be a boolean"
+
 let ask t _ sent =
   let config = t.station.config () and at = t.station.now () in
   Reply.either
     (let* channel = theirs (channel config sent) in
      let* submission = theirs (submission_of sent) in
-     let accepting = not (reads_a_book (Schedule.at config.zone channel (Instant.second at))) in
+     let* checking = theirs (receipt_only sent submission) in
+     let accepting = not checking && not (reads_a_book (Schedule.at config.zone channel (Instant.second at))) in
      if not accepting && Option.is_none submission then Error closed_for_a_book
      else
        let* listener = theirs (name_of sent) in
@@ -257,18 +266,25 @@ let ask t _ sent =
              let+ { wakes; _ } = tell t db config channel id ~at in
              added, wakes)) in
        if wakes then t.station.wake ();
+       let receipt ~repeated (kept : Requests.kept) =
+         let fields =
+           [ "accepted", `Bool true; "request_id", `String kept.id; "channel", `String channel.id;
+             "query", `String kept.query ] in
+         let fields = if Option.is_some submission then ("repeated", `Bool repeated) :: fields else fields in
+         Ok (Reply.json ~status:201 (`Assoc fields)) in
        match added with
        | Requests.Full -> Error (Reply.problem 429 Requests.full_message)
+       | Requests.Closed when checking ->
+         Error (Reply.json ~status:404
+           (`Assoc [ "error", `String "No receipt yet for this submission";
+                     "reason", `String "receipt_not_found" ]))
        | Requests.Closed -> Error closed_for_a_book
        | Requests.Submission_mismatch ->
          Error (Reply.json ~status:409
            (`Assoc [ "error", `String "This submission is for another request";
                      "reason", `String "submission_mismatch" ]))
-       | Requests.Added { id; query; _ } | Requests.Repeated { id; query; _ } ->
-         Ok (Reply.json ~status:201
-           (`Assoc
-             [ "accepted", `Bool true; "request_id", `String id; "channel", `String channel.id;
-               "query", `String query ])))
+       | Requests.Added kept -> receipt ~repeated:false kept
+       | Requests.Repeated kept -> receipt ~repeated:true kept)
 
 (* -- Pressing a button. -- *)
 

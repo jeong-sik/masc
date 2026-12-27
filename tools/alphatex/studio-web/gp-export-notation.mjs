@@ -1,6 +1,16 @@
 import { children, gpPlace, gpTree, one, property, textOf, words } from './gp-tree.mjs'
 
 const invalid = () => { throw new Error('GP 파일의 표기와 원래 악보를 대조할 수 없습니다.') }
+const fractional = event => !Number.isInteger(event.value)
+const tied = beat => beat.notes.some(note => note.isTieOrigin || note.isTieDestination)
+
+// A keyboard staff always needs its input address. Its GPIF only needs
+// editing when the exporter can lose a tempo or a string across a tie.
+export function needsNotationEdit(score, rows) {
+  return score.masterBars.some(bar => bar.tempoAutomations.some(fractional)) ||
+    rows.some(([track, staff]) => score.tracks[track].staves[staff].bars
+      .some(bar => bar.voices.some(voice => voice.beats.some(tied))))
+}
 
 // The GP7 writer stores integer BPM, although the GPIF reader and the Studio
 // tempo editor use decimals. Match automation points by their written address.
@@ -8,7 +18,7 @@ function writeTempos(tree, score) {
   const track = one(tree.root, 'MasterTrack')
   const rows = children(one(track, 'Automations'), 'Automation')
   const points = score.masterBars.map(bar => new Map(bar.tempoAutomations
-    .filter(event => !Number.isInteger(event.value))
+    .filter(fractional)
     .map(event => [event.ratioPosition, event.value])))
   for (const row of rows) {
     if (textOf(row, 'Type') !== 'Tempo') continue
@@ -37,7 +47,7 @@ export function keepTies(tree, score, rows) {
     const carried = new Map()
     for (const bar of score.tracks[track].staves[staff].bars) for (const voice of bar.voices) {
       for (const beat of voice.beats) {
-        if (!beat.notes.some(n => n.isTieOrigin || n.isTieDestination)) continue
+        if (!tied(beat)) continue
         const address = { track, staff, bar: bar.index, voice: voice.index, beat: beat.index }
         const available = new Set(tuning.keys())
         const pending = []

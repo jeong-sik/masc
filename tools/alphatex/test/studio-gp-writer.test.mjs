@@ -97,6 +97,16 @@ test('the returned model is the one read from the output, and altered notation o
   assert.throws(() => writeGpScore(writer, input, { read: () => other }))
 })
 
+test('an untied keyboard part at whole BPM reopens without an XML runtime', () => {
+  const keys = track([note(60, 0, 960), note(67, 960, 960)], { ...options, staff: 'treble' })
+  const { bytes } = writeGpScore({ engine, zip, xml: {} }, song(keys))
+  const raw = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  assert.equal(raw.tracks[0].staves[0].isStringed, true)
+  const { score, midi } = playScore(bytes)
+  assert.equal(score.tracks[0].staves[0].isStringed, false)
+  assert.deepEqual(attacks(midi), [[0, 0, 60, 960], [0, 960, 67, 960]])
+})
+
 test('reopening checks the selected notation even when the exported notes sound identical', () => {
   const keys = track([note(60, 0, 960)], { ...options, staff: 'treble' })
   const kit = { ...track([note(36, 0, 480)], options, 'kit'), channel: 9 }

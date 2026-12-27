@@ -212,7 +212,7 @@ let test_layer1_input_esc_focus_traps () =
       artifact = art;
       content = "needle line 1\n\nfiller\n\nneedle line 2";
       revisions = [];
-      sharing = Some { shared = false; version = 1 };
+      sharing = Some { access = Wire_artifacts.Private; version = 1 };
     }
   in
   let m_art_n =

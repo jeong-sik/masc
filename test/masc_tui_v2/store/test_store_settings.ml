@@ -1452,7 +1452,7 @@ let suites =
                 {
                   artifact = art_entry;
                   content = "# Rev 2";
-                  sharing = Some { shared = false; version = 0 };
+                  sharing = Some { access = Wire_artifacts.Private; version = 0 };
                   revisions =
                     [
                       mk_rev 1 "Rev 1" '1' 64 1_795_253_900.0;

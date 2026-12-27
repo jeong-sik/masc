@@ -100,6 +100,7 @@ import {
   unmountShortcutHelp,
 } from './shell/shell-state'
 
+import { StudyHost } from './shell/study-host'
 import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
 import { ROUTE, keeperPath } from './routes/paths'
 
@@ -905,6 +906,7 @@ export function App(): ReactElement {
         <${SkipLink} />
         <${TopBar} />
         <${FastApprovalHost} />
+        <${StudyHost} />
 
         <div className="ap-stage">
           ${!mobile && html`<${NavRail} />`}

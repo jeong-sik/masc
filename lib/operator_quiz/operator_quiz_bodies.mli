@@ -26,16 +26,21 @@ val author_body :
   (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
 (** The session's next author request, {!author_request_id}. Its one user
     message is the JSON
-    payload, keys sorted: the language, the question count, the history
-    scope, the material records and the review items of [history] ([All])
+    payload, keys sorted: the language, the question count, the format,
+    the recorded opening time, the history scope, the material records
+    and the review items of [history] ([All])
     or only those whose latest attempt is a miss ([Open_debt_only]). A
     payload that cannot be written as UTF-8 JSON is a [`Log_error]. *)
 
-type author_payload = { material : Material.t list; history_scope : Operator_quiz_parts.History_scope.t }
+type author_payload = {
+  material : Material.t list;
+  history_scope : Operator_quiz_parts.History_scope.t;
+  item_ids : string list;
+}
 
 val author_payload : Yojson.Safe.t -> (author_payload, [> Addon_records.Errors.log_error ]) result
-(** What a kept author request carried: its material and history scope,
-    read back from the user message. *)
+(** The material, history scope and exact set of items the author was
+    given, read back from the kept user message. *)
 
 type dispute = { note : string; prior : Operator_quiz_grading.verdict; records : Material.t list }
 (** The operator's words, the verdict they dispute, and the records the

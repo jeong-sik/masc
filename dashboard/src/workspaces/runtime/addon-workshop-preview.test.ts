@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { AddonWorkshop } from './addon-workshop'
+import { AddonWorkshop, workshopDecisions } from './addon-workshop'
 import { matchesQuestion, previewSchema, readReceipt, submissionNote, workshopRuns, type QuestionRequest } from './addon-workshop-model'
 
 const preview = { schema: previewSchema, revision: 'a'.repeat(64) }
@@ -35,6 +35,9 @@ const close = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole
 const openFrame = () => screen.findByTitle('전체 페이지 미리보기')
 
 beforeEach(() => {
+  // The same session keeps receipts across unmounts. Start each scenario with a new one.
+  resetAuthStateForTests()
+  bumpSessionEpoch()
   authSession.value = makeSignedInSession()
   vi.stubGlobal('fetch', request)
 })
@@ -157,6 +160,32 @@ it('keeps a conflicting submission record visible without claiming nothing left 
   expect(request).not.toHaveBeenCalled()
 })
 
+it('opens a matched receipt page without requiring controls or a recent row', async () => {
+  request.mockImplementationOnce(async (_url, init) => {
+    const ask = JSON.parse(String(init.body))
+    return Response.json({ ...ask, incarnation: ask.expected_incarnation, state: 'confirmed',
+      result: { ...row.fields, stage: 'filed', reused: true } })
+  })
+  const view = render(mount([]))
+  fireEvent.input(screen.getByRole('textbox'), { target: { value: row.fields.topic } })
+  fireEvent.click(screen.getByRole('button', { name: /의뢰 내용 확인/ }))
+  fireEvent.click(screen.getByRole('button', { name: /동의하고 의뢰/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '전체 페이지 미리보기' }))
+  await openFrame()
+  expect(JSON.parse(String(request.mock.calls[1]![1].body)).arguments.arguments).toEqual(
+    { operation: 'read', run: 'one', expected_revision: preview.revision })
+  close()
+  const local = { ...row.fields, workshop: { ...progress, delivery: { upload: 'unreadable' } } }
+  view.rerender(mount([{ ...row, fields: local }]))
+  expect(screen.getByText(/업로드·게시 상태를 읽지 못했습니다/)).toBeDefined()
+  expect(screen.queryByRole('link')).toBeNull()
+  show()
+  await openFrame()
+  close()
+  view.rerender(mount([{ ...row, fields: { ...local, topic: '다른 질문' } }]))
+  expect(screen.queryByRole('button', { name: '전체 페이지 미리보기' })).toBeNull()
+})
+
 it('keeps the original submission choice separate from the choice for new requests', () => {
   const view = render(mount([activeRow, row]))
   expect(screen.getByText('새 의뢰 · 서버 제출 켜짐')).toBeTruthy()
@@ -180,6 +209,52 @@ it('keeps archived reports visible when private reads are not available', () => 
     expect(screen.queryByRole('button', { name: '전체 페이지 미리보기' })).toBeNull()
   }
   expect(request).not.toHaveBeenCalled()
+})
+
+it('links only an unambiguous open question from the current installation to the reviewed run', () => {
+  const ask = { declaration_id: 'guide', title: 'Guide', ask_id: 'publish-1', asked_at: 1, keeper: null, context: null, questions: [] }
+  const old = { kind: 'review', ok: false, steps: 3, failed_steps: 3 }
+  const approved = { kind: 'review', ok: true, steps: 0, failed_steps: 0 }
+  const waiting = { ...row, fields: { ...row.fields, status: undefined, publication: null,
+    workshop: { ...progress, kind: 'waiting', ask_id: ask.ask_id, rounds: [old, approved],
+      delivery: { ...delivery, review: 'passed', job_url: null, upload: 'pending', publication: 'none' } } } }
+  const runs = workshopRuns('studio', [waiting])
+  expect(runs[0]!.progress.rounds?.map(item => [item.ok, item.failed])).toEqual([[false, 3], [true, 0]])
+  expect(workshopDecisions('guide', [ask], runs).get(ask.ask_id)?.run.id).toBe('one')
+  expect(workshopDecisions('unrelated', [ask], runs).size).toBe(0)
+  expect(workshopDecisions('guide', [{ ...ask, ask_id: 'other' }], runs).size).toBe(0)
+  expect(workshopDecisions('guide', [ask], [...runs, { ...runs[0]!, id: 'another' }]).size).toBe(0)
+  const conflict = { ...waiting, fields: { ...waiting.fields, dry: true } }
+  expect(workshopDecisions('guide', [ask], workshopRuns('studio', [conflict])).size).toBe(0)
+  const failed = { ...waiting, fields: { ...waiting.fields, workshop: { ...waiting.fields.workshop, delivery } } }
+  expect(workshopDecisions('guide', [ask], workshopRuns('studio', [failed])).size).toBe(0)
+})
+
+it('requests only the selected view and refuses a reply from another view of the same revision', async () => {
+  const entry = { ...row, fields: { ...row.fields, workshop: { ...progress, preview: { ...preview, view_count: 2 } } } }
+  request.mockImplementationOnce(async () => answer({ ...reply, view_count: 2, view: 0 }))
+    .mockImplementationOnce(async () => answer({ ...reply, view_count: 2, view: 0 }))
+  render(mount([entry]))
+  fireEvent.click(screen.getByRole('button', { name: /전체 페이지 미리보기/ }))
+  await openFrame()
+  fireEvent.click(screen.getByRole('button', { name: '다음 그림' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByTitle('전체 페이지 미리보기')).toBeNull()
+  expect(request.mock.calls.map(([, init]) => JSON.parse(String(init.body)).arguments.arguments)).toEqual(
+    [0, 1].map(view => ({ operation: 'read', run: 'one', expected_revision: preview.revision, view })))
+})
+
+it('keeps a submission and the service run separate from the live page and never exposes a verdict as a decision', () => {
+  const entry = { ...row, fields: { ...row.fields, publication: 'published', status: 'ok',
+    workshop: { ...progress, ask_id: 'closed-card', delivery: {
+      ...delivery, review: 'passed', publication: 'published', run_url: 'https://example.invalid/runs/new',
+    } } } }
+  const run = workshopRuns('studio', [entry])[0]!
+  expect(run.progress.askId).toBeUndefined()
+  render(mount([entry]))
+  for (const href of [page, 'https://example.invalid/runs/new', delivery.job_url]) {
+    expect(screen.getAllByRole('link').some(link => link.getAttribute('href') === href)).toBe(true)
+  }
 })
 
 it('loads only after an administrator clicks and verifies the exact target before isolating markup', async () => {

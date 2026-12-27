@@ -4,6 +4,12 @@ type item =
       ; keeper_name : string
       ; prompts : string list
       }
+  | Installation_question of
+      { declaration_id : string
+      ; ask_id : string
+      ; title : string
+      ; count : int
+      }
   | Held_tool_call of
       { approval_id : string
       ; keeper_name : string
@@ -21,14 +27,16 @@ type item =
 
 type source =
   | Questions
+  | Installation_questions
   | Held_tool_calls
   | Gate_requests
   | Goal_confirmations
 
-let sources = [ Questions; Held_tool_calls; Gate_requests; Goal_confirmations ]
+let sources = [ Questions; Installation_questions; Held_tool_calls; Gate_requests; Goal_confirmations ]
 
 let source_name = function
   | Questions -> "questions"
+  | Installation_questions -> "installation questions"
   | Held_tool_calls -> "held tool calls"
   | Gate_requests -> "Gate requests"
   | Goal_confirmations -> "Goal confirmations"
@@ -85,6 +93,22 @@ let questions ~base_path =
     List.filter_map (open_question ~keeper_name) rows)
 ;;
 
+(* An installation asks the operator even when it also names a Keeper. A
+   desktop or push notice can be visible before the screen is unlocked. *)
+let installation_questions ~config =
+  let open Result.Syntax in
+  let+ groups =
+    Lane_addon_host_cycle.installation_questions ~config
+      ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+                keeper_caller = Keeper_access.Unresolved_turn } in
+  List.concat_map (fun (group : Lane_addon_host_cycle.question_group) ->
+    List.filter_map (fun (ask_id, ((ask : Lane_addon_asks.ask), resolution)) ->
+      match resolution with
+      | Keeper_ask.Open -> Some (Installation_question
+          { declaration_id = group.declaration_id; ask_id; title = ask.title; count = List.length ask.questions })
+      | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> None) group.rows) groups
+;;
+
 let held_tool_calls ~base_path =
   Keeper_tool_approval_registry.pending ~base_path (Keeper_tool_approval_registry.shared ())
   |> pushed_entries
@@ -139,12 +163,16 @@ let current ~(config : Workspace.config) source =
   let base_path = config.base_path in
   match source with
   | Questions -> questions ~base_path
+  | Installation_questions -> installation_questions ~config
   | Held_tool_calls -> held_tool_calls ~base_path
   | Gate_requests -> gate_requests ~base_path
   | Goal_confirmations -> goal_confirmations ~config
 ;;
 
 let screen = function
+  | Installation_question { declaration_id; ask_id; _ } ->
+    let key = Yojson.Safe.to_string (`List [`String declaration_id; `String ask_id]) in
+    Dashboard_link.(Inbox_item (Addon_questions, key))
   | Question { ask_id; keeper_name = (_ : string); prompts = (_ : string list) } ->
     Dashboard_link.(Inbox_item (Questions, ask_id))
   | Held_tool_call { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
@@ -171,6 +199,7 @@ let changes ~before ~after =
 ;;
 
 let source_of_item = function
+  | Installation_question _ -> Installation_questions
   | Question { ask_id = (_ : string); keeper_name = (_ : string); prompts = (_ : string list) } ->
     Questions
   | Held_tool_call { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) }
@@ -183,6 +212,7 @@ let source_of_item = function
 (* [HitlSourceKey] in dashboard/src/shell/shell-state.ts. *)
 let dashboard_source = function
   | Questions -> "asks"
+  | Installation_questions -> "addon_asks"
   | Held_tool_calls -> "approvals"
   | Gate_requests -> "gate"
   | Goal_confirmations -> "planning"
@@ -193,6 +223,7 @@ let topic item = Digest.to_hex (Digest.string (inbox_path item))
 let group item = "masc-waiting-" ^ topic item
 
 let subtitle = function
+  | Installation_question { title; _ } -> title
   | Question { keeper_name; ask_id = (_ : string); prompts = (_ : string list) } ->
     "Question from " ^ keeper_name
   | Held_tool_call { keeper_name; approval_id = (_ : string); tool_name = (_ : string) } ->
@@ -203,6 +234,7 @@ let subtitle = function
 ;;
 
 let message = function
+  | Installation_question { count; _ } -> Printf.sprintf "질문 %d개가 도착했어요." count
   | Question { prompts; ask_id = (_ : string); keeper_name = (_ : string) } ->
     String.concat " / " prompts
   | Held_tool_call { tool_name; approval_id = (_ : string); keeper_name = (_ : string) }
@@ -237,6 +269,7 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Keeper { change = Tool_approval_waits; keeper = (_ : string) } -> Some Held_tool_calls
   | Gate (Approvals | Mode | External_mode) -> Some Gate_requests
   | Store Goals -> Some Goal_confirmations
+  | Gate (Installation_asks _) -> Some Installation_questions
   | Keeper
       { change =
           ( Phase _ | Composite | Row | Turn | Turn_preview | Chat | Native_tasks | Child_content
@@ -244,7 +277,7 @@ let source_of_input : Server_observation_input.t -> source option = function
           | Waiting_inventory _ )
       ; keeper = (_ : string)
       }
-  | Gate (Rules | Installation_asks _)
+  | Gate Rules
   | Store
       ( Schedule | Runtime_config | Skill_catalog | Lane_addon_exports | Tools )
   | Dataset _

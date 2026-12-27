@@ -1,5 +1,6 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
+import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readPlans, sameAction, sameBrief, type Brief, type Controls, type Plans } from './addon-workshop-contract'
 import { isRecord } from '../../lib/type-guards'
 
 type Json = Record<string, unknown>
@@ -11,6 +12,8 @@ export interface WorkshopOffer {
   readonly example: string | null
   readonly max: number
   readonly otherActions: Json | null
+  readonly planning?: boolean
+  readonly controls?: boolean
 }
 
 function line(raw: unknown): string | null {
@@ -27,8 +30,10 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
   if (candidates.length !== 1 || !v || v.type !== 'object' || v.additionalProperties !== false
       || !Array.isArray(v.required) || !isRecord(v.properties)
       || !['topic', 'confirm', 'kind'].every(name => (v.required as unknown[]).includes(name))
-      || v.required.length !== 3 || Object.keys(v.properties).length !== 3) return null
+      || v.required.length !== 3) return null
   const { topic, confirm, kind } = v.properties
+  const planning = 'brief' in v.properties && offersBrief(v.properties.brief)
+  if (Object.keys(v.properties).length !== (planning ? 4 : 3)) return null
   if (!isRecord(kind) || kind.type !== 'string' || !isRecord(topic) || topic.type !== 'string'
       || 'enum' in topic || 'const' in topic || topic.minLength !== 1
       || typeof topic.maxLength !== 'number' || !Number.isSafeInteger(topic.maxLength) || topic.maxLength < 1
@@ -36,13 +41,24 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
       || confirm.enum.length !== 2 || !confirm.enum.includes('decline')) return null
   const scope = confirm.enum.find(item => item !== 'decline')
   if (scope !== 'external_review_only' && scope !== 'external_review_and_submit') return null
-  const remaining = variants.filter(item => item !== v)
+  const follow = variants.filter(item => isRecord(item.properties) && isRecord(item.properties.kind)
+    && item.properties.kind.const === followKind)
+  const controls = follow.length === 1 && offersControls(follow[0], scope)
+  const remaining = variants.filter(item => {
+    if (item === v || (controls && item === follow[0])) return false
+    const id = isRecord(item.properties) && isRecord(item.properties.kind) ? item.properties.kind.const : null
+    return !planning || !controls || !isWorkshopCommand(id)
+  })
   return {
-    scope, title: line(topic.title) ?? '뭐가 궁금하세요?', intro: line(v.title) ?? '궁금한 내용을 질문으로 남겨 보세요.',
+    scope, planning, controls, title: line(topic.title) ?? '뭐가 궁금하세요?', intro: line(v.title) ?? '궁금한 내용을 질문으로 남겨 보세요.',
     max: topic.maxLength, example: line(topic.description),
     otherActions: remaining.length ? { ...schema, oneOf: remaining } : null,
   }
 }
+
+// These variants belong to the lead and the scheduler once a typed workshop owns the same actions.
+export const isWorkshopCommand = (kind: unknown) => typeof kind === 'string'
+  && ['plans', 'open', 'again', 'suggest_revision', 'stop', 'card', 'poll', followKind].includes(kind)
 
 /** Every value a member's schema spells out, as `const`, `enum` or a `oneOf` of either. */
 function spelledValues(property: Json): readonly unknown[] {
@@ -95,8 +111,38 @@ export interface WorkshopDelivery {
   readonly publication: typeof publications[number]
   readonly job: string | null
   readonly previewBytes?: number
+  readonly serviceRun?: string
 }
+export interface Round {
+  readonly kind: 'gate' | 'review'
+  readonly ok: boolean
+  readonly steps: number
+  readonly failed: number
+}
+
+function readRounds(value: unknown): readonly Round[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return
+  const rounds: Round[] = []
+  for (const row of value) {
+    if (!isRecord(row) || (row.kind !== 'gate' && row.kind !== 'review') || typeof row.ok !== 'boolean'
+      || typeof row.steps !== 'number' || !Number.isSafeInteger(row.steps) || row.steps < 0
+      || typeof row.failed_steps !== 'number' || !Number.isSafeInteger(row.failed_steps)
+      || row.failed_steps < 0 || row.failed_steps > row.steps || (row.ok && row.failed_steps > 0)) return
+    rounds.push({ kind: row.kind, ok: row.ok, steps: row.steps, failed: row.failed_steps })
+  }
+  return rounds
+}
+
 export interface Progress {
+  readonly awaiting?: { port: string; since: number }
+  readonly controls?: Controls
+  readonly journal?: number
+  readonly suggested?: boolean
+  readonly brief?: Brief
+  readonly plans?: Plans
+  readonly askId?: string
+  readonly views?: number
+  readonly rounds?: readonly Round[]
   readonly preview?: string
   readonly delivery?: WorkshopDelivery
   readonly deliveryUnreadable?: boolean
@@ -139,6 +185,7 @@ export function sameTopic(a: string, b: string) {
 
 export function matchesQuestion(row: WorkshopRun, request: QuestionRequest) {
   return !row.progress.deliveryUnreadable && sameTopic(row.topic, request.action.topic) &&
+    sameBrief(row.progress.brief, request.action.brief) &&
     (row.scope === request.action.confirm || (row.scope === null && row.progress.kind !== 'closed'))
 }
 
@@ -196,7 +243,9 @@ function readDelivery(raw: unknown, fields: Json, published: boolean): WorkshopD
   const bytes = raw.preview_bytes
   const file = upload === 'uploaded' && fields.dry === false && raw.page && job &&
     typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 ? { previewBytes: bytes } : {}
-  return { service: raw.service, page: raw.page, gate, review, upload, publication, job, ...file }
+  const serviceRun = publicLink(raw.run_url)
+  return { service: raw.service, page: raw.page, gate, review, upload, publication, job, ...file,
+    ...(serviceRun && serviceRun !== job ? { serviceRun } : {}) }
 }
 
 // A job receipt and a passing review are independent facts. Decode the
@@ -233,8 +282,12 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const delivery = readDelivery(raw.delivery, fields, published)
   const preview = delivery?.page !== false && isRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
     && /^[a-f0-9]{64}$/.test(raw.preview.revision) ? raw.preview.revision : undefined
+  const count = isRecord(raw.preview) ? raw.preview.view_count : undefined
+  const views = typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined
   const scope = reportedScope(fields)
-  const local = { step, kind, failed: failure !== null, preview, scope,
+  const brief = readBrief(raw.brief)
+  const local = { step, kind, failed: failure !== null, brief,
+    preview: count === undefined || views ? preview : undefined, views, scope, rounds: readRounds(raw.rounds),
     deliveryUnreadable: 'delivery' in raw && !delivery,
     discord: milestone && discord ? { milestone, delivery: discord } : null }
   // Keep local work and the independent review visible, even in history.
@@ -242,9 +295,24 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   if (scope === 'conflict') return { ...local, deliveryConflict: true, href: null, headline: failure ?? '제출 상태 확인 필요',
     detail: '제출 설정과 전송 기록이 다릅니다. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
   const url = published && (!('delivery' in raw) || delivery?.publication === 'published') ? publicLink(raw.public_url) : null
-  return { ...local, headline: failure ?? headline, delivery,
+  const plans = readPlans(raw.plans)
+  const matchingDelivery = delivery && fields.dry === (delivery.service === 'disabled')
+  const planId = kind === 'waiting' && step === 'intake' && plans?.choice === null && brief?.mode === 'propose'
+    && matchingDelivery && !delivery.page && delivery.publication === 'none' && !raw.ask_id ? line(raw.plan_id) : null
+  const askId = kind === 'waiting' && delivery?.page && delivery.gate === 'passed' && delivery.review === 'passed'
+    && delivery.publication !== 'published' && !raw.plan_id ? line(raw.ask_id) : null
+  const pending = raw.awaiting
+  const awaiting = kind === 'waiting' && isRecord(pending) && typeof pending.port === 'string'
+    && typeof pending.since === 'number' && pending.since > 0 && Number.isFinite(new Date(pending.since * 1000).getTime())
+    ? { port: pending.port, since: pending.since } : undefined
+  const journal = journalAt(raw.journal)
+  const suggested = isRecord(raw.journal) && raw.journal.suggested === true
+  const offered = matchingDelivery && (raw.brief === undefined || brief)
+    ? readControls(raw.controls) : undefined
+  const controls = offered && (journal === undefined || journal === offered.sequence) ? offered : undefined
+  return { ...local, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,
-    href: url !== delivery?.job ? url : null }
+    href: url !== delivery?.job && url !== delivery?.serviceRun ? url : null }
 }
 
 export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopRun[] {
@@ -274,7 +342,7 @@ export interface QuestionRequest {
   readonly instance_id: string
   readonly expected_incarnation: string
   readonly request_id: string
-  readonly action: { readonly kind: 'ask'; readonly topic: string; readonly confirm: Scope }
+  readonly action: { readonly kind: 'ask'; readonly topic: string; readonly confirm: Scope; readonly brief?: Brief }
 }
 export type QuestionReceipt =
   | { state: 'queued' | 'running' | 'unverified' }
@@ -286,6 +354,9 @@ function rejection(raw: unknown) {
   switch (raw) {
     case 'scope_changed': return '제출 설정이 바뀌었습니다. 설정을 새로 읽고 확인해 주세요.'
     case 'already_in_progress_or_submitted': return '다른 대화에서 같은 작업을 진행했습니다. 원래 대화에서 확인해 주세요.'
+    case 'catalog_unavailable': return '제작 선택지를 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.'
+    case 'invalid_brief': return '제작 선택지가 바뀌었거나 맞지 않습니다. 목록을 새로 읽은 뒤 표현과 목표를 확인하세요.'
+    case 'different_brief': return '같은 질문을 다른 조건으로 맡긴 작업이 있습니다. 진행 상황에서 해당 작업에 수정 요청을 남기세요.'
     case 'invalid_topic': return '질문 길이와 내용을 확인해 주세요.'
     case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았습니다. Add-on 설정을 확인하세요.'
     default: return '요청을 시작하지 못했습니다. Add-on 연결과 실행 기록을 확인해 주세요.'
@@ -295,8 +366,7 @@ function rejection(raw: unknown) {
 export function readReceipt(raw: unknown, request: QuestionRequest): QuestionReceipt {
   const unverified = { state: 'unverified' } as const
   if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation ||
-      raw.request_id !== request.request_id || !isRecord(raw.action) || raw.action.kind !== 'ask' ||
-      raw.action.topic !== request.action.topic || raw.action.confirm !== request.action.confirm) return unverified
+      raw.request_id !== request.request_id || !sameAction(raw.action, request.action)) return unverified
   const result = isRecord(raw.result) ? raw.result : null
   const run = line(result?.run)
   const archived = result && progressOf(result)
@@ -306,7 +376,9 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
     const unreadable = archived ? archived.deliveryUnreadable
       : isRecord(result.workshop) && 'delivery' in result.workshop
     const reported = archived ? archived.scope : reportedScope(result)
-    if (unreadable || (reported && reported !== request.action.confirm) ||
+    if (unreadable || (archived && !sameBrief(archived.brief, request.action.brief)) ||
+        (archived?.brief && typeof result.topic !== 'string') ||
+        (reported && reported !== request.action.confirm) ||
         ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified
   }
   switch (raw.state) {

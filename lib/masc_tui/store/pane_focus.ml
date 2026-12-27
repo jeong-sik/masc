@@ -222,7 +222,8 @@ let active_focus_label m =
       match m.Model.ask_modal with
       | Some modal when modal.Model.editing_free_text ->
           Say.make ~ko:"질문 답변 · 직접 입력" ~en:"ASK · Free-text"
-      | Some _ | None -> Say.make ~ko:"질문 답변" ~en:"ASK ANSWER")
+      | Some _ -> Say.make ~ko:"질문 답변" ~en:"ASK ANSWER"
+      | None -> Say.make ~ko:"풀이와 복습" ~en:"STUDY")
   | Some (Nav.System_gate _) ->
       Say.make ~ko:"시스템 게이트" ~en:"SYSTEM GATE"
   | None -> (

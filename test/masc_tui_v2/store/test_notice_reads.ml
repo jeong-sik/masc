@@ -1751,7 +1751,7 @@ let test_gate_notices_read_by_name () =
       Alcotest.(check (list string)) "an Add-on question notice reads the questions"
         [ Cmd.get_request_path (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
         (after `Installation_asks (on_workspace ws)))
-    [ Nav.Pulse; Nav.Runtime ]
+    Nav.all_workspaces
 
 (* RFC a-notice-names-the-read-that-changed §4.5: a notice whose topic this
    build does not know still says that something changed. The screen reads

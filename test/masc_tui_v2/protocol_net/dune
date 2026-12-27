@@ -2,6 +2,7 @@
 
 (test
  (name test_protocol_net)
+ (deps ../../fixtures/operator_quiz/grading/observation.json)
  (modules
    test_protocol_net
    test_protocol_net_fixture
@@ -13,6 +14,7 @@
    test_wire_keeper_detail
    test_wire_observer_frames
    test_wire_operator_waves
+   test_wire_study
    test_wire_settings
    test_wire_values
    test_wire_work_and_board)

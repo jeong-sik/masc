@@ -40,10 +40,13 @@ let no_sources binding =
   | Some (`List (_ :: _) | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _), _ | None, _ ->
     invalid_binding "binding.sources must be empty: this package reads binding.records and follows no lesson"
 
-let compose store ~action_request_id ~questions ~binding ~opened_at =
+type launch = Operator_quiz_actions.launch = Writing of string | Reviewing of string | Nothing_due
+
+let compose ?(mode = Study.mixed) store ~action_request_id ~questions ~binding ~opened_at =
   let* grants = Grant.of_binding binding in
+  let* scopes = Grant.scopes_of_binding binding in
   let* language = language_of_binding binding in
-  Operator_quiz_actions.compose store ~action_request_id ~questions ~grants ~language ~opened_at
+  Operator_quiz_actions.compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language ~opened_at
 
 let dispute = Operator_quiz_actions.dispute
 
@@ -84,9 +87,7 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      let* once_read = match Course.when_all_is_read records history with
-        | Course.Nothing_to_ask -> Ok (Course.The_reason (failed session Failure.No_material))
-        | Course.Ask_for_questions -> Store.request_author store after ~history ~scope:History_scope.All records in
+      let* once_read = Store.request_author store after ~history ~scope:History_scope.All records in
       read_last once_read
 
 (* RFC §7: send only the open debt, then the newer half of the material. The
@@ -103,16 +104,33 @@ let reduce store sessions session ~request_id body refusal =
       | Course.The_reason why -> [ why ])
   | None -> Store.append store [ failed session (Failure.Author_input_refused { request_id; refusal }) ]
 
+let check_format (session : Session.t) (draft : Draft.t) =
+  match session.study with
+  | Some { mode = Study.Read { format; _ }; _ } ->
+    (match format, draft.mode with
+     | Study.Mixed, (Draft.Single | Multi | Text) | Quick, Single | Explain, Text -> Ok ()
+     | Quick, (Text | Multi) -> Error "quick mode needs a single-choice question"
+     | Explain, (Single | Multi) -> Error "explain mode needs a written question")
+  | Some { mode = Study.Review _; _ } | None -> Error "the session cannot take new drafts"
+
 let deliver_drafts store sessions (session : Session.t) ~request_id body questions =
   let* payload = Bodies.author_payload body in
   let* history = Store.history session sessions in
-  let known item_id = List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history in
+  (* History can change while the author is writing. A reference must have
+     been sent in this request and must still be eligible now. *)
+  let known item_id =
+    if List.mem item_id payload.item_ids then
+      List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history
+    else None in
   let session_id = session.session_id in
   let ask_id = session_id ^ "-ask" in
   let* drafts = Masc_result_list.mapi (fun index value ->
       Result.map_error (fun detail -> `Invalid_result (Printf.sprintf
           "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value)) questions in
-  let look index draft = match Draft.check draft ~material:payload.material ~known with
+  let check draft =
+    let* () = check_format session draft in
+    Draft.check draft ~material:payload.material ~known in
+  let look index draft = match check draft with
     | Error reason -> Course.Unfit reason
     | Ok { sources; reask } ->
       let item_id = match reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
@@ -161,10 +179,10 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
         | Some _ | None -> Ok []) session.posed in
     Store.append store (Event.Answer_received received :: List.concat grades)
 
-let deliver store ~request_id result =
+let deliver ~scopes store ~request_id result =
   let* fields, status = Results.status result in
   let* sessions = sessions store in
-  let* found = Listing.find store sessions ~request_id in
+  let* found = Listing.find ~scopes store sessions ~request_id in
   match found with
   | None -> Ok false
   | Some found ->

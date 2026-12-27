@@ -168,13 +168,17 @@ let lane_addons ~now
 let lane_addon_asks ~now
     (result : (Wire_lane_addons.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
   match result with
+  | Ok _ when not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) -> m, []
   | Ok asks ->
-      ( {
-          m with
-          runtime =
-            Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime;
-        }
-      , [] )
+      let runtime = Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime in
+      (* The executor can join identical reads. A notice received while the
+         first request was out still needs a read after that reply. *)
+      let reads =
+        if Observed.is_stale runtime.lane_addon_asks then
+          [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }]
+        else []
+      in
+      { m with runtime }, reads
   | Error err -> (
       match err with
       | Msg.Http_error { status = 401 | 403 | 404; _ } ->
@@ -203,33 +207,29 @@ let lane_addon_asks ~now
 (* The answer is recorded: its question closes, and what is still open is read
    again. *)
 let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
-  let nav, ask_modal =
-    match m.ask_modal with
-    | Some modal when String.equal modal.ask.ask_id ask_id
-        && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
-        let nav =
-          match m.nav.overlay with
-          | Some Nav.Ask_answer -> { m.nav with overlay = None }
-          | Some
-              ( Nav.Palette
-              | Nav.Account
-              | Nav.Settings _
-              | Nav.Incidents
-              | Nav.Queue_context _
-              | Nav.Inline_action _
-              | Nav.Help
-              | Nav.System_gate _ )
-          | None ->
-              m.nav
-        in
-        (nav, None)
-    | Some _ | None -> (m.nav, m.ask_modal)
+  let same_question installation question =
+    String.equal installation declaration_id && String.equal question ask_id
   in
-  ( { m with nav; ask_modal }
-  , [
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } };
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons };
-    ] )
+  let nav, ask_modal, show_grade =
+    match m.ask_modal with
+    | Some modal when Option.fold ~none:false
+        ~some:(fun id -> same_question id modal.ask.ask_id) modal.lane_addon_declaration_id ->
+        (match m.nav.overlay with
+         | Some Nav.Ask_answer ->
+             { m.nav with overlay = None }, None, modal.opens_study && modal.submitting
+         | Some (Nav.Palette | Nav.Account | Nav.Settings _ | Nav.Incidents
+             | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Help | Nav.System_gate _)
+         | None -> m.nav, None, false)
+    | Some _ | None -> m.nav, m.ask_modal, false
+  in
+  let next, refresh = Study_window.recorded ~declaration_id ~ask_id { m with nav; ask_modal } in
+  let next, reads =
+    (* A worker can restart during submission. Resolve the recorded pair
+       before reading a grade, even if the Keeper was not notified. *)
+    if show_grade then Study_window.show (Wire_study.Resolve { declaration_id; ask_id }) next
+    else next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
+  in
+  next, refresh :: reads
 
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
     (result : (Wire_lane_addons.untold_keeper option, Msg.http_error) result) (m : Model.t) =
@@ -277,9 +277,9 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
       , cmds @ reads )
   | Error ((Msg.Workspace_mismatch _ | Msg.Transport _ | Msg.Http_error _) as err)
     ->
-      let ask_modal =
+      let ask_modal, verify =
         match (err, m.ask_modal) with
-        | Msg.Workspace_mismatch _, _ -> None
+        | Msg.Workspace_mismatch _, _ -> None, false
         | ( (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _)
           , Some modal )
           when String.equal modal.ask.ask_id ask_id
@@ -289,19 +289,24 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
                 modal with
                 submitting = false;
                 error = Some (Msg.http_error_summary err);
-              }
+              }, modal.submitting && Msg.write_outcome err = Msg.Write_unknown
         | (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _), (Some _ | None)
           ->
-            m.ask_modal
+            m.ask_modal, false
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "lane_addon_asks")
           ~context:(Say.make ~ko:"Add-on 질문 응답" ~en:"Lane Add-on ask answer")
           err { m with ask_modal }
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      let next, reads = if verify then Study_window.check_record next else next, [] in
+      let level, message =
+        match Study_window.recovery next with
+        | Checking -> Model.Toast_info, Say.make ~ko:"답안이 저장됐는지 확인 중입니다."
+                                           ~en:"Checking whether your answer was recorded."
+        | Unavailable | Check_record -> Model.Toast_error, Msg.http_error_summary err
+      in
+      Model.with_toast ~now ~level message next, cmds @ reads
 
 let addon_package_catalog ~now
     (result : (Wire_lane_addon_packages.addon_package_catalog, Msg.http_error) result) (m : Model.t) =

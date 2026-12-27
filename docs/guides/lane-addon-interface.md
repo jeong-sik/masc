@@ -112,6 +112,37 @@ The dashboard matches the worker's current observation to the shared inventory
 by connection ID and Space ID. A temporary read failure leaves the previous
 result visible with a warning. A confirmed disconnect clears it.
 
+## A question workshop
+
+An installation can offer the question workflow in its own Add-on detail.
+The dashboard recognises closed action variants and versioned value rows.
+It checks the selected instance and incarnation before sending anything.
+The three-field `ask` variant remains supported for existing workers.
+
+| What a person can do | How the worker supports it |
+|---|---|
+| Choose an audience and a goal or delegate the choices | Add an optional `brief` property to `ask` and publish one `fields.catalog` with schema `masc.lane.workshop.brief.v1`. The revision binds the choices to the lists that the person saw. |
+| Inspect automation | List `outlets` on the catalogue with each output's `port` and `label`. **연결과 설정 → 연결 확인** traces saved cables from this installation and run. The last signal is for a cable. Check the individual run for delivery. |
+| Read a reference | Set `library.reader` to `masc.lane.workshop.reference.v1`. Resolve an exact key on the worker's public index and return plain text over `workshop_reference_v1`. |
+| Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. The question also works with submission off when `dry` is true and the service and upload are both disabled. |
+| Review a finished page | Associate its `ask_id` and preview revision with the run. Keep a publication question separate from the plan. Display the current checks and submission receipt independently of past findings. |
+| Compare readings and request a change | Give the run a journal pointer and explicitly allowed controls. `workshop_journal_v1` reads one revision. `workshop_followup_v1` checks the observed sequence again before doing work. |
+
+When a worker offers both the planning brief and the follow-up controls, the workshop reserves
+`plans`, `open`, `again`, `suggest_revision`, `stop`, `card`, `poll` and `workshop_followup_v1`.
+The generic action form omits these commands. Use another name for an unrelated action.
+
+The private reads use the authenticated operator endpoint and require an administrator in the same origin.
+They are loaded on demand. Keep the first reader's answers, handoff details and image bytes out of shared observation rows.
+Only a revision or resume requests new production. A fresh confirmation describes its model and submission scope.
+If the submission setting changes, the dashboard keeps the worker's other actions available, including stop.
+A newer observation invalidates the confirmation. The operator can reopen an unsent revision and review its text again.
+A missing reply is reconciled by looking up the original request ID. A new click must never submit the same uncertain
+operation automatically. Opening a question for a retained result does not select publication.
+
+For a corresponding implementation see the [dashboard contract](../../dashboard/src/workspaces/runtime/addon-workshop-contract.ts)
+and [workflow tests](../../dashboard/src/workspaces/runtime/addon-workshop-studio.test.ts).
+
 ## Input and reading contracts
 
 An optional `[interface]` table in `lane.toml` declares JSON text in
@@ -119,6 +150,13 @@ An optional `[interface]` table in `lane.toml` declares JSON text in
 JSON Schema subset as Lane actions. It must describe an object, including the
 package's `sources` connections. Both declaration saves and direct attach validate
 the binding before starting a worker. Unsupported schema keywords are errors.
+
+In a binding, a direct string property can also declare
+`"format": "iana-time-zone"`. The host must be able to load that zone from
+its own zone files. For example, `"timezone": {"type": "string", "format":
+"iana-time-zone"}` accepts `Asia/Seoul`. Use `required` to make the property
+mandatory. Formats on nested fields, action arguments and model outputs
+are unsupported.
 
 ```toml
 [interface]
@@ -191,6 +229,57 @@ no observe, detach or action. A number `0` and boolean `false` are real
 readings; missing or incorrectly typed values are explicitly unavailable.
 Integer number readings outside JavaScript’s exact range are also unavailable
 rather than displayed as rounded counts.
+
+### Operator study sessions
+
+A package that implements the [operator quiz](operator-quiz.md) protocol can
+opt in with `presentation.study`. Omit it for ordinary questions. Those still
+appear in the operator's Inbox. The host checks the six distinct, nonblank
+package-local lane names at load time. The package supplies the data and
+actions described below. See the [manifest](../../addons/operator-quiz/lane.toml)
+and a [graded observation](../../test/fixtures/operator_quiz/grading/observation.json).
+
+The installation supplies `binding.timezone` (an IANA time zone) and the
+`lane_act` action `{"kind":"compose","questions":3,"mode":"mixed","initial_window_hours":24}`.
+Use positive integers for the question count and optional first read window.
+The modes are `mixed` (default), `quick` (single choice), `explain` (written)
+and `review` (repeat missed items without a window). A confirmed start returns
+`session_id`. An empty review returns `{"review":"empty"}`. Send only the
+prompts and choices in the operator Ask. Publish answers after submission.
+
+| Study key | Fields read from each row |
+| --- | --- |
+| `questions_lane` | `session_id`, `ask_id`, `question_id`, `verdict`, `grading` and the feedback fields below |
+| `review_lane` | `latest` verdict and the same feedback fields for the last attempt that counted |
+| `sessions_lane` | `session_id`, `opened_at`, `score`, `counts` (including `awaiting_judgment`, `skipped` and `void`), `failure` (null or an object with `kind`) |
+| `measures_lane` | One row with `score`, `participation` and `recovery` |
+| `scorecard_lane` | `days` (null for all time), `anchor_local_date`, `score` and `skipped` |
+| `topics_lane` | `topic`, `open_debt`, `misses` and `attempts` |
+
+Feedback includes `item_id`, `topic`, `question` (prompt and choices with
+`choice_id` and `label`), `response`, `key`, `judgments`, `sources` and an
+optional `explanation`. Responses have kind `chose` with `choice_ids`,
+`wrote` with `text` or `skipped`. Keys have kind `choices` with `choice_ids`
+or `rubric` with `points`. Sources include `source_id`, `kind`, `pin` and
+`quote`. Each judgment has a `request_id` and `rationale`. Use the same
+request ID on the answer and its review. The final verdict can be `correct`,
+`incorrect`, `skipped`, `void` or `awaiting_judgment`. A grading state is
+null, `waiting` with optional delivery details, or `failed` with a failure
+kind. Scores and ratios are `{"n":2,"d":5}` pairs. A zero denominator means
+the ratio is unavailable. Clients read the worker's scores and verdicts.
+
+Resolve a question by `(declaration_id, ask_id)`. Its reader must be able to
+read both the current installation and the original question. Only the operator
+can read questions with no recorded audience, questions of removed installations
+and questions from installations with record grants. Only an operator session
+with `CanAdmin` may submit answers or look up individual receipts. The host sends
+that session `study.instance_id` and the lane names when one live worker serves
+the installation. If its declaration still offers a study but no single worker
+can serve it, the list gives the reason in `study.state`. A disabled installation
+says `disabled`. An enabled one says `waiting_for_worker`. Neither includes a
+worker address. A client can still open the quiz and record answers. The
+individual receipt returns `study: null` until a worker can supply the results.
+Check the current installation before showing that worker's rows.
 Multiline text is escaped as text.
 
 The common package JSON includes both contracts. A display-only package can omit

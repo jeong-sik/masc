@@ -74,6 +74,17 @@ let records_of (grant : Grant.t) source_id sha256 value =
   let entry kind text author at title body =
     let* pin = cite kind text in
     Ok { Material.pin; source_id; sha256; author; at; title; text = body } in
+  let read_snapshot kind =
+    let label = "a " ^ Pin.Kind.to_string kind in
+    let* id = string record "id" label in
+    let* author = nullable_string record "author" label in
+    let* at = string record "updated_at" label in
+    let* title = string record "title" label in
+    let* body = string record "body" label in
+    let* digest = Json.digest value
+      |> Result.map_error (fun problem -> `Invalid_result (Json.describe problem)) in
+    let* snapshot = entry kind (id ^ "@" ^ digest) author (Material.Text at) title body in
+    Ok [ snapshot ] in
   match grant.kind, get record "kind" with
   | Grant.Board, `String "post" ->
     let label = "a post" in
@@ -111,8 +122,22 @@ let records_of (grant : Grant.t) source_id sha256 value =
     let* body = string record "body" label in
     let* page = entry Pin.Kind.Wiki_page (name ^ "@" ^ string_of_int revision) (Some author) (Material.Int 0) title body in
     Ok [ page ]
+  | Grant.Artifacts, `String "artifact" ->
+    let label = "a published artifact" in
+    let* id = string record "id" label in
+    let* revision = integer record "revision" label in
+    let* author = string record "author" label in
+    let* created = string record "created_at" label in
+    let* title = string record "title" label in
+    let* body = string record "body" label in
+    let* report = entry Pin.Kind.Artifact (id ^ "@" ^ string_of_int revision)
+        (Some author) (Material.Text created) title body in
+    Ok [ report ]
+  | Grant.Tasks, `String "task" -> read_snapshot Pin.Kind.Task
+  | Grant.Goals, `String "goal" -> read_snapshot Pin.Kind.Goal
+  | Grant.World_memory, `String "world_fact" -> read_snapshot Pin.Kind.World_fact
   | Grant.Github_pulls, `String "pull_request" -> pull_request entry record
-  | (Grant.Board | Grant.Repository _ | Grant.Wiki | Grant.Github_pulls),
+  | (Grant.Board | Grant.Repository _ | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals | Grant.World_memory),
     ((`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) ->
     refuse ("a " ^ Grant.kind_name grant.kind ^ " page holds a record of kind " ^ Json.repr other)
 
@@ -126,22 +151,28 @@ let changed grant value =
 let page fields (grant : Grant.t) =
   let label = "a page" in
   let* source_id = string fields "source_id" label in
+  let* () = if String.equal grant.source_id source_id then Ok ()
+    else refuse "the page names a different source than its request" in
   let* sha256 = string fields "sha256" label in
   let* held = array fields "records" label in
   let* material = Masc_result_list.map (records_of grant source_id sha256) held in
   let* commits = match grant.kind with
     | Grant.Repository _ -> Masc_result_list.map (changed grant) held
-    | Grant.Board | Grant.Wiki | Grant.Github_pulls -> Ok [] in
+    | Grant.Board | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals | Grant.World_memory -> Ok [] in
   let* next_cursor = nullable_string fields "next_cursor" label in
   let* complete = flag fields "complete" label in
   Ok (Answer (Page { sha256; next_cursor; complete; commits }), List.concat material)
 
-let file fields =
+let file fields (grant : Grant.t) ~commit:asked_commit ~path:asked_path =
   let label = "a file" in
   let* source_id = string fields "source_id" label in
   let* sha256 = string fields "sha256" label in
   let* commit = string fields "commit" label in
   let* path = string fields "path" label in
+  let* () =
+    if String.equal grant.source_id source_id && String.equal commit asked_commit
+       && String.equal path asked_path && Grant.covers (Grant.paths grant) path then Ok ()
+    else refuse "the file does not match its request and grant" in
   let* content = string fields "content" label in
   match get fields "encoding" with
   | `String "utf-8" ->
@@ -186,7 +217,7 @@ let parse request result grants =
     let status = get fields "status" in
     (match request, status with
      | Request.Read_records _, `String "records" -> page fields grant
-     | Request.Read_file _, `String "file" -> file fields
+     | Request.Read_file { commit; path; _ }, `String "file" -> file fields grant ~commit ~path
      | (Request.Read_records _ | Request.Read_file _), `String "result_exceeds_frame" ->
        let* retained = retained fields in
        Ok (Retained retained, [])

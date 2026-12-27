@@ -55,6 +55,8 @@ type action =
   | Open_model_switcher
   | Toggle_tool_details
   | Open_queue_context
+  | Open_addon_question
+  | Open_study_review
   | Toggle_thinking
   | Cycle_origin_mode
   | Composer_kill_word
@@ -198,6 +200,9 @@ val equal_scope : scope -> scope -> bool
 val equal_help_category : help_category -> help_category -> bool
 
 val all_scopes : scope list
+
+val question_key : string
+val review_key : string
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event

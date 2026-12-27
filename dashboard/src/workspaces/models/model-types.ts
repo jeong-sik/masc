@@ -93,11 +93,15 @@ const SENT_BY_JOBS: readonly string[] = ['provider-only', 'provider-ignore']
 /** The job that goes out like the answer of a Keeper, with every value of the step. */
 const LIKE_A_KEEPER = 'verifier_exact'
 
-/** A step of the default order as a job has it once it is one of its own. The server refuses a value the job does not send. */
+/** For a job that writes its own request, keep only service routing.
+ *  Runtime_toml_orders.values_sent rejects the other order options. */
+export function internalJobStep(step: ModelStep, kind: ModelService['kind'] | undefined): ModelStep {
+  return { ...step, request: kind === 'API' ? step.request.filter(({ key }) => SENT_BY_JOBS.includes(key)) : [] }
+}
+
 function takenOver(settings: ModelSettings, job: ModelJob, step: ModelStep): ModelStep {
-  const isApi = serviceNamed(settings, step.service)?.kind === 'API'
-  const sends = (key: string) => isApi && (job.name === LIKE_A_KEEPER || SENT_BY_JOBS.includes(key))
-  return { ...step, request: step.request.filter(({ key }) => sends(key)) }
+  const kind = serviceNamed(settings, step.service)?.kind
+  return job.name === LIKE_A_KEEPER && kind === 'API' ? step : internalJobStep(step, kind)
 }
 
 /** The steps of a list as they are changed. A job that follows the default order takes them over with the first change. */
@@ -110,6 +114,12 @@ export function stepsOf(settings: ModelSettings, chain: ChainRef): readonly Mode
       return job?.followsDefault ? job.steps.map((step) => takenOver(settings, job, step)) : job?.steps ?? null
     }
   }
+}
+
+/** A running installation can advertise a job before it has settings.
+ *  A disabled job or one missing a model already has a table. */
+export function hasJobTable(job: ModelJob): boolean {
+  return job.lacks !== 'TABLE'
 }
 
 /** The steps a job was given. One that follows the default order has the steps of that order, and none of its own. */

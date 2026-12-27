@@ -116,7 +116,7 @@ let submit_ask_modal ~now (m : Model.t) =
           (Rbac.deny_reason_say reason) m
       , [] )
   | Some (Rbac.Allowed, modal) -> (
-      match Ask_modal_draft.ask_live_status m modal.ask.ask_id with
+      match Ask_modal_draft.ask_live_status m modal with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make ~ko:"이미 응답되었거나 철회된 질문입니다"

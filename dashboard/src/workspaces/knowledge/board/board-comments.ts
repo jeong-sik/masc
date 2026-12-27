@@ -103,7 +103,7 @@ export function BoardComments(props: {
   // The linked comment comes with the initial read. Each appended page has newer totals for
   // its authors and the post. Use that read order, even if a link points past the last page.
   const latest = new Map<string, AuthorKarma>()
-  let missing: AuthorKarma = { kind: 'pending' }
+  let unavailableTotal: AuthorKarma = { kind: 'pending' }
   if (props.karma.kind === 'known') {
     for (const entry of [...linked, ...loaded, post]) {
       const total = karmaOf(entry, null)
@@ -111,13 +111,13 @@ export function BoardComments(props: {
       // page can restore only the authors it actually read.
       if (total.kind === 'unavailable') {
         latest.clear()
-        missing = total
+        unavailableTotal = total
       } else {
         latest.set(entry.author, total)
       }
     }
   } else {
-    missing = props.karma
+    unavailableTotal = props.karma
   }
   const page = useNextPage(live, BOARD_COMMENT_PAGE, async (count, options) => {
     const answer = await fetchRelayQuery<BoardCommentsPageQuery>(pageQuery, { id, count, cursor: pageInfo.endCursor }, options)
@@ -133,7 +133,7 @@ export function BoardComments(props: {
     <${BoardComment}
       key=${comment.id}
       comment=${comment}
-      karma=${latest.get(comment.author) ?? missing}
+      karma=${latest.get(comment.author) ?? unavailableTotal}
       canWrite=${canWrite}
       write=${write}
       here=${comment.id === focus?.id}

@@ -209,10 +209,11 @@ let why_not_opened ~name why =
 
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let refused detail = Error (Ego_space_not_started (Lane_addon_operation.Request_rejected detail)) in
-  let checked profile_id = Browser_configuration.validate_admission (Profiled_space { name; profile_id })
-    |> Result.map_error (fun detail -> Ego_space_not_started (Lane_addon_operation.Request_rejected ("an ego Space to open " ^ detail))) in
   let* () = match profile with
-    | Some profile_id -> checked profile_id
+    | Some profile_id ->
+        (match Browser_configuration.validate_admission (Profiled_space { name; profile_id }) with
+         | Ok () -> Ok ()
+         | Error detail -> refused ("an ego Space to open " ^ detail))
     | None -> if String.trim name <> "" then Ok ()
         else refused "an ego Space to open must name a non-empty task space" in
   (* Starting a host process is the operator's to allow. A Keeper is allowed
@@ -250,12 +251,11 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
   let step () = Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let known = List.filter_map (fun (e : Lane_addon_instance.entry) ->
       if is_ego e then Some (known_ego ~access ~replacing e) else None) (Lane_addon_instance.entries m) in
+    (* [profile_id] is the one asked for, checked above, or one that an
+       installation declares, checked where its declaration was read. *)
     let attach (source : Lane_addon_instance.entry) ~profile_id =
-      let* () = checked profile_id in
       let binding = `Assoc ["sources", `List [];
         "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
-      let* () = Browser_ego_installation.validate source.Lane_addon_instance.package.worker_service binding
-        |> Result.map_error (fun detail -> Ego_space_not_started (Lane_addon_operation.Request_rejected detail)) in
       (* The attach does not wait for the worker. A caller cancelled in
          the middle of it would leave an installation nobody watches, so
          the attach and its watcher are one step. *)

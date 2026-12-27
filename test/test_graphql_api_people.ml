@@ -282,6 +282,7 @@ let test_player_is_refused_workspace_reads () =
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
+    ; ("harnessCorrections", "{ harnessCorrections { unreadableRecordCount } }")
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")

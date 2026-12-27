@@ -300,6 +300,77 @@ let test_harness_health_query () =
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
 
+let test_harness_corrections () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let module Cal = Masc.Eval_calibration in
+  let open Yojson.Safe.Util in
+  let query = {|{
+    harnessCorrections {
+      recent {
+        verdict { taskId notesHash decision reason }
+        latestReadableLabel { decision timestamp }
+      }
+      unreadableRecordCount
+    }
+  }|} in
+  let read () =
+    exec_ok ~config ~allow_mutations:false query |> member "data" |> member "harnessCorrections"
+  in
+  let recent snapshot = snapshot |> member "recent" |> to_list in
+  let judge task_id notes verdict =
+    let req : Review.review_request =
+      { task_title = "same title"; task_description = "review"; task_id;
+        completion_notes = notes; agent_name = "producer"; evidence_refs = []; evidence_images = [] }
+    in
+    let result : Review.review_result =
+      { verdict = Some verdict; evaluator_runtime = "judge"; generator_runtime = None;
+        evaluator_execution = None; gate = Review.Structured_tool; fallback_reason = None;
+        retryable_runtimes = []; model_absent_runtimes = [] }
+    in
+    Cal.record_verdict ~base_path ~task_id ~req ~result ()
+  in
+  let notes_hash = Cal.notes_hash ~task_title:"same title" ~notes:"first submission" in
+  let label human_verdict =
+    Cal.record_human_label ~base_path ~notes_hash ~human_verdict
+      ~labeler:"operator" ~reason:"reviewed privately"
+  in
+  Alcotest.(check int) "empty correction list" 0 (List.length (recent (read ())));
+  judge "first" "first submission" (Review.Approve "old");
+  label Cal.Reject_label;
+  judge "other" "different submission" (Review.Approve "independent");
+  judge "second" "first submission" (Review.Reject { reason = "missing file"; flaws = None });
+  let rows = recent (read ()) in
+  let find id rows =
+    match List.find_opt (fun item -> item |> member "verdict" |> member "taskId" |> to_string = id) rows with
+    | Some item -> item
+    | None -> Alcotest.failf "missing correction for %s" id
+  in
+  Alcotest.(check int) "two submissions, three reviews" 2 (List.length rows);
+  Alcotest.(check bool) "different notes have no label" true
+    (member "latestReadableLabel" (find "other" rows) = `Null);
+  let latest = find "second" rows in
+  Alcotest.(check string) "last machine reason" "missing file"
+    (latest |> member "verdict" |> member "reason" |> to_string);
+  Alcotest.(check string) "same target" notes_hash
+    (latest |> member "verdict" |> member "notesHash" |> to_string);
+  let human row = row |> member "latestReadableLabel" |> member "decision" |> to_string in
+  Alcotest.(check string) "latest human judgment" "REJECT" (human latest);
+  label Cal.Approve_label;
+  let reread = find "second" (recent (read ())) in
+  Alcotest.(check string) "reread after a correction" "APPROVE" (human reread);
+  Alcotest.(check bool) "recording time" true
+    (reread |> member "latestReadableLabel" |> member "timestamp" |> to_float > 0.);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let refused = exec_ok ~config ~caller:worker ~allow_mutations:false query in
+  Alcotest.(check bool) "a member cannot reuse the administrator response" true
+    (member "data" refused = `Null && to_list (member "errors" refused) <> []);
+  Dated_jsonl.append (Cal.store ~base_path) (`Assoc []);
+  let partial = read () in
+  Alcotest.(check int) "unreadable record in the evaluator window" 1
+    (partial |> member "unreadableRecordCount" |> to_int);
+  Alcotest.(check int) "readable judgments remain" 2 (List.length (recent partial))
+
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -1387,6 +1458,8 @@ let suites =
             `Quick test_harness_health_query
       ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
+      ; test_case "administrators see the latest correction per submission"
+            `Quick test_harness_corrections
       ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
             `Quick test_harness_health_cache_bounded_eviction
       ] )

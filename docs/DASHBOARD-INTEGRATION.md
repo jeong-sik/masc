@@ -92,8 +92,10 @@ status: reference
   - tools inventory and skills catalog/editor
 - `GET /graphql?query=...` (`Query.toolQuality`, `Query.prompts`)
   - tool quality aggregates, unified usage metrics, and prompt registry read model
-- `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
-  - harness health
+- `Query.harnessHealth` reports review activity and calibration statistics to workspace readers.
+- `Query.harnessCorrections` and `POST /api/v1/dashboard/harness-label` require `CanAdmin`.
+  - The read pairs the latest machine verdict with the latest readable human decision for each title and submission. It lists up to eight distinct submissions from the evaluator's latest 1,000 records. An unreadable record in that window keeps examples out of the next evaluation.
+  - Submit the selected verdict's `notesHash` as `notes_hash`, a `verdict` of `approve` or `reject`, and a string `reason`. Each submission appends a label. An identical title and submission share one judgment across task IDs. The read omits human names and reasons. Task status stays unchanged.
 - `GET /api/v1/attachments/limits`
   - the largest file and the largest video `POST /api/v1/attachments` takes now
 - `GET /graphql?query=...` (`Query.dashboardLogs`), `GET /api/v1/dashboard/logs/stream`

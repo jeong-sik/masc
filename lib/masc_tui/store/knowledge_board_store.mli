@@ -125,8 +125,8 @@ val board_selection : Knowledge_state.t -> board_selection
     can open a different post. A collapsed row always opens the lead. *)
 
 val board_detail_post_id : Knowledge_state.t -> string option
-(** The post the Board detail shows: an [active_thread_target] the feed does
-    not list (set by a jump to an uncached post) until the list selection moves
+(** The post the Board detail shows. An explicit [Unlisted_jump] takes priority
+    until the list selection moves
     to another row or a feed that lists it arrives ({!apply_board} then selects
     its row), otherwise the list selection. Feed and thread replies, the
     detail scroll bound, comment stepping, votes and Board CRUD all read it. *)

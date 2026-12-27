@@ -136,20 +136,17 @@ let selected_in ps t =
 
 let selected_post t = selected_in (board_display_posts t) t
 
-(* A jump to a post the feed does not list leaves the list selection where it
-   was and records the post as [active_thread_target]. That target, not the
-   list selection, is what the Board detail shows until the list selection
-   moves to another row (which clears the target) or a feed that lists the
-   post arrives ([apply_board] then selects its row). *)
-let target_outside posts t =
+(* The shared filter can change on another tab. Only the jump itself knows
+   it opened a post outside the feed. *)
+let uncached_thread_target t =
   match t.Knowledge_state.active_thread_target with
-  | Some post_id ->
-      if List.exists (fun (p : Wire_board.board_post) -> String.equal p.id post_id) posts then None
-      else Some post_id
-  | None -> None
+  | Some (Knowledge_state.Unlisted_jump id) -> Some id
+  | Some (Listed_post _) | None -> None
 
-(* A folded member is still in the feed. Folding it selects its successor. *)
-let uncached_thread_target t = target_outside (filtered_posts t) t
+let target_for t post_id =
+  match uncached_thread_target t with
+  | Some id when String.equal post_id id -> Knowledge_state.Unlisted_jump id
+  | Some _ | None -> Knowledge_state.Listed_post post_id
 
 let board_detail_post_id t =
   match uncached_thread_target t with
@@ -206,7 +203,7 @@ let board_selection t =
   let groups = group_succession_chains filtered in
   let highlighted = selected_in (displayed groups t) t in
   let detail =
-    match target_outside filtered t with
+    match uncached_thread_target t with
     | Some post_id -> thread_post ~post_id t
     | None -> Option.map (fun post -> current_post post t) highlighted
   in
@@ -326,7 +323,7 @@ let reset_thread_view t =
 (* A filter or a new feed can move the selection without a direction key.
    Do not turn a formerly visible row into a jump outside the feed. *)
 let follow_highlight (t : Knowledge_state.t) =
-  match t.active_thread_target with
+  match Knowledge_state.active_thread_id t with
   | None -> t
   | Some post_id ->
       match selected_post t with
@@ -518,7 +515,7 @@ let step_thread_comment ~post_id ~delta t =
 
 let restore_thread_comment ~post_id ~previous current =
   let same_thread =
-    Option.equal String.equal previous.Knowledge_state.active_thread_target (Some post_id)
+    Knowledge_state.targets_post ~post_id previous
   in
   let thread_selected_comment =
     if not same_thread then None
@@ -609,7 +606,7 @@ let apply_board ~observed_at feed t =
     (* Keep an open thread visible if the new feed folds it behind a later
        post. A mere list selection still follows the lead of its chain. *)
     let next =
-      match prev_ids, t.active_thread_target with
+      match prev_ids, Knowledge_state.active_thread_id t with
       | id :: _, Some active when String.equal id active ->
           let hidden_in (group : succession_group) =
             if String.equal group.lead.id id then None
@@ -647,6 +644,8 @@ let apply_board ~observed_at feed t =
     in
     let next = { next with Knowledge_state.selected_index; scroll_offset } in
     match jump with
+    | Some id when Option.is_some (index_of_post_id id display) ->
+        { next with active_thread_target = Some (Knowledge_state.Listed_post id) }
     | Some _ -> next
     | None -> follow_highlight next
 
@@ -661,7 +660,7 @@ let apply_thread ~observed_at (((p : Wire_board.board_post), _) as thread) t =
   {
     t with
     Knowledge_state.active_thread = Observed.settle (Observed.answer ~observed_at thread) t.Knowledge_state.active_thread;
-    active_thread_target = Some p.Wire_board.id;
+    active_thread_target = Some (target_for t p.Wire_board.id);
     thread_selected_comment = None;
     armed_vote = None;
   }
@@ -672,10 +671,9 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
     &&
     match t.Knowledge_state.active_thread with
     | Observed.Value { data = tp, _; _ } -> String.equal tp.id post_id
-    | Observed.Failed { retryable = false; _ } ->
-        Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
+    | Observed.Failed { retryable = false; _ }
     | Observed.Loading _ ->
-        Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
+        Knowledge_state.targets_post ~post_id t
     | Observed.Absent
     | Observed.Unreported
     | Observed.Failed { retryable = true; _ } ->
@@ -683,15 +681,13 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
   in
   if keep_existing then t
   else
-    let same_thread =
-      Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id)
-    in
+    let same_thread = Knowledge_state.targets_post ~post_id t in
     {
       t with
       (* Another thread's answer, a failure worth retrying, or a forced
          re-read: the thread starts from no answer, as before. *)
       Knowledge_state.active_thread = Observed.reserve read Observed.unreported;
-      active_thread_target = Some post_id;
+      active_thread_target = Some (target_for t post_id);
       thread_selected_comment =
         (if same_thread then thread_comment_id ~post_id t else None);
       thread_comment_scroll = (if same_thread then t.Knowledge_state.thread_comment_scroll else 0);
@@ -699,7 +695,7 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
     }
 
 let reserve_thread ~post_id ~read t =
-  if Option.equal String.equal t.Knowledge_state.active_thread_target (Some post_id) then
+  if Knowledge_state.targets_post ~post_id t then
     { t with Knowledge_state.active_thread = Observed.reserve read t.Knowledge_state.active_thread }
   else if Option.equal String.equal (board_detail_post_id t) (Some post_id) then
     (* The planner's first read of the post on the screen. *)
@@ -709,10 +705,10 @@ let reserve_thread ~post_id ~read t =
 (* The slot holds the read of the thread it targets. A failure for another
    thread starts from no answer. *)
 let mark_thread_failed ?target ~at ~reason ~retryable t =
+  let same = Option.equal String.equal (Knowledge_state.active_thread_id t) target in
   let active_thread =
     Knowledge_state.settle_failed ~reason ~retryable ~at
-      (if Option.equal String.equal t.Knowledge_state.active_thread_target target then t.Knowledge_state.active_thread
-       else Observed.unreported)
+      (if same then t.Knowledge_state.active_thread else Observed.unreported)
   in
   (* The thread is read again after a retryable failure, including one a
      notice made retryable, so the comment cursor stays for that answer. *)
@@ -723,14 +719,14 @@ let mark_thread_failed ?target ~at ~reason ~retryable t =
   in
   let thread_selected_comment =
     match target with
-    | Some post_id when read_again && Option.equal String.equal t.Knowledge_state.active_thread_target target ->
+    | Some post_id when read_again && same ->
         thread_comment_id ~post_id t
     | Some _ | None -> None
   in
   {
     t with
     active_thread;
-    Knowledge_state.active_thread_target = target;
+    Knowledge_state.active_thread_target = Option.map (target_for t) target;
     thread_selected_comment;
     Knowledge_state.thread_comment_scroll =
       (if Option.is_some thread_selected_comment then t.Knowledge_state.thread_comment_scroll else 0);
@@ -774,18 +770,21 @@ let select_post_by_id ~read ~post_id t =
         | None -> base0)
     | None -> base0
   in
-  let selected_index =
+  let selected_index, target =
     match index_of_post_id post_id (board_display_posts base1) with
-    | Some idx -> idx
-    | None -> base1.Knowledge_state.selected_index
+    | Some idx -> idx, Knowledge_state.Listed_post post_id
+    | None -> base1.Knowledge_state.selected_index, Knowledge_state.Unlisted_jump post_id
   in
   let header_row, vis_row = board_row base1 ~selected_index in
   let scroll_offset =
     Store_scroll.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
   in
-  { base1 with Knowledge_state.selected_index; scroll_offset }
-  |> reset_thread_view
-  |> mark_thread_loading ~post_id ~read
+  let next =
+    { base1 with Knowledge_state.selected_index; scroll_offset }
+    |> reset_thread_view
+    |> mark_thread_loading ~post_id ~read
+  in
+  { next with active_thread_target = Some target }
 
 let hottest_signal_threads t =
   match Observed.to_option t.Knowledge_state.board with

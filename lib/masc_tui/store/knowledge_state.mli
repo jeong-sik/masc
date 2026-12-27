@@ -195,6 +195,9 @@ type threaded_comment = {
 }
 
 type thread_view = Thread_post | Thread_comments
+type thread_target = Listed_post of string | Unlisted_jump of string
+(** Only explicit navigation to a post outside the feed can override the row.
+    Filtering a listed post out never changes the origin of its read. *)
 
 type memory_subview =
   | Mem_diff_flow
@@ -234,7 +237,7 @@ type t = {
   expanded_succession_chains : String_set.t;
   active_thread :
     (Wire_board.board_post * Wire_board.board_comment list) Observed.t;
-  active_thread_target : string option;
+  active_thread_target : thread_target option;
   thread_view : thread_view;
   thread_selected_comment : string option;
   thread_comment_scroll : int;
@@ -323,6 +326,9 @@ type t = {
 }
 
 val empty : t
+
+val active_thread_id : t -> string option
+val targets_post : post_id:string -> t -> bool
 
 val memory_diff_window_query : memory_diff_window -> string option
 val equal_memory_diff_window : memory_diff_window -> memory_diff_window -> bool

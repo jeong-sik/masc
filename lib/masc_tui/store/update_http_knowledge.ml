@@ -39,8 +39,7 @@ let board_feed ~now ~filter
                     String.equal tp.id post_id
                 | Observed.Failed { retryable = false; _ }
                 | Observed.Loading { invalidated = false; _ } ->
-                    Option.equal String.equal
-                      next0.knowledge.active_thread_target (Some post_id)
+                    Knowledge_state.targets_post ~post_id next0.knowledge
                 (* A notice came during the first read, so its answer may be
                    the older one. *)
                 | Observed.Loading { invalidated = true; _ }
@@ -79,7 +78,7 @@ let board_thread ~now
   let expected =
     if Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board then
       Knowledge_board_store.board_detail_post_id m.knowledge
-    else m.knowledge.active_thread_target
+    else Knowledge_state.active_thread_id m.knowledge
   in
   if not (Option.equal String.equal expected (Some post_id)) then (m, []) else
   let result =

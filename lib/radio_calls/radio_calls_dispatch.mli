@@ -13,8 +13,10 @@ type station = {
 (** [connected] means the host has received its tools. [generation]
     advances when it reconnects. [early] permits private panel questions.
     [check] makes the final assignment check and holds or retires an
-    obsolete request. [urgent] is its read-only counterpart for a live
-    call that might need a line used by a preparation. *)
+    obsolete request. Before returning [Keep_waiting], postpone it or
+    end it so other calls can use its line. [urgent] is its read-only
+    counterpart for a live call that might need a line used by a
+    preparation. *)
 
 val create : unit -> t
 

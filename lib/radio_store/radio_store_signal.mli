@@ -32,6 +32,8 @@ val kind_of_string : string -> Laws.kind option
 val superseded : string
 val primary_returned : string
 val out_of_attempts : string
+val preparation_unconfirmed : string
+val preparation_expired : string
 
 (** {1 Its name and what it says} *)
 

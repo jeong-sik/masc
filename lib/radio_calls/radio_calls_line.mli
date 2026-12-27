@@ -20,7 +20,8 @@ type ended =
 type check =
   Radio_store.Database.writing -> Radio_store.Signal.kept -> at:float -> (Radio_calls_laws.instruction, string) result
 (** Recheck the actual assignment under the same write lock as the
-    reservation. No network or other irreversible work in the check. *)
+    reservation. Postpone or retire the signal before returning
+    [Keep_waiting]. No network or other irreversible work in the check. *)
 
 val deliver :
   _ Eio.Time.clock -> Radio_store.Database.t -> t -> now:(unit -> float) -> connections:(unit -> int) ->
@@ -34,4 +35,6 @@ val deliver :
     attempt remains in the queue. An explicit single delivery without
     [check] is an immediate attempt. Only after committing the reservation
     does this contact MASC. Cancellation can leave the receipt unknown.
+    A preempted or expired preparation will not retry. A receipt already
+    obtained is recorded even if cancellation wins the database lock.
     Runs in {!Masc_http_client.with_scoped_pool}. *)

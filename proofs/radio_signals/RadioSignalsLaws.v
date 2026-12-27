@@ -50,7 +50,8 @@ Inductive stop :=
 | Superseded
 | Primary_returned
 | Out_of_attempts
-| Closed.
+| Closed
+| In_flight.  (* interrupted preparation, receipt unknown, no retry *)
 
 Inductive state :=
 | Waiting
@@ -143,12 +144,12 @@ Definition restorable (again : bool) (c : call) (why : stop) : bool :=
   | Break_due | Break_reminder =>
       match why with
       | Primary_returned => true
-      | Superseded | Out_of_attempts | Closed => false
+      | Superseded | Out_of_attempts | Closed | In_flight => false
       end
   | _ =>
       match why with
       | Superseded => again
-      | Primary_returned | Out_of_attempts | Closed => false
+      | Primary_returned | Out_of_attempts | Closed | In_flight => false
       end
   end.
 
@@ -182,11 +183,16 @@ Definition story_cue (c : call) : bool :=
   | _ => false
   end.
 
-Definition added (c : call) : signal :=
+Definition preparation (c : call) : bool :=
+  match cl_kind c with Shift_prepare => true | _ => false end.
+
+(** Only a sender which can interrupt preparations reserves them.
+    Older callers and persisted rows make no promise about past sends. *)
+Definition added (interruptible : bool) (c : call) : signal :=
   {| sg_call := c; sg_state := Waiting; sg_attempts := 0;
      sg_live_from :=
        if private_ask c && negb (cl_early c) then Some 0 else None;
-     sg_unsent := private_ask c || story_cue c |}.
+     sg_unsent := private_ask c || story_cue c || (interruptible && preparation c) |}.
 
 (** Whether it goes over a presenter's return line, if there is one. *)
 Definition on_the_return (c : call) : bool :=
@@ -288,6 +294,7 @@ Definition settles (definitive : bool) (s : signal) : bool :=
              end
          | _ => false
          end
+  | Stopped In_flight => definitive && preparation (sg_call s)
   | Stopped Out_of_attempts | Stopped Closed => false
   end.
 
@@ -488,7 +495,8 @@ Definition watched (holds : bool) (s : signal) : watch :=
   then
     match sg_state s with
     | Waiting => Unconfirmed
-    | Stopped why => if paused s why then Paused else Forgotten
+    | Stopped why => if paused s why then Paused
+                     else if settles true s then Unconfirmed else Forgotten
     | Delivered => Forgotten
     end
   else Forgotten.
@@ -498,9 +506,68 @@ Theorem an_unconfirmed_signal_takes_its_receipt :
 Proof.
   intros holds s H. unfold watched in H.
   destruct (stands holds (cl_kind (sg_call s))); [| discriminate H].
-  unfold settles. destruct (sg_state s) as [| why |];
-    [reflexivity | | discriminate H].
-  destruct (paused s why); discriminate H.
+  destruct (sg_state s) as [| why |] eqn:S;
+    [unfold settles; rewrite S; reflexivity | | discriminate H].
+  destruct (paused s why); [discriminate H|].
+  destruct (settles true s); [reflexivity|discriminate H].
+Qed.
+
+(** The sender may be cancelled while a live request needs its
+    return line. The durable flag is cleared before the network call.
+    A previous attempt may also have reached the recipient. Never
+    classify either case from the absence of an answer. *)
+Inductive interruption_of_preparation := No_interruption | Never_sent | Await_receipt.
+
+Definition interrupt (attempt : nat) (s : signal) : interruption_of_preparation :=
+  if waits s && preparation (sg_call s) && (sg_attempts s =? attempt)
+  then if sg_unsent s then Never_sent else Await_receipt
+  else No_interruption.
+
+Theorem an_unclaimed_preparation_can_be_cancelled :
+  forall c, preparation c = true -> interrupt 0 (added true c) = Never_sent.
+Proof.
+  intros c P. unfold interrupt, waits, added. cbn [sg_call sg_attempts sg_unsent sg_state].
+  rewrite P. destruct (private_ask c), (story_cue c); reflexivity.
+Qed.
+
+Theorem only_the_same_preparation_can_be_interrupted :
+  forall attempt s,
+    interrupt attempt s <> No_interruption ->
+    waits s = true /\ preparation (sg_call s) = true /\ sg_attempts s = attempt.
+Proof.
+  intros attempt s. unfold interrupt.
+  destruct (waits s && preparation (sg_call s) && (sg_attempts s =? attempt)) eqn:E.
+  - apply andb_true_iff in E as [E A]. apply Nat.eqb_eq in A.
+    apply andb_true_iff in E. intuition.
+  - intros H. contradiction.
+Qed.
+
+Theorem cancellation_cannot_prove_non_delivery :
+  forall attempt s, interrupt attempt s = Never_sent -> sg_unsent s = true.
+Proof.
+  intros attempt s. unfold interrupt.
+  destruct (waits s && preparation (sg_call s) && (sg_attempts s =? attempt));
+    [destruct (sg_unsent s)|]; intros H; try discriminate; reflexivity.
+Qed.
+
+Theorem a_reserved_preparation_waits_for_its_receipt :
+  forall s, waits s = true -> preparation (sg_call s) = true ->
+    sg_unsent s = false -> interrupt (sg_attempts s) s = Await_receipt.
+Proof.
+  intros s W K U. unfold interrupt. rewrite W, K, U, Nat.eqb_refl. reflexivity.
+Qed.
+
+Theorem an_interrupted_preparation_can_only_settle :
+  forall again s, sg_state s = Stopped In_flight -> preparation (sg_call s) = true ->
+    requested again (Some s) = Leaves /\ needed (Some s) = false /\
+    settles false s = false /\ settles true s = true /\
+    watched true s = Unconfirmed.
+Proof.
+  intros again s S K. unfold preparation in K.
+  assert (P : cl_kind (sg_call s) = Shift_prepare).
+  { destruct (cl_kind (sg_call s)); try discriminate K. reflexivity. }
+  unfold requested, needed, restorable, watched, paused, settles, preparation.
+  rewrite S, P. repeat split.
 Qed.
 
 (** ---- For good ---- *)

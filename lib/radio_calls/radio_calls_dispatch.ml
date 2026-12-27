@@ -54,12 +54,13 @@ let check station db item ~at =
 (* One person can be both the next presenter and the current guest.
    Give a live, still valid request the line. Never cancel a preparation
    just because a stale or unroutable request is waiting behind it. *)
-let preempt db station ~now flight =
+let preempt db station ~now ~active flight =
   Database.transaction db (fun writer ->
     let read = Database.reading writer and at = now () in
-    let* active = Signal.find read flight.item.id in
-    match active with
-    | Some current when Kinds.waits current.signal &&
+    let* found = Signal.find read flight.item.id in
+    match found with
+    | Some current when active () && Kinds.waits current.signal &&
+        current.signal.sg_attempts = flight.item.signal.sg_attempts &&
         current.signal.sg_call.cl_kind = Shift_prepare &&
         String.equal (Signal.line current) (Signal.line flight.item) ->
       let* urgent = Signals.urgent read ~line:(Signal.line current) ~now:at in
@@ -68,24 +69,28 @@ let preempt db station ~now flight =
         | (call : Signal.kept) :: rest ->
           let* due = Signals.eligible read call.id ~early:(station.early ()) ~now:at in
           let* ready = if due then station.urgent read call ~at else Ok false in
-          if ready then
-            let+ () = Signals.failed writer current.id (Signals.Refused "preparation_preempted") ~at in
-            true
+          if not (active ()) then Ok false
+          else if ready then Signals.interrupt writer flight.item Preempted
           else first rest in
       first urgent
     | Some _ | None -> Ok false)
 
-let yield_to_calls db station ~now ongoing =
+let yield_to_calls db station ~now busy =
   let rec next = function
     | [] -> Ok ()
-    | (_, flight) :: rest ->
+    | (line, flight) :: rest ->
+      (* The snapshot can outlive a sender which was committing its
+         failure when we asked for the lock. Check the actual flight. *)
+      let active () = match Hashtbl.find_opt busy line with
+        | Some running -> running == flight && not (Eio.Promise.is_resolved flight.stop)
+        | None -> false in
       let preparing = flight.item.signal.sg_call.cl_kind = Shift_prepare in
       let* stop =
-        if not preparing || Eio.Promise.is_resolved flight.stop then Ok false
-        else preempt db station ~now flight in
+        if not preparing || not (active ()) then Ok false
+        else preempt db station ~now ~active flight in
       if stop then Eio.Promise.resolve flight.cancel ();
       next rest in
-  next ongoing
+  next (Hashtbl.to_seq busy |> List.of_seq)
 
 let send t ~sw ~clock ~now db line station busy ~warn item =
   let destination = Signal.line item in
@@ -110,7 +115,7 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
       wake t)
 
 let pump t ~sw ~clock ~now db line station busy ~warn =
-  let* () = yield_to_calls db station ~now (Hashtbl.to_seq busy |> List.of_seq) in
+  let* () = yield_to_calls db station ~now busy in
   let occupied = Hashtbl.to_seq_keys busy |> List.of_seq in
   let free = capacity - List.length occupied in
   if free <= 0 || not (station.connected ()) then Ok ()

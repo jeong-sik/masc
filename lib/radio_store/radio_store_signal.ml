@@ -55,11 +55,16 @@ let reasons =
 let superseded = "superseded"
 let primary_returned = "primary_returned"
 let out_of_attempts = "max_attempts"
+let preparation_unconfirmed = "preparation_unconfirmed"
 
-let stop_of_string text =
+let preparation_expired = "preparation_expired"
+
+let stop_of_string ~unsent text =
   if String.equal text superseded then Laws.Superseded
   else if String.equal text primary_returned then Laws.Primary_returned
   else if String.equal text out_of_attempts then Laws.Out_of_attempts
+  else if String.equal text preparation_unconfirmed ||
+          (String.equal text preparation_expired && not unsent) then Laws.In_flight
   else Laws.Closed
 
 let cue = "cue"
@@ -155,7 +160,7 @@ let read row =
   let* sg_unsent = Column.flag_at row 12 in
   let sg_state = match delivered_at, stopped with
     | Some _, _ -> Laws.Delivered
-    | None, Some reason -> Laws.Stopped (stop_of_string reason)
+    | None, Some reason -> Laws.Stopped (stop_of_string ~unsent:sg_unsent reason)
     | None, None -> Laws.Waiting in
   Ok { id; binding; back; payload; created_at; next_attempt_at; delivered_at; receipt; stopped;
        signal = { sg_call = call ~binding kind payload; sg_state; sg_attempts; sg_live_from; sg_unsent } }

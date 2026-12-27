@@ -22,10 +22,11 @@ val post :
 val needed : Radio_store_database.t -> string -> (bool, string) result
 
 val prepare_shift :
-  Radio_store_database.writing -> channel:string -> start:int -> until:int -> host:string -> payload ->
+  ?interruptible:bool -> Radio_store_database.writing -> channel:string -> start:int -> until:int -> host:string -> payload ->
   returns:(string -> string option) -> at:float -> (posted option, string) result
 (** Tells a presenter of the coming shift, unless that was done or is on its
-    way. *)
+    way. [interruptible] reserves a new preparation for a sender
+    that can yield the line. A restored one keeps its prior evidence. *)
 
 val once_for_host :
   Radio_store_database.writing -> binding:string -> host:string -> Laws.kind -> (unit -> (payload, string) result) ->
@@ -74,6 +75,14 @@ type failure =
           asked twice. *)
 
 val failed : Radio_store_database.writing -> string -> failure -> at:float -> (unit, string) result
+
+type interruption = Preempted | Expired
+
+val interrupt : Radio_store_database.writing -> kept -> interruption -> (bool, string) result
+(** Stop only the same pending preparation and prevent retry. A
+    reservation may already have reached MASC. In that case keep
+    accepting a definitive result. A preemption costs no attempt.
+    [false] when the attempt changed or no longer waits. *)
 
 val hold :
   Radio_store_database.writing -> string -> expired:bool -> outputs:string list ->

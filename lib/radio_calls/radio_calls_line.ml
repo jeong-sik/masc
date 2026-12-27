@@ -64,7 +64,6 @@ let post clock t (kept : Signal.kept) letter =
 (* -- What becomes of the signal. -- *)
 
 let refused = "rejected_or_unconfigured"
-let expired = "preparation_expired"
 
 (* When it is of no use any more. *)
 let useless_from (kept : Signal.kept) =
@@ -74,9 +73,9 @@ let useless_from (kept : Signal.kept) =
     | Some (`Int start) -> Some (Float.of_int start)
     | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None
 
-let give_up db (kept : Signal.kept) ~at =
-  let* () = Signals.failed db kept.id (Signals.Refused expired) ~at in
-  Ok Too_late
+let give_up db (kept : Signal.kept) =
+  let+ interrupted = Signals.interrupt db kept Expired in
+  if interrupted then Too_late else Not_now
 
 type check =
   Database.writing -> Signal.kept -> at:float -> (Laws.instruction, string) result
@@ -124,7 +123,7 @@ let start db t (seen : Signal.kept) ~check ~now =
     match known with
     | Some kept when unchanged seen kept && (on_air || not (Kinds.live_only kept.signal.sg_call.cl_kind)) ->
       (match useless_from kept with
-       | Some instant when instant <= at -> Result.map (fun ended -> Ends ended) (give_up db kept ~at)
+       | Some instant when instant <= at -> Result.map (fun ended -> Ends ended) (give_up db kept)
        | Some _ | None ->
          match check with
          | None -> reserve db t kept
@@ -160,9 +159,13 @@ let deliver clock db t ~now ~connections ?check (kept : Signal.kept) =
   | Goes (kept, letter, until) ->
     let before = connections () in
     match within clock ~until ~now:(now ()) (fun () -> post clock t kept letter) with
-    | None -> Database.transaction db (fun db -> give_up db kept ~at:(now ()))
+    | None -> Database.transaction db (fun db -> give_up db kept)
     | Some (answer, trouble) ->
       let outcome = Laws.learned answer in
       let reconnected = connections () <> before in
-      let* counts = record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome in
+      (* Preemption can win the lock after the HTTP response arrives.
+         Cancellation may interrupt the request, but must not discard
+         the outcome while its transaction waits behind the sender. *)
+      let* counts = Eio.Cancel.protect (fun () ->
+        record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome) in
       Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) })

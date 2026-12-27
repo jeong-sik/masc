@@ -17,9 +17,12 @@ function smallest({ nodes }: Remembered, x: number, y: number) {
   return there.reduce<Placed | undefined>((least, n) => (least && least.w * least.h < n.w * n.h ? least : n), undefined)
 }
 
+/** Where nothing lies. */
+export const GROUND: Answers['place'] = { say: 'the empty ground' }
+
 export function placeAt(facts: Remembered, x: number, y: number): Answers['place'] {
   const on = smallest(facts, x, y)
-  if (!on) return { say: 'the empty ground' }
+  if (!on) return facts.frame.page === undefined ? GROUND : { say: `${GROUND.say} of ${facts.frame.page}` }
   const words = label(on)
   return { mark: on.mark, say: words ? `${on.tag} "${words}"` : on.tag }
 }

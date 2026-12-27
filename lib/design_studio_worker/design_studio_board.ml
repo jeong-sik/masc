@@ -79,8 +79,7 @@ let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
   `Assoc [ "text", `String bound.promise; "verdict", `String verdict; "say", `String say ]
 
 (* Those that every design keeps are counted among the faults. *)
-let own_promises drawn =
-  List.filter (fun (judged : Judge.judged) -> Option.is_none judged.bound.house) (Judge.promises drawn)
+let own_promises drawn = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn)
 
 let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
   let state, why, drawn = match Drawings.state kit.drawings { draft; brief = design.brief } with

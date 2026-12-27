@@ -1,7 +1,6 @@
 module Address = Design_studio_address
 module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
-module Lift = Design_studio_lift
 module Protocol = Design_studio_protocol
 
 type at_draft = { design : string; which : Address.which }
@@ -33,7 +32,7 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline
 type piece = Text of what | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : string option; scale : int; how : Protocol.how }
@@ -44,19 +43,6 @@ type show =
 
 type release = { draft : at_draft; note : string }
 
-type given = Written_here of string | In_file of string
-
-type import = {
-  design : string;
-  source : Lift.source;
-  given : given;
-  brief : string option;
-  frames : string list option;
-  lang : string option;
-  note : string;
-  see : string list option;
-}
-
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
@@ -64,8 +50,6 @@ type asked =
   | Look of look
   | Show of show
   | Release of release
-  | Import of import * (string * Yojson.Safe.t) list
-  | Colours of { design : string; file : string }
 
 (* -- Calls that an answer names. -- *)
 
@@ -75,7 +59,6 @@ let read_name = "design_read"
 let look_name = "design_look"
 let show_name = "design_show"
 let release_name = "design_release"
-let import_name = "design_import"
 
 let what_text = function
   | Brief -> "brief"
@@ -87,7 +70,6 @@ let what_text = function
   | Parts -> "parts"
   | Report -> "report"
   | Outline -> "outline"
-  | Losses -> "losses"
 
 let optional key value to_json = Option.to_list (Option.map (fun value -> key, to_json value) value)
 let read_from from = optional "from" from (fun from -> `Int from)

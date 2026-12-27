@@ -11,7 +11,7 @@ let of_a_line ({ key; sort; needs = _; text = { written; wrong = _ } } : Foundat
   | Foundation.Promise (_ : Foundation.facet option) -> piece Laws.A_promise written written
   | Top | Under (_ : Foundation.facet) -> piece Laws.A_name key written
 
-let of_a_draft ({ lang; foundation; sheet; parts; pictures; fonts } : Words.t) ~frames ~round =
+let of_a_draft ({ lang; foundation; sheet; parts; pictures; fonts } : Words.t) ~pages ~frames ~round =
   let of_the_page = piece Laws.A_page in
   let decided = match foundation with
     | None -> []
@@ -20,6 +20,8 @@ let of_a_draft ({ lang; foundation; sheet; parts; pictures; fonts } : Words.t) ~
       :: List.map of_a_line lines in
   decided
   @ List.map (fun ({ part; markup } : Words.part) -> piece Laws.A_part ("the part " ^ part) markup) parts
+  (* What stands in a file is told with the text that all of them come from. *)
+  @ List.map (fun file -> piece Laws.A_part ("the file " ^ file) "") pages
   @ List.map (fun ({ called; media; bytes } : Words.picture) ->
       of_the_page ("the picture " ^ called) (media ^ " " ^ bytes)) pictures
   @ List.map (fun ({ family; media; bytes; weight; italic } : Words.font) ->

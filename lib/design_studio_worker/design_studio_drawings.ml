@@ -75,8 +75,9 @@ let of_row row =
   Result.iter_error (fun why -> prerr_endline ("Design Studio draws anew what it cannot read: " ^ why)) made;
   Ok (Result.to_option made)
 
-let files ({ drawn = { page; shown; _ }; _ } : made) =
-  page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
+let files ({ drawn = { pages; shown; _ }; _ } : made) =
+  List.map (fun ({ html; _ } : Protocol.page) -> html) pages
+  @ List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
       [ picture; glance; outline; facts ]) shown
 
 (* A list asks this of twenty drawings, and the facts of a long page alone can

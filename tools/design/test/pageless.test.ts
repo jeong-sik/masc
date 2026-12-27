@@ -43,6 +43,6 @@ test('a draft without a page shows what is decided, and a line more is in the ne
   const page = await draw({ ...next, sheet: await kept.put('<main><h1>Slow bread</h1></main>') })
   assert.deepEqual((await told({ ask: 'differ', before: [after.shown.facts], after: [page.shown.facts] })).changes.map(c => c.key), ['<page>'])
 
-  const { files } = await told({ ask: 'carry', draft: next, page: after.made.page, pictures: [{ frame: '390', picture: after.shown.picture }], name: 'slow-bread', version: '1.0.0', story: [] })
+  const { files } = await told({ ask: 'carry', draft: next, pages: after.made.pages, pictures: [{ frame: '390', picture: after.shown.picture }], name: 'slow-bread', version: '1.0.0', story: [] })
   assert.deepEqual(files.map(f => f.name).filter(name => name.endsWith('.html')), ['slow-bread/specimen.html'])
 })

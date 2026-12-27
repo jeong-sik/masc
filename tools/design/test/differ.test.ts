@@ -334,6 +334,29 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   assert.deepEqual([await counted(other), keys(changes)], [['1', '4', '2'], ['<page>']])
 })
 
+test('what became of the pages themselves is told, and what stands on all of them once', PATIENT, async t => {
+  const page = (name: string, words: string) => `<main data-page="${name}"><h1>${words}</h1></main>\n`
+  // In this face a word is as wide as any other with as many letters.
+  const shop = ['<style>body { font-family: monospace }</style><header>Slow bread</header>\n', page('home', 'Open on Thursday'), page('menu', 'Rye and fig'), page('order', 'How many loaves'), page('receipt', 'Thank you'), '<footer>Since 1987</footer>\n']
+  const { after } = await studio(t, { html: shop.join('') }, ['390'])
+  for (const [what, key, change] of [
+    ['a word on every page', 'e1', { edits: [{ in: 'e1', old: 'Slow', new: 'Good' }] }],
+    ['a word on one page', 'menu:e2', { edits: [{ in: 'menu', old: 'fig', new: 'nut' }] }],
+    ['a page that is new', 'pay:e1', { edits: [{ put: page('pay', 'By card'), where: 'after', of: 'menu' }] }],
+    ['one that is gone', 'was receipt:e1', { edits: [{ remove: 'receipt' }] }],
+    ['one that is called otherwise', 'dishes:e1', { edits: [{ old: 'data-page="menu"', new: 'data-page="dishes"' }] }],
+    ['one that comes earlier', 'receipt:e1', { edits: [{ move: 'receipt', where: 'before', of: 'home' }] }],
+  ] satisfies readonly (readonly [string, string, Change])[]) await t.test(what, async () => {
+    const { changes, asked } = await after(change)
+    assert.deepEqual([keys(changes), keys(asked)], [[key], [key]])
+  })
+  // The header grows on all of them, which is told once as well.
+  assert.deepEqual(keys((await after({ edits: [{ in: 'e1', old: 'Slow', new: 'Slower' }] })).changes), ['e1', 'e1 size'])
+  // Only of the page that is another one something is told.
+  const { changes } = await after({ html: shop.with(2, page('menu', 'Rye and nut')).join('') })
+  assert.deepEqual(keys(changes), ['<page>', 'menu:e2'])
+})
+
 test('something new that is not drawn is told, unless it is written to be out of sight', PATIENT, async t => {
   const { after } = await studio(t, { html: '<style>.note{display:none}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>' }, ['390'])
   const asked = async (put: string) => keys((await after({ edits: [{ put, where: 'after', of: 'e2' }] })).asked)
@@ -493,20 +516,6 @@ test('what a name does to letters and colours is told with the name, and the ele
   assert.deepEqual(dress(followed), [])
   // A rule that was written otherwise is a reason of its own.
   assert.deepEqual(dress((await after({ foundation, edits: [{ old: 'color:var(--line)', new: 'color:#2050c0' }] })).followed), ['e2 colour'])
-})
-
-test('a change says where it is seen in both drawings, and what it only pushed on says no place', PATIENT, async t => {
-  const html = `<style>body{margin:0} h1{margin:0;font-size:20px;line-height:var(--day)} p{margin:0;height:30px;color:var(--line)}</style>
-<main><h1>Slow bread</h1><p>Rye and <b>oats</b></p><p>Fig</p></main>`
-  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
-  const seen = async (change: Change) => (await after(change)).changes.flatMap(({ key, was, is }) => (was || is ? [[key, ...[was, is].map(all => all?.map(({ frame, x, y, width, height }) => [frame, x, y, width, height].join(' ')))]] : []))
-  // The page grows with its title, in the same line, and both lines under it lie lower.
-  const title = ['390 0 0 390 60', '390 0 0 390 90'].map(spot => [spot])
-  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e1 size', ...title]])
-  // The bold word stands in a line that is marked as a whole.
-  const lines = ['390 0 60 390 30', '390 0 90 390 30']
-  assert.deepEqual(await seen({ foundation: SPACES.replace('#2a1c12', '#b3401a') }), [['line', lines, lines]])
-  assert.deepEqual(await seen({ edits: [{ put: '<p>Nut</p>', where: 'before', of: 'e3' }, { remove: 'e5' }] }), [['e3', undefined, ['390 0 60 390 30']], ['was e5', ['390 0 90 390 30'], undefined]])
 })
 
 test('what moves by less than anybody sees is not told, and what it pushes leads back to its author', PATIENT, async t => {

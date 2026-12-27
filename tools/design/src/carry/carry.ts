@@ -6,11 +6,14 @@ import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
+import { few } from '../few.ts'
+import { flowOf } from '../leads.ts'
+import { fileOf, NAME, pageIn } from '../page-name.ts'
 import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
-import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/part.ts'
+import { asksIn, componentsOf, lossesOf, PAGES_CSS, scopeRootOf, stylesOf } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
@@ -35,13 +38,14 @@ export interface Release {
   readonly sheet: string | undefined
   readonly parts: readonly Part[]
   readonly assets: ReadonlyMap<string, Asset>
-  /** As the engine drew it, with everything inside: the page, or the specimen of the foundation where there is none. */
-  readonly page: string
+  /** As the engine drew them, with everything inside: the page, which has no name, or each of those that the sheet names. The specimen of the foundation where there is none. */
+  readonly pages: readonly { readonly name: string | undefined; readonly html: string }[]
   readonly drawings: readonly { readonly frame: string; readonly picture: Buffer }[]
 }
 
 /** What a release can be called, and its version. Both name files. */
-export const NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/, VERSION = /^\d+\.\d+\.\d+$/
+export { NAME }
+export const VERSION = /^\d+\.\d+\.\d+$/
 
 const ENDINGS: Readonly<Record<string, readonly string[]>> = { 'image/jpeg': ['jpg', 'jpeg'], 'image/svg+xml': ['svg'] }
 const LONGEST_NAME = 60
@@ -60,7 +64,8 @@ function picturesOf(pictures: readonly Asset[]): ReadonlyMap<string, string> {
 
 /** Every file of a release stands in a folder of its name. A newer version takes the place of that folder, and what a site says of the files stays right. */
 export async function carry(release: Release, fonts: WholeFonts): Promise<{ readonly files: readonly Parcel[]; readonly lost: readonly Loss[] }> {
-  const { name, version, foundation, sheet = '', parts, page, lang } = release, design = `${name} ${version}`, isPage = release.sheet !== undefined, drawn = isPage ? 'page.html' : 'specimen.html'
+  const { name, version, foundation, sheet = '', parts, pages, lang } = release, design = `${name} ${version}`, isPage = release.sheet !== undefined
+  const names = pages.flatMap(page => page.name ?? []), leavesAs = (page: string | undefined) => (isPage ? fileOf(page) : 'specimen.html')
   if (!NAME.test(name)) throw new Error(`"${name}" cannot name a release; write it like slow-bread`)
   if (!VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
   for (const part of parts) if (!NAME.test(part.name)) throw new Error(`"${part.name}" cannot name a part; write it like day-row`)
@@ -68,7 +73,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
 
   // Every picture is missed where there is none, those too whose name an attribute fills. A site can use a part that
   // the page has not, or give one less than the page does, so each stands by itself as well, with nothing given to it.
-  const without = (html: string) => compose({ html, lang, css: '', parts, assets: new Map() }), { parts: { used }, missing, misplaced } = without(sheet)
+  const without = (html: string, page?: string) => compose({ html, lang, css: '', parts, assets: new Map(), page: page === undefined ? undefined : { name: page, among: names } }), { parts: { used }, missing, misplaced } = without(sheet)
   const asked = new Set([...missing, ...without(parts.map(p => `<${p.name}></${p.name}>`).join('')).missing])
   for (const what of asked) if (!release.assets.has(what)) lost.push({ in: 'pictures/', what, outcome: 'dropped', say: 'The design has no picture of that name, so there is none where it is asked for.' })
   // A part goes out as it was written, also with what no drawing shows.
@@ -81,7 +86,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     lost.push(...left)
   }
 
-  const worn = await fontsOf(page, drawn, foundation?.values, fonts), styles: string[] = []
+  const worn = await fontsOf(pages.map(({ html }) => html), few(pages.map(page => leavesAs(page.name))), foundation?.values, fonts), styles: string[] = []
   for (const [file, data] of worn.files) files.set(file, data)
   if (foundation) {
     const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
@@ -94,36 +99,39 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     files.set('fonts.css', `${worn.rules.join('\n')}\n`)
   }
 
-  const { components, lost: undone } = componentsOf(parts, release.sheet), react = reactFiles(components, design, pictures)
+  const { components, lost: undone } = componentsOf(parts, release.sheet, names), react = reactFiles(components, design, pictures)
   // What is left out of them is told for their components.
   for (const part of parts) files.set(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
     const { name: part, css } = component
     if (component.element) files.set(`components/${part}.js`, elementFile(component, components, design, pictures))
     if (!css) continue
-    // Beside a part that is called page, the page has another name in React, and its styles go with it.
-    const said = withPictures(css, from('../pictures/')), root = scopeRootOf(component, components)
-    files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${said}\n`)
+    const file = stylesOf(component, react.called), said = withPictures(css, from(file === PAGES_CSS ? 'pictures/' : '../pictures/')), root = scopeRootOf(component, components)
+    files.set(file, `${said}\n`)
     if (root) files.set(`components/${part}.scoped.css`, scopedCss(said, root))
   }
   for (const { file, text } of react.files) files.set(`components/${file}`, text)
 
   const inUse = parts.flatMap(p => (used.includes(p.name) ? components.get(p.name) ?? [] : []))
+  // Each page is asked for where it leads, since a part on it can lead somewhere too.
+  const leads = names.flatMap(page => without(sheet, page).leads), asking = names.filter(page => leads.some(lead => lead.by === 'form' && 'page' in lead && (pageIn(lead.at) ?? page) === page))
+  if (asking.length) lost.push({ in: few(asking.map(leavesAs)), what: 'form', outcome: 'dropped', say: 'These files send nothing, so a form in them does not lead on. In a site it does, by the address that it has.' })
+
   const opens = sheetFile({
     sheet, lang, parts, components, address: from('pictures/'),
     styles: [...styles, ...inUse.flatMap(c => (c.css ? `components/${c.name}.css` : []))], scripts: inUse.flatMap(c => (c.element ? `components/${c.name}.js` : [])),
   })
-  files.set(drawn, page)
+  for (const page of pages) files.set(leavesAs(page.name), page.html)
   if (isPage) files.set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))
-  for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
+  for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: `No markup can say this, so a browser that reads ${names.length ? 'such a page' : 'page.html'} moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.` })
   lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
   files.set(VERIFY, verifyFile())
-  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), lost }))
+  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, flow: flowOf(names, leads), files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
   const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, lost }, null, 2)}\n`) }]

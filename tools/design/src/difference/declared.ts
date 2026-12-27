@@ -1,6 +1,7 @@
 // What was changed in the names of the foundation and in the rules of the
 // styles, told as findings.
 import type { Rule } from '../eyes/rules.ts'
+import type { Worn } from '../eyes/worn.ts'
 import type { Named } from '../remember.ts'
 import type { Causes, NameChange, RuleChange } from './causes.ts'
 import type { Finding, Kind } from './finding.ts'
@@ -78,12 +79,16 @@ export function worn(findings: readonly Finding[]): readonly Finding[] {
   })
 }
 
+const asOne = ({ of, when, selector, sets }: Rule) => JSON.stringify([of, when, selector, sets])
+/** The rules that match something, so that they are known on a page where they do not. */
+export const matching = ({ rules }: Pick<Worn, 'rules'>): string[] => rules.filter(({ idle }) => idle !== 'ever').map(asOne)
+
 const IDLE = 'that changes nothing in the picture'
-/** Why nobody sees anything of a rule. */
-function unseen({ on, idle }: Rule, isIdle: boolean): string {
-  if (!on) return 'it does not hold'
-  if (idle === 'now') return 'it waits for another state, such as hover'
-  if (idle === 'ever') return 'it matches nothing'
+/** Why nobody sees anything of a rule. One for all pages has not to match something on each. */
+function unseen(rule: Rule, isIdle: boolean, met: ReadonlySet<string>): string {
+  if (!rule.on) return 'it does not hold'
+  if (rule.idle === 'now') return 'it waits for another state, such as hover'
+  if (rule.idle === 'ever') return met.has(asOne(rule)) ? '' : 'it matches nothing'
   return isIdle ? IDLE : ''
 }
 
@@ -106,7 +111,7 @@ const BEGINS: Readonly<Record<RuleChange['kind'], string>> = { changed: 'the rul
  * pictures show it as it was. Where they do not, and nothing that is told hangs
  * on a rule either, nobody knows what came of it, and nothing is said of that.
  */
-export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, isAsBefore: (thing: Thing) => boolean): Finding[] {
+export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, met: ReadonlySet<string>, isAsBefore: (thing: Thing) => boolean): Finding[] {
   const isIdle = (change: RuleChange) => !typed && !shown.has(change.rule) && wearers(change).every(isAsBefore)
   const named = ({ when, selector }: Rule) => `${when ? `${when} ` : ''}${selector}`
   const told = (of: string, who: string, always: string, text: string): Finding => {
@@ -118,7 +123,7 @@ export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, is
   }
   const written = all.filter(c => c.kind !== 'moved'), moved = Map.groupBy(all.filter(c => c.kind === 'moved'), c => c.rule.of)
   return [
-    ...written.map(c => told(c.rule.of, `${BEGINS[c.kind]} ${named(c.rule)}`, declared(c), unseen(c.rule, isIdle(c)))),
+    ...written.map(c => told(c.rule.of, `${BEGINS[c.kind]} ${named(c.rule)}`, declared(c), unseen(c.rule, isIdle(c), met))),
     // Whoever writes the styles anew can put many of them elsewhere.
     ...[...moved].map(([of, some]) => {
       const one = some.length === 1, names = few(some.map(c => named(c.rule)), '')

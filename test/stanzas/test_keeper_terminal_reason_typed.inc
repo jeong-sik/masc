@@ -1,15 +1,4 @@
 (test
  (name test_keeper_terminal_reason_typed)
- (modules
-  test_keeper_terminal_reason_typed
-  test_keeper_terminal_reason_typed_codecs
-  test_keeper_terminal_reason_typed_decision_rows
-  test_keeper_terminal_reason_typed_disposition
-  test_keeper_terminal_reason_typed_effect_review
-  test_keeper_terminal_reason_typed_fixture
-  test_keeper_terminal_reason_typed_held_alternative
-  test_keeper_terminal_reason_typed_receipt_row
-  test_keeper_terminal_reason_typed_spelling
-  test_keeper_terminal_reason_typed_turn_success
-  test_keeper_terminal_reason_typed_usage_totals)
+ (modules test_keeper_terminal_reason_typed)
  (libraries masc_test_deps))

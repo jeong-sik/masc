@@ -113,7 +113,7 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | None, None -> Welcome.answer kit ~guide ~keeper ~from
   | None, Some (Text Answers) -> choices kit ~from
   | None, Some (Text Releases) -> Went_out.everywhere kit ~from
-  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
+  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline) as what)) ->
     wrong (Printf.sprintf "Say of which draft you want the %s, such as slow-bread/4." (Tools.what_text what))
   | Some (Address.Design name), None ->
     let* design, may_enter = Kit.known kit ~keeper name in
@@ -130,7 +130,7 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Design name), Some (Text Releases) ->
     let* design, (_ : bool) = Kit.known kit ~keeper name in
     Went_out.of_design kit design ~from
-  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
+  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline) as what)) ->
     wrong (Printf.sprintf "Say of which draft you want the %s. %s lists them." (Tools.what_text what) (Tools.to_read name))
   | Some (Draft (name, Version version)), None ->
     let* release = release kit ~keeper name version in
@@ -143,7 +143,7 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
     if from = 0 then Read_draft.whole kit ~keeper design draft else wrong name_the_text
   | Some (Draft (design, which)), Some (Text what) ->
     let* seen = Kit.seen kit ~keeper { design; which } in
-    Read_draft.text kit ~keeper seen what ~from
+    Read_draft.text kit seen what ~from
   | Some (Element (design, which, element)), None ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.element kit seen element ~from

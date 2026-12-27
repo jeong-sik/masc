@@ -36,7 +36,7 @@ let broken_by { verdict; _ } = match verdict with
   | Kept | Not_measured | Not_comparable -> []
 
 let faults (drawn : Protocol.drawn) =
-  let of_the_house = List.filter (fun { bound; _ } -> Option.is_some bound.house) (promises drawn) in
+  let of_the_house = List.filter (fun { bound; _ } -> bound.house) (promises drawn) in
   List.length (List.concat_map broken_by of_the_house) + List.length drawn.lacking
 
 (* -- Since the draft before. -- *)
@@ -64,7 +64,7 @@ let new_ones_first before by =
    itself, it is not kept: there is nothing to hold it against. *)
 let nothing_breaks { bound; verdict; _ } = match verdict with
   | Kept -> true
-  | Not_measured -> Option.is_some bound.house
+  | Not_measured -> bound.house
   | Broken (_ : Protocol.reading list) | Not_comparable -> false
 
 let since ~before ~after ~edited (difference : Protocol.difference) =
@@ -78,7 +78,7 @@ let since ~before ~after ~edited (difference : Protocol.difference) =
       | Some old -> Right ({ judged with verdict = Broken (new_ones_first old by) }, List.length old)) (broken after) in
   let mended = List.filter (fun judged ->
       nothing_breaks judged && List.mem_assoc judged.bound.promise before) (promises after) in
-  let line { Protocol.key; because; line; was = _; is = _ } = { Lines.key; sort = (); needs = because; text = line } in
+  let line { Protocol.key; because; line } = { Lines.key; sort = (); needs = because; text = line } in
   let told = Lines.told String.equal edited (List.map line difference.changed) in
   let words = List.map (fun (line : (string, unit, string) Lines.line) -> line.text) in
   { newly; still; mended; asked = words told.asked; followed = words told.followed; unasked = words told.unasked;

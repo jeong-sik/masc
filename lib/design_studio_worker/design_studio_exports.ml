@@ -39,7 +39,6 @@ let note = let+ note = may "note" (told "Why this draft, for whoever reads the l
 
 let in_columns = "A long page is cut into columns, to be read from left to right"
 let see words = may "see" (told (Printf.sprintf "%s. %s" words in_columns) (many text))
-let see_the_first = see "Frames to see. The first one unless you say; none with []"
 
 (* The call is known by everything else. *)
 let known_by fields =
@@ -70,10 +69,6 @@ let parts = checked (fun parts ->
     let read (name, (_ : string)) = Result.map ignore (Argument_shape.read Words.part_name (Address.quoted name) (`String name)) in
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
-let brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-let frames =
-  may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
-
 let draw = closed (
     that (function
         | { page = None; foundation = None; from = None; _ }, (_ : (string * Yojson.Safe.t) list) ->
@@ -83,7 +78,7 @@ let draw = closed (
           let+ design = need "design" of_a_design
           and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
                                         there is no page" text)
-          and+ brief = brief
+          and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
           and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
                                                 given_foundation)
           and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
@@ -91,12 +86,13 @@ let draw = closed (
                                             picture_files)
           and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf) of the shared folder, each under its \
                                           CSS family name" font_files)
-          and+ frames = frames
+          and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
+                                        (many ~least:1 text))
           and+ lang = may "lang" Words.lang
           and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures, fonts \
                                         and frames that you leave out are as in that one" from_one)
           and+ note = note
-          and+ see = see_the_first in
+          and+ see = see "Frames to see. The first one unless you say; none with []" in
           { design; page; brief; foundation; parts; pictures; fonts; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
@@ -132,7 +128,7 @@ let edit = closed (
 (* -- Reading and looking. -- *)
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins; Releases ])
 
 let read = closed (
     that (fun (subject, what, file, from) ->
@@ -146,7 +142,7 @@ let read = closed (
                                       element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
-                                     losses is what did not come along with an import. Whole, however long" what)
+                                     Whole, however long" what)
        and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)
        and+ from = may "from" (told "Where to go on, as the last answer says" count) in
        subject, what, file, from))
@@ -248,32 +244,6 @@ let release = closed (
     let+ draft = need "draft" (told "The one that goes out, such as slow-bread/4" at_draft) and+ note = note in
     Release { draft; note })
 
-(* -- Importing. -- *)
-
-(* A picture does not say what its colours are for, so it becomes no foundation. *)
-let made_as = one_of (("picture", None) :: List.map (fun (word, source) -> word, Some source) Lift.sources)
-
-let import = closed (
-    let+ asked, sent = known_by (
-        that (function
-            | (design, None, _), (None, Some file) -> Ok (fun _ -> Colours { design; file })
-            | (_, None, _), (Some _, _ | None, None) -> Error "Give a picture as a file"
-            | (_, Some source, made), (Some text, None) -> Ok (made source (Written_here text))
-            | (_, Some source, made), (None, Some file) -> Ok (made source (In_file file))
-            | (_, Some _, _), (Some _, Some _ | None, None) -> Error "Give text or file, one of them")
-          (let+ design = need "design" of_a_design
-           and+ source = need "from" (told "What it is. page: HTML with its styles in it, since no script runs and \
-                                            nothing is fetched. css: a style sheet with custom properties. tailwind: \
-                                            one with a @theme. tokens: design tokens as JSON. picture: a photograph \
-                                            or a poster, for its colours" made_as)
-           and+ text = may "text" (told "All of it, as it is written" text)
-           and+ file = may "file" (told "Or its path in the shared folder" text)
-           and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
-           and+ see = see_the_first in
-           let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
-           (design, source, made), (text, file))) in
-    asked sent)
-
 (* -- The list of tools. -- *)
 
 (* A Keeper that has not opened a tool yet sees the first line, up to 80 bytes. *)
@@ -281,7 +251,7 @@ let all = [
   { name = draw_name; keeps = true; takes = draw;
     says = "Keep a page as a new draft of a design, draw it, and read what is broken.\n\
             The answer shows a picture. Send a foundation without a page to see it in use. Call design_read without \
-            arguments first: it says how to write a page. A change to a screen that exists begins with design_import." };
+            arguments first: it says how to write a page." };
   { name = edit_name; keeps = true; takes = edit;
     says = "Change a draft of a design, and read what that did to the drawing.\n\
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
@@ -302,10 +272,4 @@ let all = [
     says = "Give a draft out as files for whoever builds with it, under a version.\n\
             The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \
             It never changes and is open to every Keeper. It says who chose the draft, or that nobody did. Every \
-            Keeper can give out a draft that a person chose; for any other it has to come into the design." };
-  { name = import_name; keeps = true; takes = import;
-    says = "Begin with a screen that exists, or with CSS, tokens, a theme or a DESIGN.md.\n\
-            Its colours, letters and sizes get names in a foundation, and any design can wear that. A page becomes a \
-            draft that looks the same and uses these names: change that one with design_edit. The answer says what did \
-            not come along. Of a picture it tells the colours that could be paper, ink and accent, for you to choose \
-            from, and makes no draft." } ]
+            Keeper can give out a draft that a person chose; for any other it has to come into the design." } ]

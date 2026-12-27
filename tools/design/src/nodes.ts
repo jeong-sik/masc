@@ -1,11 +1,15 @@
 // The elements of a sheet, as its author wrote it. One is pointed at by its
 // place in one version of the text: e12 is the twelfth that somebody wrote.
-// Nothing is written into the sheet for this, so what its author remembers of
-// it stays true. A change touches the letters it names and no others.
+// A page of several counts for itself: menu:e12 is the twelfth on that one, so
+// that a change of it leaves the marks of the others. Nothing is written into
+// the sheet for this, so what its author remembers of it stays true. A change
+// touches the letters it names and no others.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { PAGE, partKey, STYLES } from './difference/keys.ts'
 import { matched } from './difference/match.ts'
 import { listed, quoted } from './difference/say.ts'
+import { few } from './few.ts'
+import { asMark, before, isPageName, pageIn, pageNamed } from './page-name.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
 
@@ -24,7 +28,7 @@ export interface Element extends Span {
 /** They hold no words or pictures of their own, or are not drawn at all. */
 const PLAIN = new Set(['html', 'head', 'body', 'title', 'meta', 'link', 'base', 'style', 'script', 'noscript', 'template', 'br', 'wbr', 'source', 'track', 'col', 'colgroup', 'option'])
 
-type Found = Omit<Element, 'mark' | 'holder' | 'goesOn'> & { readonly parent: Found | undefined; goesOn: boolean }
+type Found = Omit<Element, 'mark' | 'holder' | 'goesOn'> & { readonly parent: Found | undefined; /** That it stands on. */ readonly page: string | undefined; goesOn: boolean }
 
 /** Every element that somebody wrote, in the order of the text. A text is read as a part when the name of one is given, and marked `day-row/e3`. */
 export const elements = (source: string, part?: string): Element[] => elementsIn(part === undefined ? pageOf(source) : partOf(source), part)
@@ -38,12 +42,12 @@ export function elementsIn(root: Tree.Document | Tree.DocumentFragment, part?: s
     let { parent } = next
     if ('tagName' in node) {
       // The parser adds elements that nobody wrote, such as tbody.
-      const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag, before = at && found.get(at.startOffset)
-      if (before) before.goesOn = true
+      const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag, again = at && found.get(at.startOffset)
+      if (again) again.goesOn = true
       else if (at && start && !PLAIN.has(tag)) {
         // One that is not closed goes on in what follows, and the tree can have that first. What holds it was written before it.
         while (parent && parent.from > at.startOffset) parent = parent.parent
-        parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined, goesOn: false }
+        parent = { tag, parent, page: parent?.page ?? (part === undefined ? pageNamed(node) : undefined), from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined, goesOn: false }
         found.set(at.startOffset, parent)
       }
       // A drawing is one thing. Its strokes are changed inside it.
@@ -51,13 +55,18 @@ export function elementsIn(root: Tree.Document | Tree.DocumentFragment, part?: s
     }
     if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push({ node: node.childNodes[i]!, parent })
   }
-  const all = [...found.values()].sort((a, b) => a.from - b.from), before = part === undefined ? '' : `${part}/`, marks = new Map(all.map((one, i) => [one, `${before}e${i + 1}`]))
-  return all.map(({ parent, ...one }, i) => ({ ...one, mark: marks.get(all[i]!)!, holder: parent && marks.get(parent) }))
+  const all = [...found.values()].sort((a, b) => a.from - b.from), counts = new Map<string, number>(), marks = new Map<Found, string>()
+  for (const one of all) {
+    const begins = part === undefined ? before(one.page) : `${part}/`, count = (counts.get(begins) ?? 0) + 1
+    counts.set(begins, count)
+    marks.set(one, `${begins}e${count}`)
+  }
+  return all.map(one => { const { parent, page: _, ...element } = one; return { ...element, mark: marks.get(one)!, holder: parent && marks.get(parent) } })
 }
 
 /** The markup of one element as it is written. */
 export function read(source: string, mark: string): string | undefined {
-  const e = elements(source).find(one => one.mark === mark)
+  const e = elements(source).find(one => one.mark === asMark(mark))
   return e && source.slice(e.from, e.to)
 }
 
@@ -78,24 +87,26 @@ interface Version extends Text {
 }
 const SHEET = 'the page'
 type Texts = ReadonlyMap<string, Version>
-const called = (text: string) => (text === SHEET ? SHEET : `the part ${text}`)
+const hasPages = (texts: Texts) => texts.get(SHEET)!.left.some(e => pageIn(e.mark) !== undefined)
+const called = (texts: Texts, text: string) => (text !== SHEET ? `the part ${text}` : hasPages(texts) ? 'the sheet' : SHEET)
 
 /** That something is not there, and what there is in its place. */
 function noSuch(texts: Texts, text: string, name: string, step: string): string {
-  const { left } = texts.get(text)!, has = `${called(text)} has ${left.length ? `${left[0]!.mark} to ${left.at(-1)!.mark}` : 'no elements'}`
-  if (text !== SHEET || /^e\d+$/.test(step)) return `there is no element ${name}; ${has}`
+  const onPages = Map.groupBy(texts.get(text)!.left, e => pageIn(e.mark)), page = pageIn(asMark(step)), there = page === undefined ? undefined : onPages.get(page)
+  const ranges = (there ? [there] : [...onPages.values()]).map(all => `${all[0]!.mark} to ${all.at(-1)!.mark}`), has = `${called(texts, text)} has ${few(ranges) || 'no elements'}`
+  if (text !== SHEET || /^(?:[^:]+:)?e\d+$/.test(step)) return `there is no element ${name}; ${has}`
   const parts = [...texts.keys()].filter(t => t !== SHEET)
-  return `there is no element or part ${step}; ${has} and ${parts.length ? `the part${parts.length > 1 ? 's' : ''} ${listed(parts)}` : 'no parts'}`
+  return `there is no element${hasPages(texts) ? ', page' : ''} or part ${step}; ${has} and ${parts.length ? `the part${parts.length > 1 ? 's' : ''} ${listed(parts)}` : 'no parts'}`
 }
 
-/** What a name points at: a whole text, or an element in one, such as `e12`, `day-row/e3`, or `e14/e3` in the part that e14 asks for. */
+/** What a name points at: a whole text, or an element in one, such as `e12`, `menu:e12` or `menu` for a whole page, `day-row/e3`, or `e14/e3` in the part that e14 asks for. */
 function find(texts: Texts, name: string): { readonly text: string; readonly e: Element | undefined } {
   const steps = name.split('/')
   let text = SHEET, e: Element | undefined
   if (texts.has(steps[0]!)) text = steps.shift()!
   for (const step of steps) {
-    if (e) text = texts.has(e.tag) ? e.tag : refuse(`there is no element ${name}: ${e.mark} is a ${e.tag}, which is not a part`)
-    e = texts.get(text)!.left.find(o => o.mark === (text === SHEET ? step : `${text}/${step}`)) ?? refuse(noSuch(texts, text, name, step))
+    if (e) text = texts.has(e.tag) ? e.tag : refuse(`there is no element ${name}: ${e.mark} is a ${e.tag}, which is not a part${isPageName(steps[0]!) ? `; the elements of a page are called ${e.mark}, ${before(steps[0])}e2 and so on` : ''}`)
+    e = texts.get(text)!.left.find(o => o.mark === (text === SHEET ? asMark(step) : `${text}/${step}`)) ?? refuse(noSuch(texts, text, name, step))
   }
   return { text, e }
 }
@@ -126,18 +137,18 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
   if ('remove' in edit) { const { text, e } = element(edit.remove); return { text, changes: [{ from: e.from, to: e.to, text: '' }] } }
   if ('move' in edit) {
     const { text, e } = element(edit.move), of = element(edit.of), at = place(edit.where, of)
-    if (of.text !== text) refuse(`${edit.move} stands in ${called(text)} and ${edit.of} in ${called(of.text)}; remove it there and put it here`)
+    if (of.text !== text) refuse(`${edit.move} stands in ${called(texts, text)} and ${edit.of} in ${called(texts, of.text)}; remove it there and put it here`)
     if (at > e.from && at < e.to) refuse(`${edit.move} cannot go inside itself`)
     return { text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }
   }
-  const { in: name = SHEET } = edit, { text, e } = find(texts, name), { source } = texts.get(text)!, scope: Span = e ?? { from: 0, to: source.length }, where = e ? name : called(text), said = quoted(edit.old, MOST_SAID)
+  const { in: name = SHEET } = edit, { text, e } = find(texts, name), { source } = texts.get(text)!, scope: Span = e ?? { from: 0, to: source.length }, where = e ? name : called(texts, text), said = quoted(edit.old, MOST_SAID)
   if (!edit.old) refuse('the old text is empty; use put to add something')
   const at = source.slice(scope.from, scope.to).indexOf(edit.old)
   if (at < 0) {
     const [other] = [...texts].find(([, t]) => t.source.includes(edit.old)) ?? []
-    refuse(`${said} is not in ${where}${other === undefined ? '' : `; it is in ${called(other)}: ${other === SHEET ? 'leave "in" out' : `send "in":"${other}" with it`}`}`)
+    refuse(`${said} is not in ${where}${other === undefined ? '' : `; it is in ${called(texts, other)}: ${other === SHEET ? 'leave "in" out' : `send "in":"${other}" with it`}`}`)
   }
-  if (source.slice(scope.from + at + 1, scope.to).includes(edit.old)) refuse(`${said} is in ${where} more than once; name a smaller element or give more of the text`)
+  if (source.slice(scope.from + at + 1, scope.to).includes(edit.old)) refuse(`${said} is in ${where} more than once; name ${!e && text === SHEET && hasPages(texts) ? 'its page or ' : ''}a smaller element or give more of the text`)
   return { text, changes: [{ from: scope.from + at, to: scope.from + at + edit.old.length, text: edit.new }] }
 }
 

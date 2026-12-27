@@ -15,13 +15,12 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
-import { ReadAgain } from '../../components/common/read-state'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
   authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent, isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
-import { useLateRead } from '../../core/late-read'
 import { followReads } from '../../core/observer-notice'
 import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
@@ -225,9 +224,6 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
   const canRead = canAccessMemberWorkspace(session)
   const canWrite = canWriteWorkspaceContent(session)
   const page = useKeeperSchedules(keeperName)
-  const late = useLateRead(page, keeperName)
-  const unanswered = page.kind === 'absent' || page.kind === 'unreported'
-    || (page.kind === 'value' && page.data.state === 'unavailable')
   const [held, setHeld] = useState<Editing | null>(null)
   // A dialog opened under one session is not shown under the next, so a write
   // that outlives its session leaves no dialog waiting on it.
@@ -279,7 +275,7 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
           ${count !== null && html`<span className="kp-pill">활성 ${count}건</span>`}
         </div>
         <div className="kp-pill-row">
-          ${canRead && html`<${ReadAgain} reads=${[unanswered ? { kind: 'failed' } : page]} late=${late} onReread=${() => loadSchedulePage(url, 'manual')} />`}
+          ${canRead && html`<${RefreshButton} label="예약 새로고침" onRefresh=${() => loadSchedulePage(url, 'manual')} />`}
           ${canRead && html`
             <button type="button" className="btn-ghost" onClick=${() => navigate(scheduleHistoryRoute(keeperName))}>
               전체 이력

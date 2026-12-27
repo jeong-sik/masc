@@ -99,7 +99,7 @@ test('a missing browser is reported at greeting without stopping text questions'
   const { program } = await standIn(t), { hello, told } = await start(t)
   const { none } = await hello(program + '-missing')
   assert.equal(none?.why, 'no_browser')
-  assert.deepEqual((await told({ ask: 'frames', frames: ['390'] })).frames, ['390'])
+  assert.deepEqual((await told({ ask: 'frames', frames: ['390'] })).frames, [{ name: '390', size: '390' }])
 })
 
 test('which browser cannot be used is told to the log, and whoever asked hears why', { timeout: 60_000 }, async t => {

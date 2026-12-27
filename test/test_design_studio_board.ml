@@ -105,7 +105,7 @@ let a_draft_and_its_drawing ~sw folder =
     at_most "hues <= 3" (3, 1) [ reading (2, 1) "2 hues at 390" ];
     at_most "area(accent) <= 20%" (20, 100) [];
     at_most "faces <= 2" (2, 1) [ reading (2, 0) "2 of nothing" ];
-    at_most ~check:"cut" "nothing is cut" (0, 1) [ reading (1, 1) "h1 is cut at 390" ] ] in
+    at_most ~sort:"house" "nothing is cut" (0, 1) [ reading (1, 1) "h1 is cut at 390" ] ] in
   answers run.played (last run.played).id
     (drawing (Bytes.create (Filename.concat folder "drawn")) ~bounds page [ "390"; "1440" ]);
   is "the Keeper hears of it" true (Option.is_some (told ()));

@@ -130,9 +130,6 @@ function renderCard() {
 const titles = (root: ParentNode) =>
   [...root.querySelectorAll('.kp-schedule-title')].map((node) => node.textContent)
 
-/** The button that stands only while a read has failed or is slow. */
-const readAgain = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-testid="read-again"] button')
-
 function button(root: ParentNode, label: string): HTMLButtonElement {
   const found = [...root.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
   if (!found) throw new Error(`no button labelled ${label}`)
@@ -194,13 +191,9 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(view.container.textContent).toContain('이 Keeper를 깨우는 활성 예약이 없습니다.'))
 
     answerPage({ status: 'ok', schedule_store_known: false, requests: [] })
-    announce(scheduleChanged)
+    fireEvent.click(button(view.container, '예약 새로고침'))
     await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent)
-      .toBe('예약 조회 불가 · 예약 원장을 읽지 못했습니다.'), afterReadWindow)
-
-    answerPage(listing([wake('morning-brief', 'Morning brief')]))
-    fireEvent.click(readAgain(view.container)!)
-    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
+      .toBe('예약 조회 불가 · 예약 원장을 읽지 못했습니다.'))
   })
 
   it('keeps the time and status visible when folded and closes only the focused schedule on Escape', async () => {
@@ -454,8 +447,8 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']), afterReadWindow)
 
     vi.mocked(apiGet).mockResolvedValue(offline(false) as never)
-    announce(scheduleChanged)
-    await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('예약 조회 실패: ledger offline'), afterReadWindow)
+    fireEvent.click(button(view.container, '예약 새로고침'))
+    await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('예약 조회 실패: ledger offline'))
 
     answerPage(listing([wake('inbox-sweep', 'Inbox sweep')]))
     reconnect()
@@ -466,7 +459,6 @@ describe('Keeper schedules card', () => {
     answerPage(listing([wake('morning-brief', 'Morning brief')]))
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
-    expect(readAgain(view.container)).toBeNull()
     const kept = () => view.container.querySelector('[data-testid="keeper-schedules-kept"]')?.textContent?.trim()
 
     vi.mocked(apiGet).mockResolvedValue(offline(true) as never)
@@ -480,7 +472,7 @@ describe('Keeper schedules card', () => {
     expect(pagesAsked()).toHaveLength(asked)
 
     answerPage(listing([wake('morning-brief', 'Morning brief')]))
-    fireEvent.click(readAgain(view.container)!)
+    fireEvent.click(button(view.container, '예약 새로고침'))
     await waitFor(() => expect(kept()).toBeUndefined())
     expect([button(view.container, '수정').disabled, button(view.container, '예약 취소').disabled]).toEqual([false, false])
   })

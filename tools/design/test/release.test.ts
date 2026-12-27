@@ -17,6 +17,7 @@ import { openFonts, type WholeFonts } from '../src/fonts.ts'
 import { openFont } from '../src/sfnt.ts'
 import { decided } from './decided.ts'
 import { letterless } from './letterless.ts'
+import { type Drawn, run } from './reacted.ts'
 
 const parcel = (name: string, text = name): Parcel => ({ name, data: Buffer.from(text) })
 
@@ -71,7 +72,7 @@ const release: Release = {
   // Two of the parts have names that come to one name in React, but for a capital.
   parts: [{ name: 'day-row', html: `<!-- ${HOSTILE} --><p title="{only}"><slot></slot></p>` }, { name: 'a-bc', html: '<i>1</i>' }, { name: 'a-b-c', html: '<i>2</i>' }],
   assets: new Map([picture('a/../../Day'), picture('day.svg'), picture('a-day.svg'), picture('unused.png', 'image/png'), picture('../../.zshenv')]),
-  page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }],
+  pages: [{ name: undefined, html: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n` }], drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }],
 }
 const fontless: WholeFonts = { whole: async () => undefined }
 /** The files of a release by their paths inside it, and what it lost. */
@@ -138,6 +139,30 @@ test('the page is there for React, also beside a part of the same name, and what
   assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
+test('each of several pages has a file of its own, and is a component that brings what it alone wears', async () => {
+  const parts = [{ name: 'site-nav', html: '<style>.nav { color: red }</style><nav class="nav"><a href="menu.html">메뉴</a></nav>' }, { name: 'pages', html: '<style>.p { color: red }</style><b class="p">1</b>' }]
+  const sheet = `<style>.no::after { counter-reset: n var(--page-number); content: counter(n) } .all { background: url(asset:day.svg) }</style><header><site-nav></site-nav><a href="menu.html">차림</a></header>
+    <main data-page="home"><h1>골목 식당</h1><a href="menu.html">메뉴 보기</a></main><main data-page="menu"><style>.dish { background: url(asset:day.svg) }</style><p class="dish">국밥</p><pages></pages><form action="home.html"><button>담기</button></form></main><footer class="no"></footer>`
+  const { files, held, lost, text } = await carried({ sheet, parts, pages: ['home', 'menu'].map(name => ({ name, html: `<title>${name}</title>` })) })
+  // Many disks take Pages.css and pages.css for one file, and a tar with both is refused.
+  assert.ok(tar(files).length > 0)
+  assert.deepEqual([...held.keys()].filter(name => /\.html$|^components\/[A-Z].*\.tsx$/.test(name)).sort(), ['components/Home.tsx', 'components/Menu.tsx', 'components/Pages.tsx', 'components/SiteNav.tsx', 'home.html', 'menu.html', 'parts/pages.html', 'parts/site-nav.html', 'sheet.html'])
+  assert.deepEqual(['home', 'menu'].map(name => text(`${name}.html`)), ['<title>home</title>', '<title>menu</title>'])
+  // What all of them wear is there once, and the numbers and styles of one go with it.
+  assert.match(text('pages.css'), /url\(pictures\/day\.svg\)/)
+  assert.doesNotMatch(text('pages.css'), /\.dish/)
+  const react = new Map([...held].flatMap(([name, data]): [string, string][] => (name.endsWith('.tsx') ? [[name.slice('components/'.length), data.toString()]] : [])))
+  const stylesIn = (all: readonly unknown[]): string[] => (all as readonly (Drawn | string)[]).flatMap(one => (typeof one === 'string' ? [] : one.tag === 'style' ? [one.inside.join('')] : stylesIn(one.inside)))
+  assert.deepEqual(['Home', 'Menu'].map(name => stylesIn(run(react, name, {}) as unknown as readonly unknown[])), [
+    [':root { --page-number: 1; --page-count: 2 }'], [':root { --page-number: 2; --page-count: 2 }', '.dish { background: url(file:///release/pictures/day.svg) }'],
+  ])
+  // A press on the button does nothing in a file that sends nothing, and a part cannot say which page is open.
+  assert.deepEqual(lost.filter(l => l.what === 'form' || l.what === 'aria-current').map(l => l.in), ['menu.html', 'components/site-nav'])
+  const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)|`([\w-]+\.(?:html|css|json))`/g)].map(m => m[1] ?? m[2]!)
+  assert.ok(asked.includes('pages.css') && asked.includes('menu.html'))
+  assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
+})
+
 test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {
   const drawing = (inside: string): Asset => ({ name: inside, type: 'image/svg+xml', data: Buffer.from(`<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}<foreignObject><p title='a &lt; b'>1<br/>2</p></foreignObject></svg>`) })
   const { lost, held, text } = await carried({
@@ -179,7 +204,7 @@ test('a foundation goes out before there is a page, in the same files, and none 
   for (const parts of [[], [...release.parts, { name: 'a-line', html: '<tr><td><day-row></day-row></td></tr>' }]]) {
     const alone = await carried({ sheet: undefined, parts })
     for (const name of ['foundation.txt', 'foundation.css', 'ground.css', 'tailwind.css', 'tokens.json', 'tokens.dark.json']) assert.ok(whole.held.get(name)?.equals(alone.held.get(name) ?? Buffer.alloc(0)), name)
-    assert.equal(alone.text('specimen.html'), release.page)
+    assert.equal(alone.text('specimen.html'), release.pages[0]!.html)
     for (const file of ['page.html', 'sheet.html', 'Page.tsx', '<Page']) assert.deepEqual([...alone.held].filter(([, data]) => data.includes(file)).map(([name]) => name), [], file)
     assert.equal([...alone.held.keys()].filter(name => name.endsWith('.tsx')).length, parts.length)
   }

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { face } from '../src/compose.ts'
 import { toWoff2 } from '../src/cut.ts'
+import { classifyCustomFontUsage } from '../src/drawn-fonts.ts'
 import { type CustomFontAsset, type FontStore, mergeCustomReport, withCustomFonts, withCustomWhole } from '../src/fonts.ts'
 import { readLine } from '../src/serve/questions.ts'
 import { customFontOf, glyphOf, weightRangeOf, woff2FontOf } from '../src/sfnt.ts'
-import { classifyCustomFontUsage } from '../src/studio.ts'
 
 /** Builds a minimal valid SFNT (TTF or OTF) buffer with a Format 12 cmap covering `codePoints`. */
 function buildSfnt(

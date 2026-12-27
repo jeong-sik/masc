@@ -28,8 +28,7 @@ import {
   sessionEpoch,
 } from '../../core'
 import { ROUTE } from '../../routes/paths'
-import { ReadAgain } from '../../components/common/read-state'
-import { useLateRead } from '../../core/late-read'
+import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
 import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
 import { checkOffer, firstCheck, noModelsWords } from './account-check-offer'
@@ -71,8 +70,6 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const session = authSession.value
   const epoch = sessionEpoch.value
   const { accountsObs, integrationsObs, accounts, integrations } = useProviderAccountsRead()
-  const accountsLate = useLateRead(accountsObs)
-  const integrationsLate = useLateRead(integrationsObs)
   const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
   const [busy, setBusy] = useState<Busy | null>(null)
   /* Apart from `busy`: a check or a removal can end while a key is still being saved. */
@@ -335,7 +332,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                 함께 쓰는 모델 계정 →
               </button>
             `}
-            <${ReadAgain} reads=${[accountsObs, integrationsObs]} late=${accountsLate || integrationsLate} onReread=${() => loadProviderAccounts('manual')} />
+            <${RefreshButton} onRefresh=${() => loadProviderAccounts('manual')} />
           </div>
         </header>
 

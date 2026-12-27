@@ -20,16 +20,14 @@ let tar files =
       filled bytes ((size + block - 1) / block * block) ] in
   String.concat "" (List.map file files) ^ String.make (2 * block) '\000'
 
-let lost place what outcome say =
-  `Assoc [ "in", string place; "what", string what; "outcome", string outcome; "say", string say ]
-
 let packed ?(story = []) ?(version = "1.0.0") design files =
+  let lost = `Assoc [
+      "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
   let size (path, bytes) =
     path, `Assoc [ "sha256", string (Bytes.name bytes); "bytes", `Int (String.length bytes) ] in
   let about = `Assoc [
       "name", string design; "version", string version; "story", `List (List.map string story);
-      "files", `Assoc (List.map size files);
-      "lost", `List [ lost "tokens.json" "ink" "frozen" "it stands alone" ] ] in
+      "files", `Assoc (List.map size files); "lost", `List [ lost ] ] in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
 
@@ -54,11 +52,34 @@ let swapped sheet edit = Option.bind sheet (fun sheet ->
     if String_util.contains_substring sheet old then Some (String_util.replace_substring ~needle:old ~by:new_ sheet)
     else None)
 
+(* A page stands before its size, as in menu 390. *)
+let size_of frame = match String.split_on_char ' ' frame with
+  | page :: (_ :: _ as size) when page.[0] > '9' -> String.concat " " size
+  | _ -> frame
+
+let sheet_with pages =
+  String.concat "" (List.map (fun (name, words) -> Printf.sprintf "<main data-page=\"%s\">%s</main>" name words) pages)
+
+let pages_of sheet =
+  let rec named = function
+    | before :: name :: more when String.ends_with ~suffix:"data-page=" before -> name :: named more
+    | _ :: more -> named more
+    | [] -> [] in
+  named (String.split_on_char '"' sheet)
+
 let knows ~kept ~drawn { ask; question; _ } =
   let field key = get key question in
   let sheet_of json = ok (Bytes.get kept (text_of (get "sheet" json))) in
   match ask with
-  | "frames" -> Answers (`Assoc [ "frames", field "frames" ])
+  | "frames" ->
+    let frame name : Yojson.Safe.t = `Assoc [ "name", string name; "size", string (size_of name) ] in
+    Answers (`Assoc [ "frames", `List (List.map (fun name -> frame (text_of name)) (list_of (field "frames"))) ])
+  | "pages" ->
+    let sheet = sheet_of question in
+    let files = match pages_of sheet with
+      | [] -> if String.equal sheet "" then [] else [ "page.html" ]
+      | pages -> List.map (fun name -> name ^ ".html") pages in
+    Answers (`Assoc [ "files", `List (List.map string files) ])
   | "read" -> reads (text_of (field "text")) (fun lines -> `Assoc [ "name", string "bread"; "lines", `List lines ])
   | "changes" ->
     reads (text_of (field "text")) (fun lines ->
@@ -71,7 +92,7 @@ let knows ~kept ~drawn { ask; question; _ } =
   | "fonts" -> Answers (`Assoc [ "missing", `List [] ])
   | "draw" ->
     let page = sheet_of (field "draft") in
-    Answers (drawing drawn page (List.map text_of (list_of (field "frames"))))
+    Answers (drawing drawn page ~pages:(pages_of page) (List.map text_of (list_of (field "frames"))))
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
   | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
@@ -81,18 +102,14 @@ let knows ~kept ~drawn { ask; question; _ } =
                      @ if ask = "look" then [ "say", `List [ string "the whole page" ] ] else []))
   | "carry" ->
     let named key = text_of (field key) in
-    let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
+    let file page =
+      let name = match get "name" page with `String name -> name | _ -> "page" in
+      name ^ ".html", ok (Bytes.get drawn (text_of (get "page" page))) in
+    let files = List.map file (list_of (field "pages")) in
     let story = List.map text_of (list_of (field "story")) in
     let tar = packed (named "name") files ~version:(named "version") ~story in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
                       "files", `List []; "lost", `List [] ])
-  | "lift" when field "from" = string "picture" ->
-    Answers (`Assoc [ "say", `List [ string "For paper: #f3ead9" ]; "lost", `List [] ])
-  | "lift" ->
-    let itself = "sheet", string (ok (Bytes.get kept (text_of (field "bytes")))) in
-    Answers (`Assoc ([ "foundation", string "paper = #fff\nink = #000"; "say", `List [ string "It has two colours." ];
-                       "lost", `List [ lost "the styles" "--gone" "dropped" "nothing has it" ] ]
-                     @ if field "from" = string "page" then [ itself ] else []))
   | _ -> Refuses "bad_question"
 
 (* -- One run of the worker. -- *)
@@ -145,14 +162,6 @@ let after_ten_seconds ~sw run ?keeper tool arguments =
 let holding ask run =
   let knows = run.played.reply in
   run.played.reply <- (fun asked -> if String.equal asked.ask ask then Waits else knows asked)
-
-(* The engine answers what it was asked last, and nobody waits at that moment. *)
-let goes_on folder run =
-  let asked = last run.played in
-  (match knows ~kept:run.kit.kept ~drawn:(Bytes.create (Filename.concat folder "drawn")) asked with
-   | Answers answer -> answers run.played asked.id answer
-   | Refuses _ | Waits -> Alcotest.fail "it knows no answer");
-  settle ()
 
 let page = "<h1>느린빵</h1>"
 let foundation = "paper = #fff\nink = #000\nkeep sizes <= 4"

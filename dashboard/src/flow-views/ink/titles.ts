@@ -1,6 +1,6 @@
 /** What a flow is called and what it delivered, written into the sky beside its mountain, where nothing else is. */
 
-import { amount, fitLines, type Measure } from '../kit/words'
+import { amount, fitLines, type FittedLines, type Measure } from '../kit/words'
 import { clamp } from './brush'
 import type { Area } from './easel'
 import { FONT } from './faces'
@@ -8,12 +8,10 @@ import { numberWidth } from './figures'
 import type { SceneFlow } from '../scene'
 import type { Peak, Room } from './ridge'
 
-export interface Title {
+export interface Title extends FittedLines {
   readonly peak: Peak
   readonly area: Area
-  readonly lines: readonly string[]
-  /** Size of the name, and height of the number. */
-  readonly size: number
+  /** Height of the number. */
   readonly high: number
   /** Written with the wide brush and not only set beside it. */
   readonly inked: boolean
@@ -94,7 +92,7 @@ function fill(loud: number, peaks: readonly Peak[], room: Room, busy: readonly A
   /** From as large as it should be down to a small line. */
   const shapes = drafts.map(({ peak, text, high }) => [1, 0.8, 0.62, 0].map((part) => {
     const h = part === 0 ? 15 : Math.max(15, high * part), one = h < 21, inked = h >= 34, size = one ? 16 : clamp(h * 0.55, inked ? 27 : 17, 50), numberW = text === '' ? 0 : numberWidth(wide(text), h), sealH = isLocked(peak.flow) ? Math.round(clamp(h * 0.62, 19, 36)) : 0, face = inked ? FONT.brush : FONT.pen, off = peak.flow.on ? '' : OFF, room_ = (one ? (part === 0 ? 120 : 190) : Math.max(numberW * 1.15, 240 * k)) - (off === '' ? 0 : measure(off, face(size)))
-    const fit = fitLines(peak.flow.name, room_, { from: size, to: Math.max(14, size * 0.6) }, one ? 1 : 2, face, measure), words = { size: fit.size, lines: fit.lines.map((line, i) => i === fit.lines.length - 1 ? line + off : line) }
+    const fit = fitLines(peak.flow.name, room_, { from: size, to: Math.max(14, size * 0.6) }, one ? 1 : 2, face, measure), words = { ...fit, lines: fit.lines.map((line, i) => i === fit.lines.length - 1 ? line + off : line) }
     const nameW = Math.max(...words.lines.map((l) => measure(l, face(words.size)))), nameH = words.lines.length * words.size * 1.08
     const sealW = sealH === 0 ? 0 : sealH + 7, beside = text === '' ? nameW : one ? nameW + 6 + numberW : numberW
     return { peak, text, inked, one, h, words, nameW, beside, sealH, w: one || text === '' ? beside + sealW : Math.max(nameW, beside + sealW), tall: one ? Math.max(nameH, 17) : nameH + (text === '' ? 0 : gapUnder(inked) + h * 1.1) }
@@ -105,7 +103,7 @@ function fill(loud: number, peaks: readonly Peak[], room: Room, busy: readonly A
     { const m = 5 + s.h * 0.1; sky.take({ x: area.x - m, y: area.y - m / 2, w: area.w + m * 2.4, h: area.h + m }) }
     const below = area.y + s.words.lines.length * s.words.size * 1.08
     next.set(s.peak.flow.id, { fits, area })
-    titles.push({ peak: s.peak, area, lines: s.words.lines, size: s.words.size, high: s.h, inked: s.inked, number: s.text === '' ? null : { text: s.text, x: s.one ? area.x + s.nameW + 6 : area.x + 2, y: s.one ? area.y + 1 : below + gapUnder(s.inked) }, seal: s.sealH === 0 ? null : { x: area.x + s.beside + 7, y: s.one || s.text === '' ? area.y - 1 : below + gapUnder(s.inked) + (s.h - s.sealH) * 0.7, w: s.sealH, h: s.sealH } })
+    titles.push({ peak: s.peak, area, ...s.words, high: s.h, inked: s.inked, number: s.text === '' ? null : { text: s.text, x: s.one ? area.x + s.nameW + 6 : area.x + 2, y: s.one ? area.y + 1 : below + gapUnder(s.inked) }, seal: s.sealH === 0 ? null : { x: area.x + s.beside + 7, y: s.one || s.text === '' ? area.y - 1 : below + gapUnder(s.inked) + (s.h - s.sealH) * 0.7, w: s.sealH, h: s.sealH } })
   }
   const fitsOf = (s: NonNullable<(typeof shapes)[number][number]>) => `${s.words.lines.join('/')} ${Math.round(s.w)} ${Math.round(s.peak.x)} ${Math.round(s.peak.h)}`
   const waiting = shapes.filter((ways) => {

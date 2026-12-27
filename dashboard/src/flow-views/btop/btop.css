@@ -33,6 +33,7 @@ p { margin: 0; }
 .ask > div { min-width: 0; }
 .ask p { line-height: 1.33; font-weight: 600; color: var(--lit); letter-spacing: -0.01em; white-space: pre; }
 .do { display: flex; gap: 12px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--ink); white-space: nowrap; }
+.do > :empty { display: none; }
 .pill { padding: 5px 15px 6px; border-radius: 99px; background: var(--wax); color: #1d1305; font: 700 13px/1.2 var(--kr); box-shadow: 0 0 26px rgb(242 205 140 / 0.3); }
 .ask.off { opacity: 0.35; }
 .ask.up p { color: #fff; text-shadow: 0 0 18px rgb(255 214 140 / 0.75); }

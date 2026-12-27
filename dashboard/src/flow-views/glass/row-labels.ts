@@ -83,7 +83,7 @@ function ring(): SVGElement {
   return made
 }
 
-export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure): RowLabels {
+export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure, completeNames: Set<string>): RowLabels {
   let known: ReadonlyMap<string, SceneKeeper> = new Map(), inside: ReadonlyMap<string, Left> = new Map(), alone = true
   let wax: WaxRule = { length: () => 0, full: 0 }
 
@@ -108,6 +108,7 @@ export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure): R
     const from = r.large ? Math.min(34, Math.max(25, r.h * 0.22)) : 18
     const strong = element.querySelector<HTMLElement>('strong'), name = fitName(keeper.name, who.w, { from, to: r.large ? 15 : 13 }, (size) => `${r.large ? 700 : 600} ${size}px ${FACE.name}`, measure)
     if (strong !== null) {
+      if (!name.clipped) completeNames.add(keeper.name)
       strong.style.fontSize = `${name.size}px`
       put(strong.firstElementChild, name.head)
       if (strong.lastChild !== null && strong.lastChild.textContent !== name.tail) strong.lastChild.textContent = name.tail

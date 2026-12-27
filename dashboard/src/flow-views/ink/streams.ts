@@ -8,7 +8,7 @@ import type { Peak, Room } from './ridge'
 import { FLAME_H, SMOKE, type Lot, type Shape, type Stand } from './shore'
 
 /** A flow that brought nothing in the day lies on the shore. */
-export interface Stone { readonly flow: SceneFlow; readonly x: number; readonly y: number; readonly w: number; readonly name: string }
+export interface Stone { readonly flow: SceneFlow; readonly x: number; readonly y: number; readonly w: number; readonly name: string | null }
 
 /** Where the paper is torn: the newest event of the line came as far as this. */
 export interface Tear { readonly x: number; readonly y: number; /** Which way the water ran. */ readonly turn: number; /** How far along the stream. */ readonly at: number; readonly lost: SceneLost }

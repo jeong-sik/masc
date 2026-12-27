@@ -151,18 +151,48 @@ describe('the skyline', () => {
 
   it('says the number of a half hour that has more than its room, and lets the others keep theirs', () => {
     const usual = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i, 50])), sky = skylineOf([withDay('f', dayOf({ ...usual, 30: 5000 }))], 11, room, null)
-    expect(sky.cut).toEqual([{ slot: 30, total: 5000 }])
+    expect(sky.slots.flatMap(({ cut }, i) => cut ? [i] : [])).toEqual([30])
+    expect(sky.slots[30]?.count).toEqual({ n: 5000, least: false })
     expect(dotsAt(sky, 30)).toBeGreaterThan(dotsAt(sky, 3))
     expect(sky.runs.every((r) => r.from + r.dots <= 40)).toBe(true)
   })
 
   it('does not cut the one busy half hour of a day with little in it', () => {
-    expect(skylineOf([withDay('f', dayOf({ 4: 1, 9: 1, 30: 22 }))], 11, room, null).cut).toEqual([])
+    expect(skylineOf([withDay('f', dayOf({ 4: 1, 9: 1, 30: 22 }))], 11, room, null).slots.some(s => s.cut)).toBe(false)
   })
 
   it('keeps a half hour that nobody counted apart from one without deliveries', () => {
     const sky = skylineOf([withDay('f', dayOf({ 4: 3 }).map((n, slot) => slot === 7 ? null : n))], 11, room, null)
-    expect([sky.known[7], sky.known[8]]).toEqual([false, true])
+    expect(sky.slots[7]?.count).toBeNull()
+    expect(sky.slots[8]?.count).toEqual({ n: 0, least: false })
+  })
+
+  it('keeps the missing part of a slot when another flow reported zero, and of a peak when another day is missing', () => {
+    const counted = withDay('counted', dayOf({ 30: 5000 }))
+    const late = withDay('late', dayOf({}).map((n, i) => i === 7 ? null : n))
+    const sky = skylineOf([counted, late], 11, room, null)
+    expect(sky.slots[7]?.count).toEqual({ n: 0, least: true })
+    expect(sky.slots[8]?.count).toEqual({ n: 0, least: false })
+    const missing = { ...late, day: null, delivered: null }
+    const usual = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i, 50]))
+    const partial = skylineOf([withDay('high', dayOf({ ...usual, 30: 5000 })), missing], 11, room, null)
+    expect(partial.slots[30]).toEqual({ count: { n: 5000, least: true }, cut: true })
+  })
+
+  it('never expands a group into its members or assigns a daily count to the selected slot', () => {
+    const base = withDay('base', dayOf({ 1: 16, 2: 16 }))
+    const reported = flow('desk', 2, [['group', 8], ['ada', 4]])
+    const receivers = reported.receivers.map(r => r.end.title === 'group' ? {
+      ...r, day: dayOf({ 1: 4, 2: 4 }),
+      end: { ...r.end, key: 'group:desk', kind: 'group' as const, keepers: ['ada', 'bo', 'cy'] },
+    } : r)
+    const width = (sky: ReturnType<typeof skylineOf>) =>
+      sky.runs.filter(r => r.flow === reported.id && r.slot === 1).length
+    const onlyGroup = { ...reported, day: dayOf({ 1: 4, 2: 8 }), receivers }
+    expect(width(skylineOf([base, onlyGroup], 11, room, null))).toBe(3)
+    const both = { ...reported, day: dayOf({ 1: 8, 2: 4 }),
+      receivers: receivers.map(r => r.day === null ? { ...r, day: dayOf({ 1: 4 }) } : r) }
+    expect(width(skylineOf([base, both], 11, room, null))).toBe(5)
   })
 
   it('gives even one delivery a dot', () => {

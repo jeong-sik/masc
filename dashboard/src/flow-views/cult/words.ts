@@ -35,10 +35,17 @@ const COUNTED_W = 218
 const PLUM = '#a3818b', NAME = '#e9cfb0', HEAD = '#bb979b', SLEEP = '#d8bca6'
 const always = () => true
 
-export interface Words { readonly place: (scene: FlowScene, plan: Plan, unix: number) => void; readonly shine: (light: Lighting) => void; readonly say: (words: { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null) => void }
+type Caption = { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean }
+export interface Words {
+  readonly place: (scene: FlowScene, plan: Plan, unix: number) => void
+  readonly shine: (light: Lighting) => void
+  readonly spokenName: (scene: FlowScene, plan: Plan, lit: Thing | null) => Caption | null
+  readonly say: (words: Caption | null) => void
+}
 
 export function wordsIn(layer: HTMLElement, measure: Measure): Words {
   const said = el('div', 'say'), letters = el('div', 'letters'), stage = el('div', 'words')
+  const completeNames = new Set<string>()
   layer.append(stage, letters, said)
   said.hidden = true
   const words = keyed<Word>(stage, (w) => w.key, (w) => el('div', `w ${w.hold} ${w.look ?? ''}`), (w, element) => {
@@ -51,7 +58,11 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       let part = element.children[i]
       if (part === undefined) { part = el('span', ''); element.append(part) }
       put(part, line.text)
-      if (part instanceof HTMLElement) { part.style.font = `${fontAt(line.face)(line.size).replace(`${line.size}px`, `${Math.round(line.size * 10) / 10}px/${w.look?.startsWith('row') === true || line.face === 'number' ? 1 : 1.12}`)}`; part.style.color = line.colour }
+      if (part instanceof HTMLElement) {
+        part.style.font = fontAt(line.face)(Math.round(line.size * 10) / 10)
+        part.style.lineHeight = w.look === 'row' || w.look === 'row tag' || line.face === 'number' ? '1' : '1.12'
+        part.style.color = line.colour
+      }
     }
   })
   const open = keyed<Letter>(letters, (l) => l.ask.id, () => el('section', 'letter', el('h3', ''), el('p', ''), el('div', 'foot', el('b', ''), el('small', ''))), (letter, element) => {
@@ -84,12 +95,14 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
   }
   return {
     place(scene, plan, unix) {
-      words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure), ...hallWords(scene, plan)])
+      completeNames.clear()
+      words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure, completeNames), ...hallWords(scene, plan)])
       open.sync(plan.letters)
       open.each((letter, element) => { put(element.querySelector('small'), tickLetter(letter, unix)) })
       if (shown !== null) shine(shown)
     },
     shine,
+    spokenName: (scene, plan, lit) => spokenName(scene, plan, lit, measure, completeNames),
     say(next) {
       said.hidden = next === null
       if (next === null) return
@@ -124,14 +137,17 @@ function moonWords(plan: Plan): Word[] {
 const fitted = (text: string, size: number, room: number, measure: Measure): number => Math.max(12, Math.min(size, size * room / measure(text, fontAt('number')(size))))
 
 /** A Keeper name in two or three lines: what it shares with others of its family is small and dim. */
-function nameLines(name: string, room: number, sizes: { readonly head: number; readonly tail: number }, colours: readonly [string, string], measure: Measure, most: 1 | 2 = 1): Line[] {
+function nameLines(name: string, room: number, sizes: { readonly head: number; readonly tail: number }, colours: readonly [string, string], measure: Measure, most: 1 | 2 = 1) {
   const at = tailStart(name), font = fontAt('name'), tail = fitLines(name.slice(at), room, { from: sizes.tail, to: 12 }, 1, font, measure)
   const last: Line = { text: tail.lines[0] ?? '', size: tail.size, face: 'name', colour: colours[1] }
-  if (at === 0) return [last]
+  if (at === 0) return { lines: [last], clipped: tail.clipped }
   const whole = name.slice(0, at), size = Math.max(12, Math.min(sizes.head, sizes.head * room / measure(whole, font(sizes.head)))), fits = (text: string) => measure(text, font(size)) <= room
   // It breaks where its own parts end, or not at all.
   const breaks = most === 1 || fits(whole) ? [] : [...whole.slice(0, -1).matchAll(/[-_.]/g)].map(({ index }) => index + 1).filter((end) => fits(whole.slice(0, end))), end = breaks.at(-1)
-  return [...(end === undefined ? [whole] : [whole.slice(0, end), whole.slice(end)]).map((part): Line => ({ text: fitLines(part, room, { from: size, to: size }, 1, font, measure).lines[0] ?? '', size, face: 'name', colour: colours[0] })), last]
+  const parts = end === undefined ? [whole] : [whole.slice(0, end), whole.slice(end)]
+  const head = parts.map(part => fitLines(part, room, { from: size, to: size }, 1, font, measure))
+  const lines = head.map((part): Line => ({ text: part.lines[0] ?? '', size, face: 'name', colour: colours[0] }))
+  return { lines: [...lines, last], clipped: tail.clipped || head.some(part => part.clipped) }
 }
 
 /** How long the turn runs: in the flame when it is large enough, and else above it. */
@@ -144,7 +160,7 @@ function timeOf(soul: Soul, unix: number, measure: Measure): { readonly inside: 
   return { inside, lines: [{ text: String(n), size, face: 'number', colour }, { text: unit, size: unitOf(size), face: 'small', colour }] }
 }
 
-function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure): Word[] {
+function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure, completeNames: Set<string>): Word[] {
   const { lines, crypt } = plan.hall, asking = new Set(scene.asks?.map((a) => a.keeper)), brought = new Map<string, { n: number; tint: number; most: number }>()
   for (const { flow, as } of plan.moons) if (as === 'vault') for (const reach of reachesOf(flow)) {
     if (!runs(reach) || reach.n === null) continue
@@ -155,7 +171,9 @@ function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure)
     const { name, seat, keeper, flame, wide, cloth } = soul, lit = (light: Lighting) => light.keeper(name), { x } = seat, found: Word[] = []
     const time = timeOf(soul, unix, measure), sleeps = keeper.activity !== 'turning'
     if (seat.place === 'floor') {
-      found.push({ key: `k ${name}`, x, y: lines.face, hold: 'bottom', look: 'carved', lines: nameLines(name, seat.w - 4, nameSizes(seat, wide, lines.s), [HEAD, sleeps ? SLEEP : NAME], measure, lines.face - lines.lip - (cloth === null ? 0 : cloth.h + 24) > 64 ? 2 : 1), lit })
+      const fittedName = nameLines(name, seat.w - 4, nameSizes(seat, wide, lines.s), [HEAD, sleeps ? SLEEP : NAME], measure, lines.face - lines.lip - (cloth === null ? 0 : cloth.h + 24) > 64 ? 2 : 1)
+      if (!fittedName.clipped) completeNames.add(name)
+      found.push({ key: `k ${name}`, x, y: lines.face, hold: 'bottom', look: 'carved', lines: fittedName.lines, lit })
       if (time !== null && flame !== null) {
         const { inside } = time
         found.push({ key: `t ${name}`, x: inside ? x + 1 : x, y: inside ? soul.top - Math.max(flame.h * 0.33, 13) : soul.top - flame.h - 9, hold: 'middle', look: inside ? 'row' : 'row tag', lines: time.lines, lit })
@@ -173,10 +191,13 @@ function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure)
       const gallery = seat.place === 'gallery'
       if (gallery || crypt?.names === true) {
         const got = brought.get(name), tone: readonly [string, string] = [HEAD, sleeps ? (gallery ? '#dcc0a6' : '#cbae9e') : '#ffd9a0']
-        const text = nameLines(name, seat.w - 3, { head: 12, tail: gallery ? 15 : 14 }, tone, measure, gallery ? 2 : 1)
+        const { lines: text, clipped } = nameLines(name, seat.w - 3, { head: 12, tail: gallery ? 15 : 14 }, tone, measure, gallery ? 2 : 1)
+        const replacesHead = time !== null && !gallery && text.length >= 2
+        if (!clipped && !replacesHead) completeNames.add(name)
         if (time !== null) {
           const line: Line = { text: time.lines.map((part) => part.text).join(''), size: 13, face: 'small', colour: '#ffb45a' }
-          if (gallery || text.length < 2) text.push(line); else text[0] = line
+          if (replacesHead) text[0] = line
+          else text.push(line)
         }
         else if (gallery && got !== undefined && got.n >= 1) text.push({ text: amount(Math.round(got.n)), size: fitted(amount(Math.round(got.n)), Math.max(17, Math.min(32, 9 + got.n ** 0.465)), seat.w - 4, measure), face: 'number', colour: waxOf(got.tint).light })
         found.push({ key: `k ${name}`, x, y: gallery ? seat.y + 14 : seat.y + 5, hold: 'top', look: 'carved', lines: text, lit })
@@ -223,15 +244,13 @@ function hallWords(scene: FlowScene, plan: Plan): Word[] {
 }
 
 /** The whole name of a lit thing that shows none, or only a part of it, where it stands. */
-export function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Measure): { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null {
-  const cut = (lines: readonly string[]) => lines.some((line) => line.includes('…'))
+function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Measure, completeNames: ReadonlySet<string>): Caption | null {
   let text: string | null = null
   if (lit?.kind === 'flow') {
     const moon = plan.moons.find((m) => m.flow.id === lit.id)
-    if (moon !== undefined && (moon.name === null || cut(moon.name.lines))) text = moon.flow.name
+    if (moon !== undefined && (moon.name === null || moon.name.clipped)) text = moon.flow.name
   } else if (lit?.kind === 'keeper') {
-    const soul = plan.souls.find((s) => s.name === lit.id), nameless = soul?.seat.place === 'crypt' && plan.hall.crypt?.names !== true
-    if (soul !== undefined && (nameless || cut(nameLines(soul.name, soul.seat.w - 4, { head: 12, tail: 15 }, ['', ''], measure, soul.seat.place === 'gallery' ? 2 : 1).map((l) => l.text)))) text = soul.name
+    if (!completeNames.has(lit.id)) text = lit.id
   } else if (lit?.kind === 'ask') text = scene.asks?.find((ask) => ask.id === lit.id && !plan.letters.some((l) => l.ask.id === ask.id && !l.folded))?.keeper ?? null
   const box = lit === null || text === null ? null : boxOf(plan, lit)
   if (box === null || text === null) return null

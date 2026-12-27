@@ -2,7 +2,7 @@
 // it carries, the parts it is built from, and the markup its author wrote. All
 // of it is one tree, and what is drawn is what leaves.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.ts'
+import { type Expanded, expand, MARK, marksIn, OURS, type Part, type Styles } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
 import { still } from './still.ts'
 import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
@@ -87,7 +87,7 @@ function markedIn(page: Tree.Document): ReadonlyMap<string, Marked> {
 }
 
 /** What a browser takes out of the element that holds it. What follows the first one there goes with it, and so does what is inside it. */
-function misplacedIn(page: Tree.Document): Misplaced[] {
+export function misplacedIn(page: Tree.Document): Misplaced[] {
   const read = markedIn(pageOf(written(page))), out = [...markedIn(page).values()].filter(({ key, holder }) => { const now = read.get(key); return !now || now.holder?.key !== holder?.key }), gone = new Set(out.map(o => o.key))
   const plain = ({ at, tag }: Marked): Holder => ({ at, tag })
   return [...Map.groupBy(out.filter(({ holder }) => !holder || !gone.has(holder.key)), o => o.holder?.key).values()].map(([first]) => ({ ...plain(first!), holder: first!.holder && plain(first!.holder) }))
@@ -125,18 +125,24 @@ export function begin(page: Tree.Document, lang: string, first: readonly Tree.El
   page.childNodes = page.childNodes.filter(n => n.nodeName !== '#documentType')
 }
 
-/** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
-export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
-  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
-  head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
+/** Takes out of a page what no drawing has, and begins it with its foundation, its fonts and the styles of its parts. */
+export function furnish(page: Tree.Document, { lang, css }: Pick<Sheet, 'lang' | 'css'>, styles: Styles): { readonly stilled: readonly string[]; readonly outside: readonly string[]; readonly fonts: Tree.Element } {
+  headOf(page).childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
+  return { stilled, outside, fonts }
+}
+export const markupOf = (page: Tree.Document): string => `<!doctype html>\n${written(page)}\n`
+
+/** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
+export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
+  const page = pageOf(html), marks = marksIn(page), { told, styles } = expand(bodyOf(page), () => marks, parts), { stilled, outside, fonts } = furnish(page, { lang, css }, styles)
   // masc lays its own foundation under a page that it shows, unless the page says that it has one.
   childOf(page, 'html')!.attrs.push({ name: 'data-masc-foundation', value: 'off' })
 
-  const misplaced = misplacedIn(page), vain = vainIn(page, told.used), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
+  const misplaced = misplacedIn(page), vain = vainIn(page, told.used), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), drawn = markupOf(page)
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it still asks for is refused one by one, so that its author can hear of it.
-  head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
-  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, vain, stilled, outside, missing }
+  headOf(page).childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
+  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markupOf(page) }, parts: told, misplaced, vain, stilled, outside, missing }
 }

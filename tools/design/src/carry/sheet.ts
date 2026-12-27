@@ -39,7 +39,7 @@ function handing({ name, html }: Part): Part {
 export function sheetFile({ sheet, lang, parts, components, styles, scripts, address }: Stands): { readonly page: string; readonly stilled: Stilled } {
   const page = pageOf(sheet)
   // Nothing has a mark here, so nothing is marked.
-  expand(bodyOf(page), new Map(), parts.filter(p => !components.get(p.name)?.element).map(handing))
+  expand(bodyOf(page), () => new Map(), parts.filter(p => !components.get(p.name)?.element).map(handing))
   const stilled = still(page, asksIn(components))
   picture(page, address)
   begin(page, lang, [

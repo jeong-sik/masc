@@ -85,8 +85,10 @@ interface Standing {
 const NOT_FOR_IT = new Set(['slot', 'data-meant'])
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
-/** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
-export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
+/** The style sheets of the parts, each with the name of its part. */
+export type Styles = readonly { readonly part: string; readonly style: Tree.Element }[]
+/** Builds what the body holds anew, with every part in its places. `marksOf` gives the marks of what stands in one that the body itself holds. Gives the styles of the parts that are used, which belong into the head. */
+export function expand(body: Tree.Element, marksOf: (outermost: Tree.ChildNode) => ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: Styles } {
   const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, drawn: drawnOf(tree), marks: marksIn(tree), holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
   const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = [], untaken: Untaken[] = []
   const places = new Map<string, Omit<Place, 'draws' | 'bare'>>(), draws = new Map<string, string[]>(), bare = new Map<string, string[]>()
@@ -132,9 +134,9 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
 
   const left: { readonly one: Standing; readonly into: Tree.ParentNode }[] = []
   const go = (all: readonly Standing[], into: Tree.ParentNode) => { for (let i = all.length; i--;) left.push({ one: all[i]!, into }) }
-  const sheet: Scope = { marks, within: [], given: undefined }, written = body.childNodes
+  const written = body.childNodes.map(node => ({ node, scope: { marks: marksOf(node), within: [], given: undefined } satisfies Scope }))
   body.childNodes = []
-  go(written.map(node => ({ node, scope: sheet })), body)
+  go(written, body)
   for (let next = left.pop(); next; next = left.pop()) {
     const { into, one: { node, scope, mark: outer, slotted, from = [], meant = [] } } = next, { given } = scope
     by = next.one.by
@@ -186,7 +188,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   return {
     told: {
       used: [...used], unknown: [...unknown], circular: [...circular], unplaced, untaken, inDrawing: [...inDrawing],
-      unclosed: [...unclosedIn(written.flatMap(node => [...nodesOf(node)]), marks), ...[...parts].flatMap(([name, part]) => (used.has(name) ? unclosedIn(nodesOf(part.tree), part.marks, `${name}/`) : []))],
+      unclosed: [...written.flatMap(({ node, scope }) => unclosedIn(nodesOf(node), scope.marks)), ...[...parts].flatMap(([name, part]) => (used.has(name) ? unclosedIn(nodesOf(part.tree), part.marks, `${name}/`) : []))],
       built: {
         places: Object.fromEntries([...places].map(([at, place]) => [at, { ...place, draws: draws.get(at) ?? [], ...(bare.has(at) ? { bare: hash(bare.get(at)!.join(' ')) } : {}) }])),
         parts: Object.fromEntries([...parts].flatMap(([name, part]) => (used.has(name) ? [[name, writtenIn(part.html, part.tree)]] : []))),

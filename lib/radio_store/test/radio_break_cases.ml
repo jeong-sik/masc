@@ -170,3 +170,84 @@ let check_reopened id db =
                           created_at, started_at, ends_at, start_seq) \
      VALUES ('intervening', 'voice', 'finished', 'show', 1, 1, 108, 109, 110, 2)";
   check_call "the bulletin explains only the immediately preceding start" None
+
+let receive db id ~at ~receipt =
+  let notice = match ok (Radio_store.Signal.find db id) with
+    | None -> Alcotest.fail "missing presenter call"
+    | Some notice -> notice in
+  Alcotest.(check bool) "claim the call" true
+    (write db (fun writing -> Signals.claim writing notice));
+  Alcotest.(check bool) "record its receipt" true
+    (write db (fun writing -> Signals.delivered writing id ~at ~receipt))
+
+let binding = Radio_store.Signal.cue
+let address = [ "channel", `String "main"; "host", `String "rin"; "programme_key", `String "show" ]
+let gap = Absence.Gap "song"
+let called_at = 120.
+let sent_before_cut = 115.
+let receipt_at = 122.5
+let reminder_delay = 5
+
+let post_call db anchor fields ~at =
+  write db (fun writing ->
+    let* context = scope (Database.reading writing) in
+    let key = Absence.key context (Absence.name context anchor) in
+    let+ posted = Signals.post writing ~binding Signals.Laws.Break_due
+        (address @ fields) ~key ~returns:(fun _ -> None) ~at () in
+    posted.id)
+
+let song_covers_fill db =
+  write db (fun writing ->
+    let+ count = Database.change writing
+      "INSERT INTO segments(id, kind, status, programme_key, standby_fill, duration, \
+                            created_at, started_at, ends_at, start_seq) VALUES \
+       ('spot', 'voice', 'finished', 'show', 1, 10, 99, 100, 110, 1), \
+       ('song', 'track', 'finished', 'show', 1, 10, 109, 110, 120, 2)" [] in
+    Alcotest.(check int) "a station clip followed by a song" 2 count);
+  let old = post_call db (Absence.Clip "spot")
+      [ "reason", `String "station_fill"; "segment_id", `String "spot" ] ~at:101. in
+  receive db old ~at:102. ~receipt:"earlier";
+  let cue = write db (fun writing ->
+    let* context = scope (Database.reading writing) in
+    let key = Absence.key context "pre_break:main:show:song" in
+    let payload = address @ [ "reason", `String "pre_break"; "track_segment_id", `String "song" ] in
+    let+ posted = Signals.call_in_voice writing ~binding ~channel:"main" ~host:"rin"
+        payload ~key ~returns:(fun _ -> None) ~at:sent_before_cut in
+    posted.id) in
+  receive db cue ~at:116. ~receipt:"advance";
+  let context = ok (scope db) in
+  Alcotest.(check bool) "the song receipt settles the older call" true
+    (Option.is_none (ok (Absence.uncovered db context old)))
+
+let after_song db now =
+  let decision, resumed = write db (fun writing ->
+    let* context = scope (Database.reading writing) in
+    Absence.follow writing context ~anchor:gap ~known:None ~since:(Some sent_before_cut)
+      ~after_song:true ~delay:reminder_delay ~now) in
+  Alcotest.(check bool) "the old call stays settled" false resumed;
+  decision
+
+let first_gap db =
+  (match after_song db called_at with
+   | Absence.Ask since ->
+     Alcotest.(check (option (float 0.))) "retain the wait across the cut" (Some sent_before_cut) since
+   | Absence.Keep _ | Absence.Remind _ | Absence.Quiet ->
+     Alcotest.fail "the advance receipt cannot replace the first call after the song");
+  post_call db gap [ "reason", `String "idle" ] ~at:called_at
+
+let check_gap id db =
+  let due = receipt_at +. float_of_int reminder_delay in
+  let keep label now =
+    match after_song db now with
+    | Absence.Keep call -> Alcotest.(check string) label id call.id
+    | Absence.Ask _ | Absence.Remind _ | Absence.Quiet -> Alcotest.fail label in
+  keep "a restart before delivery retains the new call" (called_at +. 1.);
+  receive db id ~at:receipt_at ~receipt:"after";
+  keep "the delay starts at delivery" (due -. 0.25);
+  match after_song db due with
+  | Absence.Remind (call, notice) ->
+    Alcotest.(check string) "the gap owns the reminder" id call.id;
+    Alcotest.(check string) "same delivery" id notice.id;
+    Alcotest.(check (option string)) "the receipt after the song" (Some "after") notice.receipt
+  | Absence.Ask _ | Absence.Keep _ | Absence.Quiet ->
+    Alcotest.fail "the gap receipt is due for a reminder"

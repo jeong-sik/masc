@@ -159,7 +159,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     label = question.text
   } else if (opened?.kind === 'keeper') {
     const keeper = now.keepers.find(({ name }) => name === opened.id)
-    if (keeper !== undefined) content = html`<${KeeperCard} keeper=${keeper} scene=${now} clock=${clock} until=${until.keepers} faces=${faces} />`
+    if (keeper !== undefined) content = html`<${KeeperCard} picture=${(worn ?? look).id} keeper=${keeper} scene=${now} clock=${clock} until=${until.keepers} faces=${faces} />`
     label = opened.id
   } else if (opened?.kind === 'flow') {
     const flow = now.flows?.find(({ id }) => id === opened.id)

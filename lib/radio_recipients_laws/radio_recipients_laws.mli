@@ -39,3 +39,12 @@ type backlog =
 val heard_during : interval -> bool -> bool -> bool -> bool -> decision
 
 val in_break : bool -> bool -> backlog -> decision -> decision -> decision
+
+val first_copy : bool -> bool -> bool
+
+type reader =
+| At_mic
+| At_desk
+| Unnamed
+
+val story_for : reader -> bool -> bool -> bool -> bool -> decision

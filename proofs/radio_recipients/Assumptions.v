@@ -20,3 +20,10 @@ Print Assumptions between_cuts_only_a_fresh_call_is_lost.
 Print Assumptions an_ordinary_queue_retires_the_call.
 Print Assumptions a_bulletin_can_only_delay_a_valid_call.
 Print Assumptions a_call_needs_its_original_break_and_a_current_report.
+Print Assumptions a_writer_never_gets_a_copy.
+Print Assumptions a_second_role_never_gets_a_copy.
+Print Assumptions a_closed_story_cannot_be_sent.
+Print Assumptions a_shared_wire_does_not_name_a_reader.
+Print Assumptions a_desk_cannot_receive_a_presenters_notice.
+Print Assumptions a_presenter_cannot_receive_a_desks_notice.
+Print Assumptions a_named_desk_gets_a_current_story.

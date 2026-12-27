@@ -207,3 +207,49 @@ Proof.
   intros [] [] [] air report; cbn; try solve [intuition discriminate].
   pose proof (delivery_requires_both_assignment_and_line air report). intuition.
 Qed.
+
+(** A story handed in at the station can have two audiences. The
+    presenter goes first. Do not also notify that person at a desk. *)
+Definition first_copy (writer already_told : bool) : bool :=
+  negb (writer || already_told).
+
+Theorem a_writer_never_gets_a_copy : forall seen, first_copy true seen = false.
+Proof. intros; reflexivity. Qed.
+
+Theorem a_second_role_never_gets_a_copy :
+  forall writer, first_copy writer true = false.
+Proof. intros writer. destruct writer; reflexivity. Qed.
+
+(** Older notices did not name the recipient. Only a private line
+    identifies their reader. Named notices must retain the role and
+    the line they were issued for, including a shared fallback. *)
+Inductive reader := At_mic | At_desk | Unnamed.
+
+Definition story_for (who : reader) (open_now mic desk shared : bool) : decision :=
+  let right :=
+    match who with
+    | At_mic => mic
+    | At_desk => desk
+    | Unnamed => negb shared && (mic || desk)
+    end in
+  route (open_now && right) true.
+
+Theorem a_closed_story_cannot_be_sent :
+  forall who mic desk shared, story_for who false mic desk shared = Retire.
+Proof. intros; reflexivity. Qed.
+
+Theorem a_shared_wire_does_not_name_a_reader :
+  forall open_now mic desk, story_for Unnamed open_now mic desk true = Retire.
+Proof. intros. destruct open_now; reflexivity. Qed.
+
+Theorem a_desk_cannot_receive_a_presenters_notice :
+  forall open_now desk shared, story_for At_mic open_now false desk shared = Retire.
+Proof. intros. destruct open_now; reflexivity. Qed.
+
+Theorem a_presenter_cannot_receive_a_desks_notice :
+  forall open_now mic shared, story_for At_desk open_now mic false shared = Retire.
+Proof. intros. destruct open_now; reflexivity. Qed.
+
+Theorem a_named_desk_gets_a_current_story :
+  forall mic shared, story_for At_desk true mic true shared = Deliver.
+Proof. intros; reflexivity. Qed.

@@ -109,3 +109,24 @@ let in_break valid occupied queue air report =
         | Bulletins -> Wait
         | Committed -> Retire)
   else Retire
+
+(** val first_copy : bool -> bool -> bool **)
+
+let first_copy writer already_told =
+  negb ((||) writer already_told)
+
+type reader =
+| At_mic
+| At_desk
+| Unnamed
+
+(** val story_for : reader -> bool -> bool -> bool -> bool -> decision **)
+
+let story_for who open_now mic desk shared =
+  let right =
+    match who with
+    | At_mic -> mic
+    | At_desk -> desk
+    | Unnamed -> (&&) (negb shared) ((||) mic desk)
+  in
+  route ((&&) open_now right) true

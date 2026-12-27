@@ -1,4 +1,4 @@
-import { cmpRational, reduceRational, subRational } from '../exact-time.mjs'
+import { addRational, cmpRational, reduceRational, subRational } from '../exact-time.mjs'
 import { ordinaryRests, planRests, writtenCapacity } from './gp-capacity.mjs'
 import { checkFollowingSimile, checkRhythm, fileReference, inspectNote, writtenDuration } from './gp-beat-check.mjs'
 import { noteLinks, problem } from './gp-transpose-fingering.mjs'
@@ -104,7 +104,45 @@ function complete(row) {
   }
 }
 
-export function planRebar(tree, score, { track, staff, voice }, first, last) {
+// These rows are mandatory even with one-byte ids and no formatting.
+// A long chord in a short meter can produce many copies of every note.
+// Check a lower bound before allocating the extra measures. The archive
+// checks the complete encoded size, including all other files, before ZIP.
+const perMeasure = '<MasterBar><Bars>0</Bars></MasterBar><Voice id="0"><Beats>0</Beats></Voice>'.length
+const perStaff = '<Bar id="0"><Voices>0</Voices></Bar>'.length
+const perSplit = '<Beat id="0"><Rhythm ref="0"/></Beat><Rhythm id="0"><NoteValue>Half</NoteValue></Rhythm>'.length
+const perTie = '<Note id="0"><Tie origin="true" destination="true"/></Note>'.length
+
+function checkExtension(tree, sources, first, left, [units, parts], limit) {
+  const measure = BigInt(perMeasure + perStaff * refs(tree.masters.at(-1), 'Bars').length)
+  const encoder = new TextEncoder(), serializer = new XMLSerializer(), sizes = new WeakMap()
+  function tieBytes(head) {
+    if (!sizes.has(head)) {
+      const props = one(head, 'Properties')
+      const bytes = props ? encoder.encode(serializer.serializeToString(props)).byteLength : 0
+      sizes.set(head, BigInt(perTie + bytes))
+    }
+    return sizes.get(head)
+  }
+  let elapsed = [0n, 1n], splitBytes = 0n, count = 0n
+  for (let i = first; i < sources.length; i++) {
+    const source = sources[i]
+    // Floor at the onset, ceil at the end. A note ending on the barline
+    // has no fragment in the next measure.
+    const start = elapsed[0] * parts / (elapsed[1] * units)
+    elapsed = addRational(elapsed, i === first ? left : lengthOf(source.beat))
+    count = 1n + (elapsed[0] * parts - 1n) / (elapsed[1] * units)
+    const fragments = count - start
+    if (fragments > 1n || source.parts.length) {
+      const bytes = source.heads.reduce((n, head) => n + tieBytes(head), BigInt(perSplit))
+      splitBytes += fragments * bytes
+    }
+  }
+  if (measure * count + splitBytes > BigInt(limit))
+    problem(sources[first], '마디 ' + count + '개를 추가하면 악보 읽기 한도를 넘습니다. 음표 길이나 박자표를 확인하세요.')
+}
+
+export function planRebar(tree, score, { track, staff, voice }, first, last, limit) {
   const pos = { track, staff, voice, bar: first, beat: 0, note: 0 }
   const stave = selectedStaff(score, pos)
   integer(voice, 0, 3, '성부')
@@ -121,15 +159,18 @@ export function planRebar(tree, score, { track, staff, voice }, first, last) {
   checkConnections(sources)
   checkFollowingSimile(tree, staffSlot, last)
   let cursor = 0
-  for (const source of sources) {
+  for (const [index, source] of sources.entries()) {
     let left = lengthOf(source.beat)
     if (left[0] <= 0n) problem(source, '길이가 있는 박을 선택하세요.')
     while (left[0] > 0n) {
       if (cursor === rows.length) {
         if (last !== score.masterBars.length - 1)
           problem(source, '선택 구간의 시간이 부족합니다. 다음 마디까지 선택하거나 빈 마디를 넣으세요.')
-        if (jump(tree, score, last + 1)) problem(source, '반복이나 이동 기호 뒤에 새 마디를 이어 붙일 수 없습니다.')
         const { capacity } = rows.at(-1)
+        if (cursor === last - first + 1) {
+          if (jump(tree, score, last + 1)) problem(source, '반복이나 이동 기호 뒤에 새 마디를 이어 붙일 수 없습니다.')
+          checkExtension(tree, sources, index, left, capacity, limit)
+        }
         rows.push({ pos: { ...pos, bar: first + cursor }, capacity, remaining: capacity, zone, ids: [], parts: [] })
       }
       const row = rows[cursor]

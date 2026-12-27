@@ -218,12 +218,6 @@ let launch_supervised_fiber_body
          from a genuine missed-resolution bug. *)
       let cancelled_by_parent = Atomic.make false in
       let cancelled_by_shutdown_request = Atomic.make false in
-      (* Process-local sibling lifetime only: heartbeat completion closes the
-         Board worker without creating durable admission or recovery state. *)
-      let board_worker_stop, resolve_board_worker_stop = Eio.Promise.create () in
-      let stop_board_worker () =
-        ignore (Eio.Promise.try_resolve resolve_board_worker_stop () : bool)
-      in
       let resolve_done ~source value =
         if not (Atomic.get resolved) then
           (* Issue #18335: the keepalive layer (keeper_keepalive.ml:760-791)
@@ -243,30 +237,9 @@ let launch_supervised_fiber_body
       Eio_guard.protect
         (fun () ->
            try
-             (* MASC owns the worker's input and durable callbacks, while AGENT_CORE
-                owns target admission, dispatch, and advancement. The fork
-                itself lives in [Keeper_keepalive] so both lane-start paths
-                produce the same lane. *)
-             Keeper_keepalive.fork_board_attention_worker
-               ~sw:lane_sw
-               ~ctx
-               ~keeper_name:meta.name
-               ~stop:board_worker_stop;
-             (* Keeper lifetime, idle duration, and progress age are
-                observations only. The supervisor runs the lane directly;
-                configured provider/tool boundaries and explicit operator
-                lifecycle events remain independent typed mechanisms. *)
-             Eio_guard.protect
-               (fun () ->
-                  Keeper_keepalive.run_heartbeat_loop
-                    ~first_self_wake:Keeper_keepalive_signal.At_launch
-                    ~registry_entry:reg
-                    ctx
-                    meta
-                    reg.fiber_stop
-                    ~wakeup:reg.fiber_wakeup
-                    ~cadence_sleeping:reg.cadence_sleeping)
-               ~finally:stop_board_worker;
+             Keeper_keepalive.run_lane
+               ~first_self_wake:Keeper_keepalive_signal.At_launch
+               ~registry_entry:reg ctx meta;
              (* A normal return is an explicit stop/shutdown path. Observed
                 idle/progress ages never rewrite it into a crash. *)
              let terminalize_normal () =

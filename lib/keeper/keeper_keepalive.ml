@@ -421,6 +421,22 @@ let fork_egress_proxy
              (Printexc.to_string exn)))
 ;;
 
+(* The initial and supervised launch paths must start the same listeners.
+   Their lifetime is the lane's switch. Ending its heartbeat also stops
+   the accept loop and all its active connections. *)
+let run_lane ~first_self_wake ~(registry_entry : Keeper_registry.registry_entry)
+    (ctx : _ context) (meta : keeper_meta) =
+  let stop, finish = Eio.Promise.create () in
+  Eio_guard.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) @@ fun () ->
+  fork_board_attention_worker ~sw:ctx.sw ~ctx ~keeper_name:meta.name ~stop;
+  fork_egress_proxy ~sw:ctx.sw ~ctx ~reg:registry_entry ~keeper_name:meta.name
+    ~backend:(Keeper_meta_contract.microvm_backend_for_profile
+        ~sandbox_profile:meta.sandbox_profile meta.microvm_backend)
+    ~network_mode:meta.network_mode ~stop;
+  run_heartbeat_loop ~first_self_wake ~registry_entry ctx meta registry_entry.fiber_stop
+    ~wakeup:registry_entry.fiber_wakeup ~cadence_sleeping:registry_entry.cadence_sleeping
+;;
+
 (* ── Lifecycle bootstrap / publish helpers ── *)
 
 let bootstrap_live_keeper_meta ~(ctx : _ context) (m : keeper_meta)
@@ -1058,7 +1074,6 @@ let rec start_keepalive
         Keepalive_fiber_start_rejected err
       | Ok () ->
         let stop = reg.fiber_stop in
-        let wakeup = reg.fiber_wakeup in
         let live_meta =
           bootstrap_live_keeper_meta ~ctx m
         in
@@ -1242,40 +1257,7 @@ let rec start_keepalive
         publish_keeper_started ~live_meta;
         Eio.Switch.run ~name:("keeper " ^ live_meta.name) @@ fun _ ->
         let ctx = { ctx with sw = lane_sw } in
-        (* The sidecars are part of this Keeper lane. They cannot outlive the
-           lane's structured-concurrency scope, and a lane reached through
-           recovery carries the same set as a supervised one. *)
-        let board_stop, resolve_board_stop = Eio.Promise.create () in
-        fork_board_attention_worker
-          ~sw:lane_sw
-          ~ctx
-          ~keeper_name:live_meta.name
-          ~stop:board_stop;
-        fork_egress_proxy
-          ~sw:lane_sw
-          ~ctx
-          ~reg
-          ~keeper_name:live_meta.name
-          ~backend:(Keeper_meta_contract.microvm_backend_for_profile
-              ~sandbox_profile:live_meta.sandbox_profile live_meta.microvm_backend)
-          ~network_mode:live_meta.network_mode
-          ~stop:board_stop;
-        Eio_guard.protect
-          (fun () ->
-             run_heartbeat_loop
-               ~first_self_wake
-               ~registry_entry:reg
-               ctx
-               live_meta
-               stop
-               ~wakeup
-               ~cadence_sleeping:reg.cadence_sleeping)
-          ~finally:(fun () ->
-            (* fire-and-forget: the bool says whether this call was the one that
-               resolved it. Either way the worker is told to stop, so there is
-               nothing for the caller to decide. Mirrors the supervisor's
-               [stop_board_worker]. *)
-            ignore (Eio.Promise.try_resolve resolve_board_stop () : bool)))
+        run_lane ~first_self_wake ~registry_entry:reg ctx live_meta)
              ~cleanup:cleanup_tracking
          with
          | Ok () -> Keepalive_started reg

@@ -1320,7 +1320,7 @@
  (modules test_keeper_supervisor)
  (libraries
   masc_test_deps
-  masc.embedded_config masc.config))
+  masc.embedded_config masc.config masc.egress_proxy_decision))
 
 
 (test

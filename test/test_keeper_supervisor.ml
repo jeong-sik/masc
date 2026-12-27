@@ -1968,12 +1968,9 @@ let test_supervised_launch_without_server_root_is_refused () =
       | Some _ -> fail "the lane was settled by something other than the missing root switch"
       | None -> fail "the refused lane was not settled")
 
-(* Fail-closed launch gate: a registry FSM in a terminal state rejects
-   [Fiber_started]; the launch must abort without announcing
-   [Started]/[Running], and the entry's done promise must resolve through
-   the crash path so the sweep observes a typed outcome. Pre-fix the fiber
-   forked and Running was published despite the reject. *)
-let test_supervised_stop_joins_board_attention_worker () =
+(* Exercise the supervisor's real start path. Joining the lane must also
+   release the proxy even if a connected client is still silent. *)
+let test_supervised_stop_joins_workers ~policy () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   ensure_test_runtime ();
@@ -1990,6 +1987,16 @@ let test_supervised_stop_joins_board_attention_worker () =
       ignore (Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name));
       let name = "supervised-board-worker-stop" in
       let meta = make_meta name in
+      let meta =
+        if not policy then meta
+        else (
+          let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:base_dir in
+          mkdir_p (Filename.dirname path);
+          write_file path test_runtime_toml;
+          { meta with sandbox_profile = Micro_vm; sandbox_image = Some "base"
+          ; microvm_backend = Some Masc.Keeper_microvm_backend.Firecracker
+          ; network_mode = Network_policy; activation_mode = Masc.Keeper_activation_mode.On_demand })
+      in
       (match Keeper_meta_store.replace_snapshot config meta with
        | Ok () -> ()
        | Error err -> fail err);
@@ -2020,6 +2027,31 @@ let test_supervised_stop_joins_board_attention_worker () =
            | Ok () -> ()
            | Error error ->
              fail (Keeper_state_machine.transition_error_to_string error));
+      let proxy =
+        if not policy then None
+        else
+          let ready = wait_until ~clock:ctx.clock ~deadline:(Eio.Time.now ctx.clock +. 5.)
+              (fun () -> Option.is_some (Atomic.get reg.egress_proxy)) in
+          check bool "supervisor started the policy proxy" true ready;
+          match Atomic.get reg.egress_proxy with
+          | Some {address = Vsock path; auth} ->
+            let connect sw = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix path) in
+            let status headers =
+              Eio.Time.with_timeout_exn ctx.clock 5. @@ fun () ->
+              Eio.Switch.run @@ fun sw ->
+              let flow = connect sw in
+              Eio.Flow.copy_string
+                ("CONNECT unavailable.invalid:443 HTTP/1.1\r\n" ^ headers ^ "\r\n") flow;
+              Eio.Buf_read.of_flow flow ~max_size:4096 |> Eio.Buf_read.line
+            in
+            check string "unauthenticated connection" "HTTP/1.1 407 Proxy Authentication Required"
+              (status "");
+            let header = Egress_proxy_decision.expected_proxy_authorization ~token:auth in
+            check string "authenticated request meets an empty allowlist" "HTTP/1.1 403 Forbidden"
+              (status ("Proxy-Authorization: " ^ header ^ "\r\n"));
+            Some (path, connect sw)
+          | None | Some {address = Tcp _; _} -> fail "supervisor has no private policy socket"
+      in
       let joined =
         Eio.Time.with_timeout_exn ctx.clock 5.0 (fun () ->
           Masc.Keeper_keepalive.stop_keepalive_and_await
@@ -2032,6 +2064,13 @@ let test_supervised_stop_joins_board_attention_worker () =
        | Masc.Keeper_keepalive.Keeper_joined { terminal = `Stopped; _ } -> ()
        | Masc.Keeper_keepalive.Keeper_joined { terminal = `Crashed reason; _ } ->
          fail ("supervised stop resolved as crashed: " ^ reason));
+      Option.iter (fun (path, client) ->
+          check bool "registration withdrawn" true (Option.is_none (Atomic.get reg.egress_proxy));
+          check bool "socket unlinked" false (Sys.file_exists path);
+          Eio.Time.with_timeout_exn ctx.clock 2. @@ fun () ->
+          let reply = Eio.Buf_read.of_flow client ~max_size:4096 |> Eio.Buf_read.take_all in
+          check string "closed a silent client without an invented response" "" reply)
+        proxy;
       check bool
         "board-attention sibling joined with supervised lane"
         true
@@ -2957,7 +2996,10 @@ let () =
       test_case "supervisor cleanup suppresses cancellation and classifies failures" `Quick
         test_supervisor_cleanup_suppresses_cancellation_and_classifies_failures;
       test_case "supervised stop joins Board worker" `Quick
-        test_supervised_stop_joins_board_attention_worker;
+        (test_supervised_stop_joins_workers ~policy:false);
+      test_case "supervised Firecracker proxy authenticates and stops with the lane" `Quick
+        (fun () ->
+          if Sys.file_exists "/proc/net/unix" then test_supervised_stop_joins_workers ~policy:true ());
       test_case "supervised launch without server root is refused" `Quick
         test_supervised_launch_without_server_root_is_refused;
       test_case "supervised stop does not wait for Librarian" `Quick

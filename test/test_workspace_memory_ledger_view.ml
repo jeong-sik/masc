@@ -1156,6 +1156,48 @@ let test_world_balance_visibility () = with_base @@ fun base_path ->
   check_endpoint "the old transition predates this range" (Some 2)
     (r visible.created_seq visible.created_seq)
 
+(* The row of an edge names the fact the edge starts at. A row that names
+   another fact does not say what changed. *)
+let test_an_edge_row_names_where_it_starts () = with_base @@ fun base_path ->
+  let other = publish ~base_path 101. "alpha" in
+  let first = publish ~base_path 102. "beta" in
+  let second = publish ~base_path 103. "gamma" in
+  let edge =
+    Masc.World_memory_facts.add_edge ~base_path ~now:104. ~actor:"writer"
+      ~from_fact_id:first.fact_id ~to_fact_id:second.fact_id ~kind:Refines ~reason:"more exact"
+    |> require_world in
+  let told () =
+    match Masc.World_memory_changes.history_reader () ~base_path |> require_world with
+    | Some (snapshot, Ok log) ->
+      List.filter (fun (event : World.change_event) -> event.seq = edge.created_seq) log
+      |> List.map (Masc.World_memory_changes.change_for_reader ~reads_keeper:reads_all snapshot)
+    | Some (_, Error error) -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
+    | None -> Alcotest.fail "the World database is missing" in
+  Alcotest.(check bool) "the edge is told" true
+    (told () = [ Masc.World_memory_changes.Shared_edge None ]);
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET target_id = '%s' WHERE seq = %d" other.fact_id
+       edge.created_seq);
+  Alcotest.(check bool) "a row of another fact lacks its evidence" true
+    (told () = [ Masc.World_memory_changes.Missing_change_evidence ])
+
+let test_a_promotion_leaves_another_claim_alone () = with_base @@ fun base_path ->
+  let scope = "workspace" and claim = "what the Keeper promotes" in
+  let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+  let stored = world_write ~base_path ~fact_id ~scope ~now:101. ~actor:"writer" "another claim" in
+  let promotion : Masc.Librarian_lifecycle.world_promotion =
+    { source_fact_ids = []; claim; category = Fact; facets = []; scope; receipt = None } in
+  (match
+     Masc.World_memory_promotion.apply ~base_path ~now:102. ~keeper_id:"writer"
+       ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ]
+   with
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Error (Masc.World_memory_db.Db_unavailable detail) -> Alcotest.fail detail
+   | Ok _ -> Alcotest.fail "a promotion wrote over a fact of another claim");
+  let { Masc.World_memory_snapshot.facts; _ } =
+    Masc.World_memory_snapshot.read ~base_path () |> require_world in
+  Alcotest.(check bool) "the stored fact keeps its text and revision" true (facts = [ stored ])
+
 let test_world_balance_gaps () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "alpha" in
   let b = publish ~base_path 102. "beta" in
@@ -1279,6 +1321,10 @@ let () = Alcotest.run "workspace memory ledger view"
   [ "world window",
     [ Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
     ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
+    ; Alcotest.test_case "an edge row names where the edge starts" `Quick
+        test_an_edge_row_names_where_it_starts
+    ; Alcotest.test_case "a promotion leaves another claim alone" `Quick
+        test_a_promotion_leaves_another_claim_alone
     ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps
     ; Alcotest.test_case "current version" `Quick test_world_balance_anchor
     ; Alcotest.test_case "verify preceding visibility" `Quick test_world_prior_visibility

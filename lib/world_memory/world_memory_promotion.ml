@@ -138,7 +138,8 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
 ;;
 
 (* A promotion that names no shared claim joins the fact that shows its text: a
-   shared claim's fact, or the one keyed on the text. *)
+   shared claim's fact, or the one keyed on the text. An id is a cut hash, so a
+   fact under that key can hold another claim; it is not written over. *)
 let join_text ~promotion db ~now ~actor ~proposal ~active ~scope ~claim ~facets ~category =
   let shows_text (fact : world_fact) =
     fact.scope = scope && String.equal fact.claim claim && not (is_text_fact fact)
@@ -153,6 +154,10 @@ let join_text ~promotion db ~now ~actor ~proposal ~active ~scope ~claim ~facets 
   in
   match stored with
   | Some stored when not (is_active_lifecycle stored.lifecycle) -> Ok None
+  | Some stored when stored.scope <> scope || not (String.equal stored.claim claim) ->
+    Error
+      (World_memory_db.Invalid_state
+         (Printf.sprintf "world fact %s holds another claim than the promotion of its id" fact_id))
   | Some _ | None ->
     put_joined ~promotion db ~now ~actor ~fact_id ~stored ~proposal:(Some proposal) ~folding:[]
       ~corroborated:false ~scope ~claim ~facets ~category

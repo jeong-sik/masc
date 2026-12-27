@@ -40,7 +40,7 @@ let gets { facts; entries } (event : change_event) =
   | Index_upserted, _ -> Ids.mem event.target_id entries
   | (Fact_upserted | Fact_lifecycle_changed), _ -> By_id.mem event.target_id facts
   | Edge_added, Some (Edge_written { from_fact_id; to_fact_id; from_scope = _; to_scope = _ }) ->
-    By_id.mem from_fact_id facts && By_id.mem to_fact_id facts
+    List.for_all (fun id -> By_id.mem id facts) [ event.target_id; from_fact_id; to_fact_id ]
   | Edge_added, (Some (Fact_written _) | None) -> false
 ;;
 
@@ -148,12 +148,13 @@ let change_for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
     | Digest_committed, None -> Shared_digest
     | ((Fact_upserted | Fact_lifecycle_changed) as kind), Some (Fact_written { previous; current }) ->
       change_of_fact ~kind ~previous ~current
-    | Edge_added, Some (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope }) ->
+    | Edge_added, Some (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
+      when String.equal from_fact_id event.target_id ->
       if is_private_scope from_scope || is_private_scope to_scope
       then Private_change
       else change_of_edge ~seq:event.seq ~from_fact_id ~to_fact_id
     | (Fact_upserted | Fact_lifecycle_changed), (None | Some (Edge_written _))
-    | Edge_added, (None | Some (Fact_written _))
+    | Edge_added, (None | Some (Fact_written _ | Edge_written _))
     | (Index_upserted | Digest_committed), Some _ -> Missing_change_evidence
 ;;
 

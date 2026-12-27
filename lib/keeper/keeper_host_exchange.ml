@@ -297,6 +297,14 @@ let publish ~fs ~registry_root ~with_outbox ~root ~dev ~ino ~components ~name ~c
   let* target = Fs_compat.capability_publication_target ~allowed_root_path:root
       ~allowed_root_device:dev ~allowed_root_inode:ino ~parent_components:components
       ~target_leaf:name ~permissions:0o600 |> Result.map_error (fun _ -> Unavailable) in
+  (* Each open runs recovery for the same exchange owner. A second open
+     must not reconcile an in-flight record, even if its file will land
+     in a different directory. Hold the registry through lane release.
+     The separate parent lock still covers aliases across registries. *)
+  let held = Eio.Path.stat ~follow:true registry_root in
+  let key = Filename.concat Filename.dir_sep
+      (Printf.sprintf "keeper-exchange-recovery:%Ld:%Ld" held.dev held.ino) in
+  File_lock_eio.with_mutex_canonical key @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let* registry = Fs_compat.Publication_recovery.open_registry ~sw ~fs ~registry_root
       |> Result.map_error (fun _ -> Unavailable) in

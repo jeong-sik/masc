@@ -206,6 +206,9 @@ export function mountStudio(host, bridge) {
     score,
     view = 'roll'
   let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
+  // Only beat copies can travel between projects opened by this Studio.
+  // Closing the workspace releases its clipboard without a storage write.
+  const gpClipboard = {}
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -2030,7 +2033,7 @@ export function mountStudio(host, bridge) {
     ])
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
-      bridge: { ...bridge, arrangements }, zip, project: source ? song : null,
+      bridge: { ...bridge, arrangements }, zip, clipboard: gpClipboard, project: source ? song : null,
       bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
       position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },

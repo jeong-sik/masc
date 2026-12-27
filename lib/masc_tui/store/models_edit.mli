@@ -49,6 +49,7 @@ type t =
     }  (** The first order there is becomes everybody's in any case. *)
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
+  | Remove_orders of string list  (** Orders nobody uses, all in one save. *)
       (** The Keepers that walk it go to [keepers_to], which also becomes the
           default when the removed order was it. [None] when nobody walks
           it. *)

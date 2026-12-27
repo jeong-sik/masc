@@ -280,6 +280,13 @@ let saved settings : Models_edit.t -> Say.t = function
       |> and_in_patches settings order
            ~ko:(Printf.sprintf "%s에서 다른 순서를 고르세요.")
            ~en:(Printf.sprintf "Choose another order in %s.")
+  | Remove_orders orders ->
+      let count = List.length orders in
+      Say.make
+        ~ko:(Printf.sprintf "사용하는 Keeper가 없는 순서 %d개를 삭제했습니다." count)
+        ~en:
+          (if count = 1 then "Deleted 1 unused order."
+           else Printf.sprintf "Deleted %d unused orders." count)
   | Put_keepers { keepers; order } -> keepers_moved settings keepers order
   | For_everybody order -> Say.concat ~sep:" " (everybody_on settings order)
   | Replace_model { model; with_; describe; _ } ->

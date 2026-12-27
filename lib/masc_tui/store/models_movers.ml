@@ -26,6 +26,7 @@ let moves (settings : Wire_models.t) (edit : Models_edit.t) =
   | Set (Set_default { order }) -> to_ order (fun k -> k.follows_default)
   | Remove_order { order; keepers_to = Some target } -> to_ target (is_on order)
   | Remove_order { keepers_to = None; _ }
+  | Remove_orders _
   | Set
       ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
       | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _

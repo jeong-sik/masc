@@ -327,7 +327,8 @@ let along (settings : Wire_models.t) edit =
       | Enable_account { enabled = true; _ }
       | Label_account _ | Limit_account _ | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-  | Limit_order _ | Remove_order _ | Replace_model _ | Move_account _ | Put_in_order _
+  | Limit_order _ | Remove_order _ | Remove_orders _
+  | Replace_model _ | Move_account _ | Put_in_order _
   | Start_from _ | Leave_default _ | Follow_default _ ->
       []
 

@@ -708,7 +708,7 @@ let serve_loaded_meta
       && Option.is_none query.max_px
     in
     let playback = is_raw_native && not query.download &&
-      (match meta.kind with
+      (match Attachment_store.media_kind_of_content meta.content with
        | Attachment_store.Audio | Video -> true
        | Image | Document -> false)
     in

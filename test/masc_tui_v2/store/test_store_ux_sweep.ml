@@ -1302,6 +1302,7 @@ let test_ux_sweep_12_fixes () =
       keeper = "beta";
       tool_name = "shell";
       input_json = "beta cmd 1";
+      decision_route = Some Dashboard_gate;
       waiting_s = Some 10.0;
       phase = "pending";
     }

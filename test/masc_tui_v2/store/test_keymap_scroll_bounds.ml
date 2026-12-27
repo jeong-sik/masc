@@ -1333,6 +1333,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             keeper = "alpha";
             tool_name = "deploy";
             input_json = gate_json;
+            decision_route = Some Dashboard_gate;
             waiting_s = Some 5.0;
             phase = "pending";
           }));

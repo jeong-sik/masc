@@ -17,6 +17,62 @@ type ManifestEntry = {
 
 const outDirs: string[] = []
 
+function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.ModuleInfo | null, target: number) {
+  const consumers = new Map<string, Set<string>>()
+  const registry = new Set<string>()
+  const all = [...ids]
+  const files = new Set(all.filter(id => id.includes('/dashboard/src/') && !id.includes('/node_modules/')))
+  for (const id of files) {
+    if (id.endsWith('/src/workspaces/registry.ts')) {
+      for (const entry of info(id)?.dynamicallyImportedIds ?? []) registry.add(entry)
+    }
+  }
+  for (const root of all) {
+    const meta = info(root)
+    if (!meta || !meta.isIncluded || !(meta.isEntry || meta.dynamicImporters.length > 0)) continue
+    const pending = [root]
+    while (pending.length > 0) {
+      const id = pending.pop()
+      if (!id) continue
+      const entries = consumers.get(id) ?? new Set<string>()
+      if (entries.has(root)) continue
+      entries.add(root)
+      consumers.set(id, entries)
+      const module = info(id)
+      if (module?.isIncluded) pending.push(...module.importedIds)
+    }
+  }
+  const groups = new Map<string, string>()
+  const names = new Map<string, string>()
+  for (const [id, roots] of consumers) {
+    if (!files.has(id) || roots.size < 2) continue
+    const owners = [...roots]
+    if (owners.some(root => info(root)?.isEntry)) {
+      groups.set(id, 'app-shared')
+      continue
+    }
+    const family = (root: string) => root.split('/src/workspaces/')[1]?.split('/')[0] ?? 'other'
+    const main = owners.filter(root => registry.has(root))
+    const keys = new Set(owners.map(root => {
+      if (target === 1) return family(root)
+      if (registry.has(root)) return root
+      if (target === 2) return 'lazy-' + family(root)
+      if (target === 3) return 'lazy'
+      if (target === 4 && main.length > 0) return 'lazy'
+      return root
+    }))
+    if (target === 5) {
+      keys.clear()
+      keys.add('shared')
+    }
+    const signature = [...keys].sort().join('|')
+    const name = names.get(signature) ?? ('shared-' + names.size)
+    names.set(signature, name)
+    groups.set(id, name)
+  }
+  return groups
+}
+
 function modulePreloads(html: string): string[] {
   const template = document.createElement('template')
   template.innerHTML = html
@@ -84,7 +140,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([1, 2048, 4096, 8192, 16384, 32768, 65536])('loads the shipped modules with a target of %i bytes', async (target) => {
+  it.each([0, 1, 2, 3, 4, 5])('loads the shipped modules with grouping %i', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -95,9 +151,23 @@ describe('dashboard production bundle preloads', () => {
     const buildResult = await build({
       configFile: resolve(__dirname, '../vite.config.ts'),
       logLevel: 'silent',
+      plugins: [{
+        name: 'casebook-measure-workspace-imports',
+        outputOptions(output) {
+          if (target === 0) return
+          const select = output.manualChunks
+          if (typeof select !== 'function') throw new Error('no manual chunks')
+          let groups: Map<string, string> | undefined
+          const manualChunks: typeof select = (id, api) => {
+            groups ??= groupImports(api.getModuleIds(), api.getModuleInfo, target)
+            return select(id, api) ?? groups.get(id)
+          }
+          return { ...output, manualChunks }
+        },
+      }],
       build: {
         outDir,
-        rollupOptions: { output: { experimentalMinChunkSize: target, onlyExplicitManualChunks: false } },
+        rollupOptions: { output: { experimentalMinChunkSize: 16384, onlyExplicitManualChunks: false } },
         emptyOutDir: true,
         manifest: true,
         sourcemap: false,
@@ -179,6 +249,11 @@ describe('dashboard production bundle preloads', () => {
     report('portrait', 'keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts')
     report('goals', 'work/index.ts', 'work/goals-tab.ts')
     report('lanes', 'lanes/workflows-tab.ts')
+    for (const name of ['account', 'settings', 'models', 'knowledge', 'observability']) {
+      report(name, name + '/index.ts')
+    }
+    report('memory', 'keepers/index.ts', 'keepers/keeper-memory-tab.ts')
+    report('config', 'keepers/index.ts', 'keepers/keeper-config-tab.ts')
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)
       .flatMap(chunk => Object.keys(chunk.modules))
       .map(moduleId => moduleId.replaceAll('\\', '/'))
@@ -216,7 +291,9 @@ describe('dashboard production bundle preloads', () => {
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.name + ' ' + error.message.slice(0, 130)))
       await page.goto(base, { waitUntil: 'domcontentloaded' })
-      const modules = [entryChunk, ...['keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts', 'work/goals-tab.ts', 'lanes/workflows-tab.ts'].map(suffix => {
+      const modules = [entryChunk, ...['keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts', 'work/goals-tab.ts', 'lanes/workflows-tab.ts',
+        'account/index.ts', 'settings/index.ts', 'models/index.ts', 'knowledge/index.ts', 'observability/index.ts',
+        'keepers/keeper-memory-tab.ts', 'keepers/keeper-config-tab.ts'].map(suffix => {
         const chunk = chunks.find(c => c.moduleIds.some(id => id.endsWith('/src/workspaces/' + suffix)))
         if (!chunk) throw new Error('no module for ' + suffix)
         return chunk

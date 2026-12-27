@@ -326,12 +326,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]))
   }, [artifacts, listCurrent, props.entityId])
 
-  const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
+  const loadDocument = useCallback(async (id: string, revision: string | null, signal: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const before = lastShareAnswer.current
     setDocError(null)
     const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
-    if (signal?.aborted) return
+    if (signal.aborted) return
     if (!res.ok) {
       setDocError(res.error.message)
       return
@@ -1029,13 +1029,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [])
 
   const handleEditorPublished = useCallback((newRev: number) => {
-    if (!activeEditorId) return
+    if (!activeEditorId || !isEpochCurrent(epoch) || selectedIdRef.current !== activeEditorId) return
     handleInitialDraftConsumed(activeEditorId)
-    const published = String(newRev)
-    setSelectedRevision(published)
     void loadList('manual')
-    void loadDocument(activeEditorId, published)
-  }, [activeEditorId, handleInitialDraftConsumed, loadList, loadDocument])
+    // A different revision starts a cancellable read when selected.
+    // Publishing the same content can leave the revision unchanged.
+    const published = String(newRev)
+    if (shownRef.current.revision === published) rereadShown(activeEditorId)
+    else setSelectedRevision(published)
+  }, [activeEditorId, epoch, handleInitialDraftConsumed, loadList, rereadShown])
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return

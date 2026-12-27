@@ -37,6 +37,11 @@ val output_to_json : output -> Yojson.Safe.t
 (** [{"rows", "coverage": []}], and [artifacts] holding the export when
     there is one, marked for the host to preserve. *)
 
+type backup = Packet of export | Stored of string
+val with_backup : now:float -> backup -> output -> output
+(** Attach a log export to the measures as either a worker packet or the
+    host's resolved evidence. The study rows themselves remain unchanged. *)
+
 val observation :
   ?scopes:(string -> Operator_quiz_parts.History_scope.t option) ->
   ?grant_scopes:Operator_quiz_parts.Study.scopes ->

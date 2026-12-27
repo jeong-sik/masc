@@ -22,6 +22,7 @@
   masc.iana_zone
   masc.json_field
   masc.lane_action_wire
+  masc.lane_addon_call_context
   masc.operator_quiz
   mcp_protocol
   mcp_protocol.eio

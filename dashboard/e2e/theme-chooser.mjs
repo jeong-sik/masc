@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { raw, themes } from '../design-system/tokens/source.ts'
 import { COLOR_THEMES, PICTURE_THEMES, THEME_PRESETS, THEMES, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { waitForColours } from './theme-inspection.mjs'
+import { checkLanesControls, waitForColours } from './theme-inspection.mjs'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
 
@@ -168,7 +168,7 @@ function checkPalettes(results) {
 
 // A theme query would save the selection again on every load. Read the
 // rendered card as well as the picker's own choice on an unqualified URL.
-export async function checkSavedThemes(page, choose, card, captureSaved) {
+export async function checkSavedThemes(page, choose, card, mobile, captureSaved) {
   const dialog = page.locator('[role=dialog].dl-gallery')
   const results = []
   for (const id of THEME_PRESETS) {
@@ -188,6 +188,7 @@ export async function checkSavedThemes(page, choose, card, captureSaved) {
     const restored = await readCard(page, card)
     assert.deepEqual(restored, before, 'Restore the same painted surfaces after choosing ' + id)
     assert.equal(restored.illustrated, isPictureTheme(id), 'Saved artwork for ' + id)
+    if (mobile) await checkLanesControls(page, { singleRow: true })
     if (!isPictureTheme(id)) await captureSaved(id)
     await page.locator('.dl-trigger').click()
     await checkFocus(dialog, id)

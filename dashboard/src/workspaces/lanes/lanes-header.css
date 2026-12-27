@@ -1,0 +1,102 @@
+.ln-hero {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--card-pad);
+  background: var(--look-banner, var(--bg-2));
+  box-shadow: var(--look-shadow, none);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+}
+
+.ln-hero-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.ln-hero-title {
+  font-family: var(--look-heading, inherit);
+  margin: 0;
+  font-size: var(--fs-16, 1rem);
+  font-weight: 700;
+  color: var(--fg-1);
+}
+
+.ln-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+}
+
+.ln-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--btn-h);
+  padding-inline: var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ln-view-btn:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.ln-view-btn[aria-pressed="true"] {
+  background: var(--brass-soft);
+  border-color: var(--brass-border);
+  color: var(--brass-fg);
+}
+
+.ln-cable {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 18px;
+  height: 0;
+  border-top: 1px dashed currentColor;
+}
+
+.ln-cable::before,
+.ln-cable::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--bg-1);
+}
+
+.ln-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* Leave room for the practice link beside the view switch. Keep both
+   groups free to wrap when the window narrows or the text grows. */
+.ap-shell[data-mobile="true"] .ln-hero {
+  gap: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .ln-view-btn {
+  gap: var(--sp-1);
+  padding-inline: var(--sp-1);
+  min-height: var(--mobile-touch-target-min);
+}

@@ -194,7 +194,7 @@ in a larger settings file.
 | Move one Keeper to another order | 6 presses | 3 presses | 4 presses, 1 field |
 | See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
 | See which accounts rest and until when | 7 presses | 1 press | 2 presses |
-| Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
+| Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 2 fields |
 
 On both screens the model, its effort and its context are one line: `sol high 200k`.
 `/` finds an order, a model, an account or an internal job by its name.

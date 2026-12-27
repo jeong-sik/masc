@@ -23,14 +23,14 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
   isOver: boolean
   missing: boolean
   choiceOrWords: boolean
-  study: StudyLayout | null
+  study?: StudyLayout
   onAnswer: (change: Partial<AskAnswerDraft>) => void
 }) {
   const promptId = useId()
   const inputId = useId()
   const { choiceIds, text, isSkipped } = answer
   const hasChoices = q.choices.length > 0
-  const alternate = study !== null && hasChoices
+  const alternate = study !== undefined && hasChoices
   const [writing, setWriting] = useState(false)
   const words = useRef<HTMLTextAreaElement>(null)
   const offerWords = alternate && !writing && text.length === 0
@@ -50,7 +50,7 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
     `
   }
   // Study and phone layouts put the entire choice on one tappable row.
-  const asRows = study !== null || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
+  const asRows = study !== undefined || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices && !study ? '선택' : null)
   const wordsLabel = alternate ? '보기 대신 직접 입력'
     : choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'
@@ -124,7 +124,7 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
  * two (`choiceOrWords`), and putting down one takes the other away.
  */
 export function AskQuestionEditor({
-  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, study = null, onAnswer,
+  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, study, onAnswer,
 }: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft

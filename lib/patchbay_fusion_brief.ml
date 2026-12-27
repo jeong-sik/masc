@@ -30,39 +30,52 @@ let task_criteria (task : Masc_domain.task) =
       lines "completion_contract" contract.completion_contract
       @ lines "required_evidence" contract.required_evidence
 
-(* A delayed verdict may have been followed by another rejection of this
-   Task. Only the verification named by this event can supply its flaws. *)
-let rejected_flaws ~(event : Patchbay_signal.trigger_envelope)
-    ~(pointer : FC.payload_ref) (task : Masc_domain.task) =
+(* The Task holds the flaws. Its outbox row holds the reason, even when
+   the reviewer did not enumerate any flaws. Join only the named verdict. *)
+let task_rejection ~(event : Patchbay_signal.trigger_envelope)
+    ~(pointer : FC.payload_ref) ~(rejection : Patchbay_task_input.rejection option)
+    (task : Masc_domain.task) =
+  let verification_id = pointer.revision_digest in
   let names_verification (reference : FC.payload_ref) =
     reference.kind = FC.Verification_ref
-    && String.equal reference.id pointer.revision_digest
+    && String.equal reference.id verification_id
+    && String.equal reference.revision_digest
+         (Patchbay_signal.verdict_to_string Patchbay_signal.Verdict_rejected)
   in
   if Patchbay_signal.out_port_matches_fact FC.Out_verdict_rejected event.fact
      && String.equal event.subject_key task.id
      && List.exists names_verification event.refs
   then
-    match
-      List.find_opt
-        (fun (row : Masc_domain.Flaw_rejection.t) ->
-          String.equal row.verification_id pointer.revision_digest)
-        task.flaw_rejections
-    with
-    | Some row ->
-        [ "rejection", `Assoc
-            [ "verification_id", `String row.verification_id
-            ; "flaws", Rejection_flaws.to_yojson row.flaws
-            ] ]
-    | None -> []
+    let reason =
+      match rejection with
+      | Some row when String.equal row.rejected_task task.id
+                      && String.equal row.verification_id verification_id
+                      && String.equal event.event_id verification_id ->
+          [ "reason", `String row.reason ]
+      | Some _ | None -> []
+    in
+    let flaws =
+      match
+        List.find_opt
+          (fun (row : Masc_domain.Flaw_rejection.t) ->
+            String.equal row.verification_id verification_id)
+          task.flaw_rejections
+      with
+      | Some row -> [ "flaws", Rejection_flaws.to_yojson row.flaws ]
+      | None -> []
+    in
+    (match reason @ flaws with
+     | [] -> []
+     | fields -> [ "rejection", `Assoc (("verification_id", `String verification_id) :: fields) ])
   else []
 
-let task_text ~event ~pointer (task : Masc_domain.task) =
+let task_text ~event ~pointer ~rejection (task : Masc_domain.task) =
   let summary =
     Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
       (Masc_domain.task_status_to_string task.task_status)
       task.description
   in
-  match task_criteria task @ rejected_flaws ~event ~pointer task with
+  match task_criteria task @ task_rejection ~event ~pointer ~rejection task with
   | [] -> summary
   | facts -> summary ^ "\nTask review\n" ^ Yojson.Safe.to_string (`Assoc facts)
 
@@ -172,7 +185,7 @@ let board_cause ~(pointer : FC.payload_ref) = function
         (Board.show_board_read_error error);
       Record_unreadable
 
-let read_pointer ~(config : Workspace.config)
+let read_pointer ~(config : Workspace.config) ~rejection
     ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :
     (part, cause) result =
   match pointer.kind with
@@ -180,7 +193,7 @@ let read_pointer ~(config : Workspace.config)
       (* A queued event can outlive the Task's stay in the backlog. *)
       match Workspace.read_task_inspection_r config ~task_id:pointer.id with
       | Ok (Workspace.Inspected_task { task; _ }) ->
-          Ok (Text (task_text ~event ~pointer task))
+          Ok (Text (task_text ~event ~pointer ~rejection task))
       | Ok (Workspace.Task_unobserved | Workspace.Task_deletion_recorded _) ->
           Error Record_absent
       | Error detail ->
@@ -278,11 +291,11 @@ let name_only (pointer : FC.payload_ref) =
     (FC.payload_ref_kind_to_string pointer.kind)
     pointer.id pointer.revision_digest
 
-let read ~config ~headline ~event first rest =
+let read ~config ~headline ~event ?rejection first rest =
   let rec gather texts names = function
     | [] -> Ok (List.rev texts, List.rev names)
     | pointer :: more -> (
-        match read_pointer ~config ~event pointer with
+        match read_pointer ~config ~event ~rejection pointer with
         | Ok (Text text) -> gather (text :: texts) names more
         | Ok Name_only -> gather texts (name_only pointer :: names) more
         | Error cause -> Error { pointer; cause })

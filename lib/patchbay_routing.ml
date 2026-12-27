@@ -115,7 +115,7 @@ type exits = {
 }
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~exits ~members_unread
+    ~rejection ~exits ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_keeper_delivery.delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
@@ -300,7 +300,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         (Patchbay_keeper_delivery.settled_delivery_of_passage
            (Patchbay_fusion_host.dispatch_deliberate
               ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
-              ~config ~emit:exits.panel
+              ~config ~emit:exits.panel ?rejection
               ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
               ~patch_id ~cable_id ~wiring envelope))
   | Patchbay_engine.Trigger_patch_walk
@@ -317,7 +317,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         (Patchbay_keeper_delivery.settled_delivery_of_passage
            (Patchbay_walk_host.dispatch_run
               ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
-              ~config ~exits:exits.walk
+              ~config ~exits:exits.walk ?rejection
               ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
               ~patch_id ~walk ~reviewer envelope))
 
@@ -325,13 +325,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
    answers each effect with what became of it. A delivery that is cancelled
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
-let execute_effects ~config ~now ?happened_at ?outcome ~exits
+let execute_effects ~config ~now ?happened_at ?outcome ~rejection ~exits
     ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
-          execute_effect ~config ~now ?happened_at ?outcome ~exits
+          execute_effect ~config ~now ?happened_at ?outcome ~rejection ~exits
             ~members_unread effect_ )
         :: answered)
       [] effects
@@ -728,7 +728,7 @@ type via =
     }
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
-    ?outcome ?(via = Every_cable) ~subject_owner
+    ?outcome ?rejection ?(via = Every_cable) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) : pass =
   let config_root = config_root_of config in
   let { enabled = enabled_patches; unread = patches_unread }, step =
@@ -798,7 +798,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ?goal_links envelope
       in
       let run effects =
-        execute_effects ~config ~now ?happened_at ?outcome
+        execute_effects ~config ~now ?happened_at ?outcome ~rejection
           ~exits:{ addon = emit_for_addon ~config;
                    panel = emit_for_panel ~config;
                    walk = walk_exits ~config }

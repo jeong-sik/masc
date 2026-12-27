@@ -16,4 +16,5 @@
   masc.patch_walk_laws
   masc.patch_walk_store
   masc.patchbay
+  masc.patchbay_task_input
   masc.patchbay_stage))

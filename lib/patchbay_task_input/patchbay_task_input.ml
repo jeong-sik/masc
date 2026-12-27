@@ -68,6 +68,8 @@ let flaw_progress_key = "flaw_progress"
 type evidence = { occurrence : string; task : string; work : work;
                   revision : string; details : string }
 
+type rejection = { rejected_task : string; verification_id : string; reason : string }
+
 (* The public routing fields and private source are committed together.
    Creation has one optional Goal and no assignee. The verdict authority
    acts on the producer's work, so the two identities need separate checks. *)
@@ -134,13 +136,23 @@ let check_evidence ~input (row : evidence) =
             | Some (`String kind) -> Option.is_some (Shared_types.Completion_authority_kind.of_string kind)
             | _ -> false)
         && (get "evaluator_runtime" = None || string_field "evaluator_runtime") in
+      let rejection =
+        match row.work with
+        | Rejected _ | Rejected_with_flaws _ ->
+            (match get "reason" with
+             | Some (`String reason) when text reason ->
+                 Some { rejected_task = row.task; verification_id = row.occurrence; reason }
+             | Some _ | None -> None)
+        | Submitted | Completed | Claimed | Started | Cancelled | Released
+        | Created | Approved _ -> None
+      in
       let matches = match row.work with
         | Created -> creation ()
         | Approved producer -> decision producer "approved" &&
             (get "notes" = None || trimmed "notes")
-        | Rejected producer -> decision producer "rejected" && status "reason"
+        | Rejected producer -> decision producer "rejected" && Option.is_some rejection
         | Rejected_with_flaws { producer; progress } ->
-            decision producer "rejected" && status "reason"
+            decision producer "rejected" && Option.is_some rejection
             && field flaw_progress_key (Flaw_progress.to_string progress)
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             status "from_status" && status "to_status"
@@ -150,18 +162,28 @@ let check_evidence ~input (row : evidence) =
                   ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
       if text row.occurrence && text row.task && matches
          && matches_routing input fields
-      then Ok row else Error "Task evidence does not match its committed source"
+      then Ok (row, rejection) else Error "Task evidence does not match its committed source"
   | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
 
-let evidence (input : intent) = match input.canonical_details with
+let checked_source (input : intent) = match input.canonical_details with
   | None when is_progress input.work -> Ok None
   | None -> Error "committed Task source has no private record"
   | Some details ->
       check_evidence ~input {occurrence=input.event_id; task=input.task_id; work=input.work;
                       revision=input.revision_digest; details} |> Result.map Option.some
 
+let evidence input = Result.map (Option.map fst) (checked_source input)
+
 type committed = { sequence : int; input : intent; changed : bool } [@@deriving yojson, show]
+
+let rejection (row : committed) =
+  match row.input.work with
+  | Rejected _ | Rejected_with_flaws _ ->
+      Result.map (fun source -> Option.bind source snd) (checked_source row.input)
+  | Submitted | Completed | Claimed | Started | Cancelled | Released
+  | Created | Approved _ -> Ok None
+
 type latest = { keeper : string; task : string; digest : string } [@@deriving yojson, show]
 type t = { latest : latest list; pending : committed list } [@@deriving yojson, show]
 let empty = { latest = []; pending = [] }

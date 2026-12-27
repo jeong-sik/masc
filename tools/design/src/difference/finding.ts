@@ -11,7 +11,7 @@ export type Kind = (typeof KINDS)[number]
 export type Step = readonly [was: number, is: number]
 export type What =
   /** One thing that is said, or several, each of which is held against the other frames by itself. `always` is what is the same in every frame. */
-  | { readonly text: string | readonly string[]; readonly always?: string }
+  | { readonly text: string | readonly string[]; readonly always?: string; readonly enclosed?: number }
   /** How far it moved to the right and down. */
   | { readonly right: number; readonly down: number }
   | { readonly wide?: Step; readonly high?: Step }

@@ -266,6 +266,25 @@ test('of several that are gone with more in them, the line says how much went wi
   assert.deepEqual(asked.map(({ say }) => say.split(', ').at(-1)), ['with 2 elements in each'])
 })
 
+test('grouping equal edits leaves the words inside the quotation alone', PATIENT, async t => {
+  const html = '<main><p>Old</p><p>Old</p></main>', next = 'Box, with 2 elements in it'
+  const { after } = await studio(t, { html }, ['390'])
+  const { asked } = await after({ edits: ['e2', 'e3'].map(mark => ({ in: mark, old: 'Old', new: next })) })
+  const together = asked.filter(({ say }) => say.includes('"Old"'))
+  assert.equal(together.length, 1)
+  assert.ok(together[0]!.say.includes(`"${next}"`))
+  assert.deepEqual(together[0]!.say.match(/\be\d+\b/g), ['e2', 'e3'])
+})
+
+test('a removal with a different number of descendants gets its own line', PATIENT, async t => {
+  const html = '<main><section><p>Rye</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
+  const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e4' }] })
+  assert.equal(asked.length, 2)
+  const count = (mark: string) => asked.find(({ say }) => say.includes(`(${mark} before)`))?.say.split(', ').at(-1)
+  assert.equal(count('e2'), 'with 1 element in it')
+  assert.equal(count('e4'), 'with 2 elements in it')
+})
+
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
   const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''

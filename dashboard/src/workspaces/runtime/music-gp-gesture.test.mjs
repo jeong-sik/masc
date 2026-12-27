@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { beatPositions } from '../../../../tools/alphatex/studio-web/gp-playhead.mjs'
 import { findSymbol, scoreGesture, stringCursor } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
 import { adjacentBeat, beatSpan, fromPlayedBeats, withBeatAnchor } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
 import { playedSelection } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
@@ -55,6 +56,39 @@ it('makes a string move only on release over the same beat and cancels lost capt
   expect(moveString).toHaveBeenCalledExactlyOnceWith(at, 2)
   gesture.destroy()
   expect(host.onpointerdown).toBeNull()
+})
+
+it('selects all written bars of the clicked track on a third click without moving a string', () => {
+  const host = document.createElement('div'), select = vi.fn()
+  const gesture = scoreGesture(host, { hit: () => ({ ...at, track: 3, staff: 1, bar: 4 }),
+    position: () => at, select, mode: () => 'beats', lastBar: () => 90, hover() {} })
+  host.dispatchEvent(new MouseEvent('click', { detail: 3 }))
+  expect(select).toHaveBeenCalledExactlyOnceWith({
+    track: 3, staff: 1, bar: 90, anchor: 0, voice: 0, beat: 0, note: 0, unit: 'bars',
+  })
+  gesture.destroy()
+})
+
+it('maps repeated visits and backwards seeks to the same printed beat with and without movement', () => {
+  const a = openGpArchive('\\ro :4 0.1 0.1 r r | \\rc 2 :1 0.1', { engine, zip })
+  let lookup
+  const { bars } = a.performance({ onTickLookup(table, shift) { lookup = { table, shift } } })
+  const [bar, next, again] = bars
+  expect(bars.map(item => item.index)).toEqual([0, 1, 0, 1])
+  const box = { x: 0, y: 22, w: 360, h: 72 }
+  const bounds = a.current.score.tracks[0].staves[0].bars.flatMap(({ voices }) =>
+    voices[0].beats.map((beat, i) => ({ beat, onNotesX: 20 + i * 80 })))
+  const locate = beatPositions(bounds)
+  const place = (visit, tick, mode = 'smooth') => locate(mode, box, visit.index, 0, visit.tick + tick, lookup)
+  for (const visit of [bar, again, bar]) {
+    expect(place(visit, 0)).toEqual({ x: 19, y: 22, h: 72, w: 2 })
+    expect(place(visit, 480).x).toBeCloseTo(59)
+    expect(place(visit, 480, 'beat').x).toBe(19)
+    expect(place(visit, 960).x).toBe(99)
+    expect(place(visit, 960, 'none')).toBeUndefined()
+    expect(place(visit, 960, 'bar')).toBeUndefined()
+  }
+  expect(place(next, 1920).x).toBeCloseTo(189)
 })
 
 it('orders reverse drags and loops only the inclusive beat range across unlike rhythms', () => {

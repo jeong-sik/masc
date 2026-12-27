@@ -1907,7 +1907,7 @@ export function mountStudio(host, bridge) {
       const zip = await bridge.loadScoreArchive()
       if (!active()) return
       midiScore = openMidiScore(host.firstElementChild, {
-        bridge, current: project && (() => currentMidiScore(project.song, project.draft)),
+        bridge, zip, current: project && (() => currentMidiScore(project.song, project.draft)),
         edit(file) {
           if (!active() || gpEditor) return
           gpEditor = showGpEditor(host.firstElementChild, {

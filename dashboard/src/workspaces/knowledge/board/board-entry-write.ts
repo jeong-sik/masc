@@ -3,7 +3,7 @@
 import { createContext, useContext } from 'react'
 import { graphql, readInlineData } from 'relay-runtime'
 import type { BoardEntryWrite_result$key } from '../../../__generated__/BoardEntryWrite_result.graphql'
-import { currentSessionEpoch } from '../../../core/auth'
+import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { apiErrorOf } from '../../../core/relay-environment'
 import { shortIdentifier } from '../../../lib/short-id'
 import { entityPath, ROUTE } from '../../../routes/paths'

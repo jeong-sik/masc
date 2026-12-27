@@ -4,17 +4,15 @@ import type { ReactNode } from 'react'
 import { graphql, useFragment } from 'react-relay'
 import type { BoardPostHead_post$key } from '../../../__generated__/BoardPostHead_post.graphql'
 import { KeeperBadge } from '../../../components/keeper-badge'
-import type { ApiError } from '../../../core/transport'
 import { formatRelativeTime } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
-import { BoardAuthorKarma, karmaOf } from './board-author-karma'
+import { BoardAuthorKarma, type AuthorKarma } from './board-author-karma'
 
 const headFragment = graphql`
   fragment BoardPostHead_post on BoardPost {
     title
     author
-    ...BoardAuthorKarma_entry
     hearth
     pinned
     createdAtIso
@@ -30,8 +28,8 @@ const headFragment = graphql`
 
 export function BoardPostHead(props: {
   readonly post: BoardPostHead_post$key
-  /** The heading can outlive a failed refresh of the open thread. */
-  readonly refreshFailure?: ApiError | null
+  /** A list heading has no confirmed thread total. */
+  readonly karma?: AuthorKarma
   /** The temporary heading shown while opening a post has no actions. */
   readonly actions?: (author: string) => ReactNode
 }) {
@@ -44,7 +42,7 @@ export function BoardPostHead(props: {
       <div className="kn-min-w-0">
         <div className="kn-row-meta">
           <${KeeperBadge} id=${post.author} />
-          ${props.actions && html`<${BoardAuthorKarma} total=${karmaOf(post, props.refreshFailure ?? null)} />`}
+          ${props.karma && html`<${BoardAuthorKarma} total=${props.karma} />`}
           ${origin && html`
             <span className="kn-badge kn-badge--info" title=${origin.turnRef ?? undefined}>
               ${origin.turnRef ? 'Keeper 턴' : 'Keeper 작성'}

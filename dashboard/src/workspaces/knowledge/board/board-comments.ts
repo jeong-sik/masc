@@ -13,7 +13,7 @@ import { rowsToRead, useNextPage, type LiveQuery } from '../../../core/relay-liv
 import type { ApiError } from '../../../core/transport'
 import { html } from '../../../lib/html'
 import { err } from '../../../lib/result'
-import { karmaOf } from './board-author-karma'
+import { karmaOf, type AuthorKarma } from './board-author-karma'
 import { BoardComment } from './board-comment'
 import { BoardCommentComposer, type ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
@@ -85,6 +85,7 @@ function inOrder(comments: readonly Comment[]): readonly Comment[] {
 
 export function BoardComments(props: {
   readonly post: BoardComments_post$key
+  readonly karma: AuthorKarma
   /** The comment the reader came for, or wrote. It is drawn with those it answers, whether or not its page is loaded. */
   readonly focus: BoardComments_focus$key | null
   readonly live: LiveQuery<BoardPostQuery>
@@ -104,7 +105,7 @@ export function BoardComments(props: {
   const latest = new Map<string, BoardAuthorKarma_entry$key>()
   for (const entry of [...linked, ...loaded, post]) latest.set(entry.author, entry)
   // All authors in a response share the same sources. A partial page invalidates earlier totals too.
-  const current = karmaOf(post, live.failure)
+  const current = props.karma
   const page = useNextPage(live, BOARD_COMMENT_PAGE, async (count, options) => {
     const answer = await fetchRelayQuery<BoardCommentsPageQuery>(pageQuery, { id, count, cursor: pageInfo.endCursor }, options)
     // A post that is gone and one this reader cannot see both give node: null.
@@ -119,7 +120,7 @@ export function BoardComments(props: {
     <${BoardComment}
       key=${comment.id}
       comment=${comment}
-      karma=${current.kind === 'unavailable' ? current : karmaOf(latest.get(comment.author) ?? comment, null)}
+      karma=${current.kind === 'known' ? karmaOf(latest.get(comment.author) ?? comment, null) : current}
       canWrite=${canWrite}
       write=${write}
       here=${comment.id === focus?.id}

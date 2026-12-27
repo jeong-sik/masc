@@ -391,31 +391,37 @@ let newest_by_hash (type a) (hash_of : a -> string) (records : a list) : a Strin
 (* Divergence analysis                                               *)
 (* ================================================================ *)
 
-let find_divergences ?since ?until ~base_path () =
+let read_evaluator_window ?since ?until ~base_path () =
   let* history = read_history ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
-  let window = window history in
+  Ok (window history)
+
+let latest_judgments (window : window) =
   let verdicts =
     newest_by_hash (fun (record : verdict_record) -> record.notes_hash) window.verdicts
   in
   let labels =
     newest_by_hash (fun (record : label_record) -> record.notes_hash) window.labels
   in
+  StringMap.fold
+    (fun hash verdict acc -> (verdict, StringMap.find_opt hash labels) :: acc)
+    verdicts []
+
+let find_divergences ?since ?until ~base_path () =
+  let* window = read_evaluator_window ?since ?until ~base_path () in
   let divergences =
-    StringMap.fold (fun hash (verdict : verdict_record) acc ->
-      match StringMap.find_opt hash labels with
-      | None -> acc
-      | Some (label : label_record) ->
-        if label_verdict_of_verdict verdict.verdict <> label.human_verdict then
-          {
-            notes_hash = hash;
-            evaluator_verdict = verdict.verdict;
-            human_verdict = label.human_verdict;
-            task_title = verdict.task_title;
-          }
-          :: acc
-        else
-          acc
-    ) verdicts []
+    List.filter_map
+      (fun ((verdict : verdict_record), label) ->
+         match label with
+         | Some (label : label_record)
+           when label_verdict_of_verdict verdict.verdict <> label.human_verdict ->
+           Some {
+             notes_hash = verdict.notes_hash;
+             evaluator_verdict = verdict.verdict;
+             human_verdict = label.human_verdict;
+             task_title = verdict.task_title;
+           }
+         | None | Some _ -> None)
+      (latest_judgments window)
   in
   Ok { divergences; unreadable_rows = window.unreadable_rows }
 

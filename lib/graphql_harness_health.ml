@@ -1,6 +1,5 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-module StringMap = Map.Make (String)
 
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
@@ -220,11 +219,6 @@ let validate_harness_health_window ~since ~until =
           | None, None | None, Some _ | Some _, None | Some _, Some _ ->
               Ok (since, until)))
 
-let newest_by_hash hash_of records =
-  List.fold_left
-    (fun newest record -> StringMap.add (hash_of record) record newest)
-    StringMap.empty records
-
 let harness_calibration_stats (window : Eval_calibration.window) : harness_calibration_stats =
   let ( approve_count,
         reject_count,
@@ -253,20 +247,10 @@ let harness_calibration_stats (window : Eval_calibration.window) : harness_calib
       window.verdicts
   in
   let total_verdicts = List.length window.verdicts in
-  let verdict_hashes =
-    newest_by_hash
-      (fun (record : Eval_calibration.verdict_record) -> record.notes_hash)
-      window.verdicts
-  in
-  let labeled_hashes =
-    newest_by_hash
-      (fun (record : Eval_calibration.label_record) -> record.notes_hash)
-      window.labels
-  in
   let false_pos, false_neg, agree =
-    StringMap.fold
-      (fun hash (verdict : Eval_calibration.verdict_record) (fp, fn, ag) ->
-        match StringMap.find_opt hash labeled_hashes with
+    List.fold_left
+      (fun (fp, fn, ag) ((verdict : Eval_calibration.verdict_record), label) ->
+        match label with
         | None -> (fp, fn, ag)
         | Some (label : Eval_calibration.label_record) -> (
             match (verdict.verdict, label.human_verdict) with
@@ -280,7 +264,7 @@ let harness_calibration_stats (window : Eval_calibration.window) : harness_calib
             | Task.Anti_rationalization.Reject _, Eval_calibration.Reject_label
               ->
                 (fp, fn, ag + 1)))
-      verdict_hashes (0, 0, 0)
+      (0, 0, 0) (Eval_calibration.latest_judgments window)
   in
   let labeled_total = false_pos + false_neg + agree in
   let agreement_rate =

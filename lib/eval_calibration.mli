@@ -151,6 +151,15 @@ val window : ?max_rows:int -> history -> window
 
 (** {1 Analysis} *)
 
+val read_evaluator_window :
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (window, Dated_jsonl.read_error) result
+(** The physical rows used to select calibration examples. *)
+
+val latest_judgments : window -> (verdict_record * label_record option) list
+(** The last recorded machine verdict for each title and submission, paired
+    with the last human judgment in this window. Labels alone have no case. *)
+
 val find_divergences :
   ?since:string -> ?until:string -> base_path:string -> unit ->
   (divergence_scan, Dated_jsonl.read_error) result

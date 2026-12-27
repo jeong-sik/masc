@@ -391,6 +391,33 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
 (* Few-shot example tests                                            *)
 (* ================================================================ *)
 
+let test_latest_judgment_is_the_evaluators_example () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = tmpdir () in
+  let judge task_id verdict =
+    let req = { (make_req ()) with task_id } in
+    Cal.record_verdict ~base_path ~task_id ~req ~result:(make_result ~verdict ()) ()
+  in
+  let label human_verdict =
+    Cal.record_human_label ~base_path ~notes_hash:expected_default_notes_hash
+      ~human_verdict ~labeler:"operator" ~reason:"reviewed"
+  in
+  judge "first" (AR.Approve "ok");
+  label Cal.Reject_label;
+  judge "second" (AR.Reject { reason = "no file"; flaws = None });
+  check int "the new verdict now agrees" 0 (List.length (examples ~base_path ~max_examples:3));
+  label Cal.Approve_label;
+  let window = read_ok (Cal.read_evaluator_window ~base_path ()) in
+  (match Cal.latest_judgments window with
+   | [ machine, Some human ] ->
+     check string "same submission, latest review" "second" machine.task_id;
+     check bool "newest correction" true (human.human_verdict = Cal.Approve_label)
+   | _ -> fail "expected one corrected submission");
+  match examples ~base_path ~max_examples:3 with
+  | [ { correct_verdict = Cal.Verdict_approve; _ } ] -> ()
+  | _ -> fail "the evaluator must see the same correction"
+
 let test_incomplete_label_history () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -515,6 +542,8 @@ let () =
         test_rows_no_writer_produces_are_skipped_and_counted;
     ];
     "examples", [
+      test_case "last verdict and label decide the example" `Quick
+        test_latest_judgment_is_the_evaluators_example;
       test_case "an unreadable correction leaves the judge without examples" `Quick
         test_incomplete_label_history;
       test_case "max cap" `Quick test_select_examples_max;

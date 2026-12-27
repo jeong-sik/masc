@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { designDraftLink } from '../src/routes/paths.ts'
+import { designBoardPath, designDraftLink, keeperPath } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
@@ -30,10 +30,19 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner })).reverse(),
   }] })
   const messages = []
+  const goalId = 'weekend-league'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const request = route.request()
-    return graphqlOperation(request.url(), { body: request.postData() }) === 'LaneAddonsRelayQuery'
-      ? route.fulfill({ json: studio.addons() }) : route.fallback()
+    const op = graphqlOperation(request.url(), { body: request.postData() })
+    if (op === 'LaneAddonsRelayQuery') return route.fulfill({ json: studio.addons() })
+    if (op === 'PulseGoalsQuery') return route.fulfill({ json: { data: { goals: {
+      __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [{
+        id: btoa('Goal:' + goalId), goalId, title: '동네 리그 일정 공유', phase: { kind: 'EXECUTING', resumePhase: null },
+        linkedKeeperNames: ['mist', owner], linkedTaskSummary: { total: 2, done: 0, awaitingVerification: 0 },
+        pendingApprovalCount: 0, updatedAt: '2026-12-27T09:00:00Z',
+      }],
+    } } } })
+    return route.fallback()
   })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
@@ -110,4 +119,38 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert(!messages[0].message.includes(url) && !messages[0].attachments)
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')
+
+  await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
+  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
+  assert.equal(await board.getByRole('textbox').count(), 0)
+  await capture(page, size + '-design-home')
+  await press('새 디자인 요청')
+  const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
+  await board.getByRole('textbox').fill(brief)
+  await board.getByRole('combobox', { name: /관련 Goal/ }).selectOption(goalId)
+  const recipient = board.getByRole('combobox', { name: '받는 Keeper' })
+  await recipient.selectOption(owner)
+  assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
+  const start = board.locator('.db-start')
+  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await capture(page, size + '-design-start')
+  assert.equal(messages.length, 1)
+  await press('요청 보내기')
+  await board.getByText(/서버가 접수했습니다/).waitFor()
+  assert.equal(messages.length, 2)
+  assert.equal(messages[1].name, owner)
+  assert(messages[1].message.includes(brief) && messages[1].message.includes(goalId))
+  assert.notEqual(messages[0].request_id, messages[1].request_id)
+
+  const chat = board.getByRole('link', { name: '대화 보기' })
+  assert.equal(await chat.getAttribute('href'), '#' + keeperPath(owner, 'chat'))
+  studio.stop('gone')
+  await chat.click()
+  await page.locator('.kp-chat-feed .kp-msg').first().waitFor()
+  await page.reload()
+  const composer = page.locator('.kp-chat-main .kp-composer textarea.kp-textarea')
+  await composer.fill('다음 경기는 언제인가요?')
+  assert.equal(await composer.inputValue(), '다음 경기는 언제인가요?')
+  assert.equal(await board.count(), 0)
+  console.info(size, 'new design request and ordinary chat without the studio passed')
 }

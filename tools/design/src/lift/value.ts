@@ -32,6 +32,9 @@ function colourOf(text: string | undefined): Colour | undefined {
   return { l, c: c < GREY ? 0 : c, h: c < GREY ? 0 : ((Math.atan2(y, x) * 180) / Math.PI + TURN) % TURN, a }
 }
 
+/** Whether a colour is written as one of the old ones, which a browser keeps in 8 bits. */
+export const isOld = (text: string): boolean => !/^(?:oklch|oklab|lch|lab|color|color-mix|light-dark)\(|^\w+\(\s*from\b/i.test(text)
+
 const BITS = 255, OLD = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/
 /** The colour that a text comes to, as a screen shows it. */
 function paintOf(come: Come): Colour | undefined {

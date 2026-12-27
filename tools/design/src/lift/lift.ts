@@ -6,11 +6,12 @@ import type { Answers, Lift } from '../protocol.ts'
 import { answerOf, type Lifted } from './account.ts'
 import { fromCss } from './css.ts'
 import { fromDesignMd } from './design-md.ts'
+import { fromPage } from './page.ts'
 import { fromTailwind, holdsTheme } from './tailwind.ts'
 import { fromTokens } from './tokens.ts'
 
 /** What is read so far. A question can name others, too. */
-const READ = ['css', 'tokens', 'tailwind', 'design.md'] as const
+const READ = ['page', 'css', 'tokens', 'tailwind', 'design.md'] as const
 export type From = (typeof READ)[number]
 export const isRead = (from: Lift['from']): from is From => READ.some(one => one === from)
 
@@ -21,6 +22,7 @@ function textOf(bytes: Uint8Array): string {
 
 function readAs(from: From, text: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
   switch (from) {
+    case 'page': return fromPage(text, name, lang, browser)
     // A style sheet for Tailwind is CSS to whoever has it, and has its values in a theme.
     case 'css': return (holdsTheme(text) ? fromTailwind : fromCss)(text, name, lang, browser)
     case 'tokens': return fromTokens(text, name, browser)

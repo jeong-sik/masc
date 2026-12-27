@@ -8,7 +8,7 @@ import { type Definition, type Facet, FACETS, type Foundation } from '../foundat
 import type { Outcome } from '../loss.ts'
 import type { Answers } from '../protocol.ts'
 import { sharedAs } from './shared.ts'
-import type { Told } from './told.ts'
+import { beginnings, type Told } from './told.ts'
 
 export interface Lifted {
   /** What it was read off, such as css. */
@@ -16,6 +16,8 @@ export interface Lifted {
   readonly read: Foundation
   /** The page again, with names in the place of its values. */
   readonly sheet: string | undefined
+  /** Whether that page is the picture that it was, in a sentence. */
+  readonly held?: string
   readonly told: readonly Told[]
 }
 
@@ -35,22 +37,6 @@ function fitting(lines: readonly string[], room: number): readonly string[] {
 
 // -- The foundation. --
 
-const BEGINNINGS = 10
-/** How these names begin, the most first. The largest part is taken apart further for as long as the list stays short. */
-function beginnings(names: readonly string[]): string {
-  const startOf = (name: string, words: number) => name.split(/(?<=[.-])/).slice(0, words).join('')
-  let parts: readonly { readonly words: number; readonly names: readonly string[] }[] = [{ words: 0, names }]
-  for (;;) {
-    const largest = parts.reduce((most, part) => (part.names.length > most.names.length ? part : most)), words = largest.words + 1
-    if (largest.names.length < 2) break
-    const apart = [...Map.groupBy(largest.names, name => startOf(name, words)).values()].map(alike => ({ words, names: alike }))
-    if (parts.length > 1 && apart.length > 1 && parts.length - 1 + apart.length > BEGINNINGS) break
-    parts = parts.flatMap(part => (part === largest ? apart : [part]))
-  }
-  const shown = parts.toSorted((a, b) => b.names.length - a.names.length).slice(0, BEGINNINGS), others = names.length - shown.reduce((sum, part) => sum + part.names.length, 0)
-  return [...shown.map(({ words, names: [first = '', ...more] }) => (more.length ? `${startOf(first, words)}* ${more.length + 1}` : first)), ...(others ? [`and ${others} others`] : [])].join(', ')
-}
-
 const linesOf = (read: Foundation): string[] => write(read).trimEnd().split('\n')
 const NO_REASONS = 'Its reasons, which stand after the word because, are left out here.'
 const withoutReasons = (read: Foundation): Foundation => ({
@@ -67,7 +53,7 @@ function shownOf(read: Foundation, room: number): readonly string[] {
     const others = Map.groupBy(bare.definitions.filter(d => !isShown(d)), d => d.facet)
     return [
       ...linesOf({ ...bare, definitions: bare.definitions.filter(isShown) }), ...reasons,
-      'Names that are not shown here, by how they begin:', ...[...others].map(([facet, all]) => `  ${facet}, ${all.length}: ${beginnings(all.map(d => d.name))}`),
+      'Names that are not shown here, by how they begin:', ...[...others].map(([facet, all]) => `  ${facet}, ${all.length}: ${beginnings(all.map(d => d.name)).join(', ')}`),
     ]
   }
   const sizeOf = (facet: Facet) => bare.definitions.filter(d => d.facet === facet).length
@@ -104,8 +90,8 @@ const beside = (told: readonly Told[]): string[] => TITLES.flatMap(([outcome, ti
 
 // -- Both. --
 
-function accountOf({ read, told }: Lifted): readonly string[] {
-  const more = beside(told), shown = shownOf(read, MOST - Math.min(bytes(more), BESIDE))
+function accountOf({ read, held, told }: Lifted): readonly string[] {
+  const more = [...(held === undefined ? [] : [held]), ...beside(told)], shown = shownOf(read, MOST - Math.min(bytes(more), BESIDE))
   return [...shown, ...fitting(more, MOST - bytes(shown))]
 }
 

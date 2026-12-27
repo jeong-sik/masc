@@ -8,7 +8,8 @@ import { decides, namesIn, refersTo, type Slot } from './decides.ts'
 
 /** One text of CSS in a page, and how it is written back there. */
 export interface Region {
-  readonly kind: 'sheet' | 'style' | 'paint'
+  /** `page` is the style of the page itself, and `style` the one of an element in it. */
+  readonly kind: 'sheet' | 'page' | 'style' | 'paint'
   readonly at: Span
   readonly text: string
   readonly declarations: readonly Declaration[]
@@ -39,6 +40,8 @@ export interface Statement {
 
 /** Whether it is a line of a foundation that went out from here. */
 export const isOurs = ({ region, declaration }: Statement): boolean => region.isOurs(declaration)
+/** The rule that it stands in, with the conditions around that. */
+export const ruleOf = ({ declaration: { selectors, within } }: Statement): string => [...within, ...selectors].join(' ') || 'the style of an element'
 
 /** Attributes that paint a drawing. Sizes in a drawing are in its own measure and stay there. */
 const PAINT = new Set(['fill', 'stroke', 'color', 'stop-color', 'flood-color', 'lighting-color'])
@@ -62,7 +65,7 @@ export function regionsOf(page: Tree.Document, source: string): Region[] {
       if (!span || !value || !(name === 'style' || paint)) continue
       const all = { from: 0, to: value.length }
       found.set(span.startOffset, {
-        kind: paint ? 'paint' : 'style', isOurs: () => false, at: { from: span.startOffset, to: span.endOffset }, text: value, written: text => `${name}="${escaped(text)}"`,
+        kind: paint ? 'paint' : plain && /^(?:html|body)$/.test(node.tagName) ? 'page' : 'style', isOurs: () => false, at: { from: span.startOffset, to: span.endOffset }, text: value, written: text => `${name}="${escaped(text)}"`,
         declarations: paint ? [{ ...all, property: name, value: all, terms: termsOf(value), important: false, selectors: [], within: [] }] : declarations(value, 'attribute'),
       })
     }
@@ -75,7 +78,7 @@ export const PRIVATE = '--_'
 
 /** Rules that hold no styles of an element. */
 const APART = /^@(?:-webkit-|-moz-)?(?:font-face|page|property|counter-style|font-feature-values|font-palette-values|keyframes|color-profile|position-try|view-transition)\b/i
-const isApart = ({ within }: Declaration): boolean => within.some(w => APART.test(w))
+export const isApart = ({ within }: Declaration): boolean => within.some(w => APART.test(w))
 
 export function statementsOf(regions: readonly Region[]): Statement[] {
   return regions.flatMap(region => region.declarations.flatMap((declaration): Statement[] => {

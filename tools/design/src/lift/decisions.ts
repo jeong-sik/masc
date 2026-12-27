@@ -82,8 +82,7 @@ export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, 
   /** Letters on the accent have a reason of their own to be white. */
   const joins = (c: Choice) => BY_VALUE.has(c.sort) && roles.get(c) !== 'accent.ink'
 
-  for (const c of made) {
-    if (c.own === undefined) continue
+  for (const c of made.filter(c => c.own !== undefined).sort((a, b) => Number(a.idle) - Number(b.idle))) {
     const group = begin(c, roles.get(c)), same = byValue.get(valueIn(c))
     if (!same || (group.role && !same.role)) byValue.set(valueIn(c), group)
   }
@@ -98,7 +97,11 @@ export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, 
   }
 
   const stay: Stays[] = [], isWorn = ({ sort, worn }: Choice) => worn.some(w => w.by.shown && ((sort !== 'size' && sort !== 'weight') || w.by.chars > 0))
-  const decided = all.filter(({ role, own, sort, choices }) => {
+  // A change of these would show nowhere, so they go on where they stand. One whose value is written out as well is the name for that.
+  const idle = new Set(all.filter(({ choices }) => choices.every(c => c.idle)))
+  const decided = all.filter(group => {
+    const { role, own, sort, choices } = group
+    if (idle.has(group)) return false
     const worn = choices.some(isWorn), drawn = sort === 'colour' && choices.every(c => c.places.every(p => p.region.kind === 'paint'))
     if (role || own || (worn && choices.length >= (drawn ? IN_DRAWINGS : PLACES[sort]))) return true
     for (const { places } of choices) for (const { text } of places) stay.push({ what: text, sort, why: worn ? ONCE : ELSEWHERE })
@@ -106,7 +109,7 @@ export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, 
   })
 
   // The roles come first, then the words of the author, then plain ones.
-  const taken = new Set([...staying, ...RESERVED.map(cssName)]), names = new Map<Group, string>()
+  const taken = new Set([...staying, ...[...idle].flatMap(g => g.own ?? []), ...RESERVED.map(cssName)]), names = new Map<Group, string>()
   const name = (group: Group, wanted: string | undefined) => { if (wanted === undefined || names.has(group) || taken.has(cssName(wanted))) return; taken.add(cssName(wanted)); names.set(group, wanted) }
   // What went out from here says the screen, too.
   for (const g of decided) if (g.own === cssName(SCREEN) && g.light.kind === 'number' && g.light.narrow === screen.narrow && g.light.wide === screen.wide) names.set(g, SCREEN)

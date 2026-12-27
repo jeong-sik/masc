@@ -15,6 +15,8 @@ export interface Known {
   isWhole(one: Statement): boolean
   /** What a custom property is for, where its name says so by a rule. */
   sortOf(property: string): Sort | undefined
+  /** Whether something is styled with a custom property. Of one that is idle nothing is told here. */
+  isUsed(property: string): boolean
 }
 
 const UNTOLD = 'they are no single colour, face, length, angle, time, curve or shadow'
@@ -40,11 +42,12 @@ export const heldBy = (said: readonly Statement[], { held }: Reading, property: 
 /** One custom property that is made of another one. */
 interface Link { readonly name: string; readonly of: string; readonly alone: boolean }
 
-export function keptIn(said: readonly Statement[], readings: Readings, worn: ReadonlyMap<Place, readonly Worn[]>, { isWhole, sortOf }: Known, stay: Stays[]): Choice[] {
+export function keptIn(said: readonly Statement[], readings: Readings, worn: ReadonlyMap<Place, readonly Worn[]>, { isWhole, sortOf, isUsed }: Known, stay: Stays[]): Choice[] {
   const { wide } = readings, day = byDay(readings), widths = day.map(r => r.width), every = everyOne(readings), seen = pictured(readings), owned = new Map<string, readonly Statement[]>()
+  const left = (property: string, sort: Sort | undefined, why: string, more = '') => { if (isUsed(property)) stay.push({ what: `${property}${more}`, sort, why }) }
   for (const property of new Set(seen.flatMap(r => Object.keys(r.held)))) {
     const all = seen.flatMap(r => { const s = heldBy(said, r, property); return s && isWhole(s) ? [s] : [] })
-    if (all.length === seen.length) owned.set(property, all); else stay.push({ what: property, sort: undefined, why: PARTLY })
+    if (all.length === seen.length) owned.set(property, all); else left(property, undefined, PARTLY)
   }
   const links = [...owned].flatMap(([name, all]) => all.flatMap(({ declaration: { terms } }) => namesIn(terms).map((of): Link => ({ name, of, alone: terms.length === 1 && refersTo(terms[0]) === of }))))
   /** By custom property, the places that say it, the others that are made of it, and of these the ones that say it and nothing more. */
@@ -58,7 +61,7 @@ export function keptIn(said: readonly Statement[], readings: Readings, worn: Rea
   const placesOf = (properties: Iterable<string>): Place[] => [...properties].flatMap(one => direct.get(one) ?? [])
 
   return [...owned].flatMap(([property, all]): Choice[] => {
-    if (property.startsWith(PRIVATE)) { stay.push({ what: property, sort: undefined, why: INSIDE }); return [] }
+    if (property.startsWith(PRIVATE)) { left(property, undefined, INSIDE); return [] }
     const text = (r: Reading) => r.rooted[property] ?? '', alike = reaches(property, says)
     const used = [...Map.groupBy(placesOf(reaches(property, makes)), p => p.sort)].sort((a, b) => b[1].length - a[1].length).map(([sort]) => sort)
     const likely = new Set<Sort>([...used, ...[...alike].flatMap(one => sortOf(one) ?? []), ...namedAfter(property), ...sortsOf(text(wide), wide.comes), ...(makes.has(property) ? ['ratio' as const] : [])])
@@ -68,11 +71,11 @@ export function keptIn(said: readonly Statement[], readings: Readings, worn: Rea
       if (why !== undefined) whys.push(why)
       if (is.length < every.length) continue
       const ran = courseOf(is.slice(0, day.length), widths, is[day.length])
-      if (!ran.is) { stay.push({ what: `${property}${ran.stairs ? ` (${ran.stairs})` : ''}`, sort, why: ran.why }); return [] }
-      return [{ ...ran.is, sort, own: property, by: second && first === second ? [second, ...(third ? [third] : [])] : [], places: direct.get(property) ?? [], worn: placesOf(alike).flatMap(p => worn.get(p) ?? []) }]
+      if (!ran.is) { left(property, sort, ran.why, ran.stairs && ` (${ran.stairs})`); return [] }
+      return [{ ...ran.is, sort, own: property, by: second && first === second ? [second, ...(third ? [third] : [])] : [], places: direct.get(property) ?? [], worn: placesOf(alike).flatMap(p => worn.get(p) ?? []), idle: !isUsed(property) }]
     }
     // The browser gives no text where one that it is made of has none.
-    stay.push({ what: property, sort: used[0], why: whys[0] ?? (text(wide) ? UNTOLD : MISSING) })
+    left(property, used[0], whys[0] ?? (text(wide) ? UNTOLD : MISSING))
     return []
   })
 }

@@ -2,7 +2,13 @@
 import type { Comes } from './ask.ts'
 import type { Dressed, Wearer } from './won.ts'
 
-export interface Reading extends Omit<Dressed, 'wearers'> { readonly width: number; readonly wearers: ReadonlyMap<string, Wearer>; readonly comes: Comes }
+export interface Reading extends Omit<Dressed, 'wearers'> {
+  readonly width: number
+  readonly wearers: ReadonlyMap<string, Wearer>
+  readonly comes: Comes
+  /** The selectors of its custom properties that find the page itself, and nothing in it. */
+  readonly whole: ReadonlySet<string>
+}
 export interface Readings {
   readonly narrow: Reading
   /** On the screens between the two, from the narrowest on. */

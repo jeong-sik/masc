@@ -21,8 +21,10 @@ import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
-import { readSheetEdits } from './src/edits.ts'
-import type { Asset, Part } from './src/compose.ts'
+import type { Asset } from './src/compose.ts'
+import type { Part } from './src/expand.ts'
+import { readEdits } from './src/serve/questions.ts'
+import { Refused } from './src/serve/refused.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
@@ -67,6 +69,13 @@ async function picturesIn(folder: string): Promise<Map<string, Asset>> {
   return found
 }
 
+/** Something that was typed, read as the add-on's questions are. */
+function typed<T>(read: () => T): T {
+  try { return read() }
+  catch (problem) { if (problem instanceof Refused || problem instanceof SyntaxError) return stop(problem.message); throw problem }
+}
+const editsIn = (text: string) => typed(() => readEdits(JSON.parse(text)))
+
 async function draw(sheet: string): Promise<void> {
   const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
@@ -110,12 +119,7 @@ else switch (verb) {
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break
   case 'edit': {
-    const parseEdits = (text: string): unknown => {
-      try { return JSON.parse(text) }
-      catch (problem) { return stop(`edits are not valid JSON: ${problem instanceof Error ? problem.message : String(problem)}`) }
-    }
-    const edits = readSheetEdits(parseEdits(more ?? '[]'), 'edits', stop)
-    const done = edit(await readFile(file, 'utf8'), [], edits)
+    const done = edit(await readFile(file, 'utf8'), [], editsIn(more ?? '[]'))
     if (!done.ok) stop(`change ${done.edit + 1}: ${done.why}`)
     else await writeFile(file, done.value.sheet)
     break

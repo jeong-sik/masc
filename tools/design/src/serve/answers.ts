@@ -1,12 +1,12 @@
 // What this program answers, a function for each question.
 import { fold, side } from '../board.ts'
 import { differ } from '../difference/differ.ts'
+import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import type { Fetcher } from '../fetch.ts'
 import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
-import { MARK } from '../nodes.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -19,7 +19,7 @@ import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
-import { refuse } from './refused.ts'
+import { refuse, Refused } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
 
@@ -27,6 +27,7 @@ type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
+const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
@@ -41,7 +42,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       // Fonts are cut without the browser, so a drawing that was given up would go on with them.
       const until = AbortSignal.any([over, ending])
       return work(openHand(eyes, { wear: (used, letters, axes) => fonts.wear(used, letters, axes, until) }))
-    }))
+    })).catch(heavy)
     before = done.catch(() => undefined)
     return done
   }

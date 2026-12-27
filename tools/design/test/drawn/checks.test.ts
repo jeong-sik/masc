@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compose } from '../../src/compose.ts'
+import type { Part } from '../../src/expand.ts'
 import { type Browser, startBrowser } from '../../src/eyes/browser.ts'
 import { CHECKS } from '../../src/eyes/checks.ts'
 import { draw, type Seen } from '../../src/eyes/look.ts'
@@ -165,9 +166,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
 ]
 
-async function see(browser: Browser, body: string): Promise<Seen> {
+async function see(browser: Browser, body: string, parts: readonly Part[] = []): Promise<Seen> {
   const html = `<body style="margin:20px;background:${PALE};color:${DARK};font:16px/1.5 sans-serif">${body}</body>`
-  const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }))
+  const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts, assets: new Map() }).drawn)
   try { return await drawing.see({ width: 390, height: 500, fixed: false, dark: false }) } finally { await drawing.close() }
 }
 
@@ -245,6 +246,12 @@ test('what an author means holds for a part of a line too, and beside what a box
     const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     assert.deepEqual(broken.map(m => m.meant).toSorted(), ['a stamp', 'as if from far away', 'pale ink'])
     assert.ok(unread.some(u => u.why === 'meant'))
+    // At the place of a part it holds for all that the part draws there, and nowhere else.
+    const PALE_INK = '<p style="color:#d8d0c4">Bread</p><p style="color:#d8d0c4"><slot></slot></p>', lines = '<pale-lines data-meant="contrast: pale ink">at ten</pale-lines><pale-lines>at noon</pale-lines><pale-lines data-meant="pale ink">at six</pale-lines>'
+    const placed = await see(browser, lines, [{ name: 'pale-lines', html: PALE_INK }]), pale = placed.measured.filter(m => m.check === 'contrast' && m.at)
+    // The four lines of the other two places have the same colours, so they are told together.
+    assert.deepEqual(pale.map(m => [m.at, m.meant, m.say.match(/and (\d) more/)?.[1]]), [['e1', 'pale ink', '1'], ['e2', undefined, '3']])
+    assert.deepEqual(placed.unread.filter(u => u.why === 'meant').map(u => u.at), ['e3'])
   } finally { await browser.close() }
 })
 

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contrast, fromHex, toHex } from '../src/colour.ts'
+import { compose } from '../src/compose.ts'
 import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
-import { unnamed } from '../src/names.ts'
+import { ground } from '../src/ground.ts'
+import { unnamed, unused } from '../src/names.ts'
 import { settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
 
@@ -103,6 +105,30 @@ test('two names that would be one custom property are not both taken', () => {
 test('a custom property that nothing decides is told, whatever script its name is in', () => {
   const sheet = '<style>:root { --먹: #222 } .card--wide:hover { color: var(--먹) }</style><p style="color: var(--바탕); margin: var(--wide)">'
   assert.deepEqual(unnamed(sheet, undefined), ['--바탕', '--wide'])
+})
+
+test('a name that nothing uses is told, and not one that only a part is given or that another name is made of', () => {
+  const { foundation, values } = settled(`foundation a
+screen = 390px..1440px
+colour
+  paper = #ffffff
+  ink   = #222222
+  rose  = #cc3355
+  shade = #888888
+  stain = mix(shade, ink, 50%)
+type
+  text.face  = "IBM Plex Sans KR", sans-serif
+  title.face = "Do Hyeon", sans-serif
+scale
+  title.size = 40px..72px
+  rule.width = 2px
+keep area(stain) <= 4%`)
+  const { drawn } = compose({
+    html: '<style>h1 { font-size: var(--title-size) }</style><h1>빵</h1><yarn-ball tone="rose"></yarn-ball>', lang: 'ko', css: toCss(foundation, values) + ground(values),
+    parts: [{ name: 'yarn-ball', html: '<i style="color: var(--{tone})">실</i>' }], assets: new Map(),
+  })
+  // The page stands on its paper, in its ink and in the face of its text. A promise is about the stain.
+  assert.deepEqual(unused(drawn, foundation), ['title.face', 'rule.width'])
 })
 
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {

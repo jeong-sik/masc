@@ -627,17 +627,18 @@ let run_named
          Official clients have no chat callback, including on failover.
          Running both hooks would consume an approval and immediately ask
          again for the same tool call. *)
-      let hooks =
-        match approvals, runtime.Runtime_instance.execution with
-        | None, _ | Some { chat = Some _; _ }, Runtime_execution.Agent_core _ -> hooks
-        | Some { unattended; _ }, _ ->
-          let outer = { Agent_core.Hooks.empty with pre_tool_use = Some unattended } in
-          Some (Agent_core.Hooks.compose ~outer
-                  ~inner:(Option.value hooks ~default:Agent_core.Hooks.empty))
-      in
-      let hooks = Some (match hooks with
-        | None -> image_hooks
-        | Some hooks -> Agent_core.Hooks.compose ~outer:image_hooks ~inner:hooks)
+      let hooks_for (chat : Keeper_tool_approval_gate.t option) =
+        let guarded =
+          match chat, approvals with
+          | Some _, _ | None, None -> hooks
+          | None, Some { unattended; _ } ->
+            let outer = { Agent_core.Hooks.empty with pre_tool_use = Some unattended } in
+            Some (Agent_core.Hooks.compose ~outer
+                    ~inner:(Option.value hooks ~default:Agent_core.Hooks.empty))
+        in
+        Some (match guarded with
+          | None -> image_hooks
+          | Some inner -> Agent_core.Hooks.compose ~outer:image_hooks ~inner)
       in
       match
         Keeper_attempt_admission.check
@@ -729,7 +730,7 @@ let run_named
             ; accepts_image_input = surface.accepts_image_input
             ; tools = surface.tools
             ; loading_plan = surface.loading_plan
-            ; hooks
+            ; hooks = hooks_for None
             ; goal_blocks = input.attempt_goal_blocks
             ; initial_messages = input.attempt_initial_messages
             ; argument_source
@@ -756,7 +757,7 @@ let run_named
             ; lane_attempt_index = idx
             ; has_remaining_candidates = ahead.has_remaining_candidates
             ; surface
-            ; hooks
+            ; hooks = hooks_for agent_core_turn.request.approval_gate
             ; admit_input
             ; eager_images = eager_request_images
             ; project_images

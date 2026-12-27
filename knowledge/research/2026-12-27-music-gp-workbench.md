@@ -30,6 +30,20 @@
 AlphaTex를 읽는다. 압축 MusicXML과 GP7·8은 모두 ZIP이다.
 파일 앞부분만 읽으면 두 형식을 구별할 수 없다.
 
+## 기보 사본 출력
+
+- [Guitar Pro의 MusicXML 내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-musicxml)와
+  [MusicXML 음표](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/note/)를 대조했다.
+  한 화음의 둘째 음부터는 같은 시점을 쓴다. 다른 성부나 보표를 시작할 때
+  [backup](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/backup/)으로
+  직전 성부에서 진행한 길이만 되돌린다.
+  [타악기 MIDI 번호](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/midi-unpitched/)는 1에서 시작한다.
+- [압축 MusicXML](https://www.w3.org/2021/06/musicxml40/tutorial/compressed-mxl-files/)은
+  첫 파일에 압축하지 않은 형식 이름을 두고 컨테이너에 악보 경로를 쓴다.
+- [ScoreRenderer](https://alphatab.net/docs/reference/types/rendering/scorerenderer/)에
+  트랙 번호를 함께 넣으면 한 페이지에 여러 파트를 그릴 수 있다.
+  같은 원본 기보를 화면, 출력과 재생에서 공유한다.
+
 ## 현재 경로
 
 기준 커밋은 `4aef2b46c524e71ceb387f9d62dc684a6a828301`이다.

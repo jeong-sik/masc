@@ -1719,18 +1719,29 @@ let test_responses_wire_seals_in_output_order () =
   (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
    | Ok _ -> ()
    | Error detail -> fail detail);
-  let record planned_index tool_call_id block_index =
+  let approval planned_index tool_call_id =
+    match A.planned_occurrence keeper ~turn:0 ~planned_index ~tool_call_id with
+    | Error detail -> fail detail
+    | Ok occurrence -> occurrence
+  in
+  let first_question = approval 0 first_id and last_question = approval 1 last_id in
+  check bool "the unreadable sibling cannot borrow an admitted position" true
+    (Result.is_error
+       (A.planned_occurrence keeper ~turn:0 ~planned_index:1 ~tool_call_id:"unreadable"));
+  let record planned_index tool_call_id block_index question =
     let execution_id = Ids.Execution_id.of_string ("exec-" ^ tool_call_id) in
     match A.record_execution_id keeper ~turn:0 ~planned_index ~tool_call_id ~execution_id with
     | Error detail -> fail detail
     | Ok occurrence ->
+      check bool "the result joins the approval selected before either result" true
+        (occurrence = question);
       check int "result joins the original live block" block_index occurrence.block_index;
       check int "result stays in the approved scope"
         (A.current_stream_scope keeper) occurrence.stream_scope;
       Some execution_id
   in
-  let last = record 1 last_id 1 in
-  let first = record 0 first_id 3 in
+  let last = record 1 last_id 1 last_question in
+  let first = record 0 first_id 3 first_question in
   let row call_id args execution_id : Masc.Keeper_chat_store.tool_call =
     { call_id; args; execution_id; call_name = "masc_keeper_delegate" }
   in

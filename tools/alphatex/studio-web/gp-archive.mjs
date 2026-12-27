@@ -1,5 +1,6 @@
 import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
 import { refreshTimers } from './gp-notation-timer.mjs'
+import { measureKeys } from './gp-backing-time.mjs'
 import { gpTree } from './gp-tree.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
 import { bindMix, mixOf } from './gp-mix-edit.mjs'
@@ -75,8 +76,9 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     }
     return { archiveId, tree, bytes, score, id, views, mix, expression }
   }
-  function initial(id, choices, parts) {
-    return snapshot(original, bindHarmony(xmlOf(files[path], parts), choices), id, trackViews(files), files)
+  function initial(id, choices, parts, keys) {
+    const tree = bindHarmony(xmlOf(files[path], parts), choices)
+    return { ...snapshot(original, tree, id, trackViews(files), files), measureKeys: keys ?? measureKeys(tree)() }
   }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -102,11 +104,11 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const next = snapshot(zip.zipSync(packed), tree, id, views, extra)
     if (previous && refreshTimers(tree, next.score, engine, previous))
       return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
-    return next
+    return { ...next, measureKeys: detail.measureKeys }
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
-      parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix,
+      parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, measureKeys: state.measureKeys,
       diagrams: scaleRows(state.tree), expression: state.expression }
   }
   function commit(next) {
@@ -118,7 +120,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function restore(source, destination) {
     const entry = source.at(-1)
     if (!entry) return
-    const next = entry.compressed === null ? initial(entry.id, entry.choices, entry.parts)
+    const next = entry.compressed === null ? initial(entry.id, entry.choices, entry.parts, entry.measureKeys)
       : candidate(zip.inflateSync(entry.compressed), entry)
     destination.push(checkpoint())
     source.pop()
@@ -151,13 +153,14 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
       for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
       const views = trackViews(state.views)
+      const keys = measureKeys(draft, state.measureKeys)
       const check = change(draft, state.score, views, archiveId, engine)
-      const next = candidate(bytesOf(draft.doc), { id: serial + 1, views,
+      const next = candidate(bytesOf(draft.doc), { id: serial + 1, views, measureKeys: keys(),
         choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)
     },
-    performance({ listen = false, part } = {}) {
+    performance({ listen = false, part, backing = false } = {}) {
       const score = read(state.bytes)
       let tracks, lookup
       if (part !== undefined) tracks = [part]
@@ -165,7 +168,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
         const solo = score.tracks.some(t => t.playbackInfo.isSolo)
         tracks = score.tracks.flatMap(({ playbackInfo: info }, index) =>
           !info.isMute && (!solo || info.isSolo) ? [index] : [])
-        if (!tracks.length) throw new Error('들을 트랙의 음소거를 해제하세요.')
+        if (!tracks.length && !backing) throw new Error('들을 트랙의 음소거를 해제하세요.')
       }
       const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, {
         preserveSilentTracks: true, tracks, mix: state.mix, expression: state.expression,

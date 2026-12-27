@@ -1183,7 +1183,8 @@ let test_blank_part_thought_signature_fails_closed () =
   in
   check_raises
     "blank response signature"
-    (Backend_gemini.Gemini_api_error "Gemini response contains a blank thoughtSignature")
+    (Backend_gemini.Unread_part
+       (Malformed_part "gemini.candidates[0].content.parts[0].thoughtSignature:blank"))
     (fun () -> ignore (Backend_gemini.parse_response response))
 ;;
 

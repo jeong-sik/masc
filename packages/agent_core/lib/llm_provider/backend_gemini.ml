@@ -15,6 +15,12 @@ let request_output_token_receipt = Request_artifact_internal.output_token_receip
 
 exception Gemini_api_error of string
 
+type unread_part =
+  | Malformed_part of string
+  | Unsupported_part of Gemini_part.unsupported
+
+exception Unread_part of unread_part
+
 (* ── Helpers ────────────────────────────────────────── *)
 
 (* The Gemini API has no parallel-function-call disable. [functionCallingConfig]
@@ -181,18 +187,6 @@ let exact_string_field_opt key = function
   | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
 ;;
 
-let thought_signature_of_part = function
-  | `Assoc fields ->
-    (match List.assoc_opt "thoughtSignature" fields with
-     | None | Some `Null -> None
-     | Some (`String value) when not (Api_common.string_is_blank value) -> Some value
-     | Some (`String _) ->
-       raise (Gemini_api_error "Gemini response contains a blank thoughtSignature")
-     | Some _ ->
-       raise (Gemini_api_error "Gemini response contains a non-string thoughtSignature"))
-  | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
-;;
-
 let gemini_thought_signature_of_redacted data =
   try
     let json = Json_util.from_string_bounded_exn data in
@@ -339,42 +333,6 @@ let media_part_result ~block ~media_type = function
       (Printf.sprintf
          "gemini does not support %s media source kind file_id; use base64 or fileData URI (url)"
          block)
-;;
-
-let media_content_block_of_inline_data = function
-  | `Assoc fields ->
-    let required_non_blank name =
-      match List.assoc_opt name fields with
-      | Some (`String value) when not (Api_common.string_is_blank value) -> value
-      | Some (`String _) ->
-        raise
-          (Gemini_api_error (Printf.sprintf "Gemini inlineData contains a blank %s" name))
-      | Some _ | None ->
-        raise
-          (Gemini_api_error
-             (Printf.sprintf "Gemini inlineData is missing string field %s" name))
-    in
-    let media_type = required_non_blank "mimeType" in
-    let data = required_non_blank "data" in
-    let top_level =
-      match String.split_on_char '/' media_type with
-      | top_level :: subtype_parts
-        when (not (Api_common.string_is_blank top_level))
-             && subtype_parts <> []
-             && List.for_all
-                  (fun part -> not (Api_common.string_is_blank part))
-                  subtype_parts -> String.lowercase_ascii top_level
-      | _ ->
-        raise
-          (Gemini_api_error
-             (Printf.sprintf "Gemini inlineData has invalid MIME type %S" media_type))
-    in
-    (match top_level with
-     | "image" -> Gemini_image_part, Image { media_type; source = Base64 data }
-     | "audio" -> Gemini_audio_part, Audio { media_type; source = Base64 data }
-     | _ -> Gemini_document_part, Document { media_type; source = Base64 data })
-  | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-    raise (Gemini_api_error "Gemini inlineData must be an object")
 ;;
 
 let blocks_with_part_signature ~target ~block = function
@@ -1271,224 +1229,153 @@ let stop_reason_of_finish_reason ~has_tool_use finish_reason =
   | other -> Unknown other
 ;;
 
-let parse_response json =
+(* What one part of an answer becomes in the history. A signature is a sealed
+   block right before the block it signs. *)
+let blocks_of_part (part : Gemini_part.t) =
+  let signed target block = blocks_with_part_signature ~target ~block part.signature in
+  match part.payload with
+  | Gemini_part.Text { thought = true; text } ->
+    signed Gemini_thought_part (Thinking { signature = None; content = text })
+  | Gemini_part.Text { thought = false; text } -> signed Gemini_text_part (Text text)
+  | Gemini_part.Inline_data { media; media_type; data } ->
+    let source = Base64 data in
+    (match media with
+     | Gemini_part.Image -> signed Gemini_image_part (Image { media_type; source })
+     | Gemini_part.Audio -> signed Gemini_audio_part (Audio { media_type; source })
+     | Gemini_part.Document ->
+       signed Gemini_document_part (Document { media_type; source }))
+  | Gemini_part.Function_call { id; name; args } ->
+    let id =
+      match id with
+      | Some id -> id
+      | None -> Api_common.fresh_tool_use_id ()
+    in
+    let call = ToolUse { id; name; input = args } in
+    (match part.signature with
+     | Some thought_signature ->
+       [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature; call ]
+     | None -> [ call ])
+;;
+
+let content_of_candidate candidate =
+  let open Yojson.Safe.Util in
+  let parts =
+    match candidate |> member "content" |> member "parts" with
+    | `List parts -> parts
+    | `Null | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> []
+  in
+  List.mapi (fun position part -> Gemini_part.read ~position part) parts
+  |> List.concat_map (function
+    | Ok (Gemini_part.Part part) -> blocks_of_part part
+    | Ok (Gemini_part.Unsupported kind) -> raise (Unread_part (Unsupported_part kind))
+    | Error reason -> raise (Unread_part (Malformed_part reason)))
+;;
+
+let is_tool_use = function
+  | ToolUse _ -> true
+  | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
+  | ToolResult _ | Image _ | Document _ | Audio _ -> false
+;;
+
+let stop_reason_of_response ~candidate ~content json =
+  let open Yojson.Safe.Util in
+  let finish_reason = candidate |> member "finishReason" |> to_string_option in
+  let prompt_blocked =
+    match json |> member "promptFeedback" with
+    | `Assoc _ as feedback ->
+      feedback
+      |> member "blockReason"
+      |> to_string_option
+      |> Option.exists (fun reason -> not (Api_common.string_is_blank reason))
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+  in
+  let has_tool_use = List.exists is_tool_use content in
+  match finish_reason with
+  | None | Some "" when prompt_blocked -> Refusal
+  | None | Some "" ->
+    stop_reason_of_finish_reason ~has_tool_use "FINISH_REASON_UNSPECIFIED"
+  | Some reason -> stop_reason_of_finish_reason ~has_tool_use reason
+;;
+
+type reported_usage =
+  { counts : Gemini_usage.t
+  ; cache_read : int option
+  ; total : int option
+  }
+
+(* A whole answer is kept whatever its counts say: a negative count is read as
+   one Gemini did not send. *)
+let usage_of_response json =
+  let open Yojson.Safe.Util in
+  match json |> member "usageMetadata" with
+  | `Null -> None
+  | usage ->
+    let count key =
+      match usage |> member key |> to_int_option with
+      | Some count when count >= 0 -> Some count
+      | Some _ | None -> None
+    in
+    let clamped key = Cli_common_json.member_int key usage |> Json_util.clamp_non_negative in
+    let cache_read = count "cachedContentTokenCount" in
+    Some
+      { counts =
+          { prompt = clamped "promptTokenCount"
+          ; candidates = clamped "candidatesTokenCount"
+          ; cached = Option.value cache_read ~default:0
+          ; thoughts = count "thoughtsTokenCount"
+          ; tool_prompt = count "toolUsePromptTokenCount"
+          }
+      ; cache_read
+      ; total = usage |> member "totalTokenCount" |> to_int_option
+      }
+;;
+
+let telemetry_of_response ~model usage =
+  let reported read = Option.bind usage read in
+  let base =
+    Types.with_reported_cache_usage
+      ~cache_creation_input_tokens:None
+      ~cache_read_input_tokens:(reported (fun usage -> usage.cache_read))
+      (Some (Types.with_reported_model ~model None))
+  in
+  { base with
+    reasoning_tokens = reported (fun usage -> usage.counts.thoughts)
+  ; tool_use_prompt_tokens = reported (fun usage -> usage.counts.tool_prompt)
+  ; total_token_mismatch =
+      reported (fun usage ->
+        Gemini_usage.total_mismatch usage.counts ~reported:usage.total)
+  }
+;;
+
+let raise_reported_error json =
   let open Yojson.Safe.Util in
   match json |> member "error" with
-  | `Null | `Assoc [] ->
-    let candidates = json |> member "candidates" in
-    let candidate =
-      match candidates with
-      | `List (c :: _) -> c
-      | _ -> json (* fallback for unexpected shapes *)
-    in
-    let content_obj = candidate |> member "content" in
-    let parts =
-      match content_obj |> member "parts" with
-      | `List ps -> ps
-      | _ -> []
-    in
-    let content =
-      List.concat_map
-        (fun part ->
-           let part_thought_signature = thought_signature_of_part part in
-           let emit_textual_part s =
-             let is_thought = Cli_common_json.member_bool "thought" part in
-             let target, block =
-               if is_thought
-               then Gemini_thought_part, Thinking { signature = None; content = s }
-               else Gemini_text_part, Text s
-             in
-             blocks_with_part_signature ~target ~block part_thought_signature
-           in
-           let emit_function_call fc =
-             let name = fc |> member "name" |> to_string in
-             let args =
-               match fc |> member "args" with
-               | `Null -> `Assoc []
-               | (`Assoc _ | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _)
-                 as other -> other
-             in
-             let id =
-               match string_field_opt "id" fc with
-               | Some id -> id
-               | None -> Api_common.fresh_tool_use_id ()
-             in
-             let tool_use = ToolUse { id; name; input = args } in
-             match part_thought_signature with
-             | Some thought_signature ->
-               [ gemini_thought_signature_carrier ~tool_use_id:id ~thought_signature
-               ; tool_use
-               ]
-             | None -> [ tool_use ]
-           in
-           let emit_inline_data inline_data =
-             let target, block = media_content_block_of_inline_data inline_data in
-             blocks_with_part_signature ~target ~block part_thought_signature
-           in
-           let emit_non_text_part () =
-             match part |> member "functionCall" with
-             | `Assoc _ as fc -> emit_function_call fc
-             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-               (match part |> member "inlineData" with
-                | `Assoc _ as inline_data -> emit_inline_data inline_data
-                | `Null ->
-                  (match part_thought_signature with
-                   | Some _ ->
-                     raise
-                       (Gemini_api_error
-                          "Gemini thoughtSignature is attached to an unsupported Part")
-                   | None -> [])
-                | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-                  raise (Gemini_api_error "Gemini inlineData must be an object"))
-           in
-           match part |> member "text" with
-           | `String s when not (String.equal s "") -> emit_textual_part s
-           | `String empty_text ->
-             (match part |> member "functionCall" with
-              | `Assoc _ as fc -> emit_function_call fc
-              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-                (match part |> member "inlineData" with
-                 | `Assoc _ as inline_data -> emit_inline_data inline_data
-                 | `Null -> emit_textual_part empty_text
-                 | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-                   raise (Gemini_api_error "Gemini inlineData must be an object")))
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-             emit_non_text_part ())
-        parts
-    in
-    let candidate_finish_reason =
-      match candidate |> member "finishReason" |> to_string_option with
-      | Some "" | None -> None
-      | Some _ as reason -> reason
-    in
-    let prompt_block_reason =
-      match json |> member "promptFeedback" with
-      | `Assoc _ as feedback ->
-        (match feedback |> member "blockReason" |> to_string_option with
-         | Some reason when not (Api_common.string_is_blank reason) -> Some reason
-         | Some _ | None -> None)
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-    in
-    let has_tool_use =
-      (* The typed content-block match makes Gemini stop-reason inference
-         exhaustive without relying on provider text. *)
-      List.exists
-        (fun (block : Types.content_block) ->
-           match block with
-           | ToolUse _ -> true
-           | Text _
-           | Thinking _
-           | ReasoningDetails _
-           | RedactedThinking _
-           | ToolReference _
-           | ToolResult _
-           | Image _
-           | Document _
-           | Audio _ -> false)
-        content
-    in
-    let stop_reason =
-      match candidate_finish_reason, prompt_block_reason with
-      | Some finish_reason, _ ->
-        stop_reason_of_finish_reason ~has_tool_use finish_reason
-      | None, Some _ -> Refusal
-      | None, None ->
-        stop_reason_of_finish_reason ~has_tool_use "FINISH_REASON_UNSPECIFIED"
-    in
-    let um = json |> member "usageMetadata" in
-    let raw_cache_read =
-      if um = `Null
-      then None
-      else (
-        match um |> member "cachedContentTokenCount" |> to_int_option with
-        | Some n when n >= 0 -> Some n
-        | Some _ | None -> None)
-    in
-    let raw_thoughts =
-      if um = `Null
-      then None
-      else (
-        match um |> member "thoughtsTokenCount" |> to_int_option with
-        | Some n when n >= 0 -> Some n
-        | Some _ | None -> None)
-    in
-    let raw_tool_use_prompt_tokens =
-      if um = `Null
-      then None
-      else (
-        match um |> member "toolUsePromptTokenCount" |> to_int_option with
-        | Some n when n >= 0 -> Some n
-        | Some _ | None -> None)
-    in
-    let prompt_tokens =
-      if um = `Null
-      then 0
-      else Cli_common_json.member_int "promptTokenCount" um |> Json_util.clamp_non_negative
-    in
-    let candidates_tokens =
-      if um = `Null
-      then 0
-      else
-        Cli_common_json.member_int "candidatesTokenCount" um |> Json_util.clamp_non_negative
-    in
-    let input_tokens =
-      Json_util.saturating_add_non_negative
-        prompt_tokens
-        (Option.value raw_tool_use_prompt_tokens ~default:0)
-    in
-    let output_tokens =
-      Json_util.saturating_add_non_negative
-        candidates_tokens
-        (Option.value raw_thoughts ~default:0)
-    in
-    let usage =
-      if um = `Null
-      then None
-      else
-        Some
-          { input_tokens
-          ; output_tokens
-          ; cache_creation_input_tokens = 0
-          ; cache_read_input_tokens = Option.value raw_cache_read ~default:0
-          ; cost_usd = None
-          }
-    in
-    (* The same observation the streaming path carries: Gemini's own
-       [totalTokenCount] against the sum this backend folds. Recorded, never
-       enforced — a disagreement does not change [usage] or fail the response. *)
-    let total_token_mismatch =
-      if um = `Null
-      then None
-      else
-        match um |> member "totalTokenCount" |> to_int_option with
-        | Some total ->
-          let expected = Json_util.saturating_add_non_negative input_tokens output_tokens in
-          if Int.equal total expected then None else Some (expected, total)
-        | None -> None
-    in
-    let model_str = Cli_common_json.member_str "modelVersion" json in
-    let telemetry =
-      let base =
-        Types.with_reported_cache_usage
-          ~cache_creation_input_tokens:None
-          ~cache_read_input_tokens:raw_cache_read
-          (Some (Types.with_reported_model ~model:model_str None))
-      in
-      Some
-        { base with
-          reasoning_tokens = raw_thoughts
-        ; total_token_mismatch
-        ; tool_use_prompt_tokens = raw_tool_use_prompt_tokens
-        }
-    in
-    { id = ""; model = model_str; unreadable_tool_uses = []; stop_reason; content; usage
-    ; telemetry }
-  | err ->
-    let msg =
-      err
-      |> member "message"
-      |> to_string_option
-      |> Option.value ~default:"Unknown Gemini API error"
-    in
-    raise (Gemini_api_error msg)
+  | `Null | `Assoc [] -> ()
+  | error ->
+    error
+    |> member "message"
+    |> to_string_option
+    |> Option.value ~default:"Unknown Gemini API error"
+    |> fun message -> raise (Gemini_api_error message)
+;;
+
+let parse_response json =
+  raise_reported_error json;
+  let candidate =
+    match Yojson.Safe.Util.member "candidates" json with
+    | `List (candidate :: _) -> candidate
+    | `List [] | `Null | `Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
+      json
+  in
+  let content = content_of_candidate candidate in
+  let usage = usage_of_response json in
+  let model = Cli_common_json.member_str "modelVersion" json in
+  { id = ""
+  ; model
+  ; unreadable_tool_uses = []
+  ; stop_reason = stop_reason_of_response ~candidate ~content json
+  ; content
+  ; usage = Option.map (fun usage -> Gemini_usage.billed usage.counts) usage
+  ; telemetry = Some (telemetry_of_response ~model usage)
+  }
 ;;

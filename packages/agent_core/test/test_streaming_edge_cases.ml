@@ -4,6 +4,7 @@ module S = Llm_provider.Streaming
 module OL = Llm_provider.Ollama_wire
 module OW = Llm_provider.Openai_wire
 module GW = Llm_provider.Gemini_wire
+module GP = Llm_provider.Gemini_part
 module RD = Llm_provider.Reasoning_dialect
 
 let usage ?(input_tokens = 1) ?(output_tokens = 2) () =
@@ -865,7 +866,7 @@ let test_gemini_supported_metadata_and_function_call_shapes () =
        string
        "streaming continuation remains explicit"
        "functionCall.willContinue"
-       (GW.gemini_unsupported_part_wire_name part)
+       (GP.unsupported_wire_name part)
    | GW.Gemini_chunk _ -> fail "streaming continuation must not be dropped"
    | GW.Gemini_parse_failed { reason; _ } ->
      failf "official streaming continuation was called malformed: %s" reason
@@ -881,7 +882,7 @@ let test_gemini_supported_metadata_and_function_call_shapes () =
       string
       "streaming function args remain explicit"
       "functionCall.partialArgs"
-      (GW.gemini_unsupported_part_wire_name part)
+      (GP.unsupported_wire_name part)
   | GW.Gemini_chunk _ -> fail "streaming function args must not be dropped"
   | GW.Gemini_parse_failed { reason; _ } ->
     failf "official streaming function args were called malformed: %s" reason
@@ -909,6 +910,34 @@ let test_gemini_part_shape_failure_is_explicit () =
   | GW.Gemini_unsupported_response _ -> fail "unknown fields are not a response kind"
 ;;
 
+let test_gemini_payload_shape_is_checked () =
+  let refusal part =
+    match
+      GW.parse_gemini_sse_chunk
+        (Printf.sprintf {|{"candidates":[{"content":{"parts":[%s]}}]}|} part)
+    with
+    | GW.Gemini_parse_failed { reason; _ } -> Some reason
+    | GW.Gemini_chunk _
+    | GW.Gemini_provider_error _
+    | GW.Gemini_unsupported_part _
+    | GW.Gemini_unsupported_response _ -> None
+  in
+  let refused part why =
+    check
+      (option string)
+      part
+      (Some ("gemini.candidates[0].content.parts[0]" ^ why))
+      (refusal part)
+  in
+  refused {|{"functionCall":"lookup"}|} ".functionCall:not_object(got string)";
+  refused {|{"functionCall":{"name":" "}}|} ".functionCall.name:blank";
+  refused {|{"functionCall":{"name":"lookup","args":[]}}|} ".functionCall.args:not_object(got array)";
+  refused {|{"inlineData":{"mimeType":"png","data":"QQ=="}}|} {|.inlineData.mimeType:not_a_media_type("png")|};
+  refused {|{"inlineData":{"mimeType":"image/png"}}|} ".inlineData.data:missing";
+  refused {|{"text":"a","functionCall":{"name":"lookup"}}|} ":multiple_payloads";
+  refused {|{"thought":true}|} ":missing_supported_payload"
+;;
+
 let test_gemini_official_unsupported_part_is_not_malformed () =
   let raw =
     {|{"candidates":[{"content":{"parts":[{"executableCode":{"language":"PYTHON","code":"print(1)"}}]}}]}|}
@@ -919,7 +948,7 @@ let test_gemini_official_unsupported_part_is_not_malformed () =
        string
        "typed unsupported Part"
        "executableCode"
-       (GW.gemini_unsupported_part_wire_name part);
+       (GP.unsupported_wire_name part);
      check string "unsupported Part raw preserved" raw observed_raw
    | GW.Gemini_parse_failed _ -> fail "official unsupported Part must not be malformed"
    | GW.Gemini_chunk _ -> fail "unsupported Part must not be silently accepted"
@@ -934,7 +963,7 @@ let test_gemini_official_unsupported_part_is_not_malformed () =
       string
       "typed function response Part"
       "functionResponse"
-      (GW.gemini_unsupported_part_wire_name part)
+      (GP.unsupported_wire_name part)
   | GW.Gemini_parse_failed _ -> fail "official functionResponse must not be malformed"
   | GW.Gemini_chunk _ -> fail "unsupported functionResponse must not be dropped"
   | GW.Gemini_provider_error _ -> fail "functionResponse is not a provider error"
@@ -951,7 +980,7 @@ let test_gemini_unsupported_part_shape_is_explicit () =
        string
        "typed code execution result Part"
        "codeExecutionResult"
-       (GW.gemini_unsupported_part_wire_name part);
+       (GP.unsupported_wire_name part);
      check string "code execution result raw preserved" result_raw raw
    | GW.Gemini_parse_failed _ -> fail "official code execution result must be typed"
    | GW.Gemini_chunk _ -> fail "unsupported Part must not be silently accepted"
@@ -980,7 +1009,7 @@ let test_gemini_builtin_tool_parts_are_typed () =
   in
   (match GW.parse_gemini_sse_chunk tool_call_raw with
    | GW.Gemini_unsupported_part { part; raw } ->
-     check string "typed toolCall" "toolCall" (GW.gemini_unsupported_part_wire_name part);
+     check string "typed toolCall" "toolCall" (GP.unsupported_wire_name part);
      check string "toolCall raw preserved" tool_call_raw raw
    | GW.Gemini_parse_failed _ -> fail "official toolCall must be typed"
    | GW.Gemini_chunk _ -> fail "unsupported toolCall must not be silently accepted"
@@ -995,7 +1024,7 @@ let test_gemini_builtin_tool_parts_are_typed () =
        string
        "typed toolResponse"
        "toolResponse"
-       (GW.gemini_unsupported_part_wire_name part);
+       (GP.unsupported_wire_name part);
      check string "toolResponse raw preserved" tool_response_raw raw
    | GW.Gemini_parse_failed _ -> fail "official toolResponse must be typed"
    | GW.Gemini_chunk _ -> fail "unsupported toolResponse must not be silently accepted"
@@ -1047,14 +1076,16 @@ let gemini_chunk ?(parts = []) ?finish_reason ?usage ?reasoning_tokens () : GW.g
   }
 ;;
 
+let gemini_part payload : GP.t = { payload; signature = None }
+let gemini_text ?(thought = false) text = gemini_part (GP.Text { thought; text })
+
 let test_gemini_model_identity_is_single_and_fail_closed () =
   let state = S.create_openai_stream_state ~provider:"gemini" ~model:"gem" () in
-  let text_part text = `Assoc [ "text", `String text ] in
   let first_events, _ =
     require_gemini_events
       "first model observation"
       state
-      (gemini_chunk ~parts:[ text_part "first" ] ())
+      (gemini_chunk ~parts:[ gemini_text "first" ] ())
   in
   check
     bool
@@ -1069,7 +1100,7 @@ let test_gemini_model_identity_is_single_and_fail_closed () =
     require_gemini_events
       "repeated model observation"
       state
-      (gemini_chunk ~parts:[ text_part "second" ] ())
+      (gemini_chunk ~parts:[ gemini_text "second" ] ())
   in
   check
     bool
@@ -1081,7 +1112,7 @@ let test_gemini_model_identity_is_single_and_fail_closed () =
          | _ -> false)
        repeated_events);
   let changed_chunk =
-    { (gemini_chunk ~parts:[ text_part "changed" ] ()) with
+    { (gemini_chunk ~parts:[ gemini_text "changed" ] ()) with
       gem_model = Some "different-gemini-model"
     }
   in
@@ -1161,17 +1192,17 @@ let test_gemini_total_token_invariant () =
 
 let test_gemini_event_edge_branches () =
   let state = S.create_openai_stream_state ~provider:"gemini" ~model:"gem" () in
-  let thought_part = `Assoc [ "thought", `Bool true; "text", `String "plan" ] in
+  let thought = gemini_text ~thought:true "plan" in
   ignore
     (require_gemini_events
        "thought chunk"
        state
-       (gemini_chunk ~parts:[ thought_part ] ()));
+       (gemini_chunk ~parts:[ thought ] ()));
   let no_thought_events, telemetry =
     require_gemini_events
       "empty text chunk"
       state
-      (gemini_chunk ~parts:[ `Assoc [ "text", `String "" ] ] ())
+      (gemini_chunk ~parts:[ gemini_text "" ] ())
   in
   check_event_count "no-thought chunk emits no events" 0 no_thought_events;
   (match telemetry with
@@ -1182,31 +1213,21 @@ let test_gemini_event_edge_branches () =
     require_gemini_events
       "restarted thought chunk"
       state
-      (gemini_chunk ~parts:[ thought_part ] ())
+      (gemini_chunk ~parts:[ thought ] ())
   in
   check_event_count "thinking after done restarts and emits delta" 1 restarted_events;
-  let function_call_part =
-    `Assoc
-      [ ( "functionCall"
-        , `Assoc [ "name", `String "lookup"; "args", `Assoc [ "q", `String "seoul" ] ] )
-      ]
+  let function_call =
+    gemini_part
+      (GP.Function_call
+         { id = None; name = "lookup"; args = `Assoc [ "q", `String "seoul" ] })
   in
   let tool_events, _ =
     require_gemini_events
       "function call"
       (S.create_openai_stream_state ())
-      (gemini_chunk ~parts:[ function_call_part ] ())
+      (gemini_chunk ~parts:[ function_call ] ())
   in
   check_event_count "function call emits message, tool start, and arguments" 3 tool_events;
-  let empty_text_without_call = `Assoc [ "functionCall", `String "not-an-object" ] in
-  (match
-     S.gemini_chunk_to_events
-       (S.create_openai_stream_state ())
-       (gemini_chunk ~parts:[ empty_text_without_call ] ())
-   with
-   | Error { reason } ->
-     check bool "non-object functionCall rejected" true (String.length reason > 0)
-   | Ok _ -> fail "non-object functionCall must not be ignored");
   let max_tokens_events, _ =
     require_gemini_events
       "max tokens chunk"
@@ -1439,6 +1460,7 @@ let () =
             `Quick
             test_gemini_supported_metadata_and_function_call_shapes
         ; test_case "part shape failure" `Quick test_gemini_part_shape_failure_is_explicit
+        ; test_case "payload shape" `Quick test_gemini_payload_shape_is_checked
         ; test_case
             "official unsupported Part is typed"
             `Quick

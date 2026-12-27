@@ -38,6 +38,34 @@ let rules =
       && parse {|{"error":{"type":"busy","message":"try later"}}|}
          = failure (Http_error.Provider_reported_error { error_type = Some "busy" })
              {|{"type":"busy","message":"try later"}|})
+  ; holds "sync: a Gemini part that is not read fails the response" (fun () ->
+      let answer part =
+        parse_sync_response
+          ~http_codec:Provider_http_codec.gemini_generate_content
+          ~provider_kind:Provider_config.Gemini
+          (Printf.sprintf
+             {|{"candidates":[{"content":{"parts":[{"text":"before"},%s]},"finishReason":"STOP"}]}|}
+             part)
+      in
+      let failure = function
+        | Error (Http_error.ProviderFailure { kind; message = _ }) -> Some kind
+        | Ok _
+        | Error
+            ( Http_error.HttpError _
+            | Http_error.NetworkError _
+            | Http_error.Connect_failed _
+            | Http_error.TimeoutError _
+            | Http_error.AcceptRejected _
+            | Http_error.ProviderTerminal _ ) -> None
+      in
+      let unsupported = {|{"executableCode":{"language":"PYTHON","code":"print(1)"}}|} in
+      Result.is_ok (answer {|{"text":"after"}|})
+      && failure (answer {|{"unknownPart":{}}|})
+         = Some (Http_error.Provider_parse_error { parser = Some "gemini" })
+      && failure (answer unsupported)
+         = Some
+             (Http_error.Capability_mismatch
+                { capability = Some "gemini.part.executableCode" }))
   ; holds "sync: an error finish without a provider condition is provider-reported" (fun () ->
       let parse body =
         parse_sync_response

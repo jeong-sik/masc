@@ -7,4 +7,4 @@
 - [measure-style의 number](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/measure-style/)는 한 파트 안에서 기호가 적용되는 보표를 가리킨다. 번호는 1에서 시작한다.
 
 Studio는 GP의 SimileMark가 있는 마디에서 빈 성부를 온쉼표로 썼다. 다시 읽은 두 빈 마디를 비교하면 실제로 되풀이할 음이 사라져도 통과한다.
-alphaTab의 MusicXML 읽기 경로에서 _parseMeasureStyle은 slashes로 한 마디와 두 마디를 가른다. _applySimileMarks는 기호를 읽으면 그 마디의 음표를 지운다. 기호를 해석하는 독자와 음표만 보는 독자를 나눠 시험해야 한다.
+alphaTab의 MusicXML 읽기 경로에서 _parseMeasureStyle은 slashes로 한 마디와 두 마디를 가른다. _applySimileMarks가 부르는 _clearBar는 각 성부에 빈 박을 덧붙인다. 원래 음표도 남는다. 기호를 해석하는 독자와 음표만 보는 독자를 나눠 시험해야 한다.

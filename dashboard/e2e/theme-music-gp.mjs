@@ -5,7 +5,7 @@ import { importer } from '@coderline/alphatab'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
-async function openGp(base) {
+async function openGp({ base, repeats = false }) {
   const engine = await import(base + 'alphaTab.mjs')
   const zip = await import(base + 'fflate.mjs')
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
@@ -13,8 +13,19 @@ async function openGp(base) {
   const { scorePerformance } = await import(base + 'score-performance.mjs')
   const { importMidiSource, midiSourcePattern } = await import(base + 'midi-source.mjs')
   const tex = new engine.importer.AlphaTexImporter()
-  tex.initFromString(String.raw`\track "Guitar" \instrument 25 :4 0.1 0.1 r r | 0.1 r r r`, new engine.Settings())
-  const bytes = new engine.exporter.Gp7Exporter().export(tex.readScore())
+  const study = repeats
+    ? String.raw`\track "Guitar" \instrument 25 :4 (0.1 3.2) r r r | :1 r | :1 2.1 | :1 r | :1 r`
+    : String.raw`\track "Guitar" \instrument 25 :4 0.1 0.1 r r | 0.1 r r r`
+  tex.initFromString(study, new engine.Settings())
+  const original = tex.readScore()
+  if (repeats) {
+    const measures = original.tracks[0].staves[0].bars
+    const { Simple, FirstOfDouble, SecondOfDouble } = engine.model.SimileMark
+    measures[1].simileMark = Simple
+    measures[3].simileMark = FirstOfDouble
+    measures[4].simileMark = SecondOfDouble
+  }
+  const bytes = new engine.exporter.Gp7Exporter().export(original)
   const encode = data => btoa(Array.from(data, x => String.fromCharCode(x)).join(''))
   const load = data => engine.importer.ScoreLoader.loadScoreFromBytes(data, new engine.Settings())
   const performance = scorePerformance(engine, { score: load(bytes), settings: new engine.Settings() })
@@ -273,7 +284,7 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
 }
 
 export async function checkGpEditor(page, url, directory, size) {
-  const app = await page.evaluateHandle(openGp, url)
+  const app = await page.evaluateHandle(openGp, { base: url })
   const studio = page.locator('.gp-test-host')
   const pick = name => studio.locator('[data-gp="' + name + '"]')
   const action = name => studio.locator('[data-gp-action="' + name + '"]')
@@ -347,6 +358,49 @@ export async function checkGpEditor(page, url, directory, size) {
     for (const type of ['svg', 'png']) await download(page, studio.locator('[data-print=' + type + ']'), type)
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
+  } finally {
+    await app.evaluate(({ host, close }) => { close(); host.remove() })
+    await app.dispose()
+  }
+  if (size === 'desktop') await checkMeasureRepeats(page, url)
+}
+
+async function checkMeasureRepeats(page, base) {
+  const app = await page.evaluateHandle(openGp, { base, repeats: true })
+  const studio = page.locator('.gp-test-host')
+  const gp = name => studio.locator('[data-gp="' + name + '"]')
+  const { model } = await import('@coderline/alphatab')
+  const { unzipSync } = await import('fflate')
+  const { None, Simple, FirstOfDouble, SecondOfDouble } = model.SimileMark
+  try {
+    await studio.locator('[data-el=gpEditor]').click()
+    await gp('paper').locator('svg').first().waitFor()
+    await gp('format').selectOption('gp')
+    const original = await download(page, gp('download'), 'gp')
+    for (const extension of ['musicxml', 'mxl']) {
+      await gp('format').selectOption(extension)
+      const file = await download(page, gp('download'), extension)
+      const bars = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(file)).tracks[0].staves[0].bars
+      assert.deepEqual(bars.map(bar => bar.simileMark), [None, Simple, None, FirstOfDouble, SecondOfDouble])
+      // Read the actual download as an application that ignores repeat marks.
+      const bytes = extension === 'mxl' ? unzipSync(new Uint8Array(file))['score.musicxml'] : file
+      const literal = await page.evaluate(xml => {
+        const doc = new DOMParser().parseFromString(xml, 'application/xml')
+        for (const style of doc.querySelectorAll('measure-style')) style.remove()
+        return new XMLSerializer().serializeToString(doc)
+      }, new TextDecoder().decode(bytes))
+      const staves = importer.ScoreLoader.loadScoreFromBytes(new TextEncoder().encode(literal)).tracks[0].staves
+      const notes = staves[0].bars.map(bar => bar.voices[0].beats.flatMap(beat =>
+        beat.notes.map(note => [beat.displayStart, beat.displayDuration, note.string, note.fret])))
+      const chord = [[0, 960, 6, 0], [0, 960, 5, 3]]
+      const whole = [[0, 3840, 6, 2]]
+      assert.deepEqual(notes, [chord, chord, whole, chord, whole])
+    }
+    await gp('format').selectOption('gp')
+    assert((await download(page, gp('download'), 'gp')).equals(original))
+    assert(await gp('undo').isDisabled())
+    assert.equal(await app.evaluate(({ results }) => results.imports), 0)
+    console.info('GP repeat marks, expanded MusicXML and MXL notes, and unchanged GP bytes passed')
   } finally {
     await app.evaluate(({ host, close }) => { close(); host.remove() })
     await app.dispose()

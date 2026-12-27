@@ -47,6 +47,9 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
   if (target >= 9) {
     const keeper = [...files].find(id => id.endsWith('/src/workspaces/keepers/index.ts'))
     if (!keeper || !registry.has(keeper)) throw new Error('missing Keeper route')
+    const areas = [...registry].map(id => ({
+      id, size: [...consumers.values()].filter(routes => routes.has(id)).length,
+    })).sort((a, b) => a.size - b.size)
     for (const id of files) {
       if (id.endsWith('/dashboard/src/app.ts')) groups.set(id, 'app-core')
       const paths = consumers.get(id)
@@ -65,6 +68,22 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
         if (target === 13) key = 'surfaces-' + surfaces.size
         if (target === 14) key = 'coverage-' + primary.length + '-' + surfaces.size
         if (target === 15) key = 'screen-' + (primary.length > 0 ? primary.sort().join('|') : surfaces.size)
+        if (target >= 16) {
+          const first = areas.find(area => primary.includes(area.id))?.id
+          const singleton = primary.length === 1
+          const multi = primary.length > 1
+          key = 'secondary-' + surfaces.size
+          if (primary.length > 0) {
+            if (target === 16) key = singleton ? primary.join('') : 'shared'
+            if (target === 17) key = primary.length <= 2 ? primary.sort().join('|') : 'shared'
+            if (target === 18) key = singleton ? primary.join('') : 'shared-' + primary.length
+            if (target === 19) key = 'first-' + first
+            if (target === 20) key = primary.length > 2 ? 'shared' : 'first-' + first
+            if (target === 21) key = 'surface-' + primary.map(root => root.split('/src/workspaces/')[1]?.split('/')[0]).sort().join('|')
+            if (target === 22) key = multi ? 'first-' + first : primary.join('')
+            if (target === 23) key = primary.length <= 2 ? primary.sort().join('|') : 'shared-' + primary.length
+          }
+        }
       }
       const label = names.get(key) ?? ('keeper-deps-' + names.size)
       groups.set(id, label)
@@ -182,7 +201,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([0, 9, 10, 11, 12, 13, 14, 15])('loads the shipped modules with grouping %i', async (target) => {
+  it.each([0, 16, 17, 18, 19, 20, 21, 22, 23])('loads the shipped modules with grouping %i', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 

@@ -46,6 +46,23 @@ AlphaTex를 읽는다. 압축 MusicXML과 GP7·8은 모두 ZIP이다.
 
 ## 현재 경로
 
+[마디 관리](https://www.guitar-pro.com/docs/gp8/score/bars)와
+[붙여넣기](https://www.guitar-pro.com/docs/gp8/score/assistant/copy-paste)는
+한 마디의 박, 여러 성부와 트랙에 걸친 마디 선택을 구분한다.
+[편집 도구](https://www.guitar-pro.com/docs/gp8/score/assistant/note-score-assistants)의
+음가 합계와 부족한 박을 채우는 기능은 마디 길이를 먼저 알아야 한다.
+
+[ASCII 가져오기](https://www.guitar-pro.com/docs/gp8/import-export/import/import-ascii)와
+[내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-ascii)는
+각 줄의 프렛 번호와 열 위치로 음을 표현한다.
+텍스트에 음가나 튜닝 정보가 없으면 정확한 소리를 단정할 수 없다.
+[오디오 내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export/export-audio)와
+[믹서](https://www.guitar-pro.com/docs/gp8/audio/mixtable)는 어떤 트랙과 구간을
+들을지 정한 다음 소리를 파일로 만드는 작업이다.
+[트랙 설정](https://www.guitar-pro.com/docs/gp8/score/track-settings)에서는
+[MIDI 채널과 포트](https://www.guitar-pro.com/docs/gp8/audio/midi)를
+[음색 설정](https://www.guitar-pro.com/docs/gp8/audio/soundsetup/sound-settings)과 함께 다룬다.
+
 기준 커밋은 `4aef2b46c524e71ceb387f9d62dc684a6a828301`이다.
 `tools/alphatex/studio-import.mjs`는 원본에서 연주 순서대로 MIDI를 만든다.
 `studio-gp-copy.mjs`는 그 MIDI에서 프렛과 줄을 되찾는다.

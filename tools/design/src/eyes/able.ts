@@ -106,8 +106,9 @@ export function readAble(state: State, at: string | null, waited: readonly strin
       const goal = goalOf(e)
       return !!goal && !isSeen(goal) && !goal.matches('dialog, [popover]')
     }
+    // A button within it only shuts it.
     const id = CSS.escape(e.getAttribute('id') ?? '')
-    return !e.matches('dialog, [popover]') || !id || !find(`[popovertarget="${id}"], [commandfor="${id}"]`).length
+    return !e.matches('dialog, [popover]') || !id || !find(`[popovertarget="${id}"], [commandfor="${id}"]`).some(b => !e.contains(b))
   }
   const can = (e: HTMLElement): boolean => {
     switch (state) {

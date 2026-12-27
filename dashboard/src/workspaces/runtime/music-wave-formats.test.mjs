@@ -15,13 +15,17 @@ const section = { startTick: 240, endTick: 1920 }
 const bars = [{ tick: 0, end: 240, index: 0 }, { tick: 240, end: 1920, index: 1 }, { tick: 1920, end: 3600, index: 1 }]
 const pcm = new Blob([Uint8Array.of(0, 1)], { type: 'audio/wav' })
 const encoded = new Blob([Uint8Array.of(2, 3)])
+const recording = {
+  name: 'Studio.wav', volume: 1,
+  source: { clip: { sampleRate: 44100, channels: [Float32Array.of(0.5, 0)] }, points: [{ tick: 0, seconds: 0 }] },
+}
 const deferred = () => {
   let resolve, reject
   const promise = new Promise((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
 
-function setup({ parts = tracks, master, bridge = {} } = {}) {
+function setup({ parts = tracks, master, bridge = {}, backing } = {}) {
   const host = document.createElement('div')
   document.body.append(host)
   const controller = new AbortController(), downloads = []
@@ -29,7 +33,7 @@ function setup({ parts = tracks, master, bridge = {} } = {}) {
   const performance = vi.fn(id => ({ bytes: Uint8Array.of(id ?? 255), bars }))
   const ranges = [{ label: '구간', ticks: vi.fn(({ bars }) => ({ startTick: bars[1].tick, endTick: bars[1].end })) }]
   const panel = openWaveExport(host, {
-    title: 'Study', tracks: parts, ranges, performance, mastering: master, closed() {},
+    title: 'Study', tracks: parts, ranges, performance, mastering: master, backing, closed() {},
     bridge: { signal: controller.signal, loadScoreArchive: async () => zip, renderWave, encodeAudio, ...bridge },
   })
   open.push(panel)
@@ -58,6 +62,51 @@ it('keeps the original mix and WAV options when optional codecs and ZIP are abse
   expect(renderWave.mock.calls[0][2]).toEqual({ normalize: true, mastering: null, range: null, onProgress: expect.any(Function) })
   expect(downloads[0].name).toBe('Study.wav')
   expect(downloads[0].blob).toBe(pcm)
+})
+
+it('uses the approved mix for the encoder without handing it the recording or inheriting consent', async () => {
+  const { get, choose, run, performance, renderWave, encodeAudio, downloads } = setup({ backing: recording, master: mastering })
+  get('backing').click()
+  choose('format', 'flac')
+  choose('compression', 6)
+  choose('level', 'rms')
+  run()
+  await vi.waitFor(() => expect(downloads).toHaveLength(1))
+  expect(performance.mock.calls[0]).toEqual([undefined, { backing: true }])
+  expect(renderWave.mock.calls[0][2]).toEqual({ backing: { source: recording.source, volume: 1 },
+    range: null, normalize: false, rmsDb: -18, mastering, onProgress: expect.any(Function) })
+  expect(encodeAudio.mock.calls[0]).toEqual([pcm, { kind: 'flac', compression: 6 },
+    renderWave.mock.calls[0][1], expect.any(Function)])
+  expect(downloads[0]).toEqual({ name: 'Study.flac', blob: encoded })
+  expect(get('backing').checked).toBe(false)
+  run()
+  await vi.waitFor(() => expect(downloads).toHaveLength(2))
+  expect(performance.mock.calls[1]).toEqual([undefined])
+  expect(renderWave.mock.calls[1][2]).not.toHaveProperty('backing')
+})
+
+it('never mixes backing into a single part or ZIP and requires a fresh choice after switching back', async () => {
+  const { get, choose, run, performance, renderWave, downloads } = setup({ backing: recording })
+  const include = get('backing')
+  for (const [track, count] of [['1', 1], ['stems', 2]]) {
+    include.click()
+    expect(include.checked).toBe(true)
+    choose('track', track)
+    expect(include.disabled).toBe(true)
+    expect(include.checked).toBe(false)
+    // A stale checkbox alone cannot override the actual export target.
+    include.checked = true
+    run()
+    await vi.waitFor(() => expect(downloads).toHaveLength(count))
+    expect(include.disabled).toBe(true)
+    choose('track', 0)
+    expect(include.disabled).toBe(false)
+    expect(include.checked).toBe(false)
+  }
+  run()
+  await vi.waitFor(() => expect(downloads).toHaveLength(3))
+  expect(performance.mock.calls).toEqual([[0], [0], [7], [undefined]])
+  for (const [, , options] of renderWave.mock.calls) expect(options).not.toHaveProperty('backing')
 })
 
 it.each([
@@ -206,18 +255,22 @@ it('reports the current conversion phase and discards an earlier codec response 
 })
 
 it('does not start another stage when the score or renderer resolves after cancellation', async () => {
-  const { choose, get, run, performance, renderWave, encodeAudio, downloads } = setup()
+  const { choose, get, run, performance, renderWave, encodeAudio, downloads } = setup({ backing: recording })
   const input = deferred(), sound = deferred()
   choose('format', 'flac')
   performance.mockReturnValueOnce(input.promise)
+  get('backing').click()
   run()
+  expect(performance.mock.calls[0]).toEqual([undefined, { backing: true }])
   get('cancel').click()
+  expect(get('backing').checked).toBe(false)
   input.resolve({ bytes: Uint8Array.of(1) })
   await input.promise
   expect(renderWave).not.toHaveBeenCalled()
   renderWave.mockReturnValueOnce(sound.promise)
   run()
   await vi.waitFor(() => expect(renderWave).toHaveBeenCalledTimes(1))
+  expect(renderWave.mock.calls[0][2]).not.toHaveProperty('backing')
   get('close').click()
   sound.resolve(pcm)
   await sound.promise

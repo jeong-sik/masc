@@ -34,7 +34,18 @@
 .music-studio .ms-wave-export label[hidden] {display:none}
 .music-studio .ms-wave-export label :is(select,input[type=number]) {width:100%;min-width:0}
 .ms-wave-export .ms-wave-clicks {display:flex;flex-wrap:wrap;gap:5px 18px;margin-top:6px}
-.music-studio .ms-wave-export .ms-wave-clicks label {display:flex;gap:6px;min-height:28px}
+.music-studio .ms-wave-export :is(.ms-wave-clicks,[data-wave=backingRow]) label {display:flex;gap:6px;min-height:28px}
+.ms-wave-export [data-wave=backingRow]:not([hidden]) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px 12px;
+  margin-top:6px;
+  padding-top:6px;
+  border-top:1px solid var(--line-1);
+}
+.ms-wave-export [data-wave=backingName] {min-width:0;color:var(--fg-2);overflow-wrap:anywhere}
+.ms-wave-export [data-wave=backingSolo] {flex-basis:100%;margin:0;color:var(--warn-fg)}
 .music-studio .ms-wave-export input[type=checkbox] {
   width:16px;
   height:16px;

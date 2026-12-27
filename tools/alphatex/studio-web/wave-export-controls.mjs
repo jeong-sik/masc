@@ -55,7 +55,7 @@ function sound(ui, mastering, stems) {
   return options
 }
 
-export function waveControls({ bridge, title, tracks, ranges, mastering }) {
+export function waveControls({ bridge, title, tracks, ranges, mastering, backing }) {
   const canEncode = typeof bridge.encodeAudio === 'function'
   const canZip = typeof bridge.loadScoreArchive === 'function' && tracks.length > 0
   const heading = canEncode ? '오디오 내보내기' : 'WAV 내보내기'
@@ -78,7 +78,12 @@ export function waveControls({ bridge, title, tracks, ranges, mastering }) {
         <label><input type="checkbox" data-wave="countIn">한 마디 준비 박</label>
         <label><input type="checkbox" data-wave="metronome">메트로놈</label>
       </div>
-      <small>원래 빠르기로 한 번 연주합니다. 연습 반주는 제외합니다.</small>
+      <div data-wave="backingRow" hidden>
+        <label><input type="checkbox" autocomplete="off" data-wave="backing">반주 포함</label>
+        <span data-wave="backingName"></span>
+        <small data-wave="backingSolo" hidden>‘반주만 듣기’가 켜져 있습니다. 반주를 포함하면 악기 소리가 빠집니다.</small>
+      </div>
+      <small>원래 빠르기로 한 번 연주합니다.</small>
     </fieldset>
     <fieldset>
       <legend>파일 형식</legend>
@@ -139,7 +144,33 @@ export function waveControls({ bridge, title, tracks, ranges, mastering }) {
   choices(ui.oggQuality, oggQuality, 5)
   choices(ui.compression, compression, 5)
 
-  function describe() {
+  // The recording belongs to the editor. Only an explicit choice for
+  // this mix and range passes it to the renderer, never to a stem.
+  const { source, volume, name } = backing ?? {}
+  const available = typeof name === 'string' && !!name.trim() && !!source &&
+    Number.isFinite(volume) && volume > 0 && volume <= 1
+  const recording = available ? name + ' · 음량 ' + volume.toLocaleString('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
+    : '반주 파일과 음량을 확인하세요.'
+  ui.backingRow.hidden = !backing
+
+  function describeSource(clear) {
+    const mix = ui.track.value === '0', clicks = ui.countIn.checked || ui.metronome.checked
+    if (clear || !mix || !available) ui.backing.checked = false
+    ui.backing.disabled = ui.track.disabled || !mix || !available
+    ui.backingSolo.hidden = !mix || !available || !source.solo
+    ui.backingName.textContent = recording + (mix ? '' : ' · 현재 믹스에서만 포함할 수 있습니다.')
+    ui.backing.setAttribute('aria-description', ui.backingName.textContent +
+      (ui.backingSolo.hidden ? '' : ' · ' + ui.backingSolo.textContent))
+    if (ui.track.value === 'stems') {
+      ui.source.textContent = '음소거와 솔로 설정을 무시하고 모든 트랙을 같은 시각에 맞춥니다.' +
+        (clicks ? ' 선택한 클릭은 각 파일에 넣습니다.' : '')
+    } else if (!mix) ui.source.textContent = '선택한 트랙만 내보냅니다. 음소거와 솔로 설정은 무시합니다.'
+    else if (ui.backing.checked && source.solo)
+      ui.source.textContent = clicks ? '반주와 선택한 클릭만 내보냅니다.' : '반주만 내보냅니다.'
+    else ui.source.textContent = '현재 음소거와 솔로 설정을 적용합니다.'
+  }
+
+  function describe(changed) {
     const stems = ui.track.value === 'stems', format = ui.format.value
     const mp3 = format === 'mp3', rms = ui.level.value === 'rms'
     ui.mp3Mode.parentElement.hidden = !mp3
@@ -150,11 +181,7 @@ export function waveControls({ bridge, title, tracks, ranges, mastering }) {
     ui.rmsDb.parentElement.hidden = ui.rmsLimit.hidden = !rms
     ui.rmsDb.removeAttribute('aria-invalid')
     ui.relative.hidden = !stems || ui.level.value === 'playback'
-    const click = ui.countIn.checked || ui.metronome.checked
-    ui.source.textContent = stems
-      ? '음소거와 솔로 설정을 무시하고 모든 트랙을 같은 시각에 맞춥니다.' + (click ? ' 선택한 클릭은 각 파일에 넣습니다.' : '')
-      : ui.track.value === '0' ? '현재 음소거와 솔로 설정을 적용합니다.'
-        : '선택한 트랙만 내보냅니다. 음소거와 솔로 설정은 무시합니다.'
+    describeSource(changed === ui.track || changed === ui.range)
     ui.encoding.textContent = mp3 || format === 'ogg' ? '44.1 kHz · 스테레오 · 손실 압축'
       : format === 'flac' ? '44.1 kHz · 16비트 스테레오 · 무손실 압축' : '44.1 kHz · 16비트 스테레오 PCM'
     ui.run.textContent = (stems ? 'ZIP' : labels[format]) + ' 만들기'
@@ -170,8 +197,10 @@ export function waveControls({ bridge, title, tracks, ranges, mastering }) {
     const trackName = part ? '-' + (index + 1) + '-' + (part.name || '트랙') : ''
     const scope = range ? '-' + range.label : ''
     const fileName = title + trackName + scope + (stems ? '-tracks-' + extension + '.zip' : '.' + extension)
-    return { stems, part, range, extension, fileName, label: labels[extension],
-      format: encoding(ui), options: sound(ui, mastering, stems) }
+    const format = encoding(ui), options = sound(ui, mastering, stems)
+    if (available && ui.track.value === '0' && !ui.backing.disabled && ui.backing.checked)
+      options.backing = { source, volume }
+    return { stems, part, range, extension, fileName, label: labels[extension], format, options }
   }
 
   const fields = dialog.querySelectorAll('input,select')
@@ -180,6 +209,7 @@ export function waveControls({ bridge, title, tracks, ranges, mastering }) {
     ui.format.disabled = pending || !canEncode
     ui.run.hidden = pending
     ui.progress.hidden = ui.cancel.hidden = !pending
+    describeSource(!pending)
   }
   describe()
   busy(false)

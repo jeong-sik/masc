@@ -1141,7 +1141,7 @@ let test_study_observation () =
        {"declaration_id":"a","title":"Course","ask_id":"done","asked_at":1,
          "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review","sessions_lane":"sessions"},
          "questions":[],"resolution":{"state":"answered","answered_at":2,"answered_question_ids":["q"]}}]}|} in
-  let target = match expect_ok "last answered study" (decode Latest history) with
+  let target = match expect_ok "last answered study" (Test_wire_study.inline Latest history) with
     | Latest_answer (Some target) -> target
     | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "missing answer"
   in
@@ -1174,7 +1174,7 @@ let test_study_observation () =
                 row "score" ["score", parse_json {|{"n":2,"d":3}|};
                              "participation", parse_json {|{"n":3,"d":4}|};
                              "recovery", parse_json {|{"n":0,"d":0}|}]] in
-    decode (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
+    Test_wire_study.inline (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
   in
   (match expect_ok "latest installed observation" (observe "active" "incorrect") with
    | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
@@ -1223,5 +1223,7 @@ let suites =
             Test_wire_study.read_observation
       ; Alcotest.test_case "Study pages keep the same question, revision and byte range" `Quick
             Test_wire_study.page_protocol
+      ; Alcotest.test_case "Study pages return the published round and the entire review" `Quick
+            Test_wire_study.read_pages
       ] )
   ]

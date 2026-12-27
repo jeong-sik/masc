@@ -48,5 +48,11 @@ type reply =
   | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
   | Results of report
 
+type read = Complete of reply | Pages of target * Wire_study_pages.t
+
 val path : query -> string
-val decode : query -> Yojson.Safe.t -> (reply, string) result
+val decode : query -> Yojson.Safe.t -> (read, string) result
+(** Only the live installation named by a snapshot can start a paged read. *)
+
+val decode_pages : target -> string -> (reply, string) result
+(** The complete UTF-8 array after the last byte, with relative lane names. *)

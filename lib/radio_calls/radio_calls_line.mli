@@ -25,7 +25,7 @@ type check =
 
 val deliver :
   _ Eio.Time.clock -> Radio_store.Database.t -> t -> now:(unit -> float) -> connections:(unit -> int) ->
-  ?check:check -> Radio_store.Signal.kept -> (ended, string) result
+  ?check:check -> ?stop:unit Eio.Promise.t -> Radio_store.Signal.kept -> (ended, string) result
 (** Makes one call and keeps what became of the signal. It waits 5 seconds for an
     answer, and 20 when the signal was tried before: a busy MASC may have it
     already. [connections]: how often MASC connected to the station. When that
@@ -35,6 +35,9 @@ val deliver :
     attempt remains in the queue. An explicit single delivery without
     [check] is an immediate attempt. Only after committing the reservation
     does this contact MASC. Cancellation can leave the receipt unknown.
+    Resolve [stop] only after committing a preparation's interruption.
+    It cancels the network request only. Errors in storing a response
+    reach the caller even if a live call also requested this line.
     A preempted or expired preparation will not retry. A receipt already
     obtained is recorded even if cancellation wins the database lock.
     Runs in {!Masc_http_client.with_scoped_pool}. *)

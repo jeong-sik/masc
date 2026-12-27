@@ -61,7 +61,7 @@ let preempt db station ~now ~active flight =
     match found with
     | Some current when active () && Kinds.waits current.signal &&
         current.signal.sg_attempts = flight.item.signal.sg_attempts &&
-        current.signal.sg_call.cl_kind = Shift_prepare &&
+        Kinds.preparation current.signal.sg_call &&
         String.equal (Signal.line current) (Signal.line flight.item) ->
       let* urgent = Signals.urgent read ~line:(Signal.line current) ~now:at in
       let rec first = function
@@ -84,7 +84,7 @@ let yield_to_calls db station ~now busy =
       let active () = match Hashtbl.find_opt busy line with
         | Some running -> running == flight && not (Eio.Promise.is_resolved flight.stop)
         | None -> false in
-      let preparing = flight.item.signal.sg_call.cl_kind = Shift_prepare in
+      let preparing = Kinds.preparation flight.item.signal.sg_call in
       let* stop =
         if not preparing || not (active ()) then Ok false
         else preempt db station ~now ~active flight in
@@ -96,18 +96,17 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
   let destination = Signal.line item in
   let stop, cancel = Eio.Promise.create () in
   let flight = { item; stop; cancel } in
-  let attempt () =
-    Line.deliver clock db line ~now ~connections:station.generation ~check:(check station) item in
   let run () =
-    if item.signal.sg_call.cl_kind <> Shift_prepare then attempt ()
-    else Eio.Fiber.first attempt (fun () -> Eio.Promise.await stop; Ok Line.Not_now) in
+    Line.deliver clock db line ~now ~connections:station.generation ~check:(check station) ~stop item in
   Hashtbl.add busy destination flight;
   Eio.Fiber.fork ~sw (fun () ->
     (* The line stays occupied through transport cancellation and cleanup. *)
     let finished = Fun.protect ~finally:(fun () -> Hashtbl.remove busy destination)
         (fun () -> guard run) in
     match finished with
-    | Error why -> warn why
+    | Error why ->
+      warn why;
+      if Eio.Promise.is_resolved stop then wake t
     | Ok Line.Not_now -> if Eio.Promise.is_resolved stop then wake t
     | Ok Line.Too_late -> wake t
     | Ok (Line.Called result) ->

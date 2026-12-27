@@ -152,20 +152,40 @@ let within clock ~until ~now act =
     | Ok answer -> Some answer
     | Error `Timeout -> None
 
-let deliver clock db t ~now ~connections ?check (kept : Signal.kept) =
+type transmission = Preempted | Deadline | Answer of Laws.answer * string
+
+(* Only network I/O races the signal that a live call needs this
+   line. Once the response is known, neither a receipt nor an error
+   from its transaction can be replaced by a preemption result. *)
+let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
+  let send () =
+    match within clock ~until ~now:(now ()) (fun () -> post clock t kept letter) with
+    | None -> Deadline
+    | Some (answer, trouble) -> Answer (answer, trouble) in
+  match stop with
+  | None -> send ()
+  | Some stop ->
+    let stopped () = Eio.Promise.await stop; Preempted in
+    if Eio.Promise.is_resolved stop then Preempted
+    else Eio.Fiber.first send stopped
+
+let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
   let* start = start db t kept ~check ~now in
   match start with
   | Ends ended -> Ok ended
   | Goes (kept, letter, until) ->
     let before = connections () in
-    match within clock ~until ~now:(now ()) (fun () -> post clock t kept letter) with
-    | None -> Database.transaction db (fun db -> give_up db kept)
-    | Some (answer, trouble) ->
+    let stop = if Kinds.preparation kept.signal.sg_call then stop else None in
+    match transmit clock t kept letter ~until ~now ~stop with
+    | Preempted -> Ok Not_now
+    | Deadline -> Database.transaction db (fun db -> give_up db kept)
+    | Answer (answer, trouble) ->
       let outcome = Laws.learned answer in
       let reconnected = connections () <> before in
       (* Preemption can win the lock after the HTTP response arrives.
          Cancellation may interrupt the request, but must not discard
          the outcome while its transaction waits behind the sender. *)
       let* counts = Eio.Cancel.protect (fun () ->
-        record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome) in
+        record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome)
+        |> Result.map_error (fun why -> "could not record the radio call outcome: " ^ why) in
       Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) })

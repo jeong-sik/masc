@@ -22,8 +22,6 @@ type error =
   | Missing_caller_query
   | Invalid_control_role of { message_index : int; role : Types.role }
   | Non_text_control of { message_index : int }
-  | Context_must_follow_user of { message_index : int }
-  | Context_must_precede_assistant of { message_index : int }
 [@@deriving show]
 
 val error_to_string : error -> string
@@ -60,10 +58,10 @@ val place
 type t = Types.media_source lowered
 
 (** [Turn_scoped_system_context] keeps the stored role of each retained
-    message. A text-only context group must follow a native user and precede
-    an assistant or the request end. Spent groups are removed before validation
-    ({!drop_expired_turn_scoped_contexts}). The wire System role comes from
-    {!anthropic_message_header}.
+    message. A context group that does not follow a native user, or that
+    neither an assistant nor the request end follows, is spent and is left out
+    ({!drop_expired_turn_scoped_contexts}). The others must be text. The wire
+    System role comes from {!anthropic_message_header}.
 
     Initial-system policies consolidate System and agent instructions into a
     single initial frame. They leave fresh system and outside context in place

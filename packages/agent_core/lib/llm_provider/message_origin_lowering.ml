@@ -12,8 +12,6 @@ type error =
   | Missing_caller_query
   | Invalid_control_role of { message_index : int; role : Types.role }
   | Non_text_control of { message_index : int }
-  | Context_must_follow_user of { message_index : int }
-  | Context_must_precede_assistant of { message_index : int }
 [@@deriving show]
 
 let error_to_string = function
@@ -25,10 +23,6 @@ let error_to_string = function
   | Non_text_control {message_index} ->
     Printf.sprintf "control at history index %d is not representable as system text"
       message_index
-  | Context_must_follow_user {message_index} ->
-    Printf.sprintf "turn-scoped context at history index %d must follow a user/tool-result span" message_index
-  | Context_must_precede_assistant {message_index} ->
-    Printf.sprintf "turn-scoped context at history index %d must precede an assistant or end the request" message_index
 ;;
 
 (* An Anthropic turn leaves its context in the history as
@@ -128,39 +122,25 @@ let anthropic_message_header policy message =
 
 let indexed messages = List.mapi (fun index message -> index, message) messages
 
-(* Each validation error refers to the input occurrence, even when one
-   or more earlier context groups have expired. *)
-let validate_placement policy ~(message_of : _ -> _ Types.message_with) rows =
-  match policy with
-  | Preserve_positions | Omit_historical_system_context | Initial_system_native_tools
-  | Initial_system_tool_response_media -> Ok ()
-  | Turn_scoped_system_context ->
-    let context row = is_turn_scoped_context policy (message_of row) in
-    let rec group = function
-      | (message_index, row) :: rest when context row ->
-        let message = message_of row in
-        (match message.role, message.content with
-         | (Assistant | Tool), _ -> Error (Invalid_control_role {message_index; role=message.role})
-         | (User | System), [] -> Error (Non_text_control {message_index})
-         | (User | System), _ :: _ ->
-           Result.bind (text_content ~message_index message.content) (fun _ -> group rest))
-      | rest -> Ok rest
-    in
-    let rec loop previous = function
-      | [] -> Ok ()
-      | ((message_index, row) :: _ as run) when context row ->
-        (match previous with
-         | Some Native_user ->
-           Result.bind (group run) (function
-             | [] -> Ok ()
-             | (_, next) :: _ as remaining ->
-               (match native_role policy (message_of next) with
-                | Native_assistant -> loop (Some Native_system) remaining
-                | Native_user | Native_system -> Error (Context_must_precede_assistant {message_index})))
-         | None | Some (Native_assistant | Native_system) -> Error (Context_must_follow_user {message_index}))
-      | (_, row) :: rest -> loop (Some (native_role policy (message_of row))) rest
-    in
-    loop None rows
+(* Each error names the input occurrence, also when earlier context groups have
+   expired. The place of a row is not a question here:
+   [keep_placed_turn_scoped_contexts] kept only the rows that stand in it. *)
+let check_context_rows policy ~(message_of : _ -> _ Types.message_with) rows =
+  List.fold_left
+    (fun checked (message_index, row) ->
+       Result.bind checked (fun () ->
+         let message = message_of row in
+         if not (is_turn_scoped_context policy message)
+         then Ok ()
+         else (
+           match message.role, message.content with
+           | (Assistant | Tool), _ ->
+             Error (Invalid_control_role {message_index; role=message.role})
+           | (User | System), [] -> Error (Non_text_control {message_index})
+           | (User | System), _ :: _ ->
+             Result.map (fun (_ : string) -> ()) (text_content ~message_index message.content))))
+    (Ok ())
+    rows
 ;;
 
 (* A turn-scoped context row is current only inside its own turn: after the
@@ -211,7 +191,7 @@ let drop_expired_turn_scoped_contexts policy messages =
 
 let checked_contexts policy ~message_of rows =
   let retained = keep_placed_turn_scoped_contexts policy ~message_of rows in
-  Result.map (fun () -> retained) (validate_placement policy ~message_of retained)
+  Result.map (fun () -> retained) (check_context_rows policy ~message_of retained)
 ;;
 
 let project_turn_scoped_contexts policy messages =

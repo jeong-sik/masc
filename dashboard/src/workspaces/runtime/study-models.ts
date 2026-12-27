@@ -82,6 +82,13 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
     })
   }
 
+  const oneAtATime = expanded && missing.map(job => html`
+    <div key=${job.name} className="study-line">
+      <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
+      <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
+        disabled=${blocked || busy !== null || !plan} onClick=${() => void connect(job)}>이 순서로 연결</button>
+    </div>
+  `)
   const fields = expanded && html`
     <fieldset className="study-setup">
       <legend>${missing.length > 0 ? '연결할 모델 선택' : '연결한 모델'}</legend>
@@ -112,21 +119,21 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
                 ${step.request.map(value => html`<small key=${value.key}> · ${value.key} ${value.valueJson}</small>`)}
               </li>`)}</ol>
             ${plan.omitted.length > 0 && html`<small>이 작업에 복사되지 않는 옵션 · ${plan.omitted.join(', ')}</small>`}
-            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이가 위 서비스에 전송되고 비용이 발생할 수 있습니다.</p>
+            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이를 위 서비스에 보냅니다. 비용이 들 수 있습니다.</p>
           `}
-          <small>모델 단계와 제공자 제한을 복사합니다. 원본 순서를 바꿔도 복사한 단계는 바뀌지 않습니다.</small>
+          <small>모델 단계와 제공자 제한을 복사합니다. 이후 원본을 고쳐도 이 설정은 유지됩니다.</small>
         ` : html`<p>Models에서 모델 순서를 먼저 만들어 주세요.</p>`}
-        ${missing.map(job => html`
-          <div key=${job.name} className="study-line">
-            <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
-            <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
-              disabled=${blocked || busy !== null || !plan} onClick=${() => void connect(job)}>이 순서로 연결</button>
+        ${first && others.length > 0 ? html`
+          <div className="study-batch" role="group" aria-label="함께 연결할 작업">
+            <span>${missing.map(job => job.name).join(' · ')}</span>
+            <button type="button" className="btn-primary" disabled=${blocked || busy !== null || !plan}
+              onClick=${() => void connect(first, ...others)}>미설정 작업 ${missing.length}개 함께 연결</button>
           </div>
-        `)}
-        ${first && others.length > 0 && html`
-          <button type="button" className="btn-primary" disabled=${blocked || busy !== null || !plan}
-            onClick=${() => void connect(first, ...others)}>미설정 작업 ${missing.length}개 함께 연결</button>
-        `}
+          <details className="study-advanced">
+            <summary>작업별로 연결</summary>
+            ${oneAtATime}
+          </details>
+        ` : oneAtATime}
       `}
       <div className="study-line">${models}
         <button type="button" className="btn-ghost" onClick=${readAgain}>모델 설정 다시 읽기</button>

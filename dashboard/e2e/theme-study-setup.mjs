@@ -129,6 +129,10 @@ async function inspectFields(fields, size) {
 const center = locator => locator.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
 
 export async function checkStudySetup({ page, size, installation, address, capture, notify }) {
+  // Close the earlier answer banner as a user would before configuring a new round.
+  const banner = page.locator('.study-bar')
+  await banner.getByRole('button', { name: '닫기' }).click()
+  await banner.waitFor({ state: 'detached' })
   const { names, handle, jobs, requests, revision } = sample(installation, address)
   const origin = new URL(page.url()).origin
   const local = url => url.origin === origin && names.includes(url.pathname)
@@ -148,7 +152,11 @@ export async function checkStudySetup({ page, size, installation, address, captu
     await round.getByText('example / morning', { exact: true }).waitFor()
     await checkButton(connect)
     await inspectFields(round, size)
-    await center(round.getByRole('group', { name: '연결할 모델 선택' }))
+    await center(round.getByRole('group', { name: size === 'phone' ? '함께 연결할 작업' : '연결할 모델 선택' }))
+    assert(await connect.evaluate(button => {
+      const { left, top, width, height } = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+    }), 'The combined save is reachable in the visible setup')
     await capture(page, size + '-quiz-setup')
     assert.deepEqual(requests, [])
     await connect.click()

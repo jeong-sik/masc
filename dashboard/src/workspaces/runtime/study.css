@@ -87,6 +87,13 @@
 .study-setup input[type="number"] { width: 6rem; }
 .study-setup input[type="checkbox"] { accent-color: var(--focus); }
 .study-setup :disabled { cursor: default; }
+.study-batch {
+  display: grid;
+  gap: var(--sp-1);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
 .study-order {
   margin: 0;
   border-radius: var(--radius-md);

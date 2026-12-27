@@ -145,6 +145,9 @@ function beginFirstRound() {
 
 it('sends both missing jobs in one request, including the provider and account limits', async () => {
   const { view, together } = beginFirstRound()
+  const group = within(view.getByRole('group', { name: '함께 연결할 작업' }))
+  expect(group.getByRole('button', { name: /함께 연결/ })).toBe(together)
+  fireEvent.click(view.getByText('작업별로 연결'))
   const land = server.holds()
   fireEvent.click(together)
   await waitFor(() => expect(server.sent).toHaveLength(1))
@@ -164,6 +167,19 @@ it('sends both missing jobs in one request, including the provider and account l
   expect(view.queryByRole('link', { name: /quiz-seoul/ })).toBeNull()
   expect(view.getByText('응답 가능 2개')).toBeTruthy()
   expect(view.getByRole('alert').textContent).toContain(warning.ko)
+})
+
+it('lets an operator connect only one of two missing jobs before choosing a different order for the other', async () => {
+  const { view } = beginFirstRound()
+  fireEvent.click(view.getByText('작업별로 연결'))
+  server.saves({ ...connected, jobs: connected.jobs.filter(job => job.name !== grade.name) })
+  fireEvent.click(view.getByRole('button', { name: 'quiz-seoul/author 모델 연결' }))
+  await view.findByRole('link', { name: /quiz-seoul\/author/ })
+  expect(server.sent).toEqual([{ revision: waiting.revision, changes: [
+    expect.objectContaining({ change: 'set_job', job: unconfigured.name }),
+  ] }])
+  expect(view.queryByRole('button', { name: /함께 연결/ })).toBeNull()
+  expect(within(view.container).getByRole<HTMLButtonElement>('button', { name: 'quiz-seoul/grade 모델 연결' }).disabled).toBe(true)
 })
 
 it('reopens selection after a conflict without configuring the remaining job or turning another job back on', async () => {

@@ -76,7 +76,7 @@ interface WorkshopTarget extends QuestionTarget {
   readonly catalog?: Catalog | null
   readonly library?: Library | null
 }
-function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: string; progress: Progress }) {
+function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget; run: string; subject: string; progress: Progress }) {
   const { journal, controls, brief, plans, awaiting } = progress
   const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
@@ -97,7 +97,7 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
     </details>`}
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
-    <${WorkshopFollowUp} target=${target} run=${run} controls=${controls} sameScope=${sameScope}
+    <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
       journal=${journal} suggested=${progress.suggested} />
   `
 }
@@ -113,13 +113,13 @@ export function DecisionPreview({ target, run }: { target: WorkshopTarget; run: 
       <div className="lw-decision">
         <${WorkshopLinks} progress=${run.progress} run=${run.id} />
         <${RunHistory} rounds=${run.progress.rounds} />
-        <${MoreForRun} target=${target} run=${run.id} progress=${run.progress} />
+        <${MoreForRun} target=${target} run=${run.id} subject=${questionTitle(run.topic)} progress=${run.progress} />
       </div>
     <//>`
 }
 
-function ProgressCard({ progress, target, run, receiptId = run }: {
-  progress: Progress; target: WorkshopTarget; run: string | null; receiptId?: string | null
+function ProgressCard({ progress, target, run, subject, receiptId = run }: {
+  progress: Progress; target: WorkshopTarget; run: string | null; subject: string; receiptId?: string | null
 }) {
   const { discord, delivery } = progress
   const decision = progress.askId ? target.decisions?.get(progress.askId) : undefined
@@ -154,7 +154,7 @@ function ProgressCard({ progress, target, run, receiptId = run }: {
         <p className="lw-warning">이 작업은 서버 제출이 꺼져 있습니다. 진행 기록과 결과를 서버에 전송하지 않습니다.</p>`}
       <${WorkshopLinks} progress=${progress} run=${receiptId} />
       <${RunHistory} rounds=${progress.rounds} />
-      ${run && html`<${MoreForRun} progress=${progress} run=${run} target=${target} />`}
+      ${run && html`<${MoreForRun} progress=${progress} run=${run} subject=${subject} target=${target} />`}
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}
     </section>
   `
@@ -206,6 +206,11 @@ function workNumbers(runs: readonly WorkshopRun[]) {
   return labels
 }
 
+function workSubject(topic: string, label: string | undefined) {
+  const title = questionTitle(topic)
+  return label ? `작업 ${label} · ${title}` : title
+}
+
 function WorkNumber({ label }: { label?: string }) {
   return label ? html`<small>작업 번호 · ${label}</small>` : null
 }
@@ -227,7 +232,7 @@ function RunList({ runs, target, numbers }: {
             </summary>
           `}>
             <${OriginalQuestion} topic=${topic} />
-            <${ProgressCard} progress=${progress} target=${target} run=${id} />
+            <${ProgressCard} progress=${progress} target=${target} run=${id} subject=${workSubject(topic, numbers.get(id))} />
           <//>
         </li>
       `)}
@@ -256,7 +261,8 @@ function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; c
           <${WorkNumber} label=${numbers.get(featured.id)} />
           <${OriginalQuestion} topic=${featured.topic} />
         </div>
-        <${ProgressCard} key=${`progress:${featured.id}`} progress=${featured.progress} target=${target} run=${featured.id} />
+        <${ProgressCard} key=${`progress:${featured.id}`} progress=${featured.progress} target=${target}
+          run=${featured.id} subject=${workSubject(featured.topic, numbers.get(featured.id))} />
       `}
       ${pending.length > 0 && html`
         ${!featured && html`<h3>진행 중인 다른 작업</h3>`}
@@ -495,7 +501,7 @@ function WorkshopSession(props: Props) {
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
           </div>
-          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} receiptId=${runId}
+          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} receiptId=${runId} subject=${questionTitle(attempt.request.action.topic)}
             run=${(current || recovered) && !conflict ? runId : null} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}

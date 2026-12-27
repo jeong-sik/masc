@@ -136,7 +136,7 @@ function ReaderReport({ source, reading, title, current }: { source: Props; read
   const answer = reading.answers.find(a => a.plate === (frame?.plate ?? 1))
   const shown = frame ? (answer ? [answer] : []) : reading.answers
   return html`<section className="lw-reader">
-    <b>${title}</b><small>첫 독자 · ${reading.slot}</small>
+    <small><strong>${title}</strong> · 첫 독자 · ${reading.slot}</small>
     ${frame && html`
       <label>판독 장면
         <select value=${index} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setIndex(e.currentTarget.selectedIndex)}>
@@ -187,7 +187,7 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
     </section>`}
     ${latest && html`
       <h3>${readers.length > 1 ? '수정 전후 · 첫 독자가 읽은 것' : '그림만 본 첫 독자의 답'}</h3>
-      <small>그림 번호는 각 판독의 순서입니다. 같은 장면인지 확인한 뒤 비교하세요.</small>
+      ${readers.length > 1 && html`<small>그림 번호는 각 판독의 순서입니다. 같은 장면인지 확인한 뒤 비교하세요.</small>`}
       ${readers.length > 2 && html`<label>비교할 이전 판독
         <select value=${prior} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setPrior(e.currentTarget.selectedIndex)}>
           ${readers.slice(0, -1).map((r, i) => html`<option key=${i} value=${i}>${r.title}</option>`)}
@@ -195,7 +195,8 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
       </label>`}
       <div className="lw-pair">
         ${readers.length > 1 && html`<${ReaderReport} key=${'before-' + prior} source=${source} ...${readers[prior]} />`}
-        <${ReaderReport} source=${source} current=${latest.attempt === attempts.at(-1)?.attempt} ...${latest} />
+        <${ReaderReport} source=${source} current=${latest.attempt === attempts.at(-1)?.attempt}
+          reading=${latest.reading} title=${readers.length > 1 ? latest.title : `${latest.attempt}차`} />
       </div>
     `}
     ${history.reverse().map(item => html`<section key=${item.attempt}>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -32,10 +32,13 @@ const post = vi.fn(async (_url: string, req: RequestInit) => {
 function click(name: RegExp) {
   fireEvent.click(screen.getByRole('button', { name }))
 }
-function open(summary: HTMLElement) {
+async function open(summary: HTMLElement) {
   const detail = summary.closest('details')!
-  detail.open = true
-  fireEvent(detail, new Event('toggle'))
+  await act(async () => {
+    const toggled = new Promise<void>(resolve => detail.addEventListener('toggle', () => resolve(), { once: true }))
+    fireEvent.click(summary)
+    await toggled
+  })
 }
 beforeEach(() => {
   resetAuthStateForTests()
@@ -94,7 +97,7 @@ it('carries the selected audience, an alternative plan request and the reference
   const view = render(mount([options, library]))
   fireEvent.input(screen.getByLabelText('그림 질문'), { target: { value: run.fields.topic } })
   click(/기획안 먼저 보기/)
-  open(screen.getByText(/독자·설명 목표/))
+  await open(screen.getByText(/독자·설명 목표/))
   fireEvent.change(screen.getByLabelText(/표현 예시로 시작/), { target: { value: 'bird' } })
   fireEvent.change(screen.getByLabelText(/독자 수준/), { target: { value: 'expert' } })
   fireEvent.input(screen.getByLabelText(/누가 읽을까요/), { target: { value: '관찰자' } })
@@ -183,6 +186,23 @@ it('keeps stop available but requires matching submission settings to start new 
     { kind: followKind, run: 'r1', operation: 'stop', expected_seq: 17, confirm: 'confirm_action' })
 })
 
+it('identifies the selected request in the editor and sends its run even when the titles match', async () => {
+  const earlier = { ...run, subject_id: 'wind-2', observed_at: run.observed_at - 1,
+    fields: { ...run.fields, run: 'wind-2' } }
+  render(mount([run, earlier]))
+  await open(screen.getByText(/종료한 작업 1건/))
+  const summary = screen.getByText(/작업 번호 · wind-2/).closest('summary')!
+  await open(summary)
+  const old = within(summary.closest('details')!)
+  fireEvent.click(old.getByRole('button', { name: '수정 요청' }))
+  const form = within(old.getByRole('region', { name: '수정 요청' }))
+  const editor = form.getByRole('textbox', { description: /wind-2/ })
+  fireEvent.input(editor, { target: { value: '구름 뒤쪽을 더 밝게' } })
+  fireEvent.click(form.getByRole('button', { name: /동의하고 수정 요청/ }))
+  await old.findByText(/요청이 반영됐습니다/)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).action.run).toBe(earlier.subject_id)
+})
+
 it('keeps draft text but asks again before revising a newer observation', async () => {
   const view = render(mount([run]))
   click(/^수정 요청$/)
@@ -255,7 +275,7 @@ it('only looks up a lost outcome and refuses a conflicting refusal until the exa
   fireEvent.input(within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox'), { target: { value: text } })
   click(/비용·제출 동의하고 수정 요청/)
   await waitFor(() => expect(post.mock.calls.some(([url]) => url.includes('request_id=' + submitted?.request_id))).toBe(true))
-  open(screen.getByText(/요청 번호와 보낸 내용/))
+  await open(screen.getByText(/요청 번호와 보낸 내용/))
   expect(screen.getByText(text)).toBeDefined()
   expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
   confirmed = true
@@ -298,8 +318,8 @@ it('keeps feedback without inventing empty production chapters or staff', async 
     ],
   } }))
   render(mount([run]))
-  open(screen.getByText(/담당자별 작업/))
-  open(await screen.findByText(/자동 검사 당시 지적/))
+  await open(screen.getByText(/담당자별 작업/))
+  await open(await screen.findByText(/자동 검사 당시 지적/))
   expect(screen.getByText('설명이 그림과 겹칩니다')).toBeDefined()
   expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
   expect(screen.queryByText(/담당자와 모델은/)).toBeNull()
@@ -345,7 +365,7 @@ it('offers a journal suggestion again after the refusal has been dismissed', asy
   })
   render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
     journal: { ...progress.journal, suggested: true } } } }]))
-  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await open(screen.getByText(/수정 제안 · 담당자별 작업/))
   await screen.findByText(change)
   click(/^제안으로 수정 요청 쓰기$/)
   click(/비용·제출 동의하고 수정 요청/)
@@ -368,7 +388,7 @@ it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens th
   render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
     journal: { ...progress.journal, suggested: true }, controls: { ...controls, operations: [op] } } } }]))
   expect(screen.queryByText(change)).toBeNull()
-  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await open(screen.getByText(/수정 제안 · 담당자별 작업/))
   await screen.findByText(change)
   expect(screen.getByText(/지난 수정 제안 · 지난 제안/)).toBeDefined()
   expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
@@ -398,7 +418,7 @@ it('reads only matching private records and releases them when the evidence chan
   post.mockImplementation(async () => Response.json({ status: 'confirmed', result: raw }))
   const v = render(mount([run]))
   expect(post).not.toHaveBeenCalled()
-  open(screen.getByText(/담당자별 작업/))
+  await open(screen.getByText(/담당자별 작업/))
   await screen.findByText(answer)
   expect(screen.getByText(/담당자와 모델은/)).toBeDefined()
   expect(screen.getByText('바람은 어디에서 불까요?')).toBeDefined()

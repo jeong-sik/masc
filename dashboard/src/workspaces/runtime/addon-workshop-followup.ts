@@ -76,6 +76,7 @@ const messages: Record<State, string> = {
 interface Props {
   target: QuestionTarget
   run: string
+  subject: string
   controls?: Controls
   sameScope: boolean
   journal?: number
@@ -108,7 +109,7 @@ export function WorkshopFollowUp(props: Props) {
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+function Actions({ target, run, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
   const id = ticketId(target, run, controls.sequence)
   const operations = controls.operations.filter(op => sameScope || !producing(op))
   const [draft, edit] = useState<Draft | null>(null)
@@ -213,7 +214,10 @@ function Actions({ target, run, controls, sameScope, journal, suggested }: Props
     const { action, request_id } = sent.request
     const rejected = sent.state === 'rejected'
     return html`<div className="lw-action">
-      <h3>${labels[action.operation]}</h3>
+      <div className="lw-editor-head">
+        <h3>${labels[action.operation]}</h3>
+        <span title=${subject}>${subject}</span>
+      </div>
       <p role="status">${messages[sent.state]}</p>
       ${sent.state !== 'sending' && html`
         <details><summary>요청 번호${action.note && '와 보낸 내용'}</summary>
@@ -255,11 +259,12 @@ function Actions({ target, run, controls, sameScope, journal, suggested }: Props
     return html`<section ref=${editor} tabIndex=${-1} className="lw-action" aria-label=${labels[op]}>
       <div className="lw-editor-head">
         <h3>${labels[op]}</h3>
+        <span id=${noteId + '-subject'} title=${subject}>${subject}</span>
         ${withNote && html`<small id=${noteId} data-over=${tooLong || undefined}>${note.length} / ${controls.noteLimit}자</small>`}
       </div>
       ${!charged && html`<p>${impact[op]}</p>`}
       ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
-        aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId} aria-invalid=${tooLong}
+        aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
           const value = e.currentTarget.value
           edit({ ...current, note: value, sources: value.trim() ? current.sources : [] })

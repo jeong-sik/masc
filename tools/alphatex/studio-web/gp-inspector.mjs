@@ -216,7 +216,7 @@ function measureTools({ host, place, pos, apply, engine, score }) {
 }
 
 function annotations(options) {
-  const { host, tree, place, pos, apply } = options
+  const { host, tree, place, pos, apply, live } = options
   if (place.pulse) {
     const area = group(host, '박에 적기')
     const text = box(area, 'text', '연주 지시', textOf(place.pulse, 'FreeText'))
@@ -239,8 +239,8 @@ function annotations(options) {
   const unit = box(timing, 'unit', '기준 음표', tempo.unit, tempoUnits)
   const linear = box(timing, 'linear', '점차 변경', tempo.linear)
   button(timing, 'tempo', '빠르기 적용', () =>
-    apply(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked, unit.value)))
-  button(timing, 'removeTempo', '해당 빠르기 지우기', () => apply(setAutomation(pos, 'Tempo', number(position) / 100, null)))
+    live(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked, unit.value)))
+  button(timing, 'removeTempo', '해당 빠르기 지우기', () => live(setAutomation(pos, 'Tempo', number(position) / 100, null)))
   const pedal = box(timing, 'pedal', '서스테인', pedalAt(place, pos.bar), { down: '밟기', up: '떼기', '': '해제' })
   position.onchange = () => {
     const ratio = number(position) / 100, current = tempoAt(tree, pos.bar, ratio)
@@ -251,7 +251,7 @@ function annotations(options) {
     linear.checked = current.linear
     pedal.value = pedalAt(place, pos.bar, ratio)
   }
-  button(timing, 'pedal', '페달 적용', () => apply(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
+  button(timing, 'pedal', '페달 적용', () => live(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
   lyricTools(options)
 }
 function credits({ host, tree, apply }) {
@@ -277,7 +277,7 @@ function credits({ host, tree, apply }) {
 export const inspectorTabs = { effects: '주법', notes: '음표', performance: '발음', drums: '드럼 믹스',
   measures: '마디', notation: '기보', chord: '코드',
   scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
-export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor } = {}) {
+export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor, live = apply } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
     performance(context) {
@@ -291,7 +291,7 @@ export function gpInspector(host, page, { tree, score, archiveId, id: revision }
   const focusKey = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
   render[page]({ host, tree, score, revision, diagramSession: diagramSession(host, tree, archiveId),
-    place, pos, apply, engine, zip, stringCursor })
+    place, pos, apply, live, engine, zip, stringCursor })
   if (focusKey) host.querySelector('[data-gp-action="' + focusKey + '"], [data-gp-field="' + focusKey + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

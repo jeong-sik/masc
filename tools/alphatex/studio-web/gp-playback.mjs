@@ -40,6 +40,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     paused = { range: playing.range, tick: transport.tick }
     playing = null
     player.stop()
+    practice.paused()
     transport.pause()
     labels()
   }
@@ -67,6 +68,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     if (playing) player.stop()
     player ??= bridge.createPlayer({
       began() {}, loading() {}, ended, failed: fail,
+      pulse(value) { if (active() && playing) practice.pulse(value) },
       practice: progress => practice.progress(progress), place,
     })
     const settings = mastering()

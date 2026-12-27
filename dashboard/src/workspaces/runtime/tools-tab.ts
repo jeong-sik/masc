@@ -1122,7 +1122,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       ${draft.history.previous_body_root === 'workspace'
                         ? '이전 원문을 작업 공간에 보관했습니다.'
                         : `이전 원문을 ${draft.skill.identity.source_id} 소스 폴더에 보관했습니다.`}
-                      <code className="mono">${draft.history.previous_body_path}</code>
+                      <code className="mono" style=${{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>${draft.history.previous_body_path}</code>
                     </div>
                   `}
                   ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}

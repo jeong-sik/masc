@@ -1,5 +1,6 @@
-// A component of React 19 for each part. What an attribute of the part fills is
-// a prop, typed by where it goes, and its slots are children and props.
+// A component of React 19 for each part, and one for the page. What an attribute
+// of the part fills is a prop, typed by where it goes, and its slots are children
+// and props.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
@@ -7,7 +8,8 @@ import type { Loss } from '../../loss.ts'
 import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
-import { attributesOf, type Components, hasHole, type Hole, partAt, piecesOf, textIn } from './part.ts'
+import { choosersIn, goesTo, openLists, valueOf } from './lists.ts'
+import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, textIn } from './part.ts'
 import { isNumber, nameIn, openProps, type Prop, takenBy } from './props.ts'
 import { spaceIn } from './space.ts'
 
@@ -26,11 +28,26 @@ const FILLED = /asset:((?:[\w./-]|\{[\w-]+(?:=[^}]*)?\})+)|\{[\w-]+(?:=[^}]*)?\}
 /** Whether words mean themselves in JSX. */
 const isLiteral = (text: string) => !/[{}<>&\\"]/.test(text) && escaped(text) === text
 const indented = (text: string, by: string) => by + text.replaceAll('\n', `\n${by}`)
+/** A space that is drawn. JSX leaves out the white space at the ends of a line. */
+const SPACE = "{' '}"
+/** What a file here takes from React and from the browser. A part that is called react-node cannot have that name. */
+const TAKEN = ['ReactNode', 'ComponentProps', 'CSSProperties', 'URL']
+/** Two texts meet where something between them was taken out, and then they are one. */
+function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
+  const all: Tree.ChildNode[] = []
+  for (const node of nodes) {
+    const last = all.at(-1)
+    if (last && isText(last) && isText(node)) all[all.length - 1] = { ...last, value: last.value + node.value }
+    else all.push(node)
+  }
+  return all
+}
 
-export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, sheet: string): { readonly files: readonly Written[]; /** What each part is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
-  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components, sheet)
+export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
+  const lists = openLists(components), propsOf = openProps(components, lists), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
-    const { name, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
+    const { name, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
+    const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
 
@@ -46,7 +63,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       return parts.every(p => typeof p === 'string') ? quoted(parts.join('')) : `\`${parts.map(p => (typeof p === 'string' ? escaped(p.replace(/[\\`]|\$\{/g, '\\$&')) : `\${${p.code}}`)).join('')}\``
     }
     /** Words with props in them. An attribute that is one prop is not there where nobody gives that. */
-    const filled = (text: string, whole = false, asCode = quoted): readonly Said[] => piecesOf(text).map(piece => {
+    const filled = (text: string, whole = false, asCode = quoted): readonly Said[] => apart(text).map(piece => {
       if (typeof piece === 'string') return piece
       const { code, sure } = prop(piece, asCode)
       return { code: sure || whole ? code : `${code} ?? ''` }
@@ -85,7 +102,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     }
     /** An attribute as code for a prop of that kind, or none where the two do not go together. */
     const value = (kind: Kind, text: string): string | undefined => {
-      const pieces = piecesOf(text), [first] = pieces
+      const pieces = apart(text), [first] = pieces
       if (pieces.length === 1 && typeof first === 'object') {
         const { code, is, sure } = prop(first, words)
         // Any words turn it on, also none at all, as in the part itself.
@@ -105,8 +122,11 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     /** What stands in the code for an element that React's types do not have. */
     const other = (tag: string): string => { const constant = others.get(tag) ?? nameIn(names, tag, 'capital'); others.set(tag, constant); return constant }
     const attributes = (element: Tree.Element): string[] => {
-      const untyped: string[] = []
+      const untyped: string[] = [], tag = element.tagName
+      // An option is chosen on its list. A page knows no value of a list or of a field for several lines, and React does.
+      const unsaid = tag === 'option' ? lists && 'selected' : tag === 'select' || tag === 'textarea' ? 'value' : undefined
       const all = attributesOf(element).flatMap(({ name: attribute, value: text }) => {
+        if (attribute === unsaid) return []
         const takes = takenBy(element, attribute), code = takes && value(takes.kind, text)
         if (takes && code !== undefined) return [written(takes.name, code)]
         // React hands on what its types do not know.
@@ -118,36 +138,50 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       })
       return untyped.length ? [...all, `{...({ ${untyped.join(', ')} } as object)}`] : all
     }
+    /** Which option is chosen in the lists that an element makes. The last one that says so counts, and where a prop leaves that open, the one before it. */
+    const choices = (element: Tree.Element, named: (slot: string) => string): string[] => [...lists?.at(element) ?? []].flatMap(([slot, inside]) => {
+      const all: string[] = []
+      for (const one of choosersIn(inside, component).toReversed()) {
+        const from = slotOf(one), on = from === undefined && (value('switch', attributeOf(one, 'selected')!) ?? 'true'), said = words(valueOf(one))
+        all.push(from !== undefined ? chosen.get(from)! : on === 'true' ? said : `(${on} ? ${said} : undefined)`)
+        if (on === 'true') break
+      }
+      return all.length ? [written(named(slot), all.join(' ?? '))] : []
+    })
     const open = (tag: string, attrs: readonly string[], inside: readonly string[]): string => {
       const start = [tag, ...attrs].join(' ')
       if (!inside.length) return tag ? `<${start} />` : '<></>'
       const line = `<${start}>${inside.join('')}</${tag}>`
       if (line.length <= WIDTH && !line.includes('\n') && !(inside.length > 1 && inside.every(i => i.startsWith('<')))) return line
-      // JSX leaves out the white space at the ends of a line, so a space that is drawn is written there.
-      const lines = inside.map(i => (/^[<{]/.test(i) ? i : i.replace(/^ | $/g, "{' '}")))
+      // Words with a space at an end stay one text, as in the page. A browser rounds the place of each text, and what stands in two can be drawn a hair elsewhere.
+      const lines = inside.map(i => (/^[<{]/.test(i) || !/^ | $/.test(i) ? i : `{${quoted(i)}}`))
       return `<${start}>\n${indented(lines.join('\n'), '  ')}\n</${tag}>`
     }
     const only = (inside: readonly string[]) => (inside.length === 1 && inside[0]!.startsWith('<') ? inside[0]! : open('', [], inside))
     /** The same as a value. Of a slot that got nothing it is nothing, where a fragment around it would be something. */
-    const content = (inside: readonly string[]) => { const [first = ''] = inside; return inside.length === 1 && /^\{(?!\/\*)/.test(first) ? first.slice(1, -1) : only(inside) }
+    const content = (inside: readonly string[]) => {
+      const [first = ''] = inside
+      if (inside.length !== 1 || /^(?:<|\{\/\*)/.test(first)) return only(inside)
+      return first.startsWith('{') ? first.slice(1, -1) : quoted(first)
+    }
     const element = (node: Tree.Element): string => {
-      const tag = node.tagName, slot = slotOf(node), inner = partAt(components, node)
+      const tag = node.tagName, slot = slotIn(node), inner = partAt(components, node)
       if (slot !== undefined) {
         const otherwise = children(node)
-        return `{${slots.get(slot)}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
+        return `{${slot}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
       }
       if (inner) return part(node)
       if (tag === 'textarea') return open(tag, [...attributes(node), ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
-      return open(typedTag(tag) ?? other(tag), attributes(node), inside)
+      return open(typedTag(tag) ?? other(tag), [...attributes(node), ...choices(node, () => 'defaultValue')], inside)
     }
     /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
-    const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotOf(node) === undefined || node.childNodes.some(gives) : isText(node) && piecesOf(node.value).some(p => typeof p === 'string' && !isBlank(p)))
+    const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotIn(node) === undefined || node.childNodes.some(gives) : isText(node) && apart(node.value).some(p => typeof p === 'string' && !isBlank(p)))
     /** The props that it gives something with, as code that is nothing where they are nothing. */
     const handed = (node: Tree.ChildNode): string[] => {
-      const slot = slotOf(node)
-      if (isElement(node)) return slot === undefined ? [] : [slots.get(slot)!, ...node.childNodes.flatMap(handed)]
-      const holes = isText(node) ? piecesOf(node.value).filter(p => typeof p !== 'string') : []
+      const slot = slotIn(node)
+      if (isElement(node)) return slot === undefined ? [] : [slot, ...node.childNodes.flatMap(handed)]
+      const holes = isText(node) ? apart(node.value).filter(p => typeof p !== 'string') : []
       return holes.map(hole => { const { code } = prop(hole); return `${code.includes('??') ? `(${code})` : code} || undefined` })
     }
     /** Another part, whose attributes are its props and whose content goes where its slots are. */
@@ -159,9 +193,9 @@ export function reactFiles(components: Components, design: string, pictures: Rea
         if (!takes || (text === '' && takes.otherwise === undefined && (takes.kind === 'number' || takes.kind === 'style'))) return []
         return [written(takes.name, value(takes.kind, text) ?? `(${words(text, true)}) as never`)]
       })
-      const goes = (child: Tree.ChildNode) => (isElement(child) ? attributeOf(child, 'slot') ?? '' : '')
+      props.push(...choices(node, slot => inner.chosen.get(slot)!))
       const into = (slot: string): string[] => {
-        const all = node.childNodes.filter(c => goes(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)), inside = children({ ...node, childNodes: all })
+        const all = node.childNodes.filter(c => goesTo(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)), inside = children({ ...node, childNodes: all })
         if (all.some(gives)) return inside
         const maybe = all.flatMap(handed), any = maybe.map(code => (code.includes('||') ? `(${code})` : code)).join(' ?? ')
         if (maybe.length < 2 && inside.length < 2) return maybe.map(code => `{${code}}`)
@@ -170,26 +204,26 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       }
       for (const [slot, property] of inner.slots) if (slot) {
         const inside = into(slot)
-        if (inside.length) props.push(`${property}={${content(inside)}}`)
+        if (inside.length) props.push(written(property, content(inside)))
       }
       return open(tag, props, inner.slots.has('') ? into('') : [])
     }
 
     // -- Words and white space. --
-    const commented = (node: Tree.CommentNode) => node.data.trim().replaceAll('*/', '* /')
-    const text = (words: string): string => (words === ' ' ? "{' '}" : isLiteral(words) ? words : `{${quoted(words)}}`)
+    const commented = (words: string) => words.trim().replaceAll('*/', '* /')
+    const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
-      const within = isElement(parent) ? parent.tagName : '', edge = space.isBlock(parent) || within === 'button'
-      // What stands before the markup of a part is about all of it.
-      const nodes = parent.childNodes.filter(n => !(isComment(n) && !within))
+      // What is given to a part can stand in the middle of a line there, and the page stands in a block, its body.
+      const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? name === PAGE : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
+      const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node)]
-        if (isComment(node)) return [`{/* ${commented(node)} */}`]
+        if (isComment(node)) return [`{/* ${commented(node.data)} */}`]
         if (!isText(node)) return []
         const before = nodes[i - 1], after = nodes[i + 1], opens = before ? space.isBlock(before) : edge, ends = after ? space.isBlock(after) : edge, exact = space.counts(node)
         if (isBlank(node.value) && (WORDLESS.has(within) || (!exact && (opens || ends)))) return []
-        if (exact) return piecesOf(node.value).map(p => (typeof p !== 'string' ? `{${prop(p).code}}` : /^\s|\s$/.test(p) ? `{${quoted(p)}}` : text(p)))
-        const pieces = piecesOf(node.value.replace(/[ \t\n\r\f]+/g, ' '))
+        if (exact) return apart(node.value).map(p => (typeof p !== 'string' ? `{${prop(p).code}}` : /^\s|\s$/.test(p) ? `{${quoted(p)}}` : text(p)))
+        const pieces = apart(node.value.replace(/[ \t\n\r\f]+/g, ' '))
         return pieces.flatMap((piece, k) => {
           if (typeof piece !== 'string') return [`{${prop(piece).code}}`]
           const left = k === 0 && opens ? piece.replace(/^ /, '') : piece, words = k === pieces.length - 1 && ends ? left.replace(/ $/, '') : left
@@ -198,20 +232,23 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       })
     }
 
-    const drawn = only(children(tree)), slotted = [...slots.values()], about = tree.childNodes.filter(isComment).map(node => `/** ${commented(node)} */\n`).join('')
+    const inside = children(tree), drawn = only(inside), slotted = [...slots.values()]
     if (slotted.length) types.add('ReactNode')
     for (const { type } of given.values()) for (const used of ['ComponentProps', 'CSSProperties']) if (type.startsWith(used)) types.add(used)
-    const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
+    const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...[...chosen.values()].map(choice => `  ${choice}?: string`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
     const start = ({ kind, otherwise }: Prop) => (otherwise === undefined ? '' : ` = ${value(kind, otherwise) ?? quoted(otherwise)}`)
-    const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...slotted]
+    const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...chosen.values(), ...slotted]
     return { file, text: [
-      `// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a page takes once.` : ''}`,
+      ...(name === PAGE
+        ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]
+        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a site loads once.` : ''}`]),
+      ...(inside[0] === SPACE || inside.at(-1) === SPACE ? ['// The space beside it is in the drawings too, as between two words.'] : []),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),
       ...[...others].map(([tag, constant]) => `\n/** React's types have no such element. */\nconst ${constant} = ${JSON.stringify(tag)} as string as 'div'`),
       ...(Pictures ? [`\n/** Where the pictures are, by the names that they have in the design. */\nconst ${Pictures}: Readonly<Record<string, string>> = {\n${[...pictures].map(([name, file]) => `  ${quoted(name)}: ${addressOf(file)},`).join('\n')}\n}`] : []),
-      ...(shape.length ? [`\nexport interface ${inReact}Props {\n${shape.join('\n')}\n}`] : []),
-      `\n${about}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${inReact}Props` : ''}) {`,
+      ...(shape.length ? [`\nexport interface ${typed} {\n${shape.join('\n')}\n}`] : []),
+      `\n${about.map(say => `/** ${commented(say)} */\n`).join('')}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${typed}` : ''}) {`,
       `  return ${drawn.includes('\n') ? `(\n${indented(drawn, '    ')}\n  )` : drawn}`,
       '}', '',
     ].join('\n') }

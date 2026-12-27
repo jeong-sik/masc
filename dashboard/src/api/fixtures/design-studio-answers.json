@@ -35,6 +35,7 @@
           "state": "never_drawn",
           "shots": [],
           "faults": 0,
+          "flaws": [],
           "report": [],
           "promises": [],
           "why": "Keeper가 이 시안을 다시 보면 그립니다."
@@ -60,6 +61,7 @@
           "state": "never_drawn",
           "shots": [],
           "faults": 0,
+          "flaws": [],
           "report": [],
           "promises": [],
           "why": "Keeper가 이 시안을 다시 보면 그립니다."
@@ -78,9 +80,9 @@
     "owner": "bakery",
     "readers": ["sign-painter"],
     "drafts": [
-      { "n": 5, "from": 4, "took": {}, "wears": "ferry-ticket/3", "note": "", "who": "bakery", "at": 1798243500.25, "state": "never_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "Keeper가 이 시안을 다시 보면 그립니다." },
-      { "n": 4, "from": 3, "took": { "colour": "ferry-ticket/3", "type": "ferry-ticket/3" }, "wears": null, "note": "", "who": "bakery", "at": 1798243400.25, "state": "drawing", "shots": [], "faults": 0, "report": [], "promises": [] },
-      { "n": 3, "from": 2, "took": {}, "wears": null, "note": "", "who": "bakery", "at": 1798243300.25, "state": "not_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "페이지가 너무 무겁습니다." },
+      { "n": 5, "from": 4, "took": {}, "wears": "ferry-ticket/3", "note": "", "who": "bakery", "at": 1798243500.25, "state": "never_drawn", "shots": [], "faults": 0, "flaws": [], "report": [], "promises": [], "why": "Keeper가 이 시안을 다시 보면 그립니다." },
+      { "n": 4, "from": 3, "took": { "colour": "ferry-ticket/3", "type": "ferry-ticket/3" }, "wears": null, "note": "", "who": "bakery", "at": 1798243400.25, "state": "drawing", "shots": [], "faults": 0, "flaws": [], "report": [], "promises": [] },
+      { "n": 3, "from": 2, "took": {}, "wears": null, "note": "", "who": "bakery", "at": 1798243300.25, "state": "not_drawn", "shots": [], "faults": 0, "flaws": [], "report": [], "promises": [], "why": "페이지가 너무 무겁습니다." },
       {
         "n": 2,
         "from": 1,
@@ -91,7 +93,11 @@
         "at": 1798243200.25,
         "state": "drawn",
         "shots": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }],
-        "faults": 1,
+        "faults": 3,
+        "flaws": [
+          { "check": "blank", "at": {} },
+          { "check": "contrast", "at": { "390": [{ "x": 39, "y": 0, "width": 50, "height": 20 }, { "x": -4, "y": 140, "width": 200, "height": 18 }] } }
+        ],
         "report": ["drawn at 390 (390x910px)", "promises: 1 of 4 broken", "  keep sizes <= 4: 5 at 390"],
         "promises": [
           { "text": "contrast(ink, paper) >= 7", "verdict": "kept", "say": "14.17 at 390" },
@@ -111,6 +117,7 @@
         "state": "drawn",
         "shots": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
         "faults": 0,
+        "flaws": [],
         "report": ["drawn at 390 (390x865px)"],
         "promises": []
       }
@@ -221,6 +228,10 @@
       { "version": "1.0.0", "draft": 1, "kind": "first", "at": 1798243540.25, "who": "bakery", "chosen": null, "tar": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a", "bytes": 10240 }
     ],
     "next_offset": 20
+  },
+  "since": {
+    "changed": { "390": { "was": [{ "x": 39, "y": 0, "width": 50, "height": 20 }], "is": [{ "x": 39, "y": 0, "width": 50, "height": 24 }] } },
+    "unasked": { "390": { "was": [{ "x": 20, "y": 140, "width": 200, "height": 18 }], "is": [] } }
   },
   "picture": { "sha": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "type": "image/webp", "bytes": 1000000, "from": 0, "base64": "UklGRg==", "next": 786432 },
   "pin": { "id": 1, "draft": 2, "frame": "390", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },

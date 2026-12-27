@@ -76,7 +76,7 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
       <body onload="stop()"><img src="https://there.example/a.png"><day-row only="one"></day-row><loaf-pic file="a-day.svg"/><table><tbody><day-cells day="two"/></tbody></table><p><day-box></day-box></p></body></html>`,
     parts: [
       { name: 'day-row', html: '<style>.row { background: url(asset:a/../../Day) }</style><p title="{only}"></p>' }, { name: 'loaf-pic', html: '<img src="asset:{file}" alt="">' },
-      { name: 'day-cells', html: '<style>.cells { color: red }</style><tr><td>{day}</td></tr>' }, { name: 'day-box', html: '<div>a block</div>' },
+      { name: 'day-cells', html: '<!-- Two cells. --><style>.cells { color: red }</style><tr><td>{day}</td></tr>' }, { name: 'day-box', html: '<div>a block</div>' },
     ],
   }), sheet = text('sheet.html')
   const order = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/day-cells.css', '<title>', 'pictures/day.svg'].map(one => sheet.indexOf(one))
@@ -89,10 +89,20 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   assert.match(text('components/day-row.css'), /url\(\.\.\/pictures\/a-Day\.svg\)/)
   // The attribute of a part is a word for it. A browser takes what follows a part for its content until an end tag comes.
   assert.match(sheet, /<day-row only="one"><\/day-row><loaf-pic file="a-day\.svg"><\/loaf-pic>/)
-  // A row of a table is written out, since no element can be one.
+  // A row of a table is written out, since no element can be one. What it is stands in its own file.
   assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
+})
+
+test('the page is there for React, also beside a part of the same name, and what a component cannot say is told', async () => {
+  const { files, lost, text } = await carried({ sheet: '<html lang="ko"><title>Rye</title><style>.b { background: url(asset:day.svg) }</style><body class="night"><page></page></body></html>', parts: [{ name: 'page', html: '<style>.a { color: red }</style><p class="a">inner</p>' }] })
+  // Many disks take Page.css and page.css for one file, and a tar with both is refused.
+  assert.ok(tar(files).length > 0)
+  assert.match(text('components/Page.tsx'), /inner/)
+  assert.match(text('components/Page_.tsx'), /<Page \/>/)
+  assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
+  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
 test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {
@@ -130,6 +140,18 @@ test('the fonts of a drawn page can lie in files with the same measures', () => 
   assert.deepEqual(found.map(f => f.rule('there.woff2')), rules.map(r => r.replace(/url\([^)]*\)/, 'url("there.woff2")')))
 })
 
+test('a foundation goes out before there is a page, in the same files, and none of them names one that is not there', async () => {
+  const whole = await carried()
+  // The second one has parts already, one of which is no element that a page could take.
+  for (const parts of [[], [...release.parts, { name: 'a-line', html: '<tr><td><day-row></day-row></td></tr>' }]]) {
+    const alone = await carried({ sheet: undefined, parts })
+    for (const name of ['foundation.txt', 'foundation.css', 'ground.css', 'tailwind.css', 'tokens.json', 'tokens.dark.json']) assert.ok(whole.held.get(name)?.equals(alone.held.get(name) ?? Buffer.alloc(0)), name)
+    assert.equal(alone.text('specimen.html'), release.page)
+    for (const file of ['page.html', 'sheet.html', 'Page.tsx', '<Page']) assert.deepEqual([...alone.held].filter(([, data]) => data.includes(file)).map(([name]) => name), [], file)
+    assert.equal([...alone.held.keys()].filter(name => name.endsWith('.tsx')).length, parts.length)
+  }
+})
+
 test('a font that is not in the folder leaves no rule behind that asks for it', async () => {
   const { lost, text } = await carried()
   assert.doesNotMatch(text('foundation.css'), /@font-face/)
@@ -145,9 +167,23 @@ test('words of an author stay words in the guide', async () => {
   assert.doesNotMatch(guide, /^# (?!slow-bread$)/m)
 })
 
+test('whoever does what the guide says loads files that are there, each after what it stands on', async () => {
+  // Two of them are shorter in the page than the row of a day, and no page without a framework can have them.
+  const parts = [
+    { name: 'a-b', html: '<tr><td>1</td></tr>' }, { name: 'day-row', html: '<style>.day { color: red }</style><p class="day"><slot></slot><b-c></b-c></p>' },
+    { name: 'b-c', html: '<style>.c { color: red }</style><i class="c">!</i>' }, { name: 'page', html: '<style>.a { color: red }</style><p class="a">1</p>' },
+  ]
+  const { held, text } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
+  const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/b-c.css']
+  assert.deepEqual(asked, [...first, 'components/day-row.js', 'components/b-c.js', ...first, 'components/page.css', 'components/Page_.css', 'components/Page_'])
+  assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
+})
+
 test('the guide names what the styles of the parts can share with a site', async () => {
   const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
-  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] }), told = new Set([...text('DESIGN.md').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] })
+  // Lines of code stand between fences of the same letter that names stand between.
+  const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
   assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
   assert.deepEqual(['pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
 })

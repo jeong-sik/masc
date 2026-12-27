@@ -22,6 +22,7 @@ open Result.Syntax
 type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
+  | Since of { design : string; draft : int }
   | Picture of { sha : string; from : int }
 
 type act =
@@ -45,6 +46,7 @@ let kinds = Argument_shape.(
       { Pins.draft; frame; x; y } in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
+      "since", reads (let+ design = design and+ draft = need "draft" from_one in Since { design; draft });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
       "pin", does (let+ design = design and+ place = place and+ say = need "say" text in
                    Pin { design; place; say });
@@ -85,6 +87,7 @@ let found (kit : Kit.t) find ~none =
   Option.to_result found ~none:{ code = Missing; message = none }
 
 let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"그런 디자인이 없습니다."
+let draft_called kit design n = found kit (fun db -> Drafts.find db ~design n) ~none:"그런 시안이 없습니다."
 
 (* -- Pictures, and the files of a release. -- *)
 
@@ -132,7 +135,7 @@ let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) say =
     if String_util.utf8_length say <= longest_words then Ok ()
     else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
   let* design = design_called kit name in
-  let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
+  let* draft = draft_called kit name draft in
   let is_on_it = match Places.picture kit design draft frame with
     | Some { width; height; _ } -> x < width && y < height
     (* What a person was shown stays before them, also when the drawing is gone. *)
@@ -164,6 +167,10 @@ let read kit = function
   | Design { design; from } ->
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
+  | Since { design = name; draft } ->
+    let* design = design_called kit name in
+    let* draft = draft_called kit name draft in
+    Result.map_error (fun message -> { code = Unavailable; message }) (Board.since kit design draft)
   | Picture { sha; from } -> piece kit sha ~from
 
 let act kit = function

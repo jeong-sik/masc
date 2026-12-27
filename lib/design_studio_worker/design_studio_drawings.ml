@@ -85,15 +85,19 @@ let has_files studio made = List.for_all (Bytes.has studio.drawn) (files made)
 
 let can_be_read studio made = List.for_all (fun name -> Result.is_ok (file studio name)) (files made)
 
+(* The store writes down its own trouble, which names folders of this machine. *)
+let records studio read =
+  Result.map_error (fun (_ : string) -> Records "the records of its drawings cannot be read")
+    (Store.read studio.store read)
+
 let find studio what ~by =
   let asked, values = match by with
     | None -> "", []
     | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
-  let found = Store.read studio.store (fun db ->
+  let found = records studio (fun db ->
       Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
         (Store.text what :: values) of_row) in
-  (* The store writes down its own trouble, which names folders of this machine. *)
-  Result.map_error (fun (_ : string) -> Records "the records of its drawings cannot be read") (Result.map Option.join found)
+  Result.map Option.join found
 
 (* The row that takes the place of an old one is the last one again. Whoever
    looks for a drawing takes the last one, whichever engine made it. *)
@@ -150,6 +154,23 @@ let pair studio ~before ~after there ~until =
     else Error (Unanswered (Engine.Broke_off "another browser took the place of the first one"))
 
 (* -- What is known without drawing. -- *)
+
+(* By whichever engine. One that lacks something is not written down. *)
+let all_there studio what =
+  let+ kept = records studio (fun db ->
+      Store.rows db "SELECT made_by, drawn FROM drawings WHERE what = ? ORDER BY seq DESC" [ Store.text what ] of_row) in
+  let just_made = match Jobs.state studio.jobs what with
+    | Some (Jobs.Ended (Ok made)) -> [ made ]
+    | Some (Ended (Error _) | Goes_on) | None -> [] in
+  List.filter (has_files studio) (just_made @ List.filter_map Fun.id kept)
+
+let both studio ~before ~after =
+  let* before = subject studio before in
+  let* after = subject studio after in
+  let* first = all_there studio before.what in
+  let+ second = all_there studio after.what in
+  List.find_map (fun (there : made) ->
+      Option.map (fun (other : made) -> other.drawn, there.drawn) (List.find_opt (same_maker there) first)) second
 
 type state =
   | Drawn of Protocol.drawn

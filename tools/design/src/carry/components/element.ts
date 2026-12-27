@@ -60,12 +60,17 @@ const slotted = (inner: readonly string[]) => `
       })
       // Space alone, such as the end of a line between two tags, is nothing that is given.
       const says = ({ node }) => node instanceof Element || (node instanceof Text && /[^ \\t\\n\\r\\f]/.test(node.data))
-      for (const slot of drawn.querySelectorAll('slot')) {
-        const all = given.filter(({ to }) => to === slot.name)
-        // The content itself moves in. A second slot of the same name gets a copy.
-        const inside = all.some(says) ? all.map(({ node }) => (this.contains(node) ? node : node.cloneNode(true))) : []
+      // The content itself goes to the first slot of its name, and a copy to each after that. All of it is
+      // shared out before any is put in, where its words become one with those of the part beside them.
+      const names = new Set()
+      const places = [...drawn.querySelectorAll('slot')].map(slot => {
+        const all = given.filter(({ to }) => to === slot.name), again = names.has(slot.name)
+        names.add(slot.name)
+        const inside = all.some(says) ? all.map(({ node }) => (again ? node.cloneNode(true) : node)) : []
         for (const node of inside) if (node instanceof Element) node.removeAttribute('slot')
-        const content = inside.length ? inside : [...slot.childNodes]${inner.length ? `
+        return { slot, content: inside.length ? inside : [...slot.childNodes] }
+      })
+      for (const { slot, content } of places) {${inner.length ? `
         // One that stands in another part hands on what it was given, and says there where that goes.
         if (slot.parentElement?.matches('${inner.join(',')}')) slot.replaceChildren(...content)
         else put(slot, content)` : `
@@ -74,11 +79,12 @@ const slotted = (inner: readonly string[]) => `
 
 /** `design` is what the part belongs to, such as "slow-bread 1.0.0", and `pictures` has the file of every asset. */
 export function elementFile(component: Component, components: Components, design: string, pictures: ReadonlyMap<string, string>): string {
-  const { name, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
+  const { name, about, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
   const nodes = [...nodesOf(tree)], filled = nodes.flatMap(n => (isElement(n) ? n.attrs.filter(a => hasHole(a.value)) : [])), anyPicture = filled.some(a => ANY_PICTURE.test(a.value))
   const inner = new Set(nodes.flatMap(n => (slotOf(n) !== undefined && 'parentNode' in n && n.parentNode && partAt(components, n.parentNode)?.name) || []))
   const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture
-  return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${named.length ? `
+  return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${about.map(say => `
+// ${onOneLine(say)}`).join('')}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
 // A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}${hasPictures ? `
 // Its pictures are in ../pictures/ from here. Where another module imports it, they are looked for from the page.` : ''}

@@ -26,6 +26,8 @@ type t = private {
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
   tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
+  lifts : (Protocol.lifted, Engine.trouble) result Jobs.t;  (** What was made elsewhere. *)
+  colours : (string list, Engine.trouble) result Jobs.t;  (** Of pictures. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
@@ -70,6 +72,10 @@ val seen : t -> keeper:string -> Tools.at_draft -> (seen, Reply.refusal) result
 
 val address : Drafts.t -> string
 val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
+
+val page : t -> Words.t -> (string option, Reply.refusal) result
+(** [None] as long as there is no page. The engine draws a specimen of the
+    foundation then, and says so itself. *)
 
 val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
 (** The foundation of a draft that is seen, and the address of that draft. *)

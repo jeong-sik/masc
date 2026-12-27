@@ -25,6 +25,9 @@ let given_foundation =
         | Ok address -> Result.map (fun draft -> Worn draft) (draft_or otherwise address)
         | Error (_ : string) -> Error otherwise) text
 
+let no_more_than most = checked (fun items ->
+    if List.length items > most then Error (Printf.sprintf "must hold at most %d" most) else Ok items)
+
 let of_a_design = told "Its name, such as slow-bread" (checked Address.design_of_text text)
 let from_one = whole ~least:1 ~most:largest
 
@@ -36,6 +39,7 @@ let note = let+ note = may "note" (told "Why this draft, for whoever reads the l
 
 let in_columns = "A long page is cut into columns, to be read from left to right"
 let see words = may "see" (told (Printf.sprintf "%s. %s" words in_columns) (many text))
+let see_the_first = see "Frames to see. The first one unless you say; none with []"
 
 (* The call is known by everything else. *)
 let known_by fields =
@@ -54,23 +58,32 @@ let parts = checked (fun parts ->
     let read (name, (_ : string)) = Result.map ignore (Argument_shape.read Words.part_name (Address.quoted name) (`String name)) in
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
+let brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
+let frames =
+  may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
+
 let draw = closed (
-    let+ asked, sent = known_by (
-        let+ design = need "design" of_a_design
-        and+ page = need "page" (told "HTML with one <style>" text)
-        and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-        and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
-                                              given_foundation)
-        and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
-        and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" picture_files)
-        and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
-        and+ lang = may "lang" Words.lang
-        and+ from = may "from" (told "The draft that this one goes on from. Foundation, parts, pictures and frames \
-                                      that you leave out are as in that one" from_one)
-        and+ note = note
-        and+ see = see "Frames to see. The first one unless you say; none with []" in
-        { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see }) in
-    Draw (asked, sent))
+    that (function
+        | { page = None; foundation = None; from = None; _ }, (_ : (string * Yojson.Safe.t) list) ->
+          Error "Give a page, or a foundation to see alone"
+        | asked, sent -> Ok (Draw (asked, sent)))
+      (known_by (
+          let+ design = need "design" of_a_design
+          and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
+                                        there is no page" text)
+          and+ brief = brief
+          and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
+                                                given_foundation)
+          and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
+          and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME"
+                                            picture_files)
+          and+ frames = frames
+          and+ lang = may "lang" Words.lang
+          and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures and \
+                                        frames that you leave out are as in that one" from_one)
+          and+ note = note
+          and+ see = see_the_first in
+          { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
 
@@ -105,7 +118,7 @@ let edit = closed (
 (* -- Reading and looking. -- *)
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins; Releases ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases ])
 
 let read = closed (
     that (fun (subject, what, file, from) ->
@@ -119,22 +132,68 @@ let read = closed (
                                       element such as slow-bread/4#e12" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
-                                     Whole, however long" what)
+                                     losses is what did not come along with an import. Whole, however long" what)
        and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)
        and+ from = may "from" (told "Where to go on, as the last answer says" count) in
        subject, what, file, from))
 
 let most_beside = 6
+let most_moments = 12
+let most_cases = 6
+
+let mark = checked Address.mark_of_text text
+let state = one_of (List.map (fun state -> Protocol.state_text state, state)
+                      [ Protocol.Hover; Focus; Pressed; Open; Checked; Disabled; Wrong ])
+let stress = one_of (List.map (fun stress -> Protocol.stress_text stress, stress)
+                       [ Protocol.Long; Short; Empty; Many; Large ])
+
+let case = closed (
+    that (function
+        | (Some state, None), at -> Ok (Protocol.Into state, at)
+        | (None, Some stress), at -> Ok (With stress, at)
+        | (Some _, Some _ | None, None), _ -> Error "each case is a state or a stress, and at for one element")
+      (let+ state = may "state" state and+ stress = may "stress" stress and+ at = may "at" mark in
+       (state, stress), at))
+
+let how =
+  that (function
+      | (None, None), (None, None) -> Ok Protocol.At_rest
+      | (Some state, None), (None, None) -> Ok (Changed (Into state))
+      | (None, Some stress), (None, None) -> Ok (Changed (With stress))
+      | (None, None), (Some moments, None) -> Ok (At_moments moments)
+      | (None, None), (None, Some cases) -> Ok (In_cases cases)
+      | _ -> Error "Give one of state, stress, moments and cases at a time")
+    (let+ state = may "state" (told "The element under the pointer, with the focus and so on; without at, one of \
+                                     each kind on the page. wrong is a field with a wrong value" state)
+     and+ stress = may "stress" (told "The page with other content: long or short texts, empty lists, many rows, \
+                                       letters twice as large" stress)
+     and+ moments = may "moments" (told "How it stands at up to 12 instants after the page has opened, in ms, \
+                                         such as [0, 150, 600]" (no_more_than most_moments (many ~least:1 count)))
+     and+ cases = may "cases" (told "Up to six states and stresses in one picture, beside the drawing at rest, such \
+                                     as [{\"state\":\"wrong\",\"at\":\"e12\"},{\"stress\":\"empty\"}]"
+                                 (no_more_than most_cases (many ~least:1 case))) in
+     (state, stress), (moments, cases))
 
 let look = closed (
-    let few = checked (fun subjects ->
-        if List.length subjects > most_beside then Error (Printf.sprintf "must hold at most %d" most_beside)
-        else Ok subjects) (many ~least:1 address) in
-    let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other" few)
-    and+ frame = may "frame" (told "The first one of the draft unless you say" text)
-    and+ at = may "at" (told "An element, such as e12" (checked Address.mark_of_text text))
-    and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2)) in
-    Look { subjects; frame; at; scale = Option.value scale ~default:1 })
+    let is_whole = function Address.Element _ -> false | Design _ | Draft _ -> true in
+    let is_at_rest = function Protocol.At_rest -> true | Changed _ | At_moments _ | In_cases _ -> false in
+    that (fun ((subjects, frame), (at, scale), how, far) ->
+        if Option.value far ~default:false then
+          if Option.is_none at && Option.is_none scale && is_at_rest how && List.for_all is_whole subjects then
+            Ok (Look { subjects; frame; view = From_far })
+          else Error "far shows whole drafts, without at, scale, state, stress, moments and cases"
+        else if List.compare_length_with subjects 1 > 0 && not (is_at_rest how) then
+          Error "state, stress, moments and cases show one draft or element at a time"
+        else Ok (Look { subjects; frame; view = Near { at; scale = Option.value scale ~default:1; how } }))
+      (let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other"
+                                   (no_more_than most_beside (many ~least:1 address)))
+       and+ frame = may "frame" (told "The first one of the draft unless you say" text)
+       and+ at = may "at" (told "An element, such as e12" mark)
+       and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
+       and+ how = how
+       and+ far = may "far" (told "true: the first screen of a draft, small, as from across a room, and once more \
+                                   blurred" flag) in
+       (subjects, frame), (at, scale), how, far))
 
 (* -- Showing. -- *)
 
@@ -143,9 +202,8 @@ let longest_question = 200
 
 let show = closed (
     let numbers = checked (fun numbers ->
-        if List.length numbers > most_shown then Error (Printf.sprintf "must hold at most %d" most_shown)
-        else if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
-        else Ok numbers) (many ~least:1 from_one) in
+        if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
+        else Ok numbers) (no_more_than most_shown (many ~least:1 from_one)) in
     that (function
         | design, (Some drafts, Some question), (None, None) -> Ok (Show (Ask { design; drafts; question }))
         | design, (None, None), (Some round, Some because) -> Ok (Show (Take_back { design; round; because }))
@@ -175,13 +233,39 @@ let release = closed (
     and+ print = may "print" (told "What a sheet of a fixed size is printed for" print) and+ note = note in
     Release { draft; print; note })
 
+(* -- Importing. -- *)
+
+(* A picture does not say what its colours are for, so it becomes no foundation. *)
+let made_as = one_of (("picture", None) :: List.map (fun (word, source) -> word, Some source) Protocol.sources)
+
+let import = closed (
+    let+ asked, sent = known_by (
+        that (function
+            | (design, None, _), (None, Some file) -> Ok (fun _ -> Colours { design; file })
+            | (_, None, _), (Some _, _ | None, None) -> Error "Give a picture as a file"
+            | (_, Some source, made), (Some text, None) -> Ok (made source (Written_here text))
+            | (_, Some source, made), (None, Some file) -> Ok (made source (In_file file))
+            | (_, Some _, _), (Some _, Some _ | None, None) -> Error "Give text or file, one of them")
+          (let+ design = need "design" of_a_design
+           and+ source = need "from" (told "What it is. css: a style sheet with custom properties. tailwind: one with \
+                                            a @theme. tokens: design tokens as JSON. picture: a photograph or a \
+                                            poster, for its colours" made_as)
+           and+ text = may "text" (told "All of it, as it is written" text)
+           and+ file = may "file" (told "Or its path in the shared folder" text)
+           and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
+           and+ see = see_the_first in
+           let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
+           (design, source, made), (text, file))) in
+    asked sent)
+
 (* -- The list of tools. -- *)
 
 (* A Keeper that has not opened a tool yet sees the first line, up to 80 bytes. *)
 let all = [
   { name = draw_name; keeps = true; takes = draw;
     says = "Keep a page as a new draft of a design, draw it, and read what is broken.\n\
-            The answer shows a picture. Call design_read without arguments first: it says how to write a page." };
+            The answer shows a picture. Send a foundation without a page to see it in use. Call design_read without \
+            arguments first: it says how to write a page." };
   { name = edit_name; keeps = true; takes = edit;
     says = "Change a draft of a design, and read what that did to the drawing.\n\
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
@@ -191,7 +275,9 @@ let all = [
             Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
-            Changes nothing. The answer is one picture and a line for what is on it. " ^ in_columns ^ "." };
+            Changes nothing. The answer is one picture and what there is to say of it. far shows what is seen \
+            first. state, stress, moments and cases show one draft or element as the drawing at rest does not. "
+           ^ in_columns ^ "." };
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
             The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \
@@ -201,4 +287,9 @@ let all = [
             The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \
             A sheet of a fixed size, such as 1080x1350, is in it as PNG and PDF for print, too. It never changes and \
             is open to every Keeper. It says who chose the draft, or that nobody did. Every Keeper can give out a draft \
-            that a person chose; for any other it has to come into the design." } ]
+            that a person chose; for any other it has to come into the design." };
+  { name = import_name; keeps = true; takes = import;
+    says = "Begin with what was made elsewhere: a page, CSS, tokens, a theme, DESIGN.md.\n\
+            Its colours, letters and sizes get names in a foundation, and any design can wear that. A page becomes a \
+            draft that looks the same and uses these names. The answer says what did not come along. Of a picture it \
+            tells the colours that could be paper, ink and accent, for you to choose from, and makes no draft." } ]

@@ -7,11 +7,15 @@ import type { Value } from '../expression.ts'
 import type { Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
+import { attributeOf, isElement, nodesOf } from '../tree.ts'
 import { screenOf } from '../values.ts'
-import { type Component, elementOf } from './components/part.ts'
+import { beginning } from './begin.ts'
+import { type Component, type Components, elementOf, PAGE, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
+/** Whoever reads such a file again knows it for one of ours by this sentence. */
+export const OPENING = 'A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided.'
 
 /** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
 const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
@@ -27,31 +31,34 @@ const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[
 const told = (value: Value) => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
 /** Without what can be written one way or the other, such as .2 and 0.2. */
 const bare = (text: string) => text.replace(/["\s]|\b0(?=\.)/g, '')
+/** The end of a sentence, with the reason that its author gave. */
+const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
-function decisions(decided: Decided): string[] {
-  const { read, values } = decided, { narrow, wide } = screenOf(values)
-  const line = (name: string, made: string, comes: string, dark: string | undefined, because: string | undefined) =>
-    `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}.${because ? ` ${prose(because)}` : ''}`
+function decisions(decided: Decided, isPage: boolean): string[] {
+  const { read, values } = decided, { narrow, wide } = screenOf(values), dark = read.definitions.some(d => hasDark(decided, d.name))
+  const line = (name: string, made: string, comes: string, dark: string | undefined, reason: string | undefined) =>
+    `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
   return [
-    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.`,
+    '## How to read what was decided',
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []
     }),
-    ...(read.promises.length ? ['## Promises', 'The drawings were measured against these. A change that breaks one undoes a decision.', read.promises.map(p => `- ${code(p.text)}${p.because ? `. ${prose(p.because)}` : ''}`).join('\n')] : []),
+    ...(read.promises.length ? ['## Promises', `${isPage ? 'The drawings were' : 'No page was'} measured against these${isPage ? '' : ' yet'}. A change that breaks one undoes a decision.`, read.promises.map(p => `- ${code(p.text)}${because(p.because)}`).join('\n')] : []),
   ]
 }
 
-function component(part: Component, react: string): string {
+function component(part: Component, react: string, isPage: boolean): string {
   const named = [...part.slots].filter(Boolean).map(s => code(`slot="${s}"`)).join(', ')
-  const about = part.tree.childNodes.flatMap(n => ('data' in n ? [prose(n.data.trim())] : [])).join(' ')
+  const about = part.about.map(prose).join(' ')
   const content = [...(part.slots.has('') ? ['What stands inside it is its content.'] : []), ...(named ? [`An element inside it with ${named} goes to a place of its own.`] : [])].join(' ') || 'It takes no content.'
-  return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else, so ${code('sheet.html')} has its markup written out`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
+  return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else${isPage ? `, so ${code('sheet.html')} has its markup written out` : ''}`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
 }
 
 /** A selector without a name in it finds every such element there is. */
 const NAME = /[.#[]/
-/** How far the style sheets of the parts reach: their names, which a site can have too, and what they say of elements by their kind. */
+/** How far the style sheets of the components reach: their names, which a site can have too, and what they say of elements by their kind. */
 function reachOf(components: Iterable<Component>): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
   let isStyled = false
@@ -67,10 +74,23 @@ function reachOf(components: Iterable<Component>): string | undefined {
   }
   const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
   return isStyled ? [
-    'What their style sheets say holds for the whole site, as it did for the whole page in the drawings.',
+    `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`,
     ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
     ...listed('They speak of every', kinds).map(say => `${say} as well.`),
   ].join(' ') : undefined
+}
+
+function componentsIn(components: Components, called: ReadonlyMap<string, string>): string[] {
+  if (!components.size) return []
+  const isPage = components.has(PAGE), parts = [...components.values()].filter(c => c.name !== PAGE), one = parts.find(c => c.element)?.name, shown = withNeeds([PAGE], components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components.values())
+  const isMeant = [...components.values()].some(c => [...nodesOf(c.tree)].some(n => isElement(n) && attributeOf(n, 'data-meant') !== undefined))
+  const about = [
+    ...(!isPage ? ['No page shows them in use yet.'] : parts.length ? [`${code('sheet.html')} shows them in use${hidden.length ? `, all but ${hidden.map(p => code(p.name)).join(', ')}` : ''}.`] : []),
+    ...(one ? [`In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.`] : []),
+    ...(parts.some(p => [...p.slots].some(Boolean)) ? ['In React, what goes to a slot by its name is a prop of that name.'] : []),
+    ...(isMeant ? [`Where an element has ${code('data-meant')}, something that looks like a fault is there on purpose, and it says why.`] : []),
+  ].join(' ')
+  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage)), ...(isPage ? [`- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`] : [])].join('\n')]
 }
 
 /** What is told alike of several things is told once. */
@@ -84,35 +104,42 @@ export interface Told {
   readonly name: string
   readonly version: string
   readonly decided: Decided | undefined
-  readonly components: ReadonlyMap<string, Component>
-  /** What each part is called in React. */
+  readonly components: Components
+  /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
   readonly files: ReadonlySet<string>
   readonly lost: readonly Loss[]
 }
 
 export function guide({ name, version, decided, components, called, files, lost }: Told): string {
-  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, one = [...components.values()].find(c => c.element)?.name, reach = reachOf(components.values())
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
+  const asComponents = [
+    ...(isPage ? ['the page as a component of React 19'] : []),
+    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with one style sheet for both. An element gives way to its markup, so it is for a page that no framework draws`] : []),
+  ].join(', and ')
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
-    ['sheet.html', 'is the page as it was written, with the files beside it. Begin with it for a site without a framework. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.'],
-    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. The whole page wears it. Where an element has ${code(`data-wear="${decided?.read.name ?? ''}"`)}, that one wears it alone, with the paper, ink and text of the page, and the site around it stays as it was. ${code('foundation.txt')} says the same for Design Studio.`],
+    ['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'],
+    ['sheet.html', 'is the page as it was written, with the files beside it.'],
+    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
     ['fonts.css', 'has the fonts of the page with their measures.'],
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
-    ['components/', `has the parts as custom elements and as components of React 19, with one style sheet for both. These go in the order in which ${code('sheet.html')} links them. An element gives way to its markup, so it is for a page that no framework draws. For a framework other than React, carry over the markup and styles in ${code('parts/')}, where the parts are as they were written.`],
+    ['components/', `has ${asComponents}.`],
+    ['parts/', 'has the parts as they were written.'],
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
-    ['drawings/', 'shows how it has to look.'],
+    ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from and who chose it.'],
     ['release.json', 'names every file with its SHA-256.'],
   ] as const
   return `${[
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...(decided ? decisions(decided) : []),
-    ...(components.size ? ['## Components', `${code('sheet.html')} shows them in use.${one ? ` In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.` : ''}`, ...(reach ? [reach] : []), [...components.values()].map(c => component(c, called.get(c.name) ?? '')).join('\n')] : []),
+    ...beginning({ name, foundation: decided?.read.name, components, called, files }),
+    ...(decided ? decisions(decided, isPage) : []),
+    ...componentsIn(components, called),
     '## Files',
     uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),

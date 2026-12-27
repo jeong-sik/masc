@@ -6,9 +6,8 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { MARK } from '../expand.ts'
 import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
-import type { Loss } from '../loss.ts'
-import type { Answers } from '../protocol.ts'
 import { isElement, isPlain, isText, nodesOf, pageOf } from '../tree.ts'
+import type { Lifted } from './account.ts'
 import { type Apart, apart, type Change, changesOf } from './against.ts'
 import { type Choice, choices, type Stays } from './choices.ts'
 import { decides } from './decides.ts'
@@ -18,15 +17,16 @@ import { isApart, type Statement } from './places.ts'
 import { promisesOf } from './promised.ts'
 import { pictured } from './readings.ts'
 import { isWhole, type Original, renamed } from './renamed.ts'
-import { askedFor, grew, leftOut, noted, reworded, type Tell, teller } from './told.ts'
+import { askedFor, grew, leftOut, noted, reworded, tell, tellAll, type Told } from './told.ts'
 import { marked, wear, type Wearer } from './won.ts'
 
 /** How often the page is drawn with names in it, at most. */
 const ROUNDS = 3
 const OTHERWISE = 'with a name in their place the page came out otherwise'
+const PLAINLY = 'Nothing on the page shows for certain what they are for, so they are called by their look or their place in a row. Where you know what one is for, call it that.'
 const NOTHING = 'the page writes no colour, size or font of its own, so there is nothing to read off it; its style sheets have to stand in it'
 
-export async function fromPage(source: string, name: string, lang: string, browser: Browser): Promise<Answers['lift']> {
+export async function fromPage(source: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
   const sheets = await sheetsOf(browser, source), { said, watched, screen } = sheets, screens = screensFor(sheets, /color-scheme|light-dark\(/.test(source)), { frames } = screens
   const first = await laid(browser, { html: marked(source, said), css: '', lang }, screens, marksOf(sheets), (drawing, frame) => readingOf(drawing, frame, sheets))
   const readings = readingsOf(first), { made, stay } = choices(said, readings, { isWhole, sortOf: () => undefined }), tree = pageOf(source)
@@ -38,14 +38,15 @@ export async function fromPage(source: string, name: string, lang: string, brows
     const back = behind(made, said, pictured(readings).flatMap(({ wearers }, i) => changesOf(wearers, second.read[i] ?? new Map<string, Wearer>()))).filter(c => !kept.has(c))
     if (back.length && round < ROUNDS) { for (const c of back) kept.set(c, OTHERWISE); continue }
 
-    const tell = teller('page'), put = [...kept].flatMap(([c, why]): Stays[] => (c.own === undefined ? c.places.map(p => p.text) : [c.own]).map(what => ({ what, sort: c.sort, why })))
+    const put = [...kept].flatMap(([c, why]): Stays[] => (c.own === undefined ? c.places.map(p => p.text) : [c.own]).map(what => ({ what, sort: c.sort, why })))
+    const { far, near } = differing(frames.flatMap((frame, i) => { const before = first.pixels[i], after = second.pixels[i]; return before && after ? [{ ...apart(before, after), at: `${frame.width}${frame.dark ? ' dark' : ''}` }] : [] }))
     return {
-      foundation: promising(now.read, promisesOf(now.values, second.seen)), sheet: now.sheet,
-      lost: [
-        ...differing(frames.flatMap((frame, i) => { const before = first.pixels[i], after = second.pixels[i]; return before && after ? [{ ...apart(before, after), at: `${frame.width}${frame.dark ? ' dark' : ''}` }] : [] }), tell),
-        ...(first.seen.some(s => s.facts.height > s.whole.height) ? [tell('the end of the page', 'approximated', `Only its first ${first.seen[0]?.whole.height}px were held against the original.`)] : []),
-        ...grew(now.decisions, screen, tell), ...reworded(now.decisions, now.lines, now.plainly, readings, tell), ...leftOut([...stay, ...now.stay, ...put], tell, 'frozen', 'They stay in the sheet as they are'),
-        ...inside(sheets, now.stops, tell), ...noted(now.notes, tell), ...askedFor(first.refused, tell), ...unread(tree, tell),
+      from: 'page', read: promising(now.read, promisesOf(now.values, second.seen)), sheet: now.sheet,
+      told: [
+        ...far, ...(first.seen.some(s => s.facts.height > s.whole.height) ? [tell('the end of the page', 'approximated', `Only its first ${first.seen[0]?.whole.height}px were held against the original.`)] : []),
+        ...tellAll(now.decisions.filter(d => d.isPlain).map(d => d.name), 'approximated', PLAINLY),
+        ...grew(now.decisions, screen), ...reworded(now.decisions, now.lines, now.plainly, readings), ...near,
+        ...leftOut([...stay, ...now.stay, ...put], 'frozen', 'They stay in the sheet as they are'), ...inside(sheets, now.stops), ...noted(now.notes), ...askedFor(first.refused), ...unread(tree),
       ],
     }
   }
@@ -67,15 +68,15 @@ function titleOf(page: Tree.Document): string | undefined {
 
 /** Colours are rounded once more on the way, and nobody sees a point that is off by so little. */
 const UNSEEN = 3
-function differing(all: readonly (Apart & { readonly at: string })[], tell: Tell): Loss[] {
-  const far = all.filter(({ most }) => most > UNSEEN), least = Math.max(0, ...all.filter(({ most }) => most <= UNSEEN).map(({ most }) => most))
-  return [
-    ...far.map(({ at, points, of, most }) => tell(`the picture at ${at}`, 'approximated', `${points} of ${of} points differ from the original, by ${most} of 255 at most.`)),
-    ...(least ? [tell('the picture', 'approximated', `Colours are rounded once more on the way, so some points differ from the original by ${least} of 255.`)] : []),
-  ]
+function differing(all: readonly (Apart & { readonly at: string })[]): { readonly far: readonly Told[]; readonly near: readonly Told[] } {
+  const least = Math.max(0, ...all.filter(({ most }) => most <= UNSEEN).map(({ most }) => most))
+  return {
+    far: all.filter(({ most }) => most > UNSEEN).map(({ at, points, of, most }) => tell(`the picture at ${at}`, 'approximated', `${points} of ${of} points differ from the original, by ${most} of 255 at most.`)),
+    near: least ? [tell('the picture', 'approximated', `Colours are rounded once more on the way, so some points differ from the original by ${least} of 255.`)] : [],
+  }
 }
 
-function inside({ regions }: Sheets, stops: number, tell: Tell): Loss[] {
+function inside({ regions }: Sheets, stops: number): Told[] {
   const steps = regions.flatMap(r => r.declarations.filter(d => isApart(d) && !isOwn(d.property) && decides(d)?.slots.length)).length
   return [
     ...(stops ? [tell('gradients in drawings', 'frozen', `${stops} of their colours stay as they are written. With a name they would run through other colours.`)] : []),
@@ -84,7 +85,7 @@ function inside({ regions }: Sheets, stops: number, tell: Tell): Loss[] {
 }
 
 /** What was not run or not read of the page. */
-function unread(page: Tree.Document, tell: Tell): Loss[] {
+function unread(page: Tree.Document): Told[] {
   const tags = [...nodesOf(page)].flatMap(n => (isElement(n) ? [n.tagName] : [])), scripts = tags.filter(tag => tag === 'script').length
   return [
     ...(page.mode === 'quirks' ? [tell('<!doctype html>', 'approximated', 'The page does not begin with it, so browsers lay it out as very old pages were. It was read as if it did.')] : []),

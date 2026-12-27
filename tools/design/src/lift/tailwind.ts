@@ -1,8 +1,8 @@
 // A foundation read off a theme of Tailwind v4: the variables of @theme, whose
 // first words say what they are for, and the custom properties that they stand on.
 import type { Browser } from '../eyes/browser.ts'
-import type { Answers } from '../protocol.ts'
 import { declarations, deep, type Span, type Term, termsOf } from '../syntax.ts'
+import type { Lifted } from './account.ts'
 import { fromCss, type Kind } from './css.ts'
 import { refersTo, type Sort } from './decides.ts'
 import { PLAIN, spelled, worded } from './decisions.ts'
@@ -86,4 +86,4 @@ export function unfolded(source: string): string {
 }
 export const holdsTheme = (source: string): boolean => [...deep(termsOf(source))].some(term => isWord(term, THEME))
 
-export const fromTailwind = (source: string, name: string, lang: string, browser: Browser): Promise<Answers['lift']> => fromCss(unfolded(source), name, lang, browser, TAILWIND)
+export const fromTailwind = (source: string, name: string, lang: string, browser: Browser): Promise<Lifted> => fromCss(unfolded(source), name, lang, browser, TAILWIND)

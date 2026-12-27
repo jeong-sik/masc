@@ -39,11 +39,16 @@ export function widthsBetween(said: readonly Statement[], narrow: number, wide: 
   return [...new Set([TABLET, ...turnsIn(rulesOf(said)).flatMap(turn => [turn, turn + 1])])].filter(width => width > narrow && width < wide).sort((a, b) => a - b)
 }
 
-/** The parts of every clamp() among the terms of a text, each as a text by itself. */
-export const clampsIn = (text: string, terms: readonly Term[]): string[][] => [...deep(terms)].flatMap(t => (t.kind === 'call' && t.name === 'clamp' ? [parted(t.inside, ',').map(part => summed(text, part))] : []))
+/** The three parts of every clamp() among the terms of a text, each as a text by itself. Words name the function, too, with nothing in it. */
+export const clampsIn = (text: string, terms: readonly Term[]): string[][] =>
+  [...deep(terms)].flatMap(t => (t.kind === 'call' && t.name === 'clamp' ? [parted(t.inside, ',').map(part => summed(text, part))] : [])).filter(parts => parts.length === 3 && parts.every(Boolean))
 
 /** The narrowest and the widest screen that somebody would use. */
 const LEAST = 200, MOST = 3000
+/** Widths that are one to whoever wrote them: the numbers in a clamp() are cut to a few digits. */
+const SAME = 1
+/** What the digits that a browser leaves out make of a width, in hundredths of a px. */
+const LEFT_OUT = 0.02
 /** The two widths that all lengths grow between, where every clamp() says the same ones. Then each is the same on every screen as it was. */
 export async function endsOf(browser: Browser, clamps: readonly (readonly string[])[]): Promise<Span | undefined> {
   if (!clamps.length) return undefined
@@ -53,9 +58,10 @@ export async function endsOf(browser: Browser, clamps: readonly (readonly string
     const isLine = Math.abs(first + each * (TABLET - narrow) - px(by, TABLET)) < CLOSE, isStill = [low, high].every(end => px(end, narrow) === px(end, wide))
     return isLine && isStill ? { from: Math.min(...begins), to: Math.max(...begins) } : undefined
   })
-  const [first] = ends, SAME = 1
-  if (!first || !ends.every(one => one && Math.abs(one.from - first.from) < SAME && Math.abs(one.to - first.to) < SAME)) return undefined
-  const [from, to] = [Number(first.from.toFixed(2)), Number(first.to.toFixed(2))]
+  const all = ends.filter(one => one !== undefined), [first] = all
+  if (!first || all.length < ends.length || !all.every(one => Math.abs(one.from - first.from) < SAME && Math.abs(one.to - first.to) < SAME)) return undefined
+  // Outside of its own two widths each stands still. So on the outermost of them all have come to the very numbers that somebody wrote.
+  const from = Math.floor(Math.min(...all.map(one => one.from)) * 100 + LEFT_OUT) / 100, to = Math.ceil(Math.max(...all.map(one => one.to)) * 100 - LEFT_OUT) / 100
   return from >= LEAST && from < to && to <= MOST ? { ...USUAL_SCREEN, narrow: from, wide: to } : undefined
 }
 /** The two widths that style sheets are read between: those of their lengths, or the usual ones. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
-import { componentsOf } from '../src/carry/components/part.ts'
+import { componentsOf, PAGE } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
 import { partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
@@ -11,8 +11,8 @@ const HOSTILE = '`${stop()}` */ }} {\' \'} </script><!-- "q" \'s\' \\ \\n \u2028
 const inMarkup = (words: string) => words.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 
 const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' }: { readonly pictures?: ReadonlyMap<string, string>; readonly sheet?: string } = {}) => {
-  const { components, lost } = componentsOf(Object.entries(parts).map(([name, html]) => ({ name, html })))
-  const react = reactFiles(components, 'try 1.0.0', pictures, sheet)
+  const { components, lost } = componentsOf(Object.entries(parts).map(([name, html]) => ({ name, html })), sheet)
+  const react = reactFiles(components, 'try 1.0.0', pictures)
   return {
     lost: [...lost, ...react.lost], react: new Map(react.files.map(f => [f.file, f.text])),
     elements: new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, `x\n${HOSTILE}`, pictures)])),
@@ -22,8 +22,8 @@ const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' 
 const wordsIn = (one: unknown): string => (typeof one === 'string' ? one : (one as Drawn).inside.map(wordsIn).join(''))
 
 test('no word of a part ends the code that it is written into', () => {
-  const html = `<!-- ${HOSTILE.replaceAll('-->', '')} --><p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
-  const { elements, react } = made({ 'day-row': html }), page: { innerHTML?: string } = {}
+  const html = `<p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
+  const { elements, react } = made({ 'day-row': `<!-- ${HOSTILE.replaceAll('-->', '')}\n${HOSTILE.replaceAll('-->', '')} -->${html}` }), page: { innerHTML?: string } = {}
   new Function('document', 'customElements', 'HTMLElement', elements.get('day-row')!)({ createElement: () => page }, { define: () => undefined }, class {})
   assert.equal(page.innerHTML, written(partOf(html)))
   const { props, inside } = run(react, 'DayRow', {})
@@ -53,6 +53,20 @@ test('a part hands on what it was given, and the inner one keeps its own words w
   assert.deepEqual([bare.inside, head.inside, rest], [['none'], ['above'], 'below'])
 })
 
+test('the page is a component too, in which a brace is a letter and a slot an element', () => {
+  const { react } = made({ 'day-row': '<li title="{day}">{day} <slot>closed</slot></li>' }, { sheet: '<ul>\n <day-row day="Thu">{day}</day-row>\n <day-row day="Fri"></day-row>\n</ul><p title="{a=b}">{day} <slot name="hours">10 to 6</slot></p>' })
+  const [list, line] = run(react, PAGE, {}) as unknown as readonly Drawn[]
+  assert.deepEqual([wordsIn(list), wordsIn(line), line!.props['title']], ['Thu {day}Fri closed', '{day} 10 to 6', '{a=b}'])
+})
+
+test('no part takes a name that a file for React has for something else', () => {
+  const { react } = made({ 'react-node': '<b><slot></slot></b>', 'component-props': '<button type="{type}"></button>', 'a-card': '<p title="{t}"><a-card-props></a-card-props></p>', 'a-card-props': '<i>{x}</i>' })
+  for (const [file, text] of react) {
+    const names = [...text.matchAll(/^(?:import (?:type )?\{ (.+) \}|export (?:interface|function) (\w+))/gm)].flatMap(m => (m[1] ?? m[2]!).split(', '))
+    assert.deepEqual(names, [...new Set(names)], file)
+  }
+})
+
 test('a part that would never end is left out of itself, and told', () => {
   const { lost, react } = made({ 'a-b': '<p><c-d></c-d>a</p>', 'c-d': '<p><a-b></a-b>c</p>' })
   assert.deepEqual(run(react, 'AB', {}).inside, ['a'])
@@ -66,11 +80,38 @@ test('a row of a table is a component and no element, and so is what is built fr
   assert.deepEqual([row.tag, cell.inside], ['tr', ['one']])
 })
 
+test('a row of a table is all that its component makes, whatever stands before it', () => {
+  // React calls a space beside the rows of a table a mistake.
+  const { react } = made({ 'day-row': '<!-- A day. -->\n<style>.a { color: red }</style>\n<tr class="a"><td>{day}</td></tr>\n', 'day-link': '<!-- A day. -->\n<style>.b { color: red }</style>\n<a class="b">{day}</a>\n' })
+  assert.equal(run(react, 'DayRow', {}).tag, 'tr')
+  // Beside a word it is drawn, and once.
+  assert.equal(wordsIn({ inside: run(react, 'DayLink', { day: 'Thu' }) }), ' Thu ')
+})
+
 test('an option of a list is a component and no element, and so is a list that is given its options', () => {
   const { elements, react } = made({ 'loaf-option': '<option value="{id}">{name}</option>', 'loaf-list': '<select><loaf-option id="1" name="rye"></loaf-option></select>', 'any-list': '<select><slot></slot></select>', 'two-loaves': '<select><option>rye</option></select>' })
   assert.deepEqual([...elements.keys()], ['two-loaves'])
   const [option] = run(react, 'LoafList', {}).inside as [Drawn]
   assert.deepEqual([option.tag, option.props['value'], option.inside], ['option', '1', ['rye']])
+})
+
+test('a list in React shows the option that is chosen on the page, and React hears of it on the list', () => {
+  const PARTS = {
+    'ui-select': '<p>{label} <select><option value="" disabled selected>Choose</option><slot></slot></select></p>', 'day-select': '<div><ui-select label="Day"><slot></slot></ui-select></div>',
+    'own-select': '<select><option>rye</option><option selected="{far}" value="2">fig</option></select>',
+  }
+  const under = (one: unknown, tag: string): readonly Drawn[] => (Array.isArray(one) ? one.flatMap(o => under(o, tag)) : typeof one === 'string' ? [] : [...((one as Drawn).tag === tag ? [one as Drawn] : []), ...under((one as Drawn).inside, tag)])
+  /** The words that the list of a page shows. React takes the first option that is known by what it is told, and else goes by the options. */
+  const shown = (sheet: string) => {
+    const [list] = under(run(made(PARTS, { sheet }).react, PAGE, {}), 'select'), options = under(list, 'option'), told = list!.props['defaultValue'], says = options.filter(o => o.props['selected'])
+    return { words: wordsIn(told === undefined ? says.at(-1) ?? options[0] : options.find(o => (o.props['value'] ?? wordsIn(o)) === told)), warns: says.length > 0 }
+  }
+  for (const [sheet, words] of [
+    ['<ui-select><option>Thu</option></ui-select>', 'Choose'], ['<ui-select><option>Thu</option><option selected>\n Fri  noon </option></ui-select>', 'Fri noon'], ['<day-select><option selected>Thu</option><option>Fri</option></day-select>', 'Thu'],
+    ['<own-select></own-select>', 'rye'], ['<own-select far></own-select>', 'fig'], ['<select><option selected>one</option><optgroup label="more"><option selected value="2">two</option></optgroup></select>', 'two'], ['<select value="b"><option>a</option><option>b</option></select>', 'a'],
+  ] as const) assert.deepEqual(shown(sheet), { words, warns: false }, sheet)
+  // These would show another one, so they say it themselves. React shows that too, with a warning.
+  for (const sheet of ['<select><option value="">a</option><option value="" selected>b</option></select>', '<select multiple><option>a</option><option selected>b</option></select>']) assert.deepEqual(shown(sheet), { words: 'b', warns: true }, sheet)
 })
 
 test('white space between tags is left out of a component only where no style of the design draws it', () => {
@@ -87,6 +128,12 @@ test('white space between tags is left out of a component only where no style of
   assert.equal(hours('<a-foot></a-foot>', '<pre><slot></slot></pre>'), 'Thu 10 to 6\nFri 10 to 8')
   assert.equal(hours('<style>main { white-space: pre-line }</style><main><a-foot></a-foot></main>'), 'Thu 10 to 6\nFri 10 to 8')
   assert.equal(hours('<style>p.c { white-space: pre-line }</style><p class="c">x</p><a-foot></a-foot>'), 'Thu 10 to 6 Fri 10 to 8')
+})
+
+test('words beside an element are one text in a component, as in the page', () => {
+  // A browser rounds the place of each text, so one in two pieces is drawn a hair elsewhere. These need more than one line of code.
+  const WORDS = ' is baked in the night and sold out by nine, on every day but Monday, when the oven is cold and nobody is here. '
+  assert.equal(run(made({ 'a-note': `<p><b>Rye</b>${WORDS}<b>Fig</b></p>` }).react, 'ANote', {}).inside[1], WORDS)
 })
 
 test('nothing that would run is in a component, and it is told', () => {

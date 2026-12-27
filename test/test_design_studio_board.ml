@@ -43,8 +43,8 @@ let the_example_fits () =
   let fits shape kind = match Argument_shape.read shape kind (get kind Board.example) with
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
-  fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
-  fits Argument_shape.(closed Board.readers) "reader"
+  fits Board.front "board"; fits Board.story "design"; fits Board.since "since"; fits Board.piece "picture";
+  fits Board.pin "pin"; fits Argument_shape.(closed Board.readers) "reader"
 
 let questions_and_what_became_of_them ~sw folder =
   let run = two_drafts ~sw folder in
@@ -83,7 +83,7 @@ let a_draft_and_its_drawing ~sw folder =
     at_most "hues <= 3" (3, 1) [ reading (2, 1) "2 hues at 390" ];
     at_most "area(accent) <= 20%" (20, 100) [];
     at_most "faces <= 2" (2, 1) [ reading (2, 0) "2 of nothing" ];
-    at_most ~sort:"house" "nothing is cut" (0, 1) [ reading (1, 1) "h1 is cut at 390" ] ] in
+    at_most ~check:"cut" "nothing is cut" (0, 1) [ reading (1, 1) "h1 is cut at 390" ] ] in
   answers run.played (last run.played).id
     (drawing (Bytes.create (Filename.concat folder "drawn")) ~bounds page [ "390"; "1440" ]);
   is "the Keeper hears of it" true (Option.is_some (told ()));
@@ -101,6 +101,51 @@ let a_draft_and_its_drawing ~sw folder =
   let heavy = newest () in
   check "a page that is too heavy" "not_drawn" heavy.state;
   is "and why" true (Option.is_some heavy.why)
+
+(* 768 was measured on the way from one frame to the other, and has no picture. *)
+let what_is_wrong_has_its_place ~sw folder =
+  let run = start ~sw folder in
+  let at frame place = frame, place, (49.6, 19.5) in
+  let covered spots = reading (40, 100) "40% of h1 is covered" ~spots in
+  let words = [ at "390" (39.4, 140.); at "768" (39.4, 140.) ] in
+  let bounds = [
+    at_most ~check:"blank" "something is to be seen" (0, 1) [ reading (1, 1) "there is nothing" ];
+    at_most ~check:"covered" "nothing lies over words" (15, 100)
+      [ covered words; covered [ "390", (-4.4, 0.2), (200., 0.3) ]; covered words; reading (1, 100) "1% of p" ];
+    at_most ~check:"overlap" "words do not lie on other words" (1, 100)
+      [ reading ~meant:"a stamp" ~spots:[ at "390" (0., 0.) ] (40, 100) "p on h1" ] ] in
+  let knows = run.played.reply and drawn = Bytes.create (Filename.concat folder "drawn") in
+  run.played.reply <- (fun asked ->
+      if String.equal asked.ask "draw" then Answers (drawing drawn ~bounds page [ "390"; "1440" ]) else knows asked);
+  ignore (does run "design_draw" first : told);
+  texts "on the pictures that are there, from the top down"
+    [ "blank"; "covered; 390: 200x1 at (-4, 0), 50x20 at (39, 140)" ] (List.hd (story run).drafts).flaws
+
+(* The second drawing lacks something, so it is there only as long as this worker. *)
+let what_an_edit_did_has_its_places ~sw folder =
+  let run = start ~sw folder in
+  let changed key because was is : Yojson.Safe.t =
+    `Assoc [ "key", string key; "because", `List (List.map string because); "line", string (key ^ " is otherwise");
+             "was", `List (List.map spot was); "is", `List (List.map spot is) ] in
+  let changes = [
+    changed "e4" [] [ "1440", (20., 140.), (200., 18.) ] [];
+    changed "e1" [ "paper" ] [ "390", (39., 0.), (50., 20.) ] [ "390", (39., 0.), (50., 23.6) ];
+    changed "paper" [] [] [ "390", (0., 300.), (390., 40.) ] ] in
+  let knows = run.played.reply and drawn = Bytes.create (Filename.concat folder "drawn") in
+  run.played.reply <- (fun asked -> match asked.ask with
+      | "draw" -> Answers (drawing drawn ~whole:(not (asks run "edit")) page [ "390"; "1440" ])
+      | "differ" -> Answers (`Assoc [ "changes", `List changes; "same", `List [] ])
+      | _ -> knows asked);
+  ignore (does run "design_draw" first : told);
+  ignore (does run "design_edit" (edit [ "foundation", string "paper = #eee" ]) : told);
+  let changed, unasked = reads run Board.since "since" (show [ "draft", `Int 2 ]) in
+  texts "what the edit changed, and what came of that"
+    [ "390: [50x20 at (39, 0)] -> [50x24 at (39, 0), 390x40 at (0, 300)]" ] changed;
+  texts "what nobody asked for" [ "1440: [200x18 at (20, 140)] -> []" ] unasked;
+  let restarted = start ~sw folder in
+  let ending, _, _ = operates restarted (action "since" (show [ "draft", `Int 2 ])) in
+  check "without the drawings nobody can tell" "failed_before_effect" ending;
+  is "and none is made for a person who waits" false (asks restarted "draw")
 
 let a_long_story_comes_in_pages ~sw folder =
   let run = start ~sw folder and all = 23 in
@@ -222,6 +267,8 @@ let a_refusal_is_an_answer ~sw folder =
     "words without an end", run, pin "say" (string (String.make 10_001 'a'));
     "a draft that is not there", run, pin "draft" (`Int 9);
     "a frame that is not there", run, pin "frame" (string "700");
+    "what became of a draft that is not there", run, action "since" (show [ "draft", `Int 9 ]);
+    "what the first draft has otherwise", run, action "since" (show [ "draft", `Int 1 ]);
     "a place beside the page", run, pin "x" (`Int 390);
     "words that are not there", run, action "unpin" (show [ "id", `Int 7 ]);
     "a name with a blank", run, reader "sign-painter ";
@@ -236,6 +283,8 @@ let () =
       Alcotest.test_case "the example" `Quick the_example_fits;
       test "questions and what became of them" questions_and_what_became_of_them;
       test "a draft and its drawing" a_draft_and_its_drawing;
+      test "where something is wrong" what_is_wrong_has_its_place;
+      test "what an edit did" what_an_edit_did_has_its_places;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
       test "what went out, with its files" what_went_out_comes_with_its_files;

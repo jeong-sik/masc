@@ -3,7 +3,7 @@
 import { begin, bodyOf, picture } from '../compose.ts'
 import { expand, type Part } from '../expand.ts'
 import { still, type Stilled } from '../still.ts'
-import { attributeOf, element, isElement, pageOf, partOf, written } from '../tree.ts'
+import { attributeOf, element, isComment, isElement, pageOf, partOf, written } from '../tree.ts'
 import { asksIn, type Components } from './components/part.ts'
 
 export const SHEET = 'sheet.html'
@@ -24,9 +24,10 @@ export interface Stands {
   readonly address: (picture: string) => string | undefined
 }
 
-/** A part to be written out. Its outermost elements say which slot of an element around them they go to, as its place does. */
+/** A part to be written out, without what its author says of it, which stands in its own file. Its outermost elements say which slot of an element around them they go to, as its place does. */
 function handing({ name, html }: Part): Part {
   const tree = partOf(html)
+  tree.childNodes = tree.childNodes.filter(n => !isComment(n))
   for (const node of tree.childNodes) if (isElement(node) && attributeOf(node, 'slot') === undefined) node.attrs.push({ name: 'slot', value: '{slot}' })
   return { name, html: written(tree) }
 }

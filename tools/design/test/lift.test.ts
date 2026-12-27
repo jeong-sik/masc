@@ -17,7 +17,7 @@ let eyes: Browser
 before(async () => { if (program) eyes = await startBrowser(program) })
 after(() => eyes?.close())
 
-const read = (from: 'page' | 'css', text: string) => lift(from, Buffer.from(text), 'bread', 'en', eyes)
+const read = async (from: 'page' | 'css', text: string) => { const { foundation = '', ...more } = await lift(from, Buffer.from(text), 'bread', 'en', eyes); return { foundation, ...more } }
 
 /** A page as somebody made it, before it had a foundation: with names in some places, and values in all the others. */
 const BREAD = `<!doctype html>
@@ -214,6 +214,6 @@ test('what cannot be read is refused, and the next one is read', PATIENT, async 
     const answer = await ask({ ask: 'lift', from, bytes: await kept.put(bytes), name: 'bread', lang: 'en' })
     assert.ok('no' in answer && answer.no.why === 'unreadable', JSON.stringify(answer))
   }
-  const { foundation, sheet } = await told({ ask: 'lift', from: 'css', bytes: await kept.put(Buffer.from(':root { --ink: #222 }')), name: 'bread', lang: 'en' })
+  const { foundation = '', sheet } = await told({ ask: 'lift', from: 'css', bytes: await kept.put(Buffer.from(':root { --ink: #222 }')), name: 'bread', lang: 'en' })
   assert.deepEqual([[...decided(foundation).values.keys()], sheet], [['ink'], undefined])
 })

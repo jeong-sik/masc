@@ -8,7 +8,7 @@ type picture_file = { called : string; file : string }
 
 type draw = {
   design : string;
-  page : string;
+  page : string option;
   brief : string option;
   foundation : given_foundation option;
   parts : (string * string) list option;
@@ -29,16 +29,30 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
 type piece = Text of what | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
-type look = { subjects : Address.t list; frame : string option; at : string option; scale : int }
+type view = Near of { at : string option; scale : int; how : Protocol.how } | From_far
+type look = { subjects : Address.t list; frame : string option; view : view }
 
 type show =
   | Ask of { design : string; drafts : int list; question : string }
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; print : Protocol.print option; note : string }
+
+type given = Written_here of string | In_file of string
+
+type import = {
+  design : string;
+  source : Protocol.source;
+  given : given;
+  brief : string option;
+  frames : string list option;
+  lang : string option;
+  note : string;
+  see : string list option;
+}
 
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
@@ -47,6 +61,8 @@ type asked =
   | Look of look
   | Show of show
   | Release of release
+  | Import of import * (string * Yojson.Safe.t) list
+  | Colours of { design : string; file : string }
 
 (* -- Calls that an answer names. -- *)
 
@@ -56,6 +72,7 @@ let read_name = "design_read"
 let look_name = "design_look"
 let show_name = "design_show"
 let release_name = "design_release"
+let import_name = "design_import"
 
 let what_text = function
   | Brief -> "brief"
@@ -67,6 +84,7 @@ let what_text = function
   | Parts -> "parts"
   | Report -> "report"
   | Outline -> "outline"
+  | Losses -> "losses"
 
 let optional key value to_json = Option.to_list (Option.map (fun value -> key, to_json value) value)
 let read_from from = optional "from" from (fun from -> `Int from)

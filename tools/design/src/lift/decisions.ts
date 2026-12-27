@@ -18,6 +18,8 @@ export interface Decision extends Course {
   readonly sort: Sort
   /** The first one is a custom property where the page has one for it. */
   readonly choices: readonly [Choice, ...Choice[]]
+  /** Nothing tells what it is for, so it is called by its look or its place in a row. */
+  readonly isPlain: boolean
 }
 
 /** The same value is the same decision here. A space of 24px can be there for many reasons. */
@@ -54,7 +56,7 @@ export function plainName(sort: Sort, light: Value, shown = light.kind === 'colo
   if (sort === 'weight') return WEIGHTS[textOf(light)] ?? PLAIN.weight
   return light.kind === 'face' && light.families.at(-1)?.toLowerCase() === 'monospace' ? 'mono.face' : PLAIN[sort]
 }
-const looksOf = ({ sort, light, choices: [first] }: Omit<Decision, 'name'>): string => plainName(sort, light, sort === 'colour' ? fromHex(shownAs(first) ?? '') : undefined)
+const looksOf = ({ sort, light, choices: [first] }: Omit<Decision, 'name' | 'isPlain'>): string => plainName(sort, light, sort === 'colour' ? fromHex(shownAs(first) ?? '') : undefined)
 
 /** Two words that begin a line of another kind. */
 export const RESERVED: readonly string[] = [SCREEN, 'keep']
@@ -68,7 +70,7 @@ export function spelled(property: string): string | undefined {
 
 // -- Decisions. --
 
-interface Group extends Omit<Decision, 'name' | 'choices'> { role: Role | undefined; readonly own: string | undefined; readonly choices: [Choice, ...Choice[]] }
+interface Group extends Omit<Decision, 'name' | 'choices' | 'isPlain'> { role: Role | undefined; readonly own: string | undefined; readonly choices: [Choice, ...Choice[]] }
 
 /** `staying` are the custom properties that keep their names in the sheet, and `nameOf` tells what one of the others is called in a foundation. */
 export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, Role>, staying: Iterable<string>, nameOf: (property: string) => string | undefined = spelled): { readonly decisions: readonly Decision[]; readonly stay: readonly Stays[] } {
@@ -106,6 +108,7 @@ export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, 
   for (const g of decided) name(g, g.role)
   const numbered = (group: Group, stem: string) => { for (let n = 1; !names.has(group); n++) name(group, n === 1 ? stem : `${stem}.${n}`) }
   for (const g of decided) { const own = g.own === undefined ? undefined : nameOf(g.own); if (own !== undefined) numbered(g, own) }
+  const isTold = new Set(names.keys())
   // Of colours, those that let nothing through come before the others.
   const size = ({ light }: Group) => (light.kind === 'number' ? light.wide : light.kind === 'colour' ? 1 - light.colour.a : 0)
   for (const [sort, list] of Map.groupBy(decided, g => g.sort)) {
@@ -114,5 +117,5 @@ export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, 
       numbered(g, looksOf(g))
     })
   }
-  return { decisions: [...names].map(([{ sort, light, dark, choices }, name]) => ({ name, sort, light, dark, choices })), stay }
+  return { decisions: [...names].map(([group, name]) => ({ name, sort: group.sort, light: group.light, dark: group.dark, choices: group.choices, isPlain: !isTold.has(group) })), stay }
 }

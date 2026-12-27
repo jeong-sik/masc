@@ -110,8 +110,7 @@ export function bodyOf(page: Tree.Document): Tree.Element { const root = childOf
 export function begin(page: Tree.Document, lang: string, first: readonly Tree.Element[]): void {
   const root = childOf(page, 'html')!, head = headOf(page), sized = head.childNodes.some(n => isElement(n) && n.tagName === 'meta' && attributeOf(n, 'name') === 'viewport')
   head.childNodes.unshift(...onLines([element('meta', { charset: 'utf-8' }), ...(sized ? [] : [element('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' })]), ...first]))
-  // masc lays its own foundation under a page that it shows, unless the page says that it has one.
-  root.attrs = [...(attributeOf(root, 'lang') === undefined ? [{ name: 'lang', value: lang }] : []), ...root.attrs, { name: 'data-masc-foundation', value: 'off' }]
+  root.attrs = [...(attributeOf(root, 'lang') === undefined ? [{ name: 'lang', value: lang }] : []), ...root.attrs]
   page.childNodes = page.childNodes.filter(n => n.nodeName !== '#documentType')
 }
 
@@ -121,6 +120,8 @@ export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
   head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
+  // masc lays its own foundation under a page that it shows, unless the page says that it has one.
+  childOf(page, 'html')!.attrs.push({ name: 'data-masc-foundation', value: 'off' })
 
   const misplaced = misplacedIn(page), vain = vainIn(page, told.used), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))

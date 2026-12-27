@@ -1,8 +1,10 @@
 // One Keeper's call after another, as masc passes them on. What comes back is
 // written down as it came, and what must never be otherwise is checked.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as pause } from 'node:timers/promises'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -92,13 +94,15 @@ function misfits(schema: Schema, value: unknown, at: string): string[] {
 // -- The worker. --
 
 interface Tool { readonly name: string; readonly inputSchema: Schema }
-interface Content { readonly type: string; readonly text?: string; readonly data?: string; readonly mimeType?: string }
+interface Content { readonly type: string; readonly text?: string; readonly data?: string; readonly mimeType?: string; readonly resource?: { readonly uri: string; readonly blob?: string } }
 interface Result { readonly content?: readonly Content[]; readonly isError?: boolean; readonly structuredContent?: unknown; readonly _meta?: unknown }
 
 export let worker: Worker
 let tools = new Map<string, Schema>(), records = ''
 /** The first workers have neither a board nor questions for people. */
 export const offers = (tool: string): boolean => tools.has(tool)
+/** Nor does every one take what a newer one takes. */
+export const takes = (tool: string, args: object): boolean => { const schema = tools.get(tool); return !!schema && !misfits(schema, args, tool).length }
 
 interface Begin { readonly state?: string; readonly options?: readonly string[]; readonly folder?: string; readonly env?: Readonly<Record<string, string>> }
 
@@ -139,7 +143,7 @@ let calls = 0
 const numbered = (name: string) => `${String(++calls).padStart(3, '0')}-${name}`
 const entry = (head: string, ...parts: readonly string[]) => appendFileSync(transcript, `\n${'='.repeat(100)}\n${head}\n${parts.map(text => `${'-'.repeat(100)}\n${text}\n`).join('')}`)
 
-export interface Told { readonly text: string; readonly pictures: readonly Buffer[]; readonly refused: boolean }
+export interface Told { readonly text: string; readonly pictures: readonly Buffer[]; /** Whole files that come along, such as the tar of a release. */ readonly files: readonly Buffer[]; readonly refused: boolean }
 
 export async function call(name: string, keeper: string, tool: string, args: object): Promise<Told> {
   const number = numbered(name), schema = tools.get(tool)
@@ -153,9 +157,10 @@ export async function call(name: string, keeper: string, tool: string, args: obj
   })
   const { content = [], isError: refused = false, _meta } = result as Result
   const [first, ...more] = content, text = first?.text ?? '', bytes = Buffer.byteLength(text)
-  check(`${number}: is one text, and WebP pictures after it`, first?.type === 'text' && more.every(c => c.type === 'image' && c.mimeType === 'image/webp'), content.map(c => c.type).join(', '))
+  const isPicture = (c: Content) => c.type === 'image' && c.mimeType === 'image/webp', files = more.flatMap(c => (c.type === 'resource' && c.resource?.blob !== undefined ? [Buffer.from(c.resource.blob, 'base64')] : []))
+  check(`${number}: is one text, and WebP pictures and files after it`, first?.type === 'text' && more.filter(isPicture).length + files.length === more.length, content.map(c => c.type).join(', '))
   check(`${number}: has at most ${MOST_BYTES} bytes`, bytes > 0 && bytes <= MOST_BYTES, bytes)
-  const pictures = more.map(c => Buffer.from(c.data ?? '', 'base64')), shown = pictures.map((picture, i) => {
+  const pictures = more.filter(isPicture).map(c => Buffer.from(c.data ?? '', 'base64')), shown = pictures.map((picture, i) => {
     const file = `${number}-${i + 1}.webp`, size = sizeOfWebp(picture)
     writeFileSync(join(out, file), picture)
     check(`${number}: picture ${i + 1} is whole`, typeof size !== 'string', typeof size === 'string' ? size : '')
@@ -164,11 +169,20 @@ export async function call(name: string, keeper: string, tool: string, args: obj
   writeFileSync(join(out, `${number}.txt`), text)
   took.push({ number, seconds })
   if (text.includes('\ufffd')) halved.push(number)
-  const told = [keeper, tool, `${seconds.toFixed(1)} s`, `${bytes} bytes`, ...(pictures.length ? [`${pictures.length} pictures`] : []), ...(refused ? ['refused'] : [])].join(', ')
+  const told = [keeper, tool, `${seconds.toFixed(1)} s`, `${bytes} bytes`, ...(pictures.length ? [`${pictures.length} pictures`] : []), ...files.map(file => `a file of ${file.length} bytes`), ...(refused ? ['refused'] : [])].join(', ')
   entry(`${number}   ${told}`, JSON.stringify(args, cut(160)), [text, ...shown, ...(_meta === undefined ? [] : [`[masc hears: ${JSON.stringify(_meta)}]`])].join('\n'))
   appendFileSync(table, [number, keeper, tool, seconds.toFixed(2), bytes, pictures.length, pictures.reduce((sum, p) => sum + p.length, 0), refused ? 'refused' : ''].join('\t') + '\n')
   console.log(`  ${number}: ${told}`)
-  return { text, pictures, refused }
+  return { text, pictures, files, refused }
+}
+
+/** Some calls take longer than an answer waits. Then the Keeper sends the same call again, as it was told to. */
+export async function patiently(name: string, keeper: string, tool: string, args: object): Promise<Told> {
+  const MOST_CALLS = 10, LATER = /Send the same call again|The same call shows it later/
+  for (let count = 1; ; count++) {
+    const told = await call(count === 1 ? name : `${name}-${count}`, keeper, tool, args)
+    if (!LATER.test(told.text) || count === MOST_CALLS) return told
+  }
 }
 
 /** What masc asks for itself. */
@@ -197,6 +211,49 @@ export interface Design { readonly design: string; readonly drafts: readonly Dra
 export interface Operated<T> { readonly status: 'confirmed' | 'failed_before_effect'; readonly result: T & { readonly code?: string; readonly message?: string } }
 
 export const operate = <T>(action: object): Promise<Operated<T>> => host<Operated<T>>('lane_operator', { action })
+
+/** A picture or a release, as the operator gets it. */
+export async function inPieces(sha: string): Promise<Buffer> {
+  const pieces: Buffer[] = []
+  for (let next: number | undefined = 0; next !== undefined;) {
+    const { status, result }: Operated<{ readonly base64: string; readonly next?: number }> = await operate({ kind: 'picture', sha, from: next })
+    if (status !== 'confirmed') throw new Error(`${sha}: ${result.message}`)
+    pieces.push(Buffer.from(result.base64, 'base64'))
+    next = result.next
+  }
+  return Buffer.concat(pieces)
+}
+
+// -- What went out. --
+
+interface Released { readonly version: string; readonly draft: number; readonly tar: string }
+/** What a release says of itself. */
+interface About { readonly version: string; readonly story: readonly string[]; readonly files: Readonly<Record<string, { readonly sha256: string }>> }
+export interface Out { readonly tar: Buffer; readonly files: ReadonlyMap<string, Buffer>; readonly about: About }
+
+export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+/** Gives a draft out, and opens what the operator can then take home with the tar of this machine. */
+export async function goesOut(name: string, keeper: string, args: { readonly draft: string; readonly note?: string; readonly print?: object }): Promise<Out> {
+  const { text, files: along, refused } = await patiently(name, keeper, 'design_release', args)
+  const [, design = '', version] = /^(\S+)@(\d+\.\d+\.\d+) is out/.exec(text) ?? []
+  if (refused || version === undefined) throw new Error(`${name}: ${text}`)
+  const { result } = await operate<{ readonly releases: readonly Released[] }>({ kind: 'design', design })
+  const kept = result.releases.find(release => release.version === version)
+  if (!kept) throw new Error(`${name}: the operator has no ${design}@${version}`)
+  const tar = await inPieces(kept.tar), folder = join(room, 'out', name)
+  check(`${name}: whoever gives it out gets the file that the operator gets`, along.length === 1 && along[0]!.equals(tar), `${along.length} files`)
+  mkdirSync(folder, { recursive: true })
+  execFileSync('tar', ['-xf', '-', '-C', folder], { input: tar })
+  check(`${name}: lies in a folder of its own`, readdirSync(folder).join() === design, readdirSync(folder).join())
+  const paths = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
+  const files = new Map(paths.map(path => [relative(join(folder, design), path), readFileSync(path)]))
+  const about = JSON.parse(files.get('release.json')?.toString() ?? '{}') as About, listed = Object.entries(about.files ?? {})
+  const odd = [...listed.filter(([path, { sha256: sum }]) => { const file = files.get(path); return !file || sha256(file) !== sum }).map(([path]) => path), ...[...files.keys()].filter(path => path !== 'release.json' && !about.files?.[path])]
+  check(`${name}: its list names each of its files as it is`, listed.length > 0 && !odd.length, odd.join(', '))
+  check(`${name}: says its version itself`, about.version === version, about.version)
+  return { tar, files, about }
+}
 
 /** The numbers of the drafts of each design, newest first, out of the tables themselves. */
 function numbers(): Record<string, readonly number[]> {

@@ -4,14 +4,13 @@
 // the order of the calls and beside it one file for each.
 //
 //   node whole/host.ts --worker FILE --package FOLDER --out FOLDER
-import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { DAY, NIGHT, stamp } from './pictures.ts'
 import {
-  begin, call, carried, check, designCalled, drawn, end, engineLives, host, keeps, newest, note, offers, operate, part, type Pin, refused, room, shared, stays,
-  summed, type Told, whole, worker,
+  begin, call, carried, check, designCalled, drawn, end, engineLives, goesOut, host, inPieces, keeps, newest, note, offers, operate, part, patiently, type Pin, refused, room,
+  sha256, shared, stays, summed, takes, type Told, whole, worker,
 } from './play.ts'
 import { running, staying, under, until } from './worker.ts'
 
@@ -354,7 +353,7 @@ if (board) await part('What the operator sees, and says at places of a picture',
     note(name, 'lane_operator', { place, status, result })
     return { status, ...result }
   }
-  const [, from, to, top, bottom] = /^\s*e4 h1 {2}x(\d+)-(\d+) y(\d+)-(\d+)/m.exec(outline) ?? []
+  const [, from, to, top, bottom] = /^\s*e4 h1 {2}x(\d+)-(\d+)%? y(\d+)-(\d+)/m.exec(outline) ?? []
   check('the outline tells where the heading is', bottom !== undefined, outline.slice(0, 400))
   await engineLives('pins', async () => {
     const heading = { x: Math.round(((Number(from) + Number(to)) / 2) * 3.9), y: Math.round((Number(top) + Number(bottom)) / 2), say: '이 이름은 조금 더 작아도 됩니다' }
@@ -372,13 +371,137 @@ if (board) await part('What the operator sees, and says at places of a picture',
     await call('pins-one-less', HARU, 'design_read', { of: ISLAND, what: 'pins' })
   })
 
-  const shot = design!.drafts.find(draft => draft.n === right)!.shots[0]!, pieces: Buffer[] = []
-  for (let next: number | undefined = 0; next !== undefined;) {
-    const { result }: { result: { readonly base64: string; readonly next?: number } } = await operate({ kind: 'picture', sha: shot.picture, from: next })
-    pieces.push(Buffer.from(result.base64, 'base64'))
-    next = result.next
+  const shot = design!.drafts.find(draft => draft.n === right)!.shots[0]!
+  check('a picture comes whole to the operator', sha256(await inPieces(shot.picture)) === shot.picture)
+})
+
+// -- What only the newer workers take. --
+
+const FIRST = `${ISLAND}@1.0.0`
+/** The files of the first release. */
+let wentOut: ReadonlyMap<string, Buffer> | undefined
+if (offers('design_release')) await part('A draft goes out', async () => {
+  // A person chose this one, so every Keeper can give it out.
+  const one = await goesOut('release', MINARI, { draft: at(night), note: '선착장 게시판에 붙일 판' })
+  wentOut = one.files
+  check('the first release is 1.0.0', one.about.version === '1.0.0', one.about.version)
+  check('a release says who chose its draft', one.about.story.some(line => line.startsWith('정미 chose it in round ')), one.about.story.join('\n'))
+  check('a picture goes out as it was sent', !!one.files.get('pictures/stamp.png')?.equals(stamp(DAY)), [...one.files.keys()].join(' '))
+  check('the same draft is the same release', (await goesOut('release-again', HARU, { draft: at(night) })).tar.equals(one.tar))
+  await refused('release-that-nobody-chose', MINARI, 'design_release', { draft: at(right) })
+  await refused('release-no-draft', HARU, 'design_release', { draft: at(99) })
+  const { about } = await goesOut('release-another', HARU, { draft: at(right) })
+  check('another draft is another version', about.version !== '1.0.0', about.version)
+  check('a release says that nobody chose its draft', about.story.includes('Nobody has chosen it.'), about.story.join('\n'))
+
+  await call('read-release', MINARI, 'design_read', { of: FIRST })
+  check('the page of a release reads as it was sent', await whole('read-release-page', MINARI, { of: FIRST, what: 'page' }) === file('night.html'))
+  for (const path of ['DESIGN.md', 'release.json', 'tokens.json', 'pictures/stamp.png']) await call('read-release-file', MINARI, 'design_read', { of: FIRST, file: path })
+  await refused('read-release-no-file', MINARI, 'design_read', { of: FIRST, file: 'DESIGN.txt' })
+  await call('read-releases', MINARI, 'design_read', { what: 'releases' })
+  await call('read-releases-of-a-design', MINARI, 'design_read', { of: ISLAND, what: 'releases' })
+  note('design-with-releases', 'lane_operator', await designCalled(ISLAND))
+  note('lanes-with-releases', 'lane_observe', await host('lane_observe', { binding: { sources: [] }, sources: [] }))
+})
+
+const POSTER = 'boat-poster', PAPER = { draft: at(1, POSTER), print: { size: 'A3', bleed: '3mm' } }
+if (takes('design_release', PAPER)) await part('A sheet for print', async () => {
+  await keeps('poster', HARU, 'design_draw', { design: POSTER, brief: '선착장 게시판에 붙일 포스터', page: notice('내일 첫 배는 10시입니다').page, frames: ['1080x1350'] }, POSTER)
+  await drawn('poster', HARU, POSTER, 1)
+  await goesOut('poster-release', HARU, { draft: at(1, POSTER) })
+  // An engine that prints takes the first one. Another one refuses it, and what the Keeper hears then is to be read.
+  if ((await patiently('poster-for-paper', HARU, 'design_release', PAPER)).refused) console.log('  this engine does not print')
+  else {
+    const { files } = await goesOut('poster-for-paper-again', HARU, PAPER)
+    check('a sheet goes out for print', [...files.keys()].some(path => path.startsWith('print/')), [...files.keys()].join(' '))
   }
-  check('a picture comes whole to the operator', createHash('sha256').update(Buffer.concat(pieces)).digest('hex') === shot.picture, `${pieces.length} pieces`)
+  await refused('poster-for-no-paper', HARU, 'design_release', { ...PAPER, print: { size: '큰 종이' } })
+})
+
+const ALONE = { design: 'post-colours', brief: '느티섬 우편취급국의 색과 글자부터 고릅니다', foundation: file('foundation.txt') }
+if (takes('design_draw', ALONE)) await part('A foundation before its page', async () => {
+  const { design } = ALONE
+  await keeps('alone', HARU, 'design_draw', ALONE, design)
+  await drawn('alone', HARU, design, 1)
+  await call('alone-draft', HARU, 'design_read', { of: at(1, design) })
+  const { files } = await goesOut('alone-release', HARU, { draft: at(1, design) })
+  check('a foundation goes out as its specimen', files.has('specimen.html') && !files.has('page.html'), [...files.keys()].join(' '))
+  await keeps('alone-with-a-page', HARU, 'design_draw', { design, from: 1, page: notice('느티섬 우편취급국').page }, design)
+  await drawn('alone-with-a-page', HARU, design, 2)
+  check('and then as a page', (await goesOut('alone-with-a-page-release', HARU, { draft: at(2, design) })).files.has('page.html'))
+  await refused('neither-page-nor-foundation', HARU, 'design_draw', { design: 'nothing-yet', brief: '아직 아무것도 없습니다' })
+})
+
+const FAR = { of: [at(1), at(right), at(night)], far: true }
+if (takes('design_look', FAR)) await part('Other looks at a draft', async () => {
+  const form = 'boat-ticket', ticket = [at(1, form)], of = [at(right)]
+  await keeps('form', HARU, 'design_draw', { design: form, brief: '배표를 예약하는 칸', page: file('ticket.html') }, form)
+  await drawn('form', HARU, form, 1)
+  const looks: Record<string, object> = {
+    'far': FAR, 'far-wide': { of, frame: '1440', far: true },
+    ...Object.fromEntries(['hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong'].map(state => [`state-${state}`, { of: ticket, state }])),
+    ...Object.fromEntries(['long', 'short', 'empty', 'many', 'large'].map(stress => [`stress-${stress}`, { of, stress }])),
+    'stress-of-an-element': { of, at: 'e4', stress: 'long' }, 'moments': { of, moments: [0, 150, 600] },
+    'cases': { of: ticket, cases: [{ state: 'wrong' }, { state: 'disabled' }, { stress: 'long' }, { stress: 'large' }] },
+  }
+  for (const [name, args] of Object.entries(looks)) { const { text, pictures } = await patiently(name, HARU, 'design_look', args); check(`${name}: shows one picture`, pictures.length === 1, text.slice(0, 400)) }
+  const wrong: Record<string, object> = {
+    'two-at-a-time': { of, state: 'hover', stress: 'long' }, 'moments-of-two': { of: [at(1), at(right)], moments: [0] }, 'far-with-an-element': { of, at: 'e4', far: true },
+    'a-case-of-nothing': { of, cases: [{ at: 'e4' }] }, 'thirteen-moments': { of, moments: Array.from({ length: 13 }, (_, i) => i * 100) },
+  }
+  for (const [name, args] of Object.entries(wrong)) await refused(name, HARU, 'design_look', args)
+})
+
+interface Spot { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+interface Marked { readonly n: number; readonly shots: readonly { readonly frame: string }[]; readonly flaws: readonly { readonly check: string; readonly at: Readonly<Record<string, readonly Spot[]>> }[] }
+type Moved = Readonly<Record<string, { readonly was: readonly Spot[]; readonly is: readonly Spot[] }>>
+const since = (draft: number) => ({ kind: 'since', design: ISLAND, draft })
+if (takes('lane_operator', { action: since(right) })) await part('Where something is wrong, and what an edit changed', async () => {
+  const { result: { drafts } } = await operate<{ readonly drafts: readonly Marked[] }>({ kind: 'design', design: 'mistakes' }), first = drafts.find(draft => draft.n === 1)!
+  note('flaws', 'lane_operator', first.flaws)
+  check('what is wrong on a page has its places on its pictures', first.flaws.some(flaw => Object.keys(flaw.at).length > 0) && first.flaws.every(flaw => Object.keys(flaw.at).every(frame => first.shots.some(shot => shot.frame === frame))), JSON.stringify(first.flaws).slice(0, 400))
+  const mended = await operate<{ readonly changed: Moved; readonly unasked: Moved }>(since(right))
+  note('since', 'lane_operator', mended)
+  check('an edit has its places on both pictures', mended.status === 'confirmed' && Object.values(mended.result.changed).some(({ was, is }) => was.length > 0 && is.length > 0), JSON.stringify(mended).slice(0, 400))
+  check('the first draft was made of no other', (await operate(since(1))).status === 'failed_before_effect')
+})
+
+if (offers('design_import')) await part('What was made elsewhere', async () => {
+  const brief = '느티섬 우편취급국의 옛 화면에서 시작합니다'
+  const imported = async (name: string, design: string, source: object) => {
+    const args = { design, brief, ...source }, told = await patiently(name, HARU, 'design_import', args)
+    check(`${name}: makes one draft`, !told.refused && await newest(design) === 1, told.text.slice(0, 400))
+    if (told.refused) return
+    await drawn(name, HARU, design, 1)
+    await stays(`${name}-again`, HARU, 'design_import', args)
+    await call(`${name}-draft`, HARU, 'design_read', { of: at(1, design) })
+    const foundation = await whole(`${name}-foundation`, HARU, { of: at(1, design), what: 'foundation' })
+    await whole(`${name}-losses`, HARU, { of: at(1, design), what: 'losses' })
+    // Tokens of others keep the name of their group before their own.
+    check(`${name}: names the ground and the letters`, /^ *([\w-]+\.)*paper +=/m.test(foundation) && /^ *([\w-]+\.)*ink +=/m.test(foundation), foundation.slice(0, 600))
+  }
+  const old: Record<string, string> = { page: 'old.html', css: 'old.css', tokens: 'old-tokens.json', tailwind: 'old-tailwind.css', 'design.md': 'old-DESIGN.md' }
+  for (const [from, name] of Object.entries(old)) await imported(`import-${from}`, `old-${from.replace('.', '-')}`, { from, text: file(name) })
+  writeFileSync(join(shared, 'old.css'), file('old.css'))
+  await imported('import-file', 'old-file', { from: 'css', file: 'old.css' })
+  // What went out of here comes back.
+  const ours: Record<string, string> = { css: 'foundation.css', tokens: 'tokens.json', tailwind: 'tailwind.css', 'design.md': 'DESIGN.md' }
+  for (const [from, path] of Object.entries(ours)) {
+    const text = wentOut?.get(path)?.toString()
+    if (text === undefined) check(`import-our-${from}: ${path} went out`, false)
+    else await imported(`import-our-${from}`, `our-${from.replace('.', '-')}`, { from, text })
+  }
+
+  const picture = { design: 'old-stamp', from: 'picture', file: 'stamp.png' }
+  await patiently('import-picture', HARU, 'design_import', picture)
+  const { text } = await stays('import-picture-again', HARU, 'design_import', picture)
+  check('a picture gives colours to choose from', /#[\da-f]{6}\b/i.test(text), text)
+  const none = { design: 'old-none', brief }, css = file('old.css')
+  const wrong: Record<string, object> = {
+    'import-picture-as-text': { design: 'old-none', from: 'picture', text: css }, 'import-both': { ...none, from: 'css', text: css, file: 'old.css' }, 'import-neither': { ...none, from: 'css' },
+    'import-above': { ...none, from: 'css', file: '../secret.png' }, 'import-unreadable': { ...none, from: 'tokens', text: '{"paper": ' }, 'import-no-brief': { design: 'old-none', from: 'css', text: css },
+  }
+  for (const [name, args] of Object.entries(wrong)) await refused(name, HARU, 'design_import', args)
 })
 
 // -- Programs that end. --
@@ -471,6 +594,7 @@ const LASTING: readonly { readonly name: string; readonly tool: string; readonly
   { name: 'element', tool: 'design_read', args: { of: `${at(right)}#e4` } },
   ...['page', 'foundation', 'parts', 'report', 'outline'].map(what => ({ name: what, tool: 'design_read', args: { of: at(right), what } })),
   ...['brief', ...SAID].map(what => ({ name: what, tool: 'design_read', args: { of: ISLAND, what } })),
+  ...(offers('design_release') ? [{ name: 'release', tool: 'design_read', args: { of: FIRST } }, { name: 'release-file', tool: 'design_read', args: { of: FIRST, file: 'DESIGN.md' } }] : []),
 ]
 async function lasting(when: string): Promise<Map<string, Told>> {
   const all = new Map<string, Told>()
@@ -518,6 +642,7 @@ await part('No browser is here', async () => {
   await keeps('no-browser-edit', HARU, 'design_edit', { draft: at(1), page: [{ old: '한 시간 쉽니다', new: '한 시간 쉬어요' }] }, ISLAND)
   await call('no-browser-draft', HARU, 'design_read', { of: at(1) })
   if (asks) await refused('no-browser-show', HARU, 'design_show', { design: ISLAND, drafts: [1], question: '이대로 붙여도 될까요?' })
+  if (offers('design_release')) await refused('no-browser-release', HARU, 'design_release', { draft: at(1) })
   if (board) note('no-browser-design', 'lane_operator', await designCalled(ISLAND))
   await end()
   await begin({ state })
@@ -537,6 +662,7 @@ await part('The package has no engine, and then there is no node', async () => {
     await refused(`${name}-draw-with-a-foundation`, HARU, 'design_draw', DRAW)
     await keeps(`${name}-draw`, HARU, 'design_draw', notice('오늘 배는 없습니다'), NOTICE)
     await call(`${name}-look`, HARU, 'design_look', { of: [at(1, NOTICE)] })
+    if (offers('design_release')) await refused(`${name}-release`, HARU, 'design_release', { draft: at(1, NOTICE) })
     await end()
   }
 })

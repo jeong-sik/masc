@@ -2,6 +2,7 @@
     and a number never means two of them. *)
 
 module Foundation = Design_studio_foundation
+module Imports = Design_studio_imports
 module Laws = Design_records_laws
 module Names = Design_studio_names
 module Store = Design_studio_store
@@ -9,8 +10,8 @@ module Store = Design_studio_store
 (** What was done to the draft that this one came from. *)
 type change = {
   marks : (string * string) list option;
-      (** The elements that are in both, before and after. [None] when the page was typed anew. *)
-  edited : string list;  (** Names of the foundation, marks of elements, and [page] for all of it. *)
+      (** The elements that are in both, before and after. [None] when no edit says which they are. *)
+  edited : string list;  (** Names of the foundation, marks of elements, and what else the engine says was written. *)
   stayed : string list;  (** Names under a taken facet that kept their value. *)
 }
 
@@ -39,6 +40,7 @@ type fresh = {
   words : string;
   frames : string list;
   note : string;
+  read_off : Imports.t option;  (** When it was made elsewhere. *)
 }
 
 val made_before : Store.db -> Names.t -> design:string -> call -> (int option, string) result

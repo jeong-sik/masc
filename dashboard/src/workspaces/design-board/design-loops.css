@@ -1,0 +1,23 @@
+/* Yellow wax with a dark rim, so that a loop is seen on a page of any colour. */
+
+.db-room .db-loop {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.db-loop > path {
+  stroke: var(--db-wax);
+  stroke-width: 3;
+  animation: db-looped var(--t-slow) var(--ease-out);
+}
+
+.db-loop > path:first-child {
+  stroke: var(--db-on-wax);
+  stroke-width: 6;
+}
+
+@keyframes db-looped {
+  from { stroke-dasharray: 0 1; }
+  to { stroke-dasharray: 1 0; }
+}

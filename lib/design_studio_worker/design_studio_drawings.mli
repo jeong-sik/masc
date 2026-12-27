@@ -41,6 +41,10 @@ val pair :
 (** The drawings of two drafts, both by the same engine and browser. [made] is
     the one of the second that is there already. *)
 
+val both : t -> before:asked -> after:asked -> ((Protocol.drawn * Protocol.drawn) option, trouble) result
+(** The same without drawing: [None] when nobody has both of them from one
+    engine and browser. *)
+
 type state =
   | Drawn of Protocol.drawn
   | Being_drawn

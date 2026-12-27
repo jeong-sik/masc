@@ -53,7 +53,7 @@ export function foundationCss(decided: Decided, faces: readonly string[]): { rea
 ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value: along(screen), note: '' }, ...ways(false)], '  ')}\n` : ''
   const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = wearerOf(read)
   const css = [
-    comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. Made from foundation.txt, and says the same. Write var(--name) in your styles, never the number.`),
+    comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. Made from foundation.txt, and says the same. Write var(--name) in your styles, never the number. The whole page has them, and where an element has ${cornerOf(read).slice(1, -1)}, only that one.`),
     ...faces,
     ...(grows ? [KNOWN_WIDTH] : []),
     `${worn} {\n  color-scheme: ${schemeOf(values)};\n${helpers}${light}\n}`,
@@ -64,5 +64,5 @@ ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value:
 }
 
 export const groundCss = ({ read, values }: Decided): string => `${comment(
-  'What sheet.html stands on: no leftovers of the look of the browser, and the page in the paper, ink and text of the foundation. Load it before every other style sheet. Around an element that wears the foundation alone it changes nothing.',
+  'What a page stands on: no leftovers of the look of the browser, and the paper, ink and text of the foundation. Load it before every other style sheet. Around an element that wears the foundation alone it changes nothing.',
 )}\n${ground(values, wearerOf(read))}`

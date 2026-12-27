@@ -19,7 +19,10 @@ let eyes: Browser
 before(async () => { if (program) eyes = await startBrowser(program) })
 after(() => eyes?.close())
 
-const read = (from: From, source: string | object) => lift(from, Buffer.from(typeof source === 'string' ? source : JSON.stringify(source)), 'clay', 'en', eyes)
+const read = async (from: From, source: string | object) => {
+  const { foundation = '', lost } = await lift(from, Buffer.from(typeof source === 'string' ? source : JSON.stringify(source)), 'clay', 'en', eyes)
+  return { foundation, lost }
+}
 const said = (is: Settled | undefined) => is && `${textOf(is.light)}${is.dark ? ` | dark: ${textOf(is.dark)}` : ''}`
 const told = (lost: readonly { readonly what: string }[]) => lost.map(l => l.what).join('\n')
 

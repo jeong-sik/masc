@@ -66,6 +66,14 @@ export function partsOf(tokens: Tokens, leave: Leave): Parts {
   }
   const typeOf = (token: Token) => { const all = chain(token); return all.find(t => t.type)?.type ?? all.findLast(t => t.around)?.around }
 
+  /** The key of the part that a value says, and nothing more: that of a whole token, or of one value of several. */
+  const said = (json: Json): string | undefined => {
+    const path = pointed(json), target = path && targetOf(tokens, path), [key, ...deeper] = target?.within ?? []
+    if (!target || deeper.length) return undefined
+    const end = key === undefined ? undefined : SEVERAL.get(typeOf(target.token) ?? '')?.get(key)?.[0]
+    return key === undefined || end !== undefined ? keyOf(target.token, end) : undefined
+  }
+
   const plain = (json: Json, trail: readonly Token[] = []): Json => {
     const path = pointed(json)
     if (!path) return isList(json) ? json.map(one => plain(one, trail)) : isBranch(json) ? Object.fromEntries(Object.entries(json).map(([name, one]) => [name, plain(one, trail)])) : json
@@ -78,7 +86,7 @@ export function partsOf(tokens: Tokens, leave: Leave): Parts {
     return within.reduce<Json>((one, name) => (isList(one) ? one[Number(name)] : isBranch(one) ? under(one, name) : undefined) ?? refuse(MISSING), value)
   }
 
-  const single = (token: Token, sort: Sort): Part => { const [, same, ...more] = chain(token); return { token, end: undefined, sorts: [sort], json: token.value, of: same && keyOf(same), beside: (more.at(-1) ?? same ?? token).beside } }
+  const single = (token: Token, sort: Sort): Part => { const [, same, ...more] = chain(token); return { token, end: undefined, sorts: [sort], json: token.value, of: said(token.value), beside: (more.at(-1) ?? same ?? token).beside } }
   /** The parts of a token of several values, each with the one that it is said by. */
   const divided = (token: Token, several: Several): Part[] => {
     const name = pathOf(token), [, same, ...more] = chain(token), { value } = more.at(-1) ?? same ?? token
@@ -86,8 +94,8 @@ export function partsOf(tokens: Tokens, leave: Leave): Parts {
     if (!isBranch(value) || why !== undefined) { leave(name, why ?? OTHER); return [] }
     for (const [key, json] of Object.entries(value)) if (!several.has(key) && json !== 'solid') leave(`${name}.${key}`, PIECE)
     return [...several].flatMap(([key, [end, sort]]): Part[] => {
-      const json = under(value, key), of = json === undefined ? undefined : whole(json)
-      return json === undefined ? [] : [{ token, end, sorts: [sort], json, of: same ? keyOf(same, end) : of && keyOf(of), beside: {} }]
+      const json = under(value, key)
+      return json === undefined ? [] : [{ token, end, sorts: [sort], json, of: same ? keyOf(same, end) : said(json), beside: {} }]
     })
   }
   const all = [...tokens.all.values()].flatMap((token): Part[] => {

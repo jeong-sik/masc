@@ -56,7 +56,11 @@ export interface Lettered extends Line, Read {}
 /** Draws every letter of the page in this colour, and its shadow or none. Runs inside it. */
 export function paintLetters(colour: string, shadows: boolean): void {
   const ID = 'painted-letters', s = document.getElementById(ID) ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: ID }))
-  s.textContent = `*, ::before, ::after, ::first-letter, ::marker, ::placeholder { transition: none !important; ${shadows ? '' : 'text-shadow: none !important;'}
+  // A rule for first letters sets each of them by itself, which moves its line by the
+  // rounding of a pixel. Where two ways to share out the words of a heading are equally
+  // good, that turns one into the other. Without a rule they look like the words around them.
+  const first = [...document.querySelectorAll('style')].some(own => own.textContent?.includes(':first-letter')) ? '::first-letter, ' : ''
+  s.textContent = `*, ::before, ::after, ${first}::marker, ::placeholder { transition: none !important; ${shadows ? '' : 'text-shadow: none !important;'}
   -webkit-text-fill-color: ${colour} !important; -webkit-text-stroke-color: transparent !important;
   text-decoration-color: transparent !important; text-emphasis-color: transparent !important }
 svg text, svg tspan, svg textPath { fill: ${colour} !important; stroke: transparent !important }`

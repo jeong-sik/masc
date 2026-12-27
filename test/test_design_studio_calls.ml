@@ -47,7 +47,7 @@ let a_refusal_keeps_nothing ~sw folder =
   let all_are_refused calls = List.iteri (fun n (tool, arguments) ->
       Alcotest.(check bool) (Printf.sprintf "%s %d" tool n) true (refused tool arguments)) calls in
   all_are_refused [
-    "design_draw", without "brief"; "design_draw", without "page";
+    "design_draw", without "brief"; "design_draw", List.remove_assoc "foundation" (without "page");
     "design_draw", with_ "foundation" (string "paper is white");
     "design_draw", with_ "see" (`List [ string "700" ]);
     "design_draw", with_ "pictures" (`List [ `Assoc [ "name", string "loaf.webp"; "file", string "loaf.webp" ] ]);
@@ -239,7 +239,7 @@ let declares_observation_effects ~sw folder =
   List.iter (fun (name, expected) ->
       Alcotest.(check bool) name true (List.assoc_opt name effects = Some expected))
     [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
-      "design_release", May_change; "design_read", Reads_only; "design_look", Reads_only ]
+      "design_release", May_change; "design_import", May_change; "design_read", Reads_only; "design_look", Reads_only ]
 
 let a_closed_design_is_not_told_of ~sw folder =
   let run = start ~sw folder in

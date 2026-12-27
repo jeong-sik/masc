@@ -21,6 +21,7 @@ const such = (is: (text: string) => boolean, what: string): Read<string> => (val
 const written = (pattern: RegExp, how: string): Read<string> => (value, at) => (pattern.test(text(value, at)) ? text(value, at) : refuse('unreadable', `"${text(value, at)}" ${how}`))
 const whole = (least: number): Read<number> => (value, at) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= least ? value : wrong(at, `has to be a whole number from ${least}`))
 const one = <T extends string | number>(...all: readonly T[]): Read<T> => (value, at) => all.find(a => a === value) ?? wrong(at, `has to be ${all.map(a => JSON.stringify(a)).join(' or ')}`)
+const yes: Read<boolean> = (value, at) => (typeof value === 'boolean' ? value : wrong(at, 'has to be true or false'))
 const list = <T>(each: Read<T>, least = 0, most = Infinity): Read<readonly T[]> => (value, at) =>
   !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.length > most ? wrong(at, `has more than ${most}`) : value.map((v, i) => each(v, `${at}[${i}]`))
 const distinct = <T extends { readonly name: string }>(all: Read<readonly T[]>): Read<readonly T[]> => (value, at) => {
@@ -105,7 +106,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
     ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
     state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),
   }),
-  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
+  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1), frame: maybe(text) }), 1), far: maybe(yes) }),
   carry: record<Carry>({
     ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
     // They name files.

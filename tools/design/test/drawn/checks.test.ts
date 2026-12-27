@@ -54,6 +54,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['lines of one text that are set too tight', ['tight'], `<p style="width:20em;line-height:.5">${TEXT}</p>`],
   ['a heading in small capitals', [], heading('font-variant:small-caps', 'Slow Bread Bakery')],
   ['two lines that are broken by hand and set too tight', ['tight'], heading('line-height:.4', 'Half often<br>flour and salt')],
+  ['headings whose words can be shared out between two lines in two ways that are equally good', [], Array.from({ length: 12 }, (_, i) =>
+    heading(`font-size:${27 + i * 0.37}px;word-break:keep-all;text-wrap:balance`, '불 켜진 안쪽을 등지고 선 글자라 검다')).join('')],
   ['two parts of a word that touch in one line', [], heading('font-style:italic', 'Half <b>f</b><span style="margin-left:-.12em">lour</span>')],
   ['a box in the colour of the letters, with words of its own, over a text', ['covered'],
     under(`<i style="position:absolute;left:4em;top:0;width:9em;padding-left:1em;background:${DARK};color:${PALE}">words of its own</i>`)],
@@ -75,7 +77,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a bar over one word of a long line', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0">Bread baked in this street for many years
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a bar over one word of a line with figures that are all as wide', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0;font-family:system-ui;font-variant-numeric:tabular-nums">
-    11:17 21:11 1,111 loaves of bread<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
+    11:17 21:11 1,111 loaves of bread a day<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a line that ends in an ellipsis beside a price', [],
     `<div style="display:flex;width:260px"><p style="flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${TEXT}</p><b>12,000</b></div>`],
   ['a text that ends in an ellipsis after two lines', [],

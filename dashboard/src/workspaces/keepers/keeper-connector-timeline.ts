@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Plus, RefreshCw, Server, UserRound, X } from 'lucide-react'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -51,6 +51,8 @@ interface ConnectedProps {
   readonly preferenceKey: string | null
   readonly toolScope: string
   readonly readers: readonly string[]
+  /** Who the readers are and whom they belong to. Another value retires the rows read for the earlier ones. */
+  readonly owners: string
   readonly operators: readonly string[]
   readonly sourceNotice: ReactNode
   readonly unavailable: boolean
@@ -73,8 +75,8 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     ...${props} session=${session} />`
 }
 
-// The workspace observer and session own the live requests. The child’s
-// roster key can still retire private decisions and cached tool pages.
+// The workspace observer and session own the live requests. The child can
+// still retire private decisions and cached tool pages by `owners`.
 function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: SignedInAccountSession }) {
   const { session } = props
   const read = readKeeperIdentityConnections()
@@ -128,7 +130,7 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
     mine: session.displayName, operators: new Set(operators), nextAccounts,
     personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
   }
-  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} route=${props.route} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
+  return html`<${ConnectedTimeline} owners=${JSON.stringify(owners)} route=${props.route} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
     accountLabel=${session.displayName} operators=${operators} accounts=${accounts}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
@@ -146,7 +148,7 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
   const scope = read.sources.map(s => [s.name, s.connections.map(c => [c.providerId, c.providerLabel])])
   const notice = read.connectionFailure ? html`<span role="alert">개인 서비스 연결을 읽지 못했습니다.
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
-  return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} route=${route} personal=${true}
+  return html`<${ConnectedTimeline} owners=${JSON.stringify(owners)} route=${route} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
     accounts=${{ mine: session.displayName, operators: new Set(), personal: read.names, runtime: new Map() }}
     operators=${[]} readers=${[...read.names.keys()]} sourceNotice=${notice} unavailable=${read.connectionFailure}
@@ -218,6 +220,7 @@ function ConnectedTimeline(props: ConnectedProps) {
   const { query } = props.route
   const target = connectorTimelineTarget(query)
   const closeSetup = () => navigate(connectorTimelinePath(target, props.personal), { replace: true })
+  const body = timelineBody(props, target)
   // Setup can be opened from the command palette on a personal or
   // unavailable link. Never replay its activity id in a wider scope.
   return html`
@@ -228,9 +231,10 @@ function ConnectedTimeline(props: ConnectedProps) {
         <a href=${'#' + connectorTimelinePath({ kind: 'services' })} aria-current=${target?.kind === 'services' ? 'page' : undefined}>서비스</a>
       `}
     </nav>
-    ${timelineBody(props, target)}
+    ${/* The services are no private rows: the list offers the readers there are, and an opened account outlives a new Keeper. */
+      target?.kind === 'services' ? body : html`<${Fragment} key=${props.owners}>${body}<//>`}
     ${query.setup === 'add' && canManageWorkspaceContent(authSession.value) && html`
-      <${ShellPart} name="연결 추가" onFail=${closeSetup}>
+      <${ShellPart} key=${'setup ' + props.owners} name="연결 추가" onFail=${closeSetup}>
         <${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
           <${setup.Component} operators=${props.operators} onClose=${closeSetup} />
         <//>

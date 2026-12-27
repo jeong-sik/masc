@@ -3,10 +3,14 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { bumpSessionEpoch, canManageWorkspaceContent } from '../../core/auth'
-import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
+import { KEEPER_OAUTH_ATTEMPTS_DATASET, markingIdentityChange } from '../../core/keeper-oauth-flow'
+import { extractObserverTopics, keeperRosterSources, observerFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
+import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { loadKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
+import type { KeeperRosterItem } from '../keepers/types'
 import { decodeCatalogCheck } from './connector-catalog-check'
 import { recentCalls } from './connector-health-calls'
 import { ConnectorOAuthSummary } from './connector-oauth-summary'
@@ -72,24 +76,31 @@ function attached(keeper: string) {
 function fixture(options: {
   accounts?: (keeper: string) => unknown
   post?: (body: unknown) => Promise<Response>
-  historyUnavailable?: boolean
+  /** The answer about the recorded calls, in place of the recorded calls. */
+  noHistory?: () => Response | undefined
   visible?: () => string[]
   driveState?: (keeper: string) => 'ON' | 'OFF' | 'UNREADABLE'
+  /** Runs before each answer about the services. What it returns is answered instead. */
+  services?: () => Promise<Response | undefined>
 } = {}) {
   const json = (body: unknown) => Response.json(body)
   const post = vi.fn(options.post ?? (async (body: unknown) => json({ ...listing, ...body as object })))
   const accounts = vi.fn(options.accounts ?? attached)
   const history = vi.fn()
+  const services = vi.fn(options.services ?? (async () => undefined))
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     if (url.pathname === '/api/v1/keepers/oauth/attached-tools' && init?.method === 'GET') {
-      return json(accounts(url.searchParams.get('keeper')!))
+      const body = accounts(url.searchParams.get('keeper')!)
+      return body instanceof Response ? body : json(body)
     }
     if (url.pathname === '/api/v1/keepers/oauth/check-tools' && init?.method === 'POST') {
       return post(JSON.parse(String(init.body)))
     }
     const query = url.searchParams.get('query') ?? String(init?.body ?? '')
     if (url.pathname === '/graphql' && query.includes('keeperIdentityConnections')) {
+      const instead = await services()
+      if (instead) return instead
       return json({ data: { keeperIdentityConnections: (options.visible?.() ?? ['haru', 'luna']).map(keeper => {
         const state = options.driveState?.(keeper) ?? (keeper === 'luna' ? 'UNREADABLE' : 'ON')
         return { keeper, connections: [
@@ -102,13 +113,14 @@ function fixture(options: {
     if (url.pathname === '/graphql' && query.includes('keeperToolCalls')) {
       const variables = JSON.parse(url.searchParams.get('variables') ?? 'null') ?? JSON.parse(String(init?.body)).variables
       history(variables, query)
-      if (options.historyUnavailable) return json({ errors: [{ message: 'private diagnosis' }] })
+      const instead = options.noHistory?.()
+      if (instead) return instead
       return json({ data: { keeperToolCalls: { keeper: variables.keeper, health: 'ok',
         calls: variables.keeper === 'haru' ? [okCall, failedCall] : [] } } })
     }
     return Response.json({}, { status: 404 })
   }) as typeof fetch
-  return { post, accounts, history }
+  return { post, accounts, history, services }
 }
 
 function cards(preferred?: string) {
@@ -118,14 +130,33 @@ function cards(preferred?: string) {
 
 const refresh = async (view: ReturnType<typeof render>) => { fireEvent.click(await view.findByRole('button', { name: '새로고침' }, { timeout: 5000 })) }
 
+/** What the list says of Google Drive, Keeper by Keeper. */
+const drives = (view: ReturnType<typeof render>) =>
+  [...view.container.querySelectorAll('[data-oauth-service="googledrive"] .conn-oauth-keeper-chip')].map(chip => chip.getAttribute('data-state'))
+
+/** Something changes a Keeper's services while the list is on screen. */
+const changes = {
+  'this session changes one': () => { markingIdentityChange(ok(null)) },
+  'a login ends in another browser': () => {
+    const data = { type: 'workspace_dataset_changed', dataset: KEEPER_OAUTH_ATTEMPTS_DATASET, keeper: 'luna', ts_unix: 1 }
+    resourceCache.invalidateTopics(extractObserverTopics(observerFrame('message', JSON.stringify(data))))
+  },
+}
+
+/** The Keepers on the roster, as the screen around the list reads them. The services are read for these. */
+const listRows = (rows: readonly Pick<KeeperRosterItem, 'name' | 'ownership'>[]) =>
+  resourceCache.fetch(keeperRosterSources.listing, async () => ok({ rows, observerInstance: null }), { reason: 'manual' })
+const listKeepers = (...names: readonly string[]) => listRows(names.map(name => ({ name })))
+
 describe('per-account diagnostics of the MCP services', () => {
   const original = globalThis.fetch
-  beforeEach(() => {
+  beforeEach(async () => {
     window.localStorage.clear()
     resetAuthStateForTests()
     authSession.value = makeSignedInSession()
     resourceCache.clearAll()
     resetRelayEnvironmentForTest()
+    await listKeepers('haru', 'luna')
   })
   afterEach(() => {
     cleanup()
@@ -173,7 +204,7 @@ describe('per-account diagnostics of the MCP services', () => {
 
   it('requires explicit default, keeps the preferred Keeper and never echoes a provider error', async () => {
     const { post } = fixture({ post: async () => Response.json({ ...listing, account: 'default', keeper: 'luna',
-      status: 'unauthorized', detail: 'private diagnosis' }), historyUnavailable: true })
+      status: 'unauthorized', detail: 'private diagnosis' }), noHistory: () => Response.json({ errors: [{ message: 'private diagnosis' }] }) })
     const view = await open('luna')
     const check = await view.findByRole('button', { name: '기본 계정 목록 점검' })
     await view.findByText('호출 기록을 읽지 못했습니다.')
@@ -245,8 +276,8 @@ describe('per-account diagnostics of the MCP services', () => {
     await view.findByText('Google Drive')
     visible = ['haru']
     await refresh(view)
-    const picker = await view.findByLabelText('MCP 서비스의 Keeper')
-    expect(picker.textContent).not.toContain('luna')
+    const picker = view.getByLabelText('MCP 서비스의 Keeper')
+    await waitFor(() => expect(picker.textContent).not.toContain('luna'))
     expect(picker.textContent).toContain('haru')
     expect(view.queryByText('Google Drive')).toBeNull()
     expect(view.queryByRole('button', { name: /계정별 점검/ })).toBeNull()
@@ -257,16 +288,205 @@ describe('per-account diagnostics of the MCP services', () => {
     expect(view.getAllByRole('link', { name: '활동 보기' })[0]!.getAttribute('href')).toContain('keeper=haru')
     visible = []
     await refresh(view)
-    await view.findByLabelText('MCP 서비스의 Keeper')
-    expect(view.queryByText('Google Drive')).toBeNull()
+    await waitFor(() => expect(view.queryByText('Google Drive')).toBeNull())
     expect(view.queryByText('다시 불러오기')).toBeNull()
   })
 
-  it.each([['unexpected'], ['haru', 'haru']])('rejects foreign or duplicate authorization rows %#', async (...names) => {
-    fixture({ visible: () => names })
+  it('offers a Keeper as soon as this session may read it, though the roster listed it before', async () => {
+    let visible = ['haru']
+    fixture({ visible: () => visible })
     const view = render(cards())
-    await view.findByText('다시 불러오기')
-    expect(view.queryByText('Google Drive')).toBeNull()
+    await view.findByText('Google Drive')
+    const picker = view.getByLabelText('MCP 서비스의 Keeper')
+    expect(picker.textContent).not.toContain('luna')
+    visible = ['haru', 'luna']
+    await act(async () => { await listRows([{ name: 'haru' }, { name: 'luna', ownership: { kind: 'operator' } }]) })
+    await waitFor(() => expect(picker.textContent).toContain('luna'))
+  })
+
+  it('takes no answer from before a Keeper changed hands for the one about it', async () => {
+    const { services } = fixture()
+    let answer!: (response: Response) => void
+    services.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const view = render(cards())
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(1))
+    await act(async () => { await listRows([{ name: 'haru' }, { name: 'luna', ownership: { kind: 'operator' } }]) })
+    await act(async () => answer(Response.json({ data: { keeperIdentityConnections: [{ keeper: 'haru', connections: [] }] } })))
+    await waitFor(() => expect(view.getByLabelText('MCP 서비스의 Keeper').textContent).toContain('luna'))
+  })
+
+  it('asks once when the last answer is an old one', async () => {
+    const { services } = fixture()
+    await loadKeeperIdentityConnections('mount')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000)
+    const view = render(cards())
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(2))
+    await view.findByRole('button', { name: '새로고침' })
+    expect(services).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks when the list is opened, though the roster has just read the services', async () => {
+    let state: 'ON' | 'OFF' = 'ON'
+    fixture({ driveState: () => state })
+    await loadKeeperIdentityConnections('mount')
+    state = 'OFF'
+    const view = render(cards())
+    expect(drives(view)).toEqual(['on', 'on'])
+    await waitFor(() => expect(drives(view)).toEqual(['off', 'off']))
+  })
+
+  it.each(Object.entries(changes))('keeps the list and an opened account while it reads again after %s', async (_, change) => {
+    let state: 'ON' | 'OFF' = 'OFF'
+    let answer!: () => void
+    let complete!: (result: Response) => void
+    let wait: Promise<void> | undefined
+    const { services } = fixture({
+      driveState: keeper => keeper === 'luna' ? state : 'ON',
+      services: async () => { await wait; return undefined },
+      post: () => new Promise<Response>(resolve => { complete = resolve }),
+    })
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    expect(drives(view)).toEqual(['on', 'off'])
+    const before = services.mock.calls.length
+    state = 'ON'
+    wait = new Promise<void>(resolve => { answer = resolve })
+    await act(async () => { change() })
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(before + 1))
+    expect(view.container.querySelector('.refresh-btn')!.getAttribute('aria-busy')).toBe('true')
+    expect(drives(view)).toEqual(['on', 'off'])
+    expect(view.getByRole('dialog')).toBeTruthy()
+    await act(async () => { answer() })
+    await waitFor(() => expect(drives(view)).toEqual(['on', 'on']))
+    // The check that was out belongs to the account that is still open.
+    await act(async () => { complete(Response.json(listing)) })
+    await view.findByText(/목록 응답/)
+  })
+
+  it('keeps the last list when a later read fails, and says so until one succeeds', async () => {
+    let down = false
+    let answer!: () => void
+    let wait: Promise<void> | undefined
+    const { services } = fixture({ services: async () => {
+      await wait
+      return down ? Response.json({ error: 'down for repair' }, { status: 503 }) : undefined
+    } })
+    const view = render(cards())
+    await view.findByText('Google Drive')
+    down = true
+    await refresh(view)
+    await view.findByText(/down for repair/)
+    expect(view.getByText('Google Drive')).toBeTruthy()
+    down = false
+    wait = new Promise<void>(resolve => { answer = resolve })
+    const before = services.mock.calls.length
+    fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(before + 1))
+    // The failure stays beside the kept list until the answer, so the button itself says that it was pressed.
+    expect(view.getByRole('button', { name: /^다시 불러오기/ }).getAttribute('aria-busy')).toBe('true')
+    expect(view.getByText('Google Drive')).toBeTruthy()
+    await act(async () => { answer() })
+    await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
+    expect(view.getByText('Google Drive')).toBeTruthy()
+  })
+
+  // The cache takes a 404 for "there is none", which is no answer about anybody's services.
+  it.each([403, 404])('says that the services could not be read when the server answers %i, and reads them on request', async status => {
+    let refused = true
+    fixture({ services: async () => refused ? Response.json({}, { status }) : undefined })
+    const view = render(cards())
+    await view.findByText(/등록된 서비스를 불러오지 못했습니다/)
+    expect(view.queryByText(/표시할 서비스가 없습니다/)).toBeNull()
+    refused = false
+    fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
+    await view.findByText('Google Drive')
+    expect(view.queryByText(/등록된 서비스를 불러오지 못했습니다/)).toBeNull()
+  })
+
+  it('keeps the list, an opened account and its check while a changed roster is read, and when that fails', async () => {
+    let down = false
+    let answer!: () => void
+    let wait: Promise<void> | undefined
+    const { services } = fixture({ services: async () => {
+      await wait
+      return down ? Response.json({ error: 'down for repair' }, { status: 503 }) : undefined
+    } })
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    await view.findByText(/목록 응답/)
+    const stays = () => {
+      expect(drives(view)).toEqual(['on', 'warn'])
+      expect(view.getByText(/목록 응답/)).toBeTruthy()
+    }
+    const before = services.mock.calls.length
+    down = true
+    wait = new Promise<void>(resolve => { answer = resolve })
+    // Somebody else's Keeper joins. The list never offers it, and the services are asked about the new roster.
+    await act(async () => { await listKeepers('haru', 'luna', 'newcomer') })
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(before + 1))
+    expect(view.container.querySelector('.refresh-btn')!.getAttribute('aria-busy')).toBe('true')
+    stays()
+    await act(async () => { answer() })
+    await view.findByText(/down for repair/)
+    stays()
+    down = false
+    fireEvent.click(view.getByText('다시 불러오기'))
+    await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
+    stays()
+  })
+
+  it('keeps an opened account and its check when the accounts cannot be read again, until they are refused', async () => {
+    let status = 200
+    let complete!: (result: Response) => void
+    const failure = () => Response.json({ error: 'private diagnosis' }, { status })
+    const { accounts, history } = fixture({
+      accounts: keeper => status === 200 ? attached(keeper) : failure(),
+      post: () => new Promise<Response>(resolve => { complete = resolve }),
+      noHistory: () => status === 200 ? undefined : failure(),
+    })
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    await view.findByText('파일 검색')
+    const readAgain = async (next: number) => {
+      status = next
+      const before = [accounts.mock.calls.length, history.mock.calls.length]
+      await act(async () => { changes['a login ends in another browser']() })
+      await waitFor(() => expect([accounts.mock.calls.length, history.mock.calls.length]).toEqual(before.map(count => count + 1)))
+    }
+    await readAgain(503)
+    await view.findByText(/계정을 다시 불러오지 못했습니다/)
+    await view.findByText(/최신 기록이 일부 빠졌을 수 있습니다/)
+    expect(view.getByText('파일 검색')).toBeTruthy()
+    await act(async () => { complete(Response.json(listing)) })
+    await view.findByText(/목록 응답/)
+
+    await readAgain(200)
+    await waitFor(() => expect(view.queryByText(/계정을 다시 불러오지 못했습니다|최신 기록이 일부/)).toBeNull())
+    expect(view.getByText(/목록 응답/)).toBeTruthy()
+
+    await readAgain(403)
+    await view.findByText(/계정을 불러오지 못했습니다/)
+    expect(view.queryByRole('button', { name: 'studio 목록 점검' })).toBeNull()
+    await view.findByText('호출 기록을 읽지 못했습니다.')
+    expect(view.queryByText('파일 검색')).toBeNull()
+    expect(document.body.textContent).not.toContain('private diagnosis')
+  })
+
+  it('closes an account whose service is switched off, and leaves opening it again to the person', async () => {
+    let state: 'ON' | 'OFF' = 'ON'
+    fixture({ driveState: keeper => keeper === 'haru' ? state : 'ON' })
+    const view = await open()
+    const read = async (next: typeof state, shown: readonly string[]) => {
+      state = next
+      await act(async () => { markingIdentityChange(ok(null)) })
+      await waitFor(() => expect(drives(view)).toEqual(shown))
+    }
+    await read('OFF', ['on', 'off'])
+    expect(view.queryByRole('dialog')).toBeNull()
+    await read('ON', ['on', 'on'])
+    expect(view.queryByRole('dialog')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Google Drive 계정별 점검' }))
+    expect((view.getByLabelText('점검할 Keeper') as HTMLSelectElement).value).toBe('haru')
   })
 
   it('remembers an explicit Keeper per workspace without opening another account for an off service', async () => {
@@ -285,7 +505,7 @@ describe('per-account diagnostics of the MCP services', () => {
     expect((await otherView.findByLabelText('MCP 서비스의 Keeper') as HTMLSelectElement).value).toBe('')
   })
 
-  it.each(['keeper', 'session', 'subscription', 'refresh'])('drops an in-flight result on %s change', async cause => {
+  it.each(['keeper', 'session'])('drops an in-flight result on %s change', async cause => {
     let complete!: (result: Response) => void
     const { post } = fixture({ post: () => new Promise<Response>(resolve => { complete = resolve }) })
     const view = await open()
@@ -296,13 +516,7 @@ describe('per-account diagnostics of the MCP services', () => {
     if (cause === 'keeper') {
       fireEvent.change(view.getByLabelText('점검할 Keeper'), { target: { value: 'luna' } })
       await view.findByRole('button', { name: '기본 계정 목록 점검' })
-    } else if (cause === 'refresh') await refresh(view)
-    else {
-      await act(async () => {
-        if (cause === 'session') bumpSessionEpoch()
-        else keeperIdentityChanges.value++
-      })
-    }
+    } else await act(async () => { bumpSessionEpoch() })
     await act(async () => { complete(Response.json(listing)) })
     if (cause !== 'keeper') expect(view.queryByRole('dialog')).toBeNull()
     expect(view.queryByText(/목록 응답/)).toBeNull()

@@ -42,7 +42,7 @@ export function decodeCatalogCheck(raw: unknown, target: Target): Result {
   throw new Error('점검한 계정과 응답이 일치하지 않습니다.')
 }
 
-function report(result: Result, openingCount: number) {
+function report(result: Result, countInRow: number) {
   const listed = result.status === 'listed'
   const Icon = listed && result.live > 0 ? CircleCheck : CircleAlert
   return html`<div className="catalog-result" data-tone=${listed && result.live > 0 ? 'ok' : 'warn'}>
@@ -54,7 +54,7 @@ function report(result: Result, openingCount: number) {
           ? html`<p>서버에만 ${result.added}개 · 저장본에만 ${result.removed}개</p>`
           : result.live > 0 && html`<p>점검 시점의 저장본과 도구 이름이 일치합니다.</p>`}
         ${result.live === 0 && html`<p>서버가 제공한 도구가 없습니다.</p>`}
-        ${result.stored !== openingCount && html`<p data-tone="warn">처음 읽은 수와 다릅니다. 창을 다시 열어 확인하세요.</p>`}
+        ${result.stored !== countInRow && html`<p data-tone="warn">위에 적힌 저장본 수와 다릅니다. 창을 다시 열어 점검하세요.</p>`}
         <small>MCP ${result.protocol} · <${ActivityTime} date=${result.date} /></small>
       ` : html`<span>${issues[result.status]}</span><small><${ActivityTime} date=${result.date} /></small>`}
     </div>

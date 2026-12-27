@@ -2,6 +2,8 @@ import { graphql } from 'relay-runtime'
 import type { ConnectorHealthCallsQuery, ConnectorHealthCallsQuery$data } from '../../__generated__/ConnectorHealthCallsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
+import { decodeFailed, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import { matchedService } from '../keepers/connector-timeline-model'
 import { connectorTemplate } from '../keepers/connector-results'
 import type { IdentityConnection } from '../keepers/keeper-identity-connections'
@@ -72,8 +74,10 @@ export function recentCalls(
 
 export async function readRecentCalls(
   keeper: string, service: string, connections: readonly IdentityConnection[], signal: AbortSignal,
-): Promise<CallSummary | null> {
+): Promise<Result<CallSummary, ApiError>> {
   const result = await fetchRelaySnapshot<ConnectorHealthCallsQuery>(
     healthQuery, { keeper, limit: historyLimit }, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
-  return result.ok ? recentCalls(result.value.keeperToolCalls, keeper, service, connections) : null
+  if (!result.ok) return result
+  const calls = recentCalls(result.value.keeperToolCalls, keeper, service, connections)
+  return calls ? ok(calls) : err(decodeFailed(`${keeper}: the recorded calls could not be read`))
 }

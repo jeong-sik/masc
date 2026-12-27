@@ -336,7 +336,7 @@ describe('Keeper Add-on subscriptions', () => {
       .map((id) => ({ providerId: id, providerLabel: id, state: { kind: 'on' } }))
     listKeepers(['alpha', 'beta', 'gamma'])
     await resourceCache.fetch<KeeperIdentityConnections>(
-      keeperIdentityConnectionsKey(['alpha', 'beta', 'gamma']),
+      keeperIdentityConnectionsKey(['alpha', 'beta', 'gamma'].map(keeper)),
       async () => ok({ byKeeper: new Map([['alpha', services]]) }),
     )
     const bindings = decodeKeeperChannelBindings([{

@@ -31,6 +31,109 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+async function verifyLateBoardVote() {
+  // Two posts in this isolated installation. The only delayed request goes
+  // to the actual server. The browser does not generate a refusal or data.
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const pane = page.getByLabel('게시글 상세', { exact: true })
+  const comments = pane.getByLabel('댓글 스레드', { exact: true })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const begin = name => { stage = 'board-' + name; check = stage }
+  const earlier = { title: '북쪽 진열대 재고', body: '재고 실사를 마쳤습니다.' }
+  const later = { title: '남쪽 진열대 출고', body: '출고 준비를 시작했습니다.' }
+  const comment = '수량은 두 사람이 함께 확인했습니다.'
+  const draft = '출고 상자 준비 중입니다.'
+  const addPost = async ({ title, body }) => {
+    await list.getByRole('button', { name: /새 글/ }).click()
+    await list.getByPlaceholder('제목', { exact: true }).fill(title)
+    await list.getByPlaceholder(/Markdown 본문/).fill(body)
+    await button(list, '게시').click()
+    await list.getByText(title, { exact: true }).click()
+    await pane.getByText(body, { exact: true }).waitFor()
+  }
+  let votes = 0
+  let opens = 0
+  let errors = 0
+  let rateLimited = 0
+  context.on('page', () => { opens++ })
+  context.on('response', answer => { if (answer.status() === 429) rateLimited++ })
+  context.on('weberror', () => { errors++ })
+  begin('create-posts')
+  await page.goto(origin + '/dashboard/#/knowledge/board', { waitUntil: 'domcontentloaded' })
+  await addPost(later)
+  await addPost(earlier)
+  begin('add-comment')
+  await pane.getByRole('textbox').fill(comment)
+  await button(pane, '댓글 등록').click()
+  await comments.getByText(comment, { exact: true }).waitFor()
+  begin('hold-self-vote')
+  const graph = origin + '/graphql'
+  const isVote = request => request.url() === graph && request.method() === 'POST'
+    && request.postDataJSON()?.operationName === 'BoardVotesCastMutation'
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route(graph, async route => {
+    if (!isVote(route.request())) return route.fallback()
+    votes++
+    await gate
+    await route.continue()
+  })
+  try {
+    await Promise.all([
+      page.waitForRequest(isVote),
+      button(comments, '추천 0').click(),
+    ])
+    begin('other-post')
+    await list.getByText(later.title, { exact: true }).click()
+    await pane.getByText(later.body, { exact: true }).waitFor()
+    const reactions = pane.locator('article + .kn-reactions')
+    await button(reactions, '반응 추가').click()
+    await button(reactions, '🔥').click()
+    const fire = reactions.getByRole('button', { name: '🔥 1', exact: true, pressed: true })
+    await fire.waitFor()
+    await pane.getByRole('textbox').fill(draft)
+    begin('refusal')
+    const refused = page.waitForResponse(response => isVote(response.request()))
+    release()
+    const response = await refused
+    assert.equal(response.status(), 200)
+    const outcome = (await response.json()).data.castBoardVote
+    assert.equal(outcome.__typename, 'BoardWriteFailed')
+    receipt.checks.push('board-self-vote-refused-by-installed-server')
+    begin('toast')
+    const back = button(page, '댓글 새 탭에서 보기')
+    await back.hover()
+    await capture('board-vote-refused')
+    assert.equal(opens, 0)
+    begin('open-original')
+    const [opened] = await Promise.all([context.waitForEvent('page'), back.click()])
+    await opened.waitForLoadState('domcontentloaded')
+    const address = new URL(opened.url())
+    assert.equal(address.origin, origin)
+    assert.equal(await opened.evaluate(() => window.opener === null), true)
+    const original = opened.getByLabel('게시글 상세', { exact: true })
+    await original.getByText(earlier.body, { exact: true }).waitFor()
+    const selected = original.locator('[aria-current="location"]').filter({ hasText: comment })
+    await selected.waitFor({ state: 'visible' })
+    await button(selected, '추천 0').waitFor()
+    const image = await opened.screenshot({ path: output + '/board-vote-target.png' })
+    receipt.screenshots['board-vote-target'] = createHash('sha256').update(image).digest('hex')
+    await opened.close()
+    receipt.checks.push('board-original-comment-in-new-tab')
+    begin('draft')
+    await pane.getByText(later.body, { exact: true }).waitFor()
+    await fire.waitFor()
+    assert.equal(await pane.getByRole('textbox').inputValue(), draft)
+    await capture('board-draft-preserved')
+    assert.deepEqual({ votes, opens, errors, rateLimited }, { votes: 1, opens: 1, errors: 0, rateLimited: 0 })
+    receipt.boardWrite = { votes, opens, errors, rateLimited, browser: browser.version(),
+      refusal: outcome.__typename, currentDraftKept: true, currentReactionKept: true,
+      targetCommentFocused: true, isolatedOpener: true }
+    receipt.checks.push('board-draft-and-reaction-kept-without-resubmission')
+  } finally {
+    release()
+  }
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -351,10 +454,14 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+    await verifyLateBoardVote()
   }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage.startsWith('board-') && !page.isClosed()) {
+    await capture('board-failure').catch(() => console.error('Board screenshot unavailable'))
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

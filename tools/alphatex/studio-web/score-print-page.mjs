@@ -1,6 +1,7 @@
 import { paintScore } from './score-engraving.mjs'
 import { staffSpace } from './score-layout.mjs'
 import { printPapers } from './score-print-layout.mjs'
+import { downloadBlob } from './score-download.mjs'
 
 export function fillPaperSizes(select) {
   for (const name of printPapers.keys()) {
@@ -184,13 +185,5 @@ export async function savePage(book, options, index, format, fontUrl, signal, dr
   const svg = new Blob([new XMLSerializer().serializeToString(page)], { type: 'image/svg+xml' })
   const file = format === 'png' ? await rasterize(svg, width, height, signal) : svg
   signal.throwIfAborted()
-  const anchor = document.createElement('a')
-  const url = URL.createObjectURL(file)
-  try {
-    anchor.href = url
-    anchor.download = (options.title || 'score') + '-' + (index + 1) + '.' + format
-    anchor.click()
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  downloadBlob(file, (options.title || 'score') + '-' + (index + 1) + '.' + format)
 }

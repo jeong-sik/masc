@@ -17,6 +17,7 @@ import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
+import { downloadBlob } from './score-download.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
@@ -25,12 +26,7 @@ const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
-  const url = URL.createObjectURL(new Blob([decode(file.data)], { type }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadBlob(new Blob([decode(file.data)], { type }), file.name)
 }
 function labelButton(name, handler) {
   const b = document.createElement('button')

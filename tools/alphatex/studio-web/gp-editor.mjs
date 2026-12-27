@@ -1,5 +1,6 @@
 import { openGpArchive } from './gp-archive.mjs'
 import { openGpPrint } from './gp-print.mjs'
+import { downloadBlob } from './score-download.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
@@ -199,11 +200,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         case 'mxl': file = exportMusicXml(current.score, { engine, zip, compressed: extension === 'mxl' }); break
         default: throw new Error('저장할 파일 형식을 고르세요.')
       }
-      const url = URL.createObjectURL(new Blob([file], { type: 'application/octet-stream' }))
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = name() + '.' + extension
-      try { anchor.click() } finally { setTimeout(() => URL.revokeObjectURL(url), 1000) }
+      downloadBlob(new Blob([file], { type: 'application/octet-stream' }), name() + '.' + extension)
     } catch (error) { fail(error) }
   }
   function dispose() {

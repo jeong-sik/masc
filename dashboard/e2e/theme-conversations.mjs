@@ -85,6 +85,79 @@ async function checkReadingPosition(page, visit) {
   assert.ok((await read()).scrollTop > anchor.scrollTop)
 }
 
+export async function inspectAnchor({ page, visit, journey, capture }) {
+  const selector = {
+    'anchor-illustrated': '.kp-chat-main[data-illustration] .kp-msg-head > span:first-child',
+    'anchor-sender': '.kp-msg-head > span:first-child',
+    'anchor-heading': '.kp-msg-head',
+  }[journey]
+  if (selector) await page.addStyleTag({ content: selector + ' { overflow-anchor: none }' })
+  await visit(keeperPath('mist', 'chat'), '.kp-chat-feed .kp-msg')
+  const chat = page.locator('.kp-chat-main')
+  const field = chat.locator('.kp-chat-picture')
+  const messages = chat.locator('.kp-chat-feed .kp-msg')
+  await messages.nth(23).waitFor()
+  assert.equal(await messages.count(), 24)
+  const row = await messages.nth(8).elementHandle()
+  const ready = async () => {
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+  }
+  const sample = () => row.evaluate(node => {
+    const list = node.closest('.kp-chat-list')
+    const box = a => a.getBoundingClientRect()
+    const rows = Array.from(list.querySelectorAll('.kp-msg'))
+    const earlier = rows.find(a => box(a).bottom > box(list).top)
+    const head = earlier.querySelector('.kp-msg-head')
+    const sender = head.querySelector('span:first-child')
+    const glyph = document.createRange()
+    glyph.selectNodeContents(sender)
+    return { top: box(node).top, scroll: list.scrollTop, max: list.scrollHeight - list.clientHeight,
+      list: [box(list).top, list.clientHeight, list.scrollHeight], previous: [box(rows[7]).top, box(rows[7]).height],
+      visible: [rows.indexOf(earlier), box(earlier).top, box(earlier).height], head: [box(head).top, box(head).height],
+      sender: [box(sender).top,box(sender).height,box(sender).width], glyph: box(glyph).top, font: getComputedStyle(sender).fontFamily,
+      anchors: [getComputedStyle(sender).overflowAnchor, getComputedStyle(head).overflowAnchor, getComputedStyle(list).overflowAnchor],
+      fonts: document.fonts.status, focus: document.activeElement.className, connected: node.isConnected }
+  })
+  for (const target of ['center', 'speaker']) {
+    await ready()
+    if (target === 'center') await row.evaluate(node => node.scrollIntoView({block:'center', behavior:'instant'}))
+    else {
+      await field.focus()
+      await messages.nth(6).locator('.kp-msg-head > span:first-child').evaluate(node =>
+        node.scrollIntoView({block:'start',behavior:'instant'}))
+    }
+    await chat.getByTestId('chat-scroll-bottom').waitFor()
+    const before = await sample()
+    console.info('Initial', journey, target, JSON.stringify(before))
+    assert(before.scroll > 0 && before.scroll < before.max)
+    const changed = []
+    for (const id of new Set(['lodge', 'machine', 'quiet', ...PICTURE_IDS, ''])) {
+      await field.selectOption(id)
+      await page.locator(id ? '.kp-chat-main[data-illustration="' + id + '"]' : '.kp-chat-main:not([data-illustration])').waitFor()
+      await waitForColours(chat)
+      const frame = await sample()
+      await ready()
+      const settled = await sample()
+      const moved = item => item.top !== before.top || item.scroll !== before.scroll
+      assert(frame.connected && settled.connected)
+      if (moved(frame) || moved(settled)) changed.push(id || 'reset')
+      console.info('Reading line', journey, target, id || 'reset', JSON.stringify({frame,settled}))
+      if (id === 'lodge') await capture(page, journey + '-' + target)
+    }
+    console.info('Moved', journey, target, JSON.stringify(changed))
+  }
+  await field.selectOption('quiet')
+  const anchor = await sample()
+  await chat.locator('.kp-chat-jump').press('Enter')
+  await messages.last().and(page.locator('[data-chat-landmark]:focus')).waitFor()
+  const after = await sample()
+  assert(after.scroll > anchor.scroll)
+  console.info('Jump', journey, anchor.scroll, after.scroll)
+}
+
 export async function checkConversations({ page, mobile, size, visit, choose, capture }) {
   // An explicit picture starts at the Keeper the user opened, even while
   // the server sends the same transcript and the dashboard stays unchanged.

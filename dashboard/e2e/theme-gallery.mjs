@@ -12,7 +12,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
-import { checkConversations } from './theme-conversations.mjs'
+import { checkConversations, inspectAnchor } from './theme-conversations.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
@@ -157,6 +157,7 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey.startsWith('anchor-')) return await inspectAnchor({page, visit, journey, capture})
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
       await checkConversations({ page, mobile, size, visit, choose, capture })
@@ -284,8 +285,11 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['conversation', 'flows', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  const journeys = process.argv.includes('--anchor')
+    ? ['anchor-original', 'anchor-illustrated', 'anchor-sender', 'anchor-heading']
+    : ['conversation', 'flows', 'gallery']
+  for (const journey of journeys) {
+    for (const mobile of journey === 'flows' || journey.startsWith('anchor-') ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)
       } catch (error) {

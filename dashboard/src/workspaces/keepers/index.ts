@@ -62,12 +62,12 @@ import { filterAndSortRoster } from './keeper-roster-view'
 import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
-import { KeeperChatTab } from './keeper-chat-tab'
+import type { KeeperChatTabProps } from './keeper-chat-tab'
 import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
-import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
+import type { PersonalKeepersWorkspaceProps } from './personal-keepers-workspace'
 import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadCallNames } from '../runtime/model-names'
 import { ModelsFollower } from './model-parts'
@@ -110,6 +110,12 @@ function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   return null
 }
 
+const personalKeepers = createPreloadableLazy<PersonalKeepersWorkspaceProps>(
+  async () => (await import('./personal-keepers-workspace')).PersonalKeepersWorkspace,
+)
+const keeperChat = createPreloadableLazy<KeeperChatTabProps>(
+  async () => (await import('./keeper-chat-tab')).KeeperChatTab,
+)
 const keeperMemoryTab = createPreloadableLazy<KeeperMemoryTabProps>(
   async () => (await import('./keeper-memory-tab')).KeeperMemoryTab,
 )
@@ -135,6 +141,8 @@ const keeperPromptTab = createPreloadableLazy<{
 
 export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<void> {
   switch (parseKeeperEntityTab(tab)) {
+    case 'chat':
+      return keeperChat.preload()
     case 'memory':
       return keeperMemoryTab.preload()
     case 'portrait-candle':
@@ -147,8 +155,6 @@ export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<v
       return keeperConfigTab.preload()
     case 'prompt':
       return keeperPromptTab.preload()
-    default:
-      return Promise.resolve()
   }
 }
 
@@ -645,19 +651,21 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   if (!timelineOpen && scope === 'personal' && signedInAccount !== null) {
     return html`
       <div className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
-        <${PersonalKeepersWorkspace}
-          key=${`ma:${epoch}:${signedInAccount.accountId}`}
-          workspaceRef=${workspaceRef}
-          scopeSlot=${scopeSwitcher}
-          session=${signedInAccount}
-          route=${route}
-          subroute=${props.subroute}
-          entityId=${props.entityId}
-          entityTab=${props.entityTab}
-          onNavigate=${props.onNavigate}
-          onInspect=${props.onInspect}
-          onSwitchToOperatorFleet=${() => handleSelectScope('operator')}
-        />
+        <${Suspense} fallback=${html`<p role="status">개인 Keeper 여는 중…</p>`}>
+          <${personalKeepers.Component}
+            key=${`ma:${epoch}:${signedInAccount.accountId}`}
+            workspaceRef=${workspaceRef}
+            scopeSlot=${scopeSwitcher}
+            session=${signedInAccount}
+            route=${route}
+            subroute=${props.subroute}
+            entityId=${props.entityId}
+            entityTab=${props.entityTab}
+            onNavigate=${props.onNavigate}
+            onInspect=${props.onInspect}
+            onSwitchToOperatorFleet=${() => handleSelectScope('operator')}
+          />
+        <//>
       </div>
     `
   }
@@ -794,14 +802,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
                 <h2 className="sr-only">${resolveCopy(keeperScreenCopy(activeTab, props.route.query))}</h2>
                 ${activeTab === 'chat' && html`
-                  <${KeeperChatTab}
-                    key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
-                    keeper=${activeKeeper}
-                    turnSnapshot=${turns}
-                    onInspect=${props.onInspect}
-                    onSelectKeeper=${handleSelectKeeper}
-                    onMutated=${() => void refreshRoster('manual')}
-                  />
+                  <${Suspense} fallback=${html`<p role="status">대화 여는 중…</p>`}>
+                    <${keeperChat.Component}
+                      key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
+                      keeper=${activeKeeper}
+                      turnSnapshot=${turns}
+                      onInspect=${props.onInspect}
+                      onSelectKeeper=${handleSelectKeeper}
+                      onMutated=${() => void refreshRoster('manual')}
+                    />
+                  <//>
                 `}
                 ${activeTab !== 'chat' && html`
                   <${Suspense} fallback=${null}>

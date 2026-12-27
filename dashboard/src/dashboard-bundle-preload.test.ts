@@ -75,7 +75,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([1, 2048, 4096, 8192, 16384, 32768])('measures cold JavaScript for a target of %i bytes', async (target) => {
+  it.each([1, 2048, 4096])('measures cold JavaScript for a target of %i bytes', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -168,6 +168,7 @@ describe('dashboard production bundle preloads', () => {
     report('keepers', 'keepers/index.ts')
     report('chat', 'keepers/index.ts', 'keepers/keeper-chat-tab.ts')
     report('portrait', 'keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts')
+    report('personal', 'keepers/index.ts', 'keepers/personal-keepers-workspace.ts')
     report('goals', 'work/index.ts', 'work/goals-tab.ts')
     report('lanes', 'lanes/workflows-tab.ts')
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)

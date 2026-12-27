@@ -241,6 +241,9 @@ def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
 def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
            publish: Callable[[Process], None]) -> None:
     """Fork in the single-threaded Linux CLI, never in the multi-domain MASC server."""
+    # The calling service may ignore SIGCHLD. Preserve this child's exit
+    # status until the launcher has read it and released the pidfd.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     argv = (*command, "--id", generation, "--api-sock", str(run / "api"),
             "--config-file", str(run / "machine.json"))
     with disk_lock(disk) as disk_fd:

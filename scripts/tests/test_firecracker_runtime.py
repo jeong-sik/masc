@@ -207,8 +207,41 @@ class FirecrackerGuests(_Fixture):
         record, = self.store.glob("guests/*/*/guest.json")
         lost = record.rename(self.store / "lost")
         self.run_cli("ensure", request=self.request(), status=2)
+        self.run_cli("volume", "delete", "--workspace", _WORKSPACE, "--keeper", "alice", status=2)
         lost.rename(record)
         self.assertEqual(first["generation"], self.ensure(self.request())["generation"])
+
+    def test_only_the_owner_or_its_successor_can_remove_a_guest(self) -> None:
+        with subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as other:
+            first = self.ensure(self.request(owner=other.pid))
+            command = ("delete", "--force", _GUEST, "--workspace", _WORKSPACE,
+                       "--generation", str(first["generation"]), "--owner-pid", str(os.getpid()))
+            self.run_cli(*command, status=2)
+            self.assertEqual(first["generation"], json.loads(self.run_cli("inspect", _GUEST))[0]["generation"])
+            other.communicate(timeout=5)
+        self.run_cli(*command)
+        self.assertEqual([], json.loads(self.run_cli("list")))
+
+    def test_delete_volume_requires_an_unclaimed_owned_disk(self) -> None:
+        self.ensure(self.request())
+        command = ("volume", "delete", "--keeper", "alice", "--workspace")
+        self.run_cli(*command, _WORKSPACE, status=2)
+        self.run_cli("delete", "--force", _GUEST)
+        self.run_cli(*command, "b" * 32)
+        self.assertTrue(self.disk.is_file())
+        self.run_cli(*command, "..", status=2)
+        original = self.disk.rename(self.store / "original")
+        with self.disk.open("xb") as unknown:
+            os.fchmod(unknown.fileno(), 0o600)
+            unknown.truncate(original.stat().st_size)
+        self.run_cli(*command, _WORKSPACE, status=2)
+        self.assertEqual(self.disk.stat().st_size, original.stat().st_size)
+        self.disk.unlink()
+        original.rename(self.disk)
+        self.run_cli(*command, _WORKSPACE)
+        self.assertFalse(self.disk.exists())
+        self.run_cli(*command, _WORKSPACE)
 
     def test_rejected_configuration_does_not_leave_boot_media(self) -> None:
         (self.store / "reject-boot").touch()

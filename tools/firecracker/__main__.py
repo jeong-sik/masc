@@ -10,9 +10,9 @@ import os
 from pathlib import Path
 import sys
 
-from boot_plan import validate_plan
+from boot_plan import Volume, validate_plan
 from fc_process import check_host
-from fc_runtime import ensure, inspect_guests, logs, stop
+from fc_runtime import delete_volume, ensure, inspect_guests, logs, stop
 from fc_store import decode, image_at, images, import_image, open_store
 
 
@@ -23,8 +23,10 @@ class Options(argparse.Namespace):
     kernel: Path
     rootfs: Path
     workspace: str | None
+    keeper: str
     name: str
     generation: str | None
+    owner_pid: int | None
     tail: int
 
 
@@ -38,6 +40,10 @@ def arguments(argv: Sequence[str]) -> Options:
     put.add_argument("--rootfs", type=Path, required=True)
     image.add_parser("inspect").add_argument("reference")
     image.add_parser("list")
+    volume = commands.add_parser("volume").add_subparsers(dest="volume_action", required=True)
+    remove = volume.add_parser("delete", allow_abbrev=False)
+    remove.add_argument("--workspace", required=True)
+    remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
     commands.add_parser("ensure", help="consume one Keeper boot request on stdin")
     for action in ("list", "inspect", "logs", "stop", "delete"):
@@ -49,6 +55,7 @@ def arguments(argv: Sequence[str]) -> Options:
             command.add_argument("--tail", required=True, type=int, help="host lifecycle events")
         if action in ("stop", "delete"):
             command.add_argument("--generation", help="refuse if this guest has been replaced")
+            command.add_argument("--owner-pid", type=int, help="require this server or a dead owner")
         if action == "delete":
             command.add_argument("--force", action="store_true", required=True)
     return parser.parse_args(argv, namespace=Options())
@@ -81,7 +88,14 @@ def dispatch(args: Options) -> int:
                 return 1
             print(json.dumps(rows))
         case "stop" | "delete":
-            stop(store, args.workspace, args.name, args.generation, delete=args.action == "delete")
+            if args.owner_pid is not None and args.owner_pid <= 0:
+                raise ValueError("owner PID must be positive")
+            stop(store, args.workspace, args.name, args.generation, owner_pid=args.owner_pid,
+                 delete=args.action == "delete")
+        case "volume":
+            if args.workspace is None:
+                raise ValueError("volume deletion requires a workspace")
+            delete_volume(store, Volume(args.workspace, args.keeper))
         case "logs":
             sys.stdout.write(logs(store, args.workspace, args.name, args.tail))
         case _:

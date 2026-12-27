@@ -90,6 +90,33 @@ async function audio(blob: Blob) {
   }
 }
 
+it('prints a quiet mix at playback level and applies the same output trim in the worker', async () => {
+  vi.mocked(arithmeticOf).mockImplementation(() => new Samples(0.0625))
+  const render = async (gain: number, enabled = true) => audio(await exportWave(source(), async () => file(), signal(), {
+    normalize: false,
+    mastering: { enabled, drive: 0, compression: 0, reverb: 0, bass: 0, mid: 0, treble: 0, gain },
+  }))
+  const dry = await render(-6, false)
+  const quiet = await render(-6)
+  expect(dry.sample(2205)).toEqual([8192, -4096])
+  expect(quiet.sample(2205)[0]! / dry.sample(2205)[0]!).toBeCloseTo(10 ** (-6 / 20), 3)
+  expect(quiet.sample(2205)[1]! / dry.sample(2205)[1]!).toBeCloseTo(10 ** (-6 / 20), 3)
+  await expect(render(Infinity)).rejects.toThrow()
+})
+
+it('preserves a processed tail in both worker passes and attenuates an unnormalized peak that would clip', async () => {
+  const input = midiFile(DIVISION, 5000, note(0, 4900, 60))
+  const loud = await audio(await exportWave(input, async () => file(), signal(), { normalize: false }))
+  expect(loud.sample(0)[0]).toBe(32767)
+  vi.mocked(arithmeticOf).mockImplementation(() => new Samples(0.1))
+  const wet = await audio(await exportWave(input, async () => file(), signal(), {
+    mastering: { enabled: true, drive: 0, compression: 0, reverb: 70, bass: 0, mid: 0, treble: 0, gain: 0 },
+  }))
+  expect(wet.frames).toBeGreaterThan(loud.frames)
+  const samples = Array.from({ length: wet.frames - loud.frames }, (_, i) => wet.sample(loud.frames + i)[0]!)
+  expect(samples.some(value => Math.abs(value) > 2)).toBe(true)
+})
+
 it('renders the complete performance with a measured common stereo gain, preserving both source buffers and rests', async () => {
   const midi = source(), font = file(), original = midi.slice(), cached = font.bytes.slice()
   const fontWith = vi.fn(async (_instrument: Instrument, _signal: AbortSignal) => font)

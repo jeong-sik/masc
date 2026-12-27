@@ -9,6 +9,8 @@
 .ms-wave-export h2 {font-size:16px}
 .ms-wave-export > div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:10px}
 .music-studio .ms-wave-export label {display:grid;min-width:0}
+.music-studio .ms-wave-export label[hidden] {display:none}
+.music-studio .ms-wave-export label select {max-width:100%}
 .ms-wave-export :is(p, output, small) {overflow-wrap:anywhere;color:var(--fg-2)}
 .ms-wave-export [data-wave=title] {color:var(--fg-1);font-weight:600}
 .ms-wave-export progress {width:100%;accent-color:var(--button-primary-bg)}

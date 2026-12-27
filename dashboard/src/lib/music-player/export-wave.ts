@@ -1,10 +1,13 @@
 import { arithmeticProgram, type FontFile } from './player'
 import type { Instrument, TickRange } from './song'
 import type { WaveReply, WaveRequest } from './wave-render'
+import type { Mastering } from './mastering'
 
 export interface WaveOptions {
   /** Once, in the original MIDI ticks. B is the first excluded tick. */
   readonly range?: TickRange | null
+  readonly mastering?: Mastering | null
+  readonly normalize?: boolean
   /** Includes the 44-byte header and any release tail. */
   readonly maxBytes?: number
   readonly onProgress?: (ratio: number) => void
@@ -15,7 +18,7 @@ type FontWith = (instrument: Instrument, signal: AbortSignal) => Promise<FontFil
 /** The source is the editor's current MIDI mix. No practice audio, click or
  * loop state enters the worker. Its only instrument source is the player's. */
 export function exportWave(bytes: Uint8Array, fontWith: FontWith, signal: AbortSignal,
-  { range, maxBytes, onProgress }: WaveOptions = {}): Promise<Blob> {
+  { range, maxBytes, onProgress, mastering, normalize }: WaveOptions = {}): Promise<Blob> {
   return new Promise((resolve, reject) => {
     let worker: Worker | null = null
     const close = () => {
@@ -89,7 +92,7 @@ export function exportWave(bytes: Uint8Array, fontWith: FontWith, signal: AbortS
       onProgress?.(0)
       if (signal.aborted) return
       const copy = new Uint8Array(bytes)
-      send({ kind: 'score', bytes: copy, range, maxBytes }, [copy.buffer])
+      send({ kind: 'score', bytes: copy, range, maxBytes, mastering, normalize }, [copy.buffer])
     } catch (error) { fail(error) }
   })
 }

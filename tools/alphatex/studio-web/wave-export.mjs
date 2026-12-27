@@ -9,7 +9,7 @@ function options(select, labels) {
   }
 }
 
-export function openWaveExport(host, { bridge, title, tracks, ranges, performance, closed }) {
+export function openWaveExport(host, { bridge, title, tracks, ranges, performance, mastering, closed }) {
   if (bridge.signal.aborted) throw new DOMException('닫힌 프로젝트입니다.', 'AbortError')
   const dialog = document.createElement('dialog')
   dialog.className = 'ms-wave-export'
@@ -25,7 +25,15 @@ export function openWaveExport(host, { bridge, title, tracks, ranges, performanc
     </div>
     <p data-wave="source"></p>
     <p>원래 빠르기로 한 번 연주합니다. 연습 반주와 메트로놈은 제외합니다.</p>
-    <small>44.1 kHz · 16비트 스테레오 · 최대 음량 −1 dBFS</small>
+    <label>출력 음량<select data-wave="level">
+      <option value="peak">최대 음량 −1 dBFS로 맞추기</option>
+      <option value="playback">재생 음량 유지 · 넘칠 때만 낮추기</option>
+    </select></label>
+    <label hidden>전체 효과<select data-wave="master">
+      <option value="mix">마스터링 적용</option>
+      <option value="dry">효과 끄기</option>
+    </select></label>
+    <small>44.1 kHz · 16비트 스테레오</small>
     <progress data-wave="progress" max="1" value="0" aria-label="오디오 변환" hidden></progress>
     <footer>
       <output data-wave="message" aria-live="polite"></output>
@@ -34,6 +42,8 @@ export function openWaveExport(host, { bridge, title, tracks, ranges, performanc
     </footer>`
   const ui = Object.fromEntries([...dialog.querySelectorAll('[data-wave]')].map(el => [el.dataset.wave, el]))
   ui.title.textContent = title
+  ui.master.parentElement.hidden = !mastering?.enabled
+  if (mastering?.enabled) ui.level.value = 'playback'
   options(ui.track, ['현재 믹스', ...tracks.map((track, index) => (index + 1) + '. ' + (track.name || '트랙'))])
   options(ui.range, ['곡 전체', ...ranges.map(range => range.label)])
   let current = null, disposed = false
@@ -48,7 +58,7 @@ export function openWaveExport(host, { bridge, title, tracks, ranges, performanc
     ui.message.classList.toggle('is-error', error)
   }
   function busy(pending) {
-    ui.track.disabled = ui.range.disabled = ui.run.hidden = pending
+    ui.master.disabled = ui.level.disabled = ui.track.disabled = ui.range.disabled = ui.run.hidden = pending
     ui.progress.hidden = ui.cancel.hidden = !pending
   }
   function cancel() {
@@ -85,7 +95,10 @@ export function openWaveExport(host, { bridge, title, tracks, ranges, performanc
       const result = await performance(part?.id)
       if (!active()) return
       const range = scope < 0 ? null : ranges[scope].ticks(result)
-      const file = await bridge.renderWave(result.bytes, request.signal, { range, onProgress })
+      const file = await bridge.renderWave(result.bytes, request.signal, {
+        range, onProgress, normalize: ui.level.value === 'peak',
+        mastering: ui.master.value === 'mix' && mastering?.enabled ? mastering : null,
+      })
       if (!active()) return
       const name = title + (part ? '-' + (selected + 1) + '-' + (part.name || '트랙') : '') +
         (scope < 0 ? '' : '-' + ranges[scope].label) + '.wav'

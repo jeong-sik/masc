@@ -16,7 +16,7 @@ const rangeActions = [
 const shortcuts = { PalmMuted: 'pm palm mute', Muted: 'dead note', AntiAccent: 'ghost note',
   HopoOrigin: 'hammer on pull off', Staccato: 'staccato', LetRing: 'let ring' }
 
-export function writtenCommands({ current, pos, ui, select, apply, selection }) {
+export function writtenCommands({ current, pos, ui, select, apply, selection, passage }) {
   const { score, tree } = current
   const here = gpPlace(tree, score, pos)
   const commands = []
@@ -27,6 +27,9 @@ export function writtenCommands({ current, pos, ui, select, apply, selection }) 
     add('panel.' + tab.dataset.panel, tab.textContent + ' 도구 열기', tab.dataset.panel, () => tab.click())
   for (const [id, label] of rangeActions) add(id, label, id, () => selection.command(id),
     id === 'pasteBars' && !selection.hasCopy() ? '마디 복사 필요' : '')
+  for (const [id, label] of [['copyBeats', '선택한 박 복사'], ['cutBeats', '선택한 박 잘라내기'],
+    ['pasteBeats', '복사한 박 끼우기'], ['rebar', '마디에 맞춰 박 정리']])
+    add(id, label, id, () => passage.command(id), id === 'pasteBeats' && !passage.hasCopy() ? '박 복사 필요' : '')
   add('first', '첫 마디로 이동', 'start home', () => select({ bar: 0, beat: 0, note: 0 }))
   add('last', '끝 마디로 이동', 'end', () => select({ bar: score.masterBars.length - 1, beat: 0, note: 0 }))
   add('insertBar', '다음에 빈 마디 추가', 'insert measure',

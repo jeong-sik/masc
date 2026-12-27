@@ -83,16 +83,31 @@ try {
   assert.equal(stream.request().postDataJSON().message, question)
   stage = 'first-send'
   const failed = page.getByText('전송 실패', { exact: true })
-  await failed.waitFor({ timeout: 45000 })
+  // A refusal before acceptance marks both the question and the empty reply.
+  const events = (await stream.text()).split(/\r?\n/)
+    .filter(line => line.startsWith('data:') && line.slice(5).trimStart().startsWith('{'))
+    .map(line => JSON.parse(line.slice(5)))
+  const rejected = events.filter(event => event.type === 'RUN_ERROR')
+  const completed = events.filter(event => event.type === 'RUN_FINISHED')
+  trace({ stage: 'stream-end', errors: rejected.length, completed: completed.length,
+    requiresInstructions: rejected.some(event =>
+      typeof event.message === 'string' && event.message.includes('keeper instructions are required')) })
+  assert.ok(rejected.length > 0)
+  assert.equal(completed.length, 0)
+  await failed.first().waitFor({ timeout: 45000 })
+  const visibleFailures = await failed.evaluateAll(items =>
+    items.filter(item => item.getClientRects().length > 0).length)
+  assert.ok(visibleFailures > 0)
   assert.equal(await page.getByText(final, { exact: true }).count(), 0)
   assert.equal(requests.create, 1)
   assert.equal(requests.chat, 1)
   assert.equal(requests.limited, 0)
   assert.deepEqual(errors, [])
-  trace({ stage, browser: browser.version(), ...requests, deliveryFailed: true,
+  trace({ stage, browser: browser.version(), ...requests, deliveryFailed: true, visibleFailures,
     status: stream.status(), pageErrors: errors.length })
 } catch (error) {
-  trace({ stage, failed: error.name, ...requests, errors: errors.slice(0, 3) })
+  trace({ stage, failed: error.name, ...requests, errors: errors.slice(0, 3),
+    failedLabels: await context.pages().at(-1)?.getByText('전송 실패', { exact: true }).count() })
   process.exitCode = 1
 } finally {
   commands.close()

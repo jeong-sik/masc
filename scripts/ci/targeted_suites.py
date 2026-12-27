@@ -32,147 +32,24 @@ import os
 import pathlib
 import re
 import sys
-from collections.abc import Iterator
-from typing import TypeAlias
-
+from dune_deps import (
+    Sexp,
+    StanzaError,
+    atoms,
+    fields,
+    included_forms,
+    skip_dir,
+)
 from ocaml_module_references import references_in
 
-Sexp: TypeAlias = "str | list[Sexp]"
+_skip_dir = skip_dir
 
 _SEARCH_ROOTS = ("test", "lib", "packages", "tools")
-_SKIP_DIR_NAMES = frozenset(
-    {
-        ".git",
-        ".worktrees",
-        "worktrees",
-        "_build",
-        "vendor",
-        "artifacts",
-        "logs",
-        "refute_tmp",
-        "node_modules",
-    }
-)
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
 _RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
-
-
-class StanzaError(Exception):
-    pass
-
-
-class _Delimiter:
-    __slots__ = ("kind",)
-
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
-
-
-_LPAREN = _Delimiter("(")
-_RPAREN = _Delimiter(")")
-_Token: TypeAlias = "str | _Delimiter"
-
-
-def _tokenize(text: str) -> list[_Token]:
-    """Tokenize Dune S-expressions, skipping `;` comments and handling quoted strings.
-
-    Structural parentheses are emitted as distinct `_LPAREN`/`_RPAREN` sentinel
-    tokens so literal quoted `"("` or `")"` strings never corrupt the AST.
-    """
-    tokens: list[_Token] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == ";":
-            while i < n and text[i] != "\n":
-                i += 1
-        elif c == "(":
-            tokens.append(_LPAREN)
-            i += 1
-        elif c == ")":
-            tokens.append(_RPAREN)
-            i += 1
-        elif c.isspace():
-            i += 1
-        elif c == '"':
-            i += 1
-            start = i
-            while i < n and text[i] != '"':
-                if text[i] == "\\":
-                    i += 1
-                i += 1
-            if i >= n:
-                raise StanzaError("unterminated string in stanza")
-            tokens.append(text[start:i])
-            i += 1
-        else:
-            start = i
-            while i < n and not text[i].isspace() and text[i] not in '();"':
-                i += 1
-            tokens.append(text[start:i])
-    return tokens
-
-
-def _parse(tokens: list[_Token]) -> list[Sexp]:
-    pos = 0
-
-    def walk(depth: int) -> list[Sexp]:
-        nonlocal pos
-        out: list[Sexp] = []
-        while pos < len(tokens):
-            tok = tokens[pos]
-            pos += 1
-            if tok is _LPAREN:
-                out.append(walk(depth + 1))
-            elif tok is _RPAREN:
-                if depth == 0:
-                    raise StanzaError("unexpected ')' in stanza")
-                return out
-            elif isinstance(tok, str):
-                out.append(tok)
-        if depth > 0:
-            raise StanzaError("unclosed '(' in stanza")
-        return out
-
-    return walk(0)
-
-
-def fields(form: list[Sexp], head: str) -> list[list[Sexp]]:
-    return [
-        field
-        for field in form[1:]
-        if isinstance(field, list) and field and field[0] == head
-    ]
-
-
-def atoms(form: list[Sexp]) -> list[str]:
-    return [item for item in form[1:] if isinstance(item, str)]
-
-
-def included_forms(path: str, ancestors: tuple[str, ...] = ()) -> Iterator[list[Sexp]]:
-    """Yield every top-level list form of `path` and each file it literally includes."""
-    real = os.path.realpath(path)
-    if real in ancestors:
-        raise StanzaError("include cycle: " + " -> ".join((*ancestors, real)))
-    try:
-        with open(real, encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError as exc:
-        raise StanzaError(f"cannot read {real}: {exc}") from exc
-    forms = [form for form in _parse(_tokenize(text)) if isinstance(form, list) and form]
-    yield from forms
-    for form in forms:
-        if form[0] != "include":
-            continue
-        target = form[1] if len(form) == 2 else None
-        if not isinstance(target, str) or _VAR_RE.search(target):
-            raise StanzaError(f"unsupported include in {real}: {form}")
-        yield from included_forms(
-            os.path.join(os.path.dirname(real), target), (*ancestors, real)
-        )
 
 
 def literal_target(path: str, suite_dir: str) -> str | None:
@@ -277,14 +154,6 @@ def stanza_enabled(form: list[Sexp], *, system: str) -> bool:
         if verdict is False:
             return False
     return True
-
-
-def _skip_dir(dirname: str) -> bool:
-    return (
-        dirname in _SKIP_DIR_NAMES
-        or dirname.startswith(".")
-        or dirname.startswith("_build")
-    )
 
 
 def discover_dune_dirs(repo_root: pathlib.Path) -> list[str]:

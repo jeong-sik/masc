@@ -796,6 +796,14 @@ let test_lane_and_guest_choose_the_same_transport () =
     [Profile.Docker; Profile.Remote_ssh]
 ;;
 
+let test_policy_transport () =
+  List.iter (fun (backend, expected) ->
+    check Alcotest.bool (Backend.to_string backend) true
+      (Backend.policy_transport backend = expected))
+    Backend.[ Apple_container, Some Host_gateway; Firecracker, Some Guest_vsock
+            ; Microsandbox, None; Nerdctl_kata, None ]
+;;
+
 let test_a_declared_backend_wins () =
   match resolve (profile_defaults ~backend:Backend.Firecracker ()) with
   | Error detail -> Alcotest.failf "a declared backend was refused: %s" detail
@@ -900,6 +908,8 @@ let () =
     ; ( "resolve"
       , [ Alcotest.test_case "a declared backend wins" `Quick
             test_a_declared_backend_wins
+        ; Alcotest.test_case "only measured proxy routes can open a listener" `Quick
+            test_policy_transport
         ; Alcotest.test_case "keepalive and dispatch resolve the same transport" `Quick
             test_lane_and_guest_choose_the_same_transport
         ; Alcotest.test_case "a non-microvm profile carries no backend" `Quick

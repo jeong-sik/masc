@@ -43,6 +43,9 @@ let rec listen run = match run.program.next_line () with
 
 let seconds_of_rest = 900.
 
+(* No question gets this number. *)
+let rest_later run = run.asked <- run.asked + 1
+
 (* Somebody may ask just while it ends. That question hears of the end, as any
    open one does, and can be put again. *)
 let rec rest run =

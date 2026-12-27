@@ -83,7 +83,7 @@ masc hands one call at a time to an installation, so a call waits ten seconds at
 most for the program that draws. A drawing that takes longer goes on after the
 answer, and `design_look` shows it later. The program starts when a Keeper reads
 how to write a page, or when a call first needs it. It ends, with its Chromium,
-15 to 30 minutes after it was last asked something.
+15 to 30 minutes after a Keeper last read that or a call last needed it.
 
 ## What was made elsewhere
 

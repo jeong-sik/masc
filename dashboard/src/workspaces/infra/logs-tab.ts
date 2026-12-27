@@ -74,7 +74,6 @@ import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
-import { SettingsLink } from '../settings/settings-link'
 import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
@@ -130,7 +129,6 @@ export function LogsTab(props: WorkspaceViewProps) {
     <div className="v2-logs-surface" data-testid="infra-logs-tab">
       <header className="ov-head">
         <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.logs)}</h1>
-        <${SettingsLink} page="records" className="btn-ghost" />
       </header>
       <div className="ap-viewseg" ...${tabs.list} aria-label="로그 종류" style=${{ alignSelf: 'flex-start' }}>
         ${LOG_VIEWS.map(({ id, path, label }) => html`

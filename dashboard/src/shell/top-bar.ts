@@ -69,6 +69,8 @@ import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
 import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
+import { settingsPageTitle, type SettingsPageId } from '../workspaces/settings/settings-catalog'
+import { SettingsLink } from '../workspaces/settings/settings-link'
 import { ThemePicker } from './theme-picker'
 import {
   activeOverlay,
@@ -91,6 +93,14 @@ import {
 import { keepScreenForSignIn } from './sign-in-return'
 import { formatNotificationBadge } from './notifications/model'
 import { unreadNotificationCount } from './notifications/store'
+import type { WorkspaceId } from '../workspaces/types'
+
+/** The settings of what a menu shows. Its tabs end with the way there. */
+const SETTINGS_OF_MENU: Partial<Record<WorkspaceId, SettingsPageId>> = {
+  knowledge: 'memory',
+  observability: 'records',
+  models: 'media',
+}
 
 function isOpaquePrincipalId(value: string): boolean {
   return value === 'local_operator' || /^[0-9a-f]{16,64}$/i.test(value)
@@ -637,6 +647,11 @@ export function TopBar(): ReactElement {
       </a>
     `
   }
+  const settingsPage = SETTINGS_OF_MENU[route.workspace]
+  const menuSettings = settingsPage !== undefined && html`
+    <${SettingsLink} page=${settingsPage} className="ap-menu-settings"
+      icon=${html`<${ShellIcon} name="settings" size=${14} /><span>${resolveCopy(settingsPageTitle(settingsPage), lang)}</span>`} />
+  `
   const onSubtabKeyDown = (event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
 
   // Attached Lane Add-ons grouped by `ui_category` (#56660). Each entry is an
@@ -702,6 +717,7 @@ export function TopBar(): ReactElement {
             </select>
           `
         : subtabs.map(renderSubtabLink)}
+      ${menuSettings}
     </nav>
   ` : null
 
@@ -719,6 +735,7 @@ export function TopBar(): ReactElement {
           onKeyDown=${onSubtabKeyDown}
           data-keeper-detail-nav=${keeperDetail ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
+          ${menuSettings}
         </nav>
       `}
 

@@ -36,6 +36,7 @@ import { initUserPrefs, resetUserPrefs, updateUserPrefs } from '../lib/user-pref
 import { ROUTE, settingsSearchPath } from '../routes/paths'
 import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, resolveRoute, WORKSPACE_NAV } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
+import { settingsPageOf, settingsPageTitle } from '../workspaces/settings/settings-catalog'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
@@ -1930,6 +1931,25 @@ describe('Proposal A+ Shell components', () => {
       navigate('/keepers')
     })
     expect(container.querySelector('[data-testid="mobile-subtabs"]')).toBeNull()
+  })
+
+  it.each([1280, 375])('leads from the tabs of a menu to its settings, for an admin alone (%i px)', async (width) => {
+    viewportWidth.value = width
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    await act(async () => { render(h(TopBar, {}), { container }) })
+    const link = () => container.querySelector<HTMLAnchorElement>('.ap-menu-settings')
+    for (const [screen, page] of [['/knowledge/board', 'memory'], ['/observability/pulse', 'records'], ['/models/answers', 'media']] as const) {
+      act(() => { navigate(screen) })
+      expect(settingsPageOf(resolveRoute(link()!.getAttribute('href')!.slice(1)))?.id).toBe(page)
+      // A phone draws the icon alone, so the name has to say it.
+      expect(link()!.getAttribute('aria-label')).toContain(settingsPageTitle(page).ko)
+    }
+    act(() => { navigate('/work/goals') })
+    expect(link()).toBeNull()
+
+    authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
+    await act(async () => { navigate('/knowledge/board') })
+    expect(link()).toBeNull()
   })
 
   it('retains the Personal Keeper across desktop links, mobile selection and return to list', async () => {

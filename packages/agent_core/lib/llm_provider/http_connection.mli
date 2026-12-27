@@ -94,6 +94,17 @@ val failure_close_reason : Request_wire.t -> Reuse_verdict.close_reason
 
 val eof_error : exn -> Http_error.http_error
 
+(** What a request over an open connection returns for an exception it raised.
+    Network errors the classifier knows are returned. One it does not know is
+    the peer's close ({!eof_error}) when [transport_eof_seen] is set, and is
+    raised again with its backtrace otherwise. A cancellation is always raised
+    again. *)
+val request_failure
+  :  transport_eof_seen:bool ref
+  -> exn
+  -> Printexc.raw_backtrace
+  -> ('a, Http_error.http_error) result
+
 val tracked_client : wire:Request_wire.t -> [> `Close | `Flow | `R | `Shutdown | `W ] Eio.Flow.source -> Cohttp_eio.Client.t
 
 type held_connection =

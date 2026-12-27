@@ -375,3 +375,36 @@ it('inserts a credit token where the cursor is and allows hiding the automatic p
   expect(page.querySelector('[data-page-text=number]')).toBeNull()
   expect(page.dataset.tracks).toBe('1')
 })
+
+it('prints a TAB part alongside a standard staff and places full part names on selected systems', async () => {
+  const { press, field, change, preview, score, before } = editor(2, { tracks: [0, 1] })
+  change('paper', 'A3')
+  change('staff', 5)
+  change('layout', '1')
+  change('trackNames', 'all')
+  const part = index => field('tracks').querySelector('[data-gp-print-profile="' + index + '"]')
+  const guitar = value => {
+    part(0).value = value
+    part(0).dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  guitar('tab')
+  const page = await preview()
+  const rows = page.querySelectorAll('[data-first-bar]')
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(glyphs(row)).toContain(symbols.SixStringTabClef)
+    expect(glyphs(row).filter(code => code === symbols.NoteheadBlack)).toHaveLength(1)
+    expect(row.textContent).toContain('Guitar')
+    expect(row.textContent).toContain('Keyboard')
+  }
+  change('trackNames', 'first')
+  const first = (await preview()).querySelectorAll('[data-first-bar]')
+  expect(first[0].textContent).toContain('Keyboard')
+  expect(first[1].textContent).not.toContain('Keyboard')
+  press('current')
+  expect(part(1).disabled).toBe(true)
+  expect(glyphs(await preview())).not.toContain(symbols.NoteheadBlack)
+  guitar('')
+  expect(glyphs(await preview())).not.toContain(symbols.SixStringTabClef)
+  expect(snapshot(score)).toEqual(before)
+})

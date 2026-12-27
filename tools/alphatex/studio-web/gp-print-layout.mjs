@@ -1,20 +1,23 @@
 import { renderWithBreaks } from './gp-print-breaks.mjs'
-import { printEdge as edge, printStyle } from './gp-print-style.mjs'
+import { printEdge as edge, printStyle, printTrackNames } from './gp-print-style.mjs'
 import { paperPage, scorePrintFont } from './score-print-page.mjs'
 
 const ns = 'http://www.w3.org/2000/svg'
 
 // The editor retains the score, its staff flags and its beat identities.
 // Use the same model copy as alphaTab's worker, without a GP or MIDI rewrite.
-function printCopy(engine, score, settings, { profile, tracks, title }) {
+function printCopy(engine, score, settings, options) {
+  const { tracks, title, profiles } = options
   const converter = engine.model.JsonConverter
   const copy = converter.jsObjectToScore(converter.scoreToJsObject(score), settings)
   copy.title = title ?? score.title
-  if (!['source', 'score-tab', 'score', 'tab', 'numbered', 'slash'].includes(profile))
-    throw new Error('보표를 선택하세요.')
+  printTrackNames(engine, settings, copy, options.trackNames)
   for (const index of tracks) {
     const track = copy.tracks[index]
     if (!track?.staves.length) throw new Error('출력할 트랙의 보표를 확인하세요.')
+    const profile = profiles?.[index] ?? options.profile
+    if (!['source', 'score-tab', 'score', 'tab', 'numbered', 'slash'].includes(profile))
+      throw new Error(track.name + ' 트랙의 보표를 선택하세요.')
     for (const staff of track.staves) {
       const fretted = staff.isStringed && !staff.isPercussion
       if (profile === 'source') {

@@ -45,8 +45,18 @@ function typography(engine, settings, options) {
   const elements = settings.notation.elements
   if (options.credits === false)
     for (const key of credits) elements.set(engine.NotationElement[key], false)
-  if (options.trackNames !== undefined) elements.set(engine.NotationElement.TrackNames, options.trackNames)
   return { family: preset.family ?? 'system-ui, sans-serif', size: text * baseSize }
+}
+
+export function printTrackNames(engine, settings, copy, mode = 'source') {
+  if (mode === 'source') return
+  const { TrackNamePolicy, TrackNameMode } = engine.model
+  const policies = { first: TrackNamePolicy.FirstSystem, all: TrackNamePolicy.AllSystems, hidden: TrackNamePolicy.Hidden }
+  if (!Object.hasOwn(policies, mode)) throw new Error('트랙 이름을 표시할 위치를 선택하세요.')
+  settings.notation.elements.set(engine.NotationElement.TrackNames, mode !== 'hidden')
+  const style = copy.stylesheet
+  style.singleTrackTrackNamePolicy = style.multiTrackTrackNamePolicy = policies[mode]
+  style.firstSystemTrackNameMode = style.otherSystemsTrackNameMode = TrackNameMode.FullName
 }
 
 function pageFields(score, options) {

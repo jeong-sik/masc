@@ -1,7 +1,5 @@
-(** Account/Session overlay renderer ({!Masc_tui_core.Nav.Account}):
-    server mode, authenticated principal, binding, resolved role, exact
-    6-capability matrix, masked runtime Bearer/PAT editor, and Multi-Account
-    own-provider inspection/management. *)
+(** Draws the account window ({!Masc_tui_core.Nav.Account}): the rows of
+    {!Account_sheet} in a card, with the keys at the bottom. *)
 
 open Masc_tui_core
 open Masc_tui_term

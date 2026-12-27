@@ -8,9 +8,14 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let first_names ~most names =
+  let count = List.length names in
+  (* "And 1 more" takes the room of the name that it leaves out. *)
+  let said = if count = most + 1 then count else min count most in
+  (String.concat ", " (List.take said names), count - said)
+
 let keepers_named ~most names =
-  let said = String.concat ", " (List.take most names) in
-  let rest = List.length names - most in
+  let said, rest = first_names ~most names in
   if rest > 0 then
     Say.make
       ~ko:(Printf.sprintf "Keeper %s 외 %d명" said rest)

@@ -131,6 +131,10 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
     if is_on_a_model store.place.row || Option.is_none finder.chosen then []
     else [ on "e" ~ko:"모델 모두 바꾸기" ~en:"Replace a model everywhere" (show (Find finder)) ]
   in
+  let context =
+    on "c" ~ko:"기본 컨텍스트 상한" ~en:"Default context limit"
+      (show (Models_panel.write settings Context_of_every_order))
+  in
   let part =
     pair "Tab" ~ko:"다음 섹션" ~en:"Next section"
       [
@@ -170,6 +174,7 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   @ (connect :: for_everybody)
   @ (new_order :: keepers)
   @ replace
+  @ [ context ]
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

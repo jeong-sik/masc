@@ -63,9 +63,9 @@ control field picture figure lone uneven seam. Up to four widths that you did no
 too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
 widths it is so. `not looked at here` names what could not be measured on this page, `not looked at` the
 faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
-wrote; design_edit and design_read take it as a place. day-row/e2 is the second one in the part day-row,
-for design_edit. After an edit read `also, not asked for` first: there an edit breaks what was right. When
-a promise breaks, change the page, not the promise.
+wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.
+After an edit read `also, not asked for` first: there an edit breaks what was right. When a promise
+breaks, change the page, not the promise.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at

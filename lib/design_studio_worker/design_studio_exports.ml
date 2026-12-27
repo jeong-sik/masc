@@ -139,7 +139,7 @@ let read = closed (
         | None, Some file -> read (Some (File file))
         | Some _, Some _ -> Error "Give what or file, and not both")
       (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, or an \
-                                      element such as slow-bread/4#e12" address)
+                                      element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
                                      Whole, however long" what)

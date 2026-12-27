@@ -26,8 +26,11 @@ let shot kit ~keeper ~frame ~at address =
     { seen; mark; frame } in
   match address, at with
   | Address.Draft (design, which), mark -> of_draft { design; which } mark
-  | Element (design, which, mark), None -> of_draft { design; which } (Some mark)
-  | Element (_, _, mark), Some _ -> wrong (Printf.sprintf "at goes with a whole draft, and this address names %s." mark)
+  | Element (design, which, element), None ->
+    let* mark = Result.map_error (fun why -> Reply.Wrong (why ^ ".")) (Address.on_the_page element) in
+    of_draft { design; which } (Some mark)
+  | Element (_, _, element), Some _ ->
+    wrong (Printf.sprintf "at goes with a whole draft, and this address names %s." (Address.mark element))
   | Design name, _ -> wrong (Printf.sprintf "Say which draft of %s to look at. %s lists them." name (Tools.to_read name))
 
 (* What was drawn, and the same at a size that a model reads. *)

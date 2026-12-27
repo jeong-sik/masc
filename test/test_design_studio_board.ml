@@ -220,6 +220,37 @@ let compares_the_chosen_render_results ~sw folder =
   is "the edit explains the difference" true (get "asked" result = `List [ string "paper changed" ]);
   is "only one comparison" true (!calls = 1)
 
+let checks_cases_for_one_render ~sw folder =
+  let run = two_drafts ~sw folder in
+  let _, design, _ = operates run (action "design" (show [])) in
+  let draft = List.find (fun draft -> get "n" draft = `Int 1) (list_of (get "drafts" design)) in
+  let shot = List.find (fun shot -> get "frame" shot = string "390") (list_of (get "shots" draft)) in
+  let render = get "render" shot in
+  let check_case render state = action "check_case" (show [
+      "frame", string "390"; "side", `Assoc [ "draft", `Int 1; "render", render ];
+      "case", `Assoc [ "state", string state ] ]) in
+  let calls = ref 0 and knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "look") then knows asked
+      else (
+        incr calls;
+        check "frame" "390" (text_of (get "frame" asked.question));
+        match text_of (get "state" asked.question) with
+        | "hover" -> Answers (`Assoc [ "picture", get "picture" shot; "width", `Int 390;
+                                       "height", `Int 800; "say", `List [ string "hovered" ] ])
+        | "focus" -> Refuses "no_place"
+        | "pressed" -> Refuses "too_heavy"
+        | state -> Alcotest.failf "unexpected state: %s" state));
+  let stale, _, _ = operates run (check_case (string (Bytes.name "older render")) "hover") in
+  check "stale render refused" "failed_before_effect" stale;
+  is "did not call the engine for the wrong render" true (!calls = 0);
+  List.iter (fun (state, expected) ->
+      let status, result, does_ = operates run (check_case render state) in
+      check "answered" "confirmed" status;
+      is "read only" true (does_ = Some Call.Reads_only);
+      check state expected (text_of (get "kind" result)))
+    [ "hover", "measured"; "focus", "missing"; "pressed", "failed" ]
+
 let words_stay_at_their_place ~sw folder =
   let run = two_drafts ~sw folder in
   let id, words = leaves run "더 크게" in
@@ -348,6 +379,7 @@ let () =
     "the operator", [
       test "looks without leaving words" looks_without_leaving_words;
       test "compares the chosen render results" compares_the_chosen_render_results;
+      test "checks cases for one render" checks_cases_for_one_render;
       test "leaves words at a place" words_stay_at_their_place;
       test "pins keep the picture a person saw" only_the_original_picture_identifies_an_element;
       test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;

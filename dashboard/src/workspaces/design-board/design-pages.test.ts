@@ -112,6 +112,36 @@ it('keeps a late difference out of a different pair of drafts', async () => {
   })
 })
 
+it('distinguishes case outcomes for the selected frame', async () => {
+  const picture = '2'.repeat(64)
+  const design: KeptDesign = {
+    ...bread,
+    drafts: [aDraft(2, [{ frame: '390', width: 390, height: 900, picture, glance: picture, render: '5'.repeat(64) }])],
+    rounds: [],
+  }
+  const received: unknown[] = []
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; case?: { state: string } } } | undefined)?.action
+    if (action?.kind !== 'check_case') return undefined
+    received.push(action)
+    const state = action.case?.state
+    const result = state === 'hover' ? { kind: 'measured', lines: ['포인터를 올렸습니다.'], picture }
+      : state === 'focus' ? { kind: 'missing', lines: ['초점을 받을 요소가 없습니다.'] }
+      : { kind: 'failed', lines: ['이 검사를 완료하지 못했습니다.'] }
+    return Promise.resolve(Response.json({ status: 'confirmed', result }))
+  }
+  openAt(designDraftLink(board, 'slow-bread', 2), design)
+  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  fireEvent.click(screen.getByRole('button', { name: '포인터 올림' }))
+  await screen.findByText('검사 완료')
+  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  await screen.findByText('검사 결과 없음')
+  fireEvent.click(screen.getByRole('button', { name: '누름' }))
+  await screen.findByText('검사 실패')
+  expect(received).toHaveLength(3)
+  expect(received[0]).toMatchObject({ design: 'slow-bread', frame: '390', side: { draft: 2, render: '5'.repeat(64) } })
+})
+
 it('finds a question on a later page of the design', async () => {
   bread.rounds = [{ ...asked, withdrawn: '둘 다 다시 그리겠습니다' }]
   loseAllBut('design', lastDraft())

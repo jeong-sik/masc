@@ -30,7 +30,6 @@ module Cfg = Env_config
 module KHL = Masc.Keeper_heartbeat_loop
 module Keeper_lifecycle_admission = Masc.Keeper_lifecycle_admission
 module WO = Masc.Keeper_world_observation
-module Health = Masc.Health
 module Lane = Masc.Keeper_lane
 module Memory_lane = Masc.Keeper_memory_lane
 module Shutdown_types = Masc.Keeper_shutdown_types
@@ -6186,26 +6185,6 @@ let test_turn_intake_uses_only_lifecycle () =
    | KHL.Intake_admitted ->
      fail "explicit Keeper pause must stop intake before durable dequeue")
 
-let test_crashed_cycle_records_health_failure () =
-  Eio_main.run @@ fun env ->
-  install_test_env env;
-  R.For_testing.clear ();
-  let base_path = temp_dir "health-feed" in
-  let keeper_name = "health-feed-keeper" in
-  let meta = make_meta keeper_name in
-  let registry_entry = R.For_testing.register ~base_path keeper_name meta in
-  Health.record_success ~agent_name:keeper_name;
-  for i = 1 to 3 do
-    KHL.record_crashed_cycle_failure
-      ~registry_entry
-      ~cause:None
-      (Failure (Printf.sprintf "boom-%d" i))
-  done;
-  let summary = Health.get_summary ~agent_name:keeper_name in
-  check int "crashed cycles are observed" 3 summary.failure_count;
-  R.For_testing.clear ();
-  cleanup_dir base_path
-
 let test_reactive_profile_failure_has_no_turn_pulse () =
   ensure_default_runtime ();
   Eio_main.run @@ fun env ->
@@ -6580,8 +6559,6 @@ let () =
         test_explicit_stop_blocks_requested_turn;
       test_case "active and paused lifecycle classify intake" `Quick
         test_turn_intake_uses_only_lifecycle;
-      test_case "crashed cycles feed agent health breaker" `Quick
-        test_crashed_cycle_records_health_failure;
       test_case "post-cycle queue failure does not double-count turn pulse" `Quick
         test_crashed_cycle_skip_pulse_prevents_double_count;
       test_case "a reactive profile failure opens no turn and records no pulse" `Quick

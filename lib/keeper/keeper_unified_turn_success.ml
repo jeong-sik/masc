@@ -475,11 +475,12 @@ let persist_terminal_turn_meta ~config ~original_meta ~updated_meta =
 
 let reset_turn_failures_for_stop_reason ~config ~updated_meta result =
   let reset_failure_state () =
-    if
-      Keeper_turn_failure_streak.reset
-        ~base_path:config.Workspace.base_path
-        ~keeper_name:updated_meta.name
-    then Health.record_success ~agent_name:updated_meta.name
+    (* A reset that did not commit is logged where it failed. *)
+    ignore
+      (Keeper_turn_failure_streak.reset
+         ~base_path:config.Workspace.base_path
+         ~keeper_name:updated_meta.name
+       : bool)
   in
   match result.Keeper_agent_run.stop_reason with
   | Runtime_agent.Yielded_to_durable_stimulus { turns_used; _ } ->

@@ -116,9 +116,3 @@ val tool_call_detail_to_json : tool_call_detail -> Yojson.Safe.t
 val tool_names_of_calls : tool_call_detail list -> string list
 val tool_names : run_result -> string list
 val tool_call_count : run_result -> int
-
-val runtime_lane_label : string
-(** Boundary-redacted label used wherever MASC's keeper metrics surface
-    exposes a model identity field. AGENT_CORE owns concrete provider/model
-    identity; the keeper-side surface collapses to this single label
-    via [Boundary_redaction]. *)

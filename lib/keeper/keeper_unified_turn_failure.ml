@@ -104,9 +104,6 @@ let record_failure_observation
   let count =
     Keeper_turn_failure_streak.increment ~base_path ~keeper_name:meta.name
   in
-  Health.record_failure
-    ~agent_name:meta.name
-    ~reason:(Keeper_types_profile.short_preview (walk_causes ^ error_text));
   let reason =
     match
       Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason

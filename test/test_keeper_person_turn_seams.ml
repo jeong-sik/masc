@@ -3,7 +3,7 @@
    - batch non-coalescing across operator vs person, distinct users, and distinct stored_scopes
    - PAT checked at admit vs per-attempt stored_scope/owner/assignment recheck
    - exhaustive channel & caller routing via Keeper_turn_opening.owner with no chat writer
-   - Runtime_account_call.call_in_turn_of acquired before authorize_account + cancellation safety. *)
+   - the account's call acquired before authorize_account + cancellation safety. *)
 
 open Authz_types
 module Access = Runtime_account_access
@@ -799,7 +799,14 @@ let test_a2_2_person_turn_seams () =
                    "admitted turn should remain authorized after PAT expiry: %s"
                    (Access.refusal_to_string e));
 
-              (* 6. Runtime_account_call.call_in_turn_of acquired BEFORE authorize_account:
+              let hold account f =
+                match Runtime_account_call.try_acquire account (fun _call -> f ()) with
+                | Runtime_account_call.Acquired value -> value
+                | Runtime_account_call.Account_busy _ ->
+                  Alcotest.fail "the account already had a running call"
+              in
+
+              (* 6. The account's call is acquired BEFORE authorize_account:
                     holding Alice's call slot prevents Fiber 2 from reaching authorize_account;
                     purging Alice's account while Fiber 2 waits in the call queue causes
                     post-wait authorize_account to refuse before launching CLI. *)
@@ -819,7 +826,7 @@ let test_a2_2_person_turn_seams () =
               let attempt_result = ref None in
               Eio.Fiber.both
                 (fun () ->
-                  Runtime_account_call.call_in_turn_of alice.account (fun _call ->
+                  hold alice.account (fun () ->
                     Eio.Promise.resolve slot_held_u ();
                     Eio.Promise.await release_slot_p))
                 (fun () ->
@@ -888,7 +895,7 @@ let test_a2_2_person_turn_seams () =
               let failed_cb = ref 0 in
               Eio.Fiber.both
                 (fun () ->
-                  Runtime_account_call.call_in_turn_of bob.account (fun _call ->
+                  hold bob.account (fun () ->
                     Eio.Promise.resolve bob_held_u ();
                     Eio.Promise.await bob_release_p))
                 (fun () ->
@@ -927,7 +934,7 @@ let test_a2_2_person_turn_seams () =
               Alcotest.(check string)
                 "account call slot remains reusable after cancellation"
                 "reusable"
-                (Runtime_account_call.call_in_turn_of bob.account (fun _ -> "reusable"));
+                (hold bob.account (fun () -> "reusable"));
 
               (* 8. P1 (A2-3): Agent_core Person_api HTTP 401 -> Key_refused (keeping 403 as Not_signed_in)
                     and candidate_access_should_try_next lane rotation. *)

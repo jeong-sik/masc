@@ -23,7 +23,7 @@ let mcp_exn_level_and_tag exn : Log.level * string =
   | _ -> (Log.Warn, "[UNEXPECTED] ")
 
 (** Log an MCP server-side exception at a severity derived from the exception
-    class (see {!mcp_exn_level_and_tag}) rather than a hardcoded level.  Emits
+    class (see [mcp_exn_level_and_tag]) rather than a hardcoded level.  Emits
     exactly one line. *)
 let log_mcp_exn ~label exn =
   let level, tag = mcp_exn_level_and_tag exn in

@@ -94,10 +94,6 @@ type queue_projection_status =
 
 val queue_projection_status_to_string : queue_projection_status -> string
 
-val queue_projection_status_of_string
-  :  string
-  -> (queue_projection_status, decode_error) result
-
 val queue_projection_status_strings : string list
 
 (** [keeper_reaction_evidence.projection_status] of a dashboard schedule row:
@@ -118,10 +114,6 @@ type reaction_projection_status =
   | Reaction_unrecognized_receipt
 
 val reaction_projection_status_to_string : reaction_projection_status -> string
-
-val reaction_projection_status_of_string
-  :  string
-  -> (reaction_projection_status, decode_error) result
 
 val reaction_projection_status_strings : string list
 

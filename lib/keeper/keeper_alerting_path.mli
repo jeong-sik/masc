@@ -249,9 +249,6 @@ val resolve_keeper_target_path :
 (** Re-export of [Playground_paths.sanitize_keeper_name]. *)
 val sanitize_keeper_name : string -> string
 
-(** Sandbox host root path for [meta]. *)
-val sandbox_path_of_meta : meta:Keeper_meta_contract.keeper_meta -> string
-
 val ensure_sandbox_bundle :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

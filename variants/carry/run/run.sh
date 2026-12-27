@@ -11,6 +11,9 @@ node cli.ts carry run/design/page.html slow-bread@1.0.0 --foundation run/design/
   --frames '390,390 dark,1440' --fonts /tmp/fonts --out "$out/carried" || failed=1
 node cli.ts carry run/hard/page.html hard@1.0.0 --parts run/hard/parts --frames '390,1440' --fonts /tmp/fonts --out "$out/carried" || failed=1
 
+echo "== 1b. another version into the same folder, which would leave files of the first one there"
+if node cli.ts carry run/hard/page.html hard@1.0.1 --frames 390 --fonts /tmp/fonts --out "$out/carried" || [ -e "$out/carried/hard-1.0.1.tar" ]; then echo "NOT RIGHT: it was written over the other"; failed=1; else echo "it was refused, and nothing was written"; fi
+
 echo "== 2. their tars, unpacked where a site is built"
 for name in slow-bread hard; do
   tar -xf "$out/carried/$name-1.0.0.tar" -C "$site" && diff -r "$out/carried/$name" "$site/$name" && echo "the tar holds the folder of $name" || failed=1

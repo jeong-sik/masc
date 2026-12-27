@@ -12,10 +12,10 @@
 // It ends with 1 when it could not do what was asked. A promise that a drawing
 // breaks is told, and is no failure.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
-import { tar } from './src/carry/tar.ts'
+import { inTheWay, placesOf, put } from './src/carry/folder.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -135,13 +135,11 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
 
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
 
-/** Writes a release: a folder, and the same as one file. */
 async function pack(release: Release): Promise<void> {
-  const { name, version } = release, { files, lost } = await carry(release, openFonts(values.fonts))
-  for (const { name: path, data } of files) { await mkdir(dirname(join(values.out, path)), { recursive: true }); await writeFile(join(values.out, path), data) }
-  await writeFile(join(values.out, `${name}-${version}.tar`), tar(files))
+  const { files, lost } = await carry(release, openFonts(values.fonts)), { folder, file } = placesOf(release)
+  await put(values.out, release, files)
   process.stdout.write(linesOf(lost))
-  say(`${files.length} files in ${join(values.out, name)}, and as one in ${name}-${version}.tar`)
+  say(`${files.length} files in ${join(values.out, folder)}, and as one in ${file}`)
 }
 
 /** A draft after a change, and the keys of what was written in it. Without marks the page was typed anew. */
@@ -175,7 +173,9 @@ else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {
     const [, name = '', version = ''] = /^(.*)@(.*)$/.exec(more ?? '') ?? []
-    await (NAME.test(name) && VERSION.test(version) ? draw(file, { name, version }) : stop('say what the release is called and which version it is, such as slow-bread@1.0.0'))
+    if (!NAME.test(name) || !VERSION.test(version)) stop('say what the release is called and which version it is, such as slow-bread@1.0.0')
+    const there = inTheWay(values.out, { name, version })
+    await (there ? stop(`${there} is there already, and a release is not written over another one. Take it away, or name another folder with --out.`) : draw(file, { name, version }))
     break
   }
   case 'differ': await compare(file, more ?? '[]'); break

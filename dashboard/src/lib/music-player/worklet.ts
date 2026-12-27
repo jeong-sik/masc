@@ -42,7 +42,10 @@ class MusicPlayer extends AudioWorkletProcessor {
       this.silent = false
     }
     try {
-      this.core = new PlayerCore(arithmeticOf(program, sampleRate), sampleRate)
+      this.core = new PlayerCore(arithmeticOf(program, sampleRate), sampleRate, (song, offset, pulse) => {
+        // A sample has reached the speakers once the output clock has passed it.
+        this.say({ kind: 'pulse', song, at: currentFrame + offset + 1, pulse })
+      })
     } catch (error) {
       this.fail(error)
     }

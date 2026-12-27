@@ -52,6 +52,8 @@
       { "kind": "lines cut inside a Hangul word", "by": ["cut"], "planted": 6, "caught": 6, "false": 0 },
       { "kind": "a date in a column that is too narrow for it", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a date broken in a part that is not read out", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a particle on another line than its quotation", "by": ["cut"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a line that ends inside a phrase", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "lines that end inside a phrase" },
       { "kind": "a column 3px out of line with the others", "by": [], "planted": 11, "caught": 0, "false": 0, "unseen": "edges that are nearly in line" },
       { "kind": "a picture that does not load", "by": ["picture"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a picture without words for it", "by": ["picture.named"], "planted": 10, "caught": 10, "false": 0 },

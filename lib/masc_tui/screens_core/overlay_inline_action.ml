@@ -598,9 +598,15 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           Say.resolve lang
             (Say.make ~ko:"[Enter] 다시 열기 · [Esc] 취소"
                ~en:"[Enter] Reopen · [Esc] Cancel")
+      | Nav.Board_author_form { action = (Nav.Edit_board_post _ | Nav.Close_board_post); _ }
+      | Nav.Board_comment _
+      | Nav.Board_new_post ->
+          Say.resolve lang
+            (if modal.submitting then Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close"
+             else Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Tab] 이동 · [Enter] 전송 · [Esc] 취소"
+                    ~en:"[Ctrl+Y] Copy field · [Tab] Next · [Enter] Submit · [Esc] Cancel")
       | Nav.Gate_reject _
       | Nav.Verification_reject _
-      | Nav.Board_author_form { action = (Nav.Edit_board_post _ | Nav.Close_board_post); _ }
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
@@ -608,7 +614,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Schedule_form
       | Nav.Connector_form
       | Nav.Repo_add_form
-      | Nav.Board_new_post
       | Nav.Board_goal_proposal
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
@@ -621,7 +626,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
-      | Nav.Board_comment _
       | Nav.Github_token_form _
       | Nav.Code_finder_form
       | Nav.Code_search_form

@@ -1171,9 +1171,9 @@ let string_list_of_yojson ~context = function
 let keeper_context_current_fields = [ "lane_keeper_name"; "board_interests" ]
 ;;
 
-let validate_keeper_context ~keeper_name json =
+let board_interests candidate =
   let context = "candidate.keeper_context" in
-  let* fields = assoc ~context json in
+  let* fields = assoc ~context candidate.keeper_context in
   let* () =
     Json_decode_fields.object_members
       ~context
@@ -1187,7 +1187,7 @@ let validate_keeper_context ~keeper_name json =
       lane_keeper_name_json
   in
   let* () =
-    if String.equal lane_keeper_name keeper_name
+    if String.equal lane_keeper_name candidate.keeper_name
     then Ok ()
     else Error (context ^ ".lane_keeper_name does not match candidate keeper_name")
   in
@@ -1197,32 +1197,14 @@ let validate_keeper_context ~keeper_name json =
       ~context:(context ^ ".board_interests")
       interests_json
   in
-  let* () =
-    if interests = Keeper_types_profile_toml.normalize_board_interests interests
-    then Ok ()
-    else Error (context ^ ".board_interests must be normalized")
-  in
-  let* canonical = Context_key.of_yojson json in
-  Ok (Context_key.to_yojson canonical)
+  if interests = Keeper_types_profile_toml.normalize_board_interests interests
+  then Ok interests
+  else Error (context ^ ".board_interests must be normalized")
 ;;
 
 (* 요청은 후보의 현재 signal 과 Keeper 역할만 투영한다. candidate_id 와
    signal 이 후보에서 오므로 durable 정체성과 달라질 수 없다. 역할은
    partition identity와 같은 이름 및 정규화된 관심사만 보낸다. *)
-let board_interests candidate =
-  let context = "candidate.keeper_context" in
-  let* canonical_context =
-    validate_keeper_context
-      ~keeper_name:candidate.keeper_name
-      candidate.keeper_context
-  in
-  let* fields = assoc ~context canonical_context in
-  let* interests_json = field ~context "board_interests" fields in
-  string_list_of_yojson
-    ~context:(context ^ ".board_interests")
-    interests_json
-;;
-
 let keeper_role candidate =
   let* interests = board_interests candidate in
   Ok
@@ -1258,25 +1240,13 @@ let singleton_judgment_request candidate =
        ])
 ;;
 
-let validate_candidate_keeper_context ~keeper_name keeper_context =
-  let* canonical = validate_keeper_context ~keeper_name keeper_context in
-  if Yojson.Safe.equal canonical keeper_context
-  then Ok ()
-  else
-    Error "candidate.keeper_context does not match the current canonical schema"
-;;
-
 let validate_candidate_for_persistence candidate =
   let* () =
     validate_finite_json
       ~context:"candidate.signal"
       (signal_to_yojson candidate.signal)
   in
-  let* () =
-    validate_candidate_keeper_context
-      ~keeper_name:candidate.keeper_name
-      candidate.keeper_context
-  in
+  let* (_ : string list) = board_interests candidate in
   let expected_id =
     candidate_id_of_signal
       ~keeper_name:candidate.keeper_name

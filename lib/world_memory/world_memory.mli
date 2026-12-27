@@ -1,11 +1,7 @@
-(** Public facade for MASC Lock-Free MVCC World Memory.
+(** Connects each Keeper's Librarian to the workspace's World Memory
+    ({!World_memory_db}) and to the one {!World_memory_curator} fiber that writes
+    it. *)
 
-    Connects per-Keeper Librarians bidirectionally to the workspace's
-    SQLite WAL World Memory store ([<base_path>/.masc/world_memory.db]) and
-    single async {!World_memory_curator} fiber. *)
-
-module Types = World_memory_types
-module Store = World_memory_store
 module Curator = World_memory_curator
 
 (** Start and register the workspace's single async World Curator fiber on [sw],

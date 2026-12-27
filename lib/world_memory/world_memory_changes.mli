@@ -1,0 +1,80 @@
+(** What the change log says to one reader: which changes it gets, and what each
+    of them did to a shared fact. *)
+
+open World_memory_types
+
+val read_log
+  :  reads_keeper:(string -> bool)
+  -> base_path:string
+  -> since_seq:int
+  -> limit:int
+  -> (change_event list * int, World_memory_db.error) result
+(** The first [limit] changes after [since_seq] that this reader gets, the
+    oldest first, and the newest sequence among all the retained ones it gets
+    ([0] when there are none). A reader gets the change of a shared fact, and of
+    an edge between two, when it may read every fact the change is about
+    ({!World_memory_types.fact_readable}); the change of one index entry when it
+    gets the entry ({!World_memory_types.index_entry_readable}); and no change
+    of the whole index or the digest, whose counts hold what it may not read. *)
+
+type history =
+  World_memory_snapshot.t * (change_event list, World_memory_db.error) result
+(** Every fact, private and inactive ones too, and every retained change. The
+    caller cuts what one reader may not see. A log that did not read stands
+    beside the facts, which did. *)
+
+val history_reader : unit -> base_path:string -> (history option, World_memory_db.error) result
+(** A reader that keeps its answer until the database changes; an answer without
+    its log is not kept. [Ok None] is a missing database. *)
+
+(** A replacement that anybody who gets both facts may be told: the predecessor
+    was superseded before the edge was written. The claims are the texts of the
+    snapshot. *)
+type public_replacement =
+  { predecessor_fact_id : string
+  ; predecessor_claim : string
+  ; successor_fact_id : string
+  ; successor_claim : string
+  }
+
+type shared_change =
+  | Claim_added of fact_version
+  | Claim_updated of { previous : fact_version option; current : fact_version }
+  | Claim_retracted of { previous : fact_version option; current : fact_version }
+  | Shared_edge of public_replacement option
+  | Shared_index
+  | Shared_digest
+  | Private_change  (** {!read_log} leaves it out for this reader, or it told of
+                        a scope that was private then. *)
+  | Missing_change_evidence
+
+val change_for_reader
+  :  reads_keeper:(string -> bool)
+  -> World_memory_snapshot.t
+  -> change_event
+  -> shared_change
+(** Told from the evidence the change was written with, never from the fact as
+    it stands now. *)
+
+type balance_snapshot =
+  { inventory : World_memory_snapshot.t
+        (** Every fact: the comparison needs them all. *)
+  ; changes : (change_event * shared_change) list
+  ; retained_from_seq : int option
+        (** The first retained change that this reader gets. *)
+  ; observed_rev : int
+        (** The last change that this reader gets, [0] when there is none. *)
+  ; head : int
+        (** The last change of the whole log. It moves with changes that this
+            reader does not get, so only the balance check reads it. *)
+  ; verified : bool
+        (** The log, the facts and their kept versions agree
+            ({!World_memory_history_check}). *)
+  }
+
+val read_balance_snapshot
+  :  reads_keeper:(string -> bool)
+  -> base_path:string
+  -> (balance_snapshot, World_memory_db.error) result
+(** The facts and every retained change, from one read transaction. A change
+    whose fact the check disputes is {!Missing_change_evidence}. *)

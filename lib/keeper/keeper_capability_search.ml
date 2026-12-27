@@ -83,9 +83,8 @@ let query db documents text =
 let search ~query:requested documents =
   let text,expression = match requested with
     | Literal text ->
-      (* FTS5 quoted strings escape an embedded quote by doubling it. The
-         SQLite tokenizer still owns punctuation and word boundaries. *)
-      text,"\"" ^ String.concat "\"\"" (String.split_on_char '"' text) ^ "\""
+      (* The SQLite tokenizer still owns punctuation and word boundaries. *)
+      text, Fts5_query.phrase text
     | Fts5 text -> text,text in
   if String.equal (String.trim text) ""
   then Error Empty_query

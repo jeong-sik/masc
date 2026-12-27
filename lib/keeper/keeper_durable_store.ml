@@ -949,8 +949,8 @@ let world_memory_store =
   ; scan =
       (fun ~base_path ->
          let* rows =
-           World_memory_store.validate_rows ~base_path
-           |> Result.map_error World_memory_store.error_to_string
+           World_memory_rows.check ~base_path
+           |> Result.map_error World_memory_db.error_to_string
          in
          Ok
            (List.fold_left

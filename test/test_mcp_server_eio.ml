@@ -4960,7 +4960,6 @@ let test_posted_message_resources () =
 let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let module Resource = Masc.Mcp_server_eio_resource in
   let module WM_types = Masc.World_memory_types in
-  let module WM_store = Masc.World_memory_store in
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -4975,7 +4974,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let shared_claim = "Shared workspace build invariant" in
   let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
   ignore
-    (WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
+    (Masc.World_memory_facts.put ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:shared_id ~claim:shared_claim ~category:Masc.Keeper_memory_os_types.Fact
        ~facets:[ "build" ] ~scope:"workspace"
        ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-local-1" ] })
@@ -4984,7 +4983,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let add_shared_peer ~now claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     ignore
-      (WM_store.upsert_fact ~base_path ~now ~actor:"librarian:keeper-alpha"
+      (Masc.World_memory_facts.put ~base_path ~now ~actor:"librarian:keeper-alpha"
          ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact
          ~facets:[ "build" ] ~scope:"workspace"
          ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
@@ -4994,20 +4993,20 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   in
   let active_id = add_shared_peer ~now:11.7 "Current workspace build constraint" in
   ignore
-    (WM_store.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
+    (Masc.World_memory_facts.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
        ~from_fact_id:shared_id ~to_fact_id:active_id ~kind:Refines ~reason:"shared refinement"
      |> Result.get_ok);
   let obsolete_id = add_shared_peer ~now:12.0 "Obsolete claim to supersede" in
   ignore
-    (WM_store.transition_fact_lifecycle ~base_path ~now:13.0 ~actor:"world_curator"
+    (Masc.World_memory_facts.transition ~base_path ~now:13.0 ~actor:"world_curator"
        ~fact_id:obsolete_id ~to_lifecycle:Superseded ~reason:"superseded"
      |> Result.get_ok);
   ignore
-    (WM_store.add_edge ~base_path ~now:13.0 ~actor:"world_curator"
+    (Masc.World_memory_facts.add_edge ~base_path ~now:13.0 ~actor:"world_curator"
        ~from_fact_id:shared_id ~to_fact_id:obsolete_id ~kind:Supersedes ~reason:"superseded"
      |> Result.get_ok);
   ignore
-    (WM_store.commit_digest ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
+    (Masc.World_memory_digest.commit ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
 
   let read_direct ~sender id_num uri =
     Resource.handle_read_resource_eio ~sender state (`Int id_num)
@@ -5143,7 +5142,6 @@ let check_curator_claims ~base_path ~personal ~admin ~worker =
   check_claims worker Ledger.empty
 
 let check_private_index_batch ~base_path ~personal ~admin ~existing =
-  let module Store = Masc.World_memory_store in
   let module View = Masc.World_memory_view in
   let view keeper =
     match View.read ~base_path ~reads_keeper:(String.equal keeper) |> Result.get_ok with
@@ -5153,14 +5151,14 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
   let newest_change () =
     match (view "fleet").last_committed_seq with
     | Ok seq -> seq
-    | Error error -> Alcotest.fail (Store.error_to_string error)
+    | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
   in
   let log_page () = world_resource_body admin "log" in
   let original_newest = newest_change () and original_page = log_page () in
   let original_count = (view personal).index_count in
   let reconcile now inputs expected_counts owner_count =
     let upserted, pruned, _, _ =
-      Store.sync_index_batch ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
+      Masc.World_memory_index.sync ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
       |> Result.get_ok
     in
     Alcotest.(check (pair int int)) "index rows written and pruned"
@@ -5172,7 +5170,7 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
     Alcotest.(check bool) "the Admin's MCP change page stays the same"
       true (Yojson.Safe.equal original_page (log_page ()))
   in
-  let entry : Store.index_sync_input =
+  let entry : Masc.World_memory_index.input =
     { entry_id = "resource:personal-notes"; kind = Masc.World_memory_types.Mcp_resource
     ; title = "Personal notes"; uri = "masc://keepers/" ^ personal ^ "/notes"
     ; summary = "Notes"; facets = []; sha256 = None }
@@ -5185,7 +5183,6 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
    Keeper is not the Admin's to read until its owner shares it. *)
 let test_world_memory_is_cut_for_its_reader () =
   let module WM_types = Masc.World_memory_types in
-  let module WM_store = Masc.World_memory_store in
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -5224,7 +5221,7 @@ let test_world_memory_is_cut_for_its_reader () =
       WM_types.fact_id_of_claim ~scope:(Result.get_ok (WM_types.scope_of_string scope)) ~claim
     in
     let (_ : WM_types.world_fact) =
-      WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"curator" ~fact_id ~claim
+      Masc.World_memory_facts.put ~base_path ~now:10.0 ~actor:"curator" ~fact_id ~claim
         ~category:Masc.Keeper_memory_os_types.Fact ~facets:[] ~scope ~provenance
         ~lifecycle:Canonical
       |> Result.get_ok
@@ -5235,7 +5232,7 @@ let test_world_memory_is_cut_for_its_reader () =
   let by keeper_id = WM_types.Proposed_by (proposal keeper_id) in
   let commit_digest () =
     let (_ : WM_types.world_digest * bool) =
-      WM_store.commit_digest ~base_path ~now:11.0 ~actor:"curator" () |> Result.get_ok
+      Masc.World_memory_digest.commit ~base_path ~now:11.0 ~actor:"curator" () |> Result.get_ok
     in
     ()
   in
@@ -5265,7 +5262,7 @@ let test_world_memory_is_cut_for_its_reader () =
   let own_id = remember (by personal) own in
   let link = "the gantry note refines the pier note" in
   let (_ : WM_types.world_edge) =
-    WM_store.add_edge ~base_path ~now:12.0 ~actor:"curator" ~from_fact_id:own_id
+    Masc.World_memory_facts.add_edge ~base_path ~now:12.0 ~actor:"curator" ~from_fact_id:own_id
       ~to_fact_id:fleets_id ~kind:Refines ~reason:link
     |> Result.get_ok
   in
@@ -5273,10 +5270,15 @@ let test_world_memory_is_cut_for_its_reader () =
   let note = "Salt the north stairs before six." in
   let (_ : string) = remember ~scope:("Keeper:" ^ personal) (by personal) note in
   let personal_entry : WM_types.index_entry =
-    WM_store.upsert_index_entry ~base_path ~now:12.5 ~actor:"curator"
-      ~entry_id:"resource:personal-memory" ~kind:WM_types.Mcp_resource
-      ~title:"Personal Keeper Memory" ~uri:("masc://keepers/" ^ personal ^ "/memory")
-      ~summary:"Personal keeper memory" ~facets:[ "keeper:" ^ personal ] ~sha256:None
+    Masc.World_memory_index.put ~base_path ~now:12.5 ~actor:"curator"
+      { entry_id = "resource:personal-memory"
+      ; kind = WM_types.Mcp_resource
+      ; title = "Personal Keeper Memory"
+      ; uri = ("masc://keepers/" ^ personal ^ "/memory")
+      ; summary = "Personal keeper memory"
+      ; facets = [ "keeper:" ^ personal ]
+      ; sha256 = None
+      }
     |> Result.get_ok
   in
   commit_digest ();
@@ -5286,7 +5288,7 @@ let test_world_memory_is_cut_for_its_reader () =
   check_private_index_batch ~base_path ~personal ~admin ~existing:personal_entry.entry_id;
   let temp_hidden_id = remember (by personal) "Temporary personal note to retract." in
   let (_ : WM_types.world_fact) =
-    WM_store.transition_fact_lifecycle ~base_path ~now:12.8 ~actor:"curator"
+    Masc.World_memory_facts.transition ~base_path ~now:12.8 ~actor:"curator"
       ~fact_id:temp_hidden_id ~to_lifecycle:Molted ~reason:"personal retracted"
     |> Result.get_ok
   in

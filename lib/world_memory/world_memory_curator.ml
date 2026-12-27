@@ -1,6 +1,5 @@
 open Result.Syntax
 open World_memory_types
-module Store = World_memory_store
 
 type batch_report =
   { upserted_facts : world_fact list
@@ -69,17 +68,17 @@ let shared_claims ~base_path =
 
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =
   let* upserted_facts, edges_added, digest, digest_changed =
-    Store.apply_promotion_batch ~base_path ~now ~keeper_id
+    World_memory_promotion.apply ~base_path ~now ~keeper_id
       ~shared_claim:(shared_claims ~base_path) promotions
   in
   Ok { upserted_facts; edges_added; digest; digest_changed }
 ;;
 
 let fold_shared_claims_sync ~base_path ~now =
-  Store.fold_shared_claims ~base_path ~now ~shared_claim:(shared_claims ~base_path)
+  World_memory_promotion.fold ~base_path ~now ~shared_claim:(shared_claims ~base_path)
 ;;
 
-let builtin_mcp_resource_inputs : Store.index_sync_input list =
+let builtin_mcp_resource_inputs : World_memory_index.input list =
   [ { entry_id = "resource:world-memory-claims"
     ; kind = Mcp_resource
     ; title = "World Memory Claims"
@@ -122,7 +121,7 @@ let builtin_mcp_resource_inputs : Store.index_sync_input list =
    folder that does not list is an error, not an empty one, and a file that is
    there and did not open is answered apart: its entry id and the reason. *)
 let collect_index_inputs_off_domain ~base_path
-  : (Store.index_sync_input list * (string * string) list, string) result
+  : (World_memory_index.input list * (string * string) list, string) result
   =
   Domain_pool_ref.submit_io_or_inline ~name:"world_curator.collect_index_inputs" (fun () ->
     let* paths =
@@ -156,7 +155,7 @@ let collect_index_inputs_off_domain ~base_path
              in
              Some
                (Either.Left
-                  { Store.entry_id
+                  { World_memory_index.entry_id
                   ; kind = Wiki_page
                   ; title
                   ; uri = "masc://wiki/" ^ topic
@@ -203,7 +202,7 @@ let collect_index_inputs_off_domain ~base_path
              in
              Some
                (Either.Left
-                  { Store.entry_id
+                  { World_memory_index.entry_id
                   ; kind = Artifact
                   ; title = name
                   ; uri = "masc://artifacts/" ^ name
@@ -229,9 +228,9 @@ let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
          entry_id reason)
     unread;
   let* upserted, _, digest, digest_changed =
-    Store.sync_index_batch ~base_path ~now ~actor:"world_curator"
+    World_memory_index.sync ~base_path ~now ~actor:"world_curator"
       ~unread:(List.map fst unread) inputs
-    |> Result.map_error Store.error_to_string
+    |> Result.map_error World_memory_db.error_to_string
   in
   Ok (upserted, digest, digest_changed)
 ;;
@@ -279,7 +278,7 @@ let start ~sw ~base_path ~now ~on_updated =
            | Ok _ -> ()
            | Error err ->
              Log.Server.warn "world_memory curator promotion batch failed (%s): %s"
-               keeper_id (Store.error_to_string err))
+               keeper_id (World_memory_db.error_to_string err))
         | Sync_index ->
           (match sync_wiki_and_artifacts_sync_detailed ~base_path ~now:(now ()) () with
            | Ok (_, _, true) -> notify ()
@@ -293,7 +292,7 @@ let start ~sw ~base_path ~now ~on_updated =
            | Ok (_, false) -> ()
            | Error err ->
              Log.Server.warn "world_memory curator shared claim fold failed: %s"
-               (Store.error_to_string err))
+               (World_memory_db.error_to_string err))
         | Flush reply -> Eio.Promise.resolve reply ()
       in
       let msg = Eio.Stream.take mailbox in

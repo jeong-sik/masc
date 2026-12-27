@@ -378,13 +378,13 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
       in
       let fact_id = Masc.World_memory_types.fact_id_of_claim ~scope ~claim in
       match
-        Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:keeper_id
+        Masc.World_memory_facts.put ~base_path ~now:100. ~actor:keeper_id
           ~fact_id ~claim ~scope:(Masc.World_memory_types.scope_to_string scope) ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
           ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
           ~lifecycle:Working
       with
       | Ok fact -> fact
-      | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
+      | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
     in
     let first = upsert ~scope:"workspace" ~keeper_id:"allowed" "Shared deployment rule" in
     let second = upsert ~scope:"workspace" ~keeper_id:"allowed" "Earlier release exception" in

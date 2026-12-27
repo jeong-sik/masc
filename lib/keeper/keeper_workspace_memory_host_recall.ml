@@ -78,18 +78,15 @@ let world_recall_record (fact : World_memory_types.world_fact) =
 
 let read_world_phase ~reads_keeper ~base_path () =
   let* snapshot =
-    World_memory_store.read_snapshot ~include_inactive:false ~base_path ()
-    |> Result.map_error World_memory_store.error_to_string
+    World_memory_snapshot.read ~base_path ()
+    |> Result.map_error World_memory_db.error_to_string
   in
   let records =
     List.fold_left
       (fun records (fact : World_memory_types.world_fact) ->
-         if World_memory_types.is_private_scope fact.scope
-            || not (World_memory_types.fact_readable ~reads_keeper fact)
-         then records
-         else String_map.add fact.fact_id (world_recall_record fact, fact) records)
+         String_map.add fact.fact_id (world_recall_record fact, fact) records)
       String_map.empty
-      snapshot.facts
+      (World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts)
   in
   let claims =
     String_map.bindings records |> List.map (fun (_, (fields, _)) -> `Assoc fields)

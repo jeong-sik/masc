@@ -1,0 +1,53 @@
+(** The digest of World Memory: its counts, its hash and a bounded text. *)
+
+open World_memory_types
+
+val facts_by_rank : world_fact list -> world_fact list
+(** By {!World_memory_types.lifecycle_rank}, and the most recently written first
+    within one. *)
+
+(** How many entries of each kind an index holds. *)
+type kinds =
+  { wiki : int
+  ; artifacts : int
+  ; resources : int
+  }
+
+val kinds : index_entry list -> kinds
+
+val newest_seq : facts:world_fact list -> entries:index_entry list -> int
+(** The sequence of the last write among these, [0] when there are none. *)
+
+val one_line : string -> string
+(** Every control character becomes a space. *)
+
+val within : bytes:int -> rest:string -> string list -> string list
+(** The first lines that fit, then one line that says how many are left out.
+    [rest] names what the lines are. *)
+
+val for_reader
+  :  reads_keeper:(string -> bool)
+  -> World_memory_snapshot.t
+  -> world_digest option
+(** The digest of what this reader gets: the shared facts
+    ({!World_memory_snapshot.shared_facts}) and the index entries
+    ({!World_memory_types.index_entry_readable}). Its [digest_revision] is their
+    {!newest_seq}, so a change of anything the reader does not get leaves the
+    digest as it was. [None] when there is nothing to tell. *)
+
+val commit_on
+  :  Sqlite3.db
+  -> now:float
+  -> actor:string
+  -> (world_digest * bool, World_memory_db.error) result
+(** Inside a write transaction: stores the digest of every shared fact and entry
+    as the next revision, unless its hash is the one of the latest. The boolean
+    says whether it was stored. *)
+
+val commit
+  :  base_path:string
+  -> now:float
+  -> actor:string
+  -> unit
+  -> (world_digest * bool, World_memory_db.error) result
+(** {!commit_on} in a transaction of its own. *)

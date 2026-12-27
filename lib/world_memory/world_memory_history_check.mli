@@ -1,24 +1,22 @@
-(** Independent evidence for a World history page. The snapshot, the
-    bounded log tail, its allocation cursor and the archive rows must be
-    read under the same transaction. No archived text escapes in a verdict. *)
+(** Compares three records of the same writes: the change log, the kept versions
+    of the facts ({!World_memory_fact_history}) and the facts as they stand. *)
 
-type witness
-
-(** Bind the first retained sequence, then the two fact event kinds. *)
-val select : string
-val witness : Sqlite3.stmt -> witness
+open World_memory_types
 
 type t
 
-val check
-  :  facts:World_memory_types.world_fact list
-  -> events:World_memory_types.change_event list
-  -> head:int
-  -> next_seq:int option
-  -> witnesses:witness list option
-  -> t
+val on_db
+  :  Sqlite3.db
+  -> facts:world_fact list
+  -> events:change_event list
+  -> (t, World_memory_db.error) result
+(** [facts] and [events] are all the facts and all the retained changes, read in
+    the transaction this runs in. *)
 
 val complete : t -> bool
-val disputed : t -> World_memory_types.change_event -> bool
-(** Conflicting versions or visibility preclude publishing the affected
-    event. A timing discrepancy alone only prevents a historical balance. *)
+(** The three agree, and no change is missing between them. An empty log proves
+    nothing, so it is not complete. *)
+
+val disputed : t -> change_event -> bool
+(** Two records of this fact say different things, so its changes cannot be told.
+    A time or an actor that differs only stops {!complete}. *)

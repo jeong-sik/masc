@@ -1,6 +1,6 @@
 (** Contract 3 — Temporal Memory Diff HTTP API ([GET /api/v1/memory/diff]).
 
-    Projects {!World_memory_store}, {!Keeper_memory_os_current},
+    Projects {!World_memory_changes}, {!Keeper_memory_os_current},
     {!Keeper_memory_os_events}, and {!Keeper_memory_writer_health} without
     duplicating store formats or inference logic. *)
 

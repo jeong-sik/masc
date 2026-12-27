@@ -4,7 +4,7 @@ module Reply_capture = Server_keeper_reply_capture_read
 module Formation = Keeper_memory_formation
 module Event = Keeper_memory_os_events
 module Message = Agent_core.Types
-module World_store = World_memory_store
+module World_history = World_memory_fact_history
 
 open Result.Syntax
 
@@ -285,7 +285,7 @@ let verify_capture ~config ~keeper ~(manifest : Snapshot.manifest) lookup =
   | None, _ | Some _, None -> Error Not_found
 ;;
 
-let world_fact_of_payload (json : Yojson.Safe.t) : World_store.captured_fact_version option =
+let world_fact_of_payload (json : Yojson.Safe.t) : World_history.captured option =
   let open Option.Syntax in
   let fields = function
     | `Assoc fields -> Some fields
@@ -312,7 +312,7 @@ let world_fact_of_payload (json : Yojson.Safe.t) : World_store.captured_fact_ver
            && Option.exists World_memory_types.is_active_lifecycle
                 (World_memory_types.lifecycle_of_string lifecycle)
            && revision > 0 && updated_seq > 0 ->
-      Some { World_store.fact_id; claim; revision; updated_seq }
+      Some { World_history.fact_id; claim; revision; updated_seq }
     | _, _, _, _, _, _, _ -> None
 ;;
 
@@ -495,7 +495,7 @@ let world_capture_json ~schema ~turn_ref ~index payload =
      ] @ payload)
 ;;
 
-let world_history_event_json ~can_read_source ~captured_claim (event : World_store.fact_history_event) =
+let world_history_event_json ~can_read_source ~captured_claim (event : World_history.event) =
   let action =
     match event.action with
     | Recorded -> "recorded"
@@ -521,22 +521,22 @@ let world_history_event_json ~can_read_source ~captured_claim (event : World_sto
     ]
 ;;
 
-let read_world_history ~config ~turn_ref ~index ~can_read_source (fact : World_store.captured_fact_version) =
+let read_world_history ~config ~turn_ref ~index ~can_read_source (fact : World_history.captured) =
   let base_path = config.Workspace.base_path in
   let* histories =
-    World_store.read_fact_histories_for_reply ~base_path [ fact ]
+    World_history.read ~base_path [ fact ]
     |> Result.map_error (fun _ -> Unavailable)
   in
   (* The captured words stand in this Keeper's own record. Other words can be
      those of a Keeper that proposed the fact later, so a version with other
      words goes to a reader of every Keeper the fact came from. *)
   let* readable =
-    World_store.read_fact_with_edges ~include_inactive:true
+    World_memory_snapshot.read_fact_with_edges ~include_inactive:true
       ~reads_fact:(World_memory_types.fact_readable ~reads_keeper:can_read_source)
       ~base_path ~fact_id:fact.fact_id ()
     |> Result.map_error (fun _ -> Unavailable)
   in
-  let shown (event : World_store.fact_history_event) =
+  let shown (event : World_history.event) =
     Option.is_some readable || String.equal event.claim fact.claim
   in
   let* status, events =
@@ -558,9 +558,9 @@ let read_world_history ~config ~turn_ref ~index ~can_read_source (fact : World_s
 ;;
 
 let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_source
-      (fact : World_store.captured_fact_version) ~event_seq =
+      (fact : World_history.captured) ~event_seq =
   let* source =
-    World_store.read_promotion_source_for_reply ~base_path:config.base_path fact
+    World_history.read_promotion_source ~base_path:config.base_path fact
       ~event_seq ~can_read_source
     |> Result.map_error (fun _ -> Unavailable) in
   match source with

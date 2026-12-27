@@ -132,7 +132,7 @@ let provenance_to_json = function
       ]
 ;;
 
-let decode_strings = function
+let string_list_of_json = function
   | `List items ->
     let rec loop acc = function
       | [] -> Ok (List.rev acc)
@@ -146,7 +146,7 @@ let decode_strings = function
 let proposal_of_fields fields =
   match List.assoc_opt "keeper_id" fields, List.assoc_opt "source_fact_ids" fields with
   | Some (`String keeper_id), Some ids_json ->
-    Result.map (fun source_fact_ids -> { keeper_id; source_fact_ids }) (decode_strings ids_json)
+    Result.map (fun source_fact_ids -> { keeper_id; source_fact_ids }) (string_list_of_json ids_json)
   | _ -> Error "invalid proposal"
 ;;
 
@@ -290,6 +290,16 @@ let private_scope_owner = function
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
+(* 0 is the lifecycle a fact is most trusted in. *)
+let lifecycle_rank = function
+  | Canonical -> 0
+  | Consolidated -> 1
+  | Working -> 2
+  | Superseded -> 3
+  | Molted -> 4
+;;
+
+let stronger_lifecycle a b = if lifecycle_rank b < lifecycle_rank a then b else a
 let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
 
 let fact_readable ~reads_keeper (fact : world_fact) =
@@ -471,7 +481,13 @@ let strip_query_and_fragment raw =
   raw |> cut '?' |> cut '#'
 ;;
 
-let index_entry_readable ~reads_keeper ~readable_fact_id (entry : index_entry) =
+let index_entry_readable ~reads_keeper ~(facts : world_fact list) =
+  let fact_ids =
+    List.fold_left
+      (fun ids (fact : world_fact) -> Set_util.StringSet.add fact.fact_id ids)
+      Set_util.StringSet.empty facts
+  in
+  fun (entry : index_entry) ->
   let uri = String.trim entry.uri in
   let lower = String.lowercase_ascii uri in
   let keeper_prefix = "masc://keepers/" in
@@ -492,7 +508,7 @@ let index_entry_readable ~reads_keeper ~readable_fact_id (entry : index_entry) =
       | None -> false
     else if String.starts_with ~prefix:fact_prefix lower then
       match first_segment fact_prefix with
-      | Some fact_id -> readable_fact_id fact_id
+      | Some fact_id -> Set_util.StringSet.mem fact_id fact_ids
       | None -> false
     else true
   in

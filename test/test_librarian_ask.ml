@@ -633,7 +633,7 @@ let test_an_ask_makes_its_question_on_the_pool () =
     [ "Librarian_ask.read_memory"
     ; "Librarian_ask.compose"
     ; "Librarian_ask.compose_room"
-    ; "World_memory_store.read_index_snapshot"
+    ; "World_memory_librarian_index.read"
     ; "decode_chunk"
     ]
   in

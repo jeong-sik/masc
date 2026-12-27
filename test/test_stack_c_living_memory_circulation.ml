@@ -23,14 +23,35 @@ module Turn_store = Masc.Keeper_turn_log_store
 module Turn_log = Masc.Keeper_turn_log
 module WM = Masc.World_memory
 module WM_types = Masc.World_memory_types
-module WM_store = Masc.World_memory_store
 module WM_curator = Masc.World_memory_curator
 module Resource = Masc.Mcp_server_eio_resource
 module Mcp_eio = Masc.Mcp_server_eio
 
 (* For the parts that test the store and not who reads it. *)
 let reads_keeper (_ : string) = true
-let reads_fact (_ : WM_types.world_fact) = true
+
+let world result =
+  match result with
+  | Ok value -> value
+  | Error error -> fail (Masc.World_memory_db.error_to_string error)
+;;
+
+let active_facts ~base_path =
+  (world (Masc.World_memory_snapshot.read ~base_path ())).Masc.World_memory_snapshot.facts
+;;
+
+let find_fact ~base_path ~fact_id =
+  Masc.World_memory_snapshot.read_fact_with_edges ~include_inactive:true
+    ~reads_fact:(Fun.const true) ~base_path ~fact_id ()
+  |> world
+  |> Option.map fst
+;;
+
+let get_fact ~base_path ~fact_id =
+  match find_fact ~base_path ~fact_id with
+  | Some fact -> fact
+  | None -> failf "no world fact %s" fact_id
+;;
 
 let with_temp_dir f =
   let base =
@@ -212,7 +233,7 @@ let test_full_living_memory_circulation () =
   in
   let turns =
     [ make_turn ~idx:1
-        ~user_text:"Verify lock-free SQLite WAL behavior in lib/world_memory/world_memory_store.ml"
+        ~user_text:"Verify lock-free SQLite WAL behavior in lib/world_memory/world_memory_db.ml"
         ~tool_output:big_tool_body
         ~assistant_text:"Decision: Use SQLite WAL off-domain on Domain_pool for zero reader blocking."
     ; make_turn ~idx:2
@@ -405,20 +426,13 @@ let test_full_living_memory_circulation () =
   check int "unchanged Sync_index emits zero spurious notifications"
     notifications_after_prune (Atomic.get mcp_notifications);
 
-  let world_facts =
-    match WM_store.list_facts ~include_inactive:false ~base_path:root () with
-    | Ok fs -> fs
-    | Error err -> fail (WM_store.error_to_string err)
-  in
-  let world_edges =
-    match WM_store.list_edges ~base_path:root () with
-    | Ok es -> es
-    | Error err -> fail (WM_store.error_to_string err)
-  in
-  let world_index =
-    match WM_store.list_index ~base_path:root () with
-    | Ok idx -> idx
-    | Error err -> fail (WM_store.error_to_string err)
+  let { Masc.World_memory_snapshot.facts = world_facts
+      ; edges = world_edges
+      ; entries = world_index
+      ; digest = _
+      }
+    =
+    world (Masc.World_memory_snapshot.read ~base_path:root ())
   in
   (* Two Keepers' promotions that share the sqlite_wal facet stay two facts:
      a facet tag never joins facts (RFC world-promotion-joins-the-ledger-claim
@@ -475,12 +489,8 @@ let test_full_living_memory_circulation () =
   in
   (match WM_curator.process_promotions_sync ~base_path:root ~now:205.0 ~keeper_id:"keeper-gamma" [ gamma_promo ] with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  let world_facts_after_3 =
-    match WM_store.list_facts ~include_inactive:false ~base_path:root () with
-    | Ok fs -> fs
-    | Error err -> fail (WM_store.error_to_string err)
-  in
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
+  let world_facts_after_3 = active_facts ~base_path:root in
   check int "3 Keepers on 1 shared facet make 3 separate facts" 3 (List.length world_facts_after_3);
   (* Idempotent re-promotion check: re-promoting an identical batch from the same
      keeper skips UPDATE/FTS/revision++ and leaves digest_changed = false! *)
@@ -490,59 +500,51 @@ let test_full_living_memory_circulation () =
               | Ok s -> s
               | Error e -> fail e)
       ~claim:gamma_promo.claim in
-  let gamma_rev_before =
-    match WM_store.get_fact ~base_path:root ~fact_id:gamma_id with
-    | Ok (Some f) -> f.revision
-    | _ -> fail "gamma fact missing before idempotent re-promotion"
-  in
+  let gamma_rev_before = (get_fact ~base_path:root ~fact_id:gamma_id).revision in
   (match WM_curator.process_promotions_sync ~base_path:root ~now:205.5 ~keeper_id:"keeper-gamma" [ gamma_promo ] with
    | Ok report ->
      check bool "idempotent re-promotion produces digest_changed = false" false report.digest_changed;
-     let gamma_rev_after =
-       match WM_store.get_fact ~base_path:root ~fact_id:gamma_id with
-       | Ok (Some f) -> f.revision
-       | _ -> fail "gamma fact missing after idempotent re-promotion"
-     in
+     let gamma_rev_after = (get_fact ~base_path:root ~fact_id:gamma_id).revision in
      check int "idempotent re-promotion does not bump fact revision" gamma_rev_before gamma_rev_after
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (* Atomic lock-free BEGIN DEFERRED read_snapshot consistency check *)
-  (match WM_store.read_snapshot ~include_inactive:false ~base_path:root () with
+  (match Masc.World_memory_snapshot.read ~base_path:root () with
    | Ok snap ->
      (match snap.digest with
       | Some d ->
         check int "read_snapshot facts count matches digest.fact_count atomically"
           d.fact_count (List.length snap.facts)
       | None -> fail "read_snapshot missing digest")
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
 
   (* Terminal non-resurrection check: superseded fact cannot be mutated or resurrected. *)
   let dead_claim = "Obsolete lock strategy replaced by WAL" in
   let dead_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:dead_claim in
   (match
-     WM_store.upsert_fact ~base_path:root ~now:206.0 ~actor:"keeper-alpha"
+     Masc.World_memory_facts.put ~base_path:root ~now:206.0 ~actor:"keeper-alpha"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact
        ~facets:[ "obsolete_lock" ] ~scope:"workspace"
        ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
        ~lifecycle:Working
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (match
-     WM_store.transition_fact_lifecycle ~base_path:root ~now:207.0 ~actor:"world_curator"
+     Masc.World_memory_facts.transition ~base_path:root ~now:207.0 ~actor:"world_curator"
        ~fact_id:dead_id ~to_lifecycle:Superseded ~reason:"superseded by WAL"
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (match
-     WM_store.upsert_fact ~base_path:root ~now:208.0 ~actor:"keeper-beta"
+     Masc.World_memory_facts.put ~base_path:root ~now:208.0 ~actor:"keeper-beta"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact
        ~facets:[ "obsolete_lock" ] ~scope:"workspace"
        ~provenance:(Proposed_by { keeper_id = "keeper-beta"; source_fact_ids = [] })
        ~lifecycle:Working
    with
-   | Error (WM_store.Invalid_state _) -> ()
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
    | Ok _ -> fail "terminal Superseded fact must refuse direct upsert resurrection"
-   | Error err -> fail ("unexpected error: " ^ WM_store.error_to_string err));
+   | Error err -> fail ("unexpected error: " ^ Masc.World_memory_db.error_to_string err));
   (match
      WM_curator.process_promotions_sync ~base_path:root ~now:209.0 ~keeper_id:"keeper-beta"
        [ { source_fact_ids = [ "dead-repro" ]
@@ -557,7 +559,7 @@ let test_full_living_memory_circulation () =
    | Ok report ->
      check int "re-promoting dead terminal fact short-circuits without upsert" 0
        (List.length report.upserted_facts)
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
 
   (* Split-brain prevention check: even when a legacy ledger.json exists alongside
      world_memory.db, Workspace_memory_ledger.observe prefers world_memory.db! *)
@@ -568,24 +570,24 @@ let test_full_living_memory_circulation () =
    | Masc.Workspace_memory_ledger.Available obs ->
      check int "observe reads the three active facts of world_memory.db, not the stale ledger.json" 3
        obs.claim_count;
-     (match WM_store.read_snapshot ~include_inactive:false ~base_path:root () with
+     (match Masc.World_memory_snapshot.read ~base_path:root () with
       | Ok { digest = Some digest; _ } ->
         check string "the version names the committed World digest"
           digest.digest_sha256 obs.ledger_sha256;
         check (option string) "the briefing is the World digest"
           (Some digest.rendered) obs.briefing
       | Ok { digest = None; _ } -> fail "the committed World digest is missing"
-      | Error err -> fail (WM_store.error_to_string err))
+      | Error err -> fail (Masc.World_memory_db.error_to_string err))
    | Masc.Workspace_memory_ledger.Missing | Masc.Workspace_memory_ledger.Unavailable _ ->
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
 
   (* Mixed + short (<3 char) FTS5 token search check ("C3" and "C3 WAL"). *)
-  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3" ~limit:5 with
+  (match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"C3" ~limit:5 with
    | Ok hits -> check bool "short (<3 char) FTS5 query matches C3 fact" true (List.length hits >= 1)
-   | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3 WAL" ~limit:5 with
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
+  (match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"C3 WAL" ~limit:5 with
    | Ok hits -> check bool "mixed short+trigram FTS5 query matches" true (List.length hits >= 1)
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
 
   let world_facts = world_facts_after_3 in
 
@@ -594,13 +596,13 @@ let test_full_living_memory_circulation () =
   Eio.Fiber.all
     [ (fun () ->
         for _ = 1 to 10 do
-          match WM_store.list_facts ~base_path:root () with
-          | Ok (_ :: _) -> Atomic.incr concurrent_ok
-          | _ -> fail "concurrent list_facts failed"
+          match active_facts ~base_path:root with
+          | _ :: _ -> Atomic.incr concurrent_ok
+          | [] -> fail "a concurrent read found no fact"
         done)
     ; (fun () ->
         for _ = 1 to 10 do
-          match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"SQLite WAL" ~limit:5 with
+          match Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"SQLite WAL" ~limit:5 with
           | Ok (_ :: _) -> Atomic.incr concurrent_ok
           | _ -> fail "concurrent search_fts failed"
         done)
@@ -614,7 +616,7 @@ let test_full_living_memory_circulation () =
         done)
     ; (fun () ->
         match
-          WM_store.upsert_fact ~base_path:root ~now:210.0 ~actor:"keeper-gamma"
+          Masc.World_memory_facts.put ~base_path:root ~now:210.0 ~actor:"keeper-gamma"
             ~fact_id:(WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:"Concurrent write during active MVCC reads")
             ~claim:"Concurrent write during active MVCC reads"
             ~category:Types.Fact
@@ -624,7 +626,7 @@ let test_full_living_memory_circulation () =
             ~lifecycle:Working
         with
         | Ok _ -> Atomic.incr concurrent_ok
-        | Error err -> fail (WM_store.error_to_string err))
+        | Error err -> fail (Masc.World_memory_db.error_to_string err))
     ];
   check int "all 31 concurrent MVCC reads + write succeeded with zero blocking" 31 (Atomic.get concurrent_ok);
 
@@ -683,12 +685,12 @@ let test_full_living_memory_circulation () =
      check bool "a Working fact is NOT injected into sibling index snapshot" false
        (String_util.contains_substring s alpha_world_fact.claim));
   (match
-     WM_store.transition_fact_lifecycle ~base_path:root ~now:211.0 ~actor:"world_curator"
+     Masc.World_memory_facts.transition ~base_path:root ~now:211.0 ~actor:"world_curator"
        ~fact_id:alpha_world_fact.fact_id ~to_lifecycle:Canonical
        ~reason:"curator verified the fact"
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let world_snapshot_for_librarian =
     match WM.read_index_snapshot_for_librarian ~reads_keeper:(Fun.const true) ~base_path:root with
     | Some s -> s
@@ -820,7 +822,7 @@ let test_stack_c_tool_blob_scope_classification () =
   in
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
-  check bool "C3 world_memory.db is present" true (WM_store.presence ~base_path:root = Present);
+  check bool "C3 world_memory.db is present" true (Masc.World_memory_db.presence ~base_path:root = Present);
   check bool "C1 compaction.db exists" true
     (Sys.file_exists (Compaction.db_path ~keepers_dir ~keeper_id:"keeper-scope"));
   check bool "C2 memory-archive.jsonl exists" true
@@ -877,20 +879,16 @@ let test_world_memory_red_team_security_hardening () =
     (Result.is_error (WM_types.validate_claim "hello\000world"));
 
   (* 3. P1-8: 0-byte and uninitialized SQLite files never brick read-only MVCC paths. *)
-  let db_file = WM_store.db_path ~base_path:root in
+  let db_file = Masc.World_memory_db.db_path ~base_path:root in
   Fs_compat.mkdir_p (Filename.dirname db_file);
   Out_channel.with_open_bin db_file (fun _ -> ());
-  check bool "an unwritten world database is absent" true (WM_store.presence ~base_path:root = Absent);
-  check bool "0-byte list_facts returns Ok []" true
-    (WM_store.list_facts ~base_path:root () = Ok []);
+  check bool "an unwritten world database is absent" true (Masc.World_memory_db.presence ~base_path:root = Absent);
   check bool "0-byte search_fts returns Ok []" true
-    (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"anything" ~limit:10 = Ok []);
-  check bool "0-byte read_snapshot has no digest" true
-    (match WM_store.read_snapshot ~base_path:root () with
-     | Ok { digest; _ } -> Option.is_none digest
-     | Error _ -> false);
+    (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:"anything" ~limit:10 = Ok []);
+  check bool "a 0-byte database reads as an empty memory" true
+    (Masc.World_memory_snapshot.read ~base_path:root () = Ok Masc.World_memory_snapshot.empty);
   check bool "0-byte read_change_log returns Ok ([], 0)" true
-    (WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
+    (Masc.World_memory_changes.read_log ~reads_keeper ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
   Unix.unlink db_file;
 
   (* 4. P0-3: max promotion batch size cap & secret redaction on promoted claims. *)
@@ -905,11 +903,11 @@ let test_world_memory_red_team_security_hardening () =
       })
   in
   (match
-     WM_store.apply_promotion_batch ~base_path:root ~now:10.0 ~keeper_id:"keeper-a"
+     Masc.World_memory_promotion.apply ~base_path:root ~now:10.0 ~keeper_id:"keeper-a"
        ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) oversized_batch
    with
-   | Error (WM_store.Invalid_state _) -> ()
-   | Ok _ | Error (WM_store.Db_unavailable _) ->
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Ok _ | Error (Masc.World_memory_db.Db_unavailable _) ->
      fail "expected Invalid_state on oversized promotion batch");
 
   let secret_token = "ghp" ^ "_" ^ "1234567890abcdefghijklmnopqrstuvwxyz" in
@@ -926,7 +924,7 @@ let test_world_memory_red_team_security_hardening () =
     match WM_curator.process_promotions_sync ~base_path:root ~now:11.0 ~keeper_id:"keeper-a" [ secret_promo ] with
     | Ok { upserted_facts = [ f ]; _ } -> f
     | Ok _ -> fail "expected 1 upserted redacted fact"
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   check bool "promoted world fact redacts secret token" false
     (String_util.contains_substring redacted_fact.claim secret_token);
@@ -961,7 +959,7 @@ let test_world_memory_red_team_security_hardening () =
     match WM_curator.process_promotions_sync ~base_path:root ~now:13.0 ~keeper_id:"keeper-b" [ promo_k2 ] with
     | Ok { upserted_facts = [ f ]; _ } -> f
     | Ok _ -> fail "expected 1 corroborated fact"
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   check string "exact 2-keeper corroboration promotes to Canonical" "canonical"
     (WM_types.lifecycle_to_string corroborated.lifecycle);
@@ -971,15 +969,15 @@ let test_world_memory_red_team_security_hardening () =
     (Types.category_to_string corroborated.category);
 
   (match
-     WM_store.upsert_fact ~base_path:root ~now:14.0 ~actor:"rogue"
+     Masc.World_memory_facts.put ~base_path:root ~now:14.0 ~actor:"rogue"
        ~fact_id:corroborated.fact_id ~claim:shared_claim ~category:Types.Constraint
        ~facets:[ "db" ] ~scope:"prod"
        ~provenance:(Proposed_by { keeper_id = "rogue"; source_fact_ids = [] })
        ~lifecycle:Working
    with
-   | Error (WM_store.Invalid_state _) -> ()
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
    | Ok _ -> fail "upsert_fact must reject Canonical -> Working regression"
-   | Error err -> fail ("unexpected error: " ^ WM_store.error_to_string err));
+   | Error err -> fail ("unexpected error: " ^ Masc.World_memory_db.error_to_string err));
 
   (* 6. P0-3: unrelated single-keeper claims that share a facet stay separate
      Working facts (never auto-Canonical), and read_index_snapshot injects only
@@ -1020,10 +1018,10 @@ let test_world_memory_red_team_security_hardening () =
     [ "keeper-b" ] (WM_types.keepers_of_provenance unrelated_b_fact.provenance);
   check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
   let snap_text =
-    match WM_store.read_index_snapshot ~reads_keeper ~reads_fact ~base_path:root with
+    match Masc.World_memory_librarian_index.read ~reads_keeper ~base_path:root with
     | Ok (Some s) -> s
     | Ok None -> fail "expected Canonical corroborated fact in index snapshot"
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   check bool "index snapshot includes Canonical corroborated fact" true
     (String_util.contains_substring snap_text shared_claim);
@@ -1047,8 +1045,8 @@ let test_world_memory_red_team_security_hardening () =
              }
            ]
        with
-       | Error (WM_store.Invalid_state _) -> ()
-       | Ok _ | Error (WM_store.Db_unavailable _) ->
+       | Error (Masc.World_memory_db.Invalid_state _) -> ()
+       | Ok _ | Error (Masc.World_memory_db.Db_unavailable _) ->
          fail ("keeper-b must be blocked from promoting into " ^ bad_scope))
     [ "keeper:keeper-a"; "Keeper:keeper-a"; "PRIVATE:keeper-a"; "keeper:" ];
   let self_priv_report =
@@ -1070,7 +1068,7 @@ let test_world_memory_red_team_security_hardening () =
   (* 6d. Round-1 P1-4: keeper_workspace_memory_read scrubs local source_fact_ids on both
      view=index and id=<fact_id> and withholds incident edges pointing to private scopes. *)
   ignore
-    (WM_store.add_edge ~base_path:root ~now:16.9 ~actor:"world_curator"
+    (Masc.World_memory_facts.add_edge ~base_path:root ~now:16.9 ~actor:"world_curator"
        ~from_fact_id:corroborated.fact_id ~to_fact_id:self_priv_fact.fact_id
        ~kind:Refines ~reason:"leaked private link reason"
      |> Result.get_ok);
@@ -1143,7 +1141,7 @@ let test_world_memory_red_team_security_hardening () =
   in
   check bool "1000-byte repeated short-token FTS5 query succeeds cleanly" true
     (Result.is_ok
-       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:repeated_short ~limit:10_000));
+       (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:repeated_short ~limit:10_000));
   let nested_ops =
     String.concat " OR "
       (List.init 80 (fun i -> Printf.sprintf "(title:\"tok%d\" NEAR/0 NOT *^)" i))
@@ -1151,19 +1149,19 @@ let test_world_memory_red_team_security_hardening () =
   in
   check bool "adversarial nested FTS5 operator query succeeds cleanly" true
     (Result.is_ok
-       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:nested_ops ~limit:10_000));
+       (Masc.World_memory_search.find ~reads_keeper ~base_path:root ~query:nested_ops ~limit:10_000));
 
   (* 8. P1-9: bounded change_log summary, idempotent edges, and no-op sync_index_batch. *)
   let replace_redacted ~now =
     ignore
-      (WM_store.add_edge ~base_path:root ~now ~actor:"world_curator"
+      (Masc.World_memory_facts.add_edge ~base_path:root ~now ~actor:"world_curator"
          ~from_fact_id:corroborated.fact_id ~to_fact_id:redacted_fact.fact_id
          ~kind:Supersedes ~reason:"replaced"
        |> Result.get_ok)
   in
   replace_redacted ~now:19.0;
   let read_log () =
-    WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
+    Masc.World_memory_changes.read_log ~reads_keeper ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in
   let events_before, last_seq_before = read_log () in
   List.iter
@@ -1175,9 +1173,9 @@ let test_world_memory_red_team_security_hardening () =
   let _events_after_edge, last_seq_after_edge = read_log () in
   check int "idempotent add_edge does not bump next_seq or append duplicate change_log"
     last_seq_before last_seq_after_edge;
-  ignore (WM_store.sync_index_batch ~base_path:root ~now:22.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
+  ignore (Masc.World_memory_index.sync ~base_path:root ~now:22.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
   let _, seq_after_sync_1 = read_log () in
-  ignore (WM_store.sync_index_batch ~base_path:root ~now:23.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
+  ignore (Masc.World_memory_index.sync ~base_path:root ~now:23.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
   let _, seq_after_sync_2 = read_log () in
   check int "no-op sync_index_batch does not advance next_seq"
     seq_after_sync_1 seq_after_sync_2
@@ -1214,14 +1212,14 @@ let test_world_digest_lists_recent_facts_first () =
     in
     match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id:"keeper-alpha" [ promo ] with
     | Ok _ -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   promote ~now:100.0 ~facet:"digest_order_a" earlier;
   promote ~now:200.0 ~facet:"digest_order_b" later;
   let snapshot =
-    match WM_store.read_snapshot ~base_path:root () with
+    match Masc.World_memory_snapshot.read ~base_path:root () with
     | Ok snapshot -> snapshot
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   let rendered = function
     | Some (digest : WM_types.world_digest) -> digest.rendered
@@ -1238,7 +1236,7 @@ let test_world_digest_lists_recent_facts_first () =
   check bool "the later promotion is listed before the earlier one" true
     (lists_the_later_first (rendered snapshot.digest));
   let for_the_reader =
-    rendered (WM_store.digest_for_reader ~reads_fact:(Fun.const true) snapshot)
+    rendered (Masc.World_memory_digest.for_reader ~reads_keeper snapshot)
   in
   check bool "a reader's own list keeps that order" true (lists_the_later_first for_the_reader);
   let read =
@@ -1290,14 +1288,9 @@ let test_world_promotions_join_their_ledger_claim () =
     in
     match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id [ promo ] with
     | Ok _ -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
-  let get fact_id =
-    match WM_store.get_fact ~base_path:root ~fact_id with
-    | Ok (Some fact) -> fact
-    | Ok None -> failf "no world fact %s" fact_id
-    | Error err -> fail (WM_store.error_to_string err)
-  in
+  let get fact_id = get_fact ~base_path:root ~fact_id in
   let keepers (f : WM_types.world_fact) = WM_types.keepers_of_provenance f.provenance in
   (* gamma promotes before the ledger classified its source: a text fact.
      zeta holds alpha's exact text, and the ledger never classifies it. *)
@@ -1340,10 +1333,10 @@ let test_world_promotions_join_their_ledger_claim () =
     [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
   (* delta's source is never classified, but its text is the claim's text. *)
   promote ~now:350.0 delta;
-  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim) with
-   | Ok None -> ()
-   | Ok (Some _) -> fail "an unclassified promotion of the claim's text made a second fact"
-   | Error err -> fail (WM_store.error_to_string err));
+  check bool "an unclassified promotion of the claim's text makes no second fact" true
+    (Option.is_none
+       (find_fact ~base_path:root
+          ~fact_id:(WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim)));
   check bool "an unclassified promotion of the claim's text joins the claim's fact" true
     (List.mem "keeper-delta" (keepers (get nightly)));
   promote ~now:400.0 solo;
@@ -1388,19 +1381,14 @@ let test_world_facts_fold_when_the_ledger_classifies () =
     in
     match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id:(keeper_of p) [ promo ] with
     | Ok _ -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   let fold ~now =
     match WM_curator.fold_shared_claims_sync ~base_path:root ~now with
     | Ok report -> report
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
-  let get fact_id =
-    match WM_store.get_fact ~base_path:root ~fact_id with
-    | Ok (Some fact) -> fact
-    | Ok None -> failf "no world fact %s" fact_id
-    | Error err -> fail (WM_store.error_to_string err)
-  in
+  let get fact_id = get_fact ~base_path:root ~fact_id in
   let save ledger = match Ledger.save ~base_path:root ledger with Ok () -> () | Error detail -> fail detail in
   let apply ledger ~selected assignments =
     match Ledger.apply ledger ~selected assignments with
@@ -1515,7 +1503,7 @@ let test_world_reader_selection () =
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let config = Masc.Mcp_server.workspace_config state in
   ignore (Masc.Workspace.init config ~agent_name:(Some "reader"));
-  let db = WM_store.db_path ~base_path in
+  let db = Masc.World_memory_db.db_path ~base_path in
   (match Ledger.save ~base_path Ledger.empty with
    | Error detail -> fail detail
    | Ok () -> ());
@@ -1557,11 +1545,11 @@ let test_world_reader_selection () =
     let claim = Printf.sprintf "Orchid record %d" i in
     let scope = WM_types.Shared "workspace" in
     let fact_id = WM_types.fact_id_of_claim ~scope ~claim in
-    let fact = WM_store.upsert_fact ~base_path ~now:(Float.of_int i) ~actor:"curator"
+    let fact = Masc.World_memory_facts.put ~base_path ~now:(Float.of_int i) ~actor:"curator"
       ~fact_id ~claim ~category:Types.Fact ~facets:[] ~scope:"workspace"
       ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
       ~lifecycle:Working in
-    match fact with Ok _ -> () | Error e -> fail (WM_store.error_to_string e)
+    match fact with Ok _ -> () | Error e -> fail (Masc.World_memory_db.error_to_string e)
   done;
   let original = (Unix.stat db).st_perm in
   Fun.protect ~finally:(fun () -> Unix.chmod db original) (fun () ->
@@ -1595,19 +1583,19 @@ let test_a_turn_reads_what_its_keeper_may_read () =
   let remember ~keeper_id claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     match
-      WM_store.upsert_fact ~base_path ~now:1.0 ~actor:"curator" ~fact_id ~claim
+      Masc.World_memory_facts.put ~base_path ~now:1.0 ~actor:"curator" ~fact_id ~claim
         ~category:Types.Fact ~facets:[] ~scope:"workspace"
         ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
         ~lifecycle:Canonical
     with
     | Ok (_ : WM_types.world_fact) -> fact_id
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   let fleets = "Basalt ledgers sleep under the pier." in
   let fleets_id = remember ~keeper_id:"fleet-scribe" fleets in
-  (match WM_store.commit_digest ~base_path ~now:2.0 ~actor:"curator" () with
+  (match Masc.World_memory_digest.commit ~base_path ~now:2.0 ~actor:"curator" () with
    | Ok (_ : WM_types.world_digest * bool) -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let tells ~keeper_name args sentence =
     let answer =
       Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
@@ -1691,11 +1679,11 @@ let test_a_turn_reads_what_its_keeper_may_read () =
   in
   let contradict from_fact_id to_fact_id =
     match
-      WM_store.add_edge ~base_path ~now:2.5 ~actor:"curator" ~from_fact_id ~to_fact_id
+      Masc.World_memory_facts.add_edge ~base_path ~now:2.5 ~actor:"curator" ~from_fact_id ~to_fact_id
         ~kind:Contradicts ~reason:"both cannot hold"
     with
     | Ok (_ : WM_types.world_edge) -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   let fleets_other_id = remember ~keeper_id:"fleet-scribe" "Basalt ledgers stand in the loft." in
   contradict fleets_id own_id;
@@ -1722,7 +1710,7 @@ let test_a_turn_reads_what_its_keeper_may_read () =
         (List.init size (fun n -> better_match ((batch * size) + n)))
     with
     | Ok (_ : WM_curator.batch_report) -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   done;
   List.iter
     (fun query ->
@@ -1750,26 +1738,32 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
   let remember ~now ~keeper_id claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     match
-      WM_store.upsert_fact ~base_path ~now ~actor:"curator" ~fact_id ~claim
+      Masc.World_memory_facts.put ~base_path ~now ~actor:"curator" ~fact_id ~claim
         ~category:Types.Fact ~facets:[] ~scope:"workspace"
         ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
         ~lifecycle:Canonical
     with
     | Ok (_ : WM_types.world_fact) -> fact_id
-    | Error err -> fail (WM_store.error_to_string err)
+    | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
   let own = "Gantry seven opens at dawn." in
   let own_id = remember ~now:1.0 ~keeper_id:"personal" own in
   (match
-     WM_store.upsert_index_entry ~base_path ~now:2.0 ~actor:"curator"
-       ~entry_id:"wiki:dock" ~kind:WM_types.Wiki_page ~title:"Dock Schedule"
-       ~uri:"masc://wiki/dock" ~summary:"Public dock guide" ~facets:[ "wiki" ] ~sha256:None
+     Masc.World_memory_index.put ~base_path ~now:2.0 ~actor:"curator"
+       { entry_id = "wiki:dock"
+       ; kind = WM_types.Wiki_page
+       ; title = "Dock Schedule"
+       ; uri = "masc://wiki/dock"
+       ; summary = "Public dock guide"
+       ; facets = [ "wiki" ]
+       ; sha256 = None
+       }
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.commit_digest ~base_path ~now:3.0 ~actor:"curator" () with
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
+  (match Masc.World_memory_digest.commit ~base_path ~now:3.0 ~actor:"curator" () with
    | Ok (_ : WM_types.world_digest * bool) -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let read_raw ~keeper_name args =
     let answer =
       Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
@@ -1796,30 +1790,40 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
   let hidden_claim = "Basalt ledgers sleep under the pier." in
   let hidden_id = remember ~now:4.0 ~keeper_id:"fleet-scribe" hidden_claim in
   (match
-     WM_store.add_edge ~base_path ~now:5.0 ~actor:"curator"
+     Masc.World_memory_facts.add_edge ~base_path ~now:5.0 ~actor:"curator"
        ~from_fact_id:hidden_id ~to_fact_id:own_id ~kind:Contradicts ~reason:"hidden conflict"
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (match
-     WM_store.upsert_index_entry ~base_path ~now:6.0 ~actor:"curator"
-       ~entry_id:"resource:fleet-memory" ~kind:WM_types.Mcp_resource
-       ~title:"Fleet Scribe Memory" ~uri:"masc://keepers/fleet-scribe/memory"
-       ~summary:"Operator keeper memory" ~facets:[ "keeper:fleet-scribe" ] ~sha256:None
+     Masc.World_memory_index.put ~base_path ~now:6.0 ~actor:"curator"
+       { entry_id = "resource:fleet-memory"
+       ; kind = WM_types.Mcp_resource
+       ; title = "Fleet Scribe Memory"
+       ; uri = "masc://keepers/fleet-scribe/memory"
+       ; summary = "Operator keeper memory"
+       ; facets = [ "keeper:fleet-scribe" ]
+       ; sha256 = None
+       }
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   (match
-     WM_store.upsert_index_entry ~base_path ~now:7.0 ~actor:"curator"
-       ~entry_id:"resource:hidden-fact" ~kind:WM_types.Mcp_resource
-       ~title:"Hidden Fleet Fact" ~uri:("masc://world-memory/facts/" ^ hidden_id)
-       ~summary:"Link to hidden fleet fact" ~facets:[] ~sha256:None
+     Masc.World_memory_index.put ~base_path ~now:7.0 ~actor:"curator"
+       { entry_id = "resource:hidden-fact"
+       ; kind = WM_types.Mcp_resource
+       ; title = "Hidden Fleet Fact"
+       ; uri = ("masc://world-memory/facts/" ^ hidden_id)
+       ; summary = "Link to hidden fleet fact"
+       ; facets = []
+       ; sha256 = None
+       }
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.commit_digest ~base_path ~now:8.0 ~actor:"curator" () with
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
+  (match Masc.World_memory_digest.commit ~base_path ~now:8.0 ~actor:"curator" () with
    | Ok (_ : WM_types.world_digest * bool) -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let inv_after_add, idx_after_add, brief_after_add, lib_after_add = capture_personal () in
   let fleet_inv = read_raw ~keeper_name:"fleet-reader" [] in
   check int "fleet-reader sees all 3 readable index entries" 3 (index_count_of fleet_inv);
@@ -1830,14 +1834,14 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
     lib_before lib_after_add;
   (* Retract the unreadable fleet fact and commit another digest. *)
   (match
-     WM_store.transition_fact_lifecycle ~base_path ~now:9.0 ~actor:"curator"
+     Masc.World_memory_facts.transition ~base_path ~now:9.0 ~actor:"curator"
        ~fact_id:hidden_id ~to_lifecycle:Molted ~reason:"fleet retired"
    with
    | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.commit_digest ~base_path ~now:10.0 ~actor:"curator" () with
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
+  (match Masc.World_memory_digest.commit ~base_path ~now:10.0 ~actor:"curator" () with
    | Ok (_ : WM_types.world_digest * bool) -> ()
-   | Error err -> fail (WM_store.error_to_string err));
+   | Error err -> fail (Masc.World_memory_db.error_to_string err));
   let inv_after_retract, idx_after_retract, brief_after_retract, lib_after_retract =
     capture_personal ()
   in

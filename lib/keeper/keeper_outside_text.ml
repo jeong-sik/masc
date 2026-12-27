@@ -244,15 +244,20 @@ let asking_writers turn ~facts ids =
 ;;
 
 (* The hash of a stored file tells whoever answers nothing of the document the
-   call puts where people open it. *)
-let shown_input turn ~tool_name ~input =
+   call puts where people open it, or hands to an Add-on. *)
+let shown_input ~base_path ~keeper_name ~identity_tool_index ~tool_name ~input =
   let module D = Keeper_tool_descriptor_resolution in
   match D.validated_descriptor_and_input_for_tool_call ~tool_name ~input with
   | Some (Ok (descriptor, args))
     when Keeper_tool_descriptor.(descriptor.runtime_handler = Tool_artifact_publish) ->
-    Keeper_artifact_publish.shown ~base_path:turn.config.base_path ~keeper_name:turn.meta.name args
+    Keeper_artifact_publish.shown ~base_path ~keeper_name args
     |> Result.map_error (fun ((_ : Tool_result.tool_failure_class), reason) -> reason)
-  | Some (Ok _ | Error _) | None -> Ok input
+  | Some (Ok _ | Error _) -> Ok input
+  | None ->
+    (match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
+     | Some (Keeper_identity_tool_index.Addon_export export) ->
+       Lane_addon_stored_file.shown ~base_path ~keeper_name ~schema:export.tool.input_schema input
+     | Some (Service_tool _) | None -> Ok input)
 ;;
 
 type decision = Run | Reject of string | Ask of review
@@ -344,7 +349,10 @@ let rec check ?before_review ?(approval_requested = false) turn
                      needs approval is unknown. The tool did not run."
                 | true, [] when not bind_slack -> Run
                 | true, [] | false, _ ->
-                  (match shown_input turn ~tool_name ~input with
+                  (match
+                     shown_input ~base_path:turn.config.base_path ~keeper_name:turn.meta.name
+                       ~identity_tool_index ~tool_name ~input
+                   with
                    | Error reason -> Reject reason
                    | Ok shown ->
                      Ask { turn; tool_name; input; shown; resolve; target; writers; facts

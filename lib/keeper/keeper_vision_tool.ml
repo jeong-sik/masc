@@ -300,7 +300,7 @@ let log_vision_row ?tool_use_id ?trace_id ~input ~wire_outcome ~duration_ms () =
     ~tool_name:"vision_candidate"
     ~input
     ~output_text:""
-    ~record_kind:Keeper_tool_call_log.Lifecycle_event
+    ~record_kind:Keeper_tool_call_row.Lifecycle_event
     ~wire_outcome
     ~duration_ms
     ?tool_use_id

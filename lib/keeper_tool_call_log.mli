@@ -1,15 +1,10 @@
 (** Keeper_tool_call_log — Full I/O logging for keeper tool calls.
 
     Persists complete tool call records to [.masc/tool_calls/YYYY-MM/DD.jsonl].
-    Used by dashboard tool-call inspector for debugging.
+    Used by dashboard tool-call inspector for debugging. What a row holds, and
+    the reading of its fields, is {!Keeper_tool_call_row}'s.
 
     @since 2.249.0 *)
-
-val max_output_len : int
-(** Bytes of a record's serialized output that reach disk; the rest is cut with
-    a [...(truncated)] suffix. Exposed because payload builders order their
-    fields against it — an unbounded field placed before a diagnostic one takes
-    the diagnostic away with it. *)
 
 type written = { canonical_masc_root : string; keeper_name : string }
 
@@ -144,11 +139,6 @@ val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> 
     references and are cleared by [clear_retained_artifacts] after the row
     commits. *)
 
-val made_attachments_of_row : Yojson.Safe.t -> (Agent_core_sha256.t list, string) result
-(** The attachments a committed row says its call stored, in order. A row
-    without the field made none. A malformed field is an error, never an
-    empty list. *)
-
 val set_mcp_view :
   invocation:Agent_core.Tool_contract.Invocation.t -> Keeper_mcp_view.t option -> unit
 val peek_mcp_view :
@@ -227,21 +217,6 @@ val action_radius_json_for_call :
     from a keeper tool call and its current sandbox context. [endpoint] is
     the registered endpoint the call named, when it named one. *)
 
-val route_evidence_json_of_tool_io :
-  tool_name:string ->
-  input:Yojson.Safe.t ->
-  output_text:string ->
-  execution_evidence:Yojson.Safe.t option ->
-  Yojson.Safe.t option
-(** [route_evidence_json_of_tool_io] extracts first-class route proof from a
-    keeper tool call. Descriptor-backed calls always include descriptor route
-    fields such as [descriptor_id], [public_name], [canonical_name], [executor],
-    [backend], [sandbox], evaluation-only [eval_tags], and policy labels.
-    Runtime route/status fields such as [via], [sandbox_profile],
-    [network_mode], [status], and redacted command/cwd/path are added when
-    present, from the output or, for a completed Execute, from its
-    [execution_evidence]. *)
-
 val execution_evidence_metadata : (string * Yojson.Safe.t) list -> Yojson.Safe.t
 (** Tool-result metadata carrying a completed Execute's audit fields (shell
     receipts, sandbox labels, a captured stream's output completeness). A
@@ -295,29 +270,6 @@ val configured_masc_root : unit -> string option
     the store failed to open. Runtime sidecars use this to keep their durable
     projections under the same root. *)
 
-type record_kind =
-  | Tool_call
-  | Lifecycle_event
-
-val record_kind_of_string : string -> record_kind option
-
-(** What a call's input was, decided by {!log_call} on the raw input. The
-    persisted [input] is redacted, and an oversized object becomes a preview
-    string whose shape cannot be read back, so the row states this itself. *)
-type input_form =
-  | Arguments_input
-  | Artifact_reference_input
-      (** The input carried the reserved [_blob] key of
-          {!Tool_output.normalized_artifact_ref_of_json}, valid or not: the
-          stored form of an earlier call, not arguments. *)
-
-val input_form_field : Yojson.Safe.t -> string * Yojson.Safe.t
-(** The row field {!log_call} writes for a raw input. *)
-
-val recorded_input_form : Yojson.Safe.t -> input_form option
-(** The form a persisted row states. [None] for a row that does not carry a
-    value this build writes. *)
-
 val log_call :
   keeper_name:string ->
   tool_name:string ->
@@ -325,7 +277,7 @@ val log_call :
   output_text:string ->
   duration_ms:float ->
   wire_outcome:Tool_result.tool_call_outcome ->
-  ?record_kind:record_kind ->
+  ?record_kind:Keeper_tool_call_row.record_kind ->
   ?model:string ->
   ?agent_name:string ->
   ?turn_kind:Turn_record.turn_kind ->
@@ -371,76 +323,19 @@ val log_call :
   ?on_committed:(unit -> unit) ->
   unit ->
   unit
-(** [log_call ...] persists a single tool call record with full I/O.
-    [input_fingerprint] / [output_fingerprint] are the I/O identity the loop
-    guard's cross-cycle seed (task-627) reads back off the row; computed from
-    the raw input and output at the call boundary, not from the row's redacted
-    and truncated [input]/[output]. A row without them cannot match a live
-    call and the seed skips it.
-    [record_kind] defaults to [Tool_call]. [Lifecycle_event] is an opening or progress
-    marker, not an invocation outcome, and quality aggregators exclude it. A
-    step inside an invocation, such as a vision candidate arm starting or
-    ending, is one even when it carries the step's own outcome, so a reader
-    branches on [record_kind] before it reads an outcome.
-    [tool_observation] freezes producer-owned attribution, physical turn and
-    progress declaration in this same authoritative row. It forces a synchronous
-    append, independently of any observational sink or bounded queue. Its absence
-    means this producer supplied no immutable attribution; readers cannot infer it.
-    [execution_id] is the canonical join key; ordinary SDK calls share
-    it with their trajectory row. [physical_execution_id] identifies the
-    exact dispatched invocation instead: a fresh result recheck has a new one,
-    while repeated callbacks on the same opaque invocation share one. Absence
-    does not prove a physical call; no identity is inferred from a logical node
-    or provider id. [tool_use_id] is the provider call id for the
-    same execution (when the dispatch lane has one) — the key that the
-    agent_core:tool_called/agent_core:tool_completed event rows also carry. Blank and
-    repeated provider ids remain meaningful when scoped by [turn] and
-    [planned_index], so they are persisted unchanged. [batch_index],
-    [batch_size], and [execution_mode] preserve Agent Core's actual schedule
-    rather than inferring concurrency from timing. [wire_outcome] is the
-    separate AGENT_CORE response projection; it does not replace the MASC
-    execution [disposition]. It is required: a caller that did not observe
-    the projection passes [Tool_result.Unknown] itself, so no call site can
-    leave the field to a default. A completed or deferred execution may therefore
-    have [wire_outcome=error] when result delivery fails afterwards.
-    No parallel [success] boolean is accepted or persisted: readers consume
-    [disposition] for execution truth and [wire_outcome] for response truth.
-    [typed_result] serializes the producer-owned disposition when it is
-    available. Any canonical normalized artifact references in its typed data
-    are also persisted as actual JSON under [artifact_refs], keeping the
-    content-addressed blobs visible to offline maintenance without parsing a
-    JSON-bearing model-output string. Those GC roots deliberately carry an
-    empty preview; model/UI preview projection remains owned by [output].
-    [file_change_evidence] is producer-owned typed data,
-    persisted independently of the truncated opaque [output] preview.
-    [file_target] is the producer-resolved file of a filesystem tool call,
-    persisted as [file_target]; a row without it names no file.
-    [made_attachments] are the attachments the call stored, persisted by id as
-    [made_attachments] and read back with {!made_attachments_of_row}; they
-    force the synchronous append.
-    [execution_evidence] is a completed Execute's audit object from
-    {!execution_evidence_of_metadata}, recorded as [execution_evidence] after
-    the same secret redaction and per-leaf bound as [input]; route evidence
-    reads the redacted object. The model's [output] carries only the unusual
-    parts of it.
-    Explicit [artifact_refs] and [typed_result]'s retained artifacts require a
-    synchronous append even without a callback; an unavailable store or failed
-    append raises rather than losing their receipt in the preview queue.
-    [on_committed], when supplied, also forces the synchronous
-    append boundary and runs only after that append succeeds. It is intended
-    for exact completion notifications whose readers must not race the
-    asynchronous log queue. [turn_kind] names which turn made the call —
-    a submitted operation's turn or the keeper's own autonomous cycle —
-    so a reader can join calls to a submission instead of inferring the
-    boundary from timestamps that a concurrent autonomous turn overlaps.
-    Output is truncated to 4000 bytes. [model] is a compatibility input only;
-    non-empty values are redacted to the neutral runtime lane. [runtime_profile]
-    is persisted separately as the operator-facing runtime selector. Turn-policy fields ([lane], [tool_choice],
-    [thinking_enabled]) capture the effective tool
-    selection context. [result_bytes] is the original output size before
-    any observation-only log preview truncation. [truncated_to] records the
-    retained preview size when one exists; it never describes mutation of the
-    Tool result delivered to the Keeper. Best-effort (failures logged). *)
+(** [log_call ...] appends the row of one call. {!Keeper_tool_call_row.call}
+    says what each argument means, and an argument left out is a field left out
+    of the row. [record_kind] defaults to [Tool_call].
+
+    An ordinary row goes through the queue once {!start_flush_fiber} runs. A
+    full queue drops it, and that and a failed append are logged and counted.
+    The append is synchronous, and its failure is raised, when
+    [on_committed] is given or when the row alone keeps something the call said
+    ({!Keeper_tool_call_row.names_what_must_last}). Without a store such a call
+    raises too.
+
+    [on_committed] runs after the row is in the file. It is for an exact
+    completion notice, whose readers must not race the queue. *)
 
 type index_error = Index_unavailable of string
 (** The derived read index could not be opened, advanced, or read

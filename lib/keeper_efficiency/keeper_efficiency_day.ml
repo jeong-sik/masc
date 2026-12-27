@@ -260,10 +260,10 @@ let add_cost_row day json =
             }))
 ;;
 
-(* [record_kind] mirrors {!Keeper_tool_call_log.record_kind}'s wire strings.
+(* [record_kind] mirrors {!Keeper_tool_call_row.record_kind}'s wire strings.
    This library reads the ledger without depending on the whole [masc]
    library, so the string lives here and a test pins it against
-   {!Keeper_tool_call_log.record_kind_of_string}. *)
+   {!Keeper_tool_call_row.record_kind_of_string}. *)
 let tool_call_record_kind = "tool_call"
 
 let is_tool_call json =

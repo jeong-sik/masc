@@ -150,7 +150,7 @@ val resolve : Keeper_activity_summary.t list -> about -> (counted, mismatch) res
 
 #### 3.3.3 원장에 원문 그대로 남기기
 
-원장은 입력을 `Observability_redact.redact_json_value` → `preview_input_strings` 로 바꾼다. 그다음 직렬화한 길이가 `max_output_len`(4000 bytes)을 넘으면 통째로 미리보기 문자열로 바꾼다(`lib/keeper_tool_call_log.ml:945-959`, `:1394-1397`). 바꾸는 중에 문자열 끝을 다듬고, 비밀처럼 생긴 글을 가린다(`lib/observability_redact.ml:29-31`, `:55-63`).
+원장은 입력의 비밀을 가리고 글마다 길이를 줄인다(`lib/keeper_tool_call_row.ml` 의 `mask_and_preview`). 그다음 직렬화한 길이가 `max_output_len`(4000 bytes)을 넘으면 통째로 미리보기 문자열로 바꾼다(같은 파일의 `bound`). 바꾸는 중에 문자열 끝을 다듬고, 비밀처럼 생긴 글을 가린다(`lib/observability_redact.ml:29-31`, `:55-63`).
 
 - 쓰기 도구는 같은 함수로 바꾼 입력이 원래 입력과 구조가 같고, 직렬화한 길이가 `max_output_len` 안일 때만 받는다. 그러면 원장의 입력이 정리 원문 그대로다.
 - 결과도 같다. 원장은 결과도 가리고 자른다(`lib/observability_redact.ml:313-317`). 서버가 만든 결과가 같은 변환 뒤에도 구조가 같고 그 길이 안일 때만 받는다.

@@ -104,7 +104,7 @@ type t = {
 type unreadable_reason =
   | Input_exceeded_log_budget
       (** The call's arguments serialized past the tool-call log's inline
-          budget ([Keeper_tool_call_log.max_output_len], 4,000 bytes), so the
+          budget ([Keeper_tool_call_row.max_output_len], 4,000 bytes), so the
           log kept a truncated preview string in place of the object. The
           change happened and the row records that it happened; the text it
           wrote is not on disk to be read back.

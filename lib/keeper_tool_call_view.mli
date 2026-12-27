@@ -64,7 +64,7 @@ type row =
   ; result_bytes : int option
   ; truncated_to : int option
   ; file_target : file_target option
-  ; record_kind : Keeper_tool_call_log.record_kind
+  ; record_kind : Keeper_tool_call_row.record_kind
         (** What the row records. Only [Tool_call] is a call; a
             [Lifecycle_event] is a step inside one. A row with no
             [record_kind] is a [Tool_call], as {!Keeper_tool_call_log.log_call}

@@ -207,9 +207,9 @@ let personal_call_page ~config ~keeper_name (page : Server_keeper_call_window.pa
     | [] -> Ok (List.rev acc)
     | row :: rest ->
         let kind = Option.bind (Safe_ops.json_string_opt "record_kind" row)
-            Keeper_tool_call_log.record_kind_of_string in
+            Keeper_tool_call_row.record_kind_of_string in
         match kind with
-        | Some Keeper_tool_call_log.Tool_call ->
+        | Some Keeper_tool_call_row.Tool_call ->
             let* call = Keeper_tool_call_view.row_of_json row in
             let task_id = Safe_ops.json_string_opt "task_id" row in
             project (personal_call_json ~task_id call :: acc) rest

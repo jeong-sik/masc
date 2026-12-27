@@ -266,7 +266,7 @@ let log_row ~keeper ?turn ~tool ~success () =
     ([ "keeper", `String keeper
      ; "tool", `String tool
      ; "input", `Assoc [ "arg", `String tool ]
-     ; Masc.Keeper_tool_call_log.input_form_field (`Assoc [ "arg", `String tool ])
+     ; Masc.Keeper_tool_call_row.input_form_field (`Assoc [ "arg", `String tool ])
      ; "disposition", `String (if success then "completed" else "failed")
      ; "wire_outcome", `String (if success then "ok" else "error")
      ; "output", `String (if success then "ok" else "Error: refused")
@@ -283,7 +283,7 @@ let test_live_log_rows_keep_the_outcome_they_record () =
        ; "keeper_turn_id", `Int 7
        ; "tool", `String tool
        ; "input", `Assoc [ "arg", `String tool ]
-       ; Masc.Keeper_tool_call_log.input_form_field (`Assoc [ "arg", `String tool ])
+       ; Masc.Keeper_tool_call_row.input_form_field (`Assoc [ "arg", `String tool ])
        ; "output", `String ("out:" ^ tool)
        ]
        @ outcome_fields)

@@ -221,7 +221,7 @@ let writing_input_of_row row =
   | Json_field.Field_absent -> Error (Malformed "input is absent")
   | Json_field.Wrong_shape { got = "string"; _ } ->
     (* The log flattens a call's arguments to a preview string once they
-       serialize past its inline budget ([Keeper_tool_call_log.max_output_len]).
+       serialize past its inline budget ([Keeper_tool_call_row.max_output_len]).
        A string here is that and only that: nothing else in the writer produces
        one. The change happened; its text is not on disk to be read back. *)
     Error Input_exceeded_log_budget

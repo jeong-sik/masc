@@ -33,7 +33,7 @@ shows = [
 [[channels]]
 id = "side"
 name = "Side"
-default_host = %S
+shows = [ { start_hour = 0, end_hour = 1, title = "Early", host = %S } ]
 |} next elsewhere))
 
 let main (config : Config.t) =
@@ -81,5 +81,6 @@ let recheck id db =
   decide "both ends have reconnected" Recipients.Deliver;
   decide ~elsewhere:"sangsu" "on the air in another booth" Recipients.Wait;
   decide ~busy:[ "sangsu" ] "a reserved guest cannot be interrupted" Recipients.Wait;
+  decide "the same request can proceed when the presenter is free" Recipients.Deliver;
   decide ~next:"replacement" "the successor changed" Recipients.Retire;
   decide ~next:"replacement" ~outputs:[] "a missing wire cannot extend a stale offer" Recipients.Retire

@@ -1,7 +1,7 @@
 // The engine finds nothing in a specimen that it would tell the author of a
-// page. The foundations are those of drafts, two that were lifted from themes
-// under the MIT licence (fumadocs-ui, and apple-hig of dtcg-examples), and some
-// that decide one thing alone.
+// page. The foundations are those of drafts, two as other programs write them
+// out, with long names, many colours and hardly a reason, and some that decide
+// one thing alone.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'

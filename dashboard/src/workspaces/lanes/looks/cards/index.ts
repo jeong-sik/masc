@@ -14,6 +14,7 @@ export const cardStyles: Readonly<Record<LookId, () => Promise<string>>> = {
   najeon: async () => (await import('./najeon.css?inline')).default,
   city: async () => (await import('./city.css?inline')).default,
   samguk: async () => (await import('./samguk.css?inline')).default,
+  lodge: async () => (await import('./lodge.css?inline')).default,
   quiet: async () => (await import('./ambient.css?inline')).default,
   dusk: async () => (await import('./ambient.css?inline')).default,
 }

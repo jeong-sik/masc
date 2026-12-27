@@ -19,7 +19,8 @@ import stitch from './stitch/small.webp'
 import najeon from './najeon/small.webp'
 import city from './city/small.webp'
 import samguk from './samguk/small.webp'
-import { evening, paper } from './kit/ambient-colours'
+import { evening, paper, pine } from './kit/ambient-colours'
+import lodge from '../assets/illustrations/lodge.svg?url&no-inline'
 import quiet from './quiet/small.webp'
 import dusk from './dusk/small.webp'
 
@@ -125,6 +126,12 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.864 0.135 78)',
     small: samguk,
     load: () => import('./samguk/index'),
+  },
+  lodge: {
+    name: '심야극장',
+    ...pine,
+    small: lodge,
+    load: () => import('./lodge/index'),
   },
   quiet: {
     name: '여백',

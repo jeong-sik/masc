@@ -26,7 +26,8 @@ export interface Atmosphere {
 
 /** The mark has a shape as well as a colour. No queue length, elapsed time
  * or recent delivery changes the activity the host observed. */
-export function mark(c: Pen, k: SceneKeeper, x: number, y: number, style: Atmosphere, r: number) {
+export function mark(c: Pen, k: SceneKeeper, x: number, y: number,
+  style: Pick<Atmosphere, 'soft' | 'running' | 'accent' | 'ground' | 'text'>, r: number) {
   const { soft, running, accent, ground } = style
   switch (k.activity) {
     case 'turning':

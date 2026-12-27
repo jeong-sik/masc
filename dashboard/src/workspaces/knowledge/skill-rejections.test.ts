@@ -8,7 +8,7 @@ const show = (rows: readonly SkillRejectionRow[]) => render(h(SkillRejections, {
 
 afterEach(cleanup)
 
-describe('Observability › Skills the catalog left out', () => {
+describe('Knowledge › Skills the catalog left out', () => {
   it('shows nothing while every Skill is in the list', () => {
     expect(show([]).textContent).toBe('')
   })

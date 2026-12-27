@@ -138,7 +138,10 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: 'each-turn', title: { ko: '턴마다 보내는 기억', en: 'Memory sent each turn' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
       { id: 'made', title: { ko: '기억 만들기', en: 'Making memories' }, holds: ['memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
-      { id: 'skills', title: { ko: '스킬', en: 'Skills' }, holds: ['skills'] },
+      { id: 'skills', title: { ko: '스킬', en: 'Skills' }, note: {
+        ko: '스킬마다 적힌 글은 [스킬](#/knowledge/skills)에서 읽고 고칩니다.',
+        en: 'The text of each Skill is read and edited on [Skills](#/knowledge/skills).',
+      }, holds: ['skills'] },
       { id: 'wiki', title: { ko: 'Wiki', en: 'Wiki' }, holds: ['wiki_contents'] },
     ],
   },

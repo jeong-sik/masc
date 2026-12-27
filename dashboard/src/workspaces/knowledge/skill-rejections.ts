@@ -37,7 +37,7 @@ export function skillRejectionReason({ kind, diagnostics }: SkillRejectionRow): 
 export function SkillRejections({ rows }: { readonly rows: readonly SkillRejectionRow[] }) {
   if (rows.length === 0) return null
   return html`
-    <div className="ap-error sev-warn" role="note" data-testid="tools-skills-rejected">
+    <div className="ap-error sev-warn" role="note" data-testid="skills-rejected">
       <div>목록에서 빠진 스킬 ${rows.length}개</div>
       <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', overflowWrap: 'anywhere' }}>
         ${rows.map((row, index) => html`

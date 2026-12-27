@@ -95,6 +95,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   wiki: { ko: 'Wiki', en: 'Wiki' },
   artifacts: { ko: '산출물', en: 'Artifacts' },
   memory: { ko: '공유 기억', en: 'Shared Memory' },
+  skills: { ko: '스킬', en: 'Skills' },
   pulse: { ko: 'Pulse', en: 'Pulse' },
   quotas: { ko: '사용량 · 한도', en: 'Usage & Quotas' },
   tools: { ko: '도구', en: 'Tools' },

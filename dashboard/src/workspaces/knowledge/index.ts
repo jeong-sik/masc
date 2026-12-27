@@ -1,7 +1,7 @@
 /**
  * `3 Knowledge` Workspace Entry (`dashboard/src/workspaces/knowledge/index.ts`)
  *
- * L1 subroutes: `board | wiki | artifacts | memory`.
+ * L1 subroutes: `board | wiki | artifacts | memory | skills`.
  */
 
 import { html } from '../../lib/html'
@@ -27,6 +27,7 @@ import {
 const wikiTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./wiki-tab')).WikiTab)
 const artifactsTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./artifacts-tab')).ArtifactsTab)
 const memoryTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./memory-tab')).MemoryTab)
+const skillsTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./skills-tab')).SkillsTab)
 
 export function preloadKnowledgeSubroute(subroute: KnowledgeSubroute | string): Promise<void> {
   switch (normalizeKnowledgeSubroute(subroute)) {
@@ -36,6 +37,8 @@ export function preloadKnowledgeSubroute(subroute: KnowledgeSubroute | string): 
       return artifactsTab.preload()
     case 'memory':
       return memoryTab.preload()
+    case 'skills':
+      return skillsTab.preload()
     default:
       return Promise.resolve()
   }
@@ -68,6 +71,7 @@ export function KnowledgeWorkspace(props: WorkspaceViewProps) {
             ${activeTab === 'wiki' && html`<${wikiTab.Component} ...${props} />`}
             ${activeTab === 'artifacts' && html`<${artifactsTab.Component} ...${props} />`}
             ${activeTab === 'memory' && html`<${memoryTab.Component} ...${props} />`}
+            ${activeTab === 'skills' && html`<${skillsTab.Component} ...${props} />`}
           <//>
         `}
       </div>

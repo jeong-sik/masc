@@ -1,0 +1,397 @@
+/**
+ * Knowledge › Skills: the instructions a Keeper reads for one kind of work, and
+ * the editor of each SKILL.md.
+ *
+ * The list is GraphQL `Query.skills`. The text is read, checked and saved through
+ * /api/v1/skills/editor/*, by admins.
+ */
+
+import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
+import { useEffect, useRef, type SyntheticEvent } from 'react'
+import { graphql } from 'relay-runtime'
+import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { decodeFailed, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { ReadState } from '../../components/common/read-state'
+import { SplitHandle, useSplitSize } from '../../components/primitives'
+import { useFollowedReads } from '../../core/followed-reads'
+import { useLateRead } from '../../core/late-read'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
+import {
+  authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
+  isEpochCurrent,
+  markViewSynced,
+  resourceCache,
+  sessionEpoch,
+} from '../../core'
+import { SkillRejections, type SkillRejectionRow } from './skill-rejections'
+import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
+
+const SKILLS_KEY = 'knowledge:skills'
+/** The list reads again only when a notice names it. */
+const SKILLS_READS: readonly ServerRead[] = ['skill_catalog']
+
+interface SkillSummaryItem extends SkillReference {
+  readonly description: string
+  readonly body_bytes: number | null
+}
+
+interface SkillsApiPayload {
+  readonly snapshot: {
+    readonly snapshot_revision: string
+    readonly skills: readonly SkillSummaryItem[]
+    readonly rejections: readonly SkillRejectionRow[]
+  }
+}
+
+const skillsTabQuery = graphql`
+  query SkillsTabQuery {
+    skills {
+      __typename
+      ... on SkillCatalogReady {
+        snapshotRevision
+        surfaces {
+          __typename
+          ... on SkillInstructionSurface {
+            reference {
+              identity {
+                sourceId
+                packageId
+                name
+              }
+              contentRevision
+            }
+            bodyBytes
+          }
+          ... on SkillUnavailableSurface {
+            reference {
+              identity {
+                sourceId
+                packageId
+                name
+              }
+              contentRevision
+            }
+            error
+          }
+        }
+        rejections {
+          sourceId
+          packageId
+          kind
+          diagnostics
+        }
+      }
+      ... on SkillCatalogUnready {
+        state
+      }
+    }
+  }
+`
+
+function mapSkillsCatalogData(
+  data: SkillsTabQuery$data['skills'] | null | undefined,
+): Result<SkillsApiPayload, ApiError> {
+  if (!data) {
+    return err(decodeFailed('Query.skills 응답이 비었습니다.', 'invalid_skills_catalog'))
+  }
+  switch (data.__typename) {
+    case 'SkillCatalogReady': {
+      if (!Array.isArray(data.surfaces)) {
+        return err(decodeFailed('Query.skills: "surfaces"는 배열이어야 합니다.', 'invalid_skills_catalog'))
+      }
+      const skills: SkillSummaryItem[] = []
+      for (const surface of data.surfaces) {
+        switch (surface.__typename) {
+          case 'SkillInstructionSurface':
+            skills.push({
+              identity: {
+                source_id: surface.reference.identity.sourceId,
+                package_id: surface.reference.identity.packageId,
+                name: surface.reference.identity.name,
+              },
+              content_revision: surface.reference.contentRevision,
+              description: '',
+              body_bytes: surface.bodyBytes,
+            })
+            break
+          case 'SkillUnavailableSurface':
+            skills.push({
+              identity: {
+                source_id: surface.reference.identity.sourceId,
+                package_id: surface.reference.identity.packageId,
+                name: surface.reference.identity.name,
+              },
+              content_revision: surface.reference.contentRevision,
+              description: surface.error,
+              body_bytes: null,
+            })
+            break
+          default: {
+            const _: '%other' = surface.__typename
+            return err(decodeFailed(`알 수 없는 SkillSurface 분기: ${String(_)}`, 'invalid_skills_catalog'))
+          }
+        }
+      }
+      return ok({
+        snapshot: {
+          snapshot_revision: data.snapshotRevision,
+          skills,
+          rejections: data.rejections,
+        },
+      })
+    }
+    case 'SkillCatalogUnready': {
+      switch (data.state) {
+        case 'INVALID_WORKSPACE':
+          return err({
+            kind: 'server',
+            status: 200,
+            code: 'skill_catalog_unready',
+            message: '서버의 작업 폴더가 올바르지 않아 스킬을 읽을 수 없습니다.',
+            retryable: false,
+          })
+        case 'NOT_REGISTERED':
+        case 'UNINITIALIZED':
+          return err({
+            kind: 'server',
+            status: 200,
+            code: 'skill_catalog_unready',
+            message: '서버가 스킬 목록을 아직 만들지 않았습니다. runtime.toml을 읽은 뒤에 만듭니다.',
+            retryable: true,
+          })
+        default: {
+          const _: '%future added value' = data.state
+          return err(decodeFailed(`알 수 없는 SkillCatalogUnreadyState 값: ${String(_)}`, 'invalid_skills_catalog'))
+        }
+      }
+    }
+    default: {
+      const _: '%other' = data.__typename
+      return err(decodeFailed(`알 수 없는 SkillCatalog 분기: ${String(_)}`, 'invalid_skills_catalog'))
+    }
+  }
+}
+
+async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApiPayload, ApiError>> {
+  const res = await fetchRelayQuery<SkillsTabQuery>(skillsTabQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapSkillsCatalogData(res.value.skills)
+}
+
+const refreshSkills = () =>
+  resourceCache.fetch<SkillsApiPayload>(SKILLS_KEY, fetchSkillsCatalog, { reason: 'manual' })
+
+const readSkills = (reason: 'mount' | 'sse') =>
+  canAccessMemberWorkspace(authSession.peek())
+    ? resourceCache.fetch<SkillsApiPayload>(
+        SKILLS_KEY,
+        fetchSkillsCatalog,
+        { ttlMs: 20_000, topics: noticeNamesFor(SKILLS_READS), reason },
+      )
+    : Promise.resolve(null)
+
+function SkillHistory({ skill, history }: { readonly skill: SkillReference; readonly history: Archive }) {
+  return html`
+    <div role="status" style=${{ overflowWrap: 'anywhere' }}>
+      ${history.previous_body_root === 'workspace'
+        ? '이전 원문을 작업 공간에 보관했습니다.'
+        : `이전 원문을 ${skill.identity.source_id} 소스 폴더에 보관했습니다.`}
+      <code className="mono" style=${{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>${history.previous_body_path}</code>
+    </div>
+  `
+}
+
+export function SkillsTab() {
+  const session = authSession.value
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canEdit = canAccessAdmin(session)
+  const epoch = sessionEpoch.value
+  const skillsSplitRef = useRef<HTMLDivElement>(null)
+  const { size: skillsListWidth, setSize: setSkillsListWidth } = useSplitSize({
+    id: 'knowledge-skills',
+    defaultSize: 320,
+    min: 240,
+    max: 520,
+  })
+  const editor = useSkillEditor(epoch, canEdit, refreshSkills)
+  const { selectedSkill, draft, open: handleOpenSkill, unpublishedSkills } = editor
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const skillsObs = resourceCache.observeKeepingLastValue<SkillsApiPayload>(SKILLS_KEY).value
+  const skillsLate = useLateRead(skillsObs)
+
+  useFollowedReads(SKILLS_READS, () => {
+    void readSkills('sse').then(() => {
+      if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
+    })
+  })
+
+  useEffect(() => { void readSkills('mount') }, [epoch, canReadMember])
+
+  const skillsList = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : []
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!canReadMember || !canEdit || skillsList.length === 0) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (shouldIgnoreListShortcut(event)) return
+      const currentKey = selectedSkill ? skillKey(selectedSkill) : ''
+      const currentIdx = currentKey
+        ? skillsList.findIndex((s) => skillKey(s) === currentKey)
+        : -1
+      let nextIdx: number | null = null
+      if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') {
+        nextIdx = currentIdx < 0 ? 0 : Math.min(skillsList.length - 1, currentIdx + 1)
+      } else if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') {
+        nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
+      } else if (event.key === 'Home') {
+        nextIdx = 0
+      } else if (event.key === 'End') {
+        nextIdx = skillsList.length - 1
+      }
+      if (nextIdx === null) return
+      const nextSkill = skillsList[nextIdx]
+      if (!nextSkill) return
+      event.preventDefault()
+      const nextKey = skillKey(nextSkill)
+      const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>('button[data-skill-key]')
+      const targetBtn = buttons ? Array.from(buttons).find((btn) => btn.dataset.skillKey === nextKey) : undefined
+      targetBtn?.scrollIntoView?.({ block: 'nearest' })
+      if (nextKey !== currentKey) {
+        void handleOpenSkill(nextSkill)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canReadMember, canEdit, skillsList, selectedSkill, handleOpenSkill])
+
+  return html`
+    <div ref=${rootRef} className="kn-scroll-body" data-testid="knowledge-skills-tab">
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.skills)}</h1>
+
+      ${canEdit && unpublishedSkills.map(({ key, skill, reason, history }) => html`
+        <div key=${key} role="alert" className="ap-error sev-warn">
+          ${`‘${skill.identity.name}’ 스킬을 저장했지만 아직 발행하지 못했습니다. Keeper는 새 글을 읽지 못합니다. ${reason}`}
+          <p>편집한 글을 복사해 두세요. 원인을 해결하고 masc-tui에서 <code>/skill refresh</code>를 실행하세요. 목록을 새로고침한 뒤 다시 여세요.</p>
+          <${SkillHistory} skill=${skill} history=${history} />
+        </div>
+      `)}
+      ${canEdit && editor.unsaved.map(({ id, skill, error, history, source }) => html`
+        <details key=${id} className="ap-disclosure">
+          <summary>${skill.identity.name} · 저장을 확인하지 못한 초안</summary>
+          <p>${error}</p>
+          ${history && html`<${SkillHistory} skill=${skill} history=${history} />`}
+          <p>화면을 떠나기 전에 아래 글을 복사해 두세요.</p>
+          <textarea readOnly rows=${6} aria-label=${`${skill.identity.name} 저장 요청 원문`}
+            value=${source} className="mono" style=${{ width: '100%' }} />
+          <button type="button" className="btn-ghost" onClick=${() => editor.dismiss(id)}>이 초안 닫기</button>
+        </details>
+      `)}
+      ${canEdit && editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
+      ${canReadMember && html`
+        <div
+          ref=${skillsSplitRef}
+          className="rt-skills-split"
+          style=${{ '--skills-list-w': `${skillsListWidth}px` } as Record<string, string>}
+        >
+          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+            <div className="wka-h">
+              <h3>스킬 목록${skillsObs.kind === 'value' ? ` (${skillsList.length})` : ''}</h3>
+            </div>
+            ${skillsObs.kind === 'value' && html`
+              <${SkillRejections} rows=${skillsObs.data.snapshot.rejections} />
+            `}
+            ${skillsObs.kind === 'value' && skillsList.length === 0
+              ? html`<div className="dtable-absent">발행된 스킬이 없습니다.</div>`
+              : skillsList.map((s) => html`
+                  <button
+                    key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
+                    data-skill-key=${skillKey(s)}
+                    type="button"
+                    className="btn-ghost"
+                    disabled=${!canEdit}
+                    style=${{
+                      justifyContent: 'space-between',
+                      textAlign: 'left',
+                      background: skillKey(selectedSkill) === skillKey(s) ? 'var(--bg-4)' : undefined,
+                      minWidth: 0,
+                    }}
+                    onClick=${() => void handleOpenSkill(s)}
+                  >
+                    <span className="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
+                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
+                  </button>
+                `)}
+            <${ReadState}
+              reads=${[{ label: '스킬 목록', observation: skillsObs, late: skillsLate }]}
+              onReread=${refreshSkills}
+            />
+          </div>
+
+          <${SplitHandle}
+            id="knowledge-skills"
+            orientation="vertical"
+            value=${skillsListWidth}
+            defaultSize=${320}
+            min=${240}
+            max=${520}
+            cssVar="--skills-list-w"
+            targetRef=${skillsSplitRef}
+            onChange=${setSkillsListWidth}
+            label="스킬 목록 너비 조절"
+          />
+
+          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+            <div className="wka-h">
+              <h3>${selectedSkill ? `SKILL.md · ${selectedSkill.identity.name}` : 'SKILL.md 뷰어 / 편집기'}</h3>
+              ${canEdit && selectedSkill && html`
+                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-ghost" disabled=${draft === null}
+                    aria-pressed=${draft !== null && !draft.reading} onClick=${editor.toggle}>
+                    ${draft === null || draft.reading ? '원문' : '읽기'}
+                  </button>
+                  <button type="button" className="btn-ghost" disabled=${!draft || draft.busy} onClick=${editor.validate}>미리보기 검증</button>
+                  <button type="button" className="btn-primary" disabled=${!draft?.writable || draft.busy} onClick=${editor.save}>저장</button>
+                </div>
+              `}
+            </div>
+            ${!canEdit
+              ? html`<div className="dtable-absent" data-testid="skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
+              : html`
+                  ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
+                  ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}
+                  ${draft
+                    ? draft.reading
+                      ? html`<${MarkdownContent} text=${draft.source} document />`
+                      : html`
+                        <textarea
+                          aria-label="SKILL.md 원문"
+                          rows=${14}
+                          readOnly=${!draft.writable}
+                          value=${draft.source}
+                          onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => editor.setSource(e.currentTarget.value)}
+                          className="mono"
+                          style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+                        />
+                      `
+                    : !selectedSkill ? html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
+                    : !editor.error && html`<div role="status">원문을 불러오는 중입니다.</div>`}
+                `}
+          </div>
+        </div>
+      `}
+    </div>
+  `
+}

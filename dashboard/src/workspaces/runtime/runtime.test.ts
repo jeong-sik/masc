@@ -4397,7 +4397,7 @@ describe('workspaces/runtime', () => {
     })
   })
 
-  it('enforces unified RBAC boundaries across Quotas/Tools/Addons/Usage for Admin vs Worker', async () => {
+  it('enforces unified RBAC boundaries across Quotas/Addons/Usage for Admin vs Worker', async () => {
     const requests: RuntimeRequest[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -4452,25 +4452,6 @@ describe('workspaces/runtime', () => {
       if (operation === 'UsageKeepersCostsQuery') return emptyKeeperCostsGql()
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
-      }
-      if (operation === 'ToolsTabSkillsQuery') {
-        return jsonResponse({
-          data: {
-            skills: {
-              __typename: 'SkillCatalogReady',
-              snapshotRevision: 'rev-1',
-              surfaces: [{
-                __typename: 'SkillInstructionSurface',
-                reference: {
-                  identity: { sourceId: 'local', packageId: 'core', name: 'audit' },
-                  contentRevision: 'c1',
-                },
-                bodyBytes: 42,
-              }],
-              rejections: [],
-            },
-          },
-        })
       }
       if (isGateConnectorsRead(url)) {
         return jsonResponse(
@@ -4540,7 +4521,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
 
-    // 2. Worker: Quotas skips the CanAdmin model settings & raw config; Tools locks Skills editor; Addons locks Attach/Detach & Ask-Answer (D4); Usage skips exact-lane-runs
+    // 2. Worker: Quotas skips the CanAdmin model settings & raw config; Addons locks Attach/Detach & Ask-Answer (D4); Usage skips exact-lane-runs
     requests.length = 0
     render(null, { container })
     resourceCache.clearAll()
@@ -4568,20 +4549,6 @@ describe('workspaces/runtime', () => {
     })
     expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
-
-    render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const skillsTab = await vi.waitFor(() => {
-      const btn = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-        .find((b) => b.textContent?.trim() === '스킬')
-      expect(btn).toBeDefined()
-      return btn!
-    })
-    skillsTab.click()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="tools-skills-admin-locked"]')).not.toBeNull()
-    })
 
     render(null, { container })
     resourceCache.clearAll()

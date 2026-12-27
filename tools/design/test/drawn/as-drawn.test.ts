@@ -1,7 +1,7 @@
 // What a release gives of a page is held here against the drawing of it, element
-// by element: sheet.html, and the page that a site of React has when somebody
-// does what DESIGN.md says. elements.test.ts compares the markup, and
-// unpacked.test.ts the pictures.
+// by element and point by point: sheet.html, and the page that a site of React
+// has when somebody does what DESIGN.md says. elements.test.ts compares the
+// markup, and unpacked.test.ts whole releases with their fonts and pictures.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,8 +22,10 @@ const DESIGNS: Readonly<Record<string, { readonly sheet: string; readonly parts:
     parts: { 'day-card': '<style>.card { margin: 10px; padding: 24px } h2 { font-size: 20px; margin-bottom: 8px }</style><article class="card"><h2>{day}</h2><p><slot></slot></p></article>' },
   },
   'what a page says of elements beside each other, and right inside of another, means those of its parts as well': {
-    sheet: `<style>.list > * { border-left: 4px solid } .list > article + article { margin-top: 40px } .list > :first-child { padding-top: 12px } .card > :last-child { color: rgb(200, 0, 0) } h2 + p { letter-spacing: 2px }</style>
-      <div class="list"><day-card day="Thursday">Rye <b slot="more">and <more-link>oats</more-link></b></day-card><day-card day="Friday">Oats</day-card><more-link>Next week</more-link></div>`,
+    sheet: `<style>.list > * { border-left: 4px solid } .list > article + article { margin-top: 40px; border-top: 2px solid } .list > :first-child { padding-top: 12px }
+      .row { display: flex } .row > * { flex: 1 } .card > :last-child { color: rgb(200, 0, 0) } h2 + p { letter-spacing: 2px }</style>
+      <div class="list"><day-card day="Thursday">Rye <b slot="more">and <more-link>oats</more-link></b></day-card><day-card day="Friday">Oats</day-card><more-link>Next week</more-link></div>
+      <div class="row"><day-card day="Saturday">Barley</day-card><more-link>All the days of a month</more-link></div>`,
     parts: {
       'day-card': '<article class="card"><h2>{day}</h2><p><slot></slot></p><slot name="more"><i>nothing more</i></slot></article>',
       'more-link': '<style>.more { display: block } p > .more, b > .more { display: inline }</style><a class="more" href="#more"><slot></slot></a>',
@@ -31,7 +33,7 @@ const DESIGNS: Readonly<Record<string, { readonly sheet: string; readonly parts:
   },
   'what a part says of the page around it holds': {
     sheet: '<main class="night"><day-card day="Thursday">Rye</day-card><day-card day="Friday">Oats</day-card></main>',
-    parts: { 'day-card': '<style>:root { --row: 48px } .card { min-height: var(--row) } .night .card { background: rgb(20, 20, 40) } .card + .card { border-top: 2px solid }</style><article class="card"><h2>{day}</h2><slot></slot></article>' },
+    parts: { 'day-card': '<style>:root { --row: 48px } .card { min-height: var(--row) } .night .card { background: rgb(20, 20, 40) } .card + .card { border-top: 2px solid } .card + .card::before { content: "and then" }</style><article class="card"><h2>{day}</h2><slot></slot></article>' },
   },
 }
 
@@ -52,12 +54,18 @@ for (const [what, { sheet, parts: written }] of Object.entries(DESIGNS)) test(wh
   const styles = [...guide.matchAll(/^import '\.\/(.+\.css)'$/gm)].map(([, file]) => `<link rel="stylesheet" href="${file}">`)
   await writeFile(join(folder, 'react.html'), `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${styles.join('')}</head><body>${markupOf(run(react, PAGE, {}))}</body></html>\n`)
 
-  const seen = async (file: string) => { const opened = await visit(eyes, join(folder, file), '390'), all = await opened.run(looks); await opened.close(); return all }
+  const seen = async (file: string) => {
+    const opened = await visit(eyes, join(folder, file), '390'), elements = await opened.run(looks), { data } = await opened.call('Page.captureScreenshot', { format: 'png' })
+    await opened.close()
+    return { elements, picture: String(data) }
+  }
   const drawn = await seen('slow-bread/page.html')
   for (const file of ['slow-bread/sheet.html', 'react.html']) {
-    const found = await seen(file)
-    assert.deepEqual(found.map(e => e.tag), drawn.map(e => e.tag), file)
-    const others = found.flatMap(({ tag, look }, i) => Object.entries(drawn[i]!.look).filter(([name, value]) => look[name] !== value).map(([name, value]) => `${tag}: ${name} is ${look[name]}, and ${value} in the drawing`))
+    const { elements, picture } = await seen(file)
+    assert.deepEqual(elements.map(e => e.tag), drawn.elements.map(e => e.tag), file)
+    const others = elements.flatMap(({ tag, look }, i) => Object.entries(drawn.elements[i]!.look).filter(([name, value]) => look[name] !== value).map(([name, value]) => `${tag}: ${name} is ${look[name]}, and ${value} in the drawing`))
     assert.deepEqual(others, [], file)
+    // What belongs to no element, such as words that a style puts before one, shows in the picture alone.
+    assert.ok(picture === drawn.picture, `${file} is not what was drawn`)
   }
 })

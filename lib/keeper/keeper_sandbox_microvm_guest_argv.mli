@@ -15,10 +15,10 @@ type constraint_refusal =
   }
 
 val constraint_refusals_message :
-  Keeper_microvm_backend.t -> constraint_refusal list -> string
+  'a Keeper_microvm_backend.runtime -> constraint_refusal list -> string
 
 val turn_start_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   label_args:string list ->
   uid:int ->
@@ -41,7 +41,7 @@ val apple_turn_start_argv :
   policy_proxy:policy_proxy option -> (string list, apple_boot_failure) result
 
 val exec_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   uid:int ->
   gid:int ->

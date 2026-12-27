@@ -61,7 +61,7 @@ let constraint_refusals_message backend refusals =
 ;;
 
 let render_turn_start_argv_for
-      backend
+      (backend : Backend.container)
       ~container_name
       ~label_args
       ~backend_label_args
@@ -207,7 +207,7 @@ let apple_turn_start_argv ~container_name ~(plan : Keeper_microvm_boot_plan.t)
    the numeric form never reaches msb. Lifting that refusal without settling
    the identity would make this the place a keeper's tree gets written under
    the wrong uid. *)
-let exec_argv_for backend ~container_name ~uid ~gid ~container_cwd ~stdin ~command_argv =
+let exec_argv_for (backend : Backend.container) ~container_name ~uid ~gid ~container_cwd ~stdin ~command_argv =
   command_argv_for backend
   @ [ "exec" ]
   @ (if stdin then Backend.exec_stdin_args backend else [])
@@ -303,13 +303,13 @@ let stop_argv_for backend ~container_name =
   | Backend.Apple_container ->
     let no_grace = [ "--time"; "0" ] in
     command_argv_for backend @ [ "stop" ] @ no_grace @ [ container_name ]
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     command_argv_for backend @ [ "stop"; container_name ]
 ;;
 
 let delete_force_argv_for backend ~container_name =
   match (backend : Backend.t) with
-  | Backend.Apple_container ->
+  | Backend.Apple_container | Backend.Firecracker ->
     command_argv_for backend @ [ "delete"; "--force"; container_name ]
   | Backend.Microsandbox ->
     command_argv_for backend @ [ "remove"; "--force"; container_name ]

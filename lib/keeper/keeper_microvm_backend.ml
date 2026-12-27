@@ -1,20 +1,32 @@
 (** See .mli for the contract. *)
 
-type t =
-  | Apple_container
-  | Microsandbox
-  | Nerdctl_kata
+type _ runtime =
+  | Apple_container : 'a runtime
+  | Microsandbox : 'a runtime
+  | Nerdctl_kata : 'a runtime
+  | Firecracker : [ `All ] runtime
 
-let to_string = function
+type t = [ `All ] runtime
+type container = [ `Container ] runtime
+
+let to_string : type a. a runtime -> string = function
   | Apple_container -> "apple_container"
   | Microsandbox -> "microsandbox"
   | Nerdctl_kata -> "nerdctl_kata"
+  | Firecracker -> "firecracker"
 ;;
 
 (* Issue #8467 shape: [all] and [to_string] are the two places a constructor
    has to appear, and [valid_strings] is derived from them rather than typed
    again, so a backend added later cannot be half-registered. *)
-let all = [ Apple_container; Microsandbox; Nerdctl_kata ]
+let all = [ Apple_container; Microsandbox; Nerdctl_kata; Firecracker ]
+
+let container : t -> container option = function
+  | Apple_container -> Some Apple_container
+  | Microsandbox -> Some Microsandbox
+  | Nerdctl_kata -> Some Nerdctl_kata
+  | Firecracker -> None
+;;
 let valid_strings = List.map to_string all
 let of_string raw = List.find_opt (fun b -> String.equal (to_string b) raw) all
 
@@ -25,15 +37,16 @@ let of_string raw = List.find_opt (fun b -> String.equal (to_string b) raw) all
    only re-exports it so the two can never drift apart. *)
 let kata_containerd_shim = Keeper_microvm_kata_vmm.default_shim_runtime_id
 
-let run_runtime_args = function
+let run_runtime_args : container -> string list = function
   | Apple_container | Microsandbox -> []
   | Nerdctl_kata -> [ "--runtime"; kata_containerd_shim ]
 ;;
 
-let cli_name = function
+let cli_name : type a. a runtime -> string = function
   | Apple_container -> "container"
   | Microsandbox -> "msb"
   | Nerdctl_kata -> "nerdctl"
+  | Firecracker -> "masc-firecracker"
 ;;
 
 (* DET-OK: the host is the boundary this reads. Apple's runtime is macOS-only,
@@ -44,12 +57,14 @@ type recipe_delivery =
   | On_stdin
   | In_a_context_directory
   | Builds_no_images
+  | Imports_kernel_rootfs
 
 (* nerdctl accepts a Dockerfile recipe on stdin. *)
 let recipe_delivery = function
   | Apple_container -> In_a_context_directory
   | Microsandbox -> Builds_no_images
   | Nerdctl_kata -> On_stdin
+  | Firecracker -> Imports_kernel_rootfs
 
 type exec_runtime =
   | Microsandbox_exec
@@ -57,10 +72,12 @@ type exec_runtime =
 
 type request_delivery =
   | Guest_agent
+  | Firecracker_agent
   | Exec_per_request of exec_runtime
 
 let request_delivery = function
   | Apple_container -> Guest_agent
+  | Firecracker -> Firecracker_agent
   | Microsandbox -> Exec_per_request Microsandbox_exec
   | Nerdctl_kata -> Exec_per_request Nerdctl_kata_exec
 ;;
@@ -125,7 +142,7 @@ type constraint_argv =
   | Expressed of string list
   | Not_expressible of string
 
-(* Twelve arms, one per pair. No catch-all: a fourth runtime has to answer
+(* One arm per container runtime and constraint. A new CLI has to answer
    each guarantee separately, which is the question this table exists to ask.
    Apple's spellings were accepted by a live [container run] 1.3.0 on
    2026-08-28; the [msb] refusals were read from [msb run --help] on 0.6.16
@@ -145,7 +162,7 @@ type constraint_argv =
    with errno 22, so a bound, if one is ever wanted, is spelled Docker's
    way.) nerdctl's reference documents the same grammar
    ([--tmpfs /tmp:size=64m,exec]). *)
-let run_constraint_argv backend guest_constraint =
+let run_constraint_argv (backend : container) guest_constraint =
   match backend, guest_constraint with
   | Apple_container, Drop_all_capabilities -> Expressed [ "--cap-drop"; "ALL" ]
   | Apple_container, Read_only_rootfs -> Expressed [ "--read-only" ]
@@ -181,7 +198,7 @@ let run_constraint_argv backend guest_constraint =
    2026-09-04: `msb run alpine tail -f /dev/null` answers "unexpected argument
    'tail' found", and with [--] the guest's own [tail] answers instead. Apple
    and nerdctl take the command bare. *)
-let command_separator = function
+let command_separator : container -> string list = function
   | Apple_container | Nerdctl_kata -> []
   | Microsandbox -> [ "--" ]
 ;;
@@ -189,7 +206,7 @@ let command_separator = function
 (* [container exec] and [nerdctl exec] take Docker's [-i]; [msb exec] rejects
    both [-i] and [--interactive] and spells the same thing [--stream], which
    its help describes as streaming stdin and stdout without a PTY. *)
-let exec_stdin_args = function
+let exec_stdin_args : container -> string list = function
   | Apple_container | Nerdctl_kata -> [ "-i" ]
   | Microsandbox -> [ "--stream" ]
 ;;

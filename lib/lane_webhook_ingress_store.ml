@@ -202,7 +202,7 @@ let prepare_auto_vacuum db =
        | Some _ | None -> Ok ())
   | Some _ | None -> Ok ()
 
-let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
+let transaction_at ~path ~mode ~missing ?(after_commit = fun _ _ -> ()) run =
   Eio_guard.run_in_systhread ~label:"lane-webhook-inbox" (fun () ->
     try
       let* exists = present path in
@@ -243,7 +243,7 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
               | Some version when Int64.equal version format -> run db
               | Some version -> Error (Other_format version) in
             let* () = exec ~operation:"commit webhook inbox" "COMMIT" in
-            after_commit db;
+            after_commit db value;
             if write then Directory_fsync.run (Filename.dirname path);
             Ok value)
     with
@@ -315,40 +315,59 @@ let settled_observation_predicate =
   "accepted=1 AND at < ? AND NOT EXISTS \
    (SELECT 1 FROM redeliveries r WHERE r.event=observations.event AND r.at >= ?)"
 
+(* Arrivals wait in line behind a prune, so it goes through the oldest rows in
+   steps of this many and lets them in between. Removing one step's rows takes
+   about a second. *)
+let rows_per_prune_step = 500
+
+type prune_step =
+  | No_inbox
+  | Last of int
+  | Next of { removed : int; after : int64 }
+
+let prune_step ~now ~cutoff ~after db =
+  let* newest = choose db ~operation:"find the end of a webhook prune step"
+    "SELECT sequence,at FROM observations WHERE sequence>? ORDER BY sequence LIMIT 1 OFFSET ?"
+    [ Sqlite3.Data.INT after; Sqlite3.Data.INT (Int64.of_int (rows_per_prune_step - 1)) ]
+    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_double st 1)) in
+  (* Fewer rows are left than a step covers: this one takes them all. *)
+  let upto = match newest with Some (sequence,_) -> sequence | None -> Int64.max_int in
+  let removable = "sequence>? AND sequence<=? AND " ^ settled_observation_predicate in
+  let delete ~operation sql =
+    delete_count db ~operation sql
+      [ Sqlite3.Data.INT after; Sqlite3.Data.INT upto; Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ] in
+  let child_sql table =
+    "DELETE FROM " ^ table ^ " WHERE event IN (SELECT event FROM observations WHERE " ^ removable ^ ")" in
+  let* receivers = delete ~operation:"prune settled webhook receivers" (child_sql "keeper_receivers") in
+  let* redeliveries = delete ~operation:"prune settled webhook redeliveries" (child_sql "redeliveries") in
+  let+ observations = delete ~operation:"prune settled webhook observations"
+    ("DELETE FROM observations WHERE " ^ removable) in
+  let removed = receivers + redeliveries + observations in
+  match newest with
+  (* Rows lie in the order they arrived, so one from inside the window has only
+     newer rows behind it. A time ahead of [now] came from a wrong clock and
+     does not say that. *)
+  | Some (after,at) when at < cutoff || at > now -> Next {removed;after}
+  | Some _ | None -> Last removed
+
 let prune_settled ~config ~retention_days =
   if retention_days <= 0 then Ok 0
   else
-    let cutoff =
-      Time_compat.now () -. Masc_time_constants.days_to_seconds retention_days
-    in
+    let now = Time_compat.now () in
+    let cutoff = now -. Masc_time_constants.days_to_seconds retention_days in
     if not (Float.is_finite cutoff) then Ok 0
     else
-      let ran = ref false in
-      let bindings = [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ] in
-      let child_sql table =
-        "DELETE FROM " ^ table ^ " WHERE event IN \
-         (SELECT event FROM observations WHERE " ^ settled_observation_predicate ^ ")"
-      in
-      let parent_sql =
-        "DELETE FROM observations WHERE " ^ settled_observation_predicate
-      in
-      with_db ~config ~mode:Prune ~missing:0
-        ~after_commit:(fun db -> if !ran then run_post_prune_maintenance db)
-        (fun db ->
-           ran := true;
-           let* receivers =
-             delete_count db ~operation:"prune settled webhook receivers"
-               (child_sql "keeper_receivers") bindings
-           in
-           let* redeliveries =
-             delete_count db ~operation:"prune settled webhook redeliveries"
-               (child_sql "redeliveries") bindings
-           in
-           let+ observations =
-             delete_count db ~operation:"prune settled webhook observations"
-               parent_sql bindings
-           in
-           receivers + redeliveries + observations)
+      let rec walk ~after total =
+        let* step = with_db ~config ~mode:Prune ~missing:No_inbox
+          ~after_commit:(fun db -> function
+            | Last _ -> run_post_prune_maintenance db
+            | Next _ | No_inbox -> ())
+          (prune_step ~now ~cutoff ~after) in
+        match step with
+        | No_inbox -> Ok total
+        | Last removed -> Ok (total + removed)
+        | Next {removed;after} -> walk ~after (total + removed) in
+      walk ~after:0L 0
 
 let select_columns body =
   "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"
@@ -706,16 +725,30 @@ let grant_keeper ~config ~keeper ~principal_at_selection (event:Patchbay_signal.
       (Ok ()) events)
   |> Result.map_error error_to_string
 
-let inspect ~base_path =
+(* The check runs beside a live server, and SQLite refuses an arrival that has
+   waited five seconds for a reader. So this lets go of the file after every
+   row, and [f] runs while nothing holds it. *)
+let inspect ~base_path ~init ~f =
   let path = path_of_base ~base_path in
-  let scanned = with_db_at ~path ~mode:Read ~missing:[] (fun db ->
-    collect db ~operation:"inspect webhook inbox"
-      ("SELECT " ^ columns ^ ",sequence FROM observations ORDER BY sequence") []
-      (fun st ->
-        let label = Printf.sprintf "%s observation %Ld" path (Sqlite3.column_int64 st column_count) in
-        let verdict = read_row st |> Result.map ignore |> Result.map_error error_to_string in
-        Ok (label, verdict))) in
-  match scanned with
-  | Ok rows -> Ok rows
-  | Error (Other_format _ as error) -> Ok [path, Error (error_to_string error)]
+  let operation = "inspect webhook inbox" in
+  let next_row =
+    "SELECT " ^ columns ^ ",sequence FROM observations WHERE sequence>? ORDER BY sequence LIMIT 1" in
+  let walked = with_db_at ~path ~mode:Read ~missing:init (fun db ->
+    let rec walk ~after seen =
+      let* next = choose db ~operation next_row [Sqlite3.Data.INT after] (fun st ->
+        let sequence = Sqlite3.column_int64 st column_count in
+        let verdict = read_row st |> Result.map ignore |> Result.map_error (fun error ->
+          Printf.sprintf "%s observation %Ld: %s" path sequence (error_to_string error)) in
+        Ok (sequence, verdict)) in
+      match next with
+      | None -> Ok seen
+      | Some (sequence, verdict) ->
+          let* () = Sql.exec ~error:sql_error db ~operation "COMMIT" in
+          let seen = f seen verdict in
+          let* () = Sql.exec ~error:sql_error db ~operation "BEGIN" in
+          walk ~after:sequence seen in
+    walk ~after:0L init) in
+  match walked with
+  | Ok seen -> Ok seen
+  | Error (Other_format _ as error) -> Ok (f init (Error (path ^ ": " ^ error_to_string error)))
   | Error (Conflicting_delivery | Storage_error _ as error) -> Error (path ^ ": " ^ error_to_string error)

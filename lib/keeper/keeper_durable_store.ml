@@ -972,13 +972,7 @@ let webhook_inbox_store =
        (docs/guides/DURABLE-STORE-HARD-CUT.md)"
   ; scan =
       (fun ~base_path ->
-         let* rows = Lane_webhook_ingress_store.inspect ~base_path in
-         Ok
-           (List.fold_left
-              (fun report (label, verdict) ->
-                 count_row report (Result.map_error (fun detail -> label ^ ": " ^ detail) verdict))
-              empty_report
-              rows))
+         Lane_webhook_ingress_store.inspect ~base_path ~init:empty_report ~f:count_row)
   }
 ;;
 

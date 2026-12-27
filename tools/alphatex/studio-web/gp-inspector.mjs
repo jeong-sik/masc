@@ -4,6 +4,8 @@ import { transposeTools } from './gp-transpose-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
+import { editSimile } from './gp-simile.mjs'
+import { measureRepeats } from './musicxml-repeat.mjs'
 import { creditValue, feels, jumps, measureFields, pedalAt, setAutomation, setBeatText, setCredits,
   setMeasure, songFields, targets, tempoAt, tempoUnits } from './gp-measures.mjs'
 
@@ -146,7 +148,36 @@ function rhythmTools(args) {
     .disabled = !place.line || place.voices.length < 2
 }
 
-function measureTools({ host, place, pos, apply }) {
+function previousBars(host, bar, score, pos, apply, model) {
+  const area = group(host, '앞 마디 반복 · 이 보표')
+  const hint = element(area, 'p')
+  hint.dataset.gpSimile = 'info'
+  const write = action => () => apply(editSimile(pos, action, model), { beat: 0, note: 0 })
+  if (!bar.simileMark) {
+    hint.textContent = '빈 마디나 온마디 쉼표에 넣습니다. 두 마디는 여기와 다음 마디에 함께 넣습니다.'
+    button(area, 'simileSingle', '앞 한 마디 반복', write('single')).disabled = !bar.index
+    button(area, 'simileDouble', '앞 두 마디 반복', write('double')).disabled =
+      bar.index < 2 || bar.index + 1 >= bar.staff.bars.length
+    return
+  }
+  try {
+    const links = measureRepeats(score, model)
+    const link = links.get(bar)
+    const first = bar.index - Number(!link.start)
+    const original = bar.staff.bars.slice(first, first + link.size)
+      .map(target => links.get(target).source.index + 1)
+    hint.textContent = original.join('·') + '마디를 연주합니다. ' +
+      (link.size === 2 ? '두 칸을 함께 바꿉니다. ' : '') +
+      '펼치면 음표가 생깁니다. 기호만 해제하면 아래에 남아 있던 내용을 씁니다.'
+    button(area, 'simileExpand', '음표로 펼치기', write('expand'))
+    button(area, 'simileClear', '기호만 해제', write('clear'))
+  } catch (error) {
+    hint.textContent = error.message
+    hint.classList.add('is-error')
+  }
+}
+
+function measureTools({ host, place, pos, apply, engine, score }) {
   const current = measureFields(place)
   function form(title, id, fields) {
     const area = group(host, title)
@@ -161,6 +192,7 @@ function measureTools({ host, place, pos, apply }) {
       if (Object.keys(changed).length) apply(setMeasure(pos, changed))
     })
   }
+  if (engine) previousBars(host, place.bar, score, pos, apply, engine.model)
   form('반복과 이동', 'repeat', [['start','도돌이표 시작'],['times','끝 · 총 횟수 (0은 해제)'],
     ['endings','몇 번째에 연주 (1, 3)'],['target','표지',withNone(targets)],['jump','이동',withNone(jumps)]])
   form('조표와 박자', 'meter', [['key','조표 (♭ −7 ~ ♯ 7)'],['minor','단조'],

@@ -98,7 +98,9 @@ Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-look
 on a ref containing the probe. Each manual run builds that ref and launches
 one browser with local fixtures. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` for the other
-engines. Firefox uses a touch viewport for the phone layout. Playwright's
+engines. On Ubuntu the probe gives Firefox and WebKit a virtual display
+with software rendering so that the ink scene can request WebGL 2.
+Firefox uses a touch viewport for the phone layout. Playwright's
 [WebKit build](https://playwright.dev/docs/browsers#webkit) runs on Linux.
 Check Safari and physical devices separately. All three engines check print
 layout. Only Chromium also writes a PDF.
@@ -108,6 +110,9 @@ The other runs append `-firefox` or `-webkit`. Each archive includes
 `browser.json` and the saved choices under `desktop-saved.json` and
 `phone-saved.json`. The picker has to restore the chosen option and the
 rendered colours after reloading without a theme in the URL.
+Each route starts at Lanes with fresh storage. Its controls stay mounted
+while all the pictures are selected. The reader returns to Lanes in the
+default theme before the next context opens.
 Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
 [the browser scenario](e2e/theme-gallery.mjs). The route tour also opens

@@ -27,6 +27,14 @@ Definition to_the_judge (who : T.answerer) : bool :=
   | T.Asks_person | T.No_question => false
   end.
 
+Theorem queue_chat_review_exactly who bounded :
+  T.queue_chat_review who bounded = true <-> who = T.Asks_person /\ bounded = false.
+Proof.
+  split.
+  - destruct who, bounded; simpl; intro H; try discriminate; split; reflexivity.
+  - intros [-> ->]. reflexivity.
+Qed.
+
 Section Stopped_call.
   Context {P S K : Type}.
   Variable p_eqb : P -> P -> bool.
@@ -139,6 +147,34 @@ Section Stopped_call.
   Proof.
     intros person g e ms caller Closed. rewrite (a_closed_turn_asks_a_person g e Closed).
     apply R.a_persons_question_runs_only_on_a_persons_answer.
+  Qed.
+
+  Theorem covered_closed_chat_uses_the_queue g e :
+    covered g e -> closed_to_the_judge g ->
+    T.queue_chat_review (answerer g e) false = true.
+  Proof.
+    intros Covered Closed.
+    pose proof (a_covered_call_is_asked_about g e Covered) as Asked.
+    pose proof (off_asks_no_judge g e (closed_is_off g Closed)) as Person.
+    destruct (answerer g e); [contradiction (Asked eq_refl) |
+      contradiction (Person eq_refl) | reflexivity].
+  Qed.
+
+  (** Routing is not a grant. Even a rule that would ordinarily be
+      decided by the workspace mode needs a named person's answer. *)
+  Theorem a_queued_chat_call_runs_only_on_a_persons_answer :
+    forall (person : Type) g e bounded,
+      T.queue_chat_review (answerer g e) bounded = true ->
+      R.modes_decide (R.Scoped (question g e)) = false /\
+      forall ms caller,
+        R.at_place person (R.run person (question g e) ms) caller = R.Ran ->
+        exists who, In (R.Decides person R.A_person (Some who) false) ms.
+  Proof.
+    intros person g e bounded Queued.
+    apply queue_chat_review_exactly in Queued as [Asked _].
+    unfold question. rewrite Asked.
+    split; [apply R.the_modes_never_answer_a_rule|].
+    intros ms caller. apply R.a_persons_question_runs_only_on_a_persons_answer.
   Qed.
 
   (** What a look finds for an answer that fits the call in every other way. *)

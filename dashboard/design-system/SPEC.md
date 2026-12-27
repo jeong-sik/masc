@@ -324,7 +324,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `observability` | 관측 | Observability | `5` |
 | `models` | 모델 | Models | `6` |
 | `settings` | 설정 | Settings | `,` |
-| `account` | 계정 | Account | — |
+| `account` | 내 계정 · 구성원 | Account & Members | — |
 
 **그룹 L1 탭 및 L2 세그먼트**
 

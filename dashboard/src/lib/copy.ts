@@ -68,7 +68,7 @@ export const NAV_TRUNK_COPY = Object.freeze({
   observability: { ko: '관측', en: 'Observability' },
   models: { ko: '모델', en: 'Models' },
   settings: { ko: '설정', en: 'Settings' },
-  account: { ko: '계정', en: 'Account' },
+  account: { ko: '내 계정 · 구성원', en: 'Account & Members' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export const NAV_TRUNK_SHORT_COPY = Object.freeze({

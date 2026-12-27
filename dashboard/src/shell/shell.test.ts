@@ -495,7 +495,7 @@ describe('Proposal A+ Shell components', () => {
       return [found.category, found.label]
     }
     expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeUsage, ROUTE.settingsRepositories].map(row)).toEqual([
-      ['작업', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
+      ['작업', '승인 · 질문'], ['내 계정 · 구성원', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
     ])
   })
 

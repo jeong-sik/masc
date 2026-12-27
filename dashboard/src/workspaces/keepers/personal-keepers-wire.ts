@@ -1075,7 +1075,7 @@ export function formatPersonalKeeperError(
     return `서버 응답 형식이 계약과 다릅니다: ${error.message}`
   }
   if (error.kind === 'unauthorized') {
-    return '세션이 만료되었거나 인증이 필요합니다. 「계정」에서 다시 로그인하세요.'
+    return '세션이 만료되었거나 인증이 필요합니다. 「내 계정 · 구성원」에서 다시 로그인하세요.'
   }
   if (error.kind === 'csrf_rejected') {
     return 'CSRF 검증이 거절되었습니다. 잠시 뒤 다시 시도하세요.'

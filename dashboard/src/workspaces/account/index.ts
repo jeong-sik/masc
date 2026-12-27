@@ -11,7 +11,7 @@
 
 import { html } from '../../lib/html'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
-import { NAV_ACCESS_COPY, NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
+import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { ACCOUNT_SUBROUTES, WORKSPACE_NAV_BY_ID, isRouteLockedForSession, isSubtabActive } from '../../routes/router'
 import { ShellIcon } from '../../shell/icons'
 import '../../shell/shell-ux.css'
@@ -224,7 +224,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
       ${session.kind === 'signed_in'
         ? html`<h1 className="sr-only">${resolveCopy(activeSection?.labelCopy ?? NAV_TRUNK_COPY.account)}</h1>`
-        : html`<h1 className="ap-workspace-title">${resolveCopy(NAV_TRUNK_COPY.account)}</h1>`}
+        : html`<h1 className="ap-workspace-title">${resolveCopy(NAV_SUBTAB_COPY['account-profile'])}</h1>`}
 
       ${session.kind === 'probing' && html`
         <section className="ap-card" role="status">

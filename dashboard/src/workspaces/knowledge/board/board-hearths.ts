@@ -65,6 +65,7 @@ export function BoardHearths(props: {
   /** `null` while the server has not told them: the pick, and the way back to all of them, are there. */
   readonly query: BoardHearths_query$key | null
   readonly picked: string
+  readonly destinations?: string
   readonly onPick: (hearth: string) => void
 }) {
   const { picked, onPick } = props
@@ -76,7 +77,9 @@ export function BoardHearths(props: {
       .map(({ name, count }) => ({ value: name, label: `#${name}`, count })),
     ...subBoards.places,
   ]
-  // A Hearth and a sub-board can have the same name.
+  // A Hearth and a sub-board can have the same name. The post takes a single
+  // value, so show the sub-board's label for that destination.
+  const destinations = new Map(places.map(place => [place.value, place.label]))
   const about = subBoards.places.find((place) => place.value === picked)?.about ?? ''
   return html`
     ${(places.length > 0 || picked !== '') && html`
@@ -90,6 +93,11 @@ export function BoardHearths(props: {
         ${picked !== '' && !places.some((place) => place.value === picked) && html`<option value=${picked}>${picked}</option>`}
         ${places.map((place) => html`<option key=${place.label} value=${place.value}>${place.label} (${place.count})</option>`)}
       </select>
+    `}
+    ${props.destinations && html`
+      <datalist id=${props.destinations}>
+        ${Array.from(destinations, ([value, label]) => html`<option key=${value} value=${value} label=${label} />`)}
+      </datalist>
     `}
     ${about !== '' && html`<p className="kn-body-sm">${about}</p>`}
     ${subBoards.failure !== null && html`

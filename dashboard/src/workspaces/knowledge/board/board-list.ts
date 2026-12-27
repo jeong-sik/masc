@@ -1,6 +1,6 @@
 /** The Board's list: its search, its filters, a form for a new post, and the posts. */
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { graphql, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { BoardListQuery } from '../../../__generated__/BoardListQuery.graphql'
 import { createButtonFace } from '../../../components/common/list-head-buttons'
@@ -51,9 +51,12 @@ function Size({ queryRef }: Read) {
   return html`<${BoardFeedSize} query=${usePreloadedQuery<BoardListQuery>(boardListQuery, queryRef)} />`
 }
 
-function Hearths({ queryRef, filters, onFilter }: Read & Pick<BoardListProps, 'filters' | 'onFilter'>) {
+function Hearths({ queryRef, filters, onFilter, destinations }: Read & Pick<BoardListProps, 'filters' | 'onFilter'> & {
+  readonly destinations: string
+}) {
   const query = usePreloadedQuery<BoardListQuery>(boardListQuery, queryRef)
-  return html`<${BoardHearths} query=${query} picked=${filters.hearth} onPick=${(hearth: string) => onFilter({ hearth })} />`
+  return html`<${BoardHearths} query=${query} picked=${filters.hearth} destinations=${destinations}
+    onPick=${(hearth: string) => onFilter({ hearth })} />`
 }
 
 function Posts({ queryRef, list, openPostId, onOpen }: Read & Pick<BoardListProps, 'list' | 'openPostId' | 'onOpen'>) {
@@ -77,13 +80,17 @@ export function BoardList(props: BoardListProps) {
   const { lastRef, observation, queryRef, waiting } = list
   const late = useLateRead(observation)
   const canWrite = canWriteWorkspaceContent(authSession.value)
-  const [writing, setWriting] = useState(false)
+  // A blank destination is a valid choice. Only null closes the form.
+  const [openedAt, setOpenedAt] = useState<string | null>(null)
+  const writing = openedAt !== null
+  const destinations = useId()
   const pane = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(pane)
 
   const create = createButtonFace(isMobileViewport.value, writing, '새 글')
   const createButton = canWrite && html`
-    <button type="button" className=${create.className} aria-label=${create.ariaLabel} onClick=${() => setWriting(!writing)}>
+    <button type="button" className=${create.className} aria-label=${create.ariaLabel}
+      onClick=${() => setOpenedAt(writing ? null : filters.hearth)}>
       ${create.content}
     </button>
   `
@@ -92,11 +99,12 @@ export function BoardList(props: BoardListProps) {
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.board)} ${queryRef && html`<${Size} queryRef=${queryRef} />`}</h1>
       <${BoardFilterBar} filters=${filters} onFilter=${onFilter} createButton=${createButton}>
         ${lastRef
-          ? html`<${Hearths} queryRef=${lastRef} filters=${filters} onFilter=${onFilter} />`
+          ? html`<${Hearths} queryRef=${lastRef} filters=${filters} onFilter=${onFilter} destinations=${destinations} />`
           : html`<${BoardHearths} query=${null} picked=${filters.hearth} onPick=${(hearth: string) => onFilter({ hearth })} />`}
       <//>
       ${canWrite && html`
-        <${BoardPostComposer} open=${writing} onClose=${() => setWriting(false)} onPosted=${() => void list.reread('press')} />
+        <${BoardPostComposer} openedAt=${openedAt} picked=${filters.hearth} destinations=${destinations}
+          onClose=${() => setOpenedAt(null)} onPosted=${() => void list.reread('press')} />
       `}
       ${queryRef && html`<${Posts} queryRef=${queryRef} list=${list} openPostId=${props.openPostId} onOpen=${props.onOpen} />`}
       <${ReadState}

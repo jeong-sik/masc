@@ -342,6 +342,34 @@ describe('the list', () => {
 })
 
 describe('an open post', () => {
+  it('copies the post id accepted by Keeper tools from the thread the reader opened', async () => {
+    const linked = 'p-2ed2ef716b1f48a59137d889d52d61ba'
+    const title = 'Same title'
+    openBoard([
+      fakePost('p-other', { title }),
+      fakePost(linked, { title, postKind: 'SYSTEM', comments: [fakeComment('c-linked')] }),
+    ], `/knowledge/board/${linked}?comment=c-linked`)
+    await screen.findByText('Says c-linked')
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('refused'))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const copy = () => post().getByRole('button', { name: /^글 번호 복사/ })
+    const reads = board.asked.length
+    press(copy())
+    await waitFor(() => expect(copy().textContent?.trim()).toBe('복사됨'))
+    expect(writeText.mock.calls).toEqual([[linked]])
+    expect(board.asked).toHaveLength(reads)
+
+    const release = hold('BoardPostQuery')
+    press(await list().findByText(title))
+    expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
+    await release()
+    await screen.findByText('Body of p-other')
+    press(copy())
+    await waitFor(() => expect(copy().textContent?.trim()).toBe('복사 안 됨'))
+    expect(writeText.mock.calls).toEqual([[linked], ['p-other']])
+    expect(post().getByText('p-other')).toBeTruthy()
+  })
+
   it('stays when a link opened it and the list does not have it', async () => {
     openBoard([fakePost('p-1'), fakePost('p-beat', { postKind: 'SYSTEM' })], '/knowledge/board/p-beat')
     await screen.findByText('Body of p-beat')
@@ -413,6 +441,7 @@ describe('an open post', () => {
   it('says when it is not there', async () => {
     openBoard([], '/knowledge/board/p-gone')
     await post().findByRole('status')
+    expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
   })
 
   it('stays, with the draft under it, when the answer to a write under another post comes late', async () => {

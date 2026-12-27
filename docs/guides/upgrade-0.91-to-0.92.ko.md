@@ -106,15 +106,6 @@ masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 �
 있는 사람이 `masc_schedule_lane_act_create`로 새로 만들고, 옛 예약은 취소합니다. 예약을 고쳐도 예약한 사람은 바뀌지
 않습니다.
 
-**그런 Add-on의 예약은 그 Add-on을 볼 수 있는 사람에게만 보입니다** (#63282). 운영자만 쓰는 Add-on이면 관리자만 보고
-취소합니다. Keeper가 만든 예약도 그렇습니다. Keeper가 만든 옛 예약은 올린 뒤에 관리자가 취소합니다.
-
-**선언에 `binding.records`가 있는 Add-on은 운영자만 씁니다.** 운영자 퀴즈가 그렇습니다. 그 Add-on의 기록과 질문은
-0.91.0 때 쌓인 것까지 관리자에게만 보입니다. Keeper는 읽거나 부르지 못하고, Keeper가 만든 예약은 회차마다 거절됩니다.
-그런 예약은 관리자가 새로 만듭니다. 이 Add-on의 출력을 `lane_output`으로 받는 선언이 있다면,
-운영자가 그 선언을 고쳐 리비전을 바꾸고 `operator_authority = true`를 설정한 뒤 다시 적용합니다.
-같은 리비전으로 다시 붙이면 저장된 공개 범위가 유지됩니다.
-
 **공유 풀에 있는 Keeper의 Add-on은 0.91.0 때 쌓인 기록까지 워크스페이스 상태를 읽을 수 있는 회원에게 보입니다.**
 **0.92.0을 처음 켜기 전에** 운영자는 이 변경을 각 소유자에게 알리고 공유 범위를 확인받습니다.
 개인 Keeper의 공유는 소유자만 끝낼 수 있습니다.
@@ -192,11 +183,6 @@ Task를 맡을 수 없기 때문입니다.
 `KeeperRosterReady.runtimeId`와 `KeeperPathRest.runtimeId`는 `null`일 수 있습니다.
 `runtimePathRest.status`가 `UNASSIGNED`이면 그 Keeper에 지정한 런타임이 없고, `NOT_LOADED`이면
 서버가 모델 설정을 읽어 쓰지 못한 것입니다. 두 값 모두 처리하도록 앱을 고친 뒤 서버를 올립니다.
-
-**검증 기록과 패치베이의 검사 실행을 GraphQL로 읽는 앱은 빈 칸도 받아야 합니다.**
-`VerificationToolObservation`의 `inputJson`과 `outputExcerpt`, `PatchbayCheckRun.artifacts`,
-`PatchbayCheckRunEnded.sentence`는 `null`일 수 있습니다. 그 Keeper를 읽을 수 없는 사람에게 그렇게 나옵니다. 나머지
-칸은 전과 같습니다.
 
 **플러그인 검수 팀 기능이 없어집니다** (#63096). GraphQL 요청에서 `ModelAccount.takesJobs`,
 `RuntimeResolved.reviewModelCatalog`, `RuntimeResolvedRuntime.reviewModel`을 뺍니다.
@@ -281,22 +267,8 @@ Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 (#63277, #63282). 범위가 `all`인 토큰도 이 이름이 없으면 파일은 404를 받고, 예약과 대기 목록에는 그 Keeper가 나오지
 않습니다. `masc mcp-config`가 만드는 토큰에는 들어 있습니다.
 
-**GraphQL로 Keeper 목록을 읽는 토큰에는 `read_state`가 있어야 합니다.** 전에는 `use_tool`이 있어야 했습니다. 목록은
-누구에게나 실패의 종류와 횟수를 말합니다. 실패한 턴, 도구, 모델 회사가 한 말은 그 Keeper를 읽을 수 있는 사람에게만
-나옵니다. 운영 Keeper를 관리자의 토큰으로 읽으면 여기에도 `manage_operator_keeper`가 있어야 합니다.
-
-**확인을 기다리는 운영자 작업은 관리자의 브라우저 세션에만 나옵니다.** 토큰으로 `masc_operator_snapshot`과
-`masc_operator_digest`를 부르면 그 작업이 나오지 않고 수에도 들지 않습니다.
-
 계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
 `masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.
-
-**공유 기억에는 읽을 수 있는 Keeper가 남긴 문장만 나옵니다.** 관리자의 토큰도 범위에 `manage_operator_keeper`가 없으면
-운영 Keeper가 남긴 문장을 읽지 못합니다. 계정 기록에 없는 Keeper가 남긴 문장은 관리자에게도 보이지 않습니다. 위
-명령으로 기록에 올리면 다시 보입니다.
-
-**`GET /api/v1/keepers/oauth/attached-tools`도 읽을 수 있는 Keeper만 답합니다.** 읽을 수 없는 이름을 적으면 403을
-받습니다.
 
 ## 라디오 방송국
 

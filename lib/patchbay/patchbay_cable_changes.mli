@@ -14,3 +14,6 @@ val between :
     route even though the printed jack address omits them. *)
 
 val is_empty : t -> bool
+
+val same_route : Patchbay_signal.cable -> Patchbay_signal.cable -> bool
+(** Equality of the key used by [between], independent of provisional ids. *)

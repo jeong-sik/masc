@@ -892,10 +892,10 @@ let patch_plan_choices t ~base_path request reqd =
     respond reqd (Server_patch_plan_runtime.choices ~base_path caller))
 ;;
 
-let patch_plan t ~env ~base_path request reqd =
+let patch_plan t handle request reqd =
   with_planner t request reqd (fun ~current _ ->
     with_body ~max_bytes:(Http.Request.max_body_bytes ()) reqd (fun body ->
-      respond reqd (Server_patch_plan_http.run ~env ~base_path ~current ~body)))
+      respond reqd (handle ~current ~body)))
 ;;
 
 (* ---- the unified MCP endpoint (D3) ---- *)
@@ -1001,7 +1001,10 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   |> Server_route.post access Auth_preview_keeper.readers_path (readers_keeper t)
   |> Server_route.post access Auth_preview_keeper.turn_path (keeper_turn t ~env ~base_path)
   |> Server_route.get access Server_patch_plan_http.choices_path (patch_plan_choices t ~base_path)
-  |> Server_route.post access Server_patch_plan_http.path (patch_plan t ~env ~base_path)
+  |> Server_route.post access Server_patch_plan_http.path
+       (patch_plan t (Server_patch_plan_http.run ~env ~base_path))
+  |> Server_route.post access Server_patch_plan_http.review_path
+       (patch_plan t (Server_patch_plan_http.review ~base_path))
   |> Server_route.post
        access
        Auth_preview_keeper.conversation_path

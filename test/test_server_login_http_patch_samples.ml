@@ -47,7 +47,7 @@ let scenario name () =
   let initial = Test_server_login_http_fixture.get_ok (parse "[patch]\nname = \"Example\"\nenabled = false\n") in
   let turn ~prompt ~tools =
     let input = Yojson.Safe.from_string prompt in
-    Alcotest.(check string) "the case's request" case.request (U.member "plan" input |> U.to_string);
+    Alcotest.(check string) "the case's request" case.request (U.member "plan" input |> Client.request_text);
     List.iter (fun address ->
       let module_ = F.module_addr_to_string address in
       Client.expect module_ true (Client.call tools "patchbay_catalog" (`Assoc ["module", `String module_])))

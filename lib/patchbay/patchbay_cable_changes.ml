@@ -34,6 +34,8 @@ let route (cable : Signal.cable) =
   in
   Signal.ends_of_cable cable, cable.wake, filter, cable.exclude_actor, Option.map gate_key cable.gate
 
+let same_route a b = route a = route b
+
 let unmatched candidates against =
   let counts = List.fold_left (fun counts cable ->
     Route.update (route cable) (function None -> Some 1 | Some n -> Some (n + 1)) counts

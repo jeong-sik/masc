@@ -119,8 +119,20 @@ let connection source target =
 let addition ?(source="domain:tasks.out.task_submitted") keeper =
   connection source ("keeper:" ^ keeper ^ ".in.inbox")
 
+let request_text lines =
+  U.to_list lines |> List.map (fun line -> U.member "text" line |> U.to_string)
+  |> String.concat "\n"
+
+let cite refs row =
+  `Assoc (("sources", `List (List.map (fun id -> `String id) refs)) :: U.to_assoc row)
+
 let changes ?(remove=[]) ?(extra=[]) add =
-  `Assoc (["add", `List add; "remove", `List remove; "explanation", `String "제출 시 알림"] @ extra)
+  let cited row = match U.member "sources" row with
+    | `Null -> cite ["1.1"] row
+    | _ -> row in
+  let drop id = cited (`Assoc ["id", id]) in
+  `Assoc (["add", `List (List.map cited add); "remove", `List (List.map drop remove);
+           "explanation", `String "제출 시 알림"] @ extra)
 
 let propose tools ?remove ?extra add =
   call tools "patchbay_propose" (changes ?remove ?extra add)
@@ -217,9 +229,14 @@ to = "keeper:%s.in.inbox"
       | true, [params] ->
           let text = U.member "input" params |> U.index 0 |> U.member "text" |> U.to_string in
           let prompt = Yojson.Safe.from_string text in
-          Alcotest.(check string) "user plan reaches exactly this turn" instruction (U.member "plan" prompt |> U.to_string);
-          Alcotest.(check bool) "only explicitly continued exchanges" true
-            (U.member "previous_turns" prompt = (if existing then previous else `Null));
+          Alcotest.(check string) "user plan reaches exactly this turn" instruction (U.member "plan" prompt |> request_text);
+          let exchanges = match U.member "previous_turns" prompt with
+            | `Null -> []
+            | turns -> U.to_list turns |> List.map (fun turn ->
+                request_text (U.member "request" turn), U.member "answer" turn |> U.to_string)
+          in
+          Alcotest.(check (list (pair string string))) "only explicitly continued exchanges"
+            (if existing then ["완료도 알려줘", "다른 조건도 있나요?"] else []) exchanges;
           Alcotest.(check bool) "no previous document metadata" false (contains ~sub:"preview-only metadata" text);
           let previous_sources = if existing then ["domain:tasks.out.task_done"] else [] in
           Alcotest.(check (list string)) "the previous suggestion is the working wiring" previous_sources
@@ -301,6 +318,8 @@ to = "keeper:desk.in.inbox"
   let history = [{Plan.request = instruction; answer = "계속할까요?"}] in
   Alcotest.(check bool) "an earlier suggestion cannot remove a managed route" true
     (Result.is_error (Plan.resume ~read ~check:Result.ok ~history ~preview:(Some []) base));
+  Alcotest.(check bool) "partial selection cannot remove a managed route" true
+    (Result.is_error (Plan.review_selection ~read ~check:Result.ok base []));
   let turn ~prompt:_ ~tools =
     expect "removing a managed path invalidates the whole edit" false
       (propose tools ~remove:[`String "task"; `String "mention"] []);
@@ -498,7 +517,7 @@ let proposal () =
   with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
     let turn ~prompt ~tools =
       let input = Yojson.Safe.from_string prompt in
-      Alcotest.(check string) "the exact user plan" instruction (U.to_string (U.member "plan" input));
+      Alcotest.(check string) "the exact user plan" instruction (request_text (U.member "plan" input));
       Alcotest.(check bool) "no draft metadata" false (contains ~sub:"not model input" prompt);
       Alcotest.(check (list string)) "only two tools"
         ["patchbay_catalog"; "patchbay_propose"]
@@ -543,7 +562,7 @@ let proposal () =
     let refined : R.answer = plan ~message ~follow_up (fun ~prompt ~tools ->
       let input = Yojson.Safe.from_string prompt in
       Alcotest.(check string) "send only the new instruction as the current request" message
-        (U.member "plan" input |> U.to_string);
+        (U.member "plan" input |> request_text);
       let id = U.member "current_cables" input |> U.index 0 |> U.member "id" in
       expect "replace the provisional route" true
         (propose tools ~remove:[id] [addition ~source:"domain:tasks.out.task_done" keeper]);
@@ -567,6 +586,74 @@ to = "keeper:missing.in.inbox"
       (fun ~prompt:_ ~tools:_ -> Alcotest.fail "do not spend a turn on an unavailable preview") in
     Alcotest.(check bool) "recheck the previous destination before calling" true (rejected.status = R.Bad_request_400);
     Alcotest.(check bool) "no save" false (Sys.file_exists file))
+
+let review_sources () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
+    let message = "제출 알림\n\n완료 알림\n제출 알림" in
+    let answer : R.answer = plan ~message (fun ~prompt ~tools ->
+      let lines = U.member "plan" (Yojson.Safe.from_string prompt) in
+      Alcotest.(check string) "preserve the exact text including gaps" message (request_text lines);
+      let third = U.member "id" (U.index 2 lines) |> U.to_string in
+      let done_ = addition ~source:"domain:tasks.out.task_done" keeper in
+      List.iter (fun sources ->
+        expect "a missing, repeated or imaginary source cannot justify a change" false
+          (propose tools [cite sources done_]))
+        [[]; ["1.2"]; ["2.1"]; [third; third]];
+      expect "an edit can refer to two distinct occurrences of the same text" true
+        (propose tools [cite ["1.1"; "1.4"] (addition keeper); cite [third] done_]);
+      Ok "확인해 주세요") in
+    if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
+    let json = Yojson.Safe.from_string answer.body in
+    let evidence = U.member "evidence" json in
+    let links = U.member "links" evidence |> U.to_list in
+    let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" json |> U.to_string)) in
+    let sources (c : Patchbay_signal.cable) =
+      let link = List.find (fun row -> U.member "id" row = `String c.id) links in
+      U.member "sources" link |> U.to_list |> List.map U.to_string
+    in
+    Alcotest.(check (list (list string))) "sources follow the validated cable"
+      [["1.1"; "1.4"]; ["1.3"]] (List.map sources doc.cables);
+    Alcotest.(check bool) "no write" false (Sys.file_exists file))
+
+let review_selection () =
+  with_person (fun t router me csrf ->
+    with_zone_published t @@ fun () ->
+    let writer = pat_with router me ~csrf editing in
+    let token = pat_with router me ~csrf planning in
+    let keeper = M.make_the_keeper router writer in
+    let review ?(headers = bearer token) ?(extra=[]) ?(revision=`Null) text =
+      let fields = ["draft_toml", `String draft; "selection_toml", `String text;
+        "patch_id", `String patch_id; "runtime_id", `String runtime; "expected_revision", revision] in
+      send (fresh_browser ()) router ~meth:"POST" ~path:Http_plan.review_path
+        ~headers ~body:(Yojson.Safe.to_string (`Assoc (fields @ extra)))
+    in
+    let selected name = Printf.sprintf {|[patch]
+name = "ignore this change"
+enabled = true
+[[cables]]
+id = "cable-2"
+from = "domain:tasks.out.task_done"
+to = "keeper:%s.in.inbox"
+|} name in
+    let only_second = selected keeper in
+    let status = Alcotest.(check int) in
+    status "requires a person" 401 (review ~headers:[] only_second).status;
+    status "no plan on the review path" 400 (review ~extra:["plan", `String instruction] only_second).status;
+    status "reject a selection with no effective edit" 400 (review draft).status;
+    status "an unseen destination is not available" 400 (review (selected "missing")).status;
+    let result = review only_second in
+    if result.status <> 200 then Alcotest.fail result.body;
+    let answer = Yojson.Safe.from_string result.body in
+    let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" answer |> U.to_string)) in
+    Alcotest.(check bool) "return only the selected route with its reviewed id on a disabled base"
+      true (not doc.enabled && String.equal doc.name "Work" && String.equal doc.description "not model input"
+            && U.member "added" answer = `List [`String "cable-2"] && U.member "removed" answer = `List []
+            && List.map (fun (c : Patchbay_signal.cable) -> c.id) doc.cables = ["cable-2"]);
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    Alcotest.(check bool) "review does not publish" false
+      (Sys.file_exists (P.patch_file_path ~config_root ~id:patch_id));
+    let _saved = save_patch router writer "[patch]\nname = \"Other\"\nenabled = false\n" in
+    status "someone saved first" 409 (review only_second).status)
 
 let proposal_comparison () =
   with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
@@ -610,6 +697,10 @@ to = "keeper:%s.in.inbox"
     let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" json |> U.to_string)) in
     (match doc.cables with
      | [kept] ->
+         let carried = U.member "evidence" json |> U.member "links" |> U.index 0 in
+         Alcotest.(check bool) "a surviving route points to the previous displayed id despite renumbering"
+           true (U.member "id" carried = `String kept.id
+                 && U.member "previous_id" carried = `String "shown-notice");
          Alcotest.(check string) "the remaining route" "domain:tasks.out.task_done"
            (Patchbay_first_class.out_jack_to_string kept.from_jack);
          Alcotest.(check bool) "the original draft gains that route and loses nothing" true
@@ -697,6 +788,8 @@ let suites =
       Alcotest.test_case "saved elsewhere while resuming" `Quick (interrupted_preview `Save);
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;
+      Alcotest.test_case "relate validated changes to the actual user's lines" `Quick review_sources;
+      Alcotest.test_case "recheck a selection without invoking a client or publishing" `Quick review_selection;
       Alcotest.test_case "compare with both the displayed suggestion and the editor" `Quick proposal_comparison;
       Alcotest.test_case "no stale suggestion after refusal, failure or simultaneous save" `Quick failure
     ] ]

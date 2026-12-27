@@ -249,9 +249,9 @@ export function StudyFeedback({ data, askId, onLeave }: {
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
-  // The denominator excludes skipped and void questions. A fraction by
-  // itself cannot tell us that the entire round has been answered correctly.
-  const allCorrect = round && round.pending === 0 && round.skipped === 0 && round.voided === 0
+  // The published denominator includes skips. Pending and void questions
+  // are outside it, so even a published 1/1 may cover only part of the round.
+  const allCorrect = round && round.pending === 0 && round.voided === 0
     && round.score.d > 0 && round.score.n === round.score.d
   const choose = (id: View['kind'], label: string) => html`
     <button type="button" aria-pressed=${view.kind === id}

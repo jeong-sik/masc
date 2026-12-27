@@ -48,26 +48,33 @@ it('reads the package score, recovery and open topics only from the named worker
 it('waits for a published round and keeps partial results distinct from a perfect round', () => {
   updateUserPrefs({ theme: 'cult' })
   const data = readStudyRows(rows, address)
-  const complete = { score: { n: 1, d: 1 }, pending: 0, skipped: 0, voided: 0 }
-  const panel = (round: typeof complete | null) => {
-    const rounds = new Map(data.rounds)
-    if (round) rounds.set('s01', round)
-    else rounds.delete('s01')
-    return html`<${StudyFeedback} data=${{ ...data, rounds }} askId="s01-ask" onLeave=${vi.fn()} />`
-  }
-  const view = render(panel(null))
+  const panel = (ask: string, rounds = data.rounds) =>
+    html`<${StudyFeedback} data=${{ ...data, rounds }} askId=${ask} onLeave=${vi.fn()} />`
+  const awaiting = new Map(data.rounds)
+  awaiting.delete('s02')
+  const view = render(panel('s02-ask', awaiting))
   expect(view.queryByRole('status', { name: '이번 회차' })).toBeNull()
-  const pose = () => view.getByRole('status', { name: '이번 회차' })
-    .querySelector('.study-guide')?.getAttribute('data-pose')
-  view.rerender(panel({ ...complete, pending: 1 }))
+  const result = () => view.getByRole('status', { name: '이번 회차' })
+  const pose = () => result().querySelector('.study-guide')?.getAttribute('data-pose')
+  // The package fixture has one correct answer, a skip and a void in s01.
+  view.rerender(panel('s01-ask'))
+  expect(pose()).toBe('review')
+  expect(result().textContent).toContain('1 / 2')
+  view.rerender(panel('s03-ask'))
+  expect(pose()).toBe('review')
+  const perfect = data.rounds.get('s02')
+  if (!perfect) throw new Error('missing graded round')
+  const withCounts = (change: Partial<typeof perfect>) =>
+    panel('s02-ask', new Map(data.rounds).set('s02', { ...perfect, ...change }))
+  view.rerender(withCounts({ pending: 1 }))
   expect(pose()).toBe('waiting')
-  for (const partial of [{ skipped: 1 }, { voided: 1 }, { score: { n: 0, d: 0 } }, { score: { n: 1, d: 2 } }]) {
-    view.rerender(panel({ ...complete, ...partial }))
-    expect(pose()).toBe('review')
-  }
-  view.rerender(panel(complete))
+  view.rerender(withCounts({ voided: 1 }))
+  expect(pose()).toBe('review')
+  view.rerender(withCounts({ score: { n: 0, d: 0 } }))
+  expect(pose()).toBe('review')
+  view.rerender(panel('s02-ask'))
   expect(pose()).toBe('done')
-  expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 1')
+  expect(result().textContent).toContain('1 / 1')
 })
 
 it('repeats missed cards, finishes one practice pass and leaves the graded record intact', () => {

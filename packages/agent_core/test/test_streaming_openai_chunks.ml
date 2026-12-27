@@ -733,10 +733,8 @@ let test_plain_delta_field_drops_openrouter_details () =
     -> Alcotest.fail "expected OpenAI chunk"
 ;;
 
-let expect_split_parse_failed label expected_reason data =
-  let parsed =
-    OW.parse_openai_sse_chunk ~streaming_reasoning:(RD.Delta_field_and_details "reasoning_content") data
-  in
+let expect_reasoning_parse_failed ~streaming_reasoning label expected_reason data =
+  let parsed = OW.parse_openai_sse_chunk ~streaming_reasoning data in
   match parsed with
   | OW.Openai_parse_failed { reason; raw } ->
     Alcotest.(check string) (label ^ " reason") expected_reason reason;
@@ -755,6 +753,28 @@ let expect_split_parse_failed label expected_reason data =
   | OW.Openai_provider_error _
   | OW.Openai_undeclared_reasoning_member _ ->
     Alcotest.fail (label ^ ": expected parse failure")
+;;
+
+let expect_split_parse_failed =
+  expect_reasoning_parse_failed
+    ~streaming_reasoning:(RD.Delta_field_and_details "reasoning_content")
+;;
+
+(* However the row declares it, a declared member that is not text is refused
+   by its name. *)
+let test_parse_declared_member_that_is_not_text_is_refused () =
+  List.iter
+    (fun (label, streaming_reasoning) ->
+       expect_reasoning_parse_failed
+         ~streaming_reasoning
+         label
+         "malformed_delta_reasoning_field:reasoning_content:not_string"
+         {|{"id":"c","model":"m","choices":[{"index":0,"delta":{"reasoning_content":["bad"],"reasoning":"text"},"finish_reason":null}]}|})
+    [ "one member", RD.Delta_field "reasoning_content"
+    ; ( "either member"
+      , RD.Delta_field_either { replayed = "reasoning_content"; also_read = "reasoning" } )
+    ; "member and details", RD.Delta_field_and_details "reasoning_content"
+    ]
 ;;
 
 let test_parse_minimax_split_malformed_details_fails_closed () =
@@ -851,6 +871,10 @@ let suites =
             "undeclared reasoning member is typed"
             `Quick
             test_parse_undeclared_reasoning_member_is_typed
+      ; test_case
+            "declared member that is not text is refused by name"
+            `Quick
+            test_parse_declared_member_that_is_not_text_is_refused
       ; test_case
             "blank declared member does not fall through"
             `Quick

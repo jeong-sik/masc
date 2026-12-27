@@ -1,9 +1,14 @@
-(** Pixel sizes read from the header of a JPEG, GIF or WebP image. {!Rgb_png}
-    reads a PNG's.
+(** Pixel sizes read from the header of an image: positive [(width, height)],
+    or [None] when the header is cut short, broken or says zero. *)
 
-    The caller has already told the format from the first bytes. Each function
-    answers positive [(width, height)], or [None] when the header is cut short,
-    broken or says zero. *)
+val dimensions : string -> (int * int) option
+(** The size of a PNG, JPEG, GIF or WebP image, told apart by its first bytes
+    ({!Image_format.of_bytes}). [None] for anything else too. *)
+
+(** {1 One format}
+
+    For a caller that has already told the format. {!Rgb_png} reads a PNG's
+    size. *)
 
 val jpeg_dimensions : string -> (int * int) option
 (** The size in the first frame header. *)

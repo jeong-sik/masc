@@ -328,7 +328,7 @@ let execute t = function
             with
             | Error err -> Error (Http_client.http_error_to_string err)
             | Ok bytes ->
-                let dims = Png_decode.image_dimensions bytes in
+                let dims = Raster_header.dimensions bytes in
                 let decoded = Some (Png_decode.decode_rgba bytes) in
                 Ok (bytes, dims, decoded)
           in

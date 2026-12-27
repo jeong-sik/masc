@@ -26,6 +26,11 @@
  (libraries masc_tui_core masc_tui_term masc_tui_keymap unix alcotest))
 
 (test
+ (name test_raster_images)
+ (modules test_raster_images)
+ (libraries masc_tui_term masc.masc_compression fmt alcotest))
+
+(test
  (name test_graphics)
  (modules test_graphics)
  (libraries masc_tui_core masc_tui_term base64 alcotest))

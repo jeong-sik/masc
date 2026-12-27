@@ -533,18 +533,6 @@ let test_runtime_caps () =
 
 let test_png_decode_and_halfblock () =
   let png = make_test_png_2x2 () in
-  check (option (pair int int)) "PNG dimensions 2x2" (Some (2, 2))
-    (Png_decode.image_dimensions png);
-  (* GIF89a minimal header: 320x240 LE *)
-  let gif_hdr = "GIF89a\064\001\240\000" in
-  check (option (pair int int)) "GIF dimensions 320x240" (Some (320, 240))
-    (Png_decode.image_dimensions gif_hdr);
-  (* JPEG minimal SOF0: height=480 (0x01E0), width=640 (0x0280) *)
-  let jpeg_hdr =
-    "\255\216\255\192\000\011\008\001\224\002\128\001\001\017\000"
-  in
-  check (option (pair int int)) "JPEG SOF0 dimensions 640x480" (Some (640, 480))
-    (Png_decode.image_dimensions jpeg_hdr);
   match Png_decode.decode_rgba png with
   | Error err -> fail ("Png_decode.decode_rgba failed: " ^ err)
   | Ok img ->
@@ -1611,191 +1599,6 @@ let test_inspector_cached_decode_and_halfblock_max_px () =
   render_and_check "zoomed frame renders from cached decoded_rgba" m_zoom;
   let m_pan, _ = Update.step ~now:t0 m_zoom (Msg.Key_event (char_key "l")) in
   render_and_check "panned frame renders from cached decoded_rgba" m_pan
-
-(* --- 13. P3: Early abort on inflate cap + 1/2/4-bit grayscale & indexed PNG --- *)
-
-let png_crc32 s =
-  let crc = ref 0xFFFFFFFFl in
-  for i = 0 to String.length s - 1 do
-    crc := Int32.logxor !crc (Int32.of_int (Char.code s.[i]));
-    for _ = 0 to 7 do
-      if Int32.logand !crc 1l <> 0l then
-        crc := Int32.logxor (Int32.shift_right_logical !crc 1) 0xEDB88320l
-      else crc := Int32.shift_right_logical !crc 1
-    done
-  done;
-  Int32.logxor !crc 0xFFFFFFFFl
-
-let add_be32 buf v =
-  Buffer.add_char buf (Char.chr (Int32.to_int (Int32.logand (Int32.shift_right_logical v 24) 0xFFl)));
-  Buffer.add_char buf (Char.chr (Int32.to_int (Int32.logand (Int32.shift_right_logical v 16) 0xFFl)));
-  Buffer.add_char buf (Char.chr (Int32.to_int (Int32.logand (Int32.shift_right_logical v 8) 0xFFl)));
-  Buffer.add_char buf (Char.chr (Int32.to_int (Int32.logand v 0xFFl)))
-
-let make_png_chunk kind data =
-  let buf = Buffer.create (12 + String.length data) in
-  add_be32 buf (Int32.of_int (String.length data));
-  Buffer.add_string buf kind;
-  Buffer.add_string buf data;
-  add_be32 buf (png_crc32 (kind ^ data));
-  Buffer.contents buf
-
-let zlib_stored_blocks raw =
-  let len = String.length raw in
-  let buf = Buffer.create (len + 64) in
-  (* Zlib header: CMF=0x78 (deflate, 32K window), FLG=0x01 (check bits) *)
-  Buffer.add_char buf '\x78';
-  Buffer.add_char buf '\x01';
-  let rec write_blocks off =
-    let rem = len - off in
-    let chunk = Int.min rem 65535 in
-    let is_final = off + chunk >= len in
-    Buffer.add_char buf (if is_final then '\x01' else '\x00');
-    Buffer.add_char buf (Char.chr (chunk land 0xFF));
-    Buffer.add_char buf (Char.chr ((chunk lsr 8) land 0xFF));
-    let nlen = chunk lxor 0xFFFF in
-    Buffer.add_char buf (Char.chr (nlen land 0xFF));
-    Buffer.add_char buf (Char.chr ((nlen lsr 8) land 0xFF));
-    Buffer.add_substring buf raw off chunk;
-    if not is_final then write_blocks (off + chunk)
-  in
-  write_blocks 0;
-  (* Adler-32 checksum *)
-  let s1 = ref 1 in
-  let s2 = ref 0 in
-  for i = 0 to len - 1 do
-    s1 := (!s1 + Char.code raw.[i]) mod 65521;
-    s2 := (!s2 + !s1) mod 65521
-  done;
-  let adler = Int32.logor (Int32.shift_left (Int32.of_int !s2) 16) (Int32.of_int !s1) in
-  add_be32 buf adler;
-  Buffer.contents buf
-
-let build_raw_png ~width ~height ~bit_depth ~color_type ?plte ?trns scanlines_raw =
-  let ihdr = Buffer.create 13 in
-  add_be32 ihdr (Int32.of_int width);
-  add_be32 ihdr (Int32.of_int height);
-  Buffer.add_char ihdr (Char.chr bit_depth);
-  Buffer.add_char ihdr (Char.chr color_type);
-  Buffer.add_char ihdr '\000';
-  Buffer.add_char ihdr '\000';
-  Buffer.add_char ihdr '\000';
-  let out = Buffer.create 256 in
-  Buffer.add_string out Rgb_png.signature;
-  Buffer.add_string out (make_png_chunk "IHDR" (Buffer.contents ihdr));
-  Option.iter (fun p -> Buffer.add_string out (make_png_chunk "PLTE" p)) plte;
-  Option.iter (fun t -> Buffer.add_string out (make_png_chunk "tRNS" t)) trns;
-  Buffer.add_string out (make_png_chunk "IDAT" (zlib_stored_blocks scanlines_raw));
-  Buffer.add_string out (make_png_chunk "IEND" "");
-  Buffer.contents out
-
-let px_at (img : Png_decode.rgba_image) ~x ~y =
-  let o = ((y * img.width) + x) * 4 in
-  ( Char.code (Bytes.get img.rgba o)
-  , Char.code (Bytes.get img.rgba (o + 1))
-  , Char.code (Bytes.get img.rgba (o + 2))
-  , Char.code (Bytes.get img.rgba (o + 3)) )
-
-let test_png_decode_sub_byte_and_inflate_cap () =
-  let rgba_t = testable (fun fmt (r, g, b, a) -> Format.fprintf fmt "(%d,%d,%d,%d)" r g b a) ( = ) in
-  (* 13a. Oversized IDAT aborts immediately at inflate cap *)
-  let oversized_png =
-    build_raw_png ~width:1 ~height:1 ~bit_depth:8 ~color_type:6
-      (String.make (256 * 1024) '\000')
-  in
-  (match Png_decode.decode_rgba oversized_png with
-  | Error msg ->
-      check bool "inflate cap rejects oversized IDAT" true
-        (contains_sub ~needle:"exceeds expected decompressed size" ~haystack:msg)
-  | Ok _ -> fail "expected oversized IDAT to fail at inflate cap");
-
-  (* 13b. 1-bit grayscale 3x2 (odd width -> 5 trailing padding bits per row) *)
-  (* Row 0: bits 1,0,1 -> 0b101_00000 = 0xA0; Row 1: bits 0,1,0 -> 0b010_00000 = 0x40 *)
-  let gray1 =
-    build_raw_png ~width:3 ~height:2 ~bit_depth:1 ~color_type:0
-      "\x00\xA0\x00\x40"
-  in
-  (match Png_decode.decode_rgba gray1 with
-  | Error err -> fail ("1-bit grayscale decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "gray1 (0,0)" (255, 255, 255, 255) (px_at img ~x:0 ~y:0);
-      check rgba_t "gray1 (1,0)" (0, 0, 0, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "gray1 (2,0)" (255, 255, 255, 255) (px_at img ~x:2 ~y:0);
-      check rgba_t "gray1 (0,1)" (0, 0, 0, 255) (px_at img ~x:0 ~y:1);
-      check rgba_t "gray1 (1,1)" (255, 255, 255, 255) (px_at img ~x:1 ~y:1);
-      check rgba_t "gray1 (2,1)" (0, 0, 0, 255) (px_at img ~x:2 ~y:1));
-
-  (* 13c. 2-bit grayscale 3x2: [0,1,2] = 0b00_01_10_00 = 0x18; [3,2,1] = 0b11_10_01_00 = 0xE4 *)
-  let gray2 =
-    build_raw_png ~width:3 ~height:2 ~bit_depth:2 ~color_type:0
-      "\x00\x18\x00\xE4"
-  in
-  (match Png_decode.decode_rgba gray2 with
-  | Error err -> fail ("2-bit grayscale decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "gray2 (0,0)" (0, 0, 0, 255) (px_at img ~x:0 ~y:0);
-      check rgba_t "gray2 (1,0)" (85, 85, 85, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "gray2 (2,0)" (170, 170, 170, 255) (px_at img ~x:2 ~y:0);
-      check rgba_t "gray2 (0,1)" (255, 255, 255, 255) (px_at img ~x:0 ~y:1);
-      check rgba_t "gray2 (1,1)" (170, 170, 170, 255) (px_at img ~x:1 ~y:1);
-      check rgba_t "gray2 (2,1)" (85, 85, 85, 255) (px_at img ~x:2 ~y:1));
-
-  (* 13d. 4-bit grayscale 3x1 + tRNS(15): nibbles [0,8,15] -> bytes 0x08, 0xF0 *)
-  let gray4 =
-    build_raw_png ~width:3 ~height:1 ~bit_depth:4 ~color_type:0
-      ~trns:"\x00\x0F" "\x00\x08\xF0"
-  in
-  (match Png_decode.decode_rgba gray4 with
-  | Error err -> fail ("4-bit grayscale decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "gray4 (0,0)" (0, 0, 0, 255) (px_at img ~x:0 ~y:0);
-      check rgba_t "gray4 (1,0)" (136, 136, 136, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "gray4 (2,0) tRNS transparent" (255, 255, 255, 0) (px_at img ~x:2 ~y:0));
-
-  (* 13e. 1-bit indexed 3x2 + PLTE + tRNS *)
-  let plte2 = "\xFF\x00\x00" ^ "\x00\x00\xFF" in
-  let idx1 =
-    build_raw_png ~width:3 ~height:2 ~bit_depth:1 ~color_type:3
-      ~plte:plte2 ~trns:"\xFF\x80" "\x00\xA0\x00\x40"
-  in
-  (match Png_decode.decode_rgba idx1 with
-  | Error err -> fail ("1-bit indexed decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "idx1 (0,0) blue alpha=128" (0, 0, 255, 128) (px_at img ~x:0 ~y:0);
-      check rgba_t "idx1 (1,0) red alpha=255" (255, 0, 0, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "idx1 (2,0) blue alpha=128" (0, 0, 255, 128) (px_at img ~x:2 ~y:0);
-      check rgba_t "idx1 (1,1) blue alpha=128" (0, 0, 255, 128) (px_at img ~x:1 ~y:1));
-
-  (* 13f. 2-bit indexed 3x1 + PLTE *)
-  let plte4 =
-    "\xFF\x00\x00" ^ "\x00\xFF\x00" ^ "\x00\x00\xFF" ^ "\xFF\xFF\x00"
-  in
-  let idx2 =
-    build_raw_png ~width:3 ~height:1 ~bit_depth:2 ~color_type:3 ~plte:plte4
-      "\x00\x6C" (* 0b01_10_11_00 -> indices 1, 2, 3 *)
-  in
-  (match Png_decode.decode_rgba idx2 with
-  | Error err -> fail ("2-bit indexed decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "idx2 (0,0) green" (0, 255, 0, 255) (px_at img ~x:0 ~y:0);
-      check rgba_t "idx2 (1,0) blue" (0, 0, 255, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "idx2 (2,0) yellow" (255, 255, 0, 255) (px_at img ~x:2 ~y:0));
-
-  (* 13g. 4-bit indexed 3x2 + PLTE + tRNS (odd width -> 2 bytes/row) *)
-  let idx4 =
-    build_raw_png ~width:3 ~height:2 ~bit_depth:4 ~color_type:3
-      ~plte:plte4 ~trns:"\xFF\xFF\x40\xFF"
-      "\x00\x01\x20\x00\x32\x10"
-  in
-  match Png_decode.decode_rgba idx4 with
-  | Error err -> fail ("4-bit indexed decode failed: " ^ err)
-  | Ok img ->
-      check rgba_t "idx4 (0,0) red" (255, 0, 0, 255) (px_at img ~x:0 ~y:0);
-      check rgba_t "idx4 (1,0) green" (0, 255, 0, 255) (px_at img ~x:1 ~y:0);
-      check rgba_t "idx4 (2,0) blue alpha=64" (0, 0, 255, 64) (px_at img ~x:2 ~y:0);
-      check rgba_t "idx4 (0,1) yellow" (255, 255, 0, 255) (px_at img ~x:0 ~y:1);
-      check rgba_t "idx4 (1,1) blue alpha=64" (0, 0, 255, 64) (px_at img ~x:1 ~y:1);
-      check rgba_t "idx4 (2,1) green" (0, 255, 0, 255) (px_at img ~x:2 ~y:1)
 
 (* --- 14. Rich Media: Pele Charts/SVG/Graph, AlphaTex, Video Posters, /play & /stop --- *)
 
@@ -3078,7 +2881,7 @@ let () =
           test_case "Board create sends attachments" `Quick
             test_board_create_sends_attachments;
           test_case "Runtime derived caps" `Quick test_runtime_caps;
-          test_case "Png_decode multi-format headers & Halfblock 24-bit RGB" `Quick
+          test_case "Png_decode & Halfblock 24-bit RGB" `Quick
             test_png_decode_and_halfblock;
           test_case "Document_graphics Kitty ?format=png, iTerm2, Halfblock" `Quick
             test_document_graphics_all_protocols;
@@ -3096,8 +2899,6 @@ let () =
             test_board_uploads_stay_with_their_form;
           test_case "P2-3: Inspector caches decoded RGBA & halfblock max_px=1280" `Quick
             test_inspector_cached_decode_and_halfblock_max_px;
-          test_case "P3: Png_decode early inflate cap abort & 1/2/4-bit PNGs" `Quick
-            test_png_decode_sub_byte_and_inflate_cap;
           test_case "Rich media: Pele charts/svg/graph, AlphaTex, video poster, /play & /stop" `Quick
             test_rich_media_pele_alphatex_and_playback;
           test_case "9-format content sniffing, rendition wire decoders, Embed_document" `Quick

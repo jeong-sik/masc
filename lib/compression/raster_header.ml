@@ -32,7 +32,10 @@ let rec jpeg_walk bytes offset =
   then None
   else (
     let code = Char.code bytes.[offset + 1] in
-    if code = 0x01 || (code >= 0xd0 && code <= 0xd7)
+    (* Any number of 0xff bytes may fill the space before a marker. *)
+    if code = 0xff
+    then jpeg_walk bytes (offset + 1)
+    else if code = 0x01 || (code >= 0xd0 && code <= 0xd7)
     then jpeg_walk bytes (offset + 2)
     else if sof_marker code
     then
@@ -100,4 +103,13 @@ let webp_dimensions bytes =
       else None
     else None)
   else None
+;;
+
+let dimensions bytes =
+  match Image_format.of_bytes bytes with
+  | Some Image_format.Png -> Rgb_png.header_dimensions bytes
+  | Some Image_format.Jpeg -> jpeg_dimensions bytes
+  | Some Image_format.Gif -> gif_dimensions bytes
+  | Some Image_format.Webp -> webp_dimensions bytes
+  | None -> None
 ;;

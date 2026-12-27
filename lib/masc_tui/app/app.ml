@@ -220,7 +220,7 @@ let desired_inspector_graphic ~(probe : Probe.observation) ~term_program
                 let img_px =
                   match dims_opt with
                   | Some (w, h) when w > 0 && h > 0 -> Some (w, h)
-                  | _ -> Png_decode.image_dimensions png_bytes
+                  | _ -> Raster_header.dimensions png_bytes
                 in
                 (match img_px with
                 | None -> None

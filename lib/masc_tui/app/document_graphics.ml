@@ -270,7 +270,7 @@ let request_preview t ~sw ~base_path ~fetch_retained ~pixels_left ~bytes_left
         | Some _ -> Budget_limited
         | None -> Unavailable "The image is not a complete PNG")
     | Mode_iterm2 -> (
-        match Png_decode.image_dimensions body with
+        match Raster_header.dimensions body with
         | Some ((width, height) as pixels) when within_document_pixel_budget pixels ->
             if width * height <= pixels_left then
               Preview_ready (Raw_raster { bytes = body; pixels; mode })

@@ -8,6 +8,7 @@ import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
+import { embedBacking } from '../../../../tools/alphatex/studio-web/backing-gp.mjs'
 
 const threeBars = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
 
@@ -198,6 +199,86 @@ it('loops two beats, cuts them into rests, pastes them twice, and restores the l
   expect(notes()).toEqual([1, 0, 0, 0])
   pick('repeat').click()
   expect(plays[1]).toEqual(plays[0])
+})
+
+it('tracks the recorded second bar in the editor, including insertion, removal and undo', async () => {
+  const archive = openGpArchive(threeBars, { engine, zip })
+  const { bars } = archive.performance()
+  const take = new Uint8Array(48)
+  take.set([82, 73, 70, 70, 40, 0, 0, 0, 87, 65, 86, 69])
+  const original = embedBacking(archive.current.bytes, {
+    engine, zip, bars, bytes: take, name: 'recording.wav', duration: 8,
+    markers: [{ bar: 1, seconds: 0 }, { bar: 2, seconds: 2.5 }],
+  })
+  const before = original.slice()
+  const audio = new Float32Array(80).fill(0.25)
+  const decode = vi.fn(async () => ({ length: 80, sampleRate: 10, numberOfChannels: 1, getChannelData: () => audio }))
+  vi.stubGlobal('OfflineAudioContext', class { decodeAudioData(input) { return decode(input) } })
+  const player = { play: vi.fn(), stop() {}, close() {}, setBacking: vi.fn(), setBackingVolume: vi.fn(), change: vi.fn() }
+  const renderWave = vi.fn((_bytes, signal) => new Promise(resolve =>
+    signal.addEventListener('abort', () => resolve(null), { once: true })))
+  const { host, pick, panel, action } = editor({ player, bytes: original, renderWave })
+  const tab = key => host.querySelector('[data-panel=' + key + ']').click()
+  const field = key => pick('recording').querySelector('[data-backing=' + key + ']')
+  const attached = () => player.setBacking.mock.calls.at(-1)[0]
+  tab('backing')
+  expect(decode).not.toHaveBeenCalled()
+  await field('embedded').onclick()
+  expect(new Uint8Array(decode.mock.calls[0][0])).toEqual(take)
+  expect(panel.dirty()).toBe(false)
+  pick('repeat').click()
+  expect(attached().points[1]).toEqual({ tick: bars[1].tick, seconds: 2.5 })
+  expect(player.setBackingVolume).toHaveBeenCalledWith(0.65)
+  field('solo').click()
+  expect(attached().solo).toBe(true)
+  expect(player.change).toHaveBeenCalledOnce()
+  tab('measures')
+  action('insertBar').click()
+  expect(attached().points[1]).toEqual({ tick: bars[2].tick, seconds: 2.5 })
+  expect(field('list').children[1].textContent).toContain('3마디')
+  pick('undo').click()
+  expect(attached().points[1].tick).toBe(bars[1].tick)
+  pick('after').click()
+  action('removeBar').click()
+  expect(attached()).toBeNull()
+  expect(field('saveSettings').disabled).toBe(true)
+  pick('undo').click()
+  expect(attached().points[1].tick).toBe(bars[1].tick)
+  pick('format').value = 'wav'
+  pick('download').click()
+  const wave = key => host.querySelector('[data-wave=' + key + ']')
+  expect(wave('backing').checked).toBe(false)
+  wave('backing').click()
+  wave('run').click()
+  await Promise.resolve()
+  const { backing } = renderWave.mock.calls[0][2]
+  expect(backing).toEqual({ source: attached(), volume: 0.65 })
+  expect(backing.source.clip.channels[0]).toBe(audio)
+  wave('cancel').click()
+  wave('close').click()
+  expect(original).toEqual(before)
+  expect(panel.dirty()).toBe(false)
+  panel.destroy()
+  expect(attached()).toBeNull()
+})
+
+it('leaves no attachment when the GP changes before a local recording has been read', async () => {
+  const waiting = Promise.withResolvers()
+  const { host, pick, action } = editor()
+  const decode = vi.fn()
+  vi.stubGlobal('OfflineAudioContext', class { decodeAudioData(input) { return decode(input) } })
+  host.querySelector('[data-panel=backing]').click()
+  const box = pick('recording')
+  const file = box.querySelector('[data-backing=file]')
+  Object.defineProperty(file, 'files', { value: [{ name: 'late.wav', arrayBuffer: () => waiting.promise }] })
+  const pending = file.onchange()
+  host.querySelector('[data-panel=measures]').click()
+  action('duplicateBar').click()
+  waiting.resolve(new ArrayBuffer(48))
+  await pending
+  expect(decode).not.toHaveBeenCalled()
+  expect(box.querySelector('section').hidden).toBe(true)
+  expect(box.querySelector('[role=alert]').textContent).toContain('악보가 바뀌어')
 })
 
 it('sends the same single Scottish eighth to the loop and WAV renderer, including isolated parts', async () => {

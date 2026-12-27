@@ -4,6 +4,7 @@ module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Found = Design_studio_found
 module Foundation = Design_studio_foundation
 module Imports = Design_studio_imports
 module Kit = Design_studio_kit
@@ -26,19 +27,28 @@ let only lines = Ok (Reply.lines lines)
 let kept (kit : Kit.t) name what =
   Result.map_error (fun why -> Reply.only_the_operator (Printf.sprintf "%s %s." what why)) (Bytes.get kit.kept name)
 
-let markup_of kit parts =
-  let+ texts = Masc_result_list.map (fun ({ part; markup } : Words.part) ->
+let markup_of kit =
+  Masc_result_list.map (fun ({ part; markup } : Words.part) ->
       let+ text = kept kit markup ("The part " ^ part) in
-      Printf.sprintf "%s\n%s" part text) parts in
-  String.concat "\n\n" texts
+      part, text)
 
 let outline_of (kit : Kit.t) (drawn : Protocol.drawn) =
-  let+ texts = Masc_result_list.map (fun (shown : Protocol.shown) ->
+  Masc_result_list.map (fun (shown : Protocol.shown) ->
       let+ text = Result.map_error (fun why ->
           Reply.Down (Printf.sprintf "The outline at %s %s. Send the same call again." shown.frame why))
           (Drawings.file kit.drawings shown.outline) in
-      Printf.sprintf "%s\n%s" shown.frame text) drawn.shown in
-  String.concat "\n\n" texts
+      shown.frame, text) drawn.shown
+
+(* Several texts are read as one, each under its name. *)
+let apart = "\n\n"
+let under_its_name (name, text) = name ^ "\n" ^ text
+let together texts = String.concat apart (List.map under_its_name texts)
+
+let rec name_at at = function
+  | [] -> None
+  | ((name, _) as text) :: after ->
+    let size = String.length (under_its_name text ^ apart) in
+    if at < size then Some name else name_at (at - size) after
 
 let not_drawn address trouble =
   let why, more = Account.not_drawn address trouble in
@@ -55,10 +65,15 @@ let no_parts = "It has no parts."
 
 let losses lost = String.concat "\n" (Loss.whole lost)
 
-let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
+let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
   let* words = Kit.words kit draft in
-  let titled title text = Reply.one_text title text ~from ~call:(fun from -> Tools.to_read address ~what ~from) in
-  let show title = titled (title ^ " of " ^ address) in
+  let call from = Tools.to_read address ~what ?find ~from in
+  let titled ?(under = Fun.const None) title text = match find with
+    | None -> Reply.one_text title text ~from ~call
+    | Some find -> Ok (Found.answer title text ~find ~from ~under ~call) in
+  let show ?under title = titled ?under (title ^ " of " ^ address) in
+  let show_all title ~under texts =
+    show title (together texts) ~under:(fun at -> Option.map under (name_at at texts)) in
   let drawn read =
     let account = Account.of_draft kit seen ~fetch:false in
     match Account.drawn account with
@@ -77,9 +92,11 @@ let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
   | Parts ->
     (match words.parts with
      | [] -> only [ no_parts ]
-     | parts -> Result.bind (markup_of kit parts) (show "The parts"))
+     | parts -> Result.bind (markup_of kit parts) (show_all "The parts" ~under:(fun part -> "in " ^ part)))
   | Report -> drawn (fun account (_ : Protocol.drawn) -> show "The report" (Account.whole account))
-  | Outline -> drawn (fun _ drawn -> Result.bind (outline_of kit drawn) (show "The outline"))
+  | Outline ->
+    drawn (fun _ drawn ->
+        Result.bind (outline_of kit drawn) (show_all "The outline" ~under:(fun frame -> "at " ^ frame)))
   | Losses ->
     let* import = Kit.records kit (fun db -> Imports.of_draft db ~design:draft.design draft.n) in
     (match import with
@@ -146,7 +163,7 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
        | None -> Lines [ no_page address words ]);
       (match words.parts with
        | [] -> Lines [ no_parts ]
-       | _ :: _ -> long "The parts:" Tools.Parts parts);
+       | _ :: _ -> long "The parts:" Tools.Parts (together parts));
       (match import with
        | None | Some { lost = []; _ } -> Lines []
        | Some { lost; _ } -> long "What did not come along:" Tools.Losses (losses lost)) ])

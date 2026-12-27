@@ -34,7 +34,7 @@ type edit = {
 }
 
 type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
-type piece = Text of what | File of string
+type piece = Text of what | Found of { what : what; find : string } | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : string option; scale : int; how : Protocol.how }
 
@@ -92,10 +92,11 @@ let what_text = function
 let optional key value to_json = Option.to_list (Option.map (fun value -> key, to_json value) value)
 let read_from from = optional "from" from (fun from -> `Int from)
 
-let to_read ?what ?file ?from address =
+let to_read ?what ?find ?file ?from address =
   Design_studio_reply.call read_name (
     ("of", `String address)
     :: optional "what" what (fun what -> `String (what_text what))
+    @ optional "find" find (fun find -> `String find)
     @ optional "file" file (fun file -> `String file)
     @ read_from from)
 

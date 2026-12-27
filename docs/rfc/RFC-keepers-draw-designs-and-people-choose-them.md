@@ -184,7 +184,7 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 |---|---|---|
 | `design_draw` | `design`, `page` 와 `foundation` 가운데 하나 이상, 있으면 `brief parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
 | `design_edit` | `draft`, 그리고 `page`(정확한 글 바꾸기, 넣기, 옮기기, 빼기), `foundation`(바꿀 줄), `take`(`{"colour":"slow-bread/2"}`) 가운데 하나 이상 | 새 번호, 깨진 약속, D2 의 네 갈래 |
-| `design_read` | 없으면 새로 고른 시안과 새 판, 쓰는 법, 내가 들어갈 수 있는 디자인. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`, 부품 안이면 `slow-bread/4#bread-day/e2`), 릴리스(`slow-bread@1.0.0`) | 글. 릴리스는 파일로도 준다 |
+| `design_read` | 없으면 새로 고른 시안과 새 판, 쓰는 법, 내가 들어갈 수 있는 디자인. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`, 부품 안이면 `slow-bread/4#bread-day/e2`), 릴리스(`slow-bread@1.0.0`). 시안의 글 하나는 `what`, 그 글에서 찾을 말은 `find` | 글. `find` 가 있으면 그 말이 든 줄만. 릴리스는 파일로도 준다 |
 | `design_look` | `of` 하나 또는 여럿, `frame at scale state stress moments cases` | 그림 한 장과 설명 |
 | `design_show` | 시안 1~5개와 물음, 사람이 정할 것(`decides`: `look build parts words ready` 가운데 하나). 또는 거둘 물음의 번호와 까닭 | 물음의 번호와 시안마다 그림 한 장. 사람이 답하면 그 사람의 메시지로 온다. 기다리거나 되묻지 않는다 |
 | `design_release` | 시안 | 판 번호, 올린 까닭, 파일 목록과 파일, 옮기며 잃은 것, 누가 골랐는지 |

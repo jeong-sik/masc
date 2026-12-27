@@ -134,22 +134,29 @@ let edit = closed (
 let what = one_of (List.map (fun what -> what_text what, what)
                      [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases ])
 
+(* What is longer than a line that is shown would not be seen whole in it. *)
+let words = at_most Design_studio_reply.longest_line
+
 let read = closed (
-    that (fun (subject, what, file, from) ->
+    that (fun (subject, (what, find), file, from) ->
         let read piece = Ok (Read { subject; piece; from = Option.value from ~default:0 }) in
-        match what, file with
-        | None, None -> read None
-        | Some what, None -> read (Some (Text what))
-        | None, Some file -> read (Some (File file))
-        | Some _, Some _ -> Error "Give what or file, and not both")
+        match what, find, file with
+        | None, None, None -> read None
+        | Some what, None, None -> read (Some (Text what))
+        | Some what, Some find, None -> read (Some (Found { what; find }))
+        | None, None, Some file -> read (Some (File file))
+        | None, Some _, (None | Some _) -> Error "Give what along with find: the text of a draft to look in"
+        | Some _, (None | Some _), Some _ -> Error "Give what or file, and not both")
       (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, or an \
                                       element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
                                      losses is what did not come along with an import. Whole, however long" what)
+       and+ find = may "find" (told "Of that text of a draft only the lines with these words in them, letter for \
+                                     letter. Each says where to read on from" words)
        and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)
        and+ from = may "from" (told "Where to go on, as the last answer says" count) in
-       subject, what, file, from))
+       subject, (what, find), file, from))
 
 let most_beside = 6
 let most_moments = 12

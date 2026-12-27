@@ -718,11 +718,12 @@ export function fetchAttachmentPlayback(
     return fetchAttachmentBlob(path, opts)
   }
   return readAttachment<AttachmentPlayback>(path, kind, opts, async (response, probeUrl) => {
-    if (probeUrl === null || response.status !== 206) return decodeAttachmentBytes(response, 'file')
+    if (response.status === 200) return decodeAttachmentBytes(response, 'file')
+    await response.body?.cancel().catch(() => {})
     const range = /^bytes 0-0\/([1-9]\d*)$/i.exec(response.headers.get('content-range') ?? '')
     const totalBytes = Number(range?.[1])
-    await response.body?.cancel().catch(() => {})
-    if (!Number.isSafeInteger(totalBytes) || response.redirected
+    if (probeUrl === null || response.status !== 206 || response.redirected
+      || !Number.isSafeInteger(totalBytes)
       || inferAttachmentKind(response.headers.get('content-type')) !== kind) {
       return err({ kind: 'decode', status: response.status, code: 'invalid_playback_range',
         message: '첨부 파일의 종류나 재생 구간을 확인할 수 없습니다.', retryable: false })

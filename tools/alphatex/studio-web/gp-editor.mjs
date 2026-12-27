@@ -58,6 +58,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     plan: (position, profile) => screen.plan(position, profile),
   })
   const positions = new Map()
+  // A revision id belongs to the edit that produced it, including after
+  // undo/redo. Only sound changes keep the running clock and selection.
+  const liveEdits = new Set()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
   const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode })
   const entry = writtenEntry({
@@ -166,7 +169,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'view') return screen.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
-    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
+    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix })
   }
   function select(change = {}, redraw = false) {
     if (pending) return
@@ -220,6 +223,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (!liveMix) stop()
       rememberCursor()
       write()
+      if (liveMix && archive.current !== before) liveEdits.add(archive.current.id)
       report('기보에 반영했습니다.')
       select(move, true)
       if (liveMix) {
@@ -241,10 +245,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     try {
-      stop()
+      const previous = archive.current.id
       rememberCursor()
       archive[step]()
+      if (previous === archive.current.id) return
+      const live = liveEdits.has(step === 'undo' ? previous : archive.current.id)
+      if (!live) stop()
       select(positions.get(archive.current.id) ?? {}, true)
+      if (live) rehearsal.change()
       report(step === 'undo' ? '실행을 취소했습니다.' : '다시 실행했습니다.')
     } catch (error) { fail(error) }
   }
@@ -484,7 +492,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         archive.current.score.tracks[pos.track].staves[pos.staff].bars[pos.bar].voices[pos.voice]?.beats[pos.beat]
       const other = delta > 0 ? beat?.nextBeat : beat?.previousBeat
       if (other) select({ bar: other.voice.bar.index, voice: other.voice.index, beat: other.index, note: 0 })
-    } else if (event.code === 'Space' && !event.target.closest('button')) {
+    } else if (event.code === 'Space' && !event.target.closest('button,summary')) {
       event.preventDefault()
       if (!event.repeat) rehearsal.space()
     }

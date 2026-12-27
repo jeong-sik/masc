@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>네모를 벗어난 글자들</title>
+<meta name="description" content="세벌식 타자기에서 탈네모틀 글꼴까지, 한글 활자가 네모 칸을 벗어난 과정을 다룬 글.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --enamel: #dce4dd;
+    --enamel-deep: #c2cec5;
+    --enamel-shade: #b0beb4;
+    --ink: #1b2420;
+    --ink-soft: #46534c;
+    --ribbon: #bd2023;
+    --text: "Gowun Batang", "AppleMyungjo", "Batang", serif;
+    --note: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    --edge: 40px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--enamel);
+    color: var(--ink);
+    font-family: var(--text);
+    font-size: 19px;
+    line-height: 1.95;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  ::selection { background: var(--ink); color: var(--enamel); }
+  a { color: inherit; }
+  a:focus-visible { outline: 2px solid var(--ribbon); outline-offset: 3px; }
+
+  /* 제목: 줄에 걸린 글자 */
+  header { padding-top: 96px; }
+  h1 {
+    margin: 0;
+    padding: 0 var(--edge);
+    border-top: 3px solid var(--ink);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    line-height: 0;
+  }
+  h1 svg { display: block; height: auto; overflow: visible; }
+  .w1 { width: 29.76%; }
+  .w2 { width: 33.59%; }
+  .w3 { width: 27.47%; }
+  .jamo { fill: none; stroke: var(--ink); stroke-width: 18; }
+  .jamo .fin { stroke: var(--ribbon); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 160px 640px 80px minmax(0, 320px);
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0 var(--edge);
+  }
+  .under { padding-top: 64px; padding-bottom: 120px; align-items: start; }
+  .sub {
+    grid-column: 2;
+    margin: 0;
+    font-size: 30px;
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+  }
+  .key {
+    grid-column: 4;
+    margin: 8px 0 0;
+    font-family: var(--note);
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--ink-soft);
+  }
+  .key b { color: var(--ribbon); font-weight: 600; }
+
+  /* 본문과 각주 */
+  .grid > p.t { grid-column: 2; margin: 0 0 1.7em; }
+  .ref {
+    font-family: var(--note);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 0;
+    vertical-align: 0.5em;
+    color: var(--ribbon);
+    text-decoration: none;
+    padding: 6px 4px;
+    margin-right: -2px;
+  }
+  .ref:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .fn {
+    grid-column: 4;
+    align-self: start;
+    margin: 7px 0 32px;
+    padding-left: 24px;
+    position: relative;
+    font-family: var(--note);
+    font-size: 14.5px;
+    line-height: 1.75;
+    color: var(--ink-soft);
+    scroll-margin-top: 40px;
+  }
+  .fn .n {
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: var(--ribbon);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .fn:target { color: var(--ink); background: var(--enamel-deep); box-shadow: 0 0 0 12px var(--enamel-deep); }
+
+  /* 그림 자리 */
+  figure { margin: 0; }
+  .slot { position: relative; overflow: hidden; background: var(--enamel-deep); }
+  .slot svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .slot .jamo, .slot .jamo .fin { stroke: var(--enamel-shade); }
+  .slot p {
+    position: absolute;
+    left: 24px;
+    bottom: 20px;
+    margin: 0;
+    max-width: 400px;
+    font-family: var(--note);
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  figcaption {
+    font-family: var(--note);
+    font-size: 14.5px;
+    line-height: 1.75;
+    color: var(--ink-soft);
+  }
+  figcaption strong { color: var(--ink); font-weight: 600; }
+  .fig1 {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 800px minmax(0, 320px);
+    column-gap: 80px;
+    align-items: end;
+    margin: 48px 0 84px;
+  }
+  .fig1 .slot { height: 520px; }
+  .fig2 { grid-column: 2 / -1; margin: 48px 0 84px; }
+  .fig2 .slot { height: 460px; }
+  .fig2 figcaption { margin-top: 16px; max-width: 640px; }
+
+  /* 인용 */
+  .pull { border-top: 3px solid var(--ink); margin: 72px 0 108px; }
+  .pull blockquote { grid-column: 1 / 4; margin: 0; }
+  .pull blockquote p {
+    margin: 0;
+    padding-top: 28px;
+    font-size: 50px;
+    line-height: 1.45;
+    letter-spacing: -0.035em;
+  }
+  .pull .src { grid-column: 4; margin: 44px 0 0; font-family: var(--note); font-size: 14.5px; line-height: 1.75; color: var(--ink-soft); }
+  .pull .src span { display: block; font-family: "Noto Serif KR", "AppleMyungjo", "Batang", serif; font-size: 20px; color: var(--ink); margin-bottom: 6px; }
+
+  footer { padding: 72px 0 96px; }
+  footer p {
+    grid-column: 2;
+    margin: 0;
+    font-family: var(--note);
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--ink-soft);
+  }
+
+  @media (max-width: 1240px) {
+    .grid { grid-template-columns: 0 minmax(0, 640px) 48px minmax(0, 260px); justify-content: center; }
+    .fig1 { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
+  }
+  @media (max-width: 820px) {
+    :root { --edge: 22px; }
+    body { font-size: 17.5px; line-height: 1.9; }
+    header { padding-top: 48px; }
+    h1 { display: block; border: 0; padding: 0; }
+    h1 svg { box-sizing: content-box; padding-left: var(--edge); margin-bottom: 26px; }
+    h1 .line { border-top: 3px solid var(--ink); }
+    .w1 { width: 68%; } .w2 { width: 76.7%; } .w3 { width: 62.8%; }
+    .grid { display: block; }
+    .under { padding-top: 16px; padding-bottom: 64px; }
+    .sub { font-size: 23px; }
+    .key { margin-top: 18px; }
+    .fn { margin: -8px 0 32px; }
+    .fig1, .fig2 { display: block; margin: 40px 0 56px; }
+    .fig1 .slot, .fig2 .slot { height: 320px; }
+    .slot p { right: 24px; }
+    figcaption { margin-top: 14px; }
+    .pull { margin: 56px 0 64px; }
+    .pull blockquote p { font-size: 30px; padding-top: 20px; }
+    .pull .src { margin-top: 22px; }
+    footer { padding: 40px 0 64px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<article>
+<header>
+  <h1 role="heading" aria-level="1" aria-label="네모를 벗어난 글자들">
+    <div class="line w1x" style="display:contents">
+    <svg class="w1" viewBox="0 -9 389 221" aria-hidden="true">
+      <defs>
+        <path id="i-n" d="M0 -9V70H79"/>
+        <path id="i-m" d="M0 0H70V70H0Z"/>
+        <path id="i-r" d="M-9 0H70V35H0V70H79"/>
+        <path id="i-b" d="M0 -9V70H70V-9M0 33H70"/>
+        <circle id="i-o" cx="35" cy="35" r="35"/>
+        <path id="i-g" d="M-9 0H70V79"/>
+        <path id="i-j" d="M-9 0H79M-1 77L35 14L71 77"/>
+        <path id="i-d" d="M79 0H0V70H79"/>
+        <path id="v-a" d="M100 -9V121M100 52H126"/>
+        <path id="v-eo" d="M116 -9V121M90 48H116"/>
+        <path id="v-e" d="M112 -9V121M140 -9V121M90 48H112"/>
+        <path id="v-o" d="M35 88V112M-12 112H82"/>
+        <path id="v-eu" d="M-12 112H82"/>
+        <path id="f-r" d="M-9 143H70V173H0V203H79"/>
+        <path id="f-n" d="M0 134V203H79"/>
+        <path id="f-s" d="M0 210L35 152L70 210"/>
+      </defs>
+      <g class="jamo">
+        <g transform="translate(12 0)"><use href="#i-n"/><use href="#v-e"/></g>
+        <g transform="translate(193 0)"><use href="#i-m"/><use href="#v-o"/></g>
+        <g transform="translate(307 0)"><use href="#i-r"/><use href="#v-eu"/><use class="fin" href="#f-r"/></g>
+      </g>
+    </svg>
+    </div>
+    <svg class="w2" viewBox="449 -9 439 221" aria-hidden="true">
+      <g class="jamo">
+        <g transform="translate(458 0)"><use href="#i-b"/><use href="#v-eo"/><use class="fin" href="#f-s" x="30"/></g>
+        <g transform="translate(610 0)"><use href="#i-o"/><use href="#v-eo"/></g>
+        <g transform="translate(762 0)"><use href="#i-n"/><use href="#v-a"/><use class="fin" href="#f-n" x="30"/></g>
+      </g>
+    </svg>
+    <svg class="w3" viewBox="948 -9 359 221" aria-hidden="true">
+      <g class="jamo">
+        <g transform="translate(960 0)"><use href="#i-g"/><use href="#v-eu"/><use class="fin" href="#f-r"/></g>
+        <g transform="translate(1069 0)"><use href="#i-j"/><use href="#v-a"/></g>
+        <g transform="translate(1225 0)"><use href="#i-d"/><use href="#v-eu"/><use class="fin" href="#f-r"/></g>
+      </g>
+    </svg>
+  </h1>
+  <div class="grid under">
+    <p class="sub">세벌식 타자기에서 탈네모틀 글꼴까지</p>
+    <p class="key">위 제목은 초성 여덟, 중성 다섯, 종성 셋을 되풀이해 짰다. 같은 낱자는 어디에 놓여도 모양이 같다. <b>붉은 것이 받침이다.</b></p>
+  </div>
+</header>
+
+<div class="grid">
+  <p class="t">원고지 한 칸에 ‘를’을 써 보자. ㄹ이 두 번 들어가는데, 둘 다 납작하게 눌린다. 옆 칸에 ‘라’를 쓰면 이번에는 ㄹ이 홀쭉하게 선다. 같은 ㄹ이 한 칸을 누구와 나눠 쓰느냐에 따라 몸을 바꾸는 것이다. 손으로 쓸 때는 의식하지 못하는 일이지만, 활자를 만드는 사람에게는 이것이 일의 전부였다. 스물네 개의 낱자를 그려서는 한글 활자가 되지 않았다. 네모 칸 수천 개를 하나하나 새로 채워야 했다.</p>
+
+  <p class="t">이 셈법을 먼저 의심한 사람 가운데 하나가 안과 의사 공병우였다. 그는 1949년 무렵 세벌식 한글 타자기를 내놓았다. 초성 한 벌, 중성 한 벌, 종성 한 벌.<a class="ref" id="r1" href="#fn1" aria-label="각주 1">1</a> 타자기에는 글쇠를 놓을 자리가 몇십 개뿐이니 낱자마다 여러 모양을 둘 여유가 없었다. 그래서 낱자는 하나의 모양으로 모든 글자에 불려 나갔다. 받침이 없으면 아래가 비었고, 받침이 있으면 그만큼 아래로 내려갔다. 칸을 채우는 일을 기계가 그만둔 셈이다.</p>
+  <aside class="fn" id="fn1"><a class="n" href="#r1" aria-label="본문 각주 1로 돌아가기">1</a>‘벌’은 모양과 자리가 같은 낱자 한 묶음을 세는 말이다. 두벌식은 자음과 모음 두 묶음, 세벌식은 초성·중성·종성 세 묶음으로 글쇠를 나눈다.</aside>
+
+  <figure class="fig1">
+    <div class="slot">
+      <svg viewBox="0 0 800 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <g class="jamo" transform="translate(330 27) scale(3)"><use href="#i-g"/><use href="#v-a"/><use class="fin" href="#f-n" x="30"/></g>
+      </svg>
+      <p>사진 자리, 800 × 520<br>공병우 세벌식 타자기의 글쇠와 활자 뭉치</p>
+    </div>
+    <figcaption><strong>그림 1.</strong> 세벌식 타자기. 왼손이 종성과 중성을, 오른손이 초성을 맡는다. 글자를 쓰는 순서대로 손이 오른쪽에서 왼쪽으로 옮겨 간다.</figcaption>
+  </figure>
+
+  <p class="t">빠르다는 데에는 이견이 적었다. 문제는 생김새였다. 세벌식으로 친 글은 윗줄이 가지런하고 아랫줄이 들쭉날쭉했다. 네모반듯한 활자에 익은 눈에는 짜다 만 글처럼 보였고, 관공서와 학교는 반듯한 쪽을 원했다. 1969년 정부가 타자기 표준으로 고른 것은 네벌식이었다.<a class="ref" id="r2" href="#fn2" aria-label="각주 2">2</a> 모음을 두 벌로 늘려 받침이 있을 때와 없을 때를 가려 치는 방식이다. 치는 사람이 조금 더 수고하면 글자는 네모에 조금 더 가까워졌다.</p>
+  <aside class="fn" id="fn2"><a class="n" href="#r2" aria-label="본문 각주 2로 돌아가기">2</a>같은 때 인쇄 전신기 표준으로는 두벌식이 정해졌다. 오늘날 컴퓨터에서 쓰는 두벌식 자판은 이 계통을 이어 1980년대 초에 표준이 되었다.</aside>
+</div>
+
+<section class="pull" aria-label="인용">
+  <div class="grid">
+    <blockquote cite="훈민정음 해례 합자해"><p>초성, 중성, 종성 세 소리가<br>어울려야 글자를 이룬다.</p></blockquote>
+    <p class="src"><span lang="zh-Hant">初中終三聲 合而成字</span>『훈민정음』 해례본 합자해, 1446년</p>
+  </div>
+</section>
+
+<div class="grid">
+  <p class="t">그사이 네모 안의 글자는 더할 나위 없이 다듬어졌다. 최정호가 사진식자용으로 그린 명조와 고딕의 원도는 지금 쓰는 본문 글꼴의 뼈대가 되었다. 획 하나를 머리카락만큼 옮겨 칸 안의 흰 자리를 고르는 일이었고, 그 솜씨가 네모틀을 한글의 당연한 모습으로 만들었다. 컴퓨터도 이 습관을 물려받았다. 1987년 표준 부호는 자주 쓰는 2,350자를 완성된 네모로 골라 담았다. 목록에 없는 글자는 화면에 띄울 수조차 없었다.<a class="ref" id="r3" href="#fn3" aria-label="각주 3">3</a></p>
+  <aside class="fn" id="fn3"><a class="n" href="#r3" aria-label="본문 각주 3으로 돌아가기">3</a>현대 한글로 만들 수 있는 글자는 초성 19 × 중성 21 × 종성 28(받침 없음 포함), 모두 11,172자다. ‘똠’이나 ‘펲’은 2,350자에 들지 못했다.</aside>
+
+  <p class="t">타자기가 어쩔 수 없이 만든 모양을 디자이너들이 일부러 고른 것은 1980년대다. 1985년에 나온 안상수체는 초성과 중성과 종성을 저마다 한 가지 모양으로 고정하고 정해진 자리에 놓았다. 뒤이어 한재준은 공병우와 함께 세벌식 원리를 살린 공한체를 만들었다. 글자들이 윗줄에 매달려 아래로 제각각 늘어진다고 해서 이런 글꼴에는 ‘빨랫줄 글꼴’이라는 별명이 붙었다. 흠이라 불리던 들쭉날쭉한 아랫줄이 이제 글자의 표정이 되었다. 수천 자를 그리던 일은 낱자 수십 개를 그리는 일로 줄었다.</p>
+
+  <figure class="fig2">
+    <div class="slot">
+      <svg viewBox="0 0 1040 460" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <g class="jamo">
+          <g transform="translate(500 40) scale(1.72)"><use href="#i-r"/><use href="#v-eu"/><use class="fin" href="#f-r"/></g>
+          <g transform="translate(740 40) scale(1.72)"><use href="#i-r"/><use href="#v-a"/></g>
+        </g>
+      </svg>
+      <p>도판 자리, 1040 × 460<br>‘를’과 ‘라’를 네모틀 글꼴과 탈네모틀 글꼴로 나란히 조판한 비교</p>
+    </div>
+    <figcaption><strong>그림 2.</strong> 네모틀에서는 ㄹ이 자리마다 모양을 바꾸고, 탈네모틀에서는 글자의 바깥 윤곽이 바뀐다.</figcaption>
+  </figure>
+
+  <p class="t">그렇다고 네모가 물러난 것은 아니다. 책과 신문의 본문은 여전히 네모틀 글꼴로 짜이고, 지금 읽고 있는 이 문장도 그렇다. 긴 글에서는 눈이 오래 익힌 모양이 편하다. 다만 이제 네모는 여럿 가운데 하나다. 간판과 책 표지와 전화기 화면에서 우리는 키가 다른 글자들을 별다른 저항 없이 읽는다. 칸을 채우지 않아도 글자가 된다는 것을, 받침 글쇠가 종이 아래쪽을 때리던 그 기계가 먼저 보여 주었다.</p>
+</div>
+</article>
+
+<footer>
+  <div class="grid">
+    <p>본문은 고운바탕, 각주는 IBM Plex Sans KR로 짰다. 제목 글자는 이 글을 위해 따로 그렸다.</p>
+  </div>
+</footer>
+
+</body>
+</html>

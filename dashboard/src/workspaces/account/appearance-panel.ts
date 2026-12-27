@@ -5,27 +5,21 @@ import type { ReactElement, SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { ThemeChoices } from '../../components/theme-choices'
 import { PaletteFiles } from '../../components/palette-files'
-import { DENSITY_NAME } from '../../lib/appearance-names'
+import { ACCENT_NAME, DENSITY_NAME, THEME_LABEL, scalePercent } from '../../lib/appearance-names'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
+  ACCENT_IDS,
   CHAT_MEASURE_MAP,
   DENSITY_SCALE_MAP,
   USER_PREFS_LIMITS,
+  contrastHidesArtwork,
   resetAppearancePrefs,
   updateUserPrefs,
   userPrefs,
-  type AccentId,
   type UserPrefs,
 } from '../../lib/user-prefs'
 import { PrefRow } from './pref-row'
-
-const ACCENTS: readonly { readonly id: AccentId; readonly name: string; readonly color: string }[] = [
-  { id: 'brass', name: '주황', color: 'oklch(0.770 0.135 74)' },
-  { id: 'steel', name: '파랑', color: 'oklch(0.740 0.125 242)' },
-  { id: 'jade', name: '초록', color: 'oklch(0.750 0.135 155)' },
-  { id: 'rose', name: '분홍', color: 'oklch(0.735 0.145 14)' },
-  { id: 'iris', name: '보라', color: 'oklch(0.735 0.140 292)' },
-]
 
 type SliderKey = 'uiScale' | 'chatFontSize' | 'codeFontSize'
 
@@ -54,21 +48,58 @@ function SliderRow({ name, pref, value, shown }: {
   `
 }
 
+const system = { ko: '시스템 설정대로', en: 'System' }
+const sans = { ko: '고딕', en: 'Sans' }
+const mono = { ko: '고정폭', en: 'Mono' }
+
 type ChoiceKey = 'uiFont' | 'codeFont' | 'density' | 'chatLayout' | 'chatMeasure' | 'contrast' | 'reduceMotion' | 'language'
 
-function ChoiceRow<K extends ChoiceKey>({ name, pref, value, names }: {
-  readonly name: string
-  readonly pref: K
-  readonly value: UserPrefs[K]
-  readonly names: Readonly<Record<UserPrefs[K], string>>
-}): ReactElement {
+interface Choice<K extends ChoiceKey> {
+  readonly name: BilingualCopy
+  readonly options: Readonly<Record<UserPrefs[K], BilingualCopy>>
+}
+
+const choices: { readonly [K in ChoiceKey]: Choice<K> } = {
+  contrast: {
+    name: { ko: '대비', en: 'Contrast' },
+    options: { auto: system, normal: { ko: '보통', en: 'Normal' }, high: { ko: '높게', en: 'High' } },
+  },
+  uiFont: {
+    name: { ko: '화면 글꼴', en: 'Interface font' },
+    options: { system: sans, mono, serif: { ko: '명조', en: 'Serif' } },
+  },
+  codeFont: { name: { ko: '코드 글꼴', en: 'Code font' }, options: { mono, sans } },
+  density: { name: { ko: '화면 간격', en: 'Spacing' }, options: DENSITY_NAME },
+  chatLayout: {
+    name: { ko: '대화 간격', en: 'Message spacing' },
+    options: { compact: { ko: '좁게', en: 'Compact' }, cozy: { ko: '보통', en: 'Cozy' } },
+  },
+  chatMeasure: {
+    name: { ko: '대화 폭', en: 'Message width' },
+    options: { standard: { ko: '보통', en: 'Standard' }, wide: { ko: '넓게', en: 'Wide' } },
+  },
+  reduceMotion: {
+    name: { ko: '움직임 줄이기', en: 'Reduce motion' },
+    options: { system, on: { ko: '켜기', en: 'On' }, off: { ko: '끄기', en: 'Off' } },
+  },
+  language: {
+    name: { ko: '언어', en: 'Language' },
+    options: { ko: { ko: '한국어', en: '한국어' }, en: { ko: 'English', en: 'English' } },
+  },
+}
+
+function ChoiceRow<K extends ChoiceKey>({ pref }: { readonly pref: K }): ReactElement {
+  const { name: title, options }: Choice<K> = choices[pref]
+  const name = resolveCopy(title)
+  const values = Object.keys(options) as UserPrefs[K][]
   return html`
     <${PrefRow} name=${name}>
       <${SegmentedControl}
+        className="up-choices"
         ariaLabel=${name}
-        value=${value}
+        value=${userPrefs.value[pref]}
         onChange=${(next: UserPrefs[K]) => updateUserPrefs({ [pref]: next })}
-        options=${Object.entries(names).map(([id, label]) => ({ value: id, label }))}
+        options=${values.map(id => ({ value: id, label: resolveCopy(options[id]) }))}
       />
     <//>
   `
@@ -76,20 +107,27 @@ function ChoiceRow<K extends ChoiceKey>({ name, pref, value, names }: {
 
 export function AppearancePanel(): ReactElement {
   const prefs = userPrefs.value
+  const accentLabel = resolveCopy({ ko: '강조색', en: 'Accent colour' })
+  const showColours = !contrastHidesArtwork.value
   return html`
     <section className="ap-card" data-testid="account-appearance" aria-labelledby="account-appearance-title">
       <header className="ap-card-head">
         <div>
-          <h2 id="account-appearance-title" className="ap-card-title">이 브라우저의 화면</h2>
-          <p className="ap-card-sub">고르면 바로 바뀝니다. 다른 브라우저에는 적용되지 않습니다.</p>
+          <h2 id="account-appearance-title" className="ap-card-title">${resolveCopy({ ko: '이 브라우저의 화면', en: 'Appearance' })}</h2>
+          <p className="ap-card-sub">${resolveCopy({
+            ko: '고르면 바로 바뀝니다. 다른 브라우저에는 적용되지 않습니다.',
+            en: 'Changes apply immediately in this browser.',
+          })}</p>
         </div>
-        <button type="button" className="btn-ghost" onClick=${() => resetAppearancePrefs()}>화면을 처음 값으로</button>
+        <button type="button" className="btn-ghost" onClick=${() => resetAppearancePrefs()}>
+          ${resolveCopy({ ko: '화면을 처음 값으로', en: 'Reset appearance' })}
+        </button>
       </header>
 
       <div
         className="up-preview-card"
         role="img"
-        aria-label="지금 고른 화면의 견본"
+        aria-label=${resolveCopy({ ko: '지금 고른 화면의 견본', en: 'Preview of your current settings' })}
         style=${{
           '--ui-scale': String(prefs.uiScale),
           '--chat-font-size': `${prefs.chatFontSize}px`,
@@ -101,49 +139,52 @@ export function AppearancePanel(): ReactElement {
         <div className="up-preview-msg" data-layout=${prefs.chatLayout}>
           <div className="up-preview-avatar">K</div>
           <div className="up-preview-body">
-            <div className="up-preview-author"><span>keeper</span><span className="mono up-preview-ts">방금 전</span></div>
-            <p className="up-preview-text">대화는 이 크기와 간격으로 보입니다.</p>
+            <div className="up-preview-author"><span>keeper</span><span className="mono up-preview-ts">${resolveCopy({ ko: '방금 전', en: 'Just now' })}</span></div>
+            <p className="up-preview-text">${resolveCopy({
+              ko: '대화는 이 크기와 간격으로 보입니다.',
+              en: 'This is how messages look with this text size and spacing.',
+            })}</p>
             <pre className="up-preview-code"><code>git diff --stat</code></pre>
           </div>
         </div>
       </div>
 
       <div className="up-rows">
-        <${PrefRow} name="테마" wide=${true}>
+        <${PrefRow} name=${resolveCopy(THEME_LABEL)} wide=${true}>
           <${ThemeChoices} />
           <${PaletteFiles} />
         <//>
-        <${PrefRow} name="강조색">
-          <div className="up-accent-row" role="group" aria-label="강조색">
-            ${ACCENTS.map((accent) => html`
+        <${PrefRow} name=${accentLabel}>
+          <div className="up-accent-row" role="group" aria-label=${accentLabel}>
+            ${ACCENT_IDS.map(id => html`
               <button
-                key=${accent.id}
+                key=${id}
                 type="button"
                 className="btn-ghost btn-sm"
-                data-accent-option=${accent.id}
-                aria-pressed=${prefs.accent === accent.id}
-                onClick=${() => updateUserPrefs({ accent: accent.id })}
+                data-accent-option=${id}
+                aria-pressed=${prefs.accent === id}
+                onClick=${() => updateUserPrefs({ accent: id })}
               >
-                <span className="up-accent-dot" style=${{ background: accent.color }} aria-hidden="true" />
-                <span>${accent.name}</span>
+                ${showColours && html`<span className="up-accent-dot" aria-hidden="true" />`}
+                <span className="up-accent-name">${resolveCopy(ACCENT_NAME[id])}</span>
               </button>
             `)}
           </div>
         <//>
-        <${ChoiceRow} name="대비" pref="contrast" value=${prefs.contrast} names=${{ auto: '시스템 설정대로', normal: '보통', high: '높게' }} />
-
-        <${SliderRow} name="전체 크기" pref="uiScale" value=${prefs.uiScale} shown=${`${Math.round(prefs.uiScale * 100)}%`} />
-        <${SliderRow} name="대화 글자 크기" pref="chatFontSize" value=${prefs.chatFontSize} shown=${`${prefs.chatFontSize}px`} />
-        <${SliderRow} name="코드 글자 크기" pref="codeFontSize" value=${prefs.codeFontSize} shown=${`${prefs.codeFontSize}px`} />
-        <${ChoiceRow} name="화면 글꼴" pref="uiFont" value=${prefs.uiFont} names=${{ system: '고딕', mono: '고정폭', serif: '명조' }} />
-        <${ChoiceRow} name="코드 글꼴" pref="codeFont" value=${prefs.codeFont} names=${{ mono: '고정폭', sans: '고딕' }} />
-
-        <${ChoiceRow} name="화면 간격" pref="density" value=${prefs.density} names=${DENSITY_NAME} />
-        <${ChoiceRow} name="대화 간격" pref="chatLayout" value=${prefs.chatLayout} names=${{ compact: '좁게', cozy: '보통' }} />
-        <${ChoiceRow} name="대화 폭" pref="chatMeasure" value=${prefs.chatMeasure} names=${{ standard: '보통', wide: '넓게' }} />
-
-        <${ChoiceRow} name="움직임 줄이기" pref="reduceMotion" value=${prefs.reduceMotion} names=${{ system: '시스템 설정대로', on: '켜기', off: '끄기' }} />
-        <${ChoiceRow} name="언어" pref="language" value=${prefs.language} names=${{ ko: '한국어', en: 'English' }} />
+        <${ChoiceRow} pref="contrast" />
+        <${SliderRow} name=${resolveCopy({ ko: '전체 크기', en: 'Interface size' })}
+          pref="uiScale" value=${prefs.uiScale} shown=${scalePercent(prefs.uiScale)} />
+        <${SliderRow} name=${resolveCopy({ ko: '대화 글자 크기', en: 'Message text size' })}
+          pref="chatFontSize" value=${prefs.chatFontSize} shown=${`${prefs.chatFontSize}px`} />
+        <${SliderRow} name=${resolveCopy({ ko: '코드 글자 크기', en: 'Code text size' })}
+          pref="codeFontSize" value=${prefs.codeFontSize} shown=${`${prefs.codeFontSize}px`} />
+        <${ChoiceRow} pref="uiFont" />
+        <${ChoiceRow} pref="codeFont" />
+        <${ChoiceRow} pref="density" />
+        <${ChoiceRow} pref="chatLayout" />
+        <${ChoiceRow} pref="chatMeasure" />
+        <${ChoiceRow} pref="reduceMotion" />
+        <${ChoiceRow} pref="language" />
       </div>
     </section>
   `

@@ -1,6 +1,6 @@
 import type { BilingualCopy } from './copy'
 import { PICTURE_IDS, PICTURE_NAMES, type PictureId } from './picture-names'
-import type { DensityPref } from './user-prefs'
+import type { AccentId, DensityPref } from './user-prefs'
 
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
 
@@ -54,8 +54,20 @@ export const THEMES = {
   readonly keywords: readonly string[]
 }>>
 
-export const DENSITY_NAME: Readonly<Record<DensityPref, string>> = {
-  compact: '좁게',
-  normal: '보통',
-  comfortable: '넓게',
+export const THEME_LABEL = { ko: '테마', en: 'Theme' } as const
+
+export const ACCENT_NAME: Readonly<Record<AccentId, BilingualCopy>> = {
+  brass: { ko: '테마 기본색', en: 'Theme default' },
+  steel: { ko: '파랑', en: 'Blue' },
+  jade: { ko: '초록', en: 'Green' },
+  rose: { ko: '분홍', en: 'Pink' },
+  iris: { ko: '보라', en: 'Purple' },
 }
+
+export const DENSITY_NAME: Readonly<Record<DensityPref, BilingualCopy>> = {
+  compact: { ko: '좁게', en: 'Compact' },
+  normal: { ko: '보통', en: 'Normal' },
+  comfortable: { ko: '넓게', en: 'Roomy' },
+}
+
+export const scalePercent = (scale: number): string => `${Math.round(scale * 100)}%`

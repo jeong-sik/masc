@@ -1,6 +1,7 @@
 /* Enamel signs over a folded street map. The timetable's yellow notice
    marks the selected stop, with a black ring at each interchange. */
 :root[data-dashboard-look="metro"] {
+  --theme-accent: oklch(0.465 0.177 24);
   --bg-0: oklch(0.968 0.016 112);
   --bg-1: oklch(0.991 0.010 102);
   --bg-2: oklch(0.946 0.020 116);
@@ -59,7 +60,6 @@
 }
 
 :root[data-dashboard-look="metro"][data-accent="brass"] {
-  --brass-1: oklch(0.465 0.177 24);
   --brass-2: var(--cta-bg-hover);
   --brass-3: oklch(0.375 0.145 24);
   --focus: var(--info);

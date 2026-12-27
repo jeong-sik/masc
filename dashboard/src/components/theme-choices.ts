@@ -1,5 +1,5 @@
 import { useId, type ReactElement } from 'react'
-import { COLOR_THEMES, PICTURE_THEMES, THEMES, isPictureTheme, type ColorTheme, type ThemePreset } from '../lib/appearance-names'
+import { COLOR_THEMES, PICTURE_THEMES, THEME_LABEL, THEMES, isPictureTheme, type ColorTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { paletteKey, type LocalPalette } from '../lib/local-palettes'
@@ -71,7 +71,7 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
     `
   }
   return html`
-    <${AppearanceOptions} label=${resolveCopy({ ko: '테마', en: 'Theme' })}>
+    <${AppearanceOptions} label=${resolveCopy(THEME_LABEL)}>
       ${hidden && html`
         <p id=${contrastNote} role="status" className="ap-muted">${resolveCopy({
           ko: '대비 설정을 해제하면 선택한 그림과 팔레트가 다시 보입니다.',

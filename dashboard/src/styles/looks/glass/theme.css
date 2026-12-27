@@ -1,5 +1,6 @@
 /* Stained glass. The panes stay dark behind the text. Light catches their edges. */
 :root[data-dashboard-look="glass"] {
+  --theme-accent: oklch(0.85 0.135 85);
   --bg-0: oklch(0.168 0.041 300);
   --bg-1: oklch(0.211 0.054 300);
   --bg-2: oklch(0.246 0.058 300);
@@ -58,7 +59,6 @@
 }
 
 :root[data-dashboard-look="glass"][data-accent="brass"] {
-  --brass-1: oklch(0.85 0.135 85);
   --brass-2: oklch(0.78 0.13 86);
   --brass-3: oklch(0.726 0.125 82);
   --focus: oklch(0.805 0.119 205);

@@ -1,6 +1,7 @@
 /* The local file supplies colours only. The base theme supplies the
    illustrations and fonts, and the dashboard keeps semantic status hues. */
 :root[data-local-palette] {
+  --theme-accent: var(--palette-accent);
   --bg-0: var(--palette-background);
   --bg-1: var(--palette-panel);
   /* Linear light keeps the contrast bound on tinted surfaces. Starting
@@ -23,7 +24,6 @@
 }
 
 :root[data-local-palette][data-accent="brass"] {
-  --brass-1: var(--palette-accent);
   --brass-2: color-mix(in srgb, var(--brass-1) 86%, var(--bg-1));
   --brass-3: color-mix(in srgb, var(--brass-1) 73%, var(--bg-1));
   --focus: var(--brass-1);

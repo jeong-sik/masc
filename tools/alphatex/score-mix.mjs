@@ -131,6 +131,18 @@ export function tempoPoints(score) {
   }))).sort(byTime)
 }
 
+// Imported tempo marks can occur after the nominal end of a cadenza.
+// At MIDI resolution only the last tempo at that instant is audible.
+// Leave all score markings intact, and keep stepped() strict for editing.
+export function tempoSteps(points, bars) {
+  const byTick = new Map()
+  for (const p of points) {
+    const bar = bars[p.bar]
+    byTick.set(bar.tick + offsetIn(bar, p.position), p)
+  }
+  return stepped(byTick.values(), bars)
+}
+
 // GPIF changes are all attached to the first beat by alphaTab 1.8.4.
 // Other importers attach an event to its own beat. Keep the latter's
 // playback start so its swing and grace notes retain their original timing.

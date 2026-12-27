@@ -11,15 +11,25 @@
     whether that human is an Admin is decided here.
 
     {b One set per person.} A person holds at most one set. Attaching a set to
-    a person who holds one is refused; the set is detached first.
+    a person who holds one replaces it in the one record, so the person is
+    narrowed all the time. Attaching the set they hold already changes nothing
+    and is taken too: such a record closes the block of an attachment that the
+    external store gave up ({!Authz_state.closable}, design 8.3), and a replay
+    has to read it. {!Authz_permission_set.attach} does not write one without
+    such a block ({!Already_attached}).
 
     {b Who may hold one.} A principal that is there and is neither an Admin
     nor a Player, by assignment: a disabled Member may hold one. A person who
     becomes an Admin keeps the set they hold (RFC 8, Q5).
 
+    {b Joining with one.} A person who joins through an invitation or an
+    allowlist entry that names a set holds it from their admission on
+    ({!add_holder}). No attachment record says so: the admission does.
+
     {b Holders.} Every principal that is not deleted and holds the set,
-    disabled or not (RFC 8, Q6). A set is deleted only when nobody holds it.
-    Deleting a principal drops what it holds ({!forget_holder}). *)
+    disabled or not (RFC 8, Q6). A set is deleted only when nobody holds it and
+    nobody can still join with it ({!ways_in}). Deleting a principal drops what
+    it holds ({!forget_holder}). *)
 
 type permission_set = private
   { definition : Authz_permission_set_event.definition
@@ -48,6 +58,14 @@ type candidate =
   | Player  (** It holds the Player role, active or not. *)
   | Member  (** Any other principal, active or disabled. *)
 
+(** The invitations and the allowlist entries that name a set and can still let
+    somebody in ({!Authz_state.ways_in}). Their records are read by other
+    layers, so the caller says which they are. *)
+type ways_in =
+  { invitations : Authz_types.Invite_id.t list
+  ; registrations : Authz_types.Registration_id.t list
+  }
+
 type refusal =
   | Not_an_admin of Authz_records.Author.t
       (** The author is not an Admin who acts. *)
@@ -63,6 +81,11 @@ type refusal =
       { permission_set_id : Authz_types.Permission_set_id.t
       ; holders : Authz_types.User_id.t list
       }
+  | Still_named of
+      { permission_set_id : Authz_types.Permission_set_id.t
+      ; ways_in : ways_in
+      }
+      (** Nobody holds the set, but somebody can still join with it. *)
   | Not_a_principal of Authz_types.User_id.t
   | Holder_is_an_admin of Authz_types.User_id.t
   | Holder_is_a_player of Authz_types.User_id.t
@@ -70,28 +93,41 @@ type refusal =
       { user_id : Authz_types.User_id.t
       ; permission_set_id : Authz_types.Permission_set_id.t
       }
-      (** The person holds a set already, this one or another. *)
+      (** The person holds this set already. No function here refuses a record
+          with it: {!Authz_permission_set.attach} says it. *)
   | Not_attached of Authz_types.User_id.t
 
 val refusal_to_string : refusal -> string
 
-(** What one permission set record does. [at_ms] is the time of the record. *)
+(** What one permission set record does. [at_ms] is the time of the record, and
+    [ways_in] says who could still join with a set at that time. *)
 val apply_set
   :  t
   -> author:Authz_records.Author.t
   -> at_ms:int
   -> is_admin:(Authz_types.User_id.t -> bool)
+  -> ways_in:(Authz_types.Permission_set_id.t -> ways_in)
   -> Authz_permission_set_event.t
   -> (t, refusal) result
 
 (** What one attachment record does. [candidate] says what the principal
-    records hold of the person. *)
+    records hold of the person. The person holds the set of the record
+    afterwards, whichever they held before. *)
 val apply_attachment
   :  t
   -> author:Authz_records.Author.t
   -> is_admin:(Authz_types.User_id.t -> bool)
   -> candidate:(Authz_types.User_id.t -> candidate)
   -> Authz_permission_set_attachment_event.t
+  -> (t, refusal) result
+
+(** Puts a set on the person that an admission makes, whose way in names it.
+    Refused with {!Unknown_permission_set} for a set that does not exist: a
+    person never joins with more than the invitation or the entry says. *)
+val add_holder
+  :  t
+  -> Authz_types.User_id.t
+  -> Authz_types.Permission_set_id.t
   -> (t, refusal) result
 
 (** Drops the set a person holds, when the principal is deleted. No record

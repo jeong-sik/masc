@@ -137,15 +137,18 @@ let change_json (change : V.change) =
   let invite_id id = "invite_id", `String (T.Invite_id.to_string id) in
   let registration_id id = "registration_id", `String (T.Registration_id.to_string id) in
   let permission_set_id id = "permission_set_id", `String (T.Permission_set_id.to_string id) in
+  (* Only a way in that narrows has the member. *)
+  let narrowed_to set = List.map permission_set_id (Option.to_list set) in
   match change with
   | V.Mode_changed event -> shown "mode_changed" [ "mode", `String (Authz_mode_event.event_label event) ]
-  | V.Invite_issued { invite_id = id; role; expires_at_ms } ->
+  | V.Invite_issued { invite_id = id; role; expires_at_ms; permission_set_id = set } ->
     shown
       "invite_issued"
-      [ invite_id id
-      ; "role", `String (Authz_invite_event.role_label role)
-      ; "expires_at_ms", `Int expires_at_ms
-      ]
+      ([ invite_id id
+       ; "role", `String (Authz_invite_event.role_label role)
+       ; "expires_at_ms", `Int expires_at_ms
+       ]
+       @ narrowed_to set)
   | V.Invite_revoked { invite_id = id } -> shown "invite_revoked" [ invite_id id ]
   | V.Person_joined { user_id = id; identity; through } ->
     let* identity = identity_json identity in
@@ -158,9 +161,9 @@ let change_json (change : V.change) =
   | V.Person_deleted { user_id = id; identity } ->
     let* identity = identity_json identity in
     shown "person_deleted" [ user_id id; "identity", identity ]
-  | V.Allowlist_registered { registration_id = id; identity } ->
+  | V.Allowlist_registered { registration_id = id; identity; permission_set_id = set } ->
     let* identity = identity_json identity in
-    shown "allowlist_registered" [ registration_id id; "identity", identity ]
+    shown "allowlist_registered" ([ registration_id id; "identity", identity ] @ narrowed_to set)
   | V.Allowlist_removed { registration_id = id } -> shown "allowlist_removed" [ registration_id id ]
   | V.Permission_set_created { permission_set_id = id } ->
     shown "permission_set_created" [ permission_set_id id ]

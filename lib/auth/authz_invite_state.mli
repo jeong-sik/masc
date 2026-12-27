@@ -8,10 +8,12 @@
 
     {b Who may write.} The local operator issues invitations with the role
     [Admin] and revokes any invitation. That is how the first Admin is made
-    (plan B3, the first Admin). An Admin issues invitations of either role and
-    revokes any invitation (plan B3c-3). Who is an Admin is for the caller to
-    say ([is_admin] of {!apply}), as the Admins are made by admissions, which
-    this module does not read.
+    (plan B3, the first Admin). An Admin issues invitations of every role, a
+    Member's with a permission set too, and revokes any invitation (plan
+    B3c-3). Who is an Admin, and whether the permission set exists, is for the
+    caller to say ([is_admin] of {!apply}, and {!Authz_state}), as the Admins
+    are made by admissions and the sets by records of their own, which this
+    module does not read.
 
     {b Identity.} An invite id and a token digest name one invitation for
     good: a revoked invitation keeps both, so a second invitation can take
@@ -46,6 +48,9 @@ type invitation = private
   { token_digest : Authz_invite_event.Token_digest.t
   ; expires_at_ms : int
   ; role : Authz_invite_event.role
+  ; narrowed_to : Authz_types.Permission_set_id.t option
+        (** The permission set that the person holds from their admission on,
+            with the role [Member] only. *)
   ; issuer : issuer
   ; status : status
   }
@@ -73,6 +78,16 @@ val find_consumed_by
   -> Authz_types.User_id.t
   -> (Authz_types.Invite_id.t * invitation) option
 
+(** The invitations that name this permission set and can still let somebody in
+    at [at_ms], in the order of their ids: the ones that are [Open] and that
+    {!consume} would not find expired then. The one whose revocation the
+    external store gave up is among them, as the log has it open. *)
+val open_under
+  :  t
+  -> Authz_types.Permission_set_id.t
+  -> at_ms:int
+  -> Authz_types.Invite_id.t list
+
 (** Cuts off every open invitation this person issued. No invite record is
     written: {!Authz_state} calls this with the record that takes the Admin role
     from the person or stops them. {!consume} and a revocation read such an
@@ -88,7 +103,8 @@ type refusal =
   | Already_revoked of Authz_types.Invite_id.t
   | Already_consumed of Authz_types.Invite_id.t
   | Local_operator_invites_only_admins
-      (** The local operator issued an invitation with the role [Member]. *)
+      (** The local operator issued an invitation with the role [Member] or
+          [Player]. *)
   | Author_is_not_an_admin of Authz_types.Principal.t
       (** An authenticated principal that is not an Admin. A service has no
           Admin role (design 4.1). *)
@@ -112,15 +128,18 @@ type consume_refusal =
 val consume_refusal_to_string : consume_refusal -> string
 
 (** Spends an invitation that is open, or was until it was cut off, for the
-    principal that an admission makes, and gives its role. [at_ms] is the time of the admission record, and the
-    invitation is spent only if it is before [expires_at_ms]. The admission
-    record calls this ({!Authz_state}); no invite record does. *)
+    principal that an admission makes, and gives its role and the permission set
+    it names. [at_ms] is the time of the admission record, and the invitation is
+    spent only if it is before [expires_at_ms]. The admission record calls this
+    ({!Authz_state}); no invite record does. *)
 val consume
   :  t
   -> Authz_types.Invite_id.t
   -> user_id:Authz_types.User_id.t
   -> at_ms:int
-  -> (t * Authz_invite_event.role, consume_refusal) result
+  -> ( t * Authz_invite_event.role * Authz_types.Permission_set_id.t option
+       , consume_refusal )
+       result
 
 (** What one invite record does to the invitations. [is_admin] says whether a
     human principal has an Admin assignment in force. *)

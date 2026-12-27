@@ -22,6 +22,9 @@
     - An identity with no principal and no invitation joins through its open
       entry of the allowlist, which an Admin wrote for it: one admission record
       spends the entry and makes a Member (design 5.1-2a).
+    - An invitation or an entry that names a permission set makes a Member who
+      holds it: the state that has the principal has the set on it, so the first
+      request of the person is judged with it.
     - An identity with no principal, no invitation, and no open entry is
       refused, and nothing is written: stage 1 has no admission request (design
       5.1-2c).

@@ -5,9 +5,11 @@
 
 open Authz_types
 open Authz_records
+module A = Login_allowlist_routes
 module B = Authz_bootstrap
 module Bs = Authz_browser_session
 module E = Authz_invite_event
+module I = Login_invite_routes
 module M = Login_member_routes
 module Ps = Login_permission_set_routes
 module Q = Authz_browser_request
@@ -413,9 +415,9 @@ let an_admin_attaches_detaches_and_respects_holders_and_roles () =
       true
       (List.for_all is_admin_author (set_records @ attachment_records));
     Alcotest.(check int)
-      "a Member holds at most one set"
+      "the set the Member holds already"
       409
-      (code (Ps.attach_member t.routes (request admin) ~user_id:member_str ~body:(attach_body ps2)));
+      (code (Ps.attach_member t.routes (request admin) ~user_id:member_str ~body:(attach_body ps1)));
     let holders_of id routes =
       match List.assoc_opt id (listed (Ps.list routes (read admin))) with
       | Some fields -> List.assoc_opt "holders" fields
@@ -486,6 +488,84 @@ let an_admin_attaches_detaches_and_respects_holders_and_roles () =
       "set freed by principal deletion can be deleted"
       204
       (code (Ps.delete routes (request admin) ~permission_set_id:ps2)))
+;;
+
+(* What the list says of a set, by the name of the member. *)
+let shown t permission_set_id name =
+  match List.assoc_opt permission_set_id (listed (Ps.list t.routes (read (Some t.admin)))) with
+  | Some fields -> List.assoc_opt name fields
+  | None -> Alcotest.failf "%s is not listed" permission_set_id
+;;
+
+let another_set_replaces_the_one_a_member_holds () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let member_id, (_ : Bs.Cookie.t) =
+      invite_and_join t ~invite_id:"inv-member" ~token:(String.make 64 'b') ~role:E.Member ~sub:"222"
+    in
+    let user_id = User_id.to_string member_id in
+    let first = created (Ps.create t.routes (request admin) ~body:read_only_body) in
+    let second = created (Ps.create t.routes (request admin) ~body:narrow_body) in
+    let attach label id =
+      Alcotest.(check int) label 204 (code (Ps.attach_member t.routes (request admin) ~user_id ~body:(attach_body id)))
+    in
+    attach "attached" first;
+    attach "another one, with no detach" second;
+    Alcotest.(check (option json_testable)) "the first is held by nobody" (Some (`List [])) (shown t first "holders");
+    Alcotest.(check (option json_testable))
+      "the second is held"
+      (Some (`List [ `String user_id ]))
+      (shown t second "holders"))
+;;
+
+(* The two numbers of the list are what keeps a set that nobody holds: the
+   links and the allowlist entries that somebody can still join with. *)
+let a_set_stays_while_somebody_can_join_with_it () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let id = created (Ps.create t.routes (request admin) ~body:read_only_body) in
+    let check label ~invitations ~registrations ~deletion =
+      Alcotest.(check (option json_testable))
+        (label ^ ": open invitations")
+        (Some (`Int invitations))
+        (shown t id "open_invitations");
+      Alcotest.(check (option json_testable))
+        (label ^ ": open registrations")
+        (Some (`Int registrations))
+        (shown t id "open_registrations");
+      Alcotest.(check int)
+        (label ^ ": deletion")
+        deletion
+        (code (Ps.delete t.routes (request admin) ~permission_set_id:id))
+    in
+    let answered label answer =
+      Alcotest.(check int) (label ^ ": " ^ answer.R.body) 200 (code answer);
+      answer
+    in
+    let (_ : R.answer) =
+      answered
+        "a link"
+        (I.issue
+           t.routes
+           (request admin)
+           ~body:(Printf.sprintf {|{"role":"member","permission_set_id":%S}|} id))
+    in
+    let entry =
+      answered
+        "an entry"
+        (A.register
+           t.routes
+           (request admin)
+           ~body:(Printf.sprintf {|{"provider":"github","user_id":7,"permission_set_id":%S}|} id))
+    in
+    check "a link and an entry" ~invitations:1 ~registrations:1 ~deletion:409;
+    t.clock_ms := start_ms + Authz_invite.lifetime_ms;
+    check "the link expired" ~invitations:0 ~registrations:1 ~deletion:409;
+    (match member "registration_id" entry with
+     | Some (`String registration_id) ->
+       Alcotest.(check int) "removed" 204 (code (A.remove t.routes (request admin) ~registration_id))
+     | _ -> Alcotest.failf "no registration in %S" entry.R.body);
+    check "nobody can join with it" ~invitations:0 ~registrations:0 ~deletion:204)
 ;;
 
 let non_admins_and_bad_requests_are_refused () =
@@ -663,6 +743,14 @@ let () =
             "an Admin attaches, detaches, and respects holders and roles"
             `Quick
             an_admin_attaches_detaches_and_respects_holders_and_roles
+        ; Alcotest.test_case
+            "another set replaces the one a Member holds"
+            `Quick
+            another_set_replaces_the_one_a_member_holds
+        ; Alcotest.test_case
+            "a set stays while somebody can join with it"
+            `Quick
+            a_set_stays_while_somebody_can_join_with_it
         ; Alcotest.test_case
             "non-Admins and bad requests are refused"
             `Quick

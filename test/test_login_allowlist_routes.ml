@@ -10,6 +10,7 @@ module A = Login_allowlist_routes
 module B = Authz_bootstrap
 module Bs = Authz_browser_session
 module E = Authz_invite_event
+module Ps = Login_permission_set_routes
 module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
@@ -164,6 +165,24 @@ let joins zone identity =
 let github_body user_id = Printf.sprintf {|{"provider":"github","user_id":%d}|} user_id
 let google_body sub = Printf.sprintf {|{"provider":"google","sub":%S}|} sub
 
+let narrowed_github_body user_id ~permission_set_id =
+  Printf.sprintf {|{"provider":"github","user_id":%d,"permission_set_id":%S}|} user_id permission_set_id
+;;
+
+(* The id of a permission set that the Admin makes, with the name "read only". *)
+let a_permission_set t =
+  let answer =
+    Ps.create
+      t.routes
+      (request (Some t.admin))
+      ~body:
+        {|{"name":"read only","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":"all"}}|}
+  in
+  match member "permission_set_id" answer with
+  | Some (`String id) -> id
+  | _ -> Alcotest.failf "no permission set in %S" answer.R.body
+;;
+
 let listed (answer : R.answer) =
   Alcotest.(check int) ("listed: " ^ answer.body) 200 (code answer);
   Alcotest.(check (list string)) "not cached" [ "no-store" ] (List.assoc_opt "cache-control" answer.headers |> Option.to_list);
@@ -234,7 +253,14 @@ let a_request_that_is_refused () =
       ; "another member", {|{"provider":"github","user_id":1,"login":"someone"}|}
       ; "a user id that is not one", {|{"provider":"github","user_id":0}|}
       ; "an empty sub", {|{"provider":"google","sub":""}|}
+      ; "a permission set id that is not one", narrowed_github_body 1 ~permission_set_id:".."
+      ; "a permission set id that is not text", {|{"provider":"github","user_id":1,"permission_set_id":1}|}
+      ; "a permission set before the identity", {|{"permission_set_id":"set-1","provider":"github","user_id":1}|}
       ];
+    check
+      "a permission set that does not exist"
+      (A.register t.routes (request admin) ~body:(narrowed_github_body 1 ~permission_set_id:"set-1"))
+      404;
     check "the Admin's own identity" (A.register t.routes (request admin) ~body:(google_body "111")) 409;
     let (_ : string * bool) = registered (A.register t.routes (request admin) ~body:(github_body 5)) in
     check "an identity with an open entry" (A.register t.routes (request admin) ~body:(github_body 5)) 409;
@@ -300,7 +326,8 @@ let an_admin_lists_every_entry () =
           (label ^ ": the principal it made")
           (Option.bind user_id text)
           (field "user_id");
-        Alcotest.(check int) (label ^ ": members") (if Option.is_some user_id then 5 else 4) (List.length fields)
+        Alcotest.(check (option json)) (label ^ ": no permission set") (Some `Null) (field "permission_set");
+        Alcotest.(check int) (label ^ ": members") (if Option.is_some user_id then 6 else 5) (List.length fields)
     in
     Alcotest.(check int) "three entries" 3 (List.length entries);
     expect
@@ -312,6 +339,41 @@ let an_admin_lists_every_entry () =
     expect "removed" removed ~identity:(google_body "222") ~status:"removed" ~user_id:None;
     expect "open" open_ ~identity:(github_body 9) ~status:"open" ~user_id:None;
     Alcotest.(check (list string)) "in the order of the ids" [ open_; removed; spent ] (List.map fst entries))
+;;
+
+(* Nobody attached the set to the person: the admission did, and the log says
+   it again after a restart. The list said it before they came. *)
+let who_joins_holds_the_permission_set () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let set = a_permission_set t in
+    let id, (_ : bool) =
+      registered (A.register t.routes (request admin) ~body:(narrowed_github_body 583231 ~permission_set_id:set))
+    in
+    Alcotest.(check (option (testable Yojson.Safe.pp Yojson.Safe.equal)))
+      "the list names the set"
+      (Some (`Assoc [ "permission_set_id", `String set; "name", `String "read only" ]))
+      (Option.bind
+         (List.assoc_opt id (listed (A.list t.routes (read admin))))
+         (List.assoc_opt "permission_set"));
+    let joined =
+      match joins t.zone (github 583231) with
+      | Some (user_id, (_ : E.role)) -> user_id
+      | None -> Alcotest.fail "the registered identity did not join"
+    in
+    let restarted =
+      match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+    in
+    List.iter
+      (fun (label, zone) ->
+        Alcotest.(check (option string))
+          label
+          (Some set)
+          (Authz_permission_set_state.held_by (Z.snapshot zone).state.permission_sets joined
+           |> Option.map Permission_set_id.to_string))
+      [ "from the admission on", t.zone; "after a restart", restarted ])
 ;;
 
 (* A removal whose record cannot be appended: the log is read-only while the
@@ -365,6 +427,7 @@ let () =
         ; Alcotest.test_case "a Member does not" `Quick a_member_does_not_write_the_allowlist
         ; Alcotest.test_case "refused" `Quick a_request_that_is_refused
         ; Alcotest.test_case "an Admin lists every entry" `Quick an_admin_lists_every_entry
+        ; Alcotest.test_case "who joins holds the permission set" `Quick who_joins_holds_the_permission_set
         ; Alcotest.test_case "a Member does not list" `Quick a_member_does_not_list_the_allowlist
         ; Alcotest.test_case "a held removal is not open" `Quick a_held_removal_is_not_listed_as_open
         ] )

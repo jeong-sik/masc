@@ -6,11 +6,12 @@
     (plan C2d). {!Authz_state} keeps one of these as its field and hands it
     every registration record of a bootstrapped log.
 
-    {b Who may write.} An Admin registers an identity and removes any
-    registration. The local operator does not register: its way in is the
-    invitation. Who is an Admin, and which identities are bound to a
-    principal, is for the caller to say ([is_admin] and [is_bound] of
-    {!apply}), as both are made by records this module does not read.
+    {b Who may write.} An Admin registers an identity, with a permission set or
+    without one, and removes any registration. The local operator does not
+    register: its way in is the invitation. Who is an Admin, which identities
+    are bound to a principal, and whether the permission set exists is for the
+    caller to say ([is_admin] and [is_bound] of {!apply}, and {!Authz_state}),
+    as all three are made by records this module does not read.
 
     {b One open entry.} An identity has at most one open registration, and an
     identity that is bound to a principal is not registered. A registration id
@@ -34,6 +35,9 @@ type registration = private
   ; registrar : Authz_types.User_id.t
       (** The Admin who registered the identity: the owner of the entry
           (design 4.1). *)
+  ; narrowed_to : Authz_types.Permission_set_id.t option
+      (** The permission set that the person holds from their admission on, if
+          they join through this entry. *)
   ; status : status
   }
 
@@ -58,6 +62,11 @@ val find_consumed_by
   :  t
   -> Authz_types.User_id.t
   -> (Authz_types.Registration_id.t * registration) option
+
+(** The open registrations that name this permission set, in the order of their
+    ids. The one whose removal the external store gave up is among them, as the
+    log has it open. *)
+val open_under : t -> Authz_types.Permission_set_id.t -> Authz_types.Registration_id.t list
 
 type refusal =
   | Already_registered of Authz_types.Registration_id.t
@@ -90,19 +99,20 @@ type consume_refusal =
 val consume_refusal_to_string : consume_refusal -> string
 
 (** Spends an open registration for the principal that an admission through
-    it makes. The admission binds [identity], which is the one registered.
-    The admission record calls this ({!Authz_state}); no registration record
-    does. *)
+    it makes, and gives the permission set it names. The admission binds
+    [identity], which is the one registered. The admission record calls this
+    ({!Authz_state}); no registration record does. *)
 val consume
   :  t
   -> Authz_types.Registration_id.t
   -> identity:Authz_external_identity.t
   -> user_id:Authz_types.User_id.t
-  -> (t, consume_refusal) result
+  -> (t * Authz_types.Permission_set_id.t option, consume_refusal) result
 
 (** Spends the open registration of [identity] for the principal that an
-    admission through an invitation makes. An identity with no open
-    registration leaves the allowlist as it is. *)
+    admission through an invitation makes. The invitation says what the person
+    holds, so the permission set of the registration is not given. An identity
+    with no open registration leaves the allowlist as it is. *)
 val spend_open : t -> Authz_external_identity.t -> user_id:Authz_types.User_id.t -> t
 
 (** What one registration record does to the allowlist. [is_admin] says

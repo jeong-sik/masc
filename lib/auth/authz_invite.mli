@@ -1,6 +1,7 @@
 (* An Admin issues and revokes invitations here. Whoever
    holds the token of an open invitation joins the installation, as an Admin
-   if the invitation says so. *)
+   if the invitation says so, and narrowed by a permission set if it names
+   one. *)
 
 (** What an Admin does to the invitations with the writer zone (plan C6 ③):
     issue one, or revoke one. The routes of {!Login_invite_routes} call these;
@@ -10,12 +11,21 @@
     refuses it with the reason of the state ([Commit_failed (Refused _)]), so
     who may write and what may be written are decided there
     ({!Authz_invite_state}): the author is an Admin that acts, an issued
-    invitation takes an id and a token digest no invitation had, and a revoked
-    one is open. The revocation is a [Revoke] intent of the invitation, which
-    the zone writes to the external store before the record (design 8.2).
+    invitation takes an id and a token digest no invitation had, a permission
+    set that it names exists, and a revoked one is open. The revocation is a
+    [Revoke] intent of the invitation, which the zone writes to the external
+    store before the record (design 8.2).
 
     The host-local operator issues the first Admin invitation without a
     server ({!Authz_activation}). *)
+
+(** What the person who joins through an invitation gets. Only a Member is
+    narrowed, so there is no Admin and no Player with a permission set to ask
+    for. *)
+type gives =
+  | Role of Authz_invite_event.role  (** The role, with all it holds. *)
+  | Narrowed_member of Authz_types.Permission_set_id.t
+      (** The role [Member], and this permission set from the admission on. *)
 
 (** An invitation that was just committed. [token] is written nowhere: the
     log holds its digest, and the answer to the Admin is the only place it
@@ -31,8 +41,9 @@ type issued =
     operator ({!Authz_activation.admin_invitation_lifetime_ms}). *)
 val lifetime_ms : int
 
-(** [issue zone ~admin ~draw ~now_ms role] writes an invitation of [role] as
-    the human principal [admin]. It expires {!lifetime_ms} after [now_ms ()].
+(** [issue zone ~admin ~draw ~now_ms gives] writes an invitation that gives
+    [gives] as the human principal [admin]. It expires {!lifetime_ms} after
+    [now_ms ()].
     [draw ()] gives 32 random bytes as lowercase hex ({!Random_id.hex} in the
     server): one draw is the id, drawn again while the snapshot names it, at
     most {!Authz_write.attempts} times, and one is the token. *)
@@ -41,7 +52,7 @@ val issue
   -> admin:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> now_ms:(unit -> int)
-  -> Authz_invite_event.role
+  -> gives
   -> (issued, Authz_write.error) result
 
 (** [revoke zone ~admin invite_id] revokes an open invitation as the human

@@ -19,20 +19,27 @@
     [<path>/<invite_id>]. *)
 val path : string
 
-(** [body] is [{"role": ...}] with ["member"], ["admin"] or ["player"], and no
-    other member; anything else is a 400. The answer is a 200
+(** [body] is [{"role": ...}] with ["member"], ["admin"] or ["player"], or
+    [{"role": "member", "permission_set_id": ...}], with the members in this
+    order and no other member; anything else is a 400, a permission set beside
+    another role too. The person who joins through an invitation with a
+    [permission_set_id] holds that set from their admission on, so their first
+    request is judged with it. The answer is a 200
     [{"invite_id": ..., "role": ..., "expires_at_ms": ..., "link": ...}].
     [link] is [/accounts/invite#<token>], a reference on this server: the
     page that asked puts its own origin in front of it, and the server names
     no address of its own. The token is in no other answer and in no record,
     so a link that is lost is revoked and issued again. A principal that is
-    not an Admin gets a 403. *)
+    not an Admin gets a 403, and a permission set that does not exist is a
+    404. *)
 val issue : Login_routes.t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** The invitations for an Admin's browser: a 200 [{"invites": [...]}], one
     object per invitation in the order of the ids, revoked and spent ones
     included. An invitation has [invite_id], [role] (["member"], ["admin"] or
-    ["player"]), [issuer] ([{"kind": "local_operator"}] or
+    ["player"]), [permission_set] (the set it names, or [null]:
+    {!Login_permission_set_routes.named}), [issuer]
+    ([{"kind": "local_operator"}] or
     [{"kind": "admin", "user_id": ...}]), [expires_at_ms], [status] and, when
     spent, the [user_id] of the principal that the admission made. [status]
     is ["open"], ["expired"], ["revocation_pending"] (open, but its revocation

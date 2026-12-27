@@ -139,8 +139,11 @@ let issuer_stands (state : Authz_state.t) = function
 
 (* One try: draw the ids, check the admission on [snapshot], then commit it.
    [`Again] is a refusal that a new draw or a new snapshot can lift. The issuer
-   is asked for on the state the record lands on, so an Admin who is demoted
-   while a person signs in lets nobody in. *)
+   is asked for twice. The state the record lands on decides, so an Admin who is
+   demoted while a person signs in lets nobody in. The snapshot is asked first
+   because the zone reads the record before it asks: the permission set of an
+   invitation whose issuer ended may be deleted, and the person is told of the
+   issuer and not of the set. *)
 let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity ~through ~workspace_id =
   let state = snapshot.state in
   let* user_id = drawn User_id.of_string draw in
@@ -172,6 +175,7 @@ let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity
        | Principals.Identity_bound _
        | Principals.Workspace_differs _) as refusal) -> Error (Admission_refused refusal)
   | Ok { Principals.role; _ } ->
+    let* () = issuer_stands state through in
     (match
        Authz_write.commit_if
          zone

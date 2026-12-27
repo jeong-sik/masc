@@ -28,6 +28,9 @@ type change =
       { invite_id : Authz_types.Invite_id.t
       ; role : Authz_invite_event.role
       ; expires_at_ms : int
+      ; permission_set_id : Authz_types.Permission_set_id.t option
+            (** The set that the person holds from their admission on, for the
+                invitation of a Member that names one. *)
       }
   | Invite_revoked of { invite_id : Authz_types.Invite_id.t }
   | Person_joined of
@@ -49,6 +52,8 @@ type change =
   | Allowlist_registered of
       { registration_id : Authz_types.Registration_id.t
       ; identity : Authz_external_identity.t
+      ; permission_set_id : Authz_types.Permission_set_id.t option
+            (** As in [Invite_issued]. *)
       }
   | Allowlist_removed of { registration_id : Authz_types.Registration_id.t }
   | Permission_set_created of { permission_set_id : Authz_types.Permission_set_id.t }

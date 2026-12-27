@@ -5,13 +5,33 @@ module R = Login_routes
 module S = Authz_state
 
 let path = "/api/v1/auth/invites"
-let shape = {|The body is {"role": "member"}, {"role": "admin"}, or {"role": "player"}.|}
+
+let shape =
+  {|The body is {"role": "member"}, {"role": "admin"}, {"role": "player"}, or {"role": "member", "permission_set_id": "..."}.|}
+;;
+
+let only_a_member_is_narrowed =
+  {|A permission set narrows a Member: "permission_set_id" stands beside the role "member" only.|}
+;;
+
 let refused status text = R.json status [ "error", `String text ]
 
-let role_of_body body =
+let gives_of_body body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error shape
-  | `Assoc [ ("role", `String label) ] -> Option.to_result ~none:shape (E.role_of_label label)
+  | `Assoc [ ("role", `String label) ] ->
+    (match E.role_of_label label with
+     | Some role -> Ok (Authz_invite.Role role)
+     | None -> Error shape)
+  | `Assoc [ ("role", `String label); ("permission_set_id", `String id) ] ->
+    (match E.role_of_label label with
+     | Some E.Member ->
+       (match Authz_types.Permission_set_id.of_string id with
+        | Ok permission_set_id -> Ok (Authz_invite.Narrowed_member permission_set_id)
+        | Error error ->
+          Error ("the permission set id is refused: " ^ Authz_id.error_to_string error))
+     | Some (E.Admin | E.Player) -> Error only_a_member_is_narrowed
+     | None -> Error shape)
   | _ -> Error shape
 ;;
 
@@ -30,11 +50,12 @@ let invite_status = function
 ;;
 
 (* What the state says of an invite record that an Admin's session wrote.
-   Only the invitation itself, the author, and the mode can refuse it; the
-   other refusals are of other kinds of record, or of a record that closes a
-   reduction, which this one does not. *)
+   Only the invitation itself, the permission set it names, the author, and the
+   mode can refuse it; the other refusals are of other kinds of record, or of a
+   record that closes a reduction, which this one does not. *)
 let state_status = function
   | S.Invite refusal -> invite_status refusal
+  | S.Permission_set refusal -> Login_permission_set_routes.permission_set_status refusal
   | S.Author_inactive (_ : Authz_types.User_id.t) | S.Revocation_pending (_ : Authz_records.Subject.t) ->
     R.Forbidden_403
   | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) ->
@@ -86,7 +107,6 @@ let state_status = function
   | S.Purge_unreadable _
   | S.Permission_set_unreadable _
   | S.Permission_set_attachment_unreadable _
-  | S.Permission_set _
   | S.Purge _ -> R.Internal_error_500
 ;;
 
@@ -103,16 +123,16 @@ let issue (t : R.t) request ~body =
   match R.acting t request with
   | Error answer -> answer
   | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id = admin; _ }) ->
-    (match role_of_body body with
+    (match gives_of_body body with
      | Error text -> refused R.Bad_request_400 text
-     | Ok role ->
+     | Ok gives ->
        (match
           Authz_invite.issue
             t.R.zone
             ~admin
             ~draw:t.R.draw
             ~now_ms:(fun () -> R.ms_of (t.R.now ()))
-            role
+            gives
         with
         | Error error -> failed error
         | Ok { Authz_invite.invite_id; token; expires_at_ms; role } ->
@@ -173,6 +193,7 @@ let invitation_json state ~joins_at_ms (invite_id, (invitation : Authz_invite_st
   `Assoc
     ([ "invite_id", `String (Authz_types.Invite_id.to_string invite_id)
      ; "role", `String (E.role_label invitation.role)
+     ; "permission_set", Login_permission_set_routes.named state invitation.narrowed_to
      ; "issuer", issuer_json invitation.issuer
      ; "expires_at_ms", `Int invitation.expires_at_ms
      ; "status", `String (status_name state ~joins_at_ms invite_id invitation)

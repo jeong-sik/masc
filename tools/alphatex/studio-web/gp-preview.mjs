@@ -62,6 +62,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
   let markers = [], showString, targetString, activeStaff, view
   let playhead, beatPosition, time, timeline
   function tabBox(pos, line) {
+    if (!line) return
     for (const item of beats) {
       if (!sameBeat(at(item), pos)) continue
       const box = stringCursor(item, profile, line)
@@ -71,8 +72,21 @@ export function previewSurface(host, render, select, { mode, moveString, string,
   function highlight(pos, follow = false) {
     position = pos
     const measure = bars.get(pos.bar)
-    const beat = beats.find(item => sameBeat(at(item), pos))
-    const head = beat?.notes?.find(n => n.note.index === pos.note)
+    // A slash can precede the standard staff at the same address. Prefer
+    // a staff displaying the chord, including the actual selected head.
+    let beat, head
+    for (const item of beats) {
+      if (!sameBeat(at(item), pos)) continue
+      beat ??= item
+      if (pos.note === -1 || !item.beat.notes.length) break
+      const candidate = item.notes?.find(n => n.note.index === pos.note)
+      if (!candidate) continue
+      if (!head || item.notes.length > beat.notes.length) {
+        beat = item
+        head = candidate
+      }
+      if (item.notes.length === item.beat.notes.length) break
+    }
     const line = tabBox(pos, string())
     const symbol = head?.noteHeadBounds ?? beat?.visualBounds
     selectSymbol(line && (pos.note === -1 || !head || profile === 'tab') ? line : symbol)
@@ -97,7 +111,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
       for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) mark(bars.get(bar))
     }
     while (slot < markers.length) markers[slot++]()
-    if (follow) reveal(range || view.tracks.length > 1 ? symbol ?? measure : measure)
+    if (follow) reveal(range || view.guided || view.tracks.length > 1 ? symbol ?? measure : measure)
   }
   function reveal(box) {
     if (!box) return

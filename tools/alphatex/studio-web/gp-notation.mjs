@@ -42,7 +42,7 @@ export function notationFields(beat, engine) {
   }
 }
 
-function selected(score, pos, single) {
+export function notationBeats(score, pos, single) {
   const staff = selectedStaff(score, pos)
   integer(pos.voice, 0, 3, '성부')
   integer(pos.bar, 0, staff.bars.length - 1, '마디')
@@ -107,7 +107,7 @@ function spec(tree, score, pos, key, value, engine) {
   throw new Error('기보 기호와 값을 다시 선택하세요.')
 }
 
-function beamEdges(beats, value, { model: { Duration } }) {
+export function beamEdges(beats, value, { model: { Duration } }) {
   const within = new Set(beats)
   const edges = beats.length === 1 ? beats : beats.filter(beat =>
     beat.nextBeat?.voice === beat.voice && within.has(beat.nextBeat))
@@ -127,7 +127,7 @@ const symbols = ['showTimer', 'timer', 'slashed', 'preferredBeamDirection', 'inv
 
 export function markNotation(pos, key, value) {
   return (tree, score, _views, _archiveId, engine) => {
-    let beats = selected(score, pos, key === 'timer')
+    let beats = notationBeats(score, pos, key === 'timer')
     const { patch, mark, write } = spec(tree, score, pos, key, value, engine)
     if (key === 'beam') beats = beamEdges(beats, value, engine)
     if (key === 'slash' && value) beats = beats.filter(beat => beat.notes.length)

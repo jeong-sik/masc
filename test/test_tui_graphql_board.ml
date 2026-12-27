@@ -1,4 +1,4 @@
-(** The TUI's Board reads against the server that answers them.
+(** The TUI's Board reads and author writes against the real server.
 
     Each path is the one the TUI asks for, run through
     [Masc_test_graphql.handle_query], and each answer goes through
@@ -446,6 +446,70 @@ let test_a_thread_has_its_latest_comments () =
     (List.map (fun (comment : Wire_board.board_comment) -> comment.id) comments);
   Alcotest.(check int) "and says how many there are" 101 post.comment_count
 
+let test_writing_the_thread_we_read () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let operator = Masc_test_deps.operator_caller () in
+  let author = Masc.Auth_gate.actor_of_principal operator.principal in
+  let post_id = create_post ~author ~title:"Friday" "First count" in
+  let later = create_post ~author ~title:"Saturday" "Second count" in
+  let read () = expect_ok "read back" (thread ~config post_id) in
+  let version post =
+    match (extras post).author_version with
+    | Some v -> v
+    | None -> Alcotest.fail "missing revision on the author's post"
+  in
+  let send ?(caller = operator) rev change =
+    let open Yojson.Safe.Util in
+    let body = Wire_board.author_body rev change in
+    let query = body |> member "query" |> to_string in
+    let variables_json = body |> member "variables" in
+    let response =
+      Masc_test_graphql.handle_query ~config ~caller ~board_reader:Board_access.Operator
+        ~allow_mutations:true ~variables_json ~query ()
+    in
+    expect_ok "read mutation receipt"
+      (Wire_board.decode_author_change rev change (Yojson.Safe.from_string response.body))
+  in
+  let saved what = function
+    | Wire_board.Post_saved { unresolved_recipients = [] } -> ()
+    | Wire_board.Post_refused reason -> Alcotest.failf "%s refused: %s" what reason
+    | Wire_board.Post_saved_without_readback | Wire_board.Post_saved _ ->
+        Alcotest.failf "%s missing post or recipient" what
+  in
+  let refused what = function
+    | Wire_board.Post_refused _ -> ()
+    | Wire_board.Post_saved_without_readback | Wire_board.Post_saved _ ->
+        Alcotest.failf "%s changed the post" what
+  in
+  let original = version (fst (read ())) in
+  let edit = Wire_board.Edit_post { title = "Friday result"; body = "Three boxes" } in
+  refused "another person"
+    (send ~caller:(Masc_test_deps.gate_caller "other-author") original edit);
+  let comment_id =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"bob" "Checked"
+  in
+  saved "a comment does not stale the body" (send original edit);
+  let edited, _ = read () in
+  Alcotest.(check (pair string string)) "title and body"
+    ("Friday result", "Three boxes") (edited.title, edited.body);
+  let close successor =
+    Wire_board.Close_post { summary = "Counted"; successor }
+  in
+  refused "close a previous edition" (send original (close None));
+  refused "self link" (send (version edited) (close (Some post_id)));
+  saved "close" (send (version edited) (close (Some later)));
+  let closed = extras (fst (read ())) in
+  Alcotest.(check (pair (option string) (option string))) "summary and successor"
+    (Some "Counted", Some "Saturday") (closed.closed_summary, closed.closed_successor);
+  saved "reopen" (send (version (fst (read ()))) Wire_board.Reopen_post);
+  open_board ~base_path;
+  refused "stale close after reopening and reloading" (send (version edited) (close None));
+  let current, replies = read () in
+  Alcotest.(check string) "same public post number" post_id current.id;
+  Alcotest.(check (option string)) "still open" None (extras current).closed_by;
+  Alcotest.(check (list string)) "same comments" [ comment_id ]
+    (List.map (fun (reply : Wire_board.board_comment) -> reply.id) replies)
+
 let test_a_thread_that_is_not_there_is_an_error () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   ignore
@@ -464,7 +528,7 @@ let test_a_thread_that_is_not_there_is_an_error () =
 
 let () =
   let quick name test = Alcotest.test_case name `Quick test in
-  Alcotest.run "TUI Board reads"
+  Alcotest.run "TUI Board"
     [ ( "feed"
       , [ quick "the page a reader asked for" test_the_feed_is_the_readers_page
         ; quick "the sort order selects the first post"
@@ -479,6 +543,7 @@ let () =
         ; quick "a file that cannot be given is told"
             test_a_file_that_cannot_be_given_is_told
         ; quick "the latest comments" test_a_thread_has_its_latest_comments
+        ; quick "author write round trip and stale closure" test_writing_the_thread_we_read
         ; quick "a thread that is not there"
             test_a_thread_that_is_not_there_is_an_error
         ] )

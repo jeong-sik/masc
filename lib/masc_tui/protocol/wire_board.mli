@@ -166,6 +166,20 @@ val decode_board_thread :
     {!Planning_graphql_normalize} and {!Board_posts_graphql_j}. The comments
     are the latest ones; [comment_count] of the post counts them all. *)
 
+type author_change =
+  | Edit_post of { title : string; body : string }
+  | Close_post of { summary : string; successor : string option }
+  | Reopen_post
+
+type author_receipt =
+  | Post_saved of { unresolved_recipients : string list }
+  | Post_saved_without_readback
+  | Post_refused of string
+
+val author_body : author_version -> author_change -> Yojson.Safe.t
+val decode_author_change :
+  author_version -> author_change -> Yojson.Safe.t -> (author_receipt, string) result
+
 type board_hearth_entry = {
   name : string;
   count : int;

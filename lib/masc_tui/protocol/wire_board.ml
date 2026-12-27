@@ -536,6 +536,53 @@ let decode_board_thread ~observed_at json =
       in
       Ok (post, comments)
 
+type author_change =
+  | Edit_post of { title : string; body : string }
+  | Close_post of { summary : string; successor : string option }
+  | Reopen_post
+
+type author_receipt =
+  | Post_saved of { unresolved_recipients : string list }
+  | Post_saved_without_readback
+  | Post_refused of string
+
+let author_body (version : author_version) change =
+  let post_id = version.node_id and expected_author_revision = version.revision in
+  match change with
+  | Edit_post { title; body } ->
+      Edit_board_post_graphql_mutation.post_body ~post_id ~expected_author_revision
+        ~title ~body
+  | Close_post { summary; successor } ->
+      Close_board_post_graphql_mutation.post_body ~post_id ~expected_author_revision
+        ~successor_post_id:successor ~summary
+  | Reopen_post ->
+      Reopen_board_post_graphql_mutation.post_body ~post_id ~expected_author_revision
+
+let decode_author_change (version : author_version) change json =
+  let module J = Board_posts_graphql_j in
+  let saved (post : G.board_node) unresolved_recipients =
+    if String.equal post.id version.node_id then Ok (Post_saved { unresolved_recipients })
+    else Error "Board write answered for a different post"
+  in
+  let closure = function
+    | G.BoardWriteFailed { detail } -> Ok (Post_refused detail)
+    | G.BoardEntryWritten { entry = Some post } -> saved post []
+    (* The change is durable even if the server cannot read the row back. *)
+    | G.BoardEntryWritten { entry = None } -> Ok Post_saved_without_readback
+  in
+  match change with
+  | Close_post _ ->
+      let* root = read_answer "closeBoardPost" J.close_board_post_mutation_root_of_string json in
+      closure root.close_board_post
+  | Reopen_post ->
+      let* root = read_answer "reopenBoardPost" J.reopen_board_post_mutation_root_of_string json in
+      closure root.reopen_board_post
+  | Edit_post _ ->
+      let* root = read_answer "editBoardPost" J.edit_board_post_mutation_root_of_string json in
+      (match root.edit_board_post with
+       | G.EditFailed { detail } -> Ok (Post_refused detail)
+       | G.BoardPostEdited { post; unresolved_recipients } -> saved post unresolved_recipients)
+
 type board_hearth_entry = {
   name : string;
   count : int;

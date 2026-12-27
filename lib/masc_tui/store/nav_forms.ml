@@ -107,6 +107,7 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
     | Nav.Board_comment _
+    | Nav.Board_author_form _
     | Nav.Github_token_form _
     | Nav.Code_finder_form
     | Nav.Code_search_form

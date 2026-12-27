@@ -83,6 +83,11 @@ type keeper_destructive_action =
   | Keeper_act_apply_purge
   | Keeper_act_delete_history
 
+type board_author_action =
+  | Edit_board_post of { title : string; body : string }
+  | Close_board_post
+  | Reopen_board_post
+
 type addon_file = {
   installation_id : string;
   source_path : string;
@@ -118,6 +123,12 @@ type inline_action_kind =
   | Memory_act_form
   | Wiki_edit_form
   | Board_comment of { post_id : string; parent_id : string option }
+  | Board_author_form of {
+      post_id : string;
+      node_id : string;
+      revision : string;
+      action : board_author_action;
+    }
   | Github_token_form of string
   | Code_finder_form
   | Code_search_form

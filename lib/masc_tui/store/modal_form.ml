@@ -343,6 +343,20 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
+    | Nav.Board_author_form { action; _ } ->
+        let field key ~ko ~en ~value ~required =
+          { Model.key; label = Say.make ~ko ~en; value; required; secret = false }
+        in
+        (match action with
+        | Nav.Edit_board_post { title; body } ->
+            [ field "board_edit_title" ~ko:"제목" ~en:"Title" ~value:title ~required:true
+            ; field "board_edit_body" ~ko:"본문" ~en:"Body" ~value:body ~required:true ]
+        | Nav.Close_board_post ->
+            [ field "board_close_summary" ~ko:"닫는 이유와 결론" ~en:"Closing summary"
+                ~value:"" ~required:true
+            ; field "board_successor" ~ko:"이어지는 글 번호 (선택)" ~en:"Next post number (optional)"
+                ~value:"" ~required:false ]
+        | Nav.Reopen_board_post -> [])
     | Nav.Board_comment _ ->
         [
           {
@@ -934,6 +948,7 @@ let inline_modal_for kind =
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
     | Nav.Board_comment _
+    | Nav.Board_author_form _
     | Nav.Github_token_form _
     | Nav.Code_finder_form
     | Nav.Code_search_form
@@ -1012,6 +1027,7 @@ let modal_field_multiline (field : Model.modal_form_field) =
   | "prompt" | "reason" | "notes" | "note" | "body" | "content" | "text"
   | "task_description" | "task_notes" | "goal_procedure" | "proposal_procedure"
   | "task_completion_contract" | "task_required_evidence"
+  | "board_edit_body" | "board_close_summary"
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
@@ -1285,5 +1301,6 @@ let is_editable (m : Model.t) (modal : Model.inline_modal_state) =
   (not modal.submitting)
   && ((match modal.kind with
       | Nav.Btw_query -> waits_for_question
-      | Nav.Goal_confirm _ -> false
+      | Nav.Goal_confirm _
+      | Nav.Board_author_form { action = Nav.Reopen_board_post; _ } -> false
       | _ -> true) [@warning "-4"])

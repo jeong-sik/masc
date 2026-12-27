@@ -69,7 +69,13 @@ type look = {
 }
 
 type show =
-  | Ask of { design : string; drafts : int list; question : string; decides : Decides.t }
+  | Ask of {
+      design : string;
+      drafts : int list;
+      question : string;
+      decides : Decides.t;
+      because : string option;  (** Why it asks, for the person. *)
+    }
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; note : string }

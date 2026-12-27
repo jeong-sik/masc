@@ -347,7 +347,7 @@ let a_long_text_is_read_to_its_end ~sw folder =
   let run = start ~sw folder in
   let lines = String.concat "\n" (List.init 700 (fun n -> Printf.sprintf "<p>%d번째 줄, 천천히 구운 빵</p>" n)) in
   let one_line = String.concat " " (List.init 3000 (fun _ -> "느린빵")) in
-  let note = String.concat " " (List.init 25 (fun _ -> "천천히 구운")) in
+  let note = String.concat " " (List.init 70 (fun _ -> "천천히 구운")) in
   List.iteri (fun n text ->
       let anew = ("note", string note) :: ("page", string text) :: List.remove_assoc "page" first in
       ignore (call run "design_draw" anew : told);

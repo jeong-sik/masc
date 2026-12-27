@@ -173,6 +173,19 @@ let a_design_has_one_open_question ~sw folder =
   is "the host closes a question" true (delivers run (after ^ ":withdraw") (ended "withdrawn") = Some true);
   texts "for the reason that was given" [ "withdrawn: 전화로 들었습니다"; "the-owner none " ] (state run)
 
+(* Whatever these leave out or say twice, the question that waits is none the worse for it. *)
+let a_call_asks_or_takes_back ~sw folder =
+  let run = two_drafts ~sw folder in
+  ignore (shows run (ask [ 1; 2 ]) : told);
+  let because letters = "because", string (String.concat "" (List.init letters (Fun.const "빵"))) in
+  is_refused "a question and a withdrawal" run (("withdraw", `Int 1) :: ask [ 1 ]);
+  is_refused "a withdrawal without a reason" run (show [ "withdraw", `Int 1 ]);
+  is_refused "a reason for nothing" run (show [ because 1 ]);
+  is_refused "a reason that is longer than a question" run (because 201 :: ask [ 1 ]);
+  texts "it still waits" [ "open" ] (state run);
+  ignore (shows run (because 200 :: ask [ 1; 2 ]) : told);
+  texts "for another reason it is another question" [ "open"; "taken back: 새 물음으로 바꿨습니다." ] (state run)
+
 let a_question_can_reach_nobody ~sw folder =
   let run = two_drafts ~sw folder in
   ignore (shows run (ask [ 1; 2 ]) : told);
@@ -252,6 +265,7 @@ let () =
       test "an answer counts once" an_answer_counts_once;
       test "a no without a reason says so" a_no_without_a_reason_says_so;
       test "a design has one open question" a_design_has_one_open_question;
+      test "a call asks or takes back" a_call_asks_or_takes_back;
       test "a question can reach nobody" a_question_can_reach_nobody;
       test "a long list loses no design" a_long_list_loses_no_design;
       test "a reading rings no bell" a_reading_rings_no_bell;

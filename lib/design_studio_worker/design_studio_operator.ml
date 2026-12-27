@@ -64,7 +64,6 @@ let kinds = Argument_shape.(
         (fun (design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) ->
            let facets = Option.value facets ~default:[] in
            let amend = Option.value amend ~default:[] in
-           let note = Option.value note ~default:"" in
            let base = { Mix.design; draft = base_draft; render = base_render } in
            match donor_design, donor_draft, donor_render with
            | None, None, None ->
@@ -87,7 +86,7 @@ let kinds = Argument_shape.(
          and+ donor_render = may "donor_render" text
          and+ facets = may "facets" (many Foundation.facet)
          and+ amend = may "amend" (many amend_entry)
-         and+ note = may "note" (at_most 200) in
+         and+ note = Exports.note in
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });

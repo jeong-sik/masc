@@ -78,6 +78,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       ${round.decides !== null && html`<p className="db-decides">${round.decides.say}</p>`}
       <h1 data-long=${round.question.length > FULL_SIZE_LETTERS || undefined}>${round.question}</h1>
+      ${round.because !== null && html`<p className="db-because">${round.because}</p>`}
       <p>${card?.brief} <a href=${`#${designStoryLink(installationId, round.design)}`}>${round.design} 내력</a></p>
     <//>
     <footer className="db-beam">

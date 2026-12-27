@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
-import { designBoardPath, designDraftLink, keeperPath } from '../src/routes/paths.ts'
+import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
+
+// As long as a note of three directions gets.
+const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
+  + '모습은 체육관 벽에 붙는 경기 시간표에서 왔습니다. 둘째는 대진표입니다. 두 모임의 이름을 양쪽에 크게 세우고, 시각은 그 사이에 작은 글로 적습니다. '
+  + '모습은 결승전 포스터에서 왔습니다. 셋째는 약도입니다. 체육관으로 오는 길을 먼저 그리고, 시각과 대진은 길이 끝나는 곳에 적습니다. '
+  + '모습은 동네 가게 문에 붙은 찾아오는 길에서 왔습니다. 처음 오는 사람이 가장 먼저 찾는 것이 시각이라서 첫째부터 그렸습니다. '
+  + '중계할 주소는 아직 정해지지 않아서 방송의 이름만 적었습니다. 경기장 사진은 받지 못해 넣지 않았습니다. 받으면 시각 옆의 빈 자리에 놓겠습니다. '
+  + '점수를 적을 자리는 경기가 끝난 뒤에 장소와 바꿉니다. 둘째와 셋째는 아직 그리지 않았습니다. '
+  + '이 시안이 마음에 걸리면 그 가운데 하나에서 다시 시작하겠습니다.'
 
 // Produce real PNG files locally in the same browser. No project data leaves the fixture.
 async function card(page, colour, title) {
@@ -43,7 +52,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
   const studio = designStudio({ installation, files, designs: [{
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
-    drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner })).reverse(),
+    drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }] })
   const messages = []
   const goalId = 'weekend-league'
@@ -89,6 +98,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.getByLabel('비교할 버전').selectOption('2')
   await decoded(board.locator('figure[data-draft="2"]'))
   await capture(page, size + '-design-versions')
+  assert(await primary.evaluate(pane => {
+    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
+    const stage = pane.closest('.db-stage').getBoundingClientRect()
+    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
+  }), 'A long note must leave all of the picture in the window')
+  await press('더 보기')
+  await board.getByText(NOTE).waitFor()
+  await capture(page, size + '-design-note')
+  await press('접기')
   await press('화면 가져오기')
   const url = 'https://example.org/schedule'
   await board.getByLabel('원본 링크').fill(url)
@@ -169,6 +187,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')
 
+  await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
+  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
+  await capture(page, size + '-design-story')
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)

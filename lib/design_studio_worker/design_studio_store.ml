@@ -27,6 +27,8 @@ let tables = [
    shown TEXT NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, round)) STRICT";
   "CREATE TABLE IF NOT EXISTS round_decides (design TEXT NOT NULL, round INTEGER NOT NULL, decides TEXT NOT NULL, \
    PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
+  "CREATE TABLE IF NOT EXISTS round_because (design TEXT NOT NULL, round INTEGER NOT NULL, because TEXT NOT NULL, \
+   PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
   "CREATE TABLE IF NOT EXISTS taken_back (design TEXT NOT NULL, round INTEGER NOT NULL, why TEXT NOT NULL, \
    who TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
   "CREATE TABLE IF NOT EXISTS picks (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \

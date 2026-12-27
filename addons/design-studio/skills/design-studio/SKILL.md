@@ -180,7 +180,8 @@ was measured and what you saw.
   colours is one choice. Draw each from its own direction and to the same finish. People take what looks
   finished.
 - Ask one question in their language, about what the page is for:
-  「처음 온 손님이 무엇부터 보면 좋을까요?」. Name no favourite.
+  「처음 온 손님이 무엇부터 보면 좋을까요?」. Under it `because` can say why you ask, or what comes of the answer:
+  「고르신 배치로 나머지 화면도 그립니다」. Name no favourite in either.
 - End the turn after `design_show`. The person answers when they are ready.
 - They can leave words at a place of a picture as well. Read those before you change anything: `design_read`
   with `"of": "slow-bread"` and `"what": "pins"`.

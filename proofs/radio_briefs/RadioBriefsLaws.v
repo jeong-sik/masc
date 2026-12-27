@@ -720,3 +720,78 @@ Qed.
 Theorem a_missing_hour_cannot_move_a_programme_into_tomorrow :
   forall first past start, in_day first past start start = false.
 Proof. intros. unfold in_day. rewrite Nat.ltb_irrefl, andb_false_r. reflexivity. Qed.
+
+(** Consulting tomorrow's plan does not depend on receiving a notice.
+    A disabled desk has no work in the personal summary. The operator
+    and the assigned editor can still read a plan without a cable. *)
+Inductive consultation := Private_plan | No_plan | Read_plan.
+
+Definition consult (operator assigned member current_settings enabled : bool)
+    : consultation :=
+  if operator || (assigned && member) then
+    if current_settings && enabled && member then Read_plan else No_plan
+  else Private_plan.
+
+Theorem a_plan_is_private_to_its_editor :
+  forall assigned member current_settings enabled,
+    consult false assigned member current_settings enabled = Read_plan ->
+    assigned = true /\ member = true.
+Proof.
+  intros a m c e H. unfold consult in H. cbn in H.
+  destruct (a && m) eqn:A; [apply andb_true_iff in A; exact A | discriminate].
+Qed.
+
+Theorem an_unreadable_roster_cannot_release_a_plan :
+  forall operator assigned member enabled,
+    consult operator assigned member false enabled <> Read_plan.
+Proof.
+  intros. unfold consult. destruct (operator || (assigned && member)); discriminate.
+Qed.
+
+Theorem the_operator_can_read_the_current_plan :
+  forall assigned, consult true assigned true true true = Read_plan.
+Proof. reflexivity. Qed.
+
+(** Show incomplete work from the current editions. A receipt stops
+    a duplicate notice, not the work. No receipt is an input here. *)
+Definition remind (eligible : bool) (missing : nat) : bool :=
+  eligible && (0 <? missing).
+
+Theorem no_reminder_without_missing_work :
+  forall eligible missing, remind eligible missing = true <->
+    eligible = true /\ 0 < missing.
+Proof. intros. unfold remind. rewrite andb_true_iff, Nat.ltb_lt. tauto. Qed.
+
+Inductive research_status := Unassigned | Assigned | In_progress.
+
+Definition progress (active asked : bool) (evidence : research)
+    : research_status :=
+  if active && asked then
+    match evidence with
+    | Nothing_yet => Assigned
+    | Working => In_progress
+    | Ready | Called_off => Unassigned
+    end
+  else Unassigned.
+
+Theorem no_research_from_an_earlier_assignment :
+  forall active evidence, progress active false evidence = Unassigned.
+Proof. intros active evidence. destruct active; reflexivity. Qed.
+
+Theorem working_means_a_current_research_note :
+  forall active asked evidence, progress active asked evidence = In_progress <->
+    active = true /\ asked = true /\ evidence = Working.
+Proof. destruct active, asked, evidence; cbn; intuition discriminate. Qed.
+
+Theorem a_commission_ends_with_its_research :
+  forall evidence, progress true true evidence = Unassigned <->
+    settled evidence = true.
+Proof. destruct evidence; cbn; intuition discriminate. Qed.
+
+Theorem no_plan_after_removal :
+  forall operator assigned current_settings enabled,
+    consult operator assigned false current_settings enabled <> Read_plan.
+Proof.
+  intros. unfold consult. destruct (operator || (assigned && false));
+    rewrite ?andb_false_r; discriminate.
+Qed.

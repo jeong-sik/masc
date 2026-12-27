@@ -327,6 +327,10 @@ let test_restored_slack_answers_must_close_their_question () =
       (match Late.journal_error recovered with
        | Some (Late.Corrupt_journal _) -> true
        | Some (Late.Journal_unavailable _) | None -> false);
+    check remember_outcome "the unusable history cannot accept a new answer"
+      Late.No_matching_ask
+      (Late.remember_late recovered ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+         ~reviewer ~actor:"operator" Registry.Approve ());
     check bool "no remembered action" true (take recovered = None);
     check bool "the failure is visible to the operator" true
       (Result.is_error (Late.uncertain_attempts recovered ~base_path));
@@ -334,10 +338,12 @@ let test_restored_slack_answers_must_close_their_question () =
   in
   exercise "answer without the timeout" [ answer ];
   exercise "answer before the timeout" [ answer; note ];
+  let without_window = List.remove_assoc "window_sec" (Yojson.Safe.Util.to_assoc note) in
+  exercise "an unanswered question needs its recorded duration" [ `Assoc without_window ];
+  exercise "a reply cannot supply the missing lifetime" [ `Assoc without_window; answer ];
   let invalid_window value =
-    let fields = List.remove_assoc "window_sec" (Yojson.Safe.Util.to_assoc note) in
     exercise "invalid window cannot authorize a retry"
-      [ `Assoc (("window_sec", value) :: fields); answer ]
+      [ `Assoc (("window_sec", value) :: without_window); answer ]
   in
   List.iter invalid_window [`Float (-1.); `Int 0; `String "1"; `Null];
   let change_time offset =
@@ -483,6 +489,7 @@ let test_v3_structured_scope_and_slack_owner_contract () =
           ; "keeper", `String keeper
           ; "tool_call_id", `String "c1"
           ; "approval_id", `String "a1"
+          ; "window_sec", `Float 1.
           ; "tool", `String "Edit"
           ; "scope", `String "slack"
           ; "fingerprint", `String "abcd"
@@ -496,6 +503,7 @@ let test_v3_structured_scope_and_slack_owner_contract () =
           ; "keeper", `String keeper
           ; "tool_call_id", `String "c2"
           ; "approval_id", `String "a2"
+          ; "window_sec", `Float 1.
           ; "tool", `String "Edit"
           ; "scope", `String "plain"
           ; "fingerprint", `String "abcd"

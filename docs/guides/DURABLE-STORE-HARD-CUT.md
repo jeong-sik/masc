@@ -626,11 +626,20 @@ an uncertain attempt. Acknowledging it only closes its warning.
 The question's lifetime starts at timeout. The server takes
 `approval.late_window_sec` at that instant. Zero disables new late answers.
 A positive, finite duration is recorded in `note_timed_out.window_sec`.
-An omitted duration in v3 uses the shipped setting, independent of local
-overrides. An explicitly invalid duration stops recovery. A retry uses
-the same duration starting at the answer. Both endpoints count. Only
-the journal survives restart. The coordinates needed to accept a Slack
-button click belong to the original process. An older
+Every v3 question must have this field, including one already answered.
+A missing or invalid duration stops recovery with `journal_corrupt`.
+Neither the installed default nor an operator setting can establish the
+lifetime of an existing question. A retry uses the recorded duration
+starting at the answer. Both endpoints count.
+
+Before downgrading, check that the target server reads `window_sec`. A v3
+reader that rejects this field reports `journal_corrupt` and stops restoring
+late approvals for the workspace. Keep the journal intact and use a reader
+that understands the field. Never add a guessed duration or remove the
+field to complete an upgrade or rollback.
+
+Only the journal survives restart. The coordinates needed to accept a
+Slack button click belong to the original process. An older
 server might have recorded a click dated before timeout. If the answer
 falls outside the question's interval, recovery logs
 `discarded answer outside question lifetime`. Open the journal that

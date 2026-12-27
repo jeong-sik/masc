@@ -173,6 +173,7 @@ type tracked_uncertain =
   ; scope : ask_scope
   }
 let journal_schema = "masc.late_approval.v3"
+let window_field = "window_sec"
 
 (* The journal's row kinds. Every row is written and replayed in this module;
    [journal_op_to_string] is the "op" value on disk. *)
@@ -320,11 +321,11 @@ let decode_records records =
       | None -> bad "invalid late approval scope" in
     let required, optional = match op with
       | Note_timed_out ->
-        ( ["tool_call_id"; "approval_id"]
+        ( ["tool_call_id"; "approval_id"; window_field]
           @ (match scope with
              | Plain | Outside_text -> []
              | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
-        , ["window_sec"] )
+        , [] )
       | Remember_late ->
         let keys = ["tool_call_id";"approval_id";"decision";"actor"] in
         (match scope with
@@ -366,14 +367,11 @@ let decode_records records =
           | Outside_text_slack ->
             Outside_text_slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
         in
-        (* An omitted v3 duration means the shipped value. A deployment's
-           current override cannot extend a question already on disk. *)
         let seconds =
-          match List.assoc_opt "window_sec" fields with
-          | None -> Shipped_runtime_toml.float File_setting.approval_late_window_sec.toml_key
+          match List.assoc_opt window_field fields with
           | Some (`Float value) -> value
           | Some (`Int value) -> float_of_int value
-          | Some _ -> bad "invalid late approval window"
+          | None | Some _ -> bad "invalid late approval window"
         in
         let question_window = { since = at; seconds } in
         if not (valid_window question_window) then bad "invalid late approval window";
@@ -677,7 +675,7 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
             ; ("tool", `String tool_name)
             ; ("scope", `String scope_name)
             ; ("fingerprint", `String entry.expired_args_fingerprint)
-            ; ("window_sec", `Float question_window.seconds)
+            ; (window_field, `Float question_window.seconds)
             ; ("at", `Float now)
             ] @ owner_fields)
         in

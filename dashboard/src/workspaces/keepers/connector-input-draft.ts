@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { parseWireDecimal } from '../../lib/wire-decimal'
 import { formatProblem } from './connector-input-format'
 import type { DecisionPage } from './connector-decision-model'
 import { inputRevision, type InputAnswer, type InputField, type InputForm, type InputValue } from './connector-input'
@@ -88,19 +89,6 @@ export function fieldValue(field: InputField, draft: FormDraft) {
   return draft.edits.has(field.name) ? draft.edits.get(field.name) : field.default
 }
 
-// Compare the entered decimal with the JSON number actually sent. Normalize
-// exponents and trailing zeroes so 0.10 and 1e-1 match but rounding fails.
-function decimal(text: string) {
-  const [mantissa, exponent] = text.replace(/^-/, '').split(/[Ee]/) as [string, string?]
-  const point = mantissa.indexOf('.')
-  const digits = mantissa.replace('.', '').replace(/^0+/, '')
-  if (!digits) return '0'
-  let end = digits.length
-  while (digits[end - 1] === '0') end--
-  const scale = point === -1 ? 0 : mantissa.length - point - 1
-  return digits.slice(0, end) + 'e' + (Number(exponent ?? 0) - scale + digits.length - end)
-}
-
 type Validation = { error: string } | { value: FieldEdit }
 
 export function validateField(field: InputField, raw: FieldEdit): Validation {
@@ -108,11 +96,10 @@ export function validateField(field: InputField, raw: FieldEdit): Validation {
   if (field.type === 'number' || field.type === 'integer') {
     if (raw === '' && !field.required) return { value: undefined }
     if (typeof raw !== 'number' && typeof raw !== 'string') return { error: '숫자를 입력해 주세요.' }
-    const text = String(raw)
-    if (!/^-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?$/.test(text)) return { error: '숫자를 입력해 주세요.' }
-    const value = Number(text)
-    if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER
-      || decimal(text) !== decimal(String(value))) return { error: '정확하게 전송할 수 있는 숫자 범위를 벗어났습니다.' }
+    const parsed = parseWireDecimal(String(raw))
+    if (!parsed.ok) return { error: parsed.error === 'syntax'
+      ? '숫자를 입력해 주세요.' : '정확하게 전송할 수 있는 숫자 범위를 벗어났습니다.' }
+    const value = parsed.value
     if (field.type === 'integer' && !Number.isInteger(value)) return { error: '정수만 입력할 수 있습니다.' }
     if (field.minimum !== undefined && value < field.minimum) return { error: `${field.minimum} 이상이어야 합니다.` }
     if (field.maximum !== undefined && value > field.maximum) return { error: `${field.maximum} 이하여야 합니다.` }

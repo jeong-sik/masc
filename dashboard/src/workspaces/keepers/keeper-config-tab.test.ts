@@ -1109,11 +1109,14 @@ describe('KeeperConfigTab categories', () => {
     expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
     expect(view.getByLabelText(nameOf(files)).getAttribute('aria-invalid')).toBe('true')
     edit(files, '1024')
+    edit(pids, '31.99999999999999999')
+    apply()
+    expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
     edit(pids, '242')
     apply()
     expect(api.patchBodies).toHaveLength(0)
     expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
-    edit(pids, '241')
+    edit(pids, '2.410e2')
     apply()
     await waitFor(() => expect(api.patchBodies[0]).toMatchObject({
       dry_run: false, expected_sha256: 'sha-before',
@@ -1124,6 +1127,37 @@ describe('KeeperConfigTab categories', () => {
         { op: 'set_string', full_key: tmp.full_key, value: '128m' },
       ],
     }))
+  })
+
+  it('keeps a pending removal and a rejected size together until a corrected save', async () => {
+    const memory = keeperField('docker_memory', 'string', '512m')
+    const tmp = keeperField('docker_tmpfs_size', 'string', '64m')
+    let reject = true
+    const api = stubConfigApi({
+      readSchema: () => envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        categories: [category('sandbox_infra', [memory, tmp])],
+      }),
+      patchStatus: () => reject ? 422 : undefined,
+    })
+    const { view, apply } = renderAlpha()
+    const size = await view.findByLabelText<HTMLInputElement>(nameOf(tmp))
+    fireEvent.input(view.getByLabelText(nameOf(memory)), { target: { value: '' } })
+    fireEvent.input(size, { target: { value: '0m' } })
+    apply()
+    await view.findByText('rejected preview')
+    expect(view.getByLabelText<HTMLInputElement>(nameOf(memory)).value).toBe('')
+    expect(size.value).toBe('0m')
+    reject = false
+    fireEvent.input(size, { target: { value: '128m' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toMatchObject(['0m', '128m'].map(value => ({
+      dry_run: false, expected_sha256: 'sha-before',
+      changes: [
+        { op: 'remove', full_key: memory.full_key },
+        { op: 'set_string', full_key: tmp.full_key, value },
+      ],
+    }))))
   })
 
   it('keeps exclusive limits open and leaves untouched out-of-range fields alone', async () => {

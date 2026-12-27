@@ -364,6 +364,13 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
     -o -name 'masc-muse-workspace-*' -o -name 'masc-setup-*' -o -name 'masc-remote-gh-token-*' \)
   ```
 
+- **더 쓰지 않는 기록 폴더는 지울 수 있습니다.** 0.93.0은 아래 폴더에 적지도, 읽지도 않고 오래된 파일을 치우지도
+  않습니다. 크기를 보고 지웁니다. 지운 뒤에 0.92.0으로 돌아가도 0.92.0이 폴더를 새로 만듭니다.
+
+  ```sh
+  (cd /path/to/workspace/.masc && du -sh tool-events)
+  ```
+
 - **라디오 방송국을 서비스 관리자로 따로 켜 두었으면** 라디오를 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.
 - **TUI에서 곡을 열거나 녹음하거나 Keeper가 WAV를 만든다면 0.93.0 소스에서 `scripts/install-alphatex.sh`를 다시
   실행합니다.** TUI는 서버와 판이 다른 음악 프로그램(`masc-alphatex`)으로는 곡을 열지 않습니다. `masc-alphatex`를 직접

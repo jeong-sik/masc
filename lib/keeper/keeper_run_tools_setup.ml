@@ -816,21 +816,6 @@ let prepare_agent_setup
     operator_only_count
     invalid_schema_count
     unexplained_exclusion_count;
-  let record_tool_assignment ~turn ~tool_list ~lane =
-    let (_assignment_id : Tool_assignment_telemetry.assignment_id) =
-      Tool_assignment_telemetry.emit_assigned
-        ~agent_id:meta.name
-        ~profile:"keeper"
-        ~tool_list
-        ~reason:
-          (Printf.sprintf
-             "keeper before_turn tool surface turn=%d lane=%s"
-             turn
-             (Keeper_agent_tool_surface.turn_lane_to_string lane))
-        ()
-    in
-    ()
-  in
   let compute_tool_surface
         ~current_tool_choice
         ()
@@ -886,7 +871,6 @@ let prepare_agent_setup
     ; current_model_surface = (fun () -> !active_model_surface)
     ; project_for_runtime
     ; compute_tool_surface
-    ; record_tool_assignment
     ; config
     ; media_readers
     ; keeper_tools_cleanup

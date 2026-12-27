@@ -67,12 +67,6 @@ type event =
       stderr_excerpt : string option; [@default None]
       failure_class : Tool_result.tool_failure_class option; [@default None]
     }
-  | Tool_assigned of {
-      agent_id : string;
-      profile : string;
-      tool_count : int;
-      assignment_id : string;
-    }
 [@@deriving yojson, show]
 
 type event_record = {

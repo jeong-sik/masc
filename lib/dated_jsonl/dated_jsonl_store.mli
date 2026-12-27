@@ -10,7 +10,6 @@ module Root : sig
   type t =
     | Transition_audit
     | Audit_approvals
-    | Tool_events
     | Verdicts
     | Audit
     | Telemetry

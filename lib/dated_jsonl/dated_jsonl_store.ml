@@ -2,7 +2,6 @@ module Root = struct
   type t =
     | Transition_audit
     | Audit_approvals
-    | Tool_events
     | Verdicts
     | Audit
     | Telemetry
@@ -23,7 +22,6 @@ module Root = struct
   let segments = function
     | Transition_audit -> [ "transition-audit" ]
     | Audit_approvals -> [ "audit-approvals" ]
-    | Tool_events -> [ "tool-events" ]
     | Verdicts -> [ "verdicts" ]
     | Audit -> [ "audit" ]
     | Telemetry -> [ "telemetry" ]
@@ -140,7 +138,6 @@ let provider_usage_history_days = 16
 let root_retention = function
   | Root.Transition_audit
   | Root.Audit_approvals
-  | Root.Tool_events
   | Root.Audit
   | Root.Telemetry
   | Root.Events
@@ -195,7 +192,6 @@ let root_facts = function
   | Root.Tool_calls -> Kept_by_the_lease_holder
   | Root.Transition_audit
   | Root.Audit_approvals
-  | Root.Tool_events
   | Root.Verdicts
   | Root.Audit
   | Root.Telemetry
@@ -248,7 +244,6 @@ let root_side_file store name =
   | Root.Activity_events -> Common.is_activity_side_file name
   | Root.Transition_audit
   | Root.Audit_approvals
-  | Root.Tool_events
   | Root.Verdicts
   | Root.Audit
   | Root.Telemetry

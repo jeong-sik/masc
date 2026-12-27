@@ -195,11 +195,7 @@ val operator_pending_confirm_remove_fn :
 
 val distributed_lock_acquire_failed_fn :
   (key:string -> Masc_domain.System_error.lock_refusal -> unit) Atomic.t
-val tool_assigned_fn : (agent_id:string ->
-            profile:string ->
-            tool_list:string list ->
-            ?config_hash:string -> ?reason:string -> unit -> string)
-           Atomic.t
+
 (** Fires once per successful [Workspace_broadcast.broadcast] commit, with the wall-clock
     duration of the broadcast body (next_seq + agent.json read +
     msg.json write + activity emit + on_broadcast_mention).  Wired at

@@ -32,7 +32,7 @@ let opt_int =
     avoids control characters to keep counterexamples readable. *)
 let gen_event : Telemetry_eio.event QCheck.Gen.t =
   let open QCheck.Gen in
-  let* tag = int_range 0 5 in
+  let* tag = int_range 0 4 in
   match tag with
   | 0 ->
       let* agent_id = string_small in
@@ -52,7 +52,7 @@ let gen_event : Telemetry_eio.event QCheck.Gen.t =
       let* message = string_small in
       let* context = string_small in
       return (Telemetry_eio.Error_occurred { code; message; context })
-  | 4 ->
+  | _ ->
       let* tool_name = string_small in
       let* success = bool in
       let* duration_ms = nat_small in
@@ -84,14 +84,6 @@ let gen_event : Telemetry_eio.event QCheck.Gen.t =
              stderr_excerpt;
              failure_class = None;
            })
-  | _ ->
-      let* agent_id = string_small in
-      let* profile = string_small in
-      let* tool_count = nat_small in
-      let* assignment_id = string_small in
-      return
-        (Telemetry_eio.Tool_assigned
-           { agent_id; profile; tool_count; assignment_id })
 
 (* [event_record.timestamp] is unix seconds. [QCheck.Gen.float] spans the whole
    double range including nan and the infinities, and nan does not survive a

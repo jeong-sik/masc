@@ -30,8 +30,9 @@ function StuckLine({ order }: { readonly order: ModelOrder }) {
 }
 
 /**
- * The orders in use whose turns do not go on to the spare one, since a model of it takes less context than such a turn
- * may have used. While a turn goes on to one of them, only the reason of a Keeper says which it goes past.
+ * When the spare order is called, and the orders in use whose turns do not go on to it, since a model of it takes less
+ * context than such a turn may have used. While a turn goes on to one of them, only the reason of a Keeper says which it
+ * goes past.
  */
 function SpareLine({ order }: { readonly order: ModelOrder }) {
   const { stored } = useModels()
@@ -39,11 +40,12 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
   const left = stored.orders
     .filter(({ name, spareUnreached, goesOnToSpare }) => spareUnreached.length > 0 && !goesOnToSpare && keepersOf(stored, name).length > 0)
     .map(({ name }) => name)
-  return left.length > 0 && html`
-    <p className="mdl-hint" data-tone="rest">${say(
+  return html`
+    <p className="mdl-hint">${say('한 순서의 모델이 모두 응답하지 못하면 그 Keeper가 여기로 넘어옵니다.', 'When no model of an order can answer, its Keepers come here.')}</p>
+    ${left.length > 0 && html`<p className="mdl-hint" data-tone="rest">${say(
       `${left.map((name) => `「${name}」`).join(', ')} 순서는 여기로 넘어오지 못합니다. 이 순서의 컨텍스트가 더 좁습니다.`,
       `${left.map((name) => `“${name}”`).join(', ')} cannot go on to this order, which takes less context.`,
-    )}</p>
+    )}</p>`}
   `
 }
 

@@ -7,6 +7,15 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
+val of_the_spare : Say.t
+(** Who comes to the spare order. *)
+
+val first_names : most:int -> string list -> string * int
+(** The names up to [most], and how many are left out. It is never one that is. *)
+
+val keepers_named : most:int -> string list -> Say.t
+(** [Keeper planner, triage 외 3명]: up to [most] names, and how many more there are. *)
+
 val moved_keepers : string list -> Say.t
 (** The Keepers as what a sentence moves: [Keeper 2명을], or one by its name. *)
 
@@ -51,7 +60,11 @@ val warnings :
 (** Complete warnings that fit, and those still to be reported, in order. *)
 
 val ready :
-  Wire_models.t -> first:Models_choice.chosen -> next:Models_choice.chosen list -> Say.t list
+  Wire_models.t ->
+  first:Models_choice.chosen ->
+  next:Models_choice.chosen list ->
+  for_everybody:bool ->
+  Say.t list
 (** What Enter makes of the models that are chosen for a new order. *)
 
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

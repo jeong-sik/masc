@@ -110,7 +110,7 @@ let shortened ~width (ink, words) =
 (* {1 The two shapes of the lower part} *)
 
 let above_keys ~airy = if airy then 3 else 2
-let key_lines = 2
+let key_lines = 3
 
 (* The keys of the line the person is on, and under them those of the whole
    screen. When the first ones take more than a line, the others go on behind

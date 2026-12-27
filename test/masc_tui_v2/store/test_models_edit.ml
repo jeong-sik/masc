@@ -225,7 +225,7 @@ let test_everybody_goes_by_the_first_order () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
   let settings = { (on_no_order Fixture.settings) with orders = [] } in
   let first : Models_choice.chosen = { call = { spec; describe = None }; limit = None } in
-  let choice = Models_choice.start settings (New_order [ first ]) in
+  let choice = Models_choice.start settings (New_order { for_everybody = false; chosen = [ first ] }) in
   let edit =
     match Models_decision.decide settings choice with
     | Make { first; next } -> Models_decision.new_order settings ~first ~next ~for_everybody:false
@@ -739,8 +739,9 @@ let test_an_order_that_only_others_come_to_is_told () =
       in
       let keepers = List.map comes settings.keepers in
       let direct = { main with name = "spare" } in
+      (* Named, and before any other one. *)
       let named (o : order) view =
-        let prefix = (Models_words.owner (In_order o.name)).ko in
+        let prefix = (Models_words.quoted (Masc_tui_core.Say.literal o.name)).ko in
         Models_headline.everybody view
         |> List.exists (fun (line : Models_sentence.t) ->
                String.starts_with ~prefix line.says.ko)

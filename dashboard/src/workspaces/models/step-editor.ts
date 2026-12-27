@@ -50,8 +50,6 @@ export interface StepEditorProps {
   /** The change that saving the drafts makes. What it does to an order is said before. */
   readonly edit: (drafts: readonly StepDraft[]) => Edit | null
   readonly onSave: (edit: Edit, save: Save) => void
-  /** Another button that saves the drafts, together with something more. */
-  readonly more?: { readonly label: string; readonly edit: (drafts: readonly StepDraft[]) => Edit }
   readonly onClose: () => void
 }
 
@@ -106,9 +104,9 @@ export function Misfit({ reason }: { readonly reason: string }) {
 }
 
 export function StepEditor(props: StepEditorProps) {
-  const { many, more, from = 0, isReady = true } = props
+  const { many, from = 0, isReady = true } = props
   const uses = [useOf(props.caller)]
-  const { stored, canChange } = useModels()
+  const { stored } = useModels()
   const saving = useSaving()
   const [begun] = useState(props.first)
   const [drafts, setDrafts] = useState(begun)
@@ -203,10 +201,6 @@ export function StepEditor(props: StepEditorProps) {
             ${props.acts?.(saving.save)}
             <span className="mdl-acts-end">
               <button type="button" className="btn-ghost" onClick=${props.onClose}>${isUntouched ? say('닫기', 'Close') : say('취소', 'Cancel')}</button>
-              ${more && html`<button
-                type="button" className="btn-ghost" disabled=${!canSave || saving.isNumberWrong} aria-disabled=${!canChange}
-                onClick=${() => props.onSave(more.edit(ready), saving.save)}
-              >${more.label}</button>`}
               ${!isUntouched && html`<${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />`}
             </span>
           </div>

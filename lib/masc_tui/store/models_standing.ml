@@ -155,7 +155,7 @@ let refused ~clock (account : account) =
   match tone ~enabled:account.enabled account.standing, account.refused_at with
   | Needs_person, Some at ->
       let ago = Models_words.ago clock at in
-      Some (Say.make ~ko:(ago.ko ^ " 거절됨") ~en:("Refused " ^ ago.en))
+      Some (Say.make ~ko:(ago.ko ^ " 제공자가 거절") ~en:("Refused by the provider " ^ ago.en))
   | Needs_person, None | (Ready | Resting | Off), _ -> None
 
 (* What follows the name of an account that was refused. *)

@@ -16,7 +16,7 @@ type chosen = {
 type purpose =
   | Change of Models_edit.at
   | Add of owner
-  | New_order of chosen list
+  | New_order of { for_everybody : bool; chosen : chosen list }
       (** The next model of an order that is saved whole, after these. *)
   | Everywhere of { service : string; model : string }
       (** In every step that calls this model. *)
@@ -91,6 +91,9 @@ val finds_nothing : Wire_models.t -> t -> bool
 (** Something was typed that names no model, not even one that cannot do the work. *)
 
 val under_cursor : Wire_models.t -> t -> item option
+
+val for_everybody : t -> bool
+(** Whether it makes an order that every Keeper goes over to. *)
 
 val ready : t -> (chosen * chosen list) option
 (** The models of a new order, while none is about to go into it with them. *)

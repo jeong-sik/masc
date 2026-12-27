@@ -17,9 +17,14 @@ let rec roomiest_right view name = function
       if shorter = [] || T.fits ~width:view.width (T.line ~right name) then right
       else roomiest_right view name shorter
 
+(* How many Keepers of an order are called by their names before the rest are counted, where
+   there is room for them and where there is less. *)
+let names_said = 4
+let fewer_names = 2
+
 let order view columns (order : order) =
   let settings = view.settings in
-  let walkers = List.length (Models_rows.walkers settings order.name) in
+  let walkers = List.map (fun (k : keeper) -> k.name) (Models_rows.walkers settings order.name) in
   let is which = Option.equal String.equal which (Some order.name) in
   let marks =
     List.concat
@@ -42,7 +47,18 @@ let order view columns (order : order) =
   let counted count of_count =
     if count = 0 then None else Some (T.text Soft (Say.resolve view.lang (of_count count)))
   in
-  let who = counted walkers Models_reach.keepers in
+  let who = counted (List.length walkers) Models_reach.keepers in
+  let named most =
+    match walkers with
+    | _ :: _ ->
+        Some (T.text Soft (Say.resolve view.lang (Models_reach.keepers_named ~most walkers)))
+    | [] when is settings.spare_order ->
+        Some
+          (T.text Soft
+             (say view ~ko:"한 순서의 모델이 모두 막히면 여기로 넘어옵니다"
+                ~en:"Used when no model of an order can answer"))
+    | [] -> None
+  in
   let jobs =
     counted (List.length (Models_rows.followers settings order.name)) Models_reach.jobs
   in
@@ -56,6 +72,8 @@ let order view columns (order : order) =
   let right =
     roomiest_right view name
       [
+        [ named names_said; jobs; patches; context ];
+        [ named fewer_names; jobs; patches; context ];
         [ who; jobs; patches; context ];
         [ who; patches; context ];
         [ who; patches ];

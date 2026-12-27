@@ -96,21 +96,21 @@ let test_a_new_order_is_saved_whole () =
   let order steps =
     Set_order { order = "gpt-6.2-sol"; steps; max_context = Some 180_000 }
   in
-  let first = letters "nsol high 180k+" in
-  let _, requests = press (first @ letters "grok-4.7+") (opened settings) in
+  let models = letters "sol high 180k+grok-4.7+" in
+  let _, requests = press (letters "n" @ models) (opened settings) in
   Alcotest.check sent "no model is saved before the order is" [] requests;
-  let made keys = snd (press (first @ letters "grok-4.7+" @ keys) (opened settings)) in
+  let made ?(key = "n") keys = snd (press (letters key @ models @ keys) (opened settings)) in
   Alcotest.check sent "Enter makes it of those that were chosen, and of no other"
     (writes [ order [ sol; grok ] ])
     (made [ enter ]);
-  Alcotest.check sent "one key makes it for everybody"
+  Alcotest.check sent "opened with another key, it is made for everybody"
     (writes
        [
          order [ sol; grok ];
          Setting (Set_default { order = "gpt-6.2-sol" });
          Assign { keepers = Models_edit.set_apart settings; order = None };
        ])
-    (made (letters "*"));
+    (made ~key:"*" [ enter ]);
   let back = plain Backspace in
   Alcotest.check sent "the last one can be taken out again"
     (writes [ order [ sol ] ])
@@ -121,6 +121,33 @@ let test_a_new_order_is_saved_whole () =
          Set_order { order = "grok-4.7"; steps = [ grok ]; max_context = None };
        ])
     (made (back :: back :: letters "grok-4.7" @ [ enter ]))
+
+let test_the_context_of_every_order_is_one_key_away () =
+  let settings = Fixture.settings in
+  let opened_by keys store = open_now (fst (press keys store)) in
+  Alcotest.(check bool) "it opens what the line on top opens" true
+    (opened_by (letters "c") (on_order "reviewers" settings)
+     = opened_by [ enter ] (on (Line Context_cap) settings))
+
+let test_a_model_is_replaced_from_wherever_a_person_is () =
+  let settings = Fixture.settings in
+  let ({ service; model; _ } : spec) = List.hd (specs settings "main") in
+  let new_model = letters "grok-4.7" @ [ enter ] in
+  let _, at_the_step = press (letters "e" @ new_model) (on_step "main" 0 settings) in
+  Alcotest.(check bool) "it is saved" true (at_the_step <> []);
+  let store, _ = press (letters ("e" ^ model)) (on_order "reviewers" settings) in
+  Alcotest.(check bool) "a model is found once, however many steps call it" true
+    (match open_now store with
+     | Find finder ->
+         List.length
+           (List.filter
+              (fun (line : Models_find.line) -> line.leads = Replaces { service; model })
+              (Models_find.lines settings finder))
+         = 1
+     | _ -> false);
+  Alcotest.check sent "and becomes the other one everywhere, as from one of its steps"
+    at_the_step
+    (snd (press (enter :: new_model) store))
 
 (* The screen reads the name of a model, how hard it reasons and its context from one
    line. *)
@@ -824,6 +851,10 @@ let () =
           case "one model after another" test_one_model_after_another;
           case "a new order is saved whole" test_a_new_order_is_saved_whole;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
+          case "the context of every order, from any line"
+            test_the_context_of_every_order_is_one_key_away;
+          case "a model replaced from any line"
+            test_a_model_is_replaced_from_wherever_a_person_is;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
           case "a model nobody lists, by its family"
             test_a_model_nobody_lists_goes_where_its_family_is;

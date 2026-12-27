@@ -271,12 +271,12 @@ let look t ~fetch =
 (* -- An alert whose turn has come. -- *)
 
 let still_open db (channel : Config.channel) items ~at =
-  let+ undecided = undecided (Database.reading db) channel.id ~at in
+  let+ undecided = undecided db channel.id ~at in
   match items with
   | None -> not (List.is_empty undecided)
   | Some ids -> List.exists (fun id -> List.mem id undecided) ids
 
-let no_replacement () = Ok []
+let no_replacement _writer = Ok []
 
 let for_presenter t db config channel (alert : Signal.kept) (letter : Alert.microphone) ~at =
   let readable = t.settings = Read in
@@ -284,7 +284,7 @@ let for_presenter t db config channel (alert : Signal.kept) (letter : Alert.micr
   | None -> Ok (Laws.Microphone (readable, false, false, false, false), no_replacement)
   | Some (channel : Config.channel) ->
     let* undecided = still_open db channel letter.items ~at in
-    let* now = Presenters.now (Database.reading db) config channel ~at in
+    let* now = Presenters.now db config channel ~at in
     (match now.presenter with
      | None -> Ok (Laws.Microphone (readable, true, undecided, false, false), no_replacement)
      | Some presenter ->
@@ -294,12 +294,12 @@ let for_presenter t db config channel (alert : Signal.kept) (letter : Alert.micr
          && (channel.air.ch_shows = []
              || (letter.starts = now.on_air.starts && letter.ends = now.on_air.ends)) in
        Laws.Microphone (readable, true, undecided, true, theirs),
-       fun () ->
+       fun writer ->
          Result.map (fun posted -> [ posted ])
-           (tell_presenter t db now presenter ~edition:alert.id letter.items ~at))
+           (tell_presenter t writer now presenter ~edition:alert.id letter.items ~at))
 
 (* When nobody is said to be at the desk, whoever comes next gets all that waits. *)
-let leave_the_desk db channel (alert : Signal.kept) () =
+let leave_the_desk channel (alert : Signal.kept) db =
   let* there = Database.meta (Database.reading db) (desk_of channel) in
   if there = Some alert.binding then Result.map (fun () -> []) (Database.set_meta db (desk_of channel) "")
   else Ok []
@@ -322,7 +322,7 @@ let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
           (String.equal edition today, Option.map (fun check -> check.silent <> []) (checked t channel.id)) in
     let taken = Option.fold ~none:false ~some:(List.mem_assoc channel.id) t.takes in
     Laws.News_desk (theirs, t.settings = Read && t.station.current (), taken, matter),
-    leave_the_desk db channel.id alert
+    leave_the_desk channel.id alert
 
 let assignment t db (config : Config.t) alert letter ~at =
   let channel id =
@@ -342,6 +342,20 @@ type assessment = {
   posted : Signals.posted list;
 }
 
+(* Inspect the assignment once. Only the delivery path has a writer
+   with which it can perform the proposed handover. *)
+let inspect t reading ~config ~resolve ~playing alert ~at =
+  let letter = Alert.read alert in
+  let* facts, instead = assignment t reading config alert letter ~at in
+  let+ standing = match Laws.standing_of playing facts with
+    | Needs_owner ->
+      (match letter with
+       | Ok (Alert.Other role) -> resolve role alert
+       | Ok (Alert.To_presenter _ | Alert.To_editor _) | Error _ ->
+         Error "the newsroom could not identify the owner of a notice")
+    | (Goes | Waits | Over | Passes_on) as standing -> Ok standing in
+  standing, letter, instead
+
 let assess_using t db ~config ~resolve (seen : Signal.kept) ~at =
   let reading = Database.reading db in
   if reading != t.station.records then Error "the newsroom and sender must share the station database"
@@ -351,16 +365,8 @@ let assess_using t db ~config ~resolve (seen : Signal.kept) ~at =
     match known with
     | Some alert when Radio_signals_laws.waits alert.signal ->
       let* playing = Mode.on_air reading in
-      let letter = Alert.read alert in
-      let* facts, instead = assignment t db config alert letter ~at in
+      let* standing, letter, instead = inspect t reading ~config ~resolve ~playing alert ~at in
       let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
-      let* standing = match Laws.standing_of playing facts with
-        | Needs_owner ->
-          (match letter with
-           | Ok (Alert.Other role) -> resolve role alert
-           | Ok (Alert.To_presenter _ | Alert.To_editor _) | Error _ ->
-             Error "the newsroom could not identify the owner of a notice")
-        | (Goes | Waits | Over | Passes_on) as standing -> Ok standing in
       (match standing with
        | Needs_owner -> Ok (done_with (Ok Check_with_owner) [])
        | Goes -> Ok (done_with (Ok Send) [])
@@ -378,7 +384,7 @@ let assess_using t db ~config ~resolve (seen : Signal.kept) ~at =
          done_with (Ok Handled) []
        | Passes_on ->
          let* () = stop () in
-         let+ posted = instead () in
+         let+ posted = instead db in
          done_with (Ok Handled) posted)
     | Some _ | None -> Ok (done_with (Ok Handled) [])
 
@@ -429,6 +435,27 @@ let owner t db (config : Config.t) ~desks ~heartbeat ~at role (notice : Signal.k
     | Radio_store.Recipients.Deliver -> Laws.Goes
     | Wait -> Laws.Waits
     | Retire -> Laws.Over
+
+(* A paused station can still be waiting for a correct receipt.
+   Ask whether this assignment holds for live delivery. Do not
+   publish, move the deadline or contact a replacement. *)
+let awaits_receipt t reading ~config ~resolve ~at (notice : Signal.kept) =
+  let+ standing, _, _ = inspect t reading ~config ~resolve ~playing:true notice ~at in
+  match standing with
+  | Goes | Waits -> true
+  | Needs_owner | Over | Passes_on -> false
+
+let unconfirmed t ~sender ~config ~desks ~heartbeat reading ~at ~other =
+  if reading != t.station.records then Error "the newsroom and sender must share the station database"
+  else
+    let resolve = owner t reading config ~desks ~heartbeat ~at in
+    let current (notice : Signal.kept) =
+      match notice.signal.sg_call.cl_kind with
+      | Newsroom_brief -> awaits_receipt t reading ~config ~resolve ~at notice
+      | Script_review | Script_changes | Script_queued | Panel_ask | Panel_reply | Listener_request
+      | Break_due | Break_reminder | Standby_offer | Shift_start | Shift_closing | Shift_invite | Shift_prepare ->
+        other reading notice in
+    Radio_calls.Dispatch.unconfirmed sender reading ~current
 
 let reserve t ~config ~desks ~heartbeat writer (notice : Signal.kept) ~at =
   if notice.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then

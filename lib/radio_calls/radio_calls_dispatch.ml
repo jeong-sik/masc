@@ -2,6 +2,7 @@ module Database = Radio_store.Database
 module Kinds = Radio_signals_laws
 module Laws = Radio_calls_laws
 module Line = Radio_calls_line
+module Receipts = Radio_calls_receipts
 module Return = Radio_calls_return
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
@@ -11,6 +12,7 @@ open Result.Syntax
 type t = {
   running : bool Atomic.t;
   returns : Return.t;
+  receipts : Receipts.t;
   wake : (unit Eio.Promise.t * unit Eio.Promise.u) Atomic.t;
 }
 
@@ -37,7 +39,7 @@ let page = 20
 let interval = 0.15
 
 let create () =
-  { running = Atomic.make false; returns = Return.create ();
+  { running = Atomic.make false; returns = Return.create (); receipts = Receipts.create ();
     wake = Atomic.make (Eio.Promise.create ()) }
 
 let wake t =
@@ -46,6 +48,8 @@ let wake t =
 
 let controller_ready t ~generation =
   if Return.notify t.returns generation then wake t
+
+let unconfirmed t db ~current = Receipts.count t.receipts db ~current
 
 let allowed t station db =
   Return.may_send t.returns db ~generation:station.generation ~connected:station.connected
@@ -136,6 +140,13 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
     | Ok Line.Not_now -> if Eio.Promise.is_resolved stop then wake t
     | Ok Line.Too_late -> wake t
     | Ok (Line.Called result) ->
+      (* Receipt diagnostics can neither roll back a successful call
+         nor cause another attempt. Count only a committed resolution. *)
+      let observed () =
+        Receipts.observe t.receipts db item.id ~settled:result.counts result.outcome in
+      (match guard observed with
+       | Ok () -> ()
+       | Error _ -> warn "could not update the radio receipt watch");
       Option.iter warn result.trouble;
       wake t)
 

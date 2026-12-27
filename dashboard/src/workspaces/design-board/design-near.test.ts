@@ -138,6 +138,17 @@ it('gives the styles of a page the mark that the policy of the dashboard lets in
   expect(frames()[0]?.getAttribute('srcdoc')).toBe(HTML.replace('<style>', '<style nonce="of-this-answer">'))
 })
 
+/** Shows the first question of the design. */
+function open(studio: ReturnType<typeof designStudio>, board: string) {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
+  }) as typeof fetch
+  authSession.value = makeSignedInSession()
+  resetRouterForTests(designQuestionLink(board, { design: 'slow-bread', round: 1 }))
+  render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
+}
+
 it('asks for the page of the picture on display, and not for that of a draft that was drawn again', async () => {
   const board = `near-${count += 1}`
   const shots = (fill: string): readonly Shot[] =>
@@ -150,18 +161,29 @@ it('asks for the page of the picture on display, and not for that of a draft tha
       rounds: [aRound('slow-bread', 1, { 1: shots('1'), 2: shots('2') }, [1, 2])],
     }],
   })
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
-  }) as typeof fetch
-  authSession.value = makeSignedInSession()
-  resetRouterForTests(designQuestionLink(board, { design: 'slow-bread', round: 1 }))
-  render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
+  open(studio, board)
 
   const pages = () => studio.calls.filter(({ kind }) => kind === 'page')
   await waitFor(() => expect(pages()).toHaveLength(1))
   await waitFor(() => expect(studio.calls.filter(({ kind }) => kind === 'picture')).toHaveLength(2))
   expect(pages()).toEqual([{ kind: 'page', design: 'slow-bread', draft: 2, from: 0 }])
+})
+
+it('asks for no page where the parts of a draft are on display', async () => {
+  const board = `near-${count += 1}`
+  const shots = [['parts', '4'], ['parts dark', '5']].map(([frame = '', fill = '']): Shot =>
+    ({ frame, width: 1560, height: 900, picture: fill.repeat(64), glance: fill.repeat(64) }))
+  const studio = designStudio({
+    installation: board,
+    designs: [{
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['parts', 'parts dark'],
+      drafts: [aDraft(1, shots, { page: 'a'.repeat(64) })], rounds: [aRound('slow-bread', 1, { 1: shots }, [1])],
+    }],
+  })
+  open(studio, board)
+  // The pictures of other frames come last, after the page of the one on display.
+  await waitFor(() => expect(studio.calls.filter(({ kind }) => kind === 'picture')).toHaveLength(2))
+  expect(studio.calls.filter(({ kind }) => kind === 'page')).toHaveLength(0)
 })
 
 it('covers a page with windows as high as its screen, the last one at the end of the page', () => {

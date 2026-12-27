@@ -16,6 +16,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Card, Pin, Shot } from './design-answers'
 import { DesignBoard } from './design-board'
+import { faceOf, frameLike, framesOf } from './design-frames'
 import { scaleFor, zoomIn, zoomOut } from './design-lie'
 import { frameLabel, frameName, zoomLabel } from './design-look'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
@@ -90,6 +91,15 @@ describe('design-board pure UX logic', () => {
     expect(frameName({ name: '1440', width: 1440 })).toBe('넓은 화면 1440')
     expect(frameName({ name: '1440 dark', width: 1440 })).toBe('넓은 화면 1440 다크')
     expect(frameName({ name: '1920x1080', width: 1920 })).toBe('1920×1080')
+  })
+
+  it('opens a draft at its page, and at its parts only when it has no page', () => {
+    const parts = makeShot('parts', 1560, 1200, 'a'), wide = makeShot('1440', 1440, 900, 'b'), phone = makeShot('390', 390, 844, 'c')
+    const frames = framesOf({ order: [2, 1], shown: { 1: [parts], 2: [parts, wide, phone] } })
+    expect(frames.map(frame => frame.name)).toEqual(['390', '1440', 'parts'])
+    expect(frameLike(frames, 1920)?.name).toBe('1440')
+    expect(faceOf(aDraft(2, [parts, phone]))).toBe(phone)
+    expect(faceOf(aDraft(1, [parts]))).toBe(parts)
   })
 
   it('includes pin mark and text target in revision labels and prompts, and dedupes recipients', () => {

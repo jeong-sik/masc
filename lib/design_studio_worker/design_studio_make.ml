@@ -88,6 +88,18 @@ let base_of kit ~keeper ({ design; from; _ } : Tools.draw) = match from with
     Some { draft; words }
 
 let usual_frames = [ "390"; "1440" ]
+
+(* Here each part of a draft stands in all its states, and nothing of the page is seen. *)
+let usual_for_parts = [ "parts" ]
+let is_for_parts frame = List.mem frame [ "parts"; "parts dark" ]
+
+(* Where a draft is drawn when nobody says: where what it has can be seen. *)
+let frames_for page parts before =
+  let for_parts, for_a_page = List.partition is_for_parts before in
+  match page, parts with
+  | None, _ :: _ -> if List.is_empty for_parts then usual_for_parts else for_parts
+  | Some _, _ | None, [] -> if List.is_empty for_a_page then usual_frames @ for_parts else before
+
 let usual_lang = "ko"
 let first_or see frames = Option.value see ~default:(List.take 1 frames)
 
@@ -139,9 +151,6 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_o
   let* given_frames = match asked.frames with
     | None -> Ok None
     | Some frames -> Result.map Option.some (Kit.frames kit ~known:usual_frames frames) in
-  let frames = or_as_before given_frames (fun base -> base.draft.frames)
-      (of_the_design whose (fun design -> design.frames) usual_frames) in
-  let* see = seen kit (first_or asked.see frames) ~frames in
   let* foundation, wears = match asked.foundation with
     | None -> Ok (or_as_before None (fun base -> base.words.foundation, base.draft.wears) (None, None))
     | Some (Written text) -> Result.map (fun read -> Some read, None) (Kit.ask kit (Protocol.foundation text))
@@ -160,6 +169,14 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_o
     parts = or_as_before given_parts (fun base -> base.words.parts) [];
     pictures = or_as_before pictures (fun base -> base.words.pictures) [];
     fonts = or_as_before fonts (fun base -> base.words.fonts) [] } in
+  let* page = Kit.page kit words in
+  let frames = match given_frames with
+    | Some frames -> frames
+    | None ->
+      frames_for page words.parts
+        (or_as_before None (fun base -> base.draft.frames)
+           (of_the_design whose (fun design -> design.frames) usual_frames)) in
+  let* see = seen kit (first_or asked.see frames) ~frames in
   let* () = match base with
     | Some before when words = before.words && frames = before.draft.frames -> says_it_already before.draft
     | Some _ | None -> Ok () in

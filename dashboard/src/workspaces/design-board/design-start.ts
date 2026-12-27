@@ -87,7 +87,8 @@ export function messageOf(
     reference?.image ? '첨부한 화면도 참고해 주세요.' : '',
     parts ? '색·글꼴·간격은 foundation으로 정리하고, 반복할 요소는 이름을 붙여 parts로 등록해 주세요.' : null,
     parts ? '누르거나 적는 부품은 input, select, button 같은 실제 요소로 만들어 주세요.' : null,
-    parts ? '한 견본 화면에 사용 예와 요청한 상태를 보여 주세요. 다음 시안에서 재사용할 수 있게 해 주세요.'
+    parts ? '누름·틀림 같은 상태는 그 요소의 스타일로 정하고, 완료처럼 스타일로 만들 수 없는 모습은 종류로 나눠 주세요.' : null,
+    parts ? '페이지에는 그 parts를 종류마다 한 번씩 쓴 예만 적고, frames에 parts를 넣어 그려 주세요. 그 그림에 부품마다 모든 상태가 나와요.'
       : '시안 수를 따로 정하지 않았다면 서로 다른 시안 두 개를 만들어 주세요.',
     '어디에 쓸지, 이번에 무엇을 고르려는지 이 글로 알 수 없으면 그리기 전에 먼저 물어 주세요.',
     '보드에 올려 제가 고르게 해 주세요. 기존 디자인과 제품 코드는 그대로 두고 내보내지 마세요.',
@@ -246,7 +247,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
           : state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`}
       ${state.error && html`<p role="alert">${state.error}</p>`}
       <div className="db-start-send">
-        <p>${kind === 'parts' ? '색·글꼴·간격과 사용 예를 한 화면에 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>
+        <p>${kind === 'parts' ? '부품마다 평소·누름·틀림 같은 상태를 한 화면에 모아 달라고 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
           if (ready) {
             setEditingReference(false)

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { Board } from './design-board'
-import { frameLike, framesOf, picturesIn, shotOf, type Frame, type Lot } from './design-frames'
+import { frameLike, framesOf, isOfParts, picturesIn, shotOf, type Frame, type Lot } from './design-frames'
 import type { DraftPage } from './design-pictures'
 import { usePinning, wordsOn, type Pinning } from './design-pinning'
 import type { ReferenceImage } from './design-reference'
@@ -43,7 +43,9 @@ export function useSheets(
     return words.length > 0 ? { words, shot } : undefined
   }
   // A question shows the pictures that it was asked with. A draft that was drawn again since then has another page.
+  // The parts of a draft stand on a sheet of their own.
   const pageOf = (draft: number): DraftPage | undefined => {
+    if (isOfParts(frame)) return undefined
     const now = drafts.find(({ n }) => n === draft)
     const shown = shotOf(lot, draft, frame)
     return now?.page !== undefined && now.shots.some(({ picture }) => picture === shown?.picture)

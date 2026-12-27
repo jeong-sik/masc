@@ -4,6 +4,9 @@ import type { Draft, Round, Shot } from './design-answers'
 
 export interface Frame { readonly name: string; readonly width: number }
 
+/** At this frame each part of a draft stands in all its states, and nothing of its page is seen. */
+export const isOfParts = (name: string) => /^parts( dark)?$/.test(name)
+
 /** Drafts of one design as they lie before a person, from the left. */
 export type Lot = Pick<Round, 'design' | 'order' | 'shown'>
 
@@ -16,22 +19,30 @@ const WIDER = 1.2
 export const shotOf = ({ shown }: Lot, draft: number, frame: string): Shot | undefined =>
   shown[draft]?.find(shot => shot.frame === frame)
 
-/** Every frame that one of the drafts has, the narrowest first. */
-export function framesOf({ order, shown }: Lot): readonly Frame[] {
+/** Every frame that one of the drafts has, the narrowest first and the parts at the end. */
+export function framesOf({ order, shown }: Pick<Lot, 'order' | 'shown'>): readonly Frame[] {
   const widths = new Map<string, number>()
   for (const draft of order) {
     for (const { frame, width } of shown[draft] ?? []) widths.set(frame, Math.max(width, widths.get(frame) ?? 0))
   }
-  return [...widths].map(([name, width]) => ({ name, width })).sort((one, other) => one.width - other.width)
+  return [...widths].map(([name, width]) => ({ name, width }))
+    .sort((one, other) => Number(isOfParts(one.name)) - Number(isOfParts(other.name)) || one.width - other.width)
 }
 
-/** The frame that is most like this window: the widest that it has room for, or else the narrowest there is. */
-export const frameLike = <T extends { readonly width: number }>(frames: readonly T[], window: number): T | undefined =>
-  frames.filter(({ width }) => width <= window * WIDER).at(-1) ?? frames[0]
+/**
+ * The frame that is most like this window: the widest that it has room for, or else the narrowest there is.
+ * The parts stand for drafts that have no page.
+ */
+export function frameLike(frames: readonly Frame[], window: number): Frame | undefined {
+  const pages = frames.filter(({ name }) => !isOfParts(name)), some = pages.length > 0 ? pages : frames
+  return some.filter(({ width }) => width <= window * WIDER).at(-1) ?? some[0]
+}
 
-/** The page of a draft that stands for it where it is small. */
-export const faceOf = ({ shots }: Draft): Shot | undefined =>
-  frameLike([...shots].sort((one, other) => one.width - other.width), window.innerWidth)
+/** The picture of a draft that stands for it where it is small. */
+export function faceOf({ n, shots }: Draft): Shot | undefined {
+  const frame = frameLike(framesOf({ order: [n], shown: { [n]: shots } }), window.innerWidth)
+  return shots.find(shot => shot.frame === frame?.name)
+}
 
 /** `null` when the draft has one. */
 export function whyNoPicture({ state, why = '' }: Draft): string | null {

@@ -3,7 +3,7 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
 import './design-look.css'
 import { html } from '../../lib/html'
-import type { Frame } from './design-frames'
+import { isOfParts, type Frame } from './design-frames'
 import { ZOOM_LEVELS, type ZoomMode } from './design-lie'
 import type { Shelf } from './design-pictures'
 import { ReferencePicture } from './design-reference'
@@ -80,7 +80,7 @@ export function frameLabel(name: string): string {
   const trimmed = name.trim()
   const dark = /\s+dark$/i.test(trimmed)
   const base = dark ? trimmed.replace(/\s+dark$/i, '') : trimmed
-  const sized = base.replace(/^(\d+)x(\d+)$/i, '$1×$2')
+  const sized = isOfParts(name) ? '컴포넌트' : base.replace(/^(\d+)x(\d+)$/i, '$1×$2')
   return dark ? `${sized} 다크` : sized
 }
 
@@ -92,7 +92,8 @@ export function frameName({ name, width }: Frame): string {
   return `${device} ${label}`
 }
 
-const outline = (frame: Frame) => (frame.width < TABLET ? 'M7 3h10v18H7z' : 'M3 5h18v12H3zM8 21h8')
+const outline = ({ name, width }: Frame) => isOfParts(name) ? 'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z'
+  : width < TABLET ? 'M7 3h10v18H7z' : 'M3 5h18v12H3zM8 21h8'
 
 export function DesignFrames({ frames, frame, onFrame }: {
   frames: readonly Frame[]; frame: string; onFrame: (name: string) => void

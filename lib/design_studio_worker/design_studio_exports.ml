@@ -71,8 +71,8 @@ let parts = checked (fun parts ->
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
 let brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-let frames =
-  may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
+let widths = "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
+let frames words = may "frames" (told words (many ~least:1 text))
 
 let draw = closed (
     that (function
@@ -81,8 +81,8 @@ let draw = closed (
         | asked, sent -> Ok (Draw (asked, sent)))
       (known_by (
           let+ design = need "design" of_a_design
-          and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
-                                        there is no page" text)
+          and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, or with its \
+                                        parts, as long as there is no page" text)
           and+ brief = brief
           and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
                                                 given_foundation)
@@ -91,7 +91,7 @@ let draw = closed (
                                             picture_files)
           and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf) of the shared folder, each under its \
                                           CSS family name" font_files)
-          and+ frames = frames
+          and+ frames = frames (widths ^ ". At parts each part stands in all its states")
           and+ lang = may "lang" Words.lang
           and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures, fonts \
                                         and frames that you leave out are as in that one" from_one)
@@ -199,7 +199,8 @@ let look = closed (
                                    (no_more_than most_beside (many ~least:1 address)))
        and+ frame = may "frame" (told "The first one of the draft unless you say" text)
        and+ at = may "at" (told "An element: its mark, such as e12, or a selector of the page, such as .price, for \
-                                  the first that it finds" place)
+                                  the first that it finds. At the frame parts a part, such as act-button or \
+                                  act-button:hover" place)
        and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
        and+ how = how in
        (subjects, frame), (at, scale), how))
@@ -270,7 +271,7 @@ let import = closed (
                                             or a poster, for its colours" made_as)
            and+ text = may "text" (told "All of it, as it is written" text)
            and+ file = may "file" (told "Or its path in the shared folder" text)
-           and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
+           and+ brief = brief and+ frames = frames widths and+ lang = may "lang" Words.lang and+ note = note
            and+ see = see_the_first in
            let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
            (design, source, made), (text, file))) in
@@ -282,8 +283,9 @@ let import = closed (
 let all = [
   { name = draw_name; keeps = true; takes = draw;
     says = "Keep a page as a new draft of a design, draw it, and read what is broken.\n\
-            The answer shows a picture. Send a foundation without a page to see it in use. Call design_read without \
-            arguments first: it says how to write a page. A change to a screen that exists begins with design_import." };
+            The answer shows a picture. Send a foundation without a page to see it in use, and parts with it to see \
+            each of them in all its states. Call design_read without arguments first: it says how to write a page. A \
+            change to a screen that exists begins with design_import." };
   { name = edit_name; keeps = true; takes = edit;
     says = "Change a draft of a design, and read what that did to the drawing.\n\
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \

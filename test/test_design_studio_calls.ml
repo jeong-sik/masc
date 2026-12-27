@@ -386,6 +386,20 @@ let looking_changes_nothing ~sw folder =
   ignore (call run "design_edit" (edit [ swap "느린" "바쁜" ]) : told);
   Alcotest.(check bool) "until there is another draft" false (before = observed run)
 
+(* At parts nothing of a page is seen, and at every other frame nothing of parts that no page has. *)
+let a_draft_is_drawn_where_it_is_seen ~sw folder =
+  let run = start ~sw folder in
+  let drawn_at more =
+    ignore (does run "design_draw" (("design", string "slow-bread") :: more) : told);
+    (List.hd (drafts run)).frames in
+  let from n = "from", `Int n and parts = "parts", `Assoc [ "bread-row", string "<tr><td>{bread}</td></tr>" ] in
+  texts "a foundation alone" [ "390"; "1440" ]
+    (drawn_at [ "brief", string "동네 빵집 첫 화면"; "foundation", string foundation ]);
+  texts "parts that have no page yet" [ "parts" ] (drawn_at [ from 1; parts ]);
+  texts "their page" [ "390"; "1440"; "parts" ] (drawn_at [ from 2; "page", string page ]);
+  texts "another page" [ "390"; "1440"; "parts" ] (drawn_at [ from 3; "page", string "<h1>바쁜빵</h1>" ]);
+  texts "where somebody says" [ "parts" ] (drawn_at [ from 3; "frames", `List [ string "parts" ] ])
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_calls" [
@@ -397,6 +411,7 @@ let () =
       test "has its pictures" pictures_come_out_of_the_shared_folder;
       test "has its fonts" fonts_come_out_of_the_shared_folder;
       test "is kept without the engine" a_page_is_kept_without_the_engine;
+      test "is drawn where it is seen" a_draft_is_drawn_where_it_is_seen;
       test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [
       test "a call waits for ten seconds in all" a_call_waits_for_ten_seconds_in_all;

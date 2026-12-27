@@ -1,21 +1,10 @@
 (* Runs only with a fresh workspace set up by scripts/firecracker/smoke.sh.
    No server or provider login. All requests enter through a Keeper runtime. *)
 open Masc
-module Turn = Keeper_turn_sandbox_runtime
-module Remote = Keeper_sandbox_remote
+open Firecracker_smoke_support
 module Lane = Keeper_sandbox_remote_lane
 module Images = Keeper_sandbox_image_resolver
-module Profile = Keeper_types_profile_sandbox
-
-let timeout_sec = 30.
-let keeper_name = "firecracker-proof"
-let backend = Keeper_microvm_backend.Firecracker
-let require label = function
-  | Ok result -> result
-  | Error detail -> failwith (label ^ ": " ^ detail)
-
-let expect label holds = if not holds then failwith label
-let report label = Printf.printf "Firecracker PASS %s\n%!" label
+module Network = Firecracker_network_smoke
 
 let meta ~base_path =
   let initial = require "Keeper declaration"
@@ -54,38 +43,6 @@ let check_inventory ~base_path ~running =
     match row.mg_agent_socket with
     | Sock_present _ -> ()
     | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> failwith "fleet lost vsock"
-;;
-
-let command ?stdin_content ?(exit = 0) endpoint argv =
-  let receipt = ref None in
-  let run = Remote.runner ~on_receipt:(fun r -> receipt := Some r) ~timeout_sec endpoint in
-  match run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content
-          ~argv ~env:[||] ~cwd:None with
-  | Masc_exec.Sandbox_target.Transport_failed { reason; _ } -> failwith reason
-  | Masc_exec.Sandbox_target.Ran { status; stdout; stderr; _ } ->
-    (match !receipt with
-     | Some (Remote.Execution_observed (_, trailer)) ->
-       expect "unexpected guest exit or a missing trailer"
-         (status = Unix.WEXITED exit && trailer.exit = Some exit && not trailer.timed_out
-          && trailer.shim_error = None)
-     | None | Some (Remote.Execution_unavailable _) -> failwith "missing execution receipt");
-    stdout, stderr
-
-(* Observe the guest kernel through the same shim used for Keeper commands.
-   A working vsock connection alone says nothing about guest IP networking. *)
-let check_closed_network endpoint =
-  let open Yojson.Safe.Util in
-  let ip args =
-    let out, _ = command endpoint ("ip" :: "-j" :: args) in
-    Yojson.Safe.from_string out |> to_list
-  in
-  (match ip ["link"; "show"] with
-   | [link] ->
-     let flags = member "flags" link |> to_list |> List.map to_string in
-     expect "the only guest interface must be active loopback"
-       (List.mem "LOOPBACK" flags && List.mem "UP" flags)
-   | [] | _ :: _ :: _ -> failwith "expected exactly one loopback device");
-  expect "a closed guest has a default route" (ip ["route"; "show"; "default"] = [])
 ;;
 
 let interactive endpoint =
@@ -176,7 +133,7 @@ let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta
   Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
 ;;
 
-type stage = Leave_guest | Recover
+type stage = Leave_guest | Recover | Network of Network.tap option
 
 let sweep ~base_path =
   let command_available = String.equal (Keeper_microvm_backend.cli_name backend) in
@@ -192,7 +149,7 @@ let sweep ~base_path =
     failwith "expected one orphaned Firecracker guest to be reclaimed"
 ;;
 
-let exercise ~base_path ~fs ~stage =
+let exercise ~base_path ~fs ~net ~clock ~stage =
   let config = Workspace.default_config base_path in
   let meta = meta ~base_path in
   let images = Images.shipped_layouts ()
@@ -282,7 +239,7 @@ let exercise ~base_path ~fs ~stage =
             ~network_mode:Profile.Network_inherit |> require "resolve guest DNS" in
         expect "inherit did not resolve a nameserver" (Option.is_some dns);
         refuse_switch Profile.Network_inherit);
-    report "policy and missing TAP refused, same closed guest and work bytes";
+    report "policy without a listener and missing TAP refused, same closed guest and work bytes";
     disconnect_agent next;
     let recovered = start (turn ()) in
     expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
@@ -309,7 +266,12 @@ let exercise ~base_path ~fs ~stage =
       let guest = start runtime in
       ignore (command guest ["sh"; "-ec"; "printf preserved > server-restart"]);
       report "first process booted a guest and wrote the work disk"
-    | Recover -> exercise_guest (); cleanup (); report "guest and work disk teardown" in
+    | Recover -> exercise_guest (); cleanup (); report "guest and work disk teardown"
+    | Network tap ->
+      Network.exercise ~net ~clock ~config ~meta ~image ~stop tap;
+      cleanup ();
+      report "network guest and work disk teardown"
+  in
   match run () with
    | () -> ()
    | exception cause ->
@@ -318,22 +280,27 @@ let exercise ~base_path ~fs ~stage =
      Printexc.raise_with_backtrace cause backtrace
 
 let () =
-  match Array.to_list Sys.argv with
-  | [_; base_path; (("leave-guest" | "recover") as command)] ->
-    let stage = if command = "leave-guest" then Leave_guest else Recover in
-    let base_path = Unix.realpath base_path in
-    let disposable = Filename.concat base_path ".firecracker-smoke" in
-    expect "this test requires a fresh, disposable workspace"
-      (In_channel.with_open_text disposable In_channel.input_line = Some base_path);
-    Unix.unlink disposable;
-    Masc_test_deps.adopt_workspace base_path;
-    Eio_main.run @@ fun env ->
-    Eio.Switch.run @@ fun sw ->
-    let fs = Eio.Stdenv.fs env in
-    Fs_compat.set_fs fs;
-    Process_eio.init ~cwd_default:Eio.Path.(fs / base_path)
-      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
-    Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
-      ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
-        Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs ~stage))
-  | _ -> failwith "expected a disposable Firecracker test workspace"
+  let base_path, stage = match Array.to_list Sys.argv with
+    | [_; base; "leave-guest"] -> base, Leave_guest
+    | [_; base; "recover"] -> base, Recover
+    | [_; base; "network"] -> base, Network None
+    | [_; base; "network"; gateway; address] ->
+      base, Network (Some { Network.gateway; address })
+    | _ -> failwith "expected a disposable Firecracker test workspace"
+  in
+  let base_path = Unix.realpath base_path in
+  let disposable = Filename.concat base_path ".firecracker-smoke" in
+  expect "this test requires a fresh, disposable workspace"
+    (In_channel.with_open_text disposable In_channel.input_line = Some base_path);
+  Unix.unlink disposable;
+  Masc_test_deps.adopt_workspace base_path;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Process_eio.init ~cwd_default:Eio.Path.(fs / base_path)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  Eio_context.with_test_env ~net ~clock
+    ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
+      Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs ~net ~clock ~stage))

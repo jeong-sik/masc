@@ -63,9 +63,14 @@ try {
     new URL(response.url()).pathname === path && response.request().method() === 'POST'
   const [created] = await Promise.all([page.waitForResponse(observes(createPath)), create.click()])
   assert.equal(created.status(), 200)
+  const request = created.request().postDataJSON()
+  assert.equal(request.target, 'keeper_create')
+  assert.equal(request.keeper_name, keeper)
   const data = (await created.json()).data
-  assert.ok(data && data.applied && data.dry_run === false && data.target === 'keeper_create')
+  assert.ok(data && data.applied === true && data.dry_run === false)
+  assert.equal(data.target, 'keepers/' + keeper + '.toml')
   assert.equal(requests.create, 1)
+  trace({ stage, targetMatches: true, writes: requests.create })
   // Return only the saved file identity. The driver confirms the declaration
   // and installs the same test-only approval settings as its CLI journey.
   process.stdout.write(JSON.stringify({ digest: data.new_sha256 }) + '\n')

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
-import { inputPath, studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
+import { inputPath, readStudioScore, studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { gpPlace, property } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
@@ -21,6 +21,10 @@ it('keeps required GP positions on disk but edits a MIDI pitch after reopening a
   const a = open(source)
   const first = a.current
   const file = raw(first.bytes)
+  const screen = readStudioScore(engine, zip, first.bytes, new engine.Settings())
+  expect(staff(screen).isStringed).toBe(false)
+  expect(staff(screen, 1).isStringed).toBe(true)
+  expect(noteAt(screen, at).realValue).toBe(noteAt(file, at).realValue)
   expect(staff(file).showTablature).toBe(false)
   expect(noteAt(file, at)).toMatchObject({ realValue: 60, isStringed: true })
   expect(noteAt(first.score, at)).toMatchObject({ realValue: 60, isPiano: true })

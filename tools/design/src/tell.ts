@@ -12,6 +12,7 @@ import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
+import { sayUsual } from './usual.ts'
 import { verdictOf } from './verdict.ts'
 
 const MOST_OF_A_KIND = 4, MOST_IN_A_LINE = 12, MOST_OF_AN_ADDRESS = 100
@@ -74,7 +75,7 @@ export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[]
   (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled, a11y, briefFindings }: Made): string[] => [
+export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
@@ -100,6 +101,7 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),
   ...(UNSEEN.length ? [`not looked at: ${UNSEEN.join(', ')}`] : []),
+  ...(usual ? [sayUsual(usual, today)] : []),
 ]
 
 /** The readings that break a promise, and those that would if its author did not want them so. */

@@ -1,5 +1,6 @@
 /** What a vote, a reaction and a pin say when the Board does not take them. */
 
+import { createContext } from 'react'
 import { graphql, readInlineData } from 'relay-runtime'
 import type { BoardEntryWrite_result$key } from '../../../__generated__/BoardEntryWrite_result.graphql'
 import { apiErrorOf } from '../../../core/relay-environment'
@@ -16,6 +17,10 @@ const resultFragment = graphql`
     }
   }
 `
+
+// These are the public ids used in Board links, not Relay's opaque node ids.
+export const BoardPostId = createContext<string | null>(null)
+export const BoardCommentId = createContext<string | null>(null)
 
 export function tellFailure(what: string, why: string): void {
   pushShellToast(`${what}: ${why}`, 'error')

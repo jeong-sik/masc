@@ -11,6 +11,7 @@ import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
 import type { ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
+import { BoardCommentId } from './board-entry-write'
 import { BoardReactions } from './board-reactions'
 import { BoardVotes } from './board-votes'
 
@@ -50,7 +51,7 @@ export function BoardComment(props: {
   useEffect(() => {
     if (here) card.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
   }, [here])
-  return html`
+  return html`<${BoardCommentId.Provider} value=${commentId}>
     <div
       ref=${card}
       className=${comment.parent === null ? 'kn-comment' : 'kn-comment kn-comment--nested'}
@@ -77,5 +78,5 @@ export function BoardComment(props: {
       />
       <${BoardReactions} entry=${comment} canReact=${canWrite} />
     </div>
-  `
+  <//>`
 }

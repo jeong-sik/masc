@@ -71,7 +71,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
    - 모든 참가자가 시안을 1개 이상 그려 마쳤거나, 마감 시각이 지나거나, 운영자가 보드에서 「지금까지 온 시안으로 고르기」(`open_bakeoff_round`)를 누르면 작업자는 단일 `Store.write` 트랜잭션(`BEGIN IMMEDIATE`, `design_studio_store.ml:58`) 안에서 다음을 원자적으로 처리한다.
      - `bakeoffs.status = 'open'`인지 확인한다. 이미 `'closed'` 또는 `'cancelled'`이면 아무것도 열지 않는다.
      - 참가자마다 **마감 시점에 이미 성공(`drawn`)한 최신 시안과 그 렌더 식별자(`render_sha`)**를 한 번만 고정하고 `design_studio_show.ml:69-72`의 `by_lot` 순서도 한 번만 정한다. 예컨대 참가자 `A`가 시안 1은 `drawn`이고 시안 2가 `drawing` 진행 중일 때 참가자 `B`가 마감 조건을 채우면, `Round`에는 `A`의 시안 1과 `B`의 최신 `drawn` 시안만 들어간다.
-     - 같은 트랜잭션 안에서 `bakeoffs.status`를 `'closed'`로 바꾸고 `Rounds.put`(`design_studio_rounds.ml:197-217`)으로 단일 블라인드 `Round`를 연다.
+     - 같은 트랜잭션에서 `bakeoffs.status`를 `'closed'`로 바꾼다. 성공 시안이 하나 이상이면 단일 블라인드 `Round`를 기록한다. 기존 `Rounds.put`(`design_studio_rounds.ml:197-217`)에서 현재 DB 쓰기 연결을 받는 기록 함수를 분리해 양쪽에서 재사용한다. 마감에서는 같은 연결을 넘긴다. 기록 실패 시 상태 변경도 롤백한다.
+     - 마감 시각에 성공 시안이 0개면 `'closed'`와 종료 사유 `no_successful_drafts`를 저장하고 `Round`는 0개로 끝낸다. 보드에 종료 사유를 표시하며, 이후 타이머 재시도나 늦은 렌더 완료로 `Round`를 열지 않는다.
    - **늦은 완료·실패와 취소 경합 방어**:
      - 마감 커밋 뒤 진행 중이던 시안(`A`의 시안 2 등)이 뒤늦게 성공하거나 실패해도 `drafts`/`drawings`에 일반 기록만 남고, 이미 열린 `Round`의 `lot`·`shown`·고정 렌더 스냅샷은 절대 바꾸지 않는다.
      - `cancel_bakeoff`도 같은 `BEGIN IMMEDIATE`에서 `status = 'open'`일 때만 `'cancelled'`로 바꾼다. 취소가 먼저 커밋되면 후속 마감·타이머는 모두 거절되어 **0개의 `Round`**가 열린다. 반대로 마감이 먼저 커밋되면 `cancel_bakeoff`는 거절되며, 이미 열린 `Round` 철회는 기존 `Rounds.take_back`(`design_studio_rounds.ml:219-225`) 경로만 쓴다.
@@ -103,7 +104,7 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
 3. **호스트 RPC 직렬화 회피 (`lib/lane_addon/lane_addon_worker_protocol.ml:348`)**:
    - 호스트는 `Eio.Mutex.use_ro t.mutex`로 워커 MCP 호출을 한 번에 하나씩 보낸다. 지금 `design_draw`는 `design_studio_kit.ml:37`의 `seconds_for_a_call = 10.`만큼 기다렸다가 답한다.
    - 경연 참가자 4명이 동시에 `design_draw`를 부르면 첫 호출이 10초 동안 `t.mutex`를 쥐어 뒤 3명이 30초 밀린다.
-   - `design_draw`에 선택 인자 `wait_seconds`(0~10, 경연 모드 기본 `0`)를 두어 시안을 SQLite에 저장하고 백그라운드 `Jobs.begin_`(`design_studio_jobs.ml:9-14`)을 띄운 뒤 수 밀리초 만에 반환한다. `lib/lane_addon/` 코어를 건드리지 않고도 N개 시안이 즉시 `K`개 브라우저 슬롯으로 동시에 들어간다.
+   - `design_draw`에 선택 인자 `wait_seconds`(0~10, 경연 모드 기본 `0`)를 두어 시안을 SQLite에 저장하고 백그라운드 `Jobs.begin_`(`design_studio_jobs.ml:9-14`)을 띄운 뒤 수 밀리초 만에 반환한다. 렌더 시작에는 호스트 RPC 직렬화 변경이 필요 없다. N개 시안은 워커에서 `K`개 브라우저 슬롯으로 배정된다. 완료 관측에 필요한 호스트 변경은 B3의 PR 3 범위에 둔다.
 
 ### B3. 보드 라이브 진행 레일 (Zero-Polling SSE)
 
@@ -116,7 +117,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   4. **비동기 렌더링 완료의 필수 상태 저장과 관측 깨우기 (PR 3 필수)**:
      - 모든 참가 Keeper가 `wait_seconds = 0`으로 반환해 마지막 도구 깨우기(`lane_addon_tool_call.ml:235-239`)가 `stage = drawing`만 본 뒤 턴을 마치면, 이후 추가 도구 호출이 전혀 일어나지 않는다.
      - 따라서 `design_studio_drawings.ml:109-125`의 백그라운드 `Jobs` 파이버(`design_studio_jobs.ml:9-14`)가 렌더링을 끝낼 때 성공(`drawn` + `render_sha`)과 실패(`failed` + 사유) **모두**를 먼저 SQLite `bakeoff_entries`에 기록해야 한다(현재 `draw`는 실패 시 `stderr` 로그만 남기고 DB에 쓰지 않는다).
-     - 그 커밋 직후 워커가 호스트로 MCP 알림(`notifications/lane_addon/changed`)을 보내고, 호스트(`lib/lane_addon/lane_addon_worker_protocol.ml`, `lib/lane_addon/lane_addon_instance_run.ml`)는 즉시 `Lane_addon_instance.wake e`를 호출한다. 이로써 후속 도구 호출이나 브라우저 수동 새로고침 없이 최종 `drawn`과 `failed` 상태가 모두 보드 진행 레일에 실시간으로 뜬다.
+     - 그 커밋 직후 워커가 호스트로 MCP 알림(`notifications/lane_addon/changed`)을 보내고, 호스트(`lib/lane_addon/lane_addon_worker_protocol.ml`, `lib/lane_addon/lane_addon_instance_run.ml`)는 즉시 `Lane_addon_instance.wake e`를 호출한다. 보드는 이 관측 결과로 최종 상태를 갱신한다.
+     - 통지가 유실되면 호스트가 비최종 항목이 있는 설치에 한해 기존 관측 경로를 제한된 간격으로 다시 실행한다. 시작·재연결 직후에도 저장된 상태를 한 번 읽는다. 관측은 설치마다 한 번에 하나로 합치고 최종 상태가 반영되면 재관측을 멈춘다. 브라우저는 SSE 재연결 때 최신 스냅샷을 받으며, 별도 브라우저 폴링이나 후속 도구 호출은 필요 없다.
 - **보드 UI (`DesignBakeoffRail`)**:
   - `DesignWaiting`(`design-waiting.ts`) 상단과 `DesignStory`(`design-story.ts`) 상단에 진행 중인 경연 레일을 가로 카드로 띄운다.
   - 참가자별 상태(`대기 중` / `그리는 중` / `시안 #N 완료` / `실패`), 경과 시간, `대화 보기` 보조 링크, `지금까지 온 시안으로 고르기` 버튼, `경연 취소` 버튼을 한 화면에 둔다.
@@ -175,7 +177,7 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   - 비평가 Keeper는 `design_read`와 `design_look`으로 시안을 본 뒤, 새 도구 `design_critique`를 부른다.
 - **`design_critique` 계약 (렌더 식별자 결속)**:
   - 같은 시안(`design`, `draft`)도 글꼴 보충이나 엔진 갱신으로 다시 그려질 수 있다(`design_studio_store.ml:21-22`, `design_studio_drawings.ml:100-103,120-124`). 렌더 식별자 없이 `(design, draft, lens, keeper)`만 유일 키로 쓰면, 이전 렌더 `R1`에 대한 늦은 비평가 메모가 새 렌더 `R2`에 잘못 붙거나 `R2`용 메모 저장을 충돌로 막는다.
-  - 따라서 `design_critique`는 비평가가 실제로 본 렌더 식별자 `render_sha`(정규화 `Drawn` JSON의 SHA-256 또는 `drawings` 행 식별자)를 필수 입력으로 받는다.
+  - 따라서 `design_critique`는 비평가가 실제로 본 렌더 식별자 `render_sha`를 필수 입력으로 받는다. 형식은 보관된 정규화 `Drawn` JSON의 SHA-256을 소문자 16진수 64자로 표현한 값으로 통일한다. 렌더 읽기 응답에서 받은 값을 입력·저장·화면 조회에 그대로 쓴다. 저장 전 같은 `(design, draft, render_sha)`로 접근 가능한 보관 렌더를 확인한다. 접근 가능한 옛 렌더는 허용하고 존재하지 않거나 다른 디자인·시안에 속한 값은 기록 전에 거절한다.
     - 입력: `{ draft: "slow-bread/4", render_sha: "<sha256>", lens: "contrast" | "hierarchy" | "korean-craft" | "brand-fit", notes: string (최대 1,200바이트), places?: [{ frame, mark?, say }] }`.
   - **금지 필드**: `score`, `rank`, `winner`, `recommend`, `verdict` 필드는 스키마에 두지 않는다(`Argument_shape.closed`로 거부).
   - 저장: SQLite `critiques` 표(추가 전용: `seq, design, draft, render_sha, lens, keeper, model, notes, places, at`, `UNIQUE (design, draft, render_sha, lens, keeper)`). `picks`·`rounds`·`drafts`를 건드리지 않는다.
@@ -250,8 +252,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   4. 모든 슬롯 프로세스에서 네트워크 차단과 샌드박스 켜짐 시험(`tools/design/test/walls.test.ts`)이 통과한다.
 - **다음 PR 순서**:
   - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다. 고정 표본 묶음에서 두 분수(`ai.matched/ai.eligible`, `human.matched/human.eligible`), 집단별 전체 수, 우선순위를 적용한 사유별 제외 건수, 분모 0의 `측정 불가`, `Drawn.notes` 표시 문구를 재집계 결과와 대조한다. 위 예시의 집단별 합계를 통과시키고, 사람 표본의 `excluded`만 1로 바꾸면 실패해야 한다. 총 제외 수는 같지만 사유가 하나 다른 기록도 재집계에서 불일치로 잡아야 한다.
-  - **PR 3 (멀티 Keeper 경연 `bakeoffs` + 호스트 비동기 `wake` 훅 + 보드 `DesignStart` 멀티 선택 + 라이브 진행 레일)**: PR 1의 병렬 렌더링 위에서 동작한다. 완료 기준에 (a) 전원 `wait_seconds = 0`으로 반환해 마지막 도구 깨우기가 `drawing`만 본 뒤 추가 도구 호출·수동 새로고침 없이 백그라운드 렌더링 성공(`drawn`)과 실패(`failed`)가 모두 보드 진행 레일에 실시간 표시되는 시험과, (b) `A` 시안 1 `drawn`·시안 2 `drawing` 중 `B` 완료로 마감될 때 `A` 시안 1+`B`와 `lot` 순서가 한 번만 고정되고 시안 2의 늦은 완료·실패가 `Round`를 바꾸지 않으며 취소가 먼저 커밋되면 `Round`가 0개 열리는 경합 시험을 포함한다.
-  - **PR 4 (`design_critique` + `design-critics.toml` + `DesignChoose` 접힌 비평가 패널)**: RFC Stage 7 마무리. 완료 기준에 이전 렌더 `R1`에 대한 늦은 `design_critique`가 새 렌더 `R2` 화면에 노출되지 않고 `R2`에 대한 새 비평가 메모 저장도 막지 않음을 확인하는 시험을 포함한다.
+  - **PR 3 (멀티 Keeper 경연 `bakeoffs` + 호스트 비동기 `wake` 훅 + 보드 `DesignStart` 멀티 선택 + 라이브 진행 레일)**: PR 1의 병렬 렌더링 위에서 동작한다. 완료 기준에 (a) 전원 `wait_seconds = 0`으로 반환해 마지막 도구 깨우기가 `drawing`만 본 뒤 추가 도구 호출·수동 새로고침 없이 백그라운드 렌더링 성공(`drawn`)과 실패(`failed`)가 모두 보드 진행 레일에 실시간 표시되는 시험과, (b) `A` 시안 1 `drawn`·시안 2 `drawing` 중 `B` 완료로 마감될 때 `A` 시안 1+`B`와 `lot` 순서가 한 번만 고정되고 시안 2의 늦은 완료·실패가 `Round`를 바꾸지 않으며 취소가 먼저 커밋되면 `Round`가 0개 열리는 경합 시험을 포함한다. 완료 통지 한 건을 버려도 호스트 재관측만으로 최종 상태가 보드에 반영되는지 확인한다. 성공 시안이 없는 타이머 마감은 `no_successful_drafts`로 닫히며, 늦은 완료 후에도 `Round`가 0개인지 확인한다.
+  - **PR 4 (`design_critique` + `design-critics.toml` + `DesignChoose` 접힌 비평가 패널)**: RFC Stage 7 마무리. 완료 기준에 이전 렌더 `R1`에 대한 늦은 `design_critique`가 새 렌더 `R2` 화면에 노출되지 않고 `R2`에 대한 새 비평가 메모 저장도 막지 않음을 확인한다. 접근 가능한 `R1`의 지연 요청과 존재하지 않는 SHA, 다른 시안에 속한 SHA를 각각 보내 첫 요청만 저장되는지 단언한다.
 
 ## 7. 위험과 아직 모르는 것
 

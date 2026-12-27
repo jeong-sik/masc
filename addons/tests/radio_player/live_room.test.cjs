@@ -1,5 +1,5 @@
-// Exercise the actual receiver, dialog and submit handler. Only the network
-// and audio hardware are outside this process.
+// Exercise the receiver, dialog and submit handler with storage, network
+// and audio adapters. The browser suite uses real IndexedDB and HTTP.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -45,6 +45,9 @@ function receiver(availability = "ready", receipt) {
     isSecureContext: true, AudioContext: class {}, RTCPeerConnection: class {},
     navigator: { language: "ko", mediaDevices: { getUserMedia() { assert.fail("physical microphone"); } } },
     crypto: {}, RadioLiveTools: {},
+    RadioRequestReceipts: {
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+    },
     RadioLiveAudio: {
       open(options) {
         calls.push(options);
@@ -118,7 +121,10 @@ test("only the human submit sends the reviewed draft, without the former track i
   assert.deepEqual(requests, []);
   get("req-query").value = "Second choice";
   await get("request-form").emit("submit");
-  assert.deepEqual(requests, [{ channel: "main", listener: "청취자", query: "Second choice", note: "Story" }]);
+  assert.equal(requests.length, 1);
+  const { submission_id, ...payload } = requests[0];
+  assert.match(submission_id, /^[a-f0-9]{32}$/);
+  assert.deepEqual(payload, { channel: "main", listener: "청취자", query: "Second choice", note: "Story" });
   assert.equal(get("req-query").value, "");
   assert.equal(get("req-note").value, "");
 });
@@ -189,12 +195,14 @@ test("a lost receipt after storage blocks another submit, even after edits or an
 });
 
 test("a late server failure locks the original channel and draft, not the next edit", async () => {
-  let respond;
-  const { get, requests } = receiver("ready", () => new Promise(resolve => { respond = resolve; }));
+  let respond, started;
+  const posted = new Promise(resolve => { started = resolve; });
+  const { get, requests } = receiver("ready", () => new Promise(resolve => { respond = resolve; started(); }));
   await settle();
   const query = get("req-query");
   query.value = "First";
   const pending = get("request-form").emit("submit");
+  await posted;
   query.value = "Next";
   query.emit("input");
   assert.equal(get("request-submit").disabled, true);
@@ -229,6 +237,93 @@ test("an explicit refusal lets the listener retry and receive a valid receipt", 
   await get("request-form").emit("submit");
   assert.equal(requests.length, 2);
   assert.equal(get("req-query").value, "");
+});
+
+test("a retry after a lost receipt uses the submitted ID through a refusal and an edit", async () => {
+  let opened = 0, confirmed = 0;
+  const { get, requests, env } = receiver("ready", body => {
+    if (requests.length === 1) throw new Error("no reply");
+    if (requests.length === 2) return { status: 429, json: async () => ({ error: "later" }) };
+    return { status: 201, json: async () => ({ accepted: true, request_id: "original", channel: body.channel }) };
+  });
+  env.RadioRequestReceipts.reserve = async () => {
+    opened++;
+    return { id: "a".repeat(32), confirm() { confirmed++; } };
+  };
+  await settle();
+  const retry = get("request-retry");
+  const form = get("request-form");
+  get("req-query").value = "A request";
+  get("req-note").value = "one\ntwo";
+  await form.emit("submit");
+  assert.equal(retry.hidden, false);
+  get("req-note").value = "another note";
+  get("req-note").emit("input");
+  assert.equal(retry.hidden, true);
+  await retry.emit("click");
+  assert.equal(requests.length, 1);
+  get("req-note").value = " one  two ";
+  get("req-note").emit("input");
+  await retry.click();
+  assert.equal(confirmed, 0);
+  assert.equal(retry.hidden, false);
+  assert.equal(get("request-submit").disabled, true);
+  retry.focus();
+  await retry.click();
+  assert.deepEqual(requests.map(r => r.submission_id), Array(3).fill("a".repeat(32)));
+  assert.equal(opened, 1);
+  assert.equal(confirmed, 1);
+  assert.equal(retry.hidden, true);
+  assert.equal(get("req-query").value, "");
+  assert.equal(env.document.activeElement, get("req-query"));
+});
+
+test("storage failure preserves the draft and a channel switch during reservation prevents the POST", async () => {
+  const { get, env, requests } = receiver();
+  await settle();
+  get("req-query").value = "Local draft";
+  env.RadioRequestReceipts.reserve = async () => { throw new Error("storage refused"); };
+  await get("request-form").emit("submit");
+  assert.deepEqual(requests, []);
+  assert.equal(get("req-query").value, "Local draft");
+  assert.equal(get("request-submit").disabled, false);
+  assert.equal(get("request-retry").hidden, true);
+  assert.ok(get("req-feedback").textContent);
+  let release;
+  env.RadioRequestReceipts.reserve = () => new Promise(resolve => { release = resolve; });
+  const pending = get("request-form").emit("submit");
+  assert.equal(get("request-submit").disabled, true);
+  get("channels").children[1].click();
+  await settle();
+  release({ id: "b".repeat(32), confirm() { assert.fail("nothing sent"); } });
+  await pending;
+  assert.deepEqual(requests, []);
+  assert.equal(get("request-submit").disabled, false);
+});
+
+test("receipt cleanup failure cannot reclassify an acknowledged request or wipe the next draft", async () => {
+  const { get, env, requests } = receiver();
+  await settle();
+  let entered, fail;
+  const confirming = new Promise(resolve => { entered = resolve; });
+  env.RadioRequestReceipts.reserve = async () => ({
+    id: "c".repeat(32),
+    confirm: () => new Promise((_, reject) => { fail = reject; entered(); }),
+  });
+  const query = get("req-query");
+  query.value = "First";
+  const pending = get("request-form").emit("submit");
+  await confirming;
+  query.value = "Next";
+  query.emit("input");
+  fail(new Error("lost storage"));
+  await pending;
+  assert.equal(requests.length, 1);
+  assert.equal(query.value, "Next");
+  query.value = "First";
+  query.emit("input");
+  assert.equal(get("request-retry").hidden, true);
+  assert.equal(get("request-submit").disabled, false);
 });
 
 test("a channel change drops a voice draft even when already in the request form", async () => {

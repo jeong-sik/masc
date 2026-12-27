@@ -514,6 +514,9 @@ async function main() {
   let answer = () => Promise.resolve(received());
   const ctx = {
     window: null,
+    RadioRequestReceipts: {
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+    },
     document: {
       title: "", getElementById: (id) => els.get(id) || makeEl(id),
       querySelectorAll: () => [], createElement: () => makeEl(""),

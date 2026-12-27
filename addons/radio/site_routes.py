@@ -27,6 +27,7 @@ _SCRIPTS = (
     "live_tools.js",
     "live_audio.js",
     "live_room.js",
+    "request_receipts.js",
     "player.js",
     "report.js",
     "app.js",

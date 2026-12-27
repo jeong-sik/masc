@@ -835,14 +835,34 @@ disable new calls. End existing calls in the browser.
    ordinary request form. A message alone still needs a song. Only **Send
    request** submits it. If the station refuses the request you may retry
    when it reopens. If the receipt is missing, the station may already have
-   saved it. This page keeps the draft and blocks the same request on that
-   channel, including after edits are undone. This check lives in page
-   memory only. Reloading or opening another tab loses it. Confirm with
-   the station before sending again. Acceptance does not promise playback.
+   saved it. Use **Retry same request** to recover the receipt or submit
+   the request if the station never received it. The form keeps the draft
+   and blocks an ordinary second submit even if you undo an edit.
+   Acceptance does not promise playback.
 4. For an off-air conversation choose **AI rehearsal**, enter an opening
    remark and start. Two Live sessions hear one another and play into the
    local monitor. The microphone stays closed. Neither speaker can send
    requests, queue a segment or interrupt the station.
+
+### Retrying a listener request
+
+Before sending, the receiver reserves a random submission ID in IndexedDB.
+The same browser profile and station origin share pending IDs across tabs.
+After reloading, enter the same name, channel, song or selection, and message
+to reuse a pending ID. The page does not save the draft text. It keeps a
+non-exportable Web Crypto key and keyed digests paired with pending IDs.
+If the page cannot save an ID it stops before sending. Allow site storage
+and use HTTPS or a loopback address.
+
+Only a confirmed receipt releases its own ID. A lost response or temporary
+refusal keeps it available for a retry. Once accepted and confirmed, entering
+the same details again starts a new request. If the browser reports that the
+ID could not be released, the same details may return the previous receipt.
+Changing browser profiles, clearing site data, or switching between a private
+and a public address breaks this continuity. Check with the station before
+repeating an unconfirmed request in those cases.
+
+### Voice session costs
 
 The start buttons use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
 sessions. Voice time accumulates per session. Listener tools can incur

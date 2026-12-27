@@ -2666,6 +2666,9 @@ async function main() {
   let scheduledDiscover = null;
   const ctx = {
     window: null,
+    RadioRequestReceipts: {
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+    },
     document: {
       title: "",
       getElementById: (id) => els.get(id) || makeEl(id),
@@ -2795,9 +2798,15 @@ async function main() {
   assert.strictEqual(lookups, 3);
   assert.strictEqual(submitted.length, expected.length);
   // Do not erase the next draft or submit the same song twice during a slow POST.
-  post = () => new Promise(r => { release = r; });
+  function nextPost() {
+    return new Promise(started => {
+      post = () => new Promise(r => { release = r; started(); });
+    });
+  }
+  const firstPost = nextPost();
   const pending = submit();
   await submit();
+  await firstPost;
   assert.strictEqual(submitted.length, expected.length + 1);
   assert.strictEqual(submitted.at(-1).query, "밤");
   input("새 곡");
@@ -2807,7 +2816,9 @@ async function main() {
   assert.strictEqual(field("req-query"), "새 곡");
   assert.strictEqual(field("req-note"), "다음 신청");
   assert.strictEqual(els.get("request-submit").disabled, false);
+  const secondPost = nextPost();
   const same = submit();
+  await secondPost;
   let delayed;
   lookup = () => new Promise(r => { delayed = r; });
   enter();

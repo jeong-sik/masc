@@ -223,7 +223,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
           ${history && history.recent.length > 0 && html`
             <div className="wk-field">
               <label htmlFor="correction-target">최근 모델 판정</label>
-              <select id="correction-target" className="wk-select w-full overflow-hidden" disabled=${busy || needsRead}
+              <select id="correction-target" className="wk-select w-full" disabled=${busy || needsRead}
                 value=${selected} onChange=${chooseTarget}>
                 ${!selected && html`<option value="" disabled>다른 제출을 선택하세요</option>`}
                 ${history.recent.map(({ verdict: item }) => html`

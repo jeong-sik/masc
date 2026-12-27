@@ -18,7 +18,9 @@ let no_answer_names_a_folder ~sw folder =
   let picture file = ("pictures", `List [ `Assoc [ "name", string "loaf.gif"; "file", string file ] ]) :: first in
   Sys.mkdir (at "shared") 0o700;
   Unix.symlink (at "shared") (at "shared/link.gif");
-  answers "a link" (start ~sw folder ~shared:(at "shared")) (picture "link.gif") ~refused:true;
+  let linked = call (start ~sw folder ~shared:(at "shared")) "design_draw" (picture "link.gif") in
+  names_none "a link" ~refused:true linked;
+  has linked.text "Send the file itself";
   answers "a shared folder that is gone" (start ~sw folder ~shared:(at "nowhere")) (picture "loaf.gif") ~refused:true;
   answers "an engine that is missing" (start ~sw folder ~begins:(fun _ () -> Error (at "engine.mjs is missing")))
     (List.remove_assoc "foundation" first) ~refused:false;

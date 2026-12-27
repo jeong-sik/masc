@@ -23,21 +23,27 @@ export async function setContrast(page, contrast) {
     return { query, values, observe }
   })
   try {
-    // Playwright Firefox 151 changes new queries without notifying existing
-    // ones for a contrast-only override. Exercise a system scheme change
-    // with contrast there. The reload check covers contrast alone as well.
+    // The Firefox protocol sets the colour scheme first when both values
+    // are sent at once. Apply contrast first so that its value is already
+    // present when the scheme change invalidates existing media queries.
     const light = await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)
     const paired = page.context().browser().browserType().name() === 'firefox'
     const targetLight = paired ? !light : light
     const options = paired ? { contrast, colorScheme: targetLight ? 'light' : 'dark' } : { contrast }
+    if (paired) {
+      await page.emulateMedia({ contrast })
+      assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
+    }
     await page.emulateMedia(options)
-    const result = await probe.evaluate(async ({ query, values }) => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const change = await page.waitForFunction(({ probe: { query, values }, targetLight }) => {
+      const light = matchMedia('(prefers-color-scheme: light)').matches
+      if (values.length < 2 || light !== targetLight) return false
       return {
-        light: matchMedia('(prefers-color-scheme: light)').matches,
-        fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
+        light, fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
       }
-    })
+    }, { probe, targetLight })
+    const result = await change.jsonValue()
+    await change.dispose()
     assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
       'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
     console.info('System display', options, result)

@@ -385,8 +385,18 @@ let resolve_clock_for_idle
     ~clock:(Eio_context.get_clock_opt ())
 ;;
 
-let add_unique_string value values =
-  if List.exists (String.equal value) values then values else values @ [ value ]
+type required_modality =
+  | Modality_image
+  | Modality_document
+  | Modality_audio
+
+let required_modality_to_string = function
+  | Modality_image -> "image"
+  | Modality_document -> "document"
+  | Modality_audio -> "audio"
+
+let add_unique modality modalities =
+  if List.mem modality modalities then modalities else modalities @ [ modality ]
 
 (* A provider document block carries a PDF only: the Claude API says
    "Binary formats such as .xlsx or .docx are not supported in document
@@ -418,12 +428,12 @@ let rec add_required_modalities acc
        | Agent_core.Types.ToolUse _
        | Agent_core.Types.ToolReference _ ->
            acc
-       | Agent_core.Types.Image _ -> add_unique_string "image" acc
+       | Agent_core.Types.Image _ -> add_unique Modality_image acc
        | Agent_core.Types.Document { media_type; _ }
          when document_read_as_text ~media_type ->
            acc
-       | Agent_core.Types.Document _ -> add_unique_string "document" acc
-       | Agent_core.Types.Audio _ -> add_unique_string "audio" acc
+       | Agent_core.Types.Document _ -> add_unique Modality_document acc
+       | Agent_core.Types.Audio _ -> add_unique Modality_audio acc
        | Agent_core.Types.ToolResult { content_blocks = Some blocks; _ } ->
            add_required_modalities acc blocks
        | Agent_core.Types.ToolResult { content_blocks = None; _ } -> acc)
@@ -512,58 +522,18 @@ let supported_modalities_of_capabilities
   @ (if caps.supports_document_input then [ "document" ] else [])
   @ (if caps.supports_audio_input then [ "audio" ] else [])
 
-(* The modality a content block demands of a runtime. The producers
-   ([required_modalities_of_content_blocks], [strip_unsupported_modality_blocks])
-   match exhaustively over [content_block], so the set is closed — it travels as a
-   string only because the capability count list and the public
-   [strip_unsupported_modality_blocks] surface are keyed by string. Parsing it
-   back here keeps the decision below exhaustive: the catch-all lives at the
-   parse boundary, not in the capability logic. *)
-type required_modality =
-  | Modality_text
-  | Modality_image
-  | Modality_document
-  | Modality_audio
-
-let required_modality_of_string = function
-  | "text" -> Some Modality_text
-  | "image" -> Some Modality_image
-  | "document" -> Some Modality_document
-  | "audio" -> Some Modality_audio
-  | _ -> None
-
-(* An unrecognised modality reports unsupported rather than supported. The
-   previous [_ -> true] was the permissive-default shape: a string the
-   producers never emit could only arrive through producer/consumer drift, and
-   answering "supported" would send a block the runtime cannot handle to the
-   provider. Answering "unsupported" routes it into the media reroute and
-   degrade paths that already exist, so the drift is visible. Unreachable
-   today — every producer emits one of the four above. *)
 let supports_required_modality
-    (caps : Llm_provider.Capabilities.capabilities) modality =
-  match required_modality_of_string modality with
-  | Some Modality_text -> true
-  | Some Modality_image -> caps.supports_image_input
-  | Some Modality_document -> caps.supports_document_input
-  | Some Modality_audio -> caps.supports_audio_input
-  | None -> false
+    (caps : Llm_provider.Capabilities.capabilities) = function
+  | Modality_image -> caps.supports_image_input
+  | Modality_document -> caps.supports_document_input
+  | Modality_audio -> caps.supports_audio_input
 
 let supports_multimodal_bundle
     (caps : Llm_provider.Capabilities.capabilities) =
   caps.supports_multimodal_inputs
 
 let requires_text_media_projection caps ~required =
-  let remaining_native =
-    List.filter
-      (fun modality ->
-         match required_modality_of_string modality with
-         | Some Modality_text -> false
-         | Some (Modality_image | Modality_document | Modality_audio) ->
-           supports_required_modality caps modality
-         | None -> false)
-      required
-  in
-  match remaining_native with
+  match List.filter (supports_required_modality caps) required with
   | [] | [ _ ] -> false
   | _ :: _ :: _ -> not (supports_multimodal_bundle caps)
 
@@ -581,7 +551,7 @@ let multimodal_capability_error ~provider_label ~required ~supported ~reason =
               (required=%s supported=%s)"
              provider_label
              reason
-             (render required)
+             (render (List.map required_modality_to_string required))
              (render supported)
        })
 
@@ -592,7 +562,7 @@ let multimodal_capability_error ~provider_label ~required ~supported ~reason =
    the gate would admit, so a reroute never lands on a runtime the gate then
    rejects. *)
 let caps_admit_required_modalities
-    (caps : Llm_provider.Capabilities.capabilities) (required : string list) =
+    (caps : Llm_provider.Capabilities.capabilities) required =
   List.for_all (supports_required_modality caps) required
   && not (requires_text_media_projection caps ~required)
 
@@ -639,16 +609,16 @@ let rec strip_unsupported_modality_blocks
     Agent_core.Types.content_block list * (string * int) list =
   let keep_or_drop modality block kept dropped =
     if supports_required_modality caps modality then (block :: kept, dropped)
-    else (kept, bump_modality_count modality dropped)
+    else (kept, bump_modality_count (required_modality_to_string modality) dropped)
   in
   let kept, dropped =
     List.fold_left
       (fun (kept, dropped) (block : Agent_core.Types.content_block) ->
          match block with
-         | Agent_core.Types.Image _ -> keep_or_drop "image" block kept dropped
+         | Agent_core.Types.Image _ -> keep_or_drop Modality_image block kept dropped
          | Agent_core.Types.Document _ ->
-             keep_or_drop "document" block kept dropped
-         | Agent_core.Types.Audio _ -> keep_or_drop "audio" block kept dropped
+             keep_or_drop Modality_document block kept dropped
+         | Agent_core.Types.Audio _ -> keep_or_drop Modality_audio block kept dropped
          | Agent_core.Types.ToolResult
              { tool_use_id; content; outcome; json
              ; content_blocks = Some nested } ->
@@ -738,7 +708,9 @@ let validate_content_blocks_against_capabilities
              ~provider_label
              ~required
              ~supported
-             ~reason:(Printf.sprintf "unsupported %s input" unsupported))
+             ~reason:
+               (Printf.sprintf "unsupported %s input"
+                  (required_modality_to_string unsupported)))
     | [] ->
         Error
           (multimodal_capability_error
@@ -1364,16 +1336,16 @@ let validated_model_input_projection (config : config) =
 type 'target reroute_decision =
   | No_reroute_needed
   | Reroute of { target : 'target; reason : string }
-  | No_capable_runtime of { required : string list }
+  | No_capable_runtime of { required : required_modality list }
 
-let reroute_reason (required_modalities : string list) =
+let reroute_reason required_modalities =
   Printf.sprintf
     "assigned runtime lacks %s input"
-    (String.concat "," required_modalities)
+    (String.concat "," (List.map required_modality_to_string required_modalities))
 
 let decide_modality_reroute
     ~(assigned_caps : Llm_provider.Capabilities.capabilities)
-    ~(required_modalities : string list)
+    ~required_modalities
     ~(candidates : (string * Llm_provider.Capabilities.capabilities) list) :
     string reroute_decision =
   if caps_admit_required_modalities assigned_caps required_modalities then

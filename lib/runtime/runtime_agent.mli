@@ -247,10 +247,18 @@ val run_failure_error : run_failure -> Agent_core.Error.t
 
 (** {1 RFC-0265 — capability-driven proactive runtime reroute} *)
 
+type required_modality =
+  | Modality_image
+  | Modality_document
+  | Modality_audio
+(** What a content block asks of a runtime beyond text. *)
+
+val required_modality_to_string : required_modality -> string
+
 type 'target reroute_decision = private
   | No_reroute_needed
   | Reroute of { target : 'target; reason : string }
-  | No_capable_runtime of { required : string list }
+  | No_capable_runtime of { required : required_modality list }
 (** Outcome of the pre-dispatch modality decision. ['target] is what a [Reroute]
     names: a runtime id for the capability-level decision, an already-resolved
     [Runtime_instance.t] for the keeper-dispatch decision. The type is [private]: other
@@ -261,7 +269,7 @@ type 'target reroute_decision = private
 
 val decide_modality_reroute :
   assigned_caps:Llm_provider.Capabilities.capabilities ->
-  required_modalities:string list ->
+  required_modalities:required_modality list ->
   candidates:(string * Llm_provider.Capabilities.capabilities) list ->
   string reroute_decision
 (** Pure pre-dispatch reroute decision over capability records. Returns
@@ -294,13 +302,13 @@ val unread_text_document :
     result, that {!document_read_as_text} names. *)
 
 val caps_admit_required_modalities :
-  Llm_provider.Capabilities.capabilities -> string list -> bool
+  Llm_provider.Capabilities.capabilities -> required_modality list -> bool
 (** Shared RFC-0265 modality-admission predicate. Callers that need to preselect
     media-capable runtimes must use this instead of re-deriving checks from
     individual capability booleans. *)
 
 val requires_text_media_projection :
-  Llm_provider.Capabilities.capabilities -> required:string list -> bool
+  Llm_provider.Capabilities.capabilities -> required:required_modality list -> bool
 (** A turn requiring several natively supported media kinds needs a text
     projection when the runtime does not declare support for their combination.
     [required] is the distinct media list returned by the modality scan.
@@ -508,24 +516,24 @@ module For_testing : sig
     (float Eio.Time.clock_ty Eio.Resource.t option, Agent_core.Error.t) result
 
   val required_modalities_of_content_blocks :
-    Agent_core.Types.content_block list -> string list
+    Agent_core.Types.content_block list -> required_modality list
 
   val required_modalities_of_messages :
-    Agent_core.Types.message list -> string list
+    Agent_core.Types.message list -> required_modality list
 
   val required_modalities_for_run :
     initial_messages:Agent_core.Types.message list ->
     goal_blocks:Agent_core.Types.content_block list ->
-    string list
+    required_modality list
 
   val required_modalities_for_run_with_checkpoint :
     checkpoint_messages:Agent_core.Types.message list ->
     initial_messages:Agent_core.Types.message list ->
     goal_blocks:Agent_core.Types.content_block list ->
-    string list
+    required_modality list
 
   val caps_admit_required_modalities :
-    Llm_provider.Capabilities.capabilities -> string list -> bool
+    Llm_provider.Capabilities.capabilities -> required_modality list -> bool
 
   val validate_content_blocks_for_run_against_capabilities :
     provider_label:string ->

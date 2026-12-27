@@ -682,6 +682,8 @@ let multimodal_caps ?(image = false) ?(audio = false) ?(multimodal = false) () =
     supports_multimodal_inputs = multimodal;
   }
 
+let kinds = List.map Runtime_agent.required_modality_to_string
+
 let test_runtime_multimodal_gate_lists_required_modalities () =
   let blocks =
     [
@@ -691,7 +693,7 @@ let test_runtime_multimodal_gate_lists_required_modalities () =
     ]
   in
   check (list string) "required modalities" [ "image"; "audio" ]
-    (Runtime_agent.For_testing.required_modalities_of_content_blocks blocks)
+    (kinds (Runtime_agent.For_testing.required_modalities_of_content_blocks blocks))
 
 let test_runtime_multimodal_gate_includes_initial_messages () =
   let initial_messages =
@@ -708,11 +710,12 @@ let test_runtime_multimodal_gate_includes_initial_messages () =
     ]
   in
   check (list string) "history required modalities" [ "image" ]
-    (Runtime_agent.For_testing.required_modalities_of_messages initial_messages);
+    (kinds (Runtime_agent.For_testing.required_modalities_of_messages initial_messages));
   check (list string) "run required modalities" [ "image" ]
-    (Runtime_agent.For_testing.required_modalities_for_run
-       ~initial_messages
-       ~goal_blocks:[ Agent_core.Types.Text "text-only follow-up" ]);
+    (kinds
+       (Runtime_agent.For_testing.required_modalities_for_run
+          ~initial_messages
+          ~goal_blocks:[ Agent_core.Types.Text "text-only follow-up" ]));
   match
     Runtime_agent.For_testing.validate_content_blocks_for_run_against_capabilities
       ~provider_label:"test:text-only"

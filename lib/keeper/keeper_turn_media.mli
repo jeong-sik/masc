@@ -57,7 +57,8 @@ val admit :
 
 val prepare_request :
   eager_images:Agent_core.Types.content_block list ->
-  on_prepared:(required:string list -> projected:(string * int) list -> unit) ->
+  on_prepared:
+    (required:Runtime_agent.required_modality list -> projected:(string * int) list -> unit) ->
   prepare_media:
     (needs_projection:(Keeper_media_reading.kind -> bool) ->
      Agent_core.Types.content_block list list -> Keeper_media_reading.prepared) ->

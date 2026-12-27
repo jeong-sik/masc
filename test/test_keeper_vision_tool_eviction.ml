@@ -154,7 +154,7 @@ let test_fallback_projection_preserves_artifacts_and_caches_each_mode () =
     assert (original = canonical_before);
     assert
       (Runtime_agent.For_testing.required_modalities_of_content_blocks original
-       = [ "image" ]))
+       = Runtime_agent.[ Modality_image ]))
 
 (* Each delegation must avoid the candidates this walk already tried (#34829). *)
 let test_fallback_read_receives_the_walks_excluded_runtimes () =
@@ -505,7 +505,9 @@ let test_fallback_reference_projection_is_explicitly_unread () =
      assert (not (String_util.contains_substring url "artifact:"));
      assert (not (String_util.contains_substring file "artifact:"))
    | _ -> failwith "reference fallback must retain an honest unread reference");
-  assert (Runtime_agent.For_testing.required_modalities_of_content_blocks original = [ "image" ])
+  assert (
+    Runtime_agent.For_testing.required_modalities_of_content_blocks original
+    = Runtime_agent.[ Modality_image ])
 
 let test_delegate_eviction_reads_the_bytes_not_the_declared_type () =
   with_temp_base (fun _ ->
@@ -572,9 +574,9 @@ let test_projected_blocks_have_no_image_modality () =
       (Vi.fallback_projector ~media_store:test_media_store
          ~keeper_name:"vision-ingest-modality" () ~mode:Vi.Store_only blocks).blocks
     in
-    assert (List.mem "image" (modalities original));
+    assert (List.mem Runtime_agent.Modality_image (modalities original));
     let projected = project original in
-    assert (not (List.mem "image" (modalities projected)));
+    assert (not (List.mem Runtime_agent.Modality_image (modalities projected)));
     assert (project projected = projected))
 
 let suites =

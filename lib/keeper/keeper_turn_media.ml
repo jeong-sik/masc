@@ -59,7 +59,7 @@ let messages_hold_text_document messages =
     messages
 
 type projection =
-  { required : string list
+  { required : Runtime_agent.required_modality list
   ; caps : Llm_provider.Capabilities.capabilities
   ; project_all_media : bool
   }
@@ -224,12 +224,15 @@ let project_input_for_attempt
           RFC-0265 had run and given up. Unsupported mixed bundles project
           every media kind; this arm therefore signals that a projector did
           not cover a block reported by the capability scan. *)
+       let required =
+         String.concat "," (List.map Runtime_agent.required_modality_to_string required)
+       in
        Log.Keeper.warn
          "%s: RFC-0265 media degrade unavailable on %s -- required %s, nothing \
           strippable; the capability floor rejects this attempt"
          keeper_name
          runtime_id
-         (String.concat "," required);
+         required;
        emit_runtime_manifest
          ~status:"degrade_unavailable"
          ~decision:
@@ -239,8 +242,7 @@ let project_input_for_attempt
                 [ ("routing_action", `String "media_degrade_unavailable")
                 ; ("routing_reason", `String "required_media_not_strippable")
                 ; ("degraded_runtime_id", `String runtime_id)
-                ; ( "required_modalities"
-                  , `String (String.concat "," required) )
+                ; ("required_modalities", `String required)
                 ]))
          Keeper_runtime_manifest.Runtime_routed;
        unchanged

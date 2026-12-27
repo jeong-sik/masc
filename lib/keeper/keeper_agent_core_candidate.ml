@@ -263,7 +263,11 @@ let report_prepared_media turn (runtime : Runtime_instance.t) ~required ~project
        (`Assoc
            [ "routing_action", `String "selected_request_media_prepared"
            ; "runtime_id", `String runtime.id
-           ; "required_modalities", `List (List.map (fun kind -> `String kind) required)
+           ; ( "required_modalities"
+             , `List
+                 (List.map
+                    (fun kind -> `String (Runtime_agent.required_modality_to_string kind))
+                    required) )
            ]));
   match projected with
   | [] -> ()

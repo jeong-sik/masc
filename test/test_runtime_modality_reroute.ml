@@ -32,13 +32,15 @@ let caps ?(image = false) ?(audio = false) ?(document = false) ?(multimodal = fa
   ; supports_multimodal_inputs = multimodal
   }
 
+let kinds = List.map Runtime_agent.required_modality_to_string
+
 let decision_to_string : string Runtime_agent.reroute_decision -> string =
   function
   | Runtime_agent.No_reroute_needed -> "no_reroute"
   | Runtime_agent.Reroute { target; reason } ->
       Printf.sprintf "reroute:%s:%s" target reason
   | Runtime_agent.No_capable_runtime { required } ->
-      Printf.sprintf "no_capable:%s" (String.concat "," required)
+      Printf.sprintf "no_capable:%s" (String.concat "," (kinds required))
 
 let decide ~assigned ~required ~candidates =
   Runtime_agent.decide_modality_reroute
@@ -80,7 +82,7 @@ let test_image_turn_on_capable_no_reroute () =
   check string "image on vision model"
     "no_reroute"
     (decision_to_string
-       (decide ~assigned:(caps ~image:true ()) ~required:[ "image" ]
+       (decide ~assigned:(caps ~image:true ()) ~required:Runtime_agent.[ Modality_image ]
           ~candidates:[]))
 
 (* Image turn on a text-only assigned runtime reroutes to the first capable
@@ -95,7 +97,7 @@ let test_image_turn_reroutes_to_first_capable () =
   in
   check string "reroute to first capable in order"
     "reroute:vision_c:assigned runtime lacks image input"
-    (decision_to_string (decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates))
+    (decision_to_string (decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ] ~candidates))
 
 (* Regression: media retained in initial history must drive the same reroute as
    media in the current turn. The dashboard image turn succeeds first; the next
@@ -127,7 +129,7 @@ let test_candidate_order_is_honored () =
   check string "first listed capable wins"
     "reroute:vision_d:assigned runtime lacks image input"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
+       (decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ]
           ~candidates:
             [ ("vision_d", caps ~image:true ())
             ; ("vision_c", caps ~image:true ())
@@ -139,7 +141,7 @@ let test_no_capable_runtime_floor () =
   check string "no capable → floor"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
+       (decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ]
           ~candidates:[ ("text_b", caps ()); ("audio_c", caps ~audio:true ()) ]))
 
 (* Regression #33034: a deferred runtime lane commits to a single budgeted
@@ -154,7 +156,7 @@ let test_no_candidate_image_hits_degrade_floor () =
   check string "empty candidates image → degrade floor"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates:[]))
+       (decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ] ~candidates:[]))
 
 (* Regression: when no configured runtime can accept media, the final floor gate
    must validate prior history too. Otherwise a text-only follow-up after a
@@ -201,7 +203,7 @@ let test_checkpoint_media_drives_reroute_and_floor () =
       ~checkpoint_messages
       ~goal_blocks:[ Agent_core.Types.Text "text-only follow up" ]
   in
-  check (list string) "checkpoint image required" [ "image" ] required;
+  check (list string) "checkpoint image required" [ "image" ] (kinds required);
   check string "checkpoint image reroutes"
     "reroute:vision_c:assigned runtime lacks image input"
     (decision_to_string
@@ -248,6 +250,7 @@ let test_checkpoint_history_repeated_in_initial_messages_adds_no_modality () =
       ~initial_messages:[ shared ]
       ~checkpoint_messages
       ~goal_blocks:[ Agent_core.Types.Text "follow up" ]
+    |> kinds
   in
   check (list string) "required modalities include both sources"
     [ "image"; "audio" ]
@@ -259,8 +262,8 @@ let test_checkpoint_history_repeated_in_initial_messages_adds_no_modality () =
 (* The decision is a pure function: identical inputs yield identical output. *)
 let test_decision_is_deterministic () =
   let candidates = [ ("text_b", caps ()); ("vision_c", caps ~image:true ()) ] in
-  let d1 = decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates in
-  let d2 = decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates in
+  let d1 = decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ] ~candidates in
+  let d2 = decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ] ~candidates in
   check string "identical inputs → identical decision"
     (decision_to_string d1)
     (decision_to_string d2)
@@ -270,42 +273,26 @@ let test_caps_admit_required_modalities () =
   check bool "image+audio runtime admits image+audio" true
     (Runtime_agent.For_testing.caps_admit_required_modalities
        (caps ~image:true ~audio:true ~multimodal:true ())
-       [ "image"; "audio" ]);
+       Runtime_agent.[ Modality_image; Modality_audio ]);
   check bool "separate media support does not grant mixed input" false
     (Runtime_agent.caps_admit_required_modalities
-       (caps ~image:true ~audio:true ()) [ "image"; "audio" ]);
+       (caps ~image:true ~audio:true ())
+       Runtime_agent.[ Modality_image; Modality_audio ]);
   check bool "mixed unsupported input needs readings" true
     (Runtime_agent.requires_text_media_projection
-       (caps ~image:true ~document:true ()) ~required:[ "image"; "document" ]);
+       (caps ~image:true ~document:true ()) ~required:Runtime_agent.[ Modality_image; Modality_document ]);
   check bool "document alone stays native when declared" true
     (Runtime_agent.caps_admit_required_modalities
-       (caps ~document:true ()) [ "document" ]);
+       (caps ~document:true ()) Runtime_agent.[ Modality_document ]);
   check bool "mixed support alone does not grant documents" false
     (Runtime_agent.caps_admit_required_modalities
-       (caps ~image:true ~multimodal:true ()) [ "document" ]);
+       (caps ~image:true ~multimodal:true ()) Runtime_agent.[ Modality_document ]);
   check bool "image-only runtime rejects image+audio" false
     (Runtime_agent.For_testing.caps_admit_required_modalities
        (caps ~image:true ())
-       [ "image"; "audio" ]);
+       Runtime_agent.[ Modality_image; Modality_audio ]);
   check bool "empty required is always admitted" true
-    (Runtime_agent.For_testing.caps_admit_required_modalities (caps ()) []);
-  (* text is a modality every runtime carries, and it is the one string in
-     [supported_modalities_of_capabilities] that no content block demands. *)
-  check bool "text is admitted by a text-only runtime" true
-    (Runtime_agent.For_testing.caps_admit_required_modalities (caps ()) [ "text" ]);
-  (* An unrecognised modality reports unsupported, not supported. The producers
-     match exhaustively over content_block, so such a string can only arrive
-     through producer/consumer drift; answering "supported" there would hand a
-     block the runtime cannot process to the provider, while answering
-     "unsupported" routes it into the reroute and degrade paths. *)
-  check bool "unrecognised modality is not admitted" false
-    (Runtime_agent.For_testing.caps_admit_required_modalities
-       (caps ~image:true ~audio:true ())
-       [ "hologram" ]);
-  check bool "unrecognised modality is not masked by a supported sibling" false
-    (Runtime_agent.For_testing.caps_admit_required_modalities
-       (caps ~image:true ())
-       [ "image"; "hologram" ])
+    (Runtime_agent.For_testing.caps_admit_required_modalities (caps ()) [])
 
 (* Graceful media degrade. [strip_unsupported_modality_blocks]
    drops the image/audio/document blocks a text-only runtime cannot accept —
@@ -426,13 +413,13 @@ let test_stripped_blocks_pass_the_capability_floor () =
   in
   check (list string) "the scan requires image"
     [ "image" ]
-    (Runtime_agent.For_testing.required_modalities_of_content_blocks blocks);
+    (kinds (Runtime_agent.For_testing.required_modalities_of_content_blocks blocks));
   let kept, _dropped =
     Runtime_agent.strip_unsupported_modality_blocks (caps ()) blocks
   in
   check (list string) "the strip leaves nothing that requires image"
     []
-    (Runtime_agent.For_testing.required_modalities_of_content_blocks kept);
+    (kinds (Runtime_agent.For_testing.required_modalities_of_content_blocks kept));
   match
     Runtime_agent.For_testing.validate_content_blocks_against_capabilities
       ~provider_label:"glm-coding.glm-5-turbo"
@@ -462,7 +449,7 @@ let test_strip_messages_descends_into_tool_result () =
   check int "the tool result is retained" 1 (List.length msg.content);
   check (list string) "its image is gone"
     []
-    (Runtime_agent.For_testing.required_modalities_of_content_blocks msg.content)
+    (kinds (Runtime_agent.For_testing.required_modalities_of_content_blocks msg.content))
 
 let tool_result_fields = function
   | Agent_core.Types.ToolResult { content; content_blocks; _ } ->
@@ -543,7 +530,7 @@ let test_incapable_self_candidate_is_the_floor () =
   check string "assigned runtime is never its own reroute target"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
+       (decide ~assigned:(caps ()) ~required:Runtime_agent.[ Modality_image ]
           ~candidates:[ ("assigned_runtime", caps ()) ]))
 
 let test_degrade_note_some_when_dropped () =
@@ -710,7 +697,7 @@ supports-multimodal-inputs = true
         check bool "video is absent from official client transport" false caps.supports_video_input;
         check bool "documents are absent from official client transport" false caps.supports_document_input;
         check bool "document modality is rejected before dispatch" false
-          (Runtime_agent.caps_admit_required_modalities caps [ "document" ]))
+          (Runtime_agent.caps_admit_required_modalities caps Runtime_agent.[ Modality_document ]))
       [ claude; codex ];
     let native_caps = Runtime_agent.input_capabilities_of_runtime native in
     check bool "native image declaration remains effective" true native_caps.supports_image_input;
@@ -930,19 +917,19 @@ let test_mixed_media_preserves_native_vision_when_other_modality_projected () =
      native vision is preserved rather than stripping all media. *)
   check bool "image+document on image-only runtime preserves native vision" false
     (Runtime_agent.requires_text_media_projection
-       (caps ~image:true ()) ~required:[ "image"; "document" ]);
+       (caps ~image:true ()) ~required:Runtime_agent.[ Modality_image; Modality_document ]);
   check bool "image+audio on image-only runtime preserves native vision" false
     (Runtime_agent.requires_text_media_projection
-       (caps ~image:true ()) ~required:[ "image"; "audio" ]);
+       (caps ~image:true ()) ~required:Runtime_agent.[ Modality_image; Modality_audio ]);
   (* When both modalities are natively supported without multimodal bundle support,
      projection is still required. *)
   check bool "image+document when both native without multimodal still projects" true
     (Runtime_agent.requires_text_media_projection
-       (caps ~image:true ~document:true ()) ~required:[ "image"; "document" ]);
+       (caps ~image:true ~document:true ()) ~required:Runtime_agent.[ Modality_image; Modality_document ]);
   check bool "image+document with multimodal=true needs no projection" false
     (Runtime_agent.requires_text_media_projection
        (caps ~image:true ~document:true ~multimodal:true ())
-       ~required:[ "image"; "document" ])
+       ~required:Runtime_agent.[ Modality_image; Modality_document ])
 ;;
 
 let () =

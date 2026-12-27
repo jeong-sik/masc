@@ -468,7 +468,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
               Alcotest.(check (list string))
                 (store ^ ": the turn degrades for the image")
                 [ "image" ]
-                required;
+                (List.map Runtime_agent.required_modality_to_string required);
               Alcotest.(check (list string))
                 (store ^ ": the serving head runs first, the resting candidate after it")
                 [ "primary.text_model"; "lanevision.vision_model" ]

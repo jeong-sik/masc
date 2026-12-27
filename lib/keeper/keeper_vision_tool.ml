@@ -112,7 +112,7 @@ let vision_runtime_candidates ~now =
   Runtime_agent.vision_reader_candidates ()
   |> List.filter_map (fun (rt : Runtime_instance.t) ->
        let caps = Runtime_agent.input_capabilities_of_runtime rt in
-       if not (Runtime_agent.caps_admit_required_modalities caps [ "image" ])
+       if not (Runtime_agent.caps_admit_required_modalities caps [ Runtime_agent.Modality_image ])
        then None
        else match rt.Runtime_instance.execution with
        | Runtime_execution.Agent_core sealed -> Some (rt.id, rt, Api sealed)

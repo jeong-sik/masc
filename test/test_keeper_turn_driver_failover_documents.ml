@@ -65,7 +65,7 @@ let test_text_only_lane_has_no_image_candidate () =
          Alcotest.(check (list string))
            "degrade floor names the required modality"
            [ "image" ]
-           required
+           (List.map Runtime_agent.required_modality_to_string required)
        | Runtime_agent.No_reroute_needed ->
          Alcotest.fail "text-only lane should not admit an image turn"
        | Runtime_agent.Reroute { target; _ } ->
@@ -664,7 +664,8 @@ let test_h5_document_declaration_controls_every_input_surface () =
             ~checkpoint_messages:(Option.get view.attempt_agent_core_checkpoint).messages
             ~initial_messages:view.attempt_initial_messages
             ~goal_blocks:(Option.get view.attempt_goal_blocks) in
-          Alcotest.(check (list string)) "all unsupported document surfaces became readings" [] required)))
+          Alcotest.(check (list string)) "all unsupported document surfaces became readings" []
+            (List.map Runtime_agent.required_modality_to_string required))))
     [false; true]) [false; true]
 
 let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
@@ -698,7 +699,8 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
         [] (Runtime_agent.For_testing.required_modalities_for_run_with_checkpoint
           ~checkpoint_messages:projected_checkpoint.messages
           ~initial_messages:view.attempt_initial_messages
-          ~goal_blocks:(Option.get view.attempt_goal_blocks));
+          ~goal_blocks:(Option.get view.attempt_goal_blocks)
+          |> List.map Runtime_agent.required_modality_to_string);
       Alcotest.(check int) "nested media share the same memo as goal and checkpoint" 2 !calls;
       (match (List.hd view.attempt_initial_messages).content, original_tool with
        | [Agent_core.Types.ToolResult projected], Agent_core.Types.ToolResult original ->
@@ -807,6 +809,7 @@ let h5_request_transmitted (view : Keeper_request_view.request_view) =
 let h5_required messages =
   Runtime_agent.For_testing.required_modalities_for_run_with_checkpoint
     ~checkpoint_messages:[] ~initial_messages:messages ~goal_blocks:[]
+  |> List.map Runtime_agent.required_modality_to_string
 
 let test_h5_request_selected_and_new_tool_media_preserve_canonical_history () =
   Eio_main.run @@ fun env ->
@@ -1126,7 +1129,9 @@ let test_h5_selected_projection_counts_are_observed_once () =
     (match !observations with
      | [required, projected] ->
        Alcotest.(check (list string)) "selection records required modalities"
-         ["audio"; "document"] (List.sort String.compare required);
+         ["audio"; "document"]
+         (List.sort String.compare
+            (List.map Runtime_agent.required_modality_to_string required));
        Alcotest.(check (list (pair string int)))
          "failed readings still project each selected occurrence"
          ["audio", 2; "document", 1] (List.sort Stdlib.compare projected)
@@ -1242,7 +1247,7 @@ let test_h5_request_reads_non_pdf_documents_on_a_document_runtime () =
       match !observations with
       | [required, counts] ->
         Alcotest.(check (list string)) "the runtime takes the rest, so nothing else is required"
-          [] required;
+          [] (List.map Runtime_agent.required_modality_to_string required);
         Alcotest.(check (list (pair string int))) "one document is read" ["document", 1] counts
       | [] | _ :: _ :: _ -> Alcotest.fail "preparation must be observed once")
 
@@ -1509,7 +1514,8 @@ let test_image_fallback_checkpoint_keeps_canonical_prefix () =
       (Runtime_agent.For_testing.required_modalities_for_run_with_checkpoint
          ~checkpoint_messages:dispatch_checkpoint.messages
          ~initial_messages:text.Media.attempt_initial_messages
-         ~goal_blocks:(Option.value text.Media.attempt_goal_blocks ~default:[]));
+         ~goal_blocks:(Option.value text.Media.attempt_goal_blocks ~default:[])
+       |> List.map Runtime_agent.required_modality_to_string);
     let suffix = [ message [ Agent_core.Types.Text "answer" ] ] in
     let current_input = Agent_core.Types.user_msg_blocks
         (Option.get text.Media.attempt_goal_blocks) in

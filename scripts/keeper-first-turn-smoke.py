@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
+from select import select
 import signal
 import socket
 import shutil
@@ -734,6 +735,32 @@ def prove_remote_workspace(args, fixture, base, output, server, url, credential,
     print(json.dumps(receipt))
 
 
+def open_first_conversation(driver, base, url, keeper, role, question, final):
+    declaration = base / '.masc/config/keepers' / (keeper + '.toml')
+    if declaration.exists():
+        raise SmokeError('expected a fresh declaration')
+    assert driver.stdin is not None and driver.stdout is not None
+    driver.stdin.write(json.dumps({'origin': url, 'workspace': str(base), 'keeper': keeper,
+                                   'role': role, 'question': question, 'final': final}) + '\n')
+    driver.stdin.flush()
+    if not select([driver.stdout], [], [], 125)[0]:
+        raise SmokeError('did not receive the browser save result')
+    line = driver.stdout.readline()
+    if not line:
+        raise SmokeError('the browser stopped before saving')
+    digest = json.loads(line)['digest']
+    if digest != file_sha256(declaration):
+        raise SmokeError('the dashboard receipt is for a different file')
+    settings = tomllib.loads(declaration.read_text())['keeper']
+    role_saved = bool(settings.get('instructions', '').strip())
+    started = (base / '.masc/keepers' / (keeper + '.json')).is_file()
+    print('CHAT_PROOF ' + json.dumps({'fileMatches': True, 'hasRole': role_saved,
+                                      'snapshotAtReturn': started}), flush=True)
+    if role_saved:
+        raise SmokeError('unexpected role in the initial declaration')
+    return digest
+
+
 def run(args):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
@@ -823,6 +850,11 @@ def run(args):
             content = content.replace('http://127.0.0.1:9/v1', model_endpoint)
             content = content.replace('streaming = true', 'streaming = false')
             (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
+            if args.browser_journey:
+                # Preserve any init examples in the trial's private home.
+                for example in (config / 'keepers').glob('*.toml'):
+                    example.rename(home / ('example-' + example.name))
+                env['MASC_CONFIG_BOOTSTRAP'] = 'skip'
             if ssh and args.ssh_disk_free_min_kib is not None:
                 command([binary, 'config', 'set', '--base-path', str(base),
                          f'{SSH_DISK_RESERVE_KEY}={args.ssh_disk_free_min_kib}'], env)
@@ -843,6 +875,7 @@ def run(args):
             command([binary, 'login', '--base-path', str(base), '--port', str(port)], env)
             credential = {'Cookie': '__Host-masc_session='
                           + (base / '.masc/auth/local-operator.session').read_text().strip()}
+            driver = None
             with (output / 'server.log').open('w') as log:
                 server = subprocess.Popen([binary, 'start', '--base-path', str(base), '--host',
                                            '127.0.0.1', '--port', str(port)], env=env, stdout=log, stderr=log, cwd=base)
@@ -868,7 +901,21 @@ def run(args):
                     manifest = {'name': keeper, 'sandbox_profile': profile,
                                 'skills': {'names': []}, 'activation_mode': 'manual',
                                 'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
-                    if ssh:
+                    if args.browser_journey:
+                        manifest['instructions'] = '첫 점검에서 실제 명령의 결과를 보고하세요.\n담당 번호 ' + uuid.uuid4().hex
+                        question = '첫 작업 ' + uuid.uuid4().hex + '을 점검하고 결과를 알려주세요.'
+                        driver = subprocess.Popen(['node', args.browser_journey], env=env,
+                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                        creation = open_first_conversation(driver, base, url, keeper, manifest['instructions'],
+                                                           question, fixture.final)
+                        driver.communicate('send\n', timeout=180)
+                        print('CHAT_PROOF ' + json.dumps({'modelCalls': len(fixture.requests),
+                              'snapshotAfterSend': (base / '.masc/keepers' / (keeper + '.json')).is_file()}), flush=True)
+                        if driver.returncode or fixture.requests:
+                            raise SmokeError('original defect was not reproduced')
+                        print('CHAT_PROOF baseline=failed_delivery_reproduced', flush=True)
+                        return
+                    elif ssh:
                         creation = request(up_url, credential,
                             {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
                             timeout=args.startup_timeout).decode()
@@ -971,6 +1018,9 @@ def run(args):
                     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
                     print(json.dumps(receipt))
                 finally:
+                    if driver is not None and driver.poll() is None:
+                        driver.terminate()
+                        driver.wait(timeout=15)
                     stop_server(server)
                     if runtime is not None:
                         ids = command([runtime, 'ps', '-aq', '--filter',
@@ -990,6 +1040,7 @@ def run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser-journey', type=Path)
     parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
     parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
     parser.add_argument('--binary', required=True)
@@ -1029,6 +1080,9 @@ def main(argv=None):
     except (SmokeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         Path(args.output_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.output_dir) / 'failure.txt').write_text(str(error) + '\n')
+        if args.browser_journey:
+            reason = str(error) if isinstance(error, SmokeError) else type(error).__name__
+            raise SystemExit('CHAT_PROOF failed: ' + reason.split(':')[0][:90])
         raise SystemExit('first Keeper turn: FAIL: ' + str(error))
 
 

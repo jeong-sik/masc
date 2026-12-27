@@ -84,10 +84,9 @@ jobs:
         (github.event.action == 'closed' && github.event.pull_request.merged == true)) &&
        (github.event.action != 'submitted' || github.event.review.state != 'commented') &&
        (github.event.action != 'edited' || github.event.changes.base != null))
-    # macOS, because the Linux queue is the one the pull request checks fill
-    # (see `stop-older-heads` in pr-type-check.yml). On 2026-12-26 this
-    # 5-second job waited 18 minutes there (median, 47 jobs).
-    runs-on: macos-26
+    # Recording the PR number needs only Python and the artifact action.
+    # Leave macOS capacity for older-head cancellation and the merge worker.
+    runs-on: ubuntu-24.04
     steps:
       - name: Record the PR number as data
         env:

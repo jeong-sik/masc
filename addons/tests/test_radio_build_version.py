@@ -122,19 +122,24 @@ class PublishedRecordTests(unittest.TestCase):
                                          cwd=self.repo, env=self.env, text=True)
         return json.loads(record)["source"]
 
-    def raw_ocaml(self) -> str:
+    def build_stamp(self) -> str | None:
         # Dune runs the generator below the repository root.
         build = self.repo / "_build/default/lib/radio_source"
         build.mkdir(parents=True, exist_ok=True)
         script = self.repo / "scripts/lib/radio-source-id.sh"
-        return subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
-
-    def stamp(self) -> str:
-        generated = self.raw_ocaml()
+        generated = subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
+        if generated == "let stamp : string option = None\n":
+            return None
         match = re.fullmatch(r'let stamp : string option = Some "([^"]+)"\n', generated)
         if match is None:
             self.fail(generated)
         return match[1]
+
+    def stamp(self) -> str:
+        stamp = self.build_stamp()
+        if stamp is None:
+            self.fail("A clean checkout must identify its radio source")
+        return stamp
 
     def commit(self, path: str, message: str) -> str:
         file = self.repo / path
@@ -180,7 +185,9 @@ class PublishedRecordTests(unittest.TestCase):
         # leave the radio source ID and timestamp untouched.
         for ignored in (
             "addons/radio/README.md",
+            "addons/radio/안내.md",
             "lib/radio_recording/test/test_radio_recording.ml",
+            "lib/radio_recording/test/자료.ml",
             "lib/radio_recording_wire/test/test_radio_recording_wire.ml",
             "bin/masc_radio_heard.ml",
             "lib/radio_web/radio_web.ml",
@@ -221,6 +228,36 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
                 self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
                 self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+
+    def test_a_committed_build_rule_invalidates_a_compatible_program(self):
+        for rule in ("bin/dune", "scripts/embed-setup.py"):
+            self.commit(rule, f"Add {rule}")
+        program = self.program("clock", clock_model.names_line())
+        self.install("--decide", program)
+        for rule in ("bin/dune", "scripts/embed-setup.py"):
+            with self.subTest(rule=rule):
+                previous = self.declaration.read_bytes(), self.patch.read_bytes()
+                manifest = Path(tomllib.loads(previous[0].decode())["manifest_path"])
+                old = json.loads((manifest.parent / RECORD).read_text())
+                self.env["GIT_COMMITTER_DATE"] = f"@{old['changed_at'] + 1} +0000"
+                change = self.commit(rule, f"Change only {rule}")
+                # The publication lock may recheck a previously chosen commit.
+                # Both its source and its last-change date must stay pinned.
+                pinned = subprocess.check_output(
+                    ["sh", "scripts/lib/radio-source-id.sh", ".", old["commit"]],
+                    cwd=self.repo, env=self.env, text=True,
+                )
+                self.assertEqual(json.loads(pinned), old)
+                current = self.stamp()
+                self.assertEqual(readings(manifest.parent, {MASC_SOURCE: current})["radio_version"], "older")
+                self.assertIn("was built from radio source", self.refusal("--decide", program))
+                self.assertIn("was built from radio source", self.upgrade("--decide", program, refused=True))
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), previous)
+                program = self.program("clock", clock_model.names_line())
+                self.assertIn("Published", self.upgrade("--decide", program))
+                active = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertEqual(json.loads((active / RECORD).read_text())["commit"], change)
+                self.assertEqual(readings(active, {MASC_SOURCE: current})["radio_version"], "same")
 
     def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
         old_decide = self.program("masc-radio-decide-old", clock_model.names_line())
@@ -319,7 +356,8 @@ class PublishedRecordTests(unittest.TestCase):
                 target.write_text((target.read_text() if target.exists() else "") + "\n(* dirty *)\n")
                 if stage:
                     self.git("add", rel)
-                self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
+                    self.git("restore", "--source=HEAD", "--worktree", "--", rel)
+                self.assertIsNone(self.build_stamp())
                 if stage:
                     self.git("reset", "-q", "HEAD", "--", rel)
                 if tracked:
@@ -346,10 +384,11 @@ class PublishedRecordTests(unittest.TestCase):
         # Dirty the decider source to observe the exact None stamp Dune embeds.
         decider_src = self.repo / "bin/masc_radio_decide.ml"
         decider_src.write_text(decider_src.read_text() + "\n(* uncommitted tweak *)\n")
-        self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
-        dirty_decide = self.program("masc-radio-decide-dirty", clock_model.names_line(), source_id="")
+        built = self.build_stamp()
+        dirty_decide = self.program("masc-radio-decide-dirty", clock_model.names_line(), source_id=built or "")
         self.git("checkout", "HEAD", "--", "bin/masc_radio_decide.ml")
         fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
+        previous = self.declaration.read_bytes(), self.patch.read_bytes()
 
         for mode in (["--dry-run"], []):
             refused = self.refusal("--decide", dirty_decide, "--recording", fresh_recording, *mode)
@@ -358,6 +397,7 @@ class PublishedRecordTests(unittest.TestCase):
             "does not report a valid radio source ID",
             self.upgrade("--decide", dirty_decide, "--recording", fresh_recording, refused=True),
         )
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), previous)
         live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
         self.assertEqual(live_package, initial_package)
         self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
@@ -489,7 +529,8 @@ class SourceIdDuneClosureTests(unittest.TestCase):
             for prefix in inputs.module_prefixes
             for ext in ("ml", "mli")
         }
-        expected = {"addons/radio", "addons/protocol.py", *expected_libs, *expected_bins}
+        expected = {"addons/radio", "addons/protocol.py", "scripts/embed-setup.py",
+                    *inputs.files, *expected_libs, *expected_bins}
         self.assertEqual(set(watched), expected)
 
         # radio-source-id.sh excludes lib/*/test/**; verify every watched library
@@ -503,33 +544,20 @@ class SourceIdDuneClosureTests(unittest.TestCase):
         script = ROOT / "scripts/lib/radio-source-id.sh"
         record = json.loads(subprocess.check_output(["sh", str(script), str(ROOT)], text=True))
         self.assertRegex(record["source"], rf"\A(?:{OBJECT_ID.pattern})\Z")
-        stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=ROOT, text=True)
+        # Materialize the committed inputs in a private index and work tree.
+        # The developer may be editing those files. The fixture above exercises
+        # dirty inputs without reimplementing the generator's checks here.
         watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
-        pathspecs = [
-            *watched,
-            "bin/dune",
-            "scripts/embed-setup.py",
-            ":(exclude,glob)addons/radio/*.md",
-            ":(exclude,glob)lib/*/test/**",
-        ]
-        dirty_worktree = subprocess.run(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
-        ).returncode != 0
-        dirty_index = subprocess.run(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
-        ).returncode != 0
-        untracked = subprocess.check_output(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "ls-files", "--others", "--exclude-standard", "--", *pathspecs],
-            text=True,
-        ).strip()
-        if dirty_worktree or dirty_index or untracked:
-            self.assertEqual(stamp, "let stamp : string option = None\n")
-        else:
-            expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
-            self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
+        git_dir = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT, text=True).strip()
+        with tempfile.TemporaryDirectory() as checkout:
+            env = dict(os.environ, GIT_DIR=git_dir, GIT_WORK_TREE=checkout,
+                       GIT_INDEX_FILE=str(Path(checkout) / "index"))
+            subprocess.run(["git", "read-tree", "HEAD"], cwd=checkout, env=env, check=True)
+            paths = subprocess.check_output(["git", "ls-files", "-z", "--", *watched], cwd=checkout, env=env)
+            subprocess.run(["git", "checkout-index", "-z", "--stdin"], cwd=checkout, env=env, input=paths, check=True)
+            stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=checkout, env=env, text=True)
+        expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+        self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
 
 
 if __name__ == "__main__":

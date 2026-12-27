@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
+import { COLOR_THEMES, PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
 
@@ -54,7 +54,7 @@ export async function checkChooser(page, capture) {
   await page.keyboard.press('ArrowUp')
   await checkFocus(dialog, PICTURE_THEMES[0])
   await page.keyboard.press('End')
-  await checkFocus(dialog, 'paper-sepia')
+  await checkFocus(dialog, COLOR_THEMES.at(-1))
   await page.keyboard.press('Home')
   await checkFocus(dialog, 'dark')
   await page.keyboard.press('Escape')

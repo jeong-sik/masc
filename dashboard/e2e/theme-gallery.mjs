@@ -10,10 +10,10 @@ import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
+import { checkChooser, checkNarrowChooser } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
-import { checkChooser, checkNarrowChooser } from './theme-chooser.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -160,6 +160,7 @@ async function scenario(origin, mobile) {
     assert.equal((await inspect(page, mobile)).selected, null)
 
     const backgrounds = new Set([original.background])
+    const entrances = new Set()
     for (const id of PICTURE_THEMES) {
       await filter.fill('dawn')
       await dawn.waitFor()
@@ -176,7 +177,14 @@ async function scenario(origin, mobile) {
       assert(!backgrounds.has(result.background), 'The header palette must change')
       backgrounds.add(result.background)
       if (mobile) assert(result.animations.every(anim => anim === 'none'))
-      else if (id === 'ink') await checkWindowReturn(page)
+      else {
+        const [panorama, vignette] = result.animations
+        assert.notEqual(panorama, 'none')
+        assert.equal(vignette, panorama)
+        assert(!entrances.has(panorama), 'Each illustration has its own entrance')
+        entrances.add(panorama)
+        if (id === 'ink') await checkWindowReturn(page)
+      }
       await capture(page, size + '-' + id)
     }
 

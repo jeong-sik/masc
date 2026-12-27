@@ -34,6 +34,30 @@
     transform-origin: left;
     animation: dl-stroke 420ms var(--ease-out);
   }
+
+  :root[data-dashboard-look="news"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-press 360ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="metro"]:not([data-reduce-motion="on"]) .ap-subtab.is-active::after {
+    animation: dl-route 420ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="stitch"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-trace 480ms steps(8);
+  }
+
+  :root[data-dashboard-look="najeon"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-lustre 640ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="city"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-lights 560ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="samguk"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-trace 380ms steps(5);
+  }
 }
 
 @keyframes dl-facet {
@@ -94,4 +118,45 @@
 @keyframes dl-brush {
   from { clip-path: polygon(-20% 0, 0 0, -10% 100%, -20% 100%); }
   to { clip-path: polygon(-20% 0, 110% 0, 100% 100%, -20% 100%); }
+}
+
+@keyframes dl-press {
+  from { clip-path: inset(0 0 100%); filter: grayscale(1) contrast(0.72); }
+  65% { clip-path: inset(0); filter: grayscale(1) contrast(1.2); }
+  to { clip-path: inset(0); filter: grayscale(0) contrast(1); }
+}
+
+@keyframes dl-route {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+/* Follow the bends in a line, then open the view above and below it. */
+@keyframes dl-line {
+  from { clip-path: polygon(0 70%, 0 70%, 0 22%, 0 22%, 0 23%, 0 23%, 0 71%, 0 71%); }
+  40% { clip-path: polygon(0 67%, 33% 67%, 63% 19%, 100% 19%, 100% 27%, 67% 27%, 37% 75%, 0 75%); }
+  to { clip-path: polygon(0 0, 33% 0, 63% 0, 100% 0, 100% 100%, 67% 100%, 37% 100%, 0 100%); }
+}
+
+@keyframes dl-quilt {
+  from { clip-path: polygon(0 0, 0 0, 0 25%, -15% 50%, 0 75%, -15% 100%, 0 100%); }
+  50% { clip-path: polygon(0 0, 38% 0, 62% 25%, 38% 50%, 62% 75%, 38% 100%, 0 100%); }
+  to { clip-path: polygon(0 0, 100% 0, 115% 25%, 100% 50%, 115% 75%, 100% 100%, 0 100%); }
+}
+
+@keyframes dl-lustre {
+  from { filter: brightness(0.64) saturate(0.7) hue-rotate(-35deg); }
+  52% { filter: brightness(1.26) saturate(1.45) hue-rotate(32deg); }
+  to { filter: brightness(1) saturate(1) hue-rotate(0deg); }
+}
+
+@keyframes dl-lights {
+  from { filter: brightness(0.38) saturate(0.55); }
+  60% { filter: brightness(1.2) saturate(1.24); }
+  to { filter: brightness(1) saturate(1); }
+}
+
+@keyframes dl-scroll {
+  from { clip-path: inset(0 50%); animation-timing-function: steps(12); }
+  to { clip-path: inset(0); }
 }

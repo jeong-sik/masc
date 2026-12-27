@@ -188,6 +188,19 @@ colors:
   assert.deepEqual(['paper', 'ink', 'seal'].map(is), ['#ffffff | dark: #111111', '#222222 | dark: #eeeeee', '#111111 | dark: #111111'])
 })
 
+test('a size that grows ends on the numbers that its author wrote', PATIENT, async () => {
+  // Tools that make such sizes cut their digits, so that no two of them end on quite the same screen.
+  const { is } = await read(`---
+typography:
+  title:
+    fontSize: clamp(2rem, 1.4rem + 2.6vw, 3.75rem)
+  text:
+    fontSize: clamp(1rem, 0.9571rem + 0.1857vw, 1.125rem)
+---
+`)
+  assert.deepEqual(['title.size', 'text.size'].map(is), ['32px..60px', '16px..18px'])
+})
+
 test('YAML that other programs read otherwise is told with its line', PATIENT, async () => {
   const { is, told } = await read(`---
 colors:

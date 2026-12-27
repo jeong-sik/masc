@@ -62,6 +62,7 @@ type EditorLoadState =
 
 type OriginPostState =
   | { readonly kind: 'idle' }
+  | { readonly kind: 'unavailable' }
   | { readonly kind: 'posting' }
   | { readonly kind: 'posted'; readonly caption: string }
   | { readonly kind: 'error'; readonly caption: string; readonly message: string }
@@ -340,7 +341,11 @@ export function HwpEditorModal({
 
   const publishToOrigin = useCallback(
     async (copy: AttachmentRef, caption: string) => {
-      if (!publishEdited || !canPublish.current || !isEditorSessionCurrent()) return
+      if (!isEditorSessionCurrent()) return
+      if (!publishEdited || !canPublish.current) {
+        setOriginPostState(publishEdited ? { kind: 'unavailable' } : { kind: 'idle' })
+        return
+      }
       setOriginPostState({ kind: 'posting' })
       try {
         await publishEdited(copy, caption)
@@ -522,6 +527,11 @@ export function HwpEditorModal({
                   <div className="hem-banner-detail hem-mono">
                     ${savedAttachment.attachment_id} · ${formatAttachmentBytes(savedAttachment.bytes)}
                   </div>
+                  ${originPostState.kind === 'unavailable' && html`
+                    <div className="hem-banner-detail" data-testid="hwp-editor-origin-unavailable">
+                      저장 중 원글에 댓글을 달 수 없게 되어 편집본을 게시하지 않았습니다.
+                    </div>
+                  `}
                   ${originPostState.kind === 'posting' && html`
                     <div className="hem-banner-detail">원본 위치에 편집본 게시 중…</div>
                   `}

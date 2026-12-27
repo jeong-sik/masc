@@ -43,7 +43,9 @@ export function BoardCommentComposer(props: {
         ${text !== '' && html`
           <textarea className="kn-textarea kn-textarea--reply" aria-label="댓글 초안" readOnly value=${text} />
         `}
-        ${files.items.map(file => html`<span key=${file.localId}>${file.filename}</span>`)}
+        ${files.items.map(file => file.status === 'error'
+          ? html`<span key=${file.localId} role="alert">${file.filename} · 업로드 실패</span>`
+          : html`<span key=${file.localId}>${file.filename}</span>`)}
       </div>
     `
   }

@@ -10,6 +10,7 @@ import { AttachmentNodes } from '../../../components/attachments/attachment-node
 import { BoardTypedMediaList } from '../../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { ShortId } from '../../../components/common/short-id'
+import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
@@ -138,8 +139,8 @@ function BoardPost(props: BoardPostProps & {
     `}
     ${post.closed && html`
       <div className="kn-notice kn-notice--info" role="status">
-        ${post.closed.closedBy} 님이 글을 닫았습니다. 새 댓글을 달 수 없습니다.
-        ${post.closed.summary && html`<div>${post.closed.summary}</div>`}
+        <${KeeperBadge} id=${post.closed.closedBy} /> 님이 글을 닫았습니다. 새 댓글을 달 수 없습니다.
+        ${post.closed.summary && html`<${MarkdownContent} class="kn-body-sm" text=${post.closed.summary} />`}
       </div>
     `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />

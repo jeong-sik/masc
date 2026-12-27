@@ -478,6 +478,7 @@ describe('<HwpEditorModal>', () => {
       expect(closeBtn.title).toBe('')
     })
     expect(view.getByTestId('hwp-editor-copy-saved-id-btn')).toBeTruthy()
+    expect(view.getByTestId('hwp-editor-origin-unavailable')).toBeTruthy()
     expect(publishEdited).not.toHaveBeenCalled()
     expect(view.queryByTestId('hwp-editor-retry-post-btn')).toBeNull()
 

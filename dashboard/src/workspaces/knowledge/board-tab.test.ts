@@ -479,10 +479,11 @@ describe('an open post', () => {
 
   it('keeps votes and reactions but offers no replies on a closed post without a successor', async () => {
     const comment = fakeComment('c-1')
-    const closed = { closedBy: 'sangsu', summary: 'We agreed on the date.', successorId: null }
+    const closed = { closedBy: 'sangsu', summary: 'See [minutes](https://example.com/meeting).', successorId: null }
     openBoard([fakePost('p-1', { closed, comments: [comment] })])
     await screen.findByText('Says c-1')
-    expect(post().getByText(closed.summary)).toBeTruthy()
+    const minutes = await post().findByRole<HTMLAnchorElement>('link', { name: 'minutes' })
+    expect(minutes.href).toBe('https://example.com/meeting')
     expect(post().queryByRole('textbox')).toBeNull()
     expect(post().queryByTestId('attachment-file-input')).toBeNull()
     expect(post().queryByRole('button', { name: '답글' })).toBeNull()
@@ -746,6 +747,20 @@ describe('files', () => {
     } }, { status: 201 })
   }
   const uploaded = () => uploadedFile('shot.png', sha256)
+
+  it('distinguishes a failed upload from a saved attachment when a post closes', async () => {
+    const open = fakePost('p-1')
+    openBoard([open])
+    await screen.findByText('Body of p-1')
+    uploads(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
+    attach()
+    await chip('error')
+    open.closed = { closedBy: open.author, summary: null, successorId: null }
+    announce(open.postId)
+    await waitFor(() => expect(post().queryByTestId('attachment-file-input')).toBeNull())
+    expect(post().getByRole('alert').textContent).toContain(image.name)
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+  })
 
   it('leaves a reply readable and aborts its pending upload when the post closes', async () => {
     const open = fakePost('p-1', { comments: [fakeComment('c-1')] })

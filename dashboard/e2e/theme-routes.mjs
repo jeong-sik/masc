@@ -331,6 +331,15 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await summary.press('Enter', wait)
     await reason.waitFor(wait)
     assert(await reason.evaluate(node => node.scrollWidth <= node.clientWidth))
+    assert(await summary.evaluate(node => {
+      const style = getComputedStyle(node)
+      const box = node.getBoundingClientRect()
+      const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+      const text = node.nextElementSibling.getBoundingClientRect()
+      const touch = document.querySelector('.ap-shell[data-mobile="true"]')
+      return (!touch || box.height >= parseFloat(style.getPropertyValue('--mobile-touch-target-min')))
+        && text.top > box.bottom + ring
+    }), 'The disclosure needs room for focus and touch')
     await screenshot('-credits')
     await summary.press('Space', wait)
     await reason.waitFor({ ...wait, state: 'hidden' })

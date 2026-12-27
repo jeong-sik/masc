@@ -27,7 +27,7 @@ export function BoardAuthorKarma({ total }: { readonly total: AuthorKarma }) {
   if (total.kind === 'pending') return null
   if (total.kind === 'unavailable') {
     return html`
-      <details className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+      <details className="kn-karma-note">
         <summary className="cursor-pointer underline decoration-dotted underline-offset-2">추천 합계 확인 불가</summary>
         <p>${total.reason}</p>
       </details>

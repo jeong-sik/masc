@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: ghost }
+          - { os: macos-26, what: ghost }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

@@ -90,10 +90,7 @@ type t =
   ; findings : Wiki_lint.finding list
   }
 
-type error =
-  | Invalid_page of string  (** [page] is not a page name; the text says why. *)
-  | Unavailable of string  (** The log or the page directory does not read. *)
-
-val read : ?page:string -> base_path:string -> unit -> (t, error) result
-(** Lints the whole wiki, or only the findings and duplicate candidates that
-    name [page]. The log is read before the pages, as {!Tool_wiki} does. *)
+val read : base_path:string -> (t, string) result
+(** Lints the whole wiki. The log is read before the pages, as {!Tool_wiki}
+    does. [Error] is the store's own message when the log or the page directory
+    does not read. *)

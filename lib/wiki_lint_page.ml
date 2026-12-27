@@ -363,32 +363,9 @@ type t =
   ; findings : Wiki_lint.finding list
   }
 
-type error =
-  | Invalid_page of string
-  | Unavailable of string
-
-let read ?page ~base_path () =
-  let page_valid =
-    match page with
-    | None -> Ok None
-    | Some raw ->
-      Wiki_page_name.validate_page_name raw
-      |> Result.map Option.some
-      |> Result.map_error (fun err ->
-           Invalid_page (Wiki_page_name.page_name_error_to_string raw err))
-  in
-  match page_valid with
-  | Error _ as e -> e
-  | Ok page_filter ->
-    (match analyse ~base_path with
-     | Error msg -> Error (Unavailable msg)
-     | Ok ({ loaded = pages; log; all_findings; graph = _ } as analysis) ->
-       let findings =
-         match page_filter with
-         | None -> all_findings
-         | Some slug ->
-           List.filter (fun f -> String.equal (Wiki_lint.subject f) slug) all_findings
-       in
+let read ~base_path =
+  Result.map
+    (fun ({ loaded = pages; log; all_findings = findings; graph = _ } as analysis) ->
        let readable_count =
          List.fold_left
            (fun acc -> function
@@ -397,22 +374,14 @@ let read ?page ~base_path () =
            0
            pages
        in
-       let duplicates =
-         duplicate_titles_for_analysis ~base_path analysis
-         |> List.filter (fun d ->
-              match page_filter with
-              | None -> true
-              | Some slug ->
-                String.equal d.page_a slug || String.equal d.page_b slug)
-       in
-       Ok
-         { pages_total = List.length pages
-         ; pages_unreadable = List.length pages - readable_count
-         ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
-         ; log_unknown_action = log.unknown_action
-         ; log_unreadable_line = log.unreadable_line
-         ; counts = Wiki_lint.counts findings
-         ; duplicate_title_candidates = duplicates
-         ; findings
-         })
+       { pages_total = List.length pages
+       ; pages_unreadable = List.length pages - readable_count
+       ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
+       ; log_unknown_action = log.unknown_action
+       ; log_unreadable_line = log.unreadable_line
+       ; counts = Wiki_lint.counts findings
+       ; duplicate_title_candidates = duplicate_titles_for_analysis ~base_path analysis
+       ; findings
+       })
+    (analyse ~base_path)
 ;;

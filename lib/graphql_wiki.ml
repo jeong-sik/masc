@@ -1248,12 +1248,10 @@ let make_bundle (type ctx)
                 (* Reads every page file and the log. *)
                 (match
                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                     (fun () -> Wiki_lint_page.read ~base_path ())
+                     (fun () -> Wiki_lint_page.read ~base_path)
                  with
                  | Ok lint -> Ok lint
-                 | Error (Wiki_lint_page.Invalid_page msg) ->
-                     Error (Gql_field_error.Failed msg)
-                 | Error (Wiki_lint_page.Unavailable msg) ->
+                 | Error msg ->
                      Error
                        (Gql_field_error.Failed ("wiki lint unavailable: " ^ msg))))
       ; Schema.io_field "wikiPage"

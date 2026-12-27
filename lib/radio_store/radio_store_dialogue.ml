@@ -5,9 +5,12 @@ module Column = Radio_store_column
 module Cut = Radio_store_shift_cut
 module Database = Radio_store_database
 module Db = Addon_database
+module Handover = Radio_store_handover
 module Instant = Radio_store_instant
 module Laws = Radio_panel_laws
+module Piece = Radio_store_piece
 module Presenters = Radio_store_presenters
+module Schedule = Radio_station.Schedule
 module Recap = Radio_store_recap
 module Talk = Radio_store_talk
 
@@ -146,3 +149,88 @@ let for_presenter db (ctx : Clock.context) ~current ~actor ~matches (pair : Reca
           | Some ended when pair.answer.pc_status = Finished -> after_reply db ctx ~programme pair ended
           | Some _ | None -> Ok [] in
         ("previous_exchange", earlier) :: heard
+
+type page = {
+  handover : Yojson.Safe.t;
+  fields : Radio_store_fields.fields;
+}
+
+let inherited db (ctx : Clock.context) =
+  let place = ctx.place and zone = ctx.station.zone in
+  let cut = place.on_air.starts and channel = place.channel in
+  let* previous = Handover.read db zone channel cut in
+  match previous with
+  | None -> Ok (`Null, None)
+  | Some handover ->
+    let prior = Schedule.at zone channel (cut - 1) in
+    let programme =
+      if List.is_empty channel.air.ch_shows && Option.equal String.equal handover.host place.presenter
+      then ctx.programme else None in
+    let+ report = Recap.read db ~channel:channel.id ~first:prior.starts ~past:prior.ends
+        ~programme ~scope:Handover in
+    `Assoc (("panel_recap", Recap.json report) :: handover.details), Recap.latest report
+
+(* A continuous programme can span several hours. Recover just the
+   recorded answer that still holds the microphone for this presenter. *)
+let pickup db (ctx : Clock.context) ~actor ~matches =
+  let place = ctx.place in
+  let channel = place.channel.id in
+  match ctx.programme, actor with
+  | Some programme, Some host when List.is_empty place.channel.air.ch_shows &&
+                                  Option.equal String.equal actor place.presenter ->
+    let* held = Talk.floor db ~channel ~programme in
+    (match Option.bind held (fun item -> item.reply) with
+     | Some { started_at = Some start; piece; _ } ->
+       let slot = Schedule.at ctx.station.zone place.channel (Instant.second start) in
+       let* prior = Recap.read db ~channel ~first:slot.starts ~past:slot.ends ~programme:ctx.programme
+           ~scope:(Live ctx.at) in
+       (match Recap.latest prior with
+        | Some pair when String.equal host pair.item.ask.ak_host &&
+                         String.equal pair.answer.pc_id piece.pc_id ->
+          let* turn = Talk.continuing db ~channel ~thread:pair.item.ask.ak_thread ~now:ctx.at ~matches in
+          (match turn with
+           | Some latest when String.equal latest.ask.ak_id pair.item.ask.ak_id -> Ok (Some pair)
+           | Some _ | None -> Ok None)
+        | Some _ | None -> Ok None)
+     | Some _ | None -> Ok None)
+  | (Some _ | None), _ -> Ok None
+
+let exchange db (ctx : Clock.context) ~actor ~matches recap prior =
+  match Recap.latest recap, prior with
+  | Some pair, _ -> Ok (Some pair)
+  | None, Some (pair : Recap.pair) ->
+    let thread = pair.item.ask.ak_thread and channel = ctx.place.channel.id in
+    let* current = Talk.continuing db ~channel ~thread ~now:ctx.at ~matches in
+    (match current with None -> pickup db ctx ~actor ~matches | Some _ -> Ok (Some pair))
+  | None, None -> pickup db ctx ~actor ~matches
+
+let opening db ~channel ~thread =
+  let+ first = Talk.opening db ~channel ~thread ~told:[] in
+  match first with
+  | None -> `Null
+  | Some pair ->
+    match Laws.quoted [] (Ask.exchange pair) with
+    | None -> `Null
+    | Some (q, r) ->
+      `Assoc [ "thread_id", text thread; "host", text pair.ask.ak_host; "guest", text pair.ask.ak_guest;
+               "question", optional text q.pc_words; "answer", optional text r.pc_words ]
+
+let read db (ctx : Clock.context) ~current ~actor ~matches ~show ~discussion =
+  let place = ctx.place and now = ctx.at in
+  let channel = place.channel.id in
+  let* handover, prior = inherited db ctx in
+  let* recap = Recap.read db ~channel ~first:place.on_air.starts ~past:place.on_air.ends
+      ~programme:ctx.programme ~scope:(Live now) in
+  let* last = exchange db ctx ~actor ~matches recap prior in
+  let+ lines, first, details = match last with
+    | None -> Ok ([], `Null, [])
+    | Some pair ->
+      let thread = pair.item.ask.ak_thread in
+      let* entries = Piece.heard_in db ~channel ~thread ~words_only:false ~most:10 in
+      let* lines = Masc_result_list.map show entries in
+      let* first = if List.is_empty entries then Ok `Null else opening db ~channel ~thread in
+      let+ details = if discussion then for_presenter db ctx ~current ~actor ~matches pair else Ok [] in
+      lines, first, details in
+  let fields =
+    [ "panel_recap", Recap.json recap; "panel_thread", `List lines; "panel_opening", first ] @ details in
+  { handover; fields }

@@ -9,7 +9,7 @@ import { inJack, outJack } from '../../lib/patchbay-address'
 import { createEmptyPatch, renderPatchToml, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { goalPlan, reviewedConnections, type Proposal } from './patchbay-plan'
 import { PatchPlanAction, type PlanActionProps } from './patchbay-plan-sheet'
-import { readPlanAnswer, readPlanRuntimes, type PatchPlanner, type PlanAnswer } from '../../api/patchbay-plan-wire'
+import { readPlanAnswer, readPlanRuntimes, readReviewedSelection, type PatchPlanner, type PlanAnswer, type ReviewedSelection } from '../../api/patchbay-plan-wire'
 import { PatchbayRack } from './patchbay-rack'
 import { clonePatch } from './patchbay-rack-helpers'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -20,7 +20,10 @@ const cable: PatchbayCable = {
   wake: 'NOW', gate: null, excludeActor: false, whenFilter: 'any',
 }
 const candidate = { ...saved, cables: [cable] }
+const requestLine = { id: '1.1', text: '제출할 때 리뷰 담당자에게 전달' }
 const proposal: Proposal = {
+  evidence: { lines: [requestLine], links: [{ id: cable.id, sources: [requestLine.id] }] },
+  examples: [{ from: cable.fromJack, context: 'task' }],
   kind: 'proposed', explanation: '제출 시 리뷰 담당자에게 전달합니다.', added: [cable.id], removed: [],
   toml: renderPatchToml(candidate), sincePrevious: null, activationBlocked: null, note: '반려하면 누구에게 전할까요?',
 }
@@ -37,8 +40,11 @@ function inputs(ask: PatchPlanner['ask'] = async (_, request) => request.followU
   ? ok({ kind: 'reply', message: '어느 팀에 알릴까요?' }) : ok(proposal)): PlanActionProps {
   return {
     account: signed.accountId, epoch: currentSessionEpoch(), draft: editor, stored: saved, isNew: false,
-    taken: ['work'], groups: new Map(), goals: [], disabled: false, onOpen: vi.fn(), apply: vi.fn(),
-    planner: { choices: async () => ok([runtime]), ask: vi.fn(ask) },
+    taken: ['work'], groups: new Map(), goals: [], keepers: ['review'], disabled: false, onOpen: vi.fn(), apply: vi.fn(),
+    planner: {
+      choices: async () => ok([runtime]), ask: vi.fn(ask),
+      review: vi.fn(async () => ok({ ...proposal, sample: null })),
+    },
     view: vi.fn(async () => ok({ kind: 'viewed' as const, patch: candidate })),
   }
 }
@@ -46,11 +52,11 @@ async function requestRevision(view: ReturnType<typeof render>, value: string) {
   fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value } })
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
 }
-async function begin(view: ReturnType<typeof render>) {
+async function begin(view: ReturnType<typeof render>, plan = requestLine.text) {
   fireEvent.click(view.getByTestId('pb-plan-open'))
   const selector = await view.findByLabelText('내 런타임')
   const submit = view.getByRole('button', { name: '연결 제안받기' })
-  fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '제출할 때 리뷰 담당자에게 전달' } })
+  fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: plan } })
   expect(submit.hasAttribute('disabled')).toBe(true)
   fireEvent.change(selector, { target: { value: runtime.id } })
   await act(async () => { fireEvent.click(submit) })
@@ -90,6 +96,153 @@ describe('planning a patch', () => {
     expect(savePatch).not.toHaveBeenCalled()
     fireEvent.click(view.getByTestId('patchbay-save-btn'))
     await waitFor(() => expect(savePatch).toHaveBeenCalledWith('work', proposal.toml, false, 'first'))
+  })
+
+  it('keeps just the second addition, rehearses it, and saves only that checked selection', async () => {
+    const done = { ...cable, id: 'done', fromJack: outJack('domain:tasks', 'task_done') }
+    const pair = { ...saved, cables: [cable, done] }
+    const selected = { ...saved, cables: [done] }
+    const single = renderPatchToml(selected)
+    const line = { id: '1.2', text: '완료도 알려 주세요.' }
+    const { planner } = inputs(async () => ok({
+      ...proposal, added: [cable.id, done.id], toml: renderPatchToml(pair),
+      examples: [...proposal.examples, { from: done.fromJack, context: 'task' as const }],
+      evidence: { lines: [requestLine, line], links: [...proposal.evidence.links, { id: done.id, sources: [line.id] }] },
+    }))
+    const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
+      toml: single, added: [done.id], removed: [], activationBlocked: null,
+      sample: request.sample && { ...request.sample, effects: [{ kind: 'wake' as const, cables: [done.id] }] },
+    }))
+    const savePatch = vi.fn(async () => ok({ kind: 'saved' as const, patch: { ...selected, revision: 'second' } }))
+    const transport: PatchbayTransport = {
+      ...defaultPatchbayTransport, savePatch, planner: { ...planner, review }, loadSnapshot: async () => ok(snapshot),
+      viewDraft: async (_, toml) => ok({ kind: 'viewed', patch: toml === single ? selected : pair }),
+    }
+    const view = render(h(PatchbayRack, { isAdmin: false, canWrite: true, transport, initialSnapshot: snapshot }))
+    await begin(view, [requestLine.text, line.text].join('\n'))
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    const sheet = within(view.getByRole('dialog'))
+    fireEvent.click(sheet.getByRole('button', { name: '전체 해제' }))
+    expect(sheet.getByRole('button', { name: '선택 검사' })).toHaveProperty('disabled', true)
+    fireEvent.click(sheet.getByRole('checkbox', { name: /작업 완료/ }))
+    fireEvent.change(sheet.getByLabelText('시험할 사건'), { target: { value: done.fromJack } })
+    expect(sheet.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: '사건 시험' })) })
+    expect(review).toHaveBeenCalledExactlyOnceWith(signed.accountId, {
+      patchId: 'work', draftToml: renderPatchToml(saved), selectionToml: single,
+      runtimeId: runtime.id, expectedRevision: saved.revision,
+      sample: { from: done.fromJack, actor: null, goalId: null },
+    }, expect.anything())
+    const result = within(sheet.getByRole('region', { name: '가상 사건 결과' }))
+    expect(result.getByText(/작업 완료.*review/)).toBeTruthy()
+    expect(result.queryByText(/작업 제출/)).toBeNull()
+    expect(view.queryByTestId('patchbay-unsaved-tag')).toBeNull()
+    expect(planner.ask).toHaveBeenCalledTimes(1)
+    fireEvent.click(sheet.getByRole('button', { name: '초안에 반영' }))
+    expect(view.getByTestId('patchbay-unsaved-tag')).toBeTruthy()
+    expect(savePatch).not.toHaveBeenCalled()
+    fireEvent.click(view.getByTestId('patchbay-save-btn'))
+    await waitFor(() => expect(savePatch).toHaveBeenCalledExactlyOnceWith('work', single, false, saved.revision))
+  })
+
+  it('keeps an original route when its removal is unchecked and discards a cancelled review', async () => {
+    const old = { ...cable, id: 'old', fromJack: outJack('domain:tasks', 'task_created') }
+    const original = { ...saved, cables: [old] }
+    const keep = { ...original, cables: [old, cable] }
+    const props = inputs(async () => ok({
+      ...proposal, removed: [old.id],
+      evidence: { lines: [requestLine], links: [...proposal.evidence.links, { id: old.id, sources: [requestLine.id] }] },
+    }))
+    const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
+      toml: request.selectionToml, added: [cable.id], removed: [], sample: null, activationBlocked: null,
+    }))
+    const view = render(h(PatchPlanAction, {
+      ...props, draft: { ...original, editBase: { current: original } }, stored: original,
+      planner: { ...props.planner, review },
+      view: async (_: string, toml: string) => ok({ kind: 'viewed' as const, patch: toml === proposal.toml ? candidate : keep }),
+    }))
+    await begin(view)
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    fireEvent.click(view.getByRole('checkbox', { name: /제거/ }))
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '선택 검사' })) })
+    expect(review.mock.calls[0]?.[1].selectionToml).toBe(renderPatchToml(keep))
+    fireEvent.click(view.getByRole('button', { name: '다시 선택' }))
+    expect(view.getByRole('checkbox', { name: /제거/ })).toHaveProperty('checked', false)
+    fireEvent.click(view.getByRole('button', { name: '선택 취소' }))
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '초안에 반영' }))
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: [cable] }))
+  })
+
+  it('reuses an uncited line as editable input and never sends it automatically', async () => {
+    const omitted = { id: '1.2', text: '누가 반려를 확인하나요?' }
+    const props = inputs(async () => ok({
+      ...proposal, evidence: { ...proposal.evidence, lines: [requestLine, omitted] },
+    }))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view, [requestLine.text, omitted.text].join('\n'))
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    fireEvent.click(view.getByText(/선택한 변경에 인용되지/))
+    fireEvent.click(view.getByRole('button', { name: '수정 요청에 담기' }))
+    expect(view.getByLabelText('답변 또는 수정 요청')).toHaveProperty('value', omitted.text)
+    expect(view.getByRole('button', { name: '초안에 반영' })).toHaveProperty('disabled', true)
+    expect(props.planner.ask).toHaveBeenCalledTimes(1)
+    expect(props.planner.review).not.toHaveBeenCalled()
+  })
+
+  it.each(['changed route', 'unknown cable', 'wrong event', 'missing trial'] as const)(
+    'refuses a review for a different selection or event (%s)', async fault => {
+      const props = inputs()
+      const other = { ...candidate, cables: [{ ...cable, excludeActor: true }] }
+      const verify: PatchPlanner['review'] = async () => ok({
+        ...proposal, toml: fault === 'changed route' ? renderPatchToml(other) : proposal.toml,
+        sample: fault === 'missing trial' ? null : {
+          from: fault === 'wrong event' ? outJack('domain:tasks', 'task_done') : cable.fromJack,
+          actor: null, goalId: null, effects: [{ kind: 'wake', cables: [fault === 'unknown cable' ? 'bad' : cable.id] }],
+        },
+      })
+      const view = render(h(PatchPlanAction, {
+        ...props, planner: { ...props.planner, review: verify },
+        view: async (_: string, toml: string) => ok({ kind: 'viewed' as const, patch: toml === proposal.toml ? candidate : other }),
+      }))
+      await begin(view)
+      fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+      fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '사건 시험' })) })
+      expect(view.getByRole('alert')).toBeTruthy()
+      expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+      expect(view.getByRole('checkbox')).toHaveProperty('checked', true)
+      expect(props.apply).not.toHaveBeenCalled()
+    })
+
+  it('aborts a pending selection when the stored revision changes', async () => {
+    const props = inputs()
+    let finish!: (answer: ReviewedSelection) => void
+    const pending = new Promise<ReviewedSelection>(resolve => { finish = resolve })
+    const review = vi.fn<PatchPlanner['review']>(async () => ok(await pending))
+    const scene = { ...props, planner: { ...props.planner, review } }
+    const view = render(h(PatchPlanAction, scene))
+    await begin(view)
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    fireEvent.click(view.getByRole('button', { name: '선택 검사' }))
+    view.rerender(h(PatchPlanAction, { ...scene, stored: { ...saved, revision: 'new' } }))
+    expect(review.mock.calls[0]?.[2].aborted).toBe(true)
+    await act(async () => { finish({ ...proposal, sample: null }); await pending })
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    expect(props.view).toHaveBeenCalledTimes(1)
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('rejects ungrounded lines, unrelated carryover and unknown routing results', () => {
+    for (const link of [{ id: cable.id, sources: ['not-in-plan'] }, { id: cable.id, previousId: cable.id }]) {
+      expect(reviewedConnections(saved, candidate, {
+        ...proposal, evidence: { lines: [requestLine], links: [link] },
+      }).ok).toBe(false)
+    }
+    expect(() => readReviewedSelection({
+      kind: 'checked', toml: proposal.toml, added: [cable.id], removed: [], activation_blocked: null,
+      sample: { from: cable.fromJack, actor: null, goal_id: null, effects: [{ kind: 'unknown', cables: [cable.id] }] },
+    })).toThrow()
   })
 
   it('starts an unsaved, switched-off document on an empty rack', async () => {
@@ -341,6 +494,10 @@ describe('planning a patch', () => {
     const nextCable = { ...cable, id: 'done', fromJack: outJack('domain:tasks', 'task_done') }
     const both = { ...candidate, cables: [cable, nextCable] }
     const updated = { ...proposal, added: [cable.id, nextCable.id], note: null, toml: renderPatchToml(both),
+      evidence: {
+        lines: [requestLine, { id: '2.1', text: '완료할 때도 알려줘' }, { id: '3.1', text: '같은 사람에게' }],
+        links: [{ id: cable.id, previousId: cable.id }, { id: nextCable.id, sources: ['2.1', '3.1'] }],
+      },
       sincePrevious: { added: [nextCable.id], removed: [] } }
     const question = '완료되면 어느 분에게 알릴까요?'
     const props = inputs(async (_, request) => {
@@ -409,6 +566,8 @@ describe('planning a patch', () => {
     const toml = renderPatchToml(revised)
     const response = readPlanAnswer({
       kind: 'proposed', toml, added: [replacement.id], removed: [],
+      examples: [{ from: replacement.fromJack, context: 'task' }],
+      evidence: { lines: [requestLine, { id: '2.1', text: '완료만' }], links: [{ id: replacement.id, sources: ['2.1'] }] },
       since_previous: { added: [replacement.id], removed: [cable.id] },
       explanation: '완료 때만 전달합니다.', note: null, activation_blocked: null,
     })

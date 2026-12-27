@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<81d4d15f1bc56c1aaa3efa5c3d7d7c4f>>
- * @relayHash 5ea87ac18efae0a0108f8f0273c913dc
+ * @generated SignedSource<<9ee631729c37c3c837fcd1d9612d8ece>>
+ * @relayHash 68ff1d75de6978692ef97af4f6b2ba22
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 63f230c27c915064f9d18e6e3ee1cd61dbf644069d74bee4a236e103434638e8
+// @relayRequestID b97bcf9f26b2237c9b57189be770db367eb59fb87ac124b5b458cf60e2c3f1b0
 
 import { ConcreteRequest } from 'relay-runtime';
 export type HarnessVerdictDecision = "APPROVE" | "REJECT" | "%future added value";
@@ -18,6 +18,7 @@ export type HarnessCorrectionsQuery$data = {
     readonly recent: ReadonlyArray<{
       readonly latestReadableLabel: {
         readonly decision: HarnessVerdictDecision;
+        readonly sharesSubmittedNote: boolean;
         readonly timestamp: number;
       } | null | undefined;
       readonly verdict: {
@@ -142,7 +143,14 @@ v2 = [
             "plural": false,
             "selections": [
               (v1/*:: as any*/),
-              (v0/*:: as any*/)
+              (v0/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "sharesSubmittedNote",
+                "storageKey": null
+              }
             ],
             "storageKey": null
           }
@@ -171,16 +179,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "5ea87ac18efae0a0108f8f0273c913dc",
-    "id": "63f230c27c915064f9d18e6e3ee1cd61dbf644069d74bee4a236e103434638e8",
+    "cacheID": "68ff1d75de6978692ef97af4f6b2ba22",
+    "id": "b97bcf9f26b2237c9b57189be770db367eb59fb87ac124b5b458cf60e2c3f1b0",
     "metadata": {},
     "name": "HarnessCorrectionsQuery",
     "operationKind": "query",
-    "text": "query HarnessCorrectionsQuery {\n  harnessCorrections {\n    unreadableRecordCount\n    recent {\n      verdict {\n        taskId\n        taskTitle\n        agentName\n        timestamp\n        evaluatorRuntime\n        decision\n        reason\n        notesHash\n      }\n      latestReadableLabel {\n        decision\n        timestamp\n      }\n    }\n  }\n}\n"
+    "text": "query HarnessCorrectionsQuery {\n  harnessCorrections {\n    unreadableRecordCount\n    recent {\n      verdict {\n        taskId\n        taskTitle\n        agentName\n        timestamp\n        evaluatorRuntime\n        decision\n        reason\n        notesHash\n      }\n      latestReadableLabel {\n        decision\n        timestamp\n        sharesSubmittedNote\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "20eee0420186544cb186320f6133c3ca";
+(node as any).hash = "df197d9044ba7a09a88e5141f3dd043f";
 
 export default node;

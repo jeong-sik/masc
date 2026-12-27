@@ -6,7 +6,7 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { boardSearch, missingPortraits, searchTerm } from './theme-fixtures.mjs'
+import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
@@ -278,13 +278,55 @@ async function checkHarness(page, main, screenshot) {
   const submit = dialog.getByRole('button', { name: '판정 기록' })
   await dialog.getByRole('radio', { name: '승인' }).check(wait)
   assert(await submit.isDisabled(wait))
-  await dialog.getByRole('textbox', { name: /판정 이유/ }).fill('일지 뒷장에 같은 날짜의 자료가 있습니다.', wait)
+  const reason = '일지 뒷장에 같은 날짜의 자료가 있습니다.'
+  await dialog.getByRole('textbox', { name: /판정 이유/ }).fill(reason, wait)
   assert(await submit.isEnabled(wait))
   await dialog.locator('details').evaluate(node => { node.open = true })
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
   await dialog.locator('details').evaluate(node => { node.open = false })
   await dialog.evaluate(node => { node.scrollTop = 0 })
   await screenshot('-harness')
+  await dialog.getByRole('button', { name: '제출문 확인' }).press('Enter', wait)
+  const share = dialog.getByRole('checkbox', { name: '이 글을 다음 심사 예시에 함께 보내기' })
+  await share.waitFor(wait)
+  assert.equal(await share.isChecked(), false)
+  assert.equal(await dialog.locator('blockquote').textContent(), reviewedSubmission.note)
+  await page.keyboard.press('Tab')
+  assert(await share.evaluate(node => node === document.activeElement), 'Tab should reach the sharing checkbox from the preview')
+  await page.keyboard.press('Space')
+  assert(await share.isChecked())
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
+  // The two-line fixture and the full action fit without scrolling. A
+  // locator click would silently scroll a clipped button into view.
+  assert(await submit.evaluate(button => {
+    const panel = button.closest('[role="dialog"]')
+    const quote = panel?.querySelector('blockquote')
+    if (!panel || !quote) return false
+    const bounds = panel.getBoundingClientRect()
+    return quote.getBoundingClientRect().top >= Math.max(0, bounds.top)
+      && button.getBoundingClientRect().bottom <= Math.min(window.innerHeight, bounds.bottom)
+  }), 'The short submission and save action should be visible together')
+  await screenshot('-harness-share')
+  const writes = []
+  const path = '**/api/v1/dashboard/harness-label'
+  const record = route => {
+    writes.push({ method: route.request().method(), body: route.request().postDataJSON() })
+    return route.fulfill({ json: { ok: true } })
+  }
+  // The fixture keeps the prior decision on readback, as if a different
+  // administrator had since written it. Capture the requested write here.
+  await page.route(path, record)
+  try {
+    await submit.click(wait)
+    await dialog.getByText(/최근에 읽은 판정은 다릅니다/).waitFor(wait)
+    assert.deepEqual(writes, [{
+      method: 'POST',
+      body: { notes_hash: reviewedSubmission.hash, verdict: 'approve', reason, shared_note: reviewedSubmission.note },
+    }])
+    assert.equal(await share.count(), 0)
+  } finally {
+    await page.unroute(path, record)
+  }
   await page.keyboard.press('Escape')
   await dialog.waitFor({ ...wait, state: 'hidden' })
 }

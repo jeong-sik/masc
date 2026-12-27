@@ -6,6 +6,21 @@ type answer = (Radio_search_answers.t list, string) result
 (** [Error] when the service did not answer, which is not the same as having no
     such song. *)
 
+(** What several places know together. *)
+type findings = {
+  songs : Radio_search_answers.t list;
+  silent : string option;
+      (** Why one of them did not answer. It may have the song that was meant, even
+          if another one had songs. *)
+}
+
+val of_one : answer -> findings
+(** Of a service that is asked in one place only. *)
+
+val certain : findings -> answer
+(** For the song of an id or a code: once one place has it, it does not matter who
+    was silent. *)
+
 (** What one service sells in one country. *)
 type shop = {
   named : string -> answer;  (** A search for a few words. *)
@@ -24,11 +39,10 @@ val only : Radio_station.Track.t -> answer -> answer
 (** Only that song of the answer. A service may also give one that it takes for
     the same. *)
 
-val first : ('place -> answer) -> 'place list -> answer
-(** The answer of the first place that has a song. When none has one, [Ok []] if
-    any of them answered, and otherwise [Error]. *)
+val first : ('place -> answer) -> 'place list -> findings
+(** The songs of the first place that has any. The places after it are not asked. *)
 
-val anywhere : (string -> shop) -> country:string -> (shop -> answer) -> answer
+val anywhere : (string -> shop) -> country:string -> (shop -> answer) -> findings
 (** {!first} in this country, in Korea and in America. *)
 
 (** {1 For one listener} *)

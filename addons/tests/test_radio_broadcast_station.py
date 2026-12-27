@@ -881,7 +881,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_search_keeps_artist_boundaries_in_provider_cache(self):
         search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True)
 
-        def provider(query, limit, country):
+        def provider(query, _limit, _country, _unanswered):
             artist, title = query.split(" - ")
             sid = "123456781" if artist == "North" else "123456782"
             return [{"id": f"apple:{sid}", "artist": artist, "title": title, "seconds": 190}]

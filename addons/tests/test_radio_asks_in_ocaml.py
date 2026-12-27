@@ -126,7 +126,7 @@ class Services:
                                     (500, "sorry"), (206, self.whole(url))))
         if kind < 0.20:
             # Only the OCaml station asks yt-dlp of a video that YouTube describes without a title.
-            return 200, self.rng.choice(("<html>", "") if "youtube" in url else ("<html>", "", "[]", "null"))
+            return 200, self.rng.choice(("<html>", "") if "youtube" in url else ("<html>", "", "[]", "null", "{}"))
         return 200, self.whole(url)
 
     def whole(self, url: str) -> str:
@@ -227,7 +227,7 @@ async def for_catalog(station: Station, service: str, kind: str, country: str, w
     """The songs of a service. None if it did not answer."""
     match service, kind:
         case "apple_music", "named":
-            return station._search_apple_catalog_sync(what, 5, country, exact_storefront=True)
+            return station._search_apple_catalog_sync(what, 5, country)
         case "apple_music", _:
             return station._lookup_apple_by_isrc_checked_sync(what, country, exact_storefront=True)
         case "spotify", "named":
@@ -305,16 +305,16 @@ async def afternoon(folder: Path, services: Services, songs: list[records.Reques
 
 
 def said_by_ocaml(folder: Path, songs: list[records.Request], steps: list[Step],
-                  replies: list[list[Reply]]) -> list[tuple[object, list[object]]]:
-    """What the OCaml station finds, or why it does not know, and what it asks."""
+                  replies: list[list[Reply]]) -> list[tuple[list[str], str | None, list[object]]]:
+    """What the OCaml station finds, why a service did not answer, and what it asks."""
     written = [[step.at, str(step.apple), str(step.spotify), step.question,
                 [None if reply is None else list(reply) for reply in heard], step.videos]
                for step, heard in zip(steps, replies, strict=True)]
     *_, said = records.ask(folder / "ocaml", [*songs, ["ask services", written]])
     answers = said["ok"]
     assert isinstance(answers, list)
-    return [(found, [request if request[0] == "yt-dlp" else asked(*request) for request in requests])
-            for found, requests in answers]
+    return [(found, silent, [request if request[0] == "yt-dlp" else asked(*request) for request in requests])
+            for found, silent, requests in answers]
 
 
 def comparable(step: Step, found: list[str]) -> list[str]:
@@ -352,6 +352,8 @@ class Moment:
     question: list[object]
     replies: tuple[Reply, ...]
     login: int = 0
+    # Whether there are songs, and whether everybody who was asked answered, where that is what matters.
+    known: tuple[bool, bool] | None = None
 
 
 def token(seconds: object, name: str = "token") -> Reply:
@@ -370,7 +372,9 @@ HERE: list[object] = ["on apple", "KR", [], links.VIDEO]
 NOTHING, REFUSED = (200, "{}"), (401, "{}")
 # Apple Music leaves out its songs when it finds none. "{}" is no answer from it.
 NOT_SOLD = 200, '{"results": {}}'
-SOLD = 200, json.dumps(links.written(("apple", "named", "KR", ""), [links.palette(links.ON_APPLE, 217, links.CODE)]))
+PALETTE = links.palette(links.ON_APPLE, 217, links.CODE)
+SOLD = 200, json.dumps(links.written(("apple", "named", "KR", ""), [PALETTE]))
+ITUNES_SOLD, ITUNES_NOTHING = (200, json.dumps({"results": [itunes(PALETTE)]})), (200, '{"results": []}')
 FOUND = 200, json.dumps(links.written(("spotify", "named", "", ""), [links.palette(links.ON_SPOTIFY, 217)]))
 # How long something is remembered, to the second.
 SCENES = {
@@ -398,6 +402,12 @@ SCENES = {
         Moment(0, on_apple("KR", 5), (SOLD,)), Moment(0, on_apple("US", 5), (SOLD,)),
         Moment(0, on_apple("KR", 3), (SOLD,)), Moment(0, on_spotify("a"), (token(3600), FOUND)),
         Moment(0, on_apple("KR", 5), ())),
+    "a shop that is silent may have the song that was meant": (
+        Moment(0, on_apple("KR", 5), (None, SOLD), known=(True, False)),
+        Moment(0, on_apple("KR", 5), (SOLD,), known=(True, True)), Moment(0, on_apple("KR", 5), (), known=(True, True)),
+        Moment(0, on_apple("KR", 4), (None, NOT_SOLD, ITUNES_NOTHING), known=(False, False)),
+        Moment(0, on_apple("KR", 3), (None, None, ITUNES_SOLD), known=(True, False)),
+        Moment(0, on_apple("KR", 2), (NOT_SOLD, NOT_SOLD), known=(False, True))),
     "a song that a shop does not have is looked for again after 15 minutes": (
         Moment(0, HERE, (NOT_SOLD, NOT_SOLD)), Moment(899, HERE, ()),
         Moment(1, HERE, (NOT_SOLD, NOT_SOLD))),
@@ -473,14 +483,14 @@ class AsksInOcaml(unittest.TestCase):
             expected = asyncio.run(afternoon(folder, Services(rng, world), songs, steps))
             said = said_by_ocaml(folder, songs, steps, [replies for _, _, replies in expected])
             for place, (one, wanted, theirs) in enumerate(zip(steps, expected, said, strict=True)):
-                (found, requests, _), (answer, sent) = wanted, theirs
+                (found, requests, _), (answer, silent, sent) = wanted, theirs
                 with self.subTest(folder=number, step=place, question=one.question):
                     self.assertEqual(sent, requests)
-                    self.assertEqual(comparable(one, answer if isinstance(answer, list) else []), found.songs)
+                    self.assertEqual(comparable(one, answer), found.songs)
                     # Only the OCaml station says of a service that it has no login for it.
-                    if found.answered is not None and not str(answer).startswith("the station has no login"):
-                        self.assertEqual(isinstance(answer, list), found.answered)
-                kind, known = str(one.question[0]), isinstance(answer, list)
+                    if found.answered is not None and not str(silent).startswith("the station has no login"):
+                        self.assertEqual(silent is None, found.answered)
+                kind, known = str(one.question[0]), silent is None
                 done[f"{kind}: {'found' if found.songs else 'nothing' if known else 'no answer'}"] += 1
                 done[f"{kind}: {'asked' if requests else 'remembered' if known else 'not asked'}"] += 1
         self.assertGreater(min(done.values()), 8, done)
@@ -499,10 +509,13 @@ class AsksInOcaml(unittest.TestCase):
             expected = asyncio.run(afternoon(folder, Told(random.Random(0), links.Told({}), told=told),
                                              [links.a_video()], steps))
             said = said_by_ocaml(folder, [links.a_video()], steps, [replies for _, _, replies in expected])
-            for moment, (_, requests, replies), (_, sent) in zip(moments, expected, said, strict=True):
+            for moment, (found, requests, replies), (songs, silent, sent) in zip(moments, expected, said, strict=True):
                 with self.subTest(name, moment=moment):
                     self.assertEqual(replies, list(moment.replies))
                     self.assertEqual(sent, requests)
+                    if moment.known is not None:
+                        self.assertEqual((bool(found.songs), found.answered), moment.known)
+                        self.assertEqual((bool(songs), silent is None), moment.known)
 
     def test_only_a_private_file_with_one_login_counts(self) -> None:
         folder = self.folder("logins")

@@ -1,6 +1,7 @@
 module Answers = Radio_search_answers
 module Json = Addon_records.Json
 module Laws = Radio_searches_laws
+module Links = Radio_search_links
 module Search = Radio_store.Search
 module Services = Radio_search_services
 module Track = Radio_station.Track
@@ -32,9 +33,10 @@ let by_words db services ~country ~most ~unanswered text =
   let is_full = List.compare_length_with (Laws.distinct same_name known) most >= 0 in
   let sold, unanswered =
     if is_full then [], unanswered
-    else match Services.named_on_itunes services ~country ~most text with
-      | Ok songs -> List.map (fun song -> Sold song) songs, unanswered
-      | Error reason -> [], unanswered @ [ Radio_catalog_laws.Apple_music, reason ] in
+    else
+      let { Links.songs; silent } = Services.named_on_itunes services ~country ~most text in
+      List.map (fun song -> Sold song) songs,
+      unanswered @ Option.to_list (Option.map (fun reason -> Radio_catalog_laws.Apple_music, reason) silent) in
   { offers = Laws.listed same_name most known sold; unanswered }
 
 let by_link db services ~country ~most text (place : Track.place) =

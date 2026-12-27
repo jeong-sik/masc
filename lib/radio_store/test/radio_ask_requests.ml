@@ -48,8 +48,6 @@ let start () =
 let shown songs =
   `List (List.map (fun (found : Answers.t) -> words (Track.to_string found.song.place.id)) songs)
 
-let one found = shown (Option.to_list found)
-
 (* What is asked for the catalog. The code or the id of an answer is compared by the
    one that asks. *)
 let for_catalog services ~service ~kind ~country what =
@@ -69,36 +67,32 @@ let for_catalog services ~service ~kind ~country what =
 
 let answer db services = function
   | `List [ `String "named"; `String service; `String country; `Int most; `String name ] ->
-    let* songs = match service with
+    Ok (match service with
       | "apple_music" -> Services.named_on_apple services ~country ~most name
       | "spotify" -> Services.named_on_spotify services ~country ~most name
-      | _ -> Services.named_on_youtube services ~most name in
-    Ok (shown songs)
+      | _ -> Services.named_on_youtube services ~most name)
   | `List [ `String "for the catalog"; `String service; `String kind; `String country; `String what ] ->
-    Result.map shown (for_catalog services ~service ~kind ~country what)
+    Ok (Links.of_one (for_catalog services ~service ~kind ~country what))
   | `List [ `String "linked"; `String country; `String link ] ->
     let* place = Option.to_result ~none:"not a link" (Track.of_link link) in
-    (match Services.linked services ~country place with
-     | Ok song -> Ok (shown [ song ])
-     | Error { trouble = Some reason; _ } -> Error reason
-     | Error { trouble = None; _ } -> Ok (shown []))
+    Ok (match Services.linked services ~country place with
+      | Ok song -> Links.of_one (Ok [ song ])
+      | Error { trouble; _ } -> { Links.songs = []; silent = trouble })
   | `List [ `String "on apple"; `String country; `List without; `String id ] ->
     let* id = Track.of_string id in
     let* without =
       Masc_result_list.map (function `String id -> Track.of_string id | _ -> Error "not an id") without in
     let* song = Tracks.find db id in
     let* song = Option.to_result ~none:"not in the catalog" song in
-    Result.map one (Services.on_apple services ~country ~without id song.about)
+    Ok (Links.of_one (Result.map Option.to_list (Services.on_apple services ~country ~without id song.about)))
   | _ -> Error "not a question"
 
 let step db scene services = function
   | `List [ `Float at; `String apple; `String spotify; question; `List replies; videos ] ->
     scene.at <- at; scene.apple <- apple; scene.spotify <- spotify;
     scene.replies <- replies; scene.videos <- videos; scene.asked <- [];
-    let said = match answer db services question with
-      | Ok songs -> songs
-      | Error reason -> words reason in
-    Ok (`List [ said; `List (List.rev scene.asked) ])
+    let+ { Links.songs; silent } = answer db services question in
+    `List [ shown songs; Option.fold silent ~none:`Null ~some:words; `List (List.rev scene.asked) ]
   | _ -> Error "not a step"
 
 let read_login login = function

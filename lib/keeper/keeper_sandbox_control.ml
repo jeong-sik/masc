@@ -163,7 +163,7 @@ let start_managed_container
       |> Result.map_error Keeper_sandbox_image_resolver.error_to_string
     in
     let image = pinned.Keeper_sandbox_image_catalog.reference in
-    let launch = Keeper_sandbox_docker_launch.resolve ~image in
+    let launch = Keeper_sandbox_docker_launch.resolve ~image ~limits:meta.docker_limits in
     (* Only adoption is scoped to a launch. Inventory and stop must still
        find containers created under an earlier configuration. *)
     match
@@ -901,18 +901,21 @@ let sandbox_resource_config_json ~base_path ~timeout_sec (meta : keeper_meta) =
       ; "work_volume_size", `String (Env_config_sandbox.Runtime.microvm_work_volume_size ())
       ; "work_volume_discard_default", work_volume_discard_default_json ~base_path ~timeout_sec meta
       ; "pids_limit", `Null
+      ; "nofile_limit", `Null
       ; "tmpfs_size", `Null
       ]
   | Docker ->
+    let limits = Keeper_docker_limits.resolve meta.docker_limits in
     `Assoc
-      [ "memory", `String (Env_config_sandbox.Hardening.memory ())
+      [ "memory", `String limits.memory_arg
       ; "cpus", `Null
       ; "guest_size_error", `Null
       ; "guest_size_error_code", `Null
       ; "work_volume_size", `Null
       ; "work_volume_discard_default", `Null
-      ; "pids_limit", `Int (Env_config_sandbox.Hardening.pids_limit ())
-      ; "tmpfs_size", `String (Env_config_sandbox.Hardening.tmpfs_size ())
+      ; "pids_limit", `Int limits.max_pids
+      ; "nofile_limit", `Int limits.max_open_files
+      ; "tmpfs_size", `String limits.tmpfs_size_arg
       ]
   | Remote_ssh -> `Null
 ;;

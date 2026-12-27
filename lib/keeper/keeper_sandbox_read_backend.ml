@@ -89,9 +89,9 @@ let confined_path_of_host ~config ~meta ~host_path =
    argv to avoid coupling the two surfaces. The trailing
    [program ; arg1 ; ... ] is appended by the caller via
    [build_docker_argv ~command_argv]. *)
-let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
+let build_docker_argv ~image ~limits ~container_name ~base_path ~host_root ~croot
     ~uid ~gid ~seccomp_args ~secret_args ~command_argv =
-  let launch = Keeper_sandbox_docker_launch.resolve ~image in
+  let launch = Keeper_sandbox_docker_launch.resolve ~image ~limits in
   Keeper_sandbox_runtime.docker_command_argv ()
   @ [
       "run";
@@ -439,7 +439,7 @@ let run_captured ?read_authority ?turn_sandbox_factory
           | Ok secret_projection ->
           Eio_guard.protect ~finally:secret_projection.cleanup (fun () ->
             docker request (fun ~command_argv ->
-              Ok (build_docker_argv ~image ~container_name ~base_path:config.base_path
+              Ok (build_docker_argv ~image ~limits:meta.docker_limits ~container_name ~base_path:config.base_path
                 ~host_root ~croot ~uid ~gid ~seccomp_args
                 ~secret_args:secret_projection.docker_args ~command_argv)))
 

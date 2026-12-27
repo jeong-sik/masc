@@ -72,7 +72,8 @@ let container_root_of_meta (meta : keeper_meta) =
 let select_launch (meta : keeper_meta) image =
   match meta.sandbox_profile, image with
   | Micro_vm, image -> Microvm_image image
-  | Docker, Ok image -> Docker_launch (Keeper_sandbox_docker_launch.resolve ~image)
+  | Docker, Ok image ->
+    Docker_launch (Keeper_sandbox_docker_launch.resolve ~image ~limits:meta.docker_limits)
   | (Docker | Remote_ssh), Error error -> Launch_unavailable error
   | Remote_ssh, Ok _ ->
     Launch_unavailable

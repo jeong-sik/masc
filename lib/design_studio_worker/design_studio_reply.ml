@@ -32,6 +32,7 @@ let pictured = function
 type refusal = Wrong of string | Down of string
 
 let for_the_operator = "Only the operator can mend that, so tell them."
+let only_the_operator why = Down (Printf.sprintf "%s %s" why for_the_operator)
 
 let call tool arguments = tool ^ " " ^ Yojson.Safe.to_string (`Assoc arguments)
 

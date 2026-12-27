@@ -137,12 +137,12 @@ let seen kit ~keeper { Tools.design; which } =
   Result.map (fun draft -> { design; draft; address }) (made_of kit design which)
 
 let words kit (draft : Drafts.t) =
-  Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s cannot be read: %s." (address draft) why))
+  Result.map_error (fun why -> Reply.only_the_operator (Printf.sprintf "%s cannot be read: %s." (address draft) why))
     (Words.get kit.kept draft.words)
 
 (* The engine, too, takes a blank page for none. *)
 let page kit (words : Words.t) =
-  let+ text = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The page %s." why))
+  let+ text = Result.map_error (fun why -> Reply.only_the_operator (Printf.sprintf "The page %s." why))
       (Bytes.get kit.kept words.sheet) in
   if String.equal (String.trim text) "" then None else Some text
 
@@ -203,4 +203,5 @@ let frame kit ~known given =
   let* named = frames kit ~known [ given ] in
   match named with
   | [ frame ] -> Ok frame
-  | [] | _ :: _ :: _ -> Error (Reply.Down "The engine of Design Studio named more or fewer frames than one.")
+  | [] | _ :: _ :: _ ->
+    Error (Reply.only_the_operator "The engine of Design Studio named more or fewer frames than one.")

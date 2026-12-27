@@ -127,6 +127,9 @@ The other runs append `-firefox` or `-webkit`. Each archive includes
 `browser.json` and the saved choices under `desktop-saved.json` and
 `phone-saved.json`. The picker has to restore the chosen option and the
 rendered colours after reloading without a theme in the URL.
+The six colour choices have matching Lanes captures such as
+`phone-saved-dark.png`. System follows the simulated light preference
+and must match explicit light. The other palettes must remain distinct.
 Dark and light high-contrast captures use the colours in the design source.
 Each route starts at Lanes with fresh storage. The test follows the same
 element through all picture choices. The report records its identity

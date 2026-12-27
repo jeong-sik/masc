@@ -3,7 +3,8 @@ import { gpTree, children, one, integer } from './gp-tree.mjs'
 export const maxCopies = 99
 export const pasteParts = {
   section: '구간 이름과 기호', text: '연주 지시', lyrics: '박에 적은 가사', timers: '시간 표시',
-  chords: '코드 도표', harmony: 'Studio 코드와 음계', track: '트랙별 악기·페달·음량·좌우 변화', master: '곡 전체 빠르기와 변화',
+  chords: '코드 도표', diagrams: '음계도', harmony: 'Studio 코드와 음계',
+  track: '트랙별 악기·페달·음량·좌우 변화', master: '곡 전체 빠르기와 변화',
 }
 const beatTags = { text: 'FreeText', lyrics: 'Lyrics', timers: 'Timer', chords: 'Chord' }
 
@@ -21,6 +22,7 @@ export function pasteCopies(clip, { times = 1, exclude = [] }, limit) {
   if (!exclude.length) return Array(times).fill(clip)
   const omit = new Set(exclude)
   const tree = gpTree(clip.tree.doc.cloneNode(true))
+  if (!omit.has('diagrams')) for (const [id, diagram] of clip.tree.diagrams) tree.diagrams.set(id, diagram)
   for (const [i, master] of tree.masters.entries()) {
     if (omit.has('section')) one(master, 'Section')?.remove()
     const harmony = clip.tree.harmony.get(clip.tree.masters[i])

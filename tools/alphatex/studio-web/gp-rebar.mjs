@@ -41,6 +41,7 @@ function writePart(tree, { source, value, index }) {
   if (!source) return rest(tree, value)
   if (!value) return source.id
   const pulse = tree.create('Beats', source.pulse)
+  if (index) tree.diagrams.delete(attr(pulse, 'id'))
   const rhythm = tree.create('Rhythms', source.rhythm)
   writeRhythm(rhythm, value)
   tree.setLinks(pulse, 'Rhythms', [attr(rhythm, 'id')])

@@ -3,7 +3,8 @@ import { compositionAudition, passageMidi } from './composition-audition.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { writtenCoach } from './gp-coach.mjs'
 import { writtenMusic } from './gp-composition.mjs'
-import { writtenNote, writtenPassage, writtenTransition } from './gp-composition-audition.mjs'
+import { passagePattern, passagePerformance, writtenNote, writtenPassage, writtenTransition } from './gp-composition-audition.mjs'
+import { fromPlayedBeats } from './gp-beat-selection.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { harmonySpans, mixedBars } from './gp-harmony.mjs'
 import { harmonyOf } from './gp-harmony-edit.mjs'
@@ -36,7 +37,7 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
   }
   const panel = compositionPanel(holder, {
     preview(note) {
-      listen(() => writtenNote(current, pos, note, state), pitchName(note.pitch) + ' 미리 듣는 중')
+      listen(() => writtenNote(current, pos, note, state, archive), pitchName(note.pitch) + ' 미리 듣는 중')
     },
     insert(note) {
       try {
@@ -50,6 +51,14 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
         '앞 마디와 ' + pitchName(note.pitch) + ' 이어 듣는 중')
     },
     compareHere: () => listen(() => writtenPassage(archive, pos), 'A · 선택한 트랙의 첫 연주'),
+    comparisonSource(selection) {
+      if (selection !== state || current !== archive.current) throw new Error('비교할 구간을 다시 고르세요.')
+      const range = fromPlayedBeats(passagePerformance(archive, pos), pos)
+      const { timing, notes } = passagePattern(archive, pos)
+      const played = notes.filter(note => note.track === pos.track)
+        .map(({ start, duration, pitch, channel }) => ({ tick: start, duration, pitch, channel }))
+      return { song: { id: selection.song.id, ppq: timing.ppq }, range, track: { ...selection.track, notes: played } }
+    },
     compareThere(reference, { firstTick, lastTick, endTick, trackId }) {
       listen(() => passageMidi(reference, reference, { startTick: firstTick, lastAttackTick: lastTick, endTick }, [trackId]),
         'B · ' + reference.title + '의 비슷한 구간')
@@ -63,7 +72,8 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
     const changed = current !== archive.current
     if (changed || pos !== position) samples.stop()
     pos = position
-    coach?.update({ project, current: archive.current, pos, busy, dirty: archive.dirty })
+    coach?.update({ visible, project, current: archive.current, pos, busy, dirty: archive.dirty,
+      performance: () => passagePerformance(archive, position) })
     if (!visible) {
       if (open) { samples.stop(); panel.update(null) }
       open = false

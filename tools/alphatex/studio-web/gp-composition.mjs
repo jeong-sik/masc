@@ -2,7 +2,9 @@ import { ticksPerQuarter } from '../score-performance.mjs'
 import { tempoPoints, tempoSteps, writtenBars } from '../score-mix.mjs'
 import { entrySlot, putPitch } from './gp-entry-edit.mjs'
 import { noteAt } from './gp-pitches.mjs'
-import { selectedBars } from './gp-selection.mjs'
+import { isBeatRange, passageName, selectionKey } from './gp-beat-selection.mjs'
+import { writtenRange } from './gp-composition-range.mjs'
+import { soundingBars, writtenHarmony } from './gp-written-harmony.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
 import { drumChannel } from './harmony.mjs'
@@ -32,26 +34,33 @@ function staffMusic(staff, bars, port) {
   const channel = staff.isPercussion ? drumChannel : 0
   const track = { id, name: staff.track.name, program: staff.track.playbackInfo.program,
     channel, ports: [{ tick: 0, port }], notes }
-  if (!staff.isPercussion) for (const bar of staff.bars) {
+  let copied, priorSource
+  if (!staff.isPercussion) for (const [index, bar] of soundingBars(staff).entries()) {
+    // The repeat sounds the same heads at a new location. Do not replace
+    // the identities used to edit the attacks in the source measure.
+    if (index === bar.index) copied = undefined
+    else if (!copied || priorSource + 1 !== bar.index) copied = new WeakMap()
+    const here = copied ?? attacks
+    priorSource = bar.index
     for (const voice of bar.voices) for (const beat of voice.beats) {
       if (beat.graceType || !beat.notes.length) continue
-      const tick = bars[bar.index].tick + beat.displayStart
+      const tick = bars[index].tick + beat.displayStart
       const duration = beat.displayDuration
       for (const head of beat.notes) {
         // The continuation occupies its string but is not another attack
         // in the phrase compared with an earlier song.
         if (head.isTieDestination) {
-          const attack = attacks.get(head.tieOrigin)
-          if (!attack) throw new Error((bar.index + 1) + '마디의 붙임줄 시작음을 확인하세요.')
+          const attack = here.get(head.tieOrigin)
+          if (!attack) throw new Error((index + 1) + '마디의 붙임줄 시작음을 확인하세요.')
           attack.duration = tick + duration - attack.tick
-          attacks.set(head, attack)
+          here.set(head, attack)
           continue
         }
         // A muted strike reserves a string but has no harmonic pitch.
         const note = { id: id + '-' + notes.length, port, channel: head.isDead ? drumChannel : channel,
           tick, duration, pitch: head.realValue }
         notes.push(note)
-        attacks.set(head, note)
+        here.set(head, note)
         if (head.isStringed) positions.set(note.id, { string: staff.tuning.length + 1 - head.string, fret: head.fret })
       }
     }
@@ -109,10 +118,9 @@ function project(current) {
 
   function cursor(pos, sections) {
     const staff = selectedStaff(score, pos)
-    integer(pos.bar, 0, bars.length - 1, '마디')
-    if (pos.anchor !== undefined) integer(pos.anchor, 0, bars.length - 1, '선택 시작 마디')
-    const { first, last } = selectedBars(pos)
-    const range = { firstBar: first + 1, lastBar: last + 1, startTick: bars[first].tick, endTick: bars[last].end }
+    const range = writtenRange(score, bars, pos)
+    const first = range.firstBar - 1, last = range.lastBar - 1
+    const editRange = { ...range, startTick: bars[first].tick, endTick: bars[last].end }
     const next = bars[last + 1]
     const nextBar = next ? { bar: next.index + 1, startTick: next.tick, endTick: next.end } : null
     const line = music.get(staff)
@@ -133,7 +141,10 @@ function project(current) {
     const ahead = { track: pos.track, staff: pos.staff, voice: pos.voice, bar: last + 1, beat: firstBeat?.index ?? 0, note: 0 }
     const step = entrySlot(current, ahead).duration
     const writable = !staff.isPercussion
-    const state = { archiveId, revision, song, tracks, draft, track, sections, range, editRange: range, nextBar, step, tick,
+    const state = { archiveId, revision, song, tracks, draft, track, sections, range, editRange, nextBar, step, tick,
+      nextTick: editRange.endTick, writtenHarmony: writtenHarmony(current, pos, bars),
+      selectionLabel: isBeatRange(pos) ? passageName(pos) : undefined, selectionKey: selectionKey(pos),
+      repeatedHere: !!staff.bars[pos.bar].simileMark, repeatedNext: !!staff.bars[last + 1]?.simileMark,
       entry, picked: new Set(attack ? [attack.id] : []), fretboard: board, instrument: board.instrument,
       fingers: board.stringed ? positions : undefined,
       writable, canSetSection: writable, busy: false, playing: false }
@@ -143,8 +154,10 @@ function project(current) {
   function insert(pos, { pitch, tick, string }) {
     const { state, ahead, beat } = cursor(pos, [])
     if (!state.writable) throw new Error('음높이가 있는 악기를 고르세요.')
-    const next = tick === state.range.endTick
+    const next = tick === state.nextTick
     if (!next && tick !== state.tick) throw new Error('선택한 박이나 다음 마디의 첫 박을 고르세요.')
+    if (next ? state.repeatedNext : state.repeatedHere)
+      throw new Error('앞 마디 반복 기호는 그대로 두고, 원래 음표가 있는 마디에서 수정하세요.')
     if (!next && beat?.graceType) throw new Error('꾸밈음 대신 본음을 선택하세요.')
     const target = next ? ahead : { ...pos }
     const duration = next ? state.step : state.entry.duration

@@ -1,17 +1,23 @@
+import { makeOption } from './gp-option.mjs'
 import { checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
 
-const chordBasis = { given: '지정', held: '동시에 울리는 음', collection: '구간의 음 모음' }
+const chordBasis = { given: '지정', written: 'GP 코드', held: '동시에 울리는 음', collection: '구간의 음 모음' }
 const kindLabel = { chord: '코드톤', scale: '음계음', tension: '어보이드 후보', other: '다른 음' }
 
 function chordText({ chord, source }) {
   return chord ? chord.symbol + ' (' + chordBasis[source] + ')' : '코드 미정'
 }
 
-function scaleText({ selected, scale }) {
-  return scale ? scale.tonic + ' ' + scale.scale + (selected ? ' 지정' : ' 후보') : '음계 미정'
+function scaleText({ selected, scale, scaleSource }) {
+  const origin = selected ? ' 지정' : scaleSource === 'written' ? ' (GP 조표)' : ' 후보'
+  return scale ? scale.tonic + ' ' + scale.scale + origin : '음계 미정'
 }
+
+const selectionName = state => state.selectionLabel ?? passage(state.range)
+const mayWrite = (state, ahead) => state.writable && !(ahead ? state.repeatedNext : state.repeatedHere)
+const repeatNotice = '앞 마디 반복 기호입니다. 원래 마디의 음표를 수정하세요.'
 
 function tensionText({ tensions }) {
   if (!tensions.length) return ''
@@ -145,6 +151,7 @@ export function compositionPanel(host, actions) {
             <span class="ms-key-chord">● 코드톤</span><span>○ 음계음</span>
             <span class="ms-key-tension">◇ 어보이드 후보</span><span data-compose="mark"></span>
             <span data-compose="caution"></span>
+            <span data-compose="source" hidden></span>
           </footer>
         </section>
         <section class="ms-next-bar">
@@ -162,10 +169,10 @@ export function compositionPanel(host, actions) {
   const ui = Object.fromEntries([...panel.querySelectorAll('[data-compose]')].map(node => [node.dataset.compose, node]))
   const form = panel.querySelector('form')
   const compare = comparisonPanel(ui.compare, actions)
-  const options = items => items.map(value => new Option(value, value))
-  ui.tonic.append(new Option('선택', ''), ...options(tonics))
-  ui.scale.append(new Option('선택', ''), ...options(scaleNames))
-  ui.genre.append(...Array.from(styles, ([value, { name }]) => new Option(name, value)))
+  const options = items => items.map(value => makeOption(value, value))
+  ui.tonic.append(makeOption('선택', ''), ...options(tonics))
+  ui.scale.append(makeOption('선택', ''), ...options(scaleNames))
+  ui.genre.append(...Array.from(styles, ([value, { name }]) => makeOption(name, value)))
   ui.ask.hidden = !actions.ask
   let state, analysis, formKey, pending, writing = false, ahead = false
 
@@ -185,7 +192,8 @@ export function compositionPanel(host, actions) {
   function play(pitch, tick, insert, string) {
     if (!state || state.busy || state.track.channel === drumChannel) return
     if (!insert) actions.preview({ pitch, tick })
-    else if (state.writable) actions.insert({ pitch, tick, ...(string ? { string } : {}) })
+    else if (mayWrite(state, tick === analysis.destination))
+      actions.insert({ pitch, tick, ...(string ? { string } : {}) })
   }
   const drawNeck = neck(panel.querySelector('.ms-fretboard'), (pitch, string) => {
     if (!state) return
@@ -195,12 +203,14 @@ export function compositionPanel(host, actions) {
 
   function drawIdeas() {
     const { ideas, borrowed, current, next, destination } = analysis
-    const { nextBar, writable, busy } = state
+    const { nextBar, busy } = state
+    const writable = mayWrite(state, true)
     const fretting = state.fretboard.stringed
     ui.next.textContent = (nextBar ? nextBar.bar + '마디' : '새 마디') + ' 첫 음'
     ui.nextHarmony.textContent = borrowed ? '앞 음계로 제안 · ' + scaleText(current) :
       next ? [scaleText(next), chordText(next)].join(' · ') : ''
-    ui.nextCaution.textContent = next ? tensionText(next) : ''
+    ui.nextCaution.textContent = [state.repeatedNext && repeatNotice, next && tensionText(next),
+      ...(next?.written?.notices ?? [])].filter(Boolean).join(' · ')
     ui.leadIn.parentElement.hidden = !writable
     ui.leadIn.disabled = busy
     ui.ideas.replaceChildren(...ideas.map(idea => {
@@ -253,9 +263,9 @@ export function compositionPanel(host, actions) {
         : mixed ? '커서 위치의 설정입니다. 지정하면 선택 구간 전체가 바뀝니다.' : ''
     }
     ui.candidates.hidden = candidates.length < 2
-    if (!ui.candidates.hidden) ui.candidates.replaceChildren(new Option('음계 후보 ' + candidates.length + '개', ''),
-      ...candidates.map((item, index) => new Option(item.tonic + ' ' + item.scale, String(index))))
-    ui.passage.textContent = passage(pending ? editRange : range)
+    if (!ui.candidates.hidden) ui.candidates.replaceChildren(makeOption('음계 후보 ' + candidates.length + '개', ''),
+      ...candidates.map((item, index) => makeOption(item.tonic + ' ' + item.scale, String(index))))
+    ui.passage.textContent = state.selectionLabel ? passage(editRange) + ' 전체에 지정' : passage(pending ? editRange : range)
     const editable = !busy && canSetSection !== false
     for (const field of form.elements) field.disabled = !editable
     ui.reset.disabled = !editable || !original.length && !state.mixedSelection
@@ -263,7 +273,7 @@ export function compositionPanel(host, actions) {
 
   function draw() {
     if (!state || !panel.open) return
-    const { track, instrument, picked, entry, busy, writable } = state
+    const { track, instrument, picked, entry, busy } = state
     ui.ahead.textContent = instrument.chromatic ? '다음 마디 건반' : '다음 마디 지판'
     ui.write.textContent = instrument.chromatic ? '건반으로 입력' : '지판으로 입력'
     const fingers = state.fretboard.stringed ? state.fretboard.positions() : undefined
@@ -272,11 +282,15 @@ export function compositionPanel(host, actions) {
     drawForm()
     if (!target) ahead = false
     const displayed = ahead ? target : current
+    const writable = mayWrite(state, ahead)
     const from = !ahead ? '' : borrowed ? '다음 마디 · 앞 음계로 제안 · ' : '다음 마디 · '
     ui.detected.textContent = from + scaleText(displayed) + ' · ' + chordText(displayed)
     ui.scaleNotes.textContent = displayed.scale?.notes.map(n => n.name).join(' ') ?? ''
     ui.capo.textContent = instrument.capo ? '카포 ' + instrument.capo + ' · 상대 프렛' : ''
     ui.caution.textContent = tensionText(displayed)
+    ui.source.textContent = [(ahead ? state.repeatedNext : state.repeatedHere) && repeatNotice,
+      ...(displayed.written?.notices ?? [])].filter(Boolean).join(' · ')
+    ui.source.hidden = !ui.source.textContent
     ui.ahead.disabled = busy || !target
     ui.ahead.setAttribute('aria-pressed', String(ahead))
     ui.ask.disabled = busy
@@ -324,8 +338,8 @@ export function compositionPanel(host, actions) {
   ui.genre.onchange = draw
   ui.ask.onclick = () => {
     const { current, next, borrowed } = analysis
-    const basis = !current.selected && current.scale ? ' (연주한 음을 모두 포함)' : ''
-    const here = passage(state.range) + ' · ' + scaleText(current) + basis + ' · ' + chordText(current)
+    const basis = current.scaleSource === 'candidate' ? ' (연주한 음을 모두 포함)' : ''
+    const here = selectionName(state) + ' · ' + scaleText(current) + basis + ' · ' + chordText(current)
     const upcoming = borrowed ? '앞 음계를 이어 가면 어떨까요?' : next ? '다음 마디는 ' + scaleText(next) + ' · ' + chordText(next) + '입니다.' : ''
     const genre = styles.get(ui.genre.value)
     actions.ask(here + '\n' + upcoming + ' ' + genre.name +
@@ -351,7 +365,7 @@ export function compositionPanel(host, actions) {
       if (ahead) { setWriting(false); ahead = false }
     }
     if (!state) return
-    ui.scope.textContent = passage(state.range)
+    ui.scope.textContent = selectionName(state)
     draw()
   }
   function position(tick) {

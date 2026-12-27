@@ -568,6 +568,7 @@ let () =
         station "only unresolved editions need attention" Radio_editor_cases.editions;
         station "research follows the next programme and its own desk" Radio_editor_cases.research;
         station "the private desk does not read tomorrow's calendar" Radio_editor_cases.desk;
+        station "the next desk uses the right microphone, hour and editor" Radio_editor_cases.programme;
         station "the next desk ignores an unreadable later booking" Radio_editor_cases.later_shift ];
       "curation",
       [ case "only the latest receipt can reissue a request after a restart" (fun ~state ~file:_ ->

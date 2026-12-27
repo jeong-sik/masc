@@ -265,8 +265,9 @@ let draw_goal pen ~phase_hints inner (g : Wire_goals.goal) =
        g.phase);
   if not (Rect.is_empty layout.criteria) then
     ignore
-      (Markdown.draw pen.grid ~rect:layout.criteria ~theme:pen.theme ~osc8:true
-         ~scroll:model.work.detail_scroll_offset layout.criteria_markdown);
+      (Goal_detail_layout.criteria_lines ~theme:pen.theme ~area:layout.criteria layout.criteria_content
+       |> Markdown.draw_lines pen.grid ~rect:layout.criteria ~theme:pen.theme ~osc8:true
+            ~scroll:model.work.detail_scroll_offset);
   draw_tasks pen layout.tasks ~focused:on_tasks ~notice:task_notice g;
   draw_verifications pen layout.verifications ~focused:on_verifications ~task_notice g;
   Work_dive_card.draw_keys pen layout.keys

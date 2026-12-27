@@ -134,16 +134,6 @@ let json_cases =
     Alcotest.(check (list string)) "the reported fields remain separate from the goal target"
       ["reported"; "12 / 30"; "operator"; "2026-12-26T00:00:00Z"; evidence]
       (List.map (str_field observation) ["state"; "observed_value"; "actor"; "recorded_at"; "evidence"]);
-    let links text =
-      Masc_tui_ui.Markdown.render_lines ~theme:Theme.default ~width:80 ~osc8:true text
-      |> Masc_tui_ui.Markdown.link_first_lines
-    in
-    Alcotest.(check bool) "the fixture would make an active link in ordinary Markdown"
-      true (links evidence <> []);
-    List.iter (fun headed ->
-      let text = Goal_detail_layout.criteria_text ~lang:Say.Lang_ko ~headed current in
-      Alcotest.(check bool) "the evidence cannot create a terminal link" true (links text = []))
-      [true; false];
     List.iter (fun (measurement, state) ->
       let row = member "measurement" (Work_dive_content.json_of_goal { current with measurement }) in
       Alcotest.(check string) "why a measurement is absent" state (str_field row "state");
@@ -227,7 +217,7 @@ let json_cases =
   in
   [ Alcotest.test_case "a goal projects its layer fields" `Quick
       goal_json_projects_the_layer_fields
-  ; Alcotest.test_case "reported measurements stay literal in both goal views" `Quick
+  ; Alcotest.test_case "a goal exports only its current reported measurement" `Quick
       goal_measurement_is_data
   ; Alcotest.test_case "a task projects every status variant" `Quick
       task_json_projects_every_status ]

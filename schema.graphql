@@ -844,6 +844,13 @@ input CreateBoardSubBoardInput {
 
 union CreateBoardSubBoardResult = BoardSubBoard | BoardSubBoardCreationUnconfirmed | BoardWriteFailed
 
+input CreateDirectBoardPostInput {
+  body: String!
+  confirmedTargets: [String!]!
+  hearth: String
+  title: String!
+}
+
 union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
 
 type DashboardEffectiveKeeperSurfaceAvailable {
@@ -5368,6 +5375,7 @@ type Mutation {
   saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
+  createDirectBoardPost(input: CreateDirectBoardPostInput!): CreateBoardPostResult!
   createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
   createBoardSubBoard(input: CreateBoardSubBoardInput!): CreateBoardSubBoardResult!
   editBoardPost(input: EditBoardPostInput!): EditBoardPostResult!

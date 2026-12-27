@@ -57,18 +57,21 @@ let latest json =
   let* asks = Wire_lane_addons.decode_lane_addon_asks json in
   let newer held (row : Wire_lane_addons.lane_addon_ask_row) =
     match row.study, row.resolution with
-    | Some study, Wire_approvals.Ask_answered { answered_at; _ } ->
+    | Some offer, Wire_approvals.Ask_answered { answered_at; _ } ->
         (match held with
          | Some (at, _) when at >= answered_at -> held
          | Some _ | None ->
-             Some (answered_at,
-               { declaration_id = row.declaration_id; ask_id = row.ask_id;
-                 title = row.title; study }))
+             let declaration_id = row.declaration_id and ask_id = row.ask_id in
+             let reply = match offer with
+               | Wire_lane_addons.Serving study ->
+                   Latest_answer (Some { declaration_id; ask_id; title = row.title; study })
+               | Waiting_for_worker -> Recorded_awaiting_worker { declaration_id; ask_id } in
+             Some (answered_at, reply))
     | None, Wire_approvals.Ask_answered _
     | (Some _ | None), (Wire_approvals.Ask_open | Wire_approvals.Ask_withdrawn _) ->
         held
   in
-  Ok (Latest_answer (Option.map snd (List.fold_left newer None asks)))
+  Ok (Option.fold ~none:(Latest_answer None) ~some:snd (List.fold_left newer None asks))
 
 let fraction fields name =
   let* value = required_object_field fields name in

@@ -111,13 +111,15 @@ type study = {
   review_lane : string;
 }
 
+type study_offer = Waiting_for_worker | Serving of study
+
 type lane_addon_ask_row = {
   declaration_id : string;
   title : string;
   ask_id : string;
   asked_at : float;
   context : string option;
-  study : study option;
+  study : study_offer option;
   asked_for : lane_addon_ask_keeper option;
       (** [None] for nobody in particular, also from a server that does not
           send it. *)

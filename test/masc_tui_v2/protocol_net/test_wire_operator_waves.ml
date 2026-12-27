@@ -984,7 +984,9 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check (list (option string))) "only the announced study has a worker"
     [Some "worker-3"; None; None]
     (List.map (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
-       Option.map (fun (s : Wire_lane_addons.study) -> s.instance_id) row.study) asks);
+       match row.study with
+       | Some (Wire_lane_addons.Serving study) -> Some study.instance_id
+       | Some Waiting_for_worker | None -> None) asks);
   Alcotest.(check bool) "a study without its namespaced lanes cannot be opened"
     true (Result.is_error (Wire_lane_addons.decode_lane_addon_asks (parse_json
       {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1",

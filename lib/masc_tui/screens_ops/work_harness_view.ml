@@ -49,7 +49,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                  ~en:(count ^ " unreadable in sample"))
           else
             let age =
-              Ops_common.format_age ~now_unix:model.freshness.last_wall_unix
+              Format_val.format_ago ~now_unix:model.freshness.last_wall_unix
                 hh.generated_at ~lang:model.lang
             in
             badge Glyph.Live_idle Theme.Status_historical

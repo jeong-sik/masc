@@ -192,7 +192,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
        here. *)
     push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
     let attention = Theme.status_color theme Theme.Status_attention in
-    let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
+    let age at = Format_val.format_ago ~now_unix at ~lang:model.lang in
     List.iter
       (function
         | Keeper_board_judging.Nothing_waiting ->
@@ -274,7 +274,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                | Some since ->
                    Printf.sprintf " · %s %s"
                      (say ~ko:"기록 시작" ~en:"counted since")
-                     (Ops_common.format_age ~now_unix since ~lang:model.lang)
+                     (Format_val.format_ago ~now_unix since ~lang:model.lang)
              in
              let outcome_suffix =
                if w.failed > 0 || w.rested > 0 then
@@ -407,14 +407,9 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let next =
             match sc.next_due_at_unix with
-            | Some at when at >= now_unix ->
-                let left = Format_val.format_duration_s (at -. now_unix) in
-                Printf.sprintf "%s (%s)" (instant at)
-                  (say ~ko:(left ^ " 뒤") ~en:("in " ^ left))
             | Some at ->
-                let late = Format_val.format_duration_s (now_unix -. at) in
                 Printf.sprintf "%s (%s)" (instant at)
-                  (say ~ko:(late ^ " 늦음") ~en:(late ^ " late"))
+                  (Format_val.format_due ~now_unix at ~lang:model.lang)
             | None -> (
                 (* The server names no next wake while a wake is being
                    dispatched, recurring schedules included. *)

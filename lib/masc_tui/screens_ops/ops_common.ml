@@ -287,38 +287,6 @@ let draw_observed_empty grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang obs
              ~style:(Typography.whisper ~bg theme)
              line)
 
-let format_age ~now_unix ts ~lang =
-  if
-    (not (Float.is_finite ts))
-    || (not (Float.is_finite now_unix))
-    || now_unix <= 0.0
-    || ts <= 0.0
-  then Glyph.to_utf8 Glyph.Missing_absent
-  else
-    let delta = Float.max 0.0 (now_unix -. ts) in
-    let dur = Format_val.format_duration_s delta in
-    match lang with
-    | Say.Lang_ko -> dur ^ " 전"
-    | Say.Lang_en -> dur ^ " ago"
-
-let format_due_delta ~now_unix ts ~lang =
-  if
-    (not (Float.is_finite ts))
-    || (not (Float.is_finite now_unix))
-    || now_unix <= 0.0
-    || ts <= 0.0
-  then Glyph.to_utf8 Glyph.Missing_absent
-  else if ts >= now_unix then
-    let dur = Format_val.format_duration_s (ts -. now_unix) in
-    match lang with
-    | Say.Lang_ko -> dur ^ " 뒤"
-    | Say.Lang_en -> "in " ^ dur
-  else
-    let dur = Format_val.format_duration_s (now_unix -. ts) in
-    match lang with
-    | Say.Lang_ko -> dur ^ " 늦음"
-    | Say.Lang_en -> dur ^ " late"
-
 let format_hhmm ?(tz_offset_sec = 0) ts =
   Option.value ~default:"--:--" (Format_val.format_hhmm_opt ~tz_offset_sec ts)
 

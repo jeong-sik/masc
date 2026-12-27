@@ -70,6 +70,14 @@ val format_relative_age : now_unix:float -> at_unix:float -> string option
 (** {!format_duration_s} from [at_unix] to [now_unix], or no time when it is
     later; [None] when either is not a time. *)
 
+val format_ago : now_unix:float -> float -> lang:Say.lang -> string
+(** ["5m 전"] / ["5m ago"], or {!Glyph.Missing_absent} when either is not a
+    time. *)
+
+val format_due : now_unix:float -> float -> lang:Say.lang -> string
+(** ["5m 뒤"] / ["in 5m"] before the time and ["5m 늦음"] / ["5m late"] after
+    it, or {!Glyph.Missing_absent} when either is not a time. *)
+
 val format_hhmm_opt : ?tz_offset_sec:int -> float -> string option
 (** Format Unix seconds as ["HH:MM"] in the given UTC offset (default [0]),
     returning [None] for non-finite or non-positive timestamps. *)

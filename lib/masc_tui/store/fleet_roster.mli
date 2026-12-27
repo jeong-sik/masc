@@ -107,10 +107,18 @@ val observe_keeper_row : keeper:string -> started_at:Clock.Mono.t ->
 val diagnostics_for :
   keeper:string -> Fleet_state.t -> Wire_keeper_diagnostics.keeper_diagnostics option
 
+(** How a Keeper stands, by its roster row. *)
+type standing =
+  | Stopped  (** Paused or offline. *)
+  | Failing  (** It runs, and its health reads failing, degraded or recovering. *)
+  | Running
+
+val standing : Wire_keepers_roster.keeper_summary -> standing
+
 val path_rest_for :
   keeper:Wire_keepers_roster.keeper_summary -> Fleet_state.t -> Wire_keeper_diagnostics.runtime_path_rest option
-(** Return [Some rest] only when [keeper] is runnable (neither paused nor
-    offline) and its walk is actively resting ([rest.status = "resting"]). *)
+(** Return [Some rest] only when [keeper] is not {!Stopped} and its walk is
+    actively resting ([rest.status = "resting"]). *)
 
 val roster_priority_rank :
   has_attention:bool ->

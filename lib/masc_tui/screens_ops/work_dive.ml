@@ -106,7 +106,7 @@ let draw_request pen inner (request : Wire_verification.verification_request) =
     ~right_meta:
       (match request.created_at_unix with
       | Some at ->
-          Ops_common.format_age ~now_unix:model.freshness.last_wall_unix at
+          Format_val.format_ago ~now_unix:model.freshness.last_wall_unix at
             ~lang:model.lang
       | None -> request.request_id)
     ~subtitle:(Printf.sprintf "%s · @%s" request.task_id request.submitted_by)

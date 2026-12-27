@@ -558,7 +558,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       | Wire_turn_forecast.Forecast_resting
                           { release_at_unix; release_basis } ->
                           let eta =
-                            Ops_common.format_due_delta
+                            Format_val.format_due
                               ~now_unix:model.freshness.last_wall_unix
                               release_at_unix ~lang:model.lang
                           in

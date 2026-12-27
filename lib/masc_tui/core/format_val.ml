@@ -201,6 +201,22 @@ let format_relative_age ~now_unix ~at_unix =
     let diff = Float.max 0.0 (now_unix -. at_unix) in
     Some (format_duration_s diff)
 
+let format_ago ~now_unix ts ~lang =
+  match format_relative_age ~now_unix ~at_unix:ts with
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
+  | Some age -> Say.resolve lang (Say.make ~ko:(age ^ " 전") ~en:(age ^ " ago"))
+
+let format_due ~now_unix ts ~lang =
+  if ts >= now_unix then
+    (* The time left is the age that now has at [ts]. *)
+    match format_relative_age ~now_unix:ts ~at_unix:now_unix with
+    | None -> Glyph.to_utf8 Glyph.Missing_absent
+    | Some left -> Say.resolve lang (Say.make ~ko:(left ^ " 뒤") ~en:("in " ^ left))
+  else
+    match format_relative_age ~now_unix ~at_unix:ts with
+    | None -> Glyph.to_utf8 Glyph.Missing_absent
+    | Some late -> Say.resolve lang (Say.make ~ko:(late ^ " 늦음") ~en:(late ^ " late"))
+
 let format_hhmm_opt ?(tz_offset_sec = 0) ts =
   if (not (Float.is_finite ts)) || ts <= 0.0 then None
   else
